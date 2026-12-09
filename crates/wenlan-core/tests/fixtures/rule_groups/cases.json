@@ -1,0 +1,191 @@
+[
+ {
+  "name": "a fence holds a line that looks like a heading",
+  "text": "## Writing\n- Keep it short.\n```md\n## not a heading\n```\n- Cite sources.\n\n## Next\n- Stay.\n",
+  "groups": [
+   {
+    "heading": "Writing",
+    "body": "- Keep it short.\n```md\n## not a heading\n```\n- Cite sources.",
+    "rules": 2
+   },
+   {
+    "heading": "Next",
+    "body": "- Stay.",
+    "rules": 1
+   }
+  ]
+ },
+ {
+  "name": "a tilde fence is closed only by tildes",
+  "text": "## Code\n~~~\n## still code\n```\n## also code\n~~~\n- One rule.\n## After\n- b\n",
+  "groups": [
+   {
+    "heading": "Code",
+    "body": "~~~\n## still code\n```\n## also code\n~~~\n- One rule.",
+    "rules": 1
+   },
+   {
+    "heading": "After",
+    "body": "- b",
+    "rules": 1
+   }
+  ]
+ },
+ {
+  "name": "a longer fence needs a closer at least as long",
+  "text": "## Fence\n````\n```\n## inside\n````\n- after\n",
+  "groups": [
+   {
+    "heading": "Fence",
+    "body": "````\n```\n## inside\n````\n- after",
+    "rules": 1
+   }
+  ]
+ },
+ {
+  "name": "a fence left open runs to the end",
+  "text": "## Open fence\n```\n## Inside\n- x\n",
+  "groups": [
+   {
+    "heading": "Open fence",
+    "body": "```\n## Inside\n- x",
+    "rules": 0
+   }
+  ]
+ },
+ {
+  "name": "a comment across lines hides what it holds",
+  "text": "## Seen\n- a\n<!-- ## Hidden\n- hidden rule\n-->\n- b\n## Two\n- c\n",
+  "groups": [
+   {
+    "heading": "Seen",
+    "body": "- a\n\n- b",
+    "rules": 2
+   },
+   {
+    "heading": "Two",
+    "body": "- c",
+    "rules": 1
+   }
+  ]
+ },
+ {
+  "name": "a comment left open hides the rest",
+  "text": "## Open\n- a\n<!-- never closed\n## Lost\n- gone\n",
+  "groups": [
+   {
+    "heading": "Open",
+    "body": "- a",
+    "rules": 1
+   }
+  ]
+ },
+ {
+  "name": "comments inside a line",
+  "text": "## A <!-- note -->\n- a <!-- why --> b\n",
+  "groups": [
+   {
+    "heading": "A",
+    "body": "- a  b",
+    "rules": 1
+   }
+  ]
+ },
+ {
+  "name": "Windows and old Mac line ends",
+  "text": "## Windows\r\n- one\r\n- two\r\n\r\n## Lone\r- three\r",
+  "groups": [
+   {
+    "heading": "Windows",
+    "body": "- one\n- two",
+    "rules": 2
+   },
+   {
+    "heading": "Lone",
+    "body": "- three",
+    "rules": 1
+   }
+  ]
+ },
+ {
+  "name": "a title line is not shown",
+  "text": "# Rules\n\nIntro line.\n## Group\n- a\n# Another title\n- b\n",
+  "groups": [
+   {
+    "heading": null,
+    "body": "Intro line.",
+    "rules": 0
+   },
+   {
+    "heading": "Group",
+    "body": "- a\n- b",
+    "rules": 2
+   }
+  ]
+ },
+ {
+  "name": "a heading in Chinese with punctuation",
+  "text": "## 寫作：語氣 & \"quotes\" (v2)\n- 用短句。\n- Keep \"quotes\" straight.\n",
+  "groups": [
+   {
+    "heading": "寫作：語氣 & \"quotes\" (v2)",
+    "body": "- 用短句。\n- Keep \"quotes\" straight.",
+    "rules": 2
+   }
+  ]
+ },
+ {
+  "name": "nested and numbered lists",
+  "text": "## Lists\n- top\n  - nested\n    1. deep\n2) numbered\n* star\n+ plus\n-not a rule\n",
+  "groups": [
+   {
+    "heading": "Lists",
+    "body": "- top\n  - nested\n    1. deep\n2) numbered\n* star\n+ plus\n-not a rule",
+    "rules": 6
+   }
+  ]
+ },
+ {
+  "name": "an empty group and lookalike headings",
+  "text": "## Empty\n\n## Real\n### Sub\n- x\n##NoSpace\n",
+  "groups": [
+   {
+    "heading": "Real",
+    "body": "### Sub\n- x\n##NoSpace",
+    "rules": 1
+   }
+  ]
+ },
+ {
+  "name": "text before the first heading",
+  "text": "Lead line.\n- loose rule\n\n##   Spaced heading   \n- y\n",
+  "groups": [
+   {
+    "heading": null,
+    "body": "Lead line.\n- loose rule",
+    "rules": 1
+   },
+   {
+    "heading": "Spaced heading",
+    "body": "- y",
+    "rules": 1
+   }
+  ]
+ },
+ {
+  "name": "the same heading twice",
+  "text": "## Same\n- a\n## Same\n- b\n",
+  "groups": [
+   {
+    "heading": "Same",
+    "body": "- a",
+    "rules": 1
+   },
+   {
+    "heading": "Same",
+    "body": "- b",
+    "rules": 1
+   }
+  ]
+ }
+]

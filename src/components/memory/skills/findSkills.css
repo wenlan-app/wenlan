@@ -124,3 +124,12 @@ button.skills-tile-state { cursor: pointer; }
   .skills-list-filters::-webkit-scrollbar { display: none; }
   .skills-list-filters button { flex: none; }
 }
+/* Share a rule with the team: where it goes. */
+.share-rule-choices { display: grid; gap: 10px; }
+.share-rule-fieldset { display: grid; gap: 8px; margin: 0; padding: 0; border: 0; min-width: 0; }
+.share-rule-fieldset legend { padding: 0; margin-bottom: 4px; }
+.share-rule-choice { display: flex; align-items: center; gap: 8px; color: var(--mem-text); font-size: 14px; }
+.share-rule-choice:has(input:disabled) { color: var(--mem-text-secondary); }
+.share-rule-choice .find-skills-muted { margin-left: auto; }
+.share-rule-project { display: grid; gap: 4px; padding-left: 24px; }
+.rules-tile-share { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; }

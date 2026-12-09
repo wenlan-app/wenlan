@@ -787,3 +787,22 @@ pub struct TeamToolsOnServer {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
 }
+
+/// Approved Rules held by this team host.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TeamRulesShared {
+    pub team: String,
+    pub scopes: Vec<TeamRulesSharedScope>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TeamRulesSharedScope {
+    pub space: String,
+    pub markdown: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TeamRulesShareRequest {
+    pub space: String,
+    pub heading: String,
+}

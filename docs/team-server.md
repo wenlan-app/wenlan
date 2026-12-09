@@ -243,6 +243,20 @@ privately. The key stays after `#`, so a browser opening the link never sends
 it to the server. Older links without `/join` still work.
 
 `wenlan team status` shows the team, its Spaces and its people.
+On the computer that hosts the team, the owner can share one `##` group of
+their own rules with the team from its tile on the Rules page: everywhere
+(the team-wide Rules page) or in one team Space. The owner's one yes is the
+review, so teammates get it without reviewing; the owner's own rule stays
+where it is. "Stop sharing" on the team's tile takes it back. A share is
+refused, and nothing changes, while another change to that Rules page waits
+for a decision. From a terminal: `wenlan team rules shared` prints the team's
+approved Rules (never a waiting change), `wenlan team rules share --rule
+"Writing"` shares the group headed `## Writing` everywhere, and `wenlan team
+rules unshare --rule "Writing"` takes it back; add `--space Roadmap` for one
+team Space. Both ask once at a terminal and refuse AI tools. A shared rule
+becomes part of the team's approved Rules, as an accepted change does; this
+step sends nothing to teammates' computers by itself.
+
 `wenlan team update Amy --access Product` changes what someone can use,
 `wenlan team remove Amy` removes them, and `wenlan team new-key Amy` replaces
 a lost link. People are named by their name; when two people have the same

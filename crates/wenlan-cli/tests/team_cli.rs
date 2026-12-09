@@ -40,6 +40,9 @@ fn team_subcommands_help_exits_zero() {
         &["team", "rules", "proposals", "--help"][..],
         &["team", "rules", "propose", "--help"][..],
         &["team", "rules", "proposals", "decide", "--help"][..],
+        &["team", "rules", "shared", "--help"][..],
+        &["team", "rules", "share", "--help"][..],
+        &["team", "rules", "unshare", "--help"][..],
     ] {
         cli().args(args).assert().success();
     }
@@ -76,6 +79,11 @@ fn team_rules_refuse_an_ai_tool_before_the_daemon() {
             &["team", "rules", "proposals"][..],
             &["team", "rules", "propose", "--space", "Roadmap", rules][..],
             &["team", "rules", "proposals", "decide", "abc", "--accept"][..],
+            &["team", "rules", "shared"][..],
+            &["team", "rules", "share", "--rule", "Writing"][..],
+            &[
+                "team", "rules", "unshare", "--rule", "Writing", "--space", "Roadmap",
+            ][..],
         ] {
             let out = cli()
                 .env("WENLAN_HOST", "http://127.0.0.1:1")
@@ -186,6 +194,11 @@ fn team_rules_refuse_a_wenlan_space_pin() {
         &["team", "rules", "proposals"][..],
         &["team", "rules", "propose", "--space", "Roadmap", rules][..],
         &["team", "rules", "proposals", "decide", "abc", "--accept"][..],
+        &["team", "rules", "shared"][..],
+        &["team", "rules", "share", "--rule", "Writing"][..],
+        &[
+            "team", "rules", "unshare", "--rule", "Writing", "--space", "Roadmap",
+        ][..],
     ] {
         let out = cli()
             .env("WENLAN_HOST", "http://127.0.0.1:1")
@@ -220,6 +233,66 @@ fn team_rules_decide_needs_a_terminal() {
         .failure();
     let stderr = String::from_utf8_lossy(&out.get_output().stderr).to_string();
     assert!(stderr.contains("--accept|--reject"), "{stderr}");
+}
+
+/// Sharing and taking back are one yes each, so they need a person at a
+/// terminal too; the daemon is never asked (port 1 never answers).
+#[test]
+fn team_rules_share_needs_a_terminal() {
+    for args in [
+        &["team", "rules", "share", "--rule", "Writing"][..],
+        &[
+            "team", "rules", "unshare", "--rule", "Writing", "--space", "Roadmap",
+        ][..],
+    ] {
+        let out = cli()
+            .env("WENLAN_HOST", "http://127.0.0.1:1")
+            .args(args)
+            .assert()
+            .failure();
+        let stderr = String::from_utf8_lossy(&out.get_output().stderr).to_string();
+        assert!(
+            stderr.contains("answer y at its \"Type y to go on\" prompt"),
+            "{args:?}: {stderr}"
+        );
+    }
+}
+
+/// `shared` reads the host's approved Rules as the person, without a
+/// terminal, and prints each page under its name.
+#[test]
+fn team_rules_shared_reads_the_host_route() {
+    let data_root = tempfile::tempdir().unwrap();
+    std::fs::write(
+        wenlan_types::person_key::path_in(data_root.path()),
+        "ab".repeat(32),
+    )
+    .unwrap();
+    let health =
+        json!({"status":"ok","db_initialized":true,"version":"test","data_root":data_root.path()});
+    let (host, requests) = common::spawn_stub(vec![
+        ("GET /api/health", health.to_string()),
+        (
+            "GET /api/team/rules/shared",
+            json!({"team":"Fixture team","scopes":[
+                {"space":"everyone","markdown":"## Writing\n\n- Keep it short.\n"},
+                {"space":"Roadmap","markdown":""}
+            ]})
+            .to_string(),
+        ),
+    ]);
+    let (ok, stdout, stderr) =
+        run_with_data_root(&host, &["team", "rules", "shared"], data_root.path());
+    assert!(ok, "{stderr}");
+    assert!(stdout.contains("Team: Fixture team"), "{stdout}");
+    assert!(
+        stdout.contains("everyone\n## Writing\n\n- Keep it short."),
+        "{stdout}"
+    );
+    assert!(stdout.contains("Roadmap"), "{stdout}");
+    assert!(served(&requests)
+        .iter()
+        .any(|(line, _)| line == "GET /api/team/rules/shared"));
 }
 
 #[test]

@@ -1444,12 +1444,32 @@ pub fn host_decide(
     let (space, hosted) =
         target.ok_or_else(|| WenlanError::NotFound("team Rules proposal".into()))?;
     decide(&hosted, &owner.id, proposal, accept)?;
-    // The team-wide page renders only beside a Space's own Rules, so it is
-    // delivered when some bound Space has more than its empty seed.
-    let delivered = if hosted.project.is_some() {
-        renders_in_a_checkout(&hosted)
+    let note = if accept {
+        accepted_note(settings_path, &space, &hosted, &spaces)
     } else {
-        spaces.iter().try_fold(false, |found, other| {
+        None
+    };
+    Ok(TeamRulesHostDecision {
+        space,
+        accepted: accept,
+        note,
+    })
+}
+
+/// What an accept on `hosted` says when its Rules reach no repository's
+/// tool files; `None` when they do. `others` are the host's other Space
+/// pages: the team-wide page renders only beside a Space's own Rules, so it
+/// is delivered when some bound Space has more than its empty seed.
+fn accepted_note(
+    settings_path: &Path,
+    space: &str,
+    hosted: &HostedRules,
+    others: &[HostedRules],
+) -> Option<String> {
+    let delivered = if hosted.project.is_some() {
+        renders_in_a_checkout(hosted)
+    } else {
+        others.iter().try_fold(false, |found, other| {
             Ok(found || renders_in_a_checkout(other)?)
         })
     }
@@ -1458,10 +1478,10 @@ pub fn host_decide(
         log::warn!("[rulesync-team] could not tell where accepted Rules go: {error}");
         true
     });
-    let note = (accept && !delivered).then(|| {
+    (!delivered).then(|| {
         if let Some(project) = &hosted.project {
             let bound_without_origin = project.repo_id.is_none()
-                && repo_wiki::binding_at(&settings_path.with_file_name("repo-wiki.json"), &space)
+                && repo_wiki::binding_at(&settings_path.with_file_name("repo-wiki.json"), space)
                     .ok()
                     .flatten()
                     .is_some_and(|binding| binding.remote_url.as_deref().is_none_or(str::is_empty));
@@ -1474,11 +1494,6 @@ pub fn host_decide(
             UNBOUND_TEAM_NOTE
         }
         .to_string()
-    });
-    Ok(TeamRulesHostDecision {
-        space,
-        accepted: accept,
-        note,
     })
 }
 
@@ -1492,6 +1507,16 @@ fn host_owner(file: &TeamFile) -> Result<Member, ReviewError> {
 
 fn decide(hosted: &HostedRules, member: &str, id: &str, accept: bool) -> Result<(), ReviewError> {
     let _lock = hosted.lock()?;
+    decide_locked(hosted, member, id, accept)
+}
+
+/// [`decide`] for a caller that already holds `hosted`'s page lock.
+fn decide_locked(
+    hosted: &HostedRules,
+    member: &str,
+    id: &str,
+    accept: bool,
+) -> Result<(), ReviewError> {
     let history = hosted.history();
     let page_id = &hosted.page_id;
     if already_decided(&history, page_id, id) {
@@ -1551,4 +1576,718 @@ fn decide(hosted: &HostedRules, member: &str, id: &str, accept: bool) -> Result<
         &text,
     )?;
     Ok(())
+}
+
+// ── One of the person's own rule groups, shared with the team ──────────
+
+/// A group of rules as a tile on the Rules page shows it: the text under
+/// one `##` heading (or before the first heading), with comments left out.
+/// The same reading as `ruleGroups` in
+/// `src/components/memory/skills/RulesStoreList.tsx`; both are held to
+/// `tests/fixtures/rule_groups/cases.json`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RuleGroup {
+    pub heading: Option<String>,
+    pub body: String,
+    pub rules: usize,
+}
+
+/// A group as read, with the bytes of the original text it spans: from its
+/// heading line to the next heading line, or the end.
+struct ScannedGroup {
+    heading: Option<String>,
+    lines: Vec<String>,
+    rules: usize,
+    start: usize,
+    end: usize,
+}
+
+impl ScannedGroup {
+    fn shown(&self) -> RuleGroup {
+        RuleGroup {
+            heading: self.heading.clone(),
+            body: self.lines.join("\n").trim_matches(js_space).to_string(),
+            rules: self.rules,
+        }
+    }
+}
+
+/// JavaScript's `\s`, which the tile reading uses.
+fn js_space(c: char) -> bool {
+    c == '\u{feff}' || (c.is_whitespace() && c != '\u{85}')
+}
+
+/// The text with line ends made `\n` and comments (`<!-- … -->`, or one left
+/// open to the end) taken out, and for each of its bytes, plus its end,
+/// where that byte came from in `raw`.
+fn visible_text(raw: &str) -> (String, Vec<usize>) {
+    let mut text = String::with_capacity(raw.len());
+    let mut from = Vec::with_capacity(raw.len() + 1);
+    let mut at = 0;
+    while at < raw.len() {
+        let rest = &raw[at..];
+        if let Some(inside) = rest.strip_prefix("<!--") {
+            at = inside.find("-->").map_or(raw.len(), |end| at + 4 + end + 3);
+            continue;
+        }
+        if rest.starts_with("\r\n") {
+            text.push('\n');
+            from.push(at);
+            at += 2;
+            continue;
+        }
+        let Some(c) = rest.chars().next() else { break };
+        let before = text.len();
+        text.push(if c == '\r' { '\n' } else { c });
+        from.extend(std::iter::repeat_n(at, text.len() - before));
+        at += c.len_utf8();
+    }
+    from.push(raw.len());
+    (text, from)
+}
+
+/// The run of three or more backticks or tildes that opens or closes a fence.
+fn fence_marker(line: &str) -> Option<(char, usize)> {
+    let rest = line.trim_start_matches(js_space);
+    let first = rest.chars().next().filter(|c| *c == '`' || *c == '~')?;
+    let count = rest.chars().take_while(|c| *c == first).count();
+    (count >= 3).then_some((first, count))
+}
+
+fn heading_of(line: &str) -> Option<String> {
+    let rest = line.strip_prefix("##")?;
+    if !rest.starts_with(js_space) {
+        return None;
+    }
+    let text = rest.trim_start_matches(js_space);
+    if text.contains(['\u{2028}', '\u{2029}']) {
+        return None;
+    }
+    Some(text.trim_end_matches(js_space).to_string())
+}
+
+fn is_title(line: &str) -> bool {
+    line.strip_prefix('#')
+        .is_some_and(|rest| rest.starts_with(js_space))
+}
+
+fn is_rule(line: &str) -> bool {
+    let rest = line.trim_start_matches(js_space);
+    let rest = if let Some(after) = rest.strip_prefix(['-', '*', '+']) {
+        after
+    } else {
+        let digits = rest.len() - rest.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+        match rest[digits..].strip_prefix(['.', ')']) {
+            Some(after) if digits > 0 => after,
+            _ => return false,
+        }
+    };
+    rest.starts_with(js_space) && !rest.trim_start_matches(js_space).is_empty()
+}
+
+/// Every group in `raw`, empty ones included, with the bytes each spans.
+fn scan_groups(raw: &str) -> Vec<ScannedGroup> {
+    let (text, from) = visible_text(raw);
+    let mut groups = vec![ScannedGroup {
+        heading: None,
+        lines: Vec::new(),
+        rules: 0,
+        start: 0,
+        end: raw.len(),
+    }];
+    let mut fence: Option<(char, usize)> = None;
+    let mut line_start = 0;
+    for line in text.split('\n') {
+        let raw_start = from[line_start];
+        line_start += line.len() + 1;
+        let current = groups.last_mut().expect("the first group");
+        let marker = fence_marker(line);
+        if let Some((mark, length)) = fence {
+            if marker.is_some_and(|(found, count)| found == mark && count >= length) {
+                fence = None;
+            }
+            current.lines.push(line.to_string());
+            continue;
+        }
+        if marker.is_some() {
+            fence = marker;
+            current.lines.push(line.to_string());
+            continue;
+        }
+        if is_title(line) {
+            continue;
+        }
+        if let Some(heading) = heading_of(line) {
+            current.end = raw_start;
+            groups.push(ScannedGroup {
+                heading: Some(heading),
+                lines: Vec::new(),
+                rules: 0,
+                start: raw_start,
+                end: raw.len(),
+            });
+            continue;
+        }
+        if is_rule(line) {
+            current.rules += 1;
+        }
+        current.lines.push(line.to_string());
+    }
+    groups
+}
+
+/// The groups a Rules tile shows for `text`, in order.
+pub fn rule_groups(text: &str) -> Vec<RuleGroup> {
+    scan_groups(text)
+        .iter()
+        .map(ScannedGroup::shown)
+        .filter(|group| !group.body.is_empty())
+        .collect()
+}
+
+/// Why sharing or taking back a rule group was refused; nothing was written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShareRefusal {
+    /// No group in the person's rules has the heading.
+    NotInYourRules,
+    /// The person's rules have the heading more than once.
+    RepeatedInYourRules,
+    /// The group has no text under its heading.
+    EmptyInYourRules,
+    /// The group holds a line that looks like a password or key.
+    LooksLikeKey,
+    /// The team's page there already has the heading.
+    AlreadyShared,
+    /// The team's page there does not have the heading.
+    NotShared,
+    /// The team's page there has the heading more than once.
+    RepeatedThere,
+    /// A change to the team's page there waits for a decision.
+    DecideFirst,
+    /// The team's page there ends inside a fence or a comment, so a group
+    /// added or taken away would change the groups around it.
+    Unclean,
+}
+
+impl ShareRefusal {
+    /// The stable name a screen keys its own wording on.
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::NotInYourRules => "not_in_your_rules",
+            Self::RepeatedInYourRules => "repeated_in_your_rules",
+            Self::EmptyInYourRules => "empty_in_your_rules",
+            Self::LooksLikeKey => "looks_like_key",
+            Self::AlreadyShared => "already_shared",
+            Self::NotShared => "not_shared",
+            Self::RepeatedThere => "repeated_there",
+            Self::DecideFirst => "decide_first",
+            Self::Unclean => "unclean",
+        }
+    }
+
+    /// Whether the refusal is about the team's page rather than the request.
+    pub fn is_conflict(self) -> bool {
+        !matches!(
+            self,
+            Self::NotInYourRules
+                | Self::RepeatedInYourRules
+                | Self::EmptyInYourRules
+                | Self::LooksLikeKey
+        )
+    }
+
+    fn sentence(self, heading: &str, space: &str) -> String {
+        // A heading that looks like a key is not repeated back.
+        let name = if name_looks_secret(heading) {
+            "That rule".to_string()
+        } else {
+            format!("\"{heading}\"")
+        };
+        let place = if space == SPACE {
+            "everywhere".to_string()
+        } else if name_looks_secret(space) {
+            "in that Space".to_string()
+        } else {
+            format!("in \"{space}\"")
+        };
+        match self {
+            Self::NotInYourRules => format!("{name} is not in your rules."),
+            Self::RepeatedInYourRules => format!(
+                "{name} appears more than once in your rules. Give each its own heading, then share it."
+            ),
+            Self::EmptyInYourRules => format!("{name} has no rules under it in your rules."),
+            Self::LooksLikeKey => "That rule holds a line that looks like a password or key, so it is not shared.".to_string(),
+            Self::AlreadyShared => format!("{name} is already shared with the team {place}."),
+            Self::NotShared => format!("{name} is not shared with the team {place}."),
+            Self::RepeatedThere => format!(
+                "{name} appears more than once in the team's Rules {place}, so Wenlan cannot tell which to take back."
+            ),
+            Self::DecideFirst => format!(
+                "A change to the team's Rules {place} is waiting. Decide the waiting change first."
+            ),
+            Self::Unclean => format!(
+                "The team's Rules {place} end inside a code block or a comment, so {name} cannot be added or taken back on its own."
+            ),
+        }
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum ShareError {
+    #[error("{message}")]
+    Refused {
+        refusal: ShareRefusal,
+        message: String,
+    },
+    #[error(transparent)]
+    Review(#[from] ReviewError),
+}
+
+impl From<WenlanError> for ShareError {
+    fn from(error: WenlanError) -> Self {
+        Self::Review(error.into())
+    }
+}
+
+fn refused(refusal: ShareRefusal, heading: &str, space: &str) -> ShareError {
+    ShareError::Refused {
+        refusal,
+        message: refusal.sentence(heading, space),
+    }
+}
+
+/// The team's Rules the host keeps, as the share picker reads them.
+pub struct HostSharedRules {
+    pub team: String,
+    /// The team-wide page first, then each team Space with a Rules page,
+    /// with its approved text ("" for a page with no rules yet).
+    pub scopes: Vec<(String, String)>,
+}
+
+/// Call only after authenticating the person on the team host's loopback
+/// daemon. The approved text of each Rules page this host keeps; changes
+/// still waiting for a decision are not read.
+pub fn host_shared_rules(settings_path: &Path) -> Result<HostSharedRules, ReviewError> {
+    let path = team_path(settings_path);
+    let _authority = authority_lock(&path)?;
+    let file = team::read_team(&path)?;
+    host_owner(&file)?;
+    let info = file.info().ok_or(ReviewError::NotConfigured)?;
+    let mut scopes = Vec::new();
+    for space in host_scope_names(&file, settings_path)? {
+        let hosted = scope_rules_in(&file, settings_path, &space)?;
+        // The team-wide page is made by the first share when it has none.
+        if hosted.is_none() && space != SPACE {
+            continue;
+        }
+        let text = match hosted {
+            Some(hosted) => hosted
+                .head()?
+                .map(|head| head.page.body)
+                .unwrap_or_default(),
+            None => String::new(),
+        };
+        let entry = (space, text);
+        if entry.0 == SPACE {
+            scopes.insert(0, entry);
+        } else {
+            scopes.push(entry);
+        }
+    }
+    Ok(HostSharedRules {
+        team: info.name.unwrap_or_default(),
+        scopes,
+    })
+}
+
+/// Call only after authenticating the person on the team host's loopback
+/// daemon. Shares the group under `heading` in the person's own shared
+/// rules (`personal`, read under their rules lock) with the team: on the
+/// team-wide page (`everyone`) or a team Space's page. The text shared is
+/// what the person's tile shows: the heading and its rules, comments left
+/// out. The host's person says yes once: the change is proposed and
+/// accepted together.
+pub fn share_rule_group(
+    settings_path: &Path,
+    space: &str,
+    heading: &str,
+    personal: &str,
+) -> Result<TeamRulesHostDecision, ShareError> {
+    let (text, group) =
+        shared_text(personal, heading).map_err(|refusal| refused(refusal, heading, space))?;
+    change_group(settings_path, space, heading, Some((&text, group)))
+}
+
+/// The text shared for the group under `heading` in the person's rules
+/// `personal`, and how its tile reads: the heading, a blank line, then the
+/// rules as the tile shows them.
+fn shared_text(personal: &str, heading: &str) -> Result<(String, RuleGroup), ShareRefusal> {
+    let groups = scan_groups(personal);
+    let mut found = groups
+        .iter()
+        .filter(|group| !heading.is_empty() && group.heading.as_deref() == Some(heading));
+    let group = match (found.next(), found.next()) {
+        (None, _) => return Err(ShareRefusal::NotInYourRules),
+        (Some(_), Some(_)) => return Err(ShareRefusal::RepeatedInYourRules),
+        (Some(group), None) => group.shown(),
+    };
+    if group.body.is_empty() {
+        return Err(ShareRefusal::EmptyInYourRules);
+    }
+    let text = format!("## {heading}\n\n{}", group.body);
+    if check_markdown(&text).is_err() {
+        return Err(ShareRefusal::LooksLikeKey);
+    }
+    Ok((text, group))
+}
+
+/// Call only after authenticating the person on the team host's loopback
+/// daemon. Takes the group under `heading` off the team's page for
+/// `space`, leaving the groups around it as they were.
+pub fn unshare_rule_group(
+    settings_path: &Path,
+    space: &str,
+    heading: &str,
+) -> Result<TeamRulesHostDecision, ShareError> {
+    change_group(settings_path, space, heading, None)
+}
+
+/// Whether the team's page `body` refuses the heading: a share needs it
+/// absent, a take-back needs it there once.
+fn heading_refusal(body: &str, heading: &str, sharing: bool) -> Option<ShareRefusal> {
+    let there = scan_groups(body)
+        .iter()
+        .filter(|group| group.heading.as_deref() == Some(heading))
+        .count();
+    match (sharing, there) {
+        (true, 0) | (false, 1) => None,
+        (true, _) => Some(ShareRefusal::AlreadyShared),
+        (false, 0) => Some(ShareRefusal::NotShared),
+        (false, _) => Some(ShareRefusal::RepeatedThere),
+    }
+}
+
+/// The team's page `body` with the group `share` (its text and how its tile
+/// reads) added at the end, or with the group under `heading` taken out
+/// when `share` is `None`. Every other group reads as before, or the change
+/// is refused.
+fn changed_page(
+    body: &str,
+    heading: &str,
+    share: Option<(&str, RuleGroup)>,
+) -> Result<String, ShareRefusal> {
+    if let Some(refusal) = heading_refusal(body, heading, share.is_some()) {
+        return Err(refusal);
+    }
+    let mut expected = rule_groups(body);
+    let next = match share {
+        Some((text, group)) => {
+            expected.push(group);
+            if body.trim().is_empty() {
+                format!("{text}\n")
+            } else {
+                format!("{}\n\n{text}\n", body.trim_end())
+            }
+        }
+        None => {
+            expected.retain(|shown| shown.heading.as_deref() != Some(heading));
+            let groups = scan_groups(body);
+            let group = groups
+                .iter()
+                .find(|group| group.heading.as_deref() == Some(heading))
+                .ok_or(ShareRefusal::NotShared)?;
+            let (prefix, suffix) = (&body[..group.start], &body[group.end..]);
+            if suffix.is_empty() {
+                let kept = prefix.trim_end();
+                if kept.is_empty() {
+                    String::new()
+                } else {
+                    format!("{kept}\n")
+                }
+            } else {
+                format!("{prefix}{suffix}")
+            }
+        }
+    };
+    // Only the one group changes; anything else (an open fence or comment
+    // at the end of the page) is refused rather than written.
+    if rule_groups(&next) != expected {
+        return Err(ShareRefusal::Unclean);
+    }
+    Ok(next)
+}
+
+fn change_group(
+    settings_path: &Path,
+    space: &str,
+    heading: &str,
+    share: Option<(&str, RuleGroup)>,
+) -> Result<TeamRulesHostDecision, ShareError> {
+    let path = team_path(settings_path);
+    {
+        let _authority = authority_lock(&path)?;
+        let file = team::read_team(&path)?;
+        host_owner(&file)?;
+        if !host_scope_names(&file, settings_path)?
+            .iter()
+            .any(|name| name == space)
+        {
+            return Err(ReviewError::NotConfigured.into());
+        }
+    }
+    if share.is_some() {
+        // A page with no version yet gets its empty first one; a refusal
+        // below leaves that seed, which renders nothing.
+        ensure_library_masters(settings_path, space)?;
+        ensure_hosted_master(settings_path, space)?;
+    }
+    let _authority = authority_lock(&path)?;
+    if share.is_none() {
+        // Nothing is shared where no page exists, and nothing is made.
+        let file = team::read_team(&path)?;
+        let page = scope_rules_in(&file, settings_path, space)?;
+        if page
+            .map(|page| page.head())
+            .transpose()?
+            .flatten()
+            .is_none()
+        {
+            return Err(refused(ShareRefusal::NotShared, heading, space));
+        }
+    }
+    let (hosted, owner) = review_authority(&path, settings_path, space, None)?;
+    let _lock = hosted.lock()?;
+    let head = hosted.head()?.ok_or(ReviewError::NotConfigured)?;
+    let body = &head.page.body;
+    let sharing = share.is_some();
+    if let Some(refusal) = heading_refusal(body, heading, sharing) {
+        return Err(refused(refusal, heading, space));
+    }
+    // The person decides what already waits before this change joins it.
+    if !pending_with_kind(&hosted).is_empty() {
+        return Err(refused(ShareRefusal::DecideFirst, heading, space));
+    }
+    let next =
+        changed_page(body, heading, share).map_err(|refusal| refused(refusal, heading, space))?;
+    let proposal = write_proposal(
+        &hosted.folder,
+        &hosted.page_id,
+        &owner.id,
+        version::AuthorKind::Person,
+        &head.sha,
+        &next,
+        &now(),
+    )?;
+    decide_locked(&hosted, &owner.id, &proposal, true)?;
+    let file = team::read_team(&path)?;
+    let mut others = Vec::new();
+    for name in host_scope_names(&file, settings_path)? {
+        if name != space && name != SPACE {
+            if let Some(other) = scope_rules_in(&file, settings_path, &name)? {
+                others.push(other);
+            }
+        }
+    }
+    Ok(TeamRulesHostDecision {
+        space: space.to_string(),
+        accepted: true,
+        note: accepted_note(settings_path, space, &hosted, &others),
+    })
+}
+
+#[cfg(test)]
+mod share_group_tests {
+    use super::*;
+
+    #[derive(Deserialize)]
+    struct Case {
+        name: String,
+        text: String,
+        groups: Vec<RuleGroup>,
+    }
+
+    /// The daemon reads a rules text into the same groups as the Rules
+    /// page's tiles (`ruleGroups`, checked against the same cases).
+    #[test]
+    fn rule_groups_read_like_the_rules_tiles() {
+        let cases: Vec<Case> =
+            serde_json::from_str(include_str!("../tests/fixtures/rule_groups/cases.json"))
+                .expect("cases parse");
+        assert!(cases.len() >= 10);
+        for case in cases {
+            assert_eq!(rule_groups(&case.text), case.groups, "{}", case.name);
+        }
+    }
+
+    fn share(body: &str, personal: &str, heading: &str) -> Result<String, ShareRefusal> {
+        let (text, group) = shared_text(personal, heading)?;
+        changed_page(body, heading, Some((&text, group)))
+    }
+
+    fn unshare(body: &str, heading: &str) -> Result<String, ShareRefusal> {
+        changed_page(body, heading, None)
+    }
+
+    const PERSONAL: &str = "# My rules\n\n## Writing\n- Keep it short. <!-- my own note -->\n```md\n## not a heading\n```\n\n## 寫作：語氣 & \"quotes\" (v2)\n- 用短句。\n  - Nested.\n";
+
+    #[test]
+    fn share_onto_an_empty_page_is_what_the_tile_shows() {
+        let next = share("", PERSONAL, "Writing").unwrap();
+        assert_eq!(
+            next,
+            "## Writing\n\n- Keep it short. \n```md\n## not a heading\n```\n"
+        );
+        let groups = rule_groups(&next);
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0].heading.as_deref(), Some("Writing"));
+        assert!(!next.contains("my own note"), "a comment stays private");
+    }
+
+    #[test]
+    fn share_a_cjk_heading_after_the_rules_already_there() {
+        let page = "## Team\n- Review every change.\n";
+        let next = share(page, PERSONAL, "寫作：語氣 & \"quotes\" (v2)").unwrap();
+        assert_eq!(
+            next,
+            "## Team\n- Review every change.\n\n## 寫作：語氣 & \"quotes\" (v2)\n\n- 用短句。\n  - Nested.\n"
+        );
+    }
+
+    #[test]
+    fn share_refuses_a_heading_the_page_already_has() {
+        let page = "## Writing\n- Something else.\n";
+        assert_eq!(
+            share(page, PERSONAL, "Writing"),
+            Err(ShareRefusal::AlreadyShared)
+        );
+        // Even when the page's group under it is empty.
+        assert_eq!(
+            share("## Writing\n", PERSONAL, "Writing"),
+            Err(ShareRefusal::AlreadyShared)
+        );
+        // A heading inside the page's code block is not one.
+        let fenced = "## Other\n```\n## Writing\n```\n";
+        assert!(share(fenced, PERSONAL, "Writing").is_ok());
+    }
+
+    #[test]
+    fn share_refuses_what_the_tile_would_not_show() {
+        assert_eq!(
+            shared_text(PERSONAL, "Missing").unwrap_err(),
+            ShareRefusal::NotInYourRules
+        );
+        assert_eq!(
+            shared_text(PERSONAL, "not a heading").unwrap_err(),
+            ShareRefusal::NotInYourRules,
+            "a heading inside a code block is not a group"
+        );
+        assert_eq!(
+            shared_text("<!-- ## Hidden\n- x -->\n", "Hidden").unwrap_err(),
+            ShareRefusal::NotInYourRules
+        );
+        assert_eq!(
+            shared_text("## \n- x\n", "").unwrap_err(),
+            ShareRefusal::NotInYourRules
+        );
+        assert_eq!(
+            shared_text("## Same\n- a\n## Same\n- b\n", "Same").unwrap_err(),
+            ShareRefusal::RepeatedInYourRules
+        );
+        assert_eq!(
+            shared_text("## Empty\n<!-- only a note -->\n## Next\n- x\n", "Empty").unwrap_err(),
+            ShareRefusal::EmptyInYourRules
+        );
+    }
+
+    #[test]
+    fn share_refuses_a_rule_that_looks_like_a_key() {
+        let personal = "## Deploy\n- API_KEY=sk-abcdefghijklmnopqrstuvwxyz1234567890\n";
+        assert_eq!(
+            shared_text(personal, "Deploy").unwrap_err(),
+            ShareRefusal::LooksLikeKey
+        );
+        // The refusal does not repeat the key back.
+        let message = ShareRefusal::LooksLikeKey.sentence("Deploy", SPACE);
+        assert!(!message.contains("sk-"), "{message}");
+    }
+
+    #[test]
+    fn unshare_leaves_the_neighbours_as_they_were() {
+        let page = "## First\n- a\n\n## Middle\n- b\n```\n## not a heading\n```\n\n## Last\n- c\n";
+        assert_eq!(
+            unshare(page, "Middle").unwrap(),
+            "## First\n- a\n\n## Last\n- c\n"
+        );
+        assert_eq!(
+            unshare(page, "First").unwrap(),
+            "## Middle\n- b\n```\n## not a heading\n```\n\n## Last\n- c\n"
+        );
+        assert_eq!(
+            unshare(page, "Last").unwrap(),
+            "## First\n- a\n\n## Middle\n- b\n```\n## not a heading\n```\n"
+        );
+        assert_eq!(unshare("## Only\n- a\n", "Only").unwrap(), "");
+        // Text before the first heading stays.
+        assert_eq!(
+            unshare("Lead line.\n\n## Only\n- a\n", "Only").unwrap(),
+            "Lead line.\n"
+        );
+    }
+
+    #[test]
+    fn unshare_refuses_a_heading_not_there_once() {
+        assert_eq!(unshare("## A\n- a\n", "B"), Err(ShareRefusal::NotShared));
+        assert_eq!(unshare("", "B"), Err(ShareRefusal::NotShared));
+        assert_eq!(
+            unshare("```\n## B\n```\n", "B"),
+            Err(ShareRefusal::NotShared)
+        );
+        assert_eq!(
+            unshare("## B\n- a\n## B\n- b\n", "B"),
+            Err(ShareRefusal::RepeatedThere)
+        );
+    }
+
+    #[test]
+    fn share_then_unshare_then_share_again() {
+        let page = "## Team\n- Review every change.\n";
+        let shared = share(page, PERSONAL, "Writing").unwrap();
+        let back = unshare(&shared, "Writing").unwrap();
+        assert_eq!(back, page);
+        assert_eq!(share(&back, PERSONAL, "Writing").unwrap(), shared);
+    }
+
+    #[test]
+    fn a_page_ending_inside_a_code_block_is_refused() {
+        // The group would land inside the open block and change nothing shown.
+        assert_eq!(
+            share("## Team\n```\n- open\n", PERSONAL, "Writing"),
+            Err(ShareRefusal::Unclean)
+        );
+        assert_eq!(
+            share("## Team\n- a\n<!-- open note\n", PERSONAL, "Writing"),
+            Err(ShareRefusal::Unclean)
+        );
+    }
+
+    #[test]
+    fn refusals_say_where() {
+        assert_eq!(
+            ShareRefusal::AlreadyShared.sentence("Writing", SPACE),
+            "\"Writing\" is already shared with the team everywhere."
+        );
+        assert_eq!(
+            ShareRefusal::NotShared.sentence("Writing", "Roadmap"),
+            "\"Writing\" is not shared with the team in \"Roadmap\"."
+        );
+        assert_eq!(
+            ShareRefusal::DecideFirst.sentence("Writing", "Roadmap"),
+            "A change to the team's Rules in \"Roadmap\" is waiting. Decide the waiting change first."
+        );
+        assert_eq!(
+            ShareRefusal::NotInYourRules
+                .sentence("api-key: w79wxza928af410e9c4f36xdpycb01h6", SPACE),
+            "That rule is not in your rules."
+        );
+    }
 }

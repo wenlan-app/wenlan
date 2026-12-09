@@ -17,6 +17,26 @@ use crate::output::{print_json, ResolvedFormat};
 
 #[derive(Subcommand)]
 pub enum TeamRulesCmd {
+    /// Show the approved text of each Rules page this team host keeps.
+    Shared,
+    /// Share one `##` group of your own rules with the team, after you type yes.
+    Share {
+        /// The group's heading, without `##`.
+        #[arg(long, value_name = "HEADING")]
+        rule: String,
+        /// A team Space, or `everyone` for the whole team.
+        #[arg(long, value_name = "NAME", default_value = "everyone")]
+        space: String,
+    },
+    /// Take a shared group back off the team's Rules, after you type yes.
+    Unshare {
+        /// The group's heading, without `##`.
+        #[arg(long, value_name = "HEADING")]
+        rule: String,
+        /// A team Space, or `everyone` for the whole team.
+        #[arg(long, value_name = "NAME", default_value = "everyone")]
+        space: String,
+    },
     /// List the changes to the team's Rules waiting for review.
     Proposals {
         #[command(subcommand)]
@@ -51,10 +71,13 @@ pub enum TeamRulesProposalsCmd {
 }
 
 impl TeamRulesCmd {
-    /// `propose --space` is this command's own argument, not the global
-    /// Space selection.
+    /// `--space` of `propose`, `share` and `unshare` is the command's own
+    /// argument, not the global Space selection.
     pub fn names_a_space(&self) -> bool {
-        matches!(self, Self::Propose { .. })
+        matches!(
+            self,
+            Self::Propose { .. } | Self::Share { .. } | Self::Unshare { .. }
+        )
     }
 
     /// Preflight before the CLI contacts the daemon.
@@ -68,7 +91,8 @@ impl TeamRulesCmd {
                 self,
                 Self::Proposals {
                     command: Some(TeamRulesProposalsCmd::Decide { .. })
-                }
+                } | Self::Share { .. }
+                    | Self::Unshare { .. }
             ) || (io::stdin().is_terminal() && io::stdout().is_terminal()),
             "{NEEDS_A_TERMINAL}"
         );
@@ -83,6 +107,31 @@ pub async fn run(
     command: TeamRulesCmd,
 ) -> Result<()> {
     match command {
+        TeamRulesCmd::Shared => {
+            let shared = client.team_rules_shared().await?;
+            if !quiet {
+                match format {
+                    ResolvedFormat::Json => print_json(&shared)?,
+                    ResolvedFormat::Table => {
+                        println!("Team: {}", one_line(&shared.team));
+                        for scope in shared.scopes {
+                            println!(
+                                "\n{}\n{}",
+                                one_line(&scope.space),
+                                printable(&scope.markdown)
+                            );
+                        }
+                    }
+                }
+            }
+            Ok(())
+        }
+        TeamRulesCmd::Share { rule, space } => {
+            change_share(client, format, &rule, &space, true).await
+        }
+        TeamRulesCmd::Unshare { rule, space } => {
+            change_share(client, format, &rule, &space, false).await
+        }
         TeamRulesCmd::Propose { space, file } => {
             let markdown = std::fs::read_to_string(file)?;
             let id = client
@@ -165,6 +214,60 @@ pub async fn run(
     }
 }
 
+async fn change_share(
+    client: &WenlanClient,
+    format: ResolvedFormat,
+    rule: &str,
+    space: &str,
+    share: bool,
+) -> Result<()> {
+    let shared = client.team_rules_shared().await?;
+    let place = where_on_team(space);
+    let question = if share {
+        format!(
+            "Share \"{}\" from your rules with the team {place}? Teammates get it without reviewing.",
+            one_line(rule)
+        )
+    } else {
+        format!(
+            "Take \"{}\" back off the team's Rules {place}?",
+            one_line(rule)
+        )
+    };
+    println!("Team: {}", one_line(&shared.team));
+    if !person_says_yes(&mut io::stdin().lock(), &mut io::stdout(), &question)? {
+        println!("Nothing changed.");
+        return Ok(());
+    }
+    let decision = client.team_rules_share(rule, space, share).await?;
+    match format {
+        ResolvedFormat::Json => print_json(&decision)?,
+        ResolvedFormat::Table => {
+            if share {
+                println!("Shared \"{}\" with the team {place}.", one_line(rule));
+            } else {
+                println!(
+                    "Took \"{}\" back off the team's Rules {place}.",
+                    one_line(rule)
+                );
+            }
+            if let Some(note) = &decision.note {
+                println!("{}", one_line(note));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// `everywhere`, or `in "Space"`, as the daemon's sentences say it.
+fn where_on_team(space: &str) -> String {
+    if space == wenlan_core::rulesync_team::SPACE {
+        "everywhere".into()
+    } else {
+        format!("in \"{}\"", one_line(space))
+    }
+}
+
 /// The daemon's refusal for a person who is not the team's owner on this
 /// computer is one generic sentence for every Rules action. Proposing is
 /// only open to the owner for now, so say that.
@@ -235,5 +338,48 @@ mod tests {
         );
         proposal.author_name = Some("Amy".into());
         assert!(describe(&proposal).contains("proposed by Amy"));
+    }
+}
+
+#[cfg(test)]
+mod share_command_tests {
+    use super::*;
+    use clap::Parser;
+
+    #[derive(Parser)]
+    struct Cli {
+        #[command(subcommand)]
+        command: TeamRulesCmd,
+    }
+
+    #[test]
+    fn share_and_unshare_name_their_own_space_and_refuse_an_ai_tool() {
+        for action in ["share", "unshare"] {
+            let cli = Cli::try_parse_from([
+                "rules",
+                action,
+                "--rule",
+                "Always test",
+                "--space",
+                "Roadmap",
+            ])
+            .unwrap();
+            assert!(cli.command.names_a_space());
+            assert!(cli.command.require_person(true).is_err());
+        }
+        let cli = Cli::try_parse_from(["rules", "share", "--rule", "Always test"]).unwrap();
+        let TeamRulesCmd::Share { space, .. } = &cli.command else {
+            panic!("share");
+        };
+        assert_eq!(space, wenlan_core::rulesync_team::SPACE);
+        let cli = Cli::try_parse_from(["rules", "shared"]).unwrap();
+        assert!(!cli.command.names_a_space());
+        assert!(cli.command.require_person(true).is_err());
+    }
+
+    #[test]
+    fn the_question_says_where() {
+        assert_eq!(where_on_team("everyone"), "everywhere");
+        assert_eq!(where_on_team("Roadmap"), "in \"Roadmap\"");
     }
 }

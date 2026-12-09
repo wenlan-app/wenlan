@@ -1571,6 +1571,58 @@ and wait for evidence that people need them.
   `team_rules_refuse_an_ai_tool_before_the_daemon`,
   `team_rules_list_and_propose_use_the_host_routes`, and
   `team_rules_decide_needs_a_terminal`.
+- **UX-RULE-SHARE-1** `shipped` On the computer that hosts a team, the owner
+  shares one `##` group of their own rules with the team from its tile on the
+  Rules page ("Share with team"), and takes it back from the team's tile
+  ("Stop sharing"). The dialog asks where: Everywhere (the team-wide Rules
+  page) or One project (one team Space). Teammates get it without reviewing:
+  the owner's one yes proposes and accepts the change under the same locks
+  and delivers it as an accepted proposal is delivered. What is shared is
+  exactly the group the tile shows. The team's own rules appear as tiles with
+  a team chip (the team's name, or team and Space). A computer that does not
+  host a team, or manages one on a server elsewhere, shows the page as
+  before. From the terminal: `wenlan team rules shared|share|unshare`, which
+  ask once at a terminal. Nothing goes to teammates' computers by itself, and
+  no AI tool can share or take back (the routes are person-only).
+  Tests `UX-RULE-SHARE-1` in `RulesPageOwnerShape.test.tsx`,
+  `rule_groups_read_like_the_rules_tiles` (with `ruleGroups.test.ts`, on the
+  same fixture), `share_onto_an_empty_page_is_what_the_tile_shows`,
+  `share_a_cjk_heading_after_the_rules_already_there`,
+  `unshare_leaves_the_neighbours_as_they_were`,
+  `share_then_unshare_then_share_again`,
+  `team_rules_share_onto_an_empty_team_page`,
+  `team_rules_share_on_a_space_page_and_the_team_wide_page`,
+  `team_rules_share_cjk_heading_and_take_back_between_neighbours`,
+  `team_rules_share_routes_answer_the_person_with_codes`,
+  `team_rules_routes_refuse_an_ai_tool`,
+  `share_and_unshare_name_their_own_space_and_refuse_an_ai_tool`,
+  `the_question_says_where`, `team_rules_share_needs_a_terminal`, and
+  `team_rules_shared_reads_the_host_route`.
+- **UX-RULE-SHARE-2** `shipped` A share that cannot be done is refused with
+  a plain reason and changes nothing: the rule is not in your rules, appears
+  more than once in your rules, looks like a password or key, is already
+  shared there, is not shared there, appears more than once there, the team's
+  rules there end inside a code block, a change there is waiting ("decide the
+  waiting change first"), the project is not a team Space or has no Rules page
+  yet, the Rules are kept on the team host, or only the person can do it. The
+  screen says each in the app's language, inside the dialog or by the tile;
+  an unknown case shows the daemon's own sentence. A personal tile whose
+  heading is already shared says where, and the dialog offers that place as
+  "Already shared"; with no team project, One project is off and says why.
+  Taking back a rule from a place with no Rules page yet says it is not
+  shared there and makes no page.
+  Tests `UX-RULE-SHARE-2` in `RulesPageOwnerShape.test.tsx`,
+  `share_refuses_a_heading_the_page_already_has`,
+  `share_refuses_what_the_tile_would_not_show`,
+  `share_refuses_a_rule_that_looks_like_a_key`,
+  `unshare_refuses_a_heading_not_there_once`,
+  `a_page_ending_inside_a_code_block_is_refused`, `refusals_say_where`,
+  `team_rules_share_refuses_a_heading_already_there`,
+  `team_rules_share_refuses_the_persons_own_rule`,
+  `team_rules_share_waits_for_a_pending_change`,
+  `team_rules_unshare_without_a_page_makes_none`,
+  `team_rules_share_names_only_team_spaces`, and
+  `team_rules_share_routes_refuse_a_computer_that_is_not_the_host`.
 - **UX-SKILL-10** `shipped` A rule the person writes themselves counts at
   once, with no model and no accept. On a page in a folder named Rules (規則,
   规则; any depth, any app language), each top-level bullet the person wrote is

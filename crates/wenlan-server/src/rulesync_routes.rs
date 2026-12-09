@@ -2514,6 +2514,17 @@ pub(crate) fn lock_within(lock: &fs::File, wait: std::time::Duration) -> Result<
     }
 }
 
+/// The person's own shared rules, read under their rules lock; empty when
+/// their rules were never set up.
+pub(crate) fn shared_rules_text() -> anyhow::Result<String> {
+    let setup = Setup::system()?;
+    let _lock = setup.lock_quick()?;
+    Ok(setup
+        .load_if_present()?
+        .map(|manifest| manifest.master.shared)
+        .unwrap_or_default())
+}
+
 pub(crate) struct Setup {
     pub(crate) home: PathBuf,
     pub(crate) data: PathBuf,

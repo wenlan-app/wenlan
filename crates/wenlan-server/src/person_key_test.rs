@@ -818,40 +818,66 @@ async fn team_rules_routes_refuse_an_ai_tool() {
         return;
     }
     let app = crate::router::build_router(state());
-    for (path, body) in [
-        ("/api/team/rules/proposals", "{}"),
+    for (method, path, body) in [
+        ("GET", "/api/team/rules/shared", ""),
         (
+            "POST",
+            "/api/team/rules/share",
+            r#"{"space":"everyone","heading":"Rule"}"#,
+        ),
+        (
+            "POST",
+            "/api/team/rules/unshare",
+            r#"{"space":"everyone","heading":"Rule"}"#,
+        ),
+        ("POST", "/api/team/rules/proposals", "{}"),
+        (
+            "POST",
             "/api/team/rules/propose",
             r#"{"space":"Roadmap","markdown":"- A rule"}"#,
         ),
         (
+            "POST",
             "/api/team/rules/proposals/abc/decision",
             r#"{"accept":true}"#,
         ),
     ] {
-        for identity in ["session", "agent"] {
+        for identity in ["session", "agent", "unproven"] {
             let mut request = HttpRequest::builder()
-                .method("POST")
+                .method(method)
                 .uri(path)
-                .header("content-type", "application/json")
-                .header(CALLER_HEADER, PERSON_CALLER_VALUE)
-                .header(PERSON_KEY_HEADER, test_key());
-            if identity == "agent" {
-                request = request.header("x-agent-name", "codex");
-            } else {
-                request = request.header(wenlan_types::SESSION_HEADER, "codex:fixture");
-            }
+                .header("content-type", "application/json");
+            request = match identity {
+                "agent" => request
+                    .header(CALLER_HEADER, PERSON_CALLER_VALUE)
+                    .header(PERSON_KEY_HEADER, test_key())
+                    .header("x-agent-name", "codex"),
+                "session" => request
+                    .header(CALLER_HEADER, PERSON_CALLER_VALUE)
+                    .header(PERSON_KEY_HEADER, test_key())
+                    .header(wenlan_types::SESSION_HEADER, "codex:fixture"),
+                // Says it is the person without the person's key.
+                _ => request.header(CALLER_HEADER, PERSON_CALLER_VALUE),
+            };
             let request = request.body(Body::from(body)).unwrap();
             let response = app.clone().oneshot(request).await.unwrap();
             let bytes = axum::body::to_bytes(response.into_body(), 65536)
                 .await
                 .unwrap();
             let answer: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            if identity == "unproven" {
+                assert!(!refusal(&answer).is_empty(), "{path} {identity}: {answer}");
+                continue;
+            }
             assert_eq!(
                 refusal(&answer),
                 "only the person using the daemon on this computer can review the team's Rules",
                 "{path} {identity}: {answer}"
             );
+            if path.contains("share") {
+                // The share screens key their own wording on the code.
+                assert_eq!(answer["code"], "only_person", "{path}: {answer}");
+            }
         }
     }
 }
