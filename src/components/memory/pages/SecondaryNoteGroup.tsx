@@ -6,7 +6,7 @@ import PageDetail from "../PageDetail";
 import { PageDraftEditor, type PageDraftEditorHandle } from "./PageDraftEditor";
 import { NoteGroupFrame } from "./NoteGroupFrame";
 import { NoteTabs } from "./NoteTabs";
-import { matchesNote, noteId, noteReadingKey, promoteNoteTab, reorderNoteTab, upsertNoteTab, type NoteTab, type NoteView } from "./noteTabState";
+import { matchesNote, noteId, noteReadingKey, promoteNoteTab as promoteTab, reorderNoteTab, upsertNoteTab as upsertTab, type PageTab, type NoteView } from "./noteTabState";
 import type { View } from "../navigation/viewState";
 import type { MarkdownEditorSelection } from "../editor/MarkdownEditor";
 import { ReferenceNavigationProvider } from "../links/ReferenceNavigationContext";
@@ -15,10 +15,14 @@ import { exampleWikiActive, useExampleWikiActive } from "../../../lib/exampleWik
 import { recordRecentPageVisit } from "../../../lib/recentPages";
 import { useTeamAccess } from "../../../web/teamAccess";
 
+// The second group holds pages only, so its tabs are never tile tabs.
+const upsertPageTab = (tabs: readonly PageTab[], view: NoteView) => upsertTab(tabs, view) as PageTab[];
+const promotePageTab = (tabs: readonly PageTab[], source: NoteView, next: NoteView) => promoteTab(tabs, source, next) as PageTab[];
+
 export interface SecondaryNoteGroupHandle {
   flush: () => Promise<boolean>;
   contains: (view: NoteView) => boolean;
-  open: (view: NoteView, tab?: NoteTab, commit?: () => boolean, beforeKey?: string | null) => Promise<boolean>;
+  open: (view: NoteView, tab?: PageTab, commit?: () => boolean, beforeKey?: string | null) => Promise<boolean>;
   reorder: (key: string, beforeKey: string | null) => void;
   move: (key: string, beforeKey: string | null) => Promise<void>;
   removePage: (pageId: string) => void;
@@ -32,7 +36,7 @@ interface Props {
   onNavigationIntent: () => void;
   onNavigate: (view: View) => void;
   onOpenNote: (view: NoteView) => void;
-  onMove: (tab: NoteTab, commit: () => boolean, beforeKey?: string | null) => Promise<boolean>;
+  onMove: (tab: PageTab, commit: () => boolean, beforeKey?: string | null) => Promise<boolean>;
   onPageDeleted?: (pageId: string) => void;
   movingNote?: boolean;
   readingPositions: Map<string, number>;
@@ -49,7 +53,7 @@ export const SecondaryNoteGroup = forwardRef<SecondaryNoteGroupHandle, Props>(fu
   const [mount] = useState(() => document.createElement("div"));
   mount.className = "secondary-note-group-mount";
   const root = useRef<HTMLDivElement>(null);
-  const [tabs, setTabs] = useState<NoteTab[]>([]);
+  const [tabs, setTabs] = useState<PageTab[]>([]);
   const tabsRef = useRef(tabs);
   const [view, setView] = useState<NoteView | null>(null);
   const viewRef = useRef(view);
@@ -70,13 +74,13 @@ export const SecondaryNoteGroup = forwardRef<SecondaryNoteGroupHandle, Props>(fu
     for (const [id, selection] of selections.current) sharedSelections.set(id, selection);
     selections.current = sharedSelections;
   }
-  const updateTabs = (next: NoteTab[]) => { tabsRef.current = next; setTabs(next); };
-  const show = (next: NoteView | null, incoming?: NoteTab) => {
+  const updateTabs = (next: PageTab[]) => { tabsRef.current = next; setTabs(next); };
+  const show = (next: NoteView | null, incoming?: PageTab) => {
     viewRef.current = next;
     setView(next);
     setReady(null);
     if (next) {
-      let updated = upsertNoteTab(tabsRef.current, next);
+      let updated = upsertPageTab(tabsRef.current, next);
       if (incoming) updated = updated.map(tab => matchesNote(tab, next) ? { ...tab, title: incoming.title } : tab);
       updateTabs(updated);
     }
@@ -130,12 +134,12 @@ export const SecondaryNoteGroup = forwardRef<SecondaryNoteGroupHandle, Props>(fu
         if (tab) draftIdentityByTab.current.delete(tab.key);
         viewRef.current = canonical;
         setView(canonical);
-        updateTabs(promoteNoteTab(tabsRef.current, current, canonical).map(item => matchesNote(item, canonical) ? { ...item, title: identity.publishedPage!.title } : item));
+        updateTabs(promotePageTab(tabsRef.current, current, canonical).map(item => matchesNote(item, canonical) ? { ...item, title: identity.publishedPage!.title } : item));
       }
       return true;
     } catch { return false; }
   };
-  const open = async (next: NoteView, incoming?: NoteTab, commit?: () => boolean, beforeKey?: string | null) => {
+  const open = async (next: NoteView, incoming?: PageTab, commit?: () => boolean, beforeKey?: string | null) => {
     // The example wiki is read-only: no draft opens inside it.
     if (exampleWikiActive() && next.kind === "page-draft") return false;
     onNavigationIntent();
@@ -159,7 +163,7 @@ export const SecondaryNoteGroup = forwardRef<SecondaryNoteGroupHandle, Props>(fu
   // its id or by the identity its editor reported), without flushing it.
   const removePage = (pageId: string) => {
     const current = viewRef.current;
-    const isGone = (tab: NoteTab) => noteId(tab.view) === pageId || draftIdentityByTab.current.get(tab.key) === pageId;
+    const isGone = (tab: PageTab) => noteId(tab.view) === pageId || draftIdentityByTab.current.get(tab.key) === pageId;
     const index = tabsRef.current.findIndex(isGone);
     if (index < 0) return;
     const currentGone = !!current && tabsRef.current.some(tab => isGone(tab) && matchesNote(tab, current));
@@ -186,7 +190,7 @@ export const SecondaryNoteGroup = forwardRef<SecondaryNoteGroupHandle, Props>(fu
     },
   }));
   useViewScroll(root, view ? noteReadingKey(view) : "empty", view?.kind !== "page" || ready === view, ".wiki-workspace-content", readingPositions);
-  const close = async (tab: NoteTab) => {
+  const close = async (tab: PageTab) => {
     if (movingNote) return;
     onNavigationIntent();
     const current = viewRef.current;
@@ -201,7 +205,7 @@ export const SecondaryNoteGroup = forwardRef<SecondaryNoteGroupHandle, Props>(fu
     updateTabs(remaining);
     if (active) show(remaining[Math.min(index, remaining.length - 1)]?.view ?? null);
   };
-  const transfer = async (tab: NoteTab, beforeKey?: string | null) => {
+  const transfer = async (tab: PageTab, beforeKey?: string | null) => {
     if (movingNote) return;
     onNavigationIntent();
     const token = Symbol("secondary-transfer"); intent.current = token;
@@ -228,7 +232,7 @@ export const SecondaryNoteGroup = forwardRef<SecondaryNoteGroupHandle, Props>(fu
     if (previous) {
       const tab = tabsRef.current.find(item => matchesNote(item, previous));
       if (tab) draftIdentityByTab.current.delete(tab.key);
-      updateTabs(promoteNoteTab(tabsRef.current, previous, next));
+      updateTabs(promotePageTab(tabsRef.current, previous, next));
     }
     show(next);
   };

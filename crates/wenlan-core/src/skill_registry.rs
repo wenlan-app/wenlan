@@ -629,14 +629,10 @@ pub fn runnable_files(files: &[SkillFile]) -> Vec<String> {
 // `my-additions.md`. A folder without `.wenlan/skill.json` is not one of
 // these and is never touched.
 
-/// `~/.wenlan`, the folder that holds `pages` (`<data root>` for an isolated
-/// run, so tests never reach the real one).
+/// `~/.wenlan`, the folder that holds `pages`: `<data root>` for an isolated
+/// run and a scratch folder for a test build, so neither reaches the real one.
 pub fn default_wenlan_root() -> PathBuf {
-    let pages = crate::config::default_pages_root();
-    pages
-        .parent()
-        .map(Path::to_path_buf)
-        .unwrap_or_else(|| PathBuf::from("."))
+    crate::config::wenlan_home()
 }
 
 /// The skills folder for one scope.

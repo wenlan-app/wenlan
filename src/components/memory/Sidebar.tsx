@@ -6,7 +6,6 @@ import { useQuery } from "@tanstack/react-query";
 import IdentityCard from "./IdentityCard";
 import { PrimaryNavigation, SIDEBAR_RECENT_LISTED, type RecentNavigationPage } from "./navigation/PrimaryNavigation";
 import { sectionCounts, useRecentPlaces, useRecentSectionPages, useSectionPages } from "./pages/useSectionPages";
-import { requestOpenRecentPlace } from "../../lib/recentPlaces";
 import { howIWorkPageTitle } from "./skills/howIWorkModel";
 import { rulePreview, storeRuleCount, storeRuleTiles, useRulesOverview } from "./skills/RulesStoreList";
 import { ReviewEnvironmentBadge } from "./navigation/ReviewEnvironmentBadge";
@@ -44,6 +43,9 @@ interface SidebarProps {
   readonly onNavigatePages?: () => void;
   readonly onNavigateSkills?: () => void;
   readonly onNavigateRules?: () => void;
+  /** Recent opens a skill or a rules tile as a tab, as it opens a page. */
+  readonly onOpenSkill?: (name: string) => void;
+  readonly onOpenRule?: (key: string, title: string) => void;
   readonly onNavigateSettings?: () => void;
   readonly onNavigateSpaces?: (create: boolean) => void;
   /** The Private / team switch, above everything; only for someone on a team. */
@@ -60,6 +62,7 @@ interface SidebarProps {
   /** Opens a Space listed under Recent. */
   readonly onOpenSpace?: (spaceId: string, spaceName: string) => void;
   readonly activePageId?: string | null;
+  readonly activeRecentTile?: { readonly kind: "skill" | "rule"; readonly id: string } | null;
 }
 
 function closeAfterNavigation<Arguments extends readonly unknown[]>(
@@ -97,6 +100,8 @@ export default function Sidebar({
   onNavigatePages,
   onNavigateSkills,
   onNavigateRules,
+  onOpenSkill,
+  onOpenRule,
   onNavigateSettings,
   onNavigateSpaces = () => {},
   switcher,
@@ -110,6 +115,7 @@ export default function Sidebar({
   onOpenPinnedPage,
   onOpenSpace,
   activePageId = null,
+  activeRecentTile = null,
 }: SidebarProps) {
   const web = isWebBuild();
   const teamMember = isTeamMemberMode();
@@ -153,10 +159,8 @@ export default function Sidebar({
     .map(({ visitedAt: _visitedAt, ...item }) => item);
   const openRecent = (item: RecentNavigationPage) => {
     if (item.kind === "space") onOpenSpace?.(item.id, item.title);
-    else if (item.kind === "skill" || item.kind === "rule") {
-      requestOpenRecentPlace({ kind: item.kind, id: item.id });
-      (item.kind === "skill" ? onNavigateSkills : onNavigateRules)?.();
-    }
+    else if (item.kind === "skill") onOpenSkill?.(item.id);
+    else if (item.kind === "rule") onOpenRule?.(item.id, item.title);
   };
   const asideRef = useRef<HTMLElement>(null);
   const overlay = presentation === "overlay";
@@ -250,6 +254,7 @@ export default function Sidebar({
             onOpenRecent={closeAfterNavigation(openRecent, closeOverlay)}
             pinnedPages={pinnedPages}
             activePinnedPageId={activePageId}
+            activeRecentTile={activeRecentTile}
             onOpenPinnedPage={closeAfterNavigation(onOpenPinnedPage, closeOverlay)}
             onUnpinPage={unpinPage}
             onMovePinnedPage={movePinnedPage}

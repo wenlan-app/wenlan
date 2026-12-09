@@ -445,9 +445,9 @@ const savedToolName = (id: string) => toolDisplayName(SAVED_SKILL_TOOLS[id] ?? i
 
 /** A new skill's text as it reads: its front matter (name and description,
  *  already on the row) left out, every line kept and wrapped, never cut. */
+export const skillBodyText = (text: string) => text.replace(/\r\n?/gu, "\n").replace(/^\uFEFF?---\n[\s\S]*?\n---\n?/u, "").replace(/^\n+/u, "").trimEnd();
 export function SkillText({ text }: { readonly text: string }) {
-  const body = text.replace(/\r\n?/gu, "\n").replace(/^\uFEFF?---\n[\s\S]*?\n---\n?/u, "").replace(/^\n+/u, "").trimEnd();
-  return <pre className="rules-need-skill-text" dir="auto">{body}</pre>;
+  return <pre className="rules-need-skill-text" dir="auto">{skillBodyText(text)}</pre>;
 }
 
 type SkillPreview = Extract<RulesSkillReviewResult, { status: "review_preview" }>;

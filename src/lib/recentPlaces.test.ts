@@ -1,12 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { describe, expect, it, vi } from "vitest";
 import {
-  OPEN_RECENT_PLACE_EVENT,
   RECENT_PLACES_STORAGE_KEY,
   readRecentPlaces,
   recordRecentPlace,
-  requestOpenRecentPlace,
-  takeRequestedPlace,
   type RecentPlacesStorage,
 } from "./recentPlaces";
 import { RECENT_PAGES_CHANGED_EVENT } from "./recentPages";
@@ -51,27 +48,5 @@ describe("recent skills and rules", () => {
     expect(heard).toHaveBeenCalledTimes(1);
     expect(readRecentPlaces().map(({ id }) => id)).toEqual(["release"]);
     localStorage.removeItem(RECENT_PLACES_STORAGE_KEY);
-  });
-
-  it("hands a requested tile to its own list once", () => {
-    const heard = vi.fn();
-    window.addEventListener(OPEN_RECENT_PLACE_EVENT, heard);
-    requestOpenRecentPlace({ kind: "rule", id: "shared-Git" });
-    window.removeEventListener(OPEN_RECENT_PLACE_EVENT, heard);
-    expect(heard).toHaveBeenCalledTimes(1);
-    expect(takeRequestedPlace("skill")).toBeNull();
-    expect(takeRequestedPlace("rule")).toBe("shared-Git");
-    expect(takeRequestedPlace("rule")).toBeNull();
-  });
-
-  it("forgets a request whose list never showed, so it opens nothing on a later visit", () => {
-    vi.useFakeTimers();
-    try {
-      requestOpenRecentPlace({ kind: "skill", id: "release" });
-      vi.advanceTimersByTime(11_000);
-      expect(takeRequestedPlace("skill")).toBeNull();
-    } finally {
-      vi.useRealTimers();
-    }
   });
 });

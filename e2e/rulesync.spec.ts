@@ -147,7 +147,7 @@ test("UX-SKILL-19, UX-SKILL-25 a real-shape setup: one list, the plan's Apply ta
   const allRules = ruleTiles.getByRole("button", { name: /^All · \d+$/ });
   const ruleCount = (await allRules.innerText()).match(/\d+$/)?.[0];
   await expect(directory.getByRole("heading", { level: 1 })).toHaveText(`Rules · ${ruleCount}`);
-  await expect(ruleTiles.getByRole("button", { name: /^Working together/ })).toContainText("Every tool");
+  await expect(ruleTiles.locator("li", { has: page.getByRole("button", { name: /^Working together/ }) })).toHaveAttribute("data-reach", "shared");
   await expect(directory).not.toContainText("orca-cli");
   await plan.getByRole("button", { name: "Apply" }).click();
   await expect(rows).toHaveCount(3);
@@ -185,15 +185,26 @@ test("UX-SKILL-42 the Skills page on a real-shape setup: skill rows, a new versi
   const all = tiles.getByRole("button", { name: "All · 39" });
   await expect(all).toHaveAttribute("aria-pressed", "true");
   await expect(tiles.locator(".skills-list-tiles > .skills-list-tile")).toHaveCount(39);
-  // A tile carries where the skill is held and opens its preview in place.
+  // A tile carries where the skill is held and opens as a tab, as a doc does.
   const orchestration = tiles.getByRole("button", { name: "Open orchestration" });
-  await expect(orchestration).toContainText("Only in Codex");
+  await expect(orchestration.getByRole("img", { name: "Only in Codex" })).toBeVisible();
+  await tiles.getByRole("searchbox").fill("orchestration");
   await orchestration.click();
-  await expect(orchestration).toHaveAttribute("aria-expanded", "true");
-  await expect(tiles.getByRole("region", { name: "orchestration" })).toContainText("Use when the work calls for orchestration.");
-  await orchestration.click();
-  await expect(tiles.getByRole("region", { name: "orchestration" })).toHaveCount(0);
+  const opened = page.locator(".tile-tab");
+  await expect(opened.getByRole("heading", { level: 1, name: "orchestration" })).toBeVisible();
+  await expect(page.getByRole("tab", { name: "orchestration" })).toHaveAttribute("aria-selected", "true");
+  await expect(opened).toContainText("Use when the work calls for orchestration.");
+  await expect(opened).toContainText("Only in Codex");
+  await expect(page.locator(".tile-panel, .skills-list-expanded")).toHaveCount(0);
+  // Back returns to the list, as it was.
+  await page.locator(".workspace-history-navigation").getByRole("button").first().click();
+  await expect(orchestration).toBeVisible();
+  await expect(orchestration).not.toHaveAttribute("aria-expanded", /.*/);
+  // The search is as it was left.
+  await expect(tiles.getByRole("searchbox")).toHaveValue("orchestration");
+  await tiles.getByRole("searchbox").fill("");
 
+  await tiles.getByRole("button", { name: "Tools", exact: true }).click();
   const claude = tiles.getByRole("button", { name: /^Claude Code · \d+$/ });
   const claudeCount = Number((await claude.innerText()).match(/\d+$/)?.[0]);
   expect(claudeCount).toBeGreaterThan(0);
@@ -205,15 +216,21 @@ test("UX-SKILL-42 the Skills page on a real-shape setup: skill rows, a new versi
   for (const name of ["last30days", "remotion-best-practices"]) {
     await tiles.getByRole("button", { name: `Use ${name} in all tools` }).click();
     await expect(directory.getByText(`${name} is now in every AI tool.`)).toBeVisible();
-    await expect(tiles.getByRole("button", { name: `Open ${name}` })).toContainText("Every tool");
+    await expect(tiles.locator("li", { has: page.getByRole("button", { name: `Open ${name}` }) })).toHaveAttribute("data-reach", "shared");
   }
-  await all.click();
+  await tiles.getByRole("button", { name: "All tools", exact: true }).click();
   await expect(all).toHaveAttribute("aria-pressed", "true");
   await expect(tiles.locator(".skills-list-tiles > .skills-list-tile")).toHaveCount(39);
-  await expect(tiles.getByRole("button", { name: "Open orca-cli" })).toContainText("Claude Code and Codex");
+  await expect(tiles.getByRole("button", { name: "Open orca-cli" }).getByRole("img", { name: "Only in Claude Code and Codex" })).toBeVisible();
 
   await directory.getByRole("button", { name: "Open acpx" }).click();
-  await expect(directory.getByRole("region", { name: "acpx" })).toContainText("1. Read what the person asked.");
+  const acpx = page.locator(".tile-tab");
+  await expect(acpx.getByRole("heading", { name: "acpx" })).toHaveCount(1);
+  await expect(acpx.getByRole("listitem").first()).toContainText("Read what the person asked.");
+  // Closing its tab shows the tab beside it, as closing a doc does.
+  await page.getByRole("button", { name: "Close acpx" }).click();
+  await expect(page.getByRole("tab", { name: "acpx" })).toHaveCount(0);
+  await expect(acpx.getByRole("heading", { level: 1, name: "orchestration" })).toBeVisible();
   expect(errors.pageErrors).toEqual([]);
 });
 

@@ -14,6 +14,7 @@ which tool a chip stands for.
 |---|---|---|---|---|---|---|
 | `claude-code` | simple-icons 16.38.0 | `claudecode` | CC0-1.0 | #D97757 | brand | brand |
 | `claude-desktop` | simple-icons 16.38.0 | `claude` | CC0-1.0 | #D97757 | brand | brand |
+| `muse-code` | simple-icons 16.38.0 | `meta` (Muse Code is Meta's coding agent; no Muse Code icon in either set) | CC0-1.0 | #0467DF | brand | text |
 | `cursor` | simple-icons 16.38.0 | `cursor` | CC0-1.0 | #000000 | text | text |
 | `windsurf` | simple-icons 16.38.0 | `windsurf` | CC0-1.0 | #0B100F | text | text |
 | `copilot-cli` | simple-icons 16.38.0 | `githubcopilot` | MIT (Primer Octicons, © GitHub Inc.) | #000000 | text | text |
@@ -29,7 +30,7 @@ which tool a chip stands for.
 | `gemini-cli` | @lobehub/icons-static-svg 1.103.0 | `geminicli` | MIT | #207CFE | brand | brand |
 | `chatgpt`, `openai-mcp` | @lobehub/icons-static-svg 1.103.0 | `openai` | MIT | #000000 | text | text |
 
-Tools with no logo here (`vscode`, `continue`, `muse-code`, and any tool the
+Tools with no logo here (`vscode`, `continue`, and any tool the
 daemon names that is not listed) show a neutral initial badge instead.
 
 Brand colours: simple-icons' `hex` for each icon (data/simple-icons.json in

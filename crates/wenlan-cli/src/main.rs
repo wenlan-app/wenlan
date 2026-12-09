@@ -407,6 +407,16 @@ fn main() -> anyhow::Result<ExitCode> {
                         None => Ok(ExitCode::SUCCESS),
                     }
                 })
+                .or_else(|error| {
+                    match client::connect_failure_line(&error, &client::origin_host_from_env()) {
+                        // Not running: one plain line, never the transport error.
+                        Some(line) => {
+                            eprintln!("Error: {line}");
+                            Ok(ExitCode::FAILURE)
+                        }
+                        None => Err(error),
+                    }
+                })
         })?
         .join()
         .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
@@ -890,12 +900,24 @@ async fn dispatch(cli: Cli) -> anyhow::Result<ExitCode> {
                     person: agent_name.is_none() && session.is_none(),
                     config_only,
                     finish,
+                    quiet: cli.quiet,
+                    agent_name: agent_name.clone(),
+                    explicit_session: cli.session.clone(),
                     format,
                 },
             )
             .await?
         }
-        Commands::Init => commands::init::run(&client, format, cli.quiet).await?,
+        Commands::Init => {
+            commands::init::run(
+                &client,
+                format,
+                cli.quiet,
+                agent_name.as_deref(),
+                cli.session.as_deref(),
+            )
+            .await?
+        }
         Commands::Start => {
             commands::service::run_background(commands::service::BackgroundCommand::On).await?
         }
@@ -936,7 +958,16 @@ async fn dispatch(cli: Cli) -> anyhow::Result<ExitCode> {
             commands::setup::run_enrichment(&client, command, format).await?
         }
         Commands::Connect(args) => {
-            if let Err(error) = commands::mcp::run_connect(&client, args, cli.quiet).await {
+            if let Err(error) = commands::mcp::run_connect(
+                &client,
+                args,
+                cli.quiet,
+                !cli.quiet,
+                agent_name.as_deref(),
+                cli.session.as_deref(),
+            )
+            .await
+            {
                 // A missing tool is one plain line, not an error chain.
                 if let Some(missing) = error.downcast_ref::<commands::mcp::ToolNotFound>() {
                     eprintln!("wenlan: {missing}");
@@ -1041,6 +1072,8 @@ async fn dispatch(cli: Cli) -> anyhow::Result<ExitCode> {
                 format,
                 cli.quiet,
                 effective_cli_space.as_deref(),
+                agent_name.as_deref(),
+                cli.session.as_deref(),
                 command,
             )
             .await?

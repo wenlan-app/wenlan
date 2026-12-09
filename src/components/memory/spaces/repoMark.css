@@ -1,0 +1,6 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
+.repo-mark { display: inline-flex; flex: none; align-items: center; gap: 5px; color: var(--mem-text-secondary); font: 12px var(--mem-font-body); vertical-align: -1px; }
+.repo-mark > svg { flex: none; }
+.space-dossier-repo { display: block; margin-top: 6px; }
+.space-dossier-repo:empty { display: none; }
+.skills-tile-where .repo-mark { margin-right: 4px; color: inherit; }

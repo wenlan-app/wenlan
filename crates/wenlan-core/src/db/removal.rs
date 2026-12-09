@@ -52,7 +52,7 @@ impl MemoryDB {
     /// Forget memory `source_id` so that it can be restored: its rows leave
     /// search, lists and page compiles, the Pages built from it are marked to
     /// rebuild, and one `forget` row naming `agent` is written to
-    /// `agent_activity` with `detail`. Nothing is deleted.
+    /// `agent_activity` with `detail`. Repeat observations are removed.
     pub async fn forget_memory(
         &self,
         source_id: &str,
@@ -75,6 +75,12 @@ impl MemoryDB {
             if live.is_empty() {
                 return Ok(ForgetOutcome::AlreadyForgotten);
             }
+            conn.execute(
+                "DELETE FROM preference_seen_again WHERE memory_id = ?1",
+                libsql::params![source_id],
+            )
+            .await
+            .map_err(db_err("forget_memory repeats"))?;
             let now = chrono::Utc::now().timestamp();
             for mut row in live {
                 let version = row.version + 1;

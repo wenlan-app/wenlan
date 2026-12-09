@@ -61,6 +61,13 @@ impl Fixture {
         Self::new_with_state_at(sources, page_root, None, configure).await
     }
 
+    pub(super) async fn new_default_page_root(page_root: PathBuf) -> Self {
+        Self::new_with_state(Vec::new(), Some(page_root), |state| {
+            state.lint_config = state.lint_config.clone().with_page_root_is_default(true);
+        })
+        .await
+    }
+
     async fn new_with_state_at(
         sources: Vec<Source>,
         page_root: Option<PathBuf>,

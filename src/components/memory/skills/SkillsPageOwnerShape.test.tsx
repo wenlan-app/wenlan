@@ -10,6 +10,8 @@ import { invoke } from "@tauri-apps/api/core";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { i18n } from "../../../i18n";
 import { SectionListPage } from "../pages/SectionListPage";
+import { SkillTabView } from "./TileTabView";
+import { readRecentPlaces } from "../../../lib/recentPlaces";
 import { createOwnerRulesFixture } from "../../../../preview/rulesOwnerFixture";
 import { shortVersion } from "./SkillsNeedYou";
 import { reviewItemTitles } from "./RulesSetupReviews";
@@ -25,9 +27,18 @@ const CONFLICT = 'HTTP POST /api/rules/setup/review/take-update returned 409 Con
 function mount(fixture: Fixture = createOwnerRulesFixture(), section: "skills" | "rules" = "skills") {
   mock.mockImplementation(async (command, args) => fixture(command, args as Record<string, unknown> | undefined, false));
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const handlers = { onBrowseFolder: vi.fn(), onCreatePage: vi.fn(), onOpenDraft: vi.fn(), onOpenPage: vi.fn(), onOpenPageId: vi.fn(), onOpenSkills: vi.fn() };
+  const handlers = { onBrowseFolder: vi.fn(), onCreatePage: vi.fn(), onOpenDraft: vi.fn(), onOpenPage: vi.fn(), onOpenPageId: vi.fn(), onOpenSkills: vi.fn(), onOpenSkill: vi.fn() };
   render(<QueryClientProvider client={client}><SectionListPage section={section} {...handlers} /></QueryClientProvider>);
   return handlers;
+}
+
+/** A skill opened as a tab, on the same setup. */
+function mountTab(name: string, fixture: Fixture = createOwnerRulesFixture()) {
+  mock.mockImplementation(async (command, args) => fixture(command, args as Record<string, unknown> | undefined, false));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const onBackToList = vi.fn();
+  render(<QueryClientProvider client={client}><SkillTabView name={name} onBackToList={onBackToList} /></QueryClientProvider>);
+  return { onBackToList };
 }
 
 const titles = (list: HTMLElement) => [...list.querySelectorAll(".rules-need-title")].map((title) => title.textContent);
@@ -78,10 +89,12 @@ describe("UX-SKILL-42: the Skills page", () => {
     expect(skillTiles().getAllByRole("listitem")).toHaveLength(39);
     expect(skillTiles().queryByRole("heading", { name: /Every AI tool|Only in one tool|In some tools/ })).toBeNull();
     // The tags reflect where the skills reached on disk.
-    expect(openSkill("acpx")).toHaveTextContent("Every tool");
-    expect(openSkill("harness-retro")).toHaveTextContent("Only in Claude Code");
-    expect(openSkill("orca-cli")).toHaveTextContent("Claude Code and Codex");
-    expect(openSkill("orchestration")).toHaveTextContent("Only in Codex");
+    expect(openSkill("acpx").querySelector(".skills-tile-where")).toBeNull();
+    expect(openSkill("acpx").closest("li")).toHaveAttribute("data-reach", "shared");
+    expect(openSkill("acpx").querySelector(".skills-tile-tag")).toBeNull();
+    expect(within(openSkill("harness-retro")).getByRole("img", { name: "Only in Claude Code" })).toBeInTheDocument();
+    expect(within(openSkill("orca-cli")).getByRole("img", { name: "Only in Claude Code and Codex" })).toBeInTheDocument();
+    expect(within(openSkill("orchestration")).getByRole("img", { name: "Only in Codex" })).toBeInTheDocument();
     // A skill that also has a page is listed once and counted once.
     expect(screen.getAllByText("handoff")).toHaveLength(1);
   });
@@ -90,10 +103,14 @@ describe("UX-SKILL-42: the Skills page", () => {
     mount();
     await screen.findByRole("heading", { level: 1, name: "Skills · 39" });
     const all = skillTiles().getByRole("button", { name: "All · 39", pressed: true });
+    await userEvent.click(skillTiles().getByRole("button", { name: "Tools" }));
     const codex = skillTiles().getByRole("button", { name: /^Codex · \d+$/, pressed: false });
     await userEvent.click(codex);
     expect(codex).toHaveAttribute("aria-pressed", "true");
-    expect(all).toHaveAttribute("aria-pressed", "false");
+    // A tool narrows the tiles; the first row still says All places.
+    const allTools = skillTiles().getByRole("button", { name: "All tools" });
+    expect(allTools).toHaveAttribute("aria-pressed", "false");
+    expect(all).toHaveAttribute("aria-pressed", "true");
     for (const name of ["acpx", "orca-cli", "orchestration"]) {
       expect(openSkill(name)).toBeVisible();
     }
@@ -107,8 +124,32 @@ describe("UX-SKILL-42: the Skills page", () => {
     expect(skillTiles().getByText("last30days")).toBeVisible();
     expect(skillTiles().queryByRole("button", { name: "Open orchestration" })).toBeNull();
     expect(screen.getByRole("heading", { level: 1, name: "Skills · 39" })).toBeInTheDocument();
+    await userEvent.click(allTools);
+    expect(allTools).toHaveAttribute("aria-pressed", "true");
+    expect(skillTiles().getAllByRole("listitem")).toHaveLength(39);
+    // Shared leaves out what Wenlan does not hold yet, what no tool's folder has and what only some tools have.
+    const everywhere = skillTiles().getByRole("button", { name: /^Shared · \d+$/ });
+    await userEvent.click(everywhere);
+    expect(everywhere).toHaveAttribute("aria-pressed", "true");
+    expect(all).toHaveAttribute("aria-pressed", "false");
+    const shown = skillTiles().getAllByRole("listitem");
+    expect(shown).toHaveLength(Number(/(\d+)$/.exec(everywhere.textContent ?? "")![1]));
+    expect(shown.every((tile) => tile.getAttribute("data-reach") === "shared")).toBe(true);
+    expect(skillTiles().queryByText("last30days")).toBeNull();
+    // Only some tools shows the tiles that carry tool logos, a local skill among them.
+    const some = skillTiles().getByRole("button", { name: /^Only some tools · \d+$/ });
+    await userEvent.click(some);
+    expect(some).toHaveAttribute("aria-pressed", "true");
+    const limited = skillTiles().getAllByRole("listitem");
+    const count = (chip: HTMLElement) => Number(/(\d+)$/.exec(chip.textContent ?? "")![1]);
+    expect(limited).toHaveLength(count(some));
+    expect(limited.every((tile) => tile.getAttribute("data-reach") === "some" && !tile.querySelector(".skills-tile-where"))).toBe(true);
+    expect(skillTiles().getByText("last30days")).toBeVisible();
+    // The chips together never count more than All.
+    const spaces = within(skillTiles().getByRole("group", { name: "Filter by where it applies" })).getAllByRole("button")
+      .filter((chip) => !/^(All|Shared|Only some tools|Tools)\b/.test(chip.textContent ?? "")).reduce((sum, chip) => sum + count(chip), 0);
+    expect(count(everywhere) + count(some) + spaces).toBeLessThanOrEqual(39);
     await userEvent.click(all);
-    expect(all).toHaveAttribute("aria-pressed", "true");
     expect(skillTiles().getAllByRole("listitem")).toHaveLength(39);
   });
 
@@ -137,6 +178,7 @@ describe("UX-SKILL-42: the Skills page", () => {
     expect(openSkill("harness-retro")).toBeVisible();
     await userEvent.clear(box);
     // With a tool chosen, the search stays inside that tool's skills.
+    await userEvent.click(skillTiles().getByRole("button", { name: "Tools" }));
     await userEvent.click(skillTiles().getByRole("button", { name: /^Codex · \d+$/ }));
     await userEvent.type(box, "harness-retro");
     expect(skillTiles().queryByRole("button", { name: "Open harness-retro" })).toBeNull();
@@ -525,7 +567,9 @@ describe("UX-SKILL-42: skills on this computer and a skill opened in place", () 
   it("UX-SKILL-42: a local skill names its tool, asks nothing, and one press gives it to every tool", async () => {
     mount();
     const row = await localLine("last30days");
-    expect(row).toHaveTextContent("Only in Claude Code");
+    // Wenlan does not hold it yet, so its tile does not say where it applies.
+    expect(row.querySelector(".skills-tile-where")).toBeNull();
+    expect(within(row).getByRole("img", { name: "Only in Claude Code" })).toBeInTheDocument();
     expect(screen.queryByText(/aren’t in Wenlan/)).toBeNull();
     await userEvent.click(within(row).getByRole("button", { name: "Use last30days in all tools" }));
     await waitFor(() => expect(mock).toHaveBeenCalledWith("skills_import_local", { names: ["last30days"] }));
@@ -533,7 +577,7 @@ describe("UX-SKILL-42: skills on this computer and a skill opened in place", () 
     expect(await screen.findByText("last30days is now in every AI tool.")).toBeInTheDocument();
     expect(document.querySelector('li[data-local][data-skill="last30days"]')).toBeNull();
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Skills · 39");
-    expect(openSkill("last30days")).toHaveTextContent("Every tool");
+    expect(openSkill("last30days").querySelector(".skills-tile-tag")).toBeNull();
     expect(skillTiles().getByRole("button", { name: "All · 39", pressed: true })).toBeInTheDocument();
   });
 
@@ -542,7 +586,7 @@ describe("UX-SKILL-42: skills on this computer and a skill opened in place", () 
     await localLine("last30days");
     const tile = (name: string) => openSkill(name).closest("li") as HTMLElement;
     // Kept in Codex only (a real setup: 32 of 38 skills sit in one tool).
-    expect(openSkill("codex-review")).toHaveTextContent("Only in Codex");
+    expect(within(openSkill("codex-review")).getByRole("img", { name: "Only in Codex" })).toBeInTheDocument();
     // A skill in every tool, in two tools, or with a card waiting has no press.
     for (const name of ["verify-agent-handoffs", "harness-retro", "changelog"]) {
       expect(within(tile(name)).queryByRole("button", { name: `Use ${name} in all tools` })).toBeNull();
@@ -550,7 +594,7 @@ describe("UX-SKILL-42: skills on this computer and a skill opened in place", () 
     await userEvent.click(within(tile("codex-review")).getByRole("button", { name: "Use codex-review in all tools" }));
     await waitFor(() => expect(mock).toHaveBeenCalledWith("skills_import_local", { names: ["codex-review"] }));
     expect(await screen.findByText("codex-review is now in every AI tool.")).toBeInTheDocument();
-    await waitFor(() => expect(openSkill("codex-review")).toHaveTextContent("Every tool"));
+    await waitFor(() => expect(openSkill("codex-review").querySelector(".skills-tile-tag")).toBeNull());
     expect(within(tile("codex-review")).queryByRole("button", { name: "Use codex-review in all tools" })).toBeNull();
     // Still one tile, still counted once.
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Skills · 39");
@@ -565,7 +609,7 @@ describe("UX-SKILL-42: skills on this computer and a skill opened in place", () 
     await userEvent.click(within(tile).getByRole("button", { name: "Use codex-review in all tools" }));
     expect(await within(tile).findByRole("alert")).toHaveTextContent(reason);
     expect(within(tile).getByRole("button", { name: "Use codex-review in all tools" })).toBeEnabled();
-    expect(openSkill("codex-review")).toHaveTextContent("Only in Codex");
+    expect(within(openSkill("codex-review")).getByRole("img", { name: "Only in Codex" })).toBeInTheDocument();
   });
 
   it("UX-SKILL-42: a skill saved for one tool has no Use in all tools on its tile", async () => {
@@ -577,7 +621,7 @@ describe("UX-SKILL-42: skills on this computer and a skill opened in place", () 
       return { ...held, skills: held.skills.map((skill) => skill.name === "hooks-setup" ? { ...skill, store: "saved" } : skill) };
     });
     await localLine("last30days");
-    expect(openSkill("hooks-setup")).toHaveTextContent("Only in Claude Code");
+    expect(within(openSkill("hooks-setup")).getByRole("img", { name: "Only in Claude Code" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Use hooks-setup in all tools" })).toBeNull();
     expect(screen.getByRole("button", { name: "Use subagent-design in all tools" })).toBeInTheDocument();
   });
@@ -663,32 +707,55 @@ describe("UX-SKILL-42: skills on this computer and a skill opened in place", () 
     expect(await within(row).findByRole("alert")).toHaveTextContent("Couldn’t add it: Only you, at this computer, can install, take in or remove skills.");
   });
 
-  it("UX-SKILL-42: pressing a skill opens it in place with what it does, where it came from and its text", async () => {
-    mount();
+  it("UX-SKILL-42: pressing a skill tile asks to open it as a tab; the list opens no panel and no row", async () => {
+    const handlers = mount();
     await needList();
-    const toggle = await screen.findByRole("button", { name: "Open orca-cli", expanded: false });
-    await userEvent.click(toggle);
-    const detail = await screen.findByRole("region", { name: "orca-cli" });
-    expect(toggle).toHaveAttribute("aria-expanded", "true");
-    expect(toggle).toHaveAttribute("aria-controls", detail.id);
-    expect(detail).toHaveTextContent("Use when the work calls for orca cli.");
-    expect(detail).toHaveTextContent("Taken in from your AI tools.");
-    expect(await within(detail).findByText(/1\. Read what the person asked\./)).toBeInTheDocument();
-    expect(detail).not.toHaveTextContent(/^---|name: orca-cli/m);
-    expect(detail).toHaveTextContent("It has 1 more file.");
-    // A skill from the tools has no Remove here; nothing was downloaded to show it.
-    expect(within(detail).queryByRole("button", { name: "Remove" })).toBeNull();
-    expect(calls("rules_setup_read_held_skill")).toEqual([["rules_setup_read_held_skill", { name: "orca-cli" }]]);
-    // Pressing it again closes it.
-    await userEvent.click(screen.getByRole("button", { name: "Open orca-cli" }));
+    const tile = await screen.findByRole("button", { name: "Open orca-cli" });
+    await userEvent.click(tile);
+    expect(handlers.onOpenSkill).toHaveBeenCalledExactlyOnceWith("orca-cli");
+    // Nothing opens beside or inside the list: no panel, no open state on the tile.
     expect(screen.queryByRole("region", { name: "orca-cli" })).toBeNull();
+    expect(tile).not.toHaveAttribute("aria-expanded");
+    expect(tile.closest("li")).not.toHaveAttribute("data-open");
+    expect(document.querySelector(".skills-list-tiles .skills-list-expanded, .tile-panel")).toBeNull();
+    expect(calls("rules_setup_read_held_skill")).toEqual([]);
+  });
+
+  it("UX-SKILL-42: a skill opened as a tab shows what it does, where it applies and its text read as Markdown, laid out as a doc page", async () => {
+    mountTab("orca-cli");
+    const title = await screen.findByRole("heading", { level: 1, name: "orca-cli" });
+    const tab = title.closest(".tile-tab") as HTMLElement;
+    expect(title).toHaveClass("page-detail-title");
+    expect(tab.querySelector(".reading-document-frame")).not.toBeNull();
+    expect(tab).toHaveTextContent("Claude Code and Codex");
+    expect(tab).toHaveTextContent("Use when the work calls for orca cli.");
+    expect(tab).toHaveTextContent("Taken in from your AI tools.");
+    // The text is Markdown read as elements, not a block of source.
+    expect((await within(tab).findAllByRole("listitem"))[0]).toHaveTextContent("Read what the person asked.");
+    // A first heading that only repeats the name is left out: the title says it once.
+    expect(within(tab).getAllByRole("heading", { name: "orca-cli" })).toHaveLength(1);
+    expect(tab.querySelector("pre")).toBeNull();
+    expect(tab).not.toHaveTextContent(/^---|name: orca-cli|# orca-cli|\*\*/m);
+    expect(tab).toHaveTextContent("It has 1 more file.");
+    // A skill from the tools has no Remove here; nothing was downloaded to show it.
+    expect(within(tab).queryByRole("button", { name: "Remove" })).toBeNull();
+    expect(calls("rules_setup_read_held_skill")).toEqual([["rules_setup_read_held_skill", { name: "orca-cli" }]]);
+    // No panel: nothing to close. Opening it puts it under Recent (UX-FIND-4).
+    expect(screen.queryByRole("button", { name: "Close" })).toBeNull();
+    expect(readRecentPlaces().map(({ kind, id }) => `${kind}:${id}`)).toEqual(["skill:orca-cli"]);
+  });
+
+  it("UX-SKILL-42: a skill opened as a tab that is no longer held says so once and offers the way back to the list", async () => {
+    const { onBackToList } = mountTab("renamed-away");
+    expect(await screen.findByText("This skill is no longer here.")).toBeInTheDocument();
+    expect(calls("rules_setup_read_held_skill")).toEqual([]);
+    await userEvent.click(screen.getByRole("button", { name: "Back to Skills" }));
+    expect(onBackToList).toHaveBeenCalledOnce();
   });
 
   it("UX-SKILL-42: an installed skill opens with the person's additions and Remove, which asks first", async () => {
-    mount();
-    await needList();
-    await userEvent.click(await screen.findByRole("button", { name: "Open frontend-design" }));
-    const detail = await screen.findByRole("region", { name: "frontend-design" });
+    mountTab("frontend-design");
+    const detail = (await screen.findByRole("heading", { level: 1, name: "frontend-design" })).closest(".tile-tab") as HTMLElement;
     expect(await within(detail).findByText("Installed from anthropics/skills.")).toBeInTheDocument();
     expect(within(detail).getByRole("textbox")).toBeInTheDocument();
     await userEvent.click(within(detail).getByRole("button", { name: "Remove" }));
@@ -697,13 +764,11 @@ describe("UX-SKILL-42: skills on this computer and a skill opened in place", () 
 
   it("UX-SKILL-13, UX-SKILL-42: a refused removal says why, and a reason Wenlan has no words for comes through as it is", async () => {
     const owner = createOwnerRulesFixture();
-    mount((command, args, clear) => {
+    mountTab("webapp-testing", (command, args, clear) => {
       if (command === "skills_remove") throw new Error("no skill by that name");
       return owner(command, args, clear);
     });
-    await needList();
-    await userEvent.click(await screen.findByRole("button", { name: "Open webapp-testing" }));
-    const detail = await screen.findByRole("region", { name: "webapp-testing" });
+    const detail = (await screen.findByRole("heading", { level: 1, name: "webapp-testing" })).closest(".tile-tab") as HTMLElement;
     await userEvent.click(await within(detail).findByRole("button", { name: "Remove" }));
     expect(await within(detail).findByRole("alert")).toHaveTextContent("Couldn't remove: no skill by that name");
   });

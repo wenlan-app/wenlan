@@ -6,8 +6,6 @@ import { exampleWikiActive } from "./exampleWiki/mode";
  *  They are not pages, so the page history never sees them; Recent reads
  *  both histories (with the Spaces one) as one list. */
 export const RECENT_PLACES_STORAGE_KEY = "wenlan:recent-places:v1";
-/** Fired on `window` when Recent asks a list to open one of its tiles. */
-export const OPEN_RECENT_PLACE_EVENT = "wenlan:open-recent-place";
 
 export type RecentPlaceKind = "skill" | "rule";
 
@@ -93,24 +91,4 @@ export function recordRecentPlace(place: Pick<RecentPlaceEntry, "kind" | "id" | 
   const now = runtime?.now ?? Date.now();
   const rest = readRecentPlaces(runtime).filter((entry) => !sameEntry(entry, place));
   writePlaces([{ kind: place.kind, id: place.id, title: place.title, visitedAt: now }, ...rest], runtime);
-}
-
-/** A request older than this was for a list that never showed (it failed
- *  to load); it must not open a tile on some later, unrelated visit. */
-const REQUEST_TTL_MS = 10_000;
-let pending: { kind: RecentPlaceKind; id: string; at: number } | null = null;
-
-/** Ask the Skills or Rules list to open one tile: now if it is showing,
- *  else when it next shows. */
-export function requestOpenRecentPlace(place: Pick<RecentPlaceEntry, "kind" | "id">): void {
-  pending = { kind: place.kind, id: place.id, at: Date.now() };
-  if (typeof window !== "undefined") window.dispatchEvent(new Event(OPEN_RECENT_PLACE_EVENT));
-}
-
-/** The tile Recent asked this list to open, once. */
-export function takeRequestedPlace(kind: RecentPlaceKind): string | null {
-  if (pending?.kind !== kind) return null;
-  const { id, at } = pending;
-  pending = null;
-  return Date.now() - at <= REQUEST_TTL_MS ? id : null;
 }

@@ -112,6 +112,11 @@ export function toolDot(standing: ToolStanding): ToolDot {
   return standing === "delivered" || standing === "connected" ? standing : "problem";
 }
 
+/** Whether a tool has a brand logo; without one a person sees its name, not a letter. */
+export function hasToolLogo(id: string): boolean {
+  return TOOL_LOGOS[id] !== undefined;
+}
+
 export function ToolMark({ id, badge }: { readonly id: string; readonly badge: string }) {
   const logo = TOOL_LOGOS[id];
   if (!logo) return <span className="rules-tools-badge" aria-hidden="true">{badge}</span>;

@@ -135,7 +135,7 @@ case "\$1" in
   cat-file) exit 0 ;;
 esac
 EOF
-  # cargo writes three fake binaries for this tree's sha. A sha listed in
+  # cargo writes four fake binaries for this tree's sha. A sha listed in
   # state/broken never comes up (and `background on` exits 1); state/foreign
   # makes the app's daemon take the port instead; state/damage makes the
   # failing start damage the data once; state/tagged builds a bare version.
@@ -175,6 +175,7 @@ serve \\\$WENLAN_PORT \$v "\\\$0"
 echo "\\\$WENLAN_DATA_DIR" >"$st/\\\$WENLAN_PORT.root"
 BIN
 printf '#!/usr/bin/env bash\n' >"\$out/wenlan-mcp"
+printf '#!/usr/bin/env bash\n' >"\$out/wenlan-tray"
 chmod +x "\$out"/*
 EOF
   cat >"$fb/curl" <<EOF
