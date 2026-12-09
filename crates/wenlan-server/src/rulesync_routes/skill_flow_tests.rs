@@ -612,4 +612,22 @@ fn ux_skill_49_a_brought_in_skill_goes_on_only_while_every_copy_is_unchanged() {
     assert_eq!(pending(&f).len(), 1);
     assert!(claude(&f).contains("A tool edited its own copy."));
     assert!(!claude(&f).contains("Hand job one"));
+
+    // Leaving its card out remembers the text even though Wenlan has not
+    // saved the skill: once the copies match again, the same text still asks.
+    let [card] = pending(&f).try_into().unwrap();
+    review(
+        &f,
+        &card.id,
+        wenlan_types::rulesync_skill::SkillReviewAction::Dismiss,
+    );
+    f.write(&format!(".claude/skills/{NAME}/SKILL.md"), &skill_md(FIRST));
+    skills::propose_for_test(
+        &f.setup,
+        "wenlan-cli",
+        &request("Hand job one to a helper.\n", &[]),
+    )
+    .unwrap();
+    assert!(!flow(&f), "a left-out text must ask again");
+    assert!(!claude(&f).contains("Hand job one"));
 }

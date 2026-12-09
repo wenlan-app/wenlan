@@ -1537,7 +1537,7 @@ impl SkillState<Vec<u8>> {
             // Leaving an AI tool's card out remembers its text: the same text
             // saved again asks instead of going on by itself.
             if let Candidate::Agent { files, .. } = &draft.source {
-                if draft.web.is_none() && self.kept.contains_key(&name) {
+                if draft.web.is_none() {
                     let key = sent::text_key(&name, files)?;
                     if !self
                         .declined
