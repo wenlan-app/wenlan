@@ -105,6 +105,7 @@ pub const TABLE_CLASSES: &[(&str, TableClass)] = {
         ("chat_reminders", History),
         ("thing_sessions", History),
         ("thing_history", History),
+        ("preference_seen_again", History),
         // Every move of a memory's main topic off a topic (UX-GRAPH-8).
         ("memory_topic_changes", History),
         // Usage counts are rebuilt from the reads stream, never reset.

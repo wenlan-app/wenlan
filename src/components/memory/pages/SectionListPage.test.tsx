@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { invoke } from "@tauri-apps/api/core";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -9,7 +9,9 @@ import { toast } from "sonner";
 import { ScopeProvider } from "../team/scope";
 import { getSpaceFolders, teamJoinedLibrary, knowledgeFolderCreate, knowledgeFoldersList, listSpaceRulesSuggestions, skillsFromLibraryEnabled, type Page, type PersonalRulesOverview, type RulesSetupStatus } from "../../../lib/tauri";
 import { readPinnedPages } from "../navigation/pinnedPages";
-import { readRecentPlaces, requestOpenRecentPlace } from "../../../lib/recentPlaces";
+import { readRecentPlaces } from "../../../lib/recentPlaces";
+import { RuleTabView } from "../skills/TileTabView";
+import { TileListMemoryContext, type TileListMemory } from "../skills/tileListMemory";
 import { storeRuleTiles } from "../skills/RulesStoreList";
 import { SectionListPage, type SectionListPageProps } from "./SectionListPage";
 import { TeamAccessProvider, teamAccessFor } from "../../../web/teamAccess";
@@ -45,7 +47,7 @@ const page = (id: string, overrides: Partial<Page> = {}): Page => {
 
 function setup(props: Partial<SectionListPageProps> = {}) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const handlers = { onBrowseFolder: vi.fn(), onCreatePage: vi.fn(), onOpenDraft: vi.fn(), onOpenPage: vi.fn(), onOpenPageId: vi.fn(), onFindSkills: vi.fn() };
+  const handlers = { onBrowseFolder: vi.fn(), onCreatePage: vi.fn(), onOpenDraft: vi.fn(), onOpenPage: vi.fn(), onOpenPageId: vi.fn(), onFindSkills: vi.fn(), onOpenRule: vi.fn() };
   render(<QueryClientProvider client={client}><SectionListPage section="docs" {...handlers} {...props} /></QueryClientProvider>);
   return handlers;
 }
@@ -275,7 +277,7 @@ describe("personal rules setup in the section lists", () => {
     expect(invoke).not.toHaveBeenCalledWith("rules_setup_skill_updates");
   });
 
-  it("UX-FIND-4: a skill picked under Recent opens in place, and opening another puts it under Recent", async () => {
+  it("UX-SKILL-42: pressing a skill tile asks to open it as a tab, and the list keeps its search for when Back returns to it", async () => {
     active.mockResolvedValue([]);
     vi.mocked(invoke).mockImplementation(async (command) => {
       if (command === "rules_setup_status") return synced;
@@ -287,18 +289,25 @@ describe("personal rules setup in the section lists", () => {
       if (command === "skills_installed" || command === "skills_scan_local") return [];
       return undefined;
     });
-    const scroll = vi.fn();
-    Element.prototype.scrollIntoView = scroll;
-    requestOpenRecentPlace({ kind: "skill", id: "pr-review" });
-    setup({ section: "skills" });
-    await waitFor(() => expect(document.querySelector('.skills-list-tile[data-skill="pr-review"]')).toHaveAttribute("data-open", "true"));
-    await waitFor(() => expect(scroll).toHaveBeenCalledWith({ block: "start" }));
-    expect(scroll.mock.contexts[0]).toBe(document.querySelector('.skills-list-tile[data-skill="pr-review"]'));
-    // While the list shows, Recent opens another tile in place.
-    act(() => requestOpenRecentPlace({ kind: "skill", id: "acpx" }));
-    expect(document.querySelector('.skills-list-tile[data-skill="acpx"]')).toHaveAttribute("data-open", "true");
-    await userEvent.click(screen.getByRole("button", { name: /pr-review/ }));
-    expect(readRecentPlaces().map(({ kind, id }) => `${kind}:${id}`)).toEqual(["skill:pr-review"]);
+    const memory: TileListMemory = new Map();
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const onOpenSkill = vi.fn();
+    const list = () => <QueryClientProvider client={client}><TileListMemoryContext.Provider value={memory}>
+      <SectionListPage section="skills" onBrowseFolder={vi.fn()} onCreatePage={vi.fn()} onOpenDraft={vi.fn()} onOpenPage={vi.fn()} onOpenPageId={vi.fn()} onOpenSkill={onOpenSkill} />
+    </TileListMemoryContext.Provider></QueryClientProvider>;
+    const first = render(list());
+    await userEvent.type(await screen.findByRole("searchbox"), "review");
+    expect(screen.queryByRole("button", { name: /acpx/ })).toBeNull();
+    const tile = screen.getByRole("button", { name: /pr-review/ });
+    await userEvent.click(tile);
+    expect(onOpenSkill).toHaveBeenCalledExactlyOnceWith("pr-review");
+    expect(tile).not.toHaveAttribute("aria-expanded");
+    // The list is left for the tab and comes back as it was: same search, same tiles.
+    first.unmount();
+    render(list());
+    expect(await screen.findByRole("searchbox")).toHaveValue("review");
+    expect(screen.queryByRole("button", { name: /acpx/ })).toBeNull();
+    expect(screen.getByRole("button", { name: /pr-review/ })).toBeInTheDocument();
   });
 
   it("UX-SKILL-12, UX-SKILL-42: the Skills tiles count held and local skills, while standalone pages keep their own slot", async () => {
@@ -338,10 +347,17 @@ describe("personal rules setup in the section lists", () => {
     const tiles = within(screen.getByRole("region", { name: "Skills" }));
     expect(tiles.getByRole("button", { name: "All · 9", pressed: true })).toBeInTheDocument();
     expect(tiles.getAllByRole("listitem")).toHaveLength(9);
-    // More than two tools would wrap the tag: it says how many, and names them on hover.
-    expect(tiles.getByRole("button", { name: "Open three-tools" })).toHaveTextContent("In 3 tools");
-    expect(tiles.getByText("In 3 tools")).toHaveAttribute("title", "Claude Code, Codex, and Cursor");
-    expect(tiles.getByRole("button", { name: "Open draft-guide" })).toHaveTextContent("Only in Writing");
+    // Tools that hold a skill show as logos; the name and the hover say which.
+    const three = tiles.getByRole("button", { name: "Open three-tools" });
+    expect(within(three).getByRole("img", { name: "Only in Claude Code, Codex, and Cursor" })).toHaveAttribute("title", "Only in Claude Code, Codex, and Cursor");
+    expect(tiles.getByRole("button", { name: "Open draft-guide" }).querySelector(".skills-tile-where")).toHaveTextContent(/^Writing$/);
+    // A skill in three tools is not Shared: no chip, only its tag.
+    expect(tiles.getByRole("button", { name: "Open three-tools" }).querySelector(".skills-tile-where")).toBeNull();
+    // A Space with a skill has its own chip, and choosing it shows only that Space's skills.
+    await userEvent.click(tiles.getByRole("button", { name: "Writing · 1" }));
+    expect(tiles.getAllByRole("listitem")).toHaveLength(1);
+    expect(tiles.getByRole("button", { name: "Open draft-guide" })).toBeVisible();
+    await userEvent.click(tiles.getByRole("button", { name: /^All · \d+$/ }));
     expect(tiles.getByRole("button", { name: "Open undelivered" })).toHaveTextContent(/Not in any tool['’]s folder/);
     expect(tiles.getByText("deploy-notes").closest("li")).toHaveTextContent(/Only in Codex · too large|Too large for Wenlan/);
     expect(screen.getAllByText("warned-skill")).toHaveLength(1);
@@ -351,6 +367,7 @@ describe("personal rules setup in the section lists", () => {
     expect(screen.queryByRole("button", { name: "Use pr-review in all tools" })).toBeNull();
     expect(screen.queryByText(/isn’t in Wenlan/)).toBeNull();
     expect(screen.queryByText("No skills yet")).not.toBeInTheDocument();
+    await userEvent.click(tiles.getByRole("button", { name: "Tools" }));
     await userEvent.click(tiles.getByRole("button", { name: /^Codex · \d+$/ }));
     // Each tool chip counts the tiles it shows.
     expect(tiles.getByRole("button", { pressed: true, name: /^Codex/ })).toHaveAccessibleName(`Codex · ${tiles.getAllByRole("listitem").length}`);
@@ -397,7 +414,8 @@ describe("section list page", () => {
     setup({ section: "rules" });
     expect(await screen.findByRole("heading", { level: 1, name: "Rules" })).toBeInTheDocument();
     const rules = await rulesTileSection('[data-page-id="How I work — Wenlan"]');
-    expect(rules.querySelector('[data-page-id="How I work — Wenlan"]')).toHaveTextContent("Space");
+    expect(rules.querySelector('[data-page-id="How I work — Wenlan"] .skills-tile-where')).toHaveTextContent(/^Wenlan$/);
+    expect(rules.querySelector('[data-page-id="Git rules"] .skills-tile-where')).toBeNull();
     expect(rules.querySelector('[data-page-id="Git rules"]')).toHaveTextContent("Page");
     expect(screen.queryByRole("list", { name: "Folders" })).not.toBeInTheDocument();
   });
@@ -656,62 +674,48 @@ describe("rules every tool gets on the Rules page", () => {
     });
   }
 
-  it("UX-SKILL-42 lists shared and tool-only rules as tagged tiles with previews that open in place", async () => {
+  it("UX-SKILL-42 lists shared and tool-only rules as tagged tiles with previews that open as a tab", async () => {
     active.mockResolvedValue([]);
     const knownTools = synced.tools ?? [];
     mockRules(overview, [], { ...synced, tools: [...knownTools, { ...(knownTools[0] ?? {}), id: "claude-code", name: "Claude Code" }] });
-    setup({ section: "rules" });
+    const handlers = setup({ section: "rules" });
     const store = await rulesTileSection();
     const all = within(store).getByRole("button", { name: /^All · \d+$/, pressed: true });
     expect(store.querySelectorAll(".skills-list-tiles > .skills-list-tile")).toHaveLength(3);
     expect(all).toHaveTextContent(`All · ${tileRuleSum(store)}`);
     const working = within(store).getByRole("button", { name: /^Working together/ });
     expect(working).toHaveTextContent("2 rules");
-    expect(working).toHaveTextContent("Every tool");
+    // Shared is the normal case: no chip on the tile.
+    expect(working.querySelector(".skills-tile-where")).toBeNull();
+    expect(working.closest("li")).toHaveAttribute("data-reach", "shared");
+    expect(working.querySelector(".skills-tile-tag")).toBeNull();
     expect(working).toHaveTextContent("Act on a clear request.");
     expect(store).not.toHaveTextContent(/Generated|AGENTS\.md|Cursor|https:\/\/example\.com/);
+    // Pressing it asks to open it as a tab, as a doc opens; nothing opens in the list.
     await userEvent.click(working);
-    expect(working).toHaveAttribute("aria-expanded", "true");
-    // Opening it puts it under Recent on the left side (UX-FIND-4).
-    expect(readRecentPlaces().map(({ kind, title }) => `${kind}:${title}`)).toEqual(["rule:Working together"]);
-    const preview = within(store).getByRole("region", { name: "Working together" });
-    expect(preview).toHaveTextContent("Act on a clear request.");
-    expect(preview).toHaveTextContent("Ask only when it matters");
-    expect(preview).not.toHaveTextContent("https://example.com");
-    await userEvent.click(working);
-    expect(working).toHaveAttribute("aria-expanded", "false");
+    expect(handlers.onOpenRule).toHaveBeenCalledExactlyOnceWith("shared-h:Working together", "Working together");
+    expect(working).not.toHaveAttribute("aria-expanded");
     expect(within(store).queryByRole("region", { name: "Working together" })).toBeNull();
 
+    await userEvent.click(within(store).getByRole("button", { name: "Tools" }));
     const claude = within(store).getByRole("button", { name: /^Claude Code · \d+$/ });
     await userEvent.click(claude);
     expect(claude).toHaveAttribute("aria-pressed", "true");
     expect(store.querySelectorAll(".skills-list-tiles > .skills-list-tile")).toHaveLength(3);
-    expect(within(store).getByRole("button", { name: /^Claude Code1 rule/ })).toHaveTextContent("Only in Claude Code");
+    expect(within(within(store).getByRole("button", { name: /^Claude Code1 rule/ })).getByRole("img", { name: "Only in Claude Code" })).toBeInTheDocument();
     await userEvent.click(all);
     expect(store.querySelectorAll(".skills-list-tiles > .skills-list-tile")).toHaveLength(3);
     expect(screen.queryByText("No rules yet")).toBeNull();
     expect(store.querySelector("[data-page-id]")).toBeNull();
   });
 
-  it("UX-FIND-4: a rule picked under Recent opens in place when the Rules list shows", async () => {
+  it("UX-FIND-4: a rules tile opened as a tab goes under Recent, under the name the tile has now", async () => {
     active.mockResolvedValue([]);
     mockRules(overview, [], synced);
-    const scroll = vi.fn();
-    Element.prototype.scrollIntoView = scroll;
-    // On a later visit: the list opens with the tile open and at the top.
-    requestOpenRecentPlace({ kind: "rule", id: "shared-h:Working together" });
-    setup({ section: "rules" });
-    const store = await rulesTileSection();
-    const working = within(store).getByRole("button", { name: /^Working together/ });
-    expect(working).toHaveAttribute("aria-expanded", "true");
-    await waitFor(() => expect(scroll).toHaveBeenCalledWith({ block: "start" }));
-    expect(scroll.mock.contexts[0]).toBe(working.closest("li"));
-    // While the list shows: picking it again under Recent reopens it in place.
-    await userEvent.click(working);
-    expect(working).toHaveAttribute("aria-expanded", "false");
-    act(() => requestOpenRecentPlace({ kind: "rule", id: "shared-h:Working together" }));
-    expect(working).toHaveAttribute("aria-expanded", "true");
-    await waitFor(() => expect(scroll).toHaveBeenCalledTimes(2));
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<QueryClientProvider client={client}><RuleTabView tileKey="shared-h:Working together" title="old name" onBackToList={vi.fn()} /></QueryClientProvider>);
+    expect(await screen.findByRole("heading", { level: 1, name: "Working together" })).toBeInTheDocument();
+    expect(readRecentPlaces().map(({ kind, id, title }) => `${kind}:${id}:${title}`)).toEqual(["rule:shared-h:Working together:Working together"]);
     expect(storeRuleTiles(overview as PersonalRulesOverview).get("shared-h:Working together")).toBe("Working together");
   });
 
@@ -729,11 +733,11 @@ describe("rules every tool gets on the Rules page", () => {
     });
     const opened = vi.fn();
     window.addEventListener("wenlan:open-review-row", opened);
-    setup({ section: "rules" });
+    const handlers = setup({ section: "rules" });
     const store = await rulesTileSection();
     const cursor = within(store).getByRole("button", { name: /^Cursor1 rule/ });
     await userEvent.click(cursor);
-    expect(within(store).getByRole("region", { name: "Cursor" })).toBeVisible();
+    expect(handlers.onOpenRule).toHaveBeenCalledExactlyOnceWith("tool-cursor", "Cursor");
     await userEvent.click(within(store).getByRole("button", { name: "Cursor needs your answer" }));
     expect(opened).toHaveBeenLastCalledWith(expect.objectContaining({ detail: "item:r1" }));
 
@@ -758,15 +762,16 @@ describe("rules every tool gets on the Rules page", () => {
     mockRules({ ...overview, read_when_needed: readWhenNeeded }, [], {
       ...synced, tools: [...knownTools, { ...(knownTools[0] ?? {}), id: "claude-code", name: "Claude Code" }],
     });
-    setup({ section: "rules" });
+    const handlers = setup({ section: "rules" });
     const store = await rulesTileSection();
     const prProof = within(store).getByRole("button", { name: /^Before opening a pull request/ });
     expect(prProof).toHaveTextContent("Read when needed");
     expect(prProof).toHaveTextContent("Link the test run.");
     await userEvent.click(prProof);
-    expect(within(store).getByRole("region", { name: "Before opening a pull request" })).toHaveTextContent("Link the test run.");
+    expect(handlers.onOpenRule).toHaveBeenCalledExactlyOnceWith("read-pr-proof", "Before opening a pull request");
     expect(store.querySelector('[data-page-id="Git rules"]')).not.toBeNull();
     expect(store.querySelector('[data-page-id="How I work — Wenlan"]')).not.toBeNull();
+    await userEvent.click(within(store).getByRole("button", { name: "Tools" }));
     const claude = within(store).getByRole("button", { name: /^Claude Code · \d+$/ });
     const claudeCount = Number(/(\d+)$/.exec(claude.textContent ?? "")![1]);
     await userEvent.click(claude);
@@ -833,10 +838,12 @@ describe("rules every tool gets on the Rules page", () => {
     const store = await rulesTileSection();
     // Accepted Space and ordinary Rules pages are tiles with their source tag.
     const wenlan = store.querySelector<HTMLElement>('[data-page-id="How I work — Wenlan"]')!;
-    expect(wenlan).toHaveTextContent("Space");
+    expect(wenlan.querySelector(".skills-tile-where")).toHaveTextContent(/^Wenlan$/);
     await userEvent.click(within(wenlan).getByRole("button"));
     expect(handlers.onOpenPage).toHaveBeenCalledWith(expect.objectContaining({ title: "How I work — Wenlan" }));
     const git = store.querySelector<HTMLElement>('[data-page-id="Git rules"]')!;
+    // A rules page with no Space says only that it is a page.
+    expect(git.querySelector(".skills-tile-where")).toBeNull();
     expect(git).toHaveTextContent("Page");
     await userEvent.click(within(git).getByRole("button"));
     expect(handlers.onOpenPage).toHaveBeenCalledWith(expect.objectContaining({ title: "Git rules" }));
@@ -856,6 +863,7 @@ describe("rules every tool gets on the Rules page", () => {
     expect(within(list).getByRole("button", { name: /^Tone/ })).toHaveTextContent("Write the way you talk.");
     expect(within(list).getByRole("button", { name: /^Tone/ })).not.toHaveTextContent("rules");
     expect(storeRuleCount(store)).toBe(7);
+    await userEvent.click(within(list).getByRole("button", { name: "Tools" }));
     expect(within(list).getByRole("button", { name: /^Codex · \d+$/ })).toBeInTheDocument();
   });
 

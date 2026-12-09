@@ -392,6 +392,78 @@ fn held_skills_in_a_new_users_home_with_only_one_tools_skills() {
 }
 
 #[test]
+fn held_skills_of_a_long_used_home_show_what_each_description_says() {
+    use crate::rulesync_routes::real_setup_home::{self as shapes, Entry, Shapes};
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().join("home");
+    shapes::build(
+        &home,
+        Shapes {
+            huge_files: 12,
+            many: 2,
+        },
+    );
+    let adoption = discover(
+        &home,
+        &[AdoptionTarget {
+            tool: "claudecode".into(),
+            rules_path: None,
+            skills_path: Some(".claude/skills".into()),
+        }],
+    )
+    .unwrap();
+    let saved =
+        crate::rulesync_registry::kept_skill_sources(&temp.path().join("data/rulesync")).unwrap();
+    let registry = held_ready_skills(&temp.path().join("wenlan")).unwrap();
+    let skills = held_skills(&adoption.skills, saved, registry, &BTreeMap::new());
+
+    // Every skill is listed once, and nothing that is not a skill is.
+    let listed: Vec<&str> = skills.iter().map(|s| s.summary.name.as_str()).collect();
+    let unique: BTreeSet<&str> = listed.iter().copied().collect();
+    assert_eq!(listed.len(), unique.len(), "{listed:?}");
+    for (name, entry) in shapes::CLAUDE_ENTRIES {
+        assert_eq!(unique.contains(name), *entry == Entry::Skill, "{name}");
+    }
+    assert!(unique.contains(shapes::HUGE), "{listed:?}");
+
+    let description = |name: &str| {
+        let skill = skills.iter().find(|s| s.summary.name == name).unwrap();
+        skill.summary.description.clone().unwrap()
+    };
+    // A folded description shows its words, never the `>-` that folds it.
+    assert_eq!(description("tidy-notes"), shapes::FOLDED_DESCRIPTION);
+    assert_eq!(description(shapes::HUGE), shapes::FOLDED_DESCRIPTION);
+    assert_eq!(
+        description("quoted-words"),
+        "Use when: the words are quoted."
+    );
+    // A very long one is cut at a fixed length and says so.
+    let long = description(shapes::LONG_DESCRIPTION);
+    let whole = shapes::long_description();
+    assert_eq!(long.chars().count(), 301, "{long}");
+    assert!(long.ends_with('…') && whole.starts_with(long.trim_end_matches('…')));
+    for skill in &skills {
+        let shown = skill.summary.description.as_deref().unwrap_or_default();
+        assert!(
+            !shown.starts_with('>') && !shown.starts_with('|'),
+            "{shown}"
+        );
+    }
+    // The huge skill's files that are not text are listed and not readable.
+    let huge = skills
+        .iter()
+        .find(|s| s.summary.name == shapes::HUGE)
+        .unwrap();
+    assert_eq!(huge.summary.files.len(), 12);
+    let voice = huge
+        .summary
+        .files
+        .iter()
+        .find(|f| f.path == "media/voice.mp3");
+    assert!(voice.is_some_and(|file| !file.readable), "{voice:?}");
+}
+
+#[test]
 fn held_skill_ux_skill_36_versions_follow_files_and_the_state_follows_the_name() {
     use wenlan_types::personal_rules::{WebSuggestionState, WebSuggestionStatus};
     let list = |reference, states: BTreeMap<String, WebSuggestionState>| {

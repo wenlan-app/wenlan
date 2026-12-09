@@ -159,3 +159,20 @@ describe("NoteTabs window dragging", () => {
     expect(screen.getByRole("button", { name: "Home" })).not.toHaveAttribute("data-tauri-drag-region");
   });
 });
+
+describe("NoteTabs skill and rules tabs", () => {
+  it("UX-SKILL-42: a skill tab shows its name and closes like a page tab, but is not offered to the other group", async () => {
+    const user = userEvent.setup();
+    const mixed: NoteTab[] = [...tabs, { key: "skill:ship", view: { kind: "skill-tile", name: "ship" }, title: "ship" }];
+    const { props } = renderTabs({ tabs: mixed, activeKey: "skill:ship", onMoveToOtherGroup: vi.fn(), moveLabel: "Move to the right" });
+    expect(screen.getByRole("tab", { name: "ship", selected: true })).toBeInTheDocument();
+    // A page tab offers the move; the skill tab does not.
+    await user.pointer({ keys: "[MouseRight]", target: screen.getByRole("tab", { name: "ship" }) });
+    expect(screen.queryByRole("menu")).toBeNull();
+    await user.pointer({ keys: "[MouseRight]", target: screen.getByRole("tab", { name: "First page" }) });
+    expect(screen.getByRole("menuitem", { name: "Move to the right" })).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+    await user.click(screen.getByRole("button", { name: "Close ship" }));
+    expect(props.onClose).toHaveBeenCalledWith(mixed[2]);
+  });
+});

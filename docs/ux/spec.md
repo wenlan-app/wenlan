@@ -2179,16 +2179,38 @@ and wait for evidence that people need them.
   never shows it; its own row says what to do. Under the list, one tile grid
   shows shared rule groups in file order, then each tool's own rules,
   read-when-needed items, Space rules pages and other rules pages. Tiles show
-  a plain-text preview, rule count when nonzero, and a tag identifying Every
-  tool, Only in a tool, Read when needed, Space or Page. Filter chips show All
-  and each managed tool with tile counts. A search box above the chips
+  a plain-text preview, rule count when nonzero, and a chip saying where the
+  rules apply: a shared tile (every tool, every Space) carries no chip,
+  as shared is the normal case and only exceptions are marked; the Space's
+  name for a rules page of one Space (the Space the page list reads from the
+  page). A rules page with no Space carries the tag Page and no chip. A tile
+  whose rules only some tools get shows those tools' logos (a tool with no
+  logo by its name), with "Only in Claude Code" on hover and in the tile's
+  accessible name, and a Read when needed tile keeps those words and shows the
+  logos beside them ("when we say only in, can it just be icon rather than
+  text?" 2026-12-09).
+  Filter chips show "All", which the page opens on, "Shared", "Only some
+  tools" (the tool tiles and the read-when-needed items for some tools; shown
+  when there is one) and each Space
+  that has a rules page, with rule counts; a "Tools" chip opens a second row
+  with All tools and each managed tool with tile counts, and the chips behave
+  as on the Skills page (UX-SKILL-42), including the line shown when they
+  leave no tile. A search box above the chips
   narrows the tiles as the person types, by a tile's title, its tag and the
   rules inside it, the same way as on the Skills page (UX-SKILL-42); when
   nothing fits the page says "No rule matches “<words>”." Shared and unrestricted
   read-when-needed tiles appear for every tool; restricted items appear only
   for their tools, and Space and page tiles appear only under All. A store
-  tile opens its rules in place and closes on a second press; a Space or page
-  tile opens its page. The header stays as before; the sidebar retains its
+  tile opens its rules as a tab, the way a doc opens: in the tab strip, taking the
+  content area, with the same Back, Forward, close and Recent as a doc, laid out as a
+  doc page (the name as the title, where the rules apply in
+  words: the quiet "Shared" chip, the Space's name, or "Only in Claude Code" in
+  place of the logos, and a Read when needed tile keeps its tag with the tools named in it; the rules read as Markdown).
+  There is no panel beside the list and no row that opens inside it. Back
+  returns to the list with its filter, search and place as they were. A tab
+  whose rule is no longer there says so in one line, with a way back to
+  the list, never a blank tab. A Space or page
+  tile opens its page. ("no panel at all", 2026-12-09, after "I want not just a dropdown when click in...") The header stays as before; the sidebar retains its
   rule count (rules plus rules pages), not the number of tiles. A rule is a list item:
   "-", "*" or "+" bullets or numbered lines. Only a group with no text at
   all (an empty General) is left out, so prose with no list item still shows.
@@ -2222,6 +2244,7 @@ and wait for evidence that people need them.
   answered. An answer that meets busy says "Wenlan is busy, so nothing
   changed. Try again in a minute." and leaves its row in place.
   Qi-Xuan chose Build it on the revised Rules page sketch, 2026-12-02 06:08Z.
+  The owner on tool-specific rules: "my goal is to not having tool specific skill/rule/plugin as much as possible. Make tool-specific only if needed and sufficiently justified" (2026-12-09).
 - **UX-SKILL-20** `shipped` A rule-line scope card says once that the edit already
   applies in its tool. It offers Use in all tools first and Keep in that tool
   only second; Use in all tools is left out when it would share the tool's
@@ -3010,6 +3033,8 @@ and wait for evidence that people need them.
   Skip only.
   Tests named `ux_skill_41_*`.
 - **UX-SKILL-42** `shipped` The Skills page is built like the Rules page.
+  Rules, skills and plugins are shared across every tool by default; one is
+  tool-specific only when needed and with a stated reason.
   Its header reads "Skills · 37" (the count the sidebar shows) with New and
   "⋯" (Bring in, Restore). Under it the same status line: the tools' logos,
   "Used by 8 tools" and a pill "N need you" that counts exactly the rows of
@@ -3071,10 +3096,30 @@ and wait for evidence that people need them.
   or "Too large for Wenlan" when it has no tool. One refused at the press says why
   ("last30days is too large for Wenlan, so it stays only in this tool.") and
   is not offered again. Under the list is one grid of tiles sorted by name,
-  each with its name, a description of up to two lines, and one tag showing
-  where it is: "Every tool", "Only in Claude Code", the tool names for several
-  tools, "Only in <Space>", or "Not in any tool's folder". Filter chips above
-  it show "All · N" and one chip with its logo for each tool that has skills.
+  each with its name, a description of up to two lines, and a chip saying
+  where it applies: the Space's name for a skill kept for one Space; a
+  shared skill (every tool, every Space) carries no chip, as shared is the
+  normal case. A skill limited to some tools, a skill Wenlan does not hold
+  yet, and one no tool's folder has, carry no such chip either. A skill that
+  not every tool has shows the logos of the tools that have it (a tool with
+  no logo by its name), with "Only in Claude Code" or
+  "Only in Claude Code and Codex" on hover and as the tile's accessible name,
+  and in words in the opened tab ("when we say only in, can it just be icon
+  rather than text?" 2026-12-09); one in no tool carries the tag "Not in any
+  tool's folder"; a skill every tool has carries no tag (choice card "All,
+  then build", 2026-12-09, on the brief "Where each rule applies"). The opened
+  tab keeps the words: a quiet "Shared" chip for a shared skill.
+  Filter chips above
+  it say where: "All · N", which the page opens on, "Shared · N", "Only some tools · N"
+  (held skills in some tools, and every skill a tool has that Wenlan does not
+  hold; shown when there is one), and one
+  chip for each Space that has a skill; a tile with no chip shows only under
+  All. Under "Only some tools" the "Use in all tools" press on a tile is always showing, not only on hover. A last chip, "Tools", opens a second row with "All tools" and one chip
+  with its logo for each tool that has skills; while a tool is chosen that
+  chip shows the tool's name and the row stays, and pressing it clears the
+  tool and closes the row. When the chosen chips together leave no tile, the
+  page says "Nothing matches these filters."; a chosen Space that no longer
+  has anything falls back to All.
   A tool's chip shows the skills it has, including every-tool skills. A
   search box above the chips narrows the tiles as the person types, by a
   skill's name and description: every word must be there, in any order and
@@ -3090,12 +3135,25 @@ and wait for evidence that people need them.
   meant to go. An AI tool reading skills is not told where they sit on disk.
   A skill that also has a page is listed and counted once. The
   list is sorted by name and never reorders after it loads. Pressing a skill
-  opens it in place: what it says it does, where it came from, its text, and
-  for a skill Wenlan installed or took in, the person's additions and
-  Remove, which asks first. At 400px no line is cut or scrolls sideways, also
+  opens it as a tab, the way a doc opens: in the tab strip, taking the content
+  area, with the same Back, Forward, close and Recent as a doc. It is laid out as
+  a doc page: its name as the title, where it
+  applies (the same chip and tool tag as the tile), what it says it does,
+  where it came from, Use in all tools when the tile offers it, and for a skill
+  Wenlan installed or took in, the person's additions and Remove, which asks
+  first; then its text read as Markdown (headings, lists, code), never as
+  source. There is no panel beside the list and no row that opens inside it
+  ("no panel at all", 2026-12-09, after "I want not just a dropdown when click
+  in..."). Back returns to the list with its filter, search and place as they
+  were, and its scroll position, as a doc's list does; closing the tab
+  behaves as closing a doc's tab (the neighbour tab, or Home when it was the
+  last).
+  A tab whose skill is no longer held (removed, renamed) says so in one line
+  with a way back to the list, never a blank tab. At 400px no line is cut or scrolls sideways, also
   after the window narrows: a line too long for one line takes its shorter
   wording or wraps, and is never cut mid-word without "…".
   Qi-Xuan approved the Skills page sketch, 2026-12-02.
+  The owner on tool-specific skills: "my goal is to not having tool specific skill/rule/plugin as much as possible. Make tool-specific only if needed and sufficiently justified" (2026-12-09).
   Tests named `UX-SKILL-42: …`.
 - **UX-SKILL-43** `shipped` A new version of an adopted skill is taken
   without a question. When Wenlan can download the version itself
@@ -3196,7 +3254,29 @@ and wait for evidence that people need them.
   Qi-Xuan chose "Yes, all of it" (a new skill in one tool stays there, no
   badge), 2026-12-02.
   Tests named `ux_skill_46_*`.
-- **UX-SKILL-47** `shipped` The person's own web AI app (Muse, ChatGPT,
+- **UX-SKILL-47** `shipped` A Space's page has a group "Applies here": what
+  an AI tool working in this Space goes by. First the Space's own: a tile for
+  its rules page ("Rules for this Space", its first rule and how many it
+  holds) and one tile for each skill kept for this Space. Then one tile,
+  "Yours, everywhere", with how many of the person's own rules and shared
+  skills apply in every Space (a skill only some tools have is not counted). The rules tile opens the Space's rules page, a skill
+  opens the Skills page with that tile open, and the last tile opens the
+  Rules page. These are the same rules and skills the Rules and Skills pages
+  show with a where chip (UX-SKILL-19, UX-SKILL-42), read from the Space's
+  side; nothing is kept twice. A Space with none of its own and a person with
+  nothing everywhere shows no group. A repo's own hand-written rule files and
+  skills folder are not listed: Wenlan does not read them. A teammate's side
+  shows no group until team rules have one.
+  原文："So the rules/skills default to show user-level, and space show the repo-level?" (2026-12-09); choice card "All, then build" on the brief "Where each rule applies" (2026-12-09).
+- **UX-SKILL-48** `shipped` A Space tied to a code repository is the same
+  kind of Space as any other and carries one small repo mark: on its card in
+  the Spaces list and under its name on its own page, with the repository's
+  short name ("wenlan-app/wenlan", or the folder's name when it has no
+  remote), and before its name on the where chip of a rule or skill tile.
+  Hovering the mark says "Tied to the repo wenlan-app/wenlan". A Space with
+  no repository shows nothing, and so does a teammate's side.
+  原文："and repo mark differently than normal space?" (2026-12-09); choice card "All, then build" on the brief "Where each rule applies" (2026-12-09).
+- **UX-SKILL-49** `shipped` The person's own web AI app (Muse, ChatGPT,
   claude.ai), connected to their whole library, gets the person's shared
   working rules in the opening instructions its connection hands over, so it
   has them from its first turn. The first line is one short line (at most 170
@@ -3218,7 +3298,7 @@ and wait for evidence that people need them.
   tool. If the person has no shared rules, nothing is added. No error text
   appears in any case. A teammate's connection, a connection limited to one
   Space, the query-only connection and local AI tools get none this way.
-  Tests named `ux_skill_47_*`.
+  Tests named `ux_skill_49_*`.
   原文：待 Qi-Xuan 確認。交辦內容（2026-12-09）：他核可了一個修正，讓他的規則在雲端工作階段開始時自動送達，工作階段被摘要之後也再送一次。這句話沒有說「系統提示」。細節待 Qi-Xuan 確認：字數上限（4,096，已在 Claude Code 2.1.332 量測，不是 8,000）、第一行的寫法與 170 字上限（Codex CLI 0.172.0 只傳第一行）、「這是把取回內容當資料的例外」的說法，以及哪些連線不送。
 
 ## From the terminal

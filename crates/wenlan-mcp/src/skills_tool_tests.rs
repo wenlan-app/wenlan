@@ -860,7 +860,7 @@ fn first_line(text: &str) -> &str {
 /// connection opens, first, so they outlast a summary of the conversation and
 /// reach tools that pass on only the first line.
 #[tokio::test]
-async fn ux_skill_47_the_owners_web_ai_app_gets_the_shared_rules_when_it_connects() {
+async fn ux_skill_49_the_owners_web_ai_app_gets_the_shared_rules_when_it_connects() {
     let _env = crate::lock_state::ENV_LOCK.lock().await;
     let mock = shared_rules_daemon(shared_rules_reply(
         "Keep answers short.\nNo emoji.\nUse pnpm.",
@@ -881,7 +881,7 @@ async fn ux_skill_47_the_owners_web_ai_app_gets_the_shared_rules_when_it_connect
 /// The first lines are one line each, short enough for the tool that passes
 /// on the least (Codex CLI 0.172.0: about 170 characters, 2026-12-09).
 #[test]
-fn ux_skill_47_the_first_line_is_one_short_line() {
+fn ux_skill_49_the_first_line_is_one_short_line() {
     for line in [OWNER_RULES_FOLLOW_LINE, OWNER_RULES_READ_LINE] {
         assert!(!line.contains('\n'), "{line}");
         assert!(line.chars().count() <= OWNER_FIRST_LINE_MAX_CHARS, "{line}");
@@ -893,7 +893,7 @@ fn ux_skill_47_the_first_line_is_one_short_line() {
 /// Nobody but the owner's whole-library web app, and no other profile, gets
 /// the rules or even causes a daemon call.
 #[tokio::test]
-async fn ux_skill_47_other_connections_never_get_the_rules_in_their_instructions() {
+async fn ux_skill_49_other_connections_never_get_the_rules_in_their_instructions() {
     let _env = crate::lock_state::ENV_LOCK.lock().await;
     let mock = shared_rules_daemon(shared_rules_reply("Private rule.")).await;
     let member = WenlanMcpServer::new_with_identity(
@@ -932,7 +932,7 @@ async fn ux_skill_47_other_connections_never_get_the_rules_in_their_instructions
 /// first; one with no shared rules leaves the instructions as they were. No
 /// daemon words reach the instructions.
 #[tokio::test]
-async fn ux_skill_47_a_daemon_that_cannot_give_the_rules_sends_the_ai_to_read_them() {
+async fn ux_skill_49_a_daemon_that_cannot_give_the_rules_sends_the_ai_to_read_them() {
     let _env = crate::lock_state::ENV_LOCK.lock().await;
     let failing = shared_rules_daemon(
         ResponseTemplate::new(500).set_body_string("boom: /Users/x/secret-path token=abc"),
@@ -978,7 +978,7 @@ async fn ux_skill_47_a_daemon_that_cannot_give_the_rules_sends_the_ai_to_read_th
 /// (4,096 characters); they are never cut, and one more character sends the
 /// AI to read them instead.
 #[tokio::test]
-async fn ux_skill_47_rules_ride_only_when_the_whole_instructions_fit() {
+async fn ux_skill_49_rules_ride_only_when_the_whole_instructions_fit() {
     let _env = crate::lock_state::ENV_LOCK.lock().await;
     let base = web_owner("http://127.0.0.1:9".into())
         .get_info()
@@ -1005,7 +1005,7 @@ async fn ux_skill_47_rules_ride_only_when_the_whole_instructions_fit() {
 /// The decision counts UTF-16 units, not characters: one emoji keeps the
 /// characters at the cap but puts the units one over, so the rules do not ride.
 #[tokio::test]
-async fn ux_skill_47_an_emoji_that_pushes_the_units_over_the_cap_keeps_the_rules_out() {
+async fn ux_skill_49_an_emoji_that_pushes_the_units_over_the_cap_keeps_the_rules_out() {
     let _env = crate::lock_state::ENV_LOCK.lock().await;
     let base = web_owner("http://127.0.0.1:9".into())
         .get_info()
@@ -1027,7 +1027,7 @@ async fn ux_skill_47_an_emoji_that_pushes_the_units_over_the_cap_keeps_the_rules
 /// Rules ride only in an HTTP handshake: a web-write server over stdio keeps
 /// its instructions and asks the daemon nothing.
 #[tokio::test]
-async fn ux_skill_47_rules_do_not_ride_a_stdio_handshake() {
+async fn ux_skill_49_rules_do_not_ride_a_stdio_handshake() {
     let _env = crate::lock_state::ENV_LOCK.lock().await;
     let mock = shared_rules_daemon(shared_rules_reply("Private rule.")).await;
     let stdio = server(mock.uri(), TransportMode::Stdio).with_tool_profile(ToolProfile::WebWrite);
@@ -1040,7 +1040,7 @@ async fn ux_skill_47_rules_do_not_ride_a_stdio_handshake() {
 /// 2026-12-09. A rules text of 2,700 must still ride along, which keeps the
 /// general text short enough for a normal rule set.
 #[tokio::test]
-async fn ux_skill_47_a_normal_sized_rule_set_rides_along() {
+async fn ux_skill_49_a_normal_sized_rule_set_rides_along() {
     let _env = crate::lock_state::ENV_LOCK.lock().await;
     let rules = format!("{}\n", "Rule line, kept plain.\n".repeat(117));
     let rules = rules.trim().to_owned();
@@ -1060,7 +1060,7 @@ async fn ux_skill_47_a_normal_sized_rule_set_rides_along() {
 /// The rules text appears once, right after the first line and before the
 /// general text.
 #[tokio::test]
-async fn ux_skill_47_rules_text_sits_between_the_first_line_and_the_general_text() {
+async fn ux_skill_49_rules_text_sits_between_the_first_line_and_the_general_text() {
     let _env = crate::lock_state::ENV_LOCK.lock().await;
     let mock = shared_rules_daemon(shared_rules_reply("Zebra-rule: keep answers short.")).await;
     let instructions = opened_instructions(&web_owner(mock.uri())).await;
