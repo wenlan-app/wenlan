@@ -1278,6 +1278,14 @@ Show the approved text of each Rules page this team host keeps.
 wenlan team rules shared [OPTIONS]
 ```
 
+##### `wenlan team rules received`
+
+Show the team Rules this computer received from each team you are on.
+
+```text
+wenlan team rules received [OPTIONS]
+```
+
 ##### `wenlan team rules share`
 
 Share one `##` group of your own rules with the team, after you type yes.
