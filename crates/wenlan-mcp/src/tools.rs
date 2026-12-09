@@ -3084,9 +3084,6 @@ fn steep_error_result(error: WenlanError, action: SteepAction) -> CallToolResult
     }
 }
 
-/// The line an ordinary tool reply carries when pages are waiting for steep,
-/// so the AI tool at work hears of them without being asked. A remote
-/// connection cannot steep, so it is only told who will.
 /// How far a `list_pages` window says the list reaches. The daemon returns a
 /// short window only at the end of the list, so then `total` is exact, but
 /// only when the window has pages or starts at the top: an empty window past
@@ -3108,6 +3105,9 @@ fn add_page_window_totals(
     }
 }
 
+/// The line an ordinary tool reply carries when pages are waiting for steep,
+/// so the AI tool at work hears of them without being asked. A remote
+/// connection cannot steep, so it is only told who will.
 fn steep_waiting_text(total: u32, transport: &TransportMode) -> Option<String> {
     let (count, it, them) = match total {
         0 => return None,
@@ -3347,8 +3347,9 @@ fn refusal_next_step(status: u16, reason: Option<&str>) -> Option<&'static str> 
             Some("Nothing with that id was found. Find the right one with list_pages or recall.")
         }
         403 => Some(
-            "This connection is not allowed to do that. Ask the person to allow it in the \
-             Wenlan app, or use a connection that is allowed.",
+            "Wenlan refused this for this AI tool. Tell the person; if they turned this tool \
+             off, they can turn it on in the Wenlan app or with \
+             `wenlan agents edit <name> --enabled true`.",
         ),
         409 => Some("It changed after you read it. Read it again and retry."),
         400 | 422 => Some(
@@ -3378,7 +3379,11 @@ fn refusal_next_step(status: u16, reason: Option<&str>) -> Option<&'static str> 
              its new version.",
         ),
         Some("too_short") => Some("Write a full sentence, with the reason, and save it again."),
-        _ => by_status(),
+        // Any other code the daemon already explained in its own way; a step
+        // by status could contradict it (a person-only refusal is not a
+        // setting to change). Only a refusal with no code gets one.
+        Some(_) => None,
+        None => by_status(),
     }
 }
 
@@ -13133,18 +13138,19 @@ mod tests {
     /// and a 403 gets one with or without a reason.
     #[test]
     fn refusal_next_step_falls_back_to_the_status() {
-        let not_found = refusal_next_step(404, None).expect("404");
-        assert_eq!(
-            refusal_next_step(404, Some("brand_new_code")),
-            Some(not_found)
-        );
-        assert_eq!(
-            refusal_next_step(404, Some("brand_new_code: x")),
-            Some(not_found)
-        );
+        assert!(refusal_next_step(404, None).is_some());
         let forbidden = refusal_next_step(403, None).expect("403 without a reason");
-        assert!(forbidden.contains("not allowed"), "{forbidden}");
-        assert_eq!(refusal_next_step(403, Some("mystery")), Some(forbidden));
+        assert!(forbidden.contains("wenlan agents edit"), "{forbidden}");
+        // A code the daemon explained itself gets no step by status: a
+        // person-only refusal must not read as a setting to change.
+        for (status, code) in [
+            (403, "confirm_needs_person"),
+            (409, "steep_held"),
+            (404, "held_skill_unknown"),
+            (403, "page_is_the_persons: x"),
+        ] {
+            assert_eq!(refusal_next_step(status, Some(code)), None, "{code}");
+        }
         // A known code still wins over the status.
         assert_ne!(
             refusal_next_step(409, Some("duplicate")),

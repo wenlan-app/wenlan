@@ -46,12 +46,14 @@ pub(crate) const ONLY_YOU: &str = "Only you can answer this.";
 /// holds the card to the same words.
 #[cfg(test)]
 pub(crate) const ANSWER_IN_WENLAN: &str = "Please answer it in Wenlan.";
-/// Said to the AI tool when nothing was put in front of the person: it must
-/// not tell them "it asked you in the app". The Rules screen and
-/// `wenlan rules review` are where a waiting change shows.
+/// Said over the web, where the card goes with the reply: some hosts show
+/// it with buttons, others not at all.
 pub(crate) const CARD_ASKS: &str = "The Wenlan card asks the person here if this AI tool shows \
      it; otherwise it waits for their yes on the Rules screen in the Wenlan app, or in a \
      terminal with `wenlan rules review`.";
+/// Said to the AI tool when nothing was put in front of the person: it must
+/// not tell them "it asked you in the app". The Rules screen and
+/// `wenlan rules review` are where a waiting change shows.
 pub(crate) const NOT_ASKED_YET: &str = "Nobody has been asked yet. It is waiting for the \
      person's yes on the Rules screen in the Wenlan app, or in a terminal with \
      `wenlan rules review`.";
