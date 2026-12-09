@@ -880,19 +880,47 @@ async fn whole_library_reports_star_and_keeps_the_space_argument() {
 
     use wiremock::{matchers::path, Mock, MockServer, ResponseTemplate};
 
-    // (scope flag, WENLAN_SPACE, connector-info space, recall keeps `space`,
-    //  daemon-side space for a recall without and with `space: "work"`)
-    for (whole_library, pin, expected_space, keeps_space, sent) in [
-        (true, None, "*", true, [None, Some("work")]),
+    // (tool profile, scope flag, WENLAN_SPACE, connector-info space, recall
+    //  keeps `space`, daemon-side space for a recall without and with
+    //  `space: "work"`, whether the owner's rules ride in `initialize`)
+    for (profile, whole_library, pin, expected_space, keeps_space, sent, rules_ride) in [
         (
+            "query-only",
+            true,
+            None,
+            "*",
+            true,
+            [None, Some("work")],
+            false,
+        ),
+        (
+            "query-only",
             false,
             Some("synthetic-review"),
             "synthetic-review",
             false,
             [Some("synthetic-review"), Some("synthetic-review")],
+            false,
+        ),
+        // The owner's whole-library web-write connection carries the rules.
+        (
+            "web-write",
+            true,
+            None,
+            "*",
+            true,
+            [None, Some("work")],
+            true,
         ),
     ] {
         let daemon = MockServer::start().await;
+        Mock::given(path("/api/rules/personal/show"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "layer": {"kind": "shared"}, "text": "Zebra-rule: keep answers short.",
+                "origins": [], "affected_tools": []
+            })))
+            .mount(&daemon)
+            .await;
         Mock::given(path("/api/memory/search"))
             .respond_with(
                 ResponseTemplate::new(200)
@@ -911,7 +939,7 @@ async fn whole_library_reports_star_and_keeps_the_space_argument() {
                 &daemon.uri(),
                 "serve",
                 "--tool-profile",
-                "query-only",
+                profile,
                 "--token",
                 "synthetic-connector-token",
                 "--port",
@@ -976,7 +1004,24 @@ async fn whole_library_reports_star_and_keeps_the_space_argument() {
             .to_str()
             .unwrap()
             .to_owned();
-        initialized.text().await.unwrap();
+        // The real `initialize` handler decides whether the person's rules ride
+        // along: only the owner's whole-library web-write connection gets them.
+        let instructions = rpc_result(initialized).await["result"]["instructions"]
+            .as_str()
+            .expect("initialize carries instructions")
+            .to_owned();
+        assert_eq!(
+            instructions.contains("Zebra-rule: keep answers short."),
+            rules_ride,
+            "{profile}: {instructions}"
+        );
+        assert_eq!(
+            instructions.contains("The person's own working rules follow."),
+            rules_ride
+        );
+        if rules_ride {
+            assert!(instructions.contains("follow them for this whole session"));
+        }
         let notified = client
             .post(format!("{base}/mcp"))
             .header("Accept", "application/json, text/event-stream")
@@ -1002,7 +1047,7 @@ async fn whole_library_reports_star_and_keeps_the_space_argument() {
             .unwrap()
             .iter()
             .find(|tool| tool["name"] == "recall")
-            .expect("query-only lists recall");
+            .expect("the profile lists recall");
         assert_eq!(
             recall["inputSchema"]["properties"].get("space").is_some(),
             keeps_space,

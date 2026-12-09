@@ -955,8 +955,42 @@ async fn ux_skill_47_rules_over_the_cap_are_read_by_tool_instead_of_cut() {
     let mock = shared_rules_daemon(shared_rules_reply(&long)).await;
     let instructions = opened_instructions(&web_owner(mock.uri())).await;
     assert!(!instructions.contains("bbbb"), "rules must not be cut");
-    assert!(instructions.contains(&format!(
-        "{POINTER} They are long; read them now with read_personal_rules before your first task."
-    )));
+    assert!(instructions.contains(OWNER_RULES_LONG_SENTENCE));
+    assert_eq!(instructions.matches("read_personal_rules").count(), 1);
     assert!(instructions.contains("call read_skill with no name"));
+}
+
+/// The relay cuts its stored copy at these two strings, so the Rust text and
+/// the TypeScript text must be the same characters.
+#[test]
+fn ux_skill_47_relay_cuts_at_the_same_marker_the_server_writes() {
+    let relay = include_str!("../../../relay/src/offline-sessions.ts");
+    for (name, value) in [
+        ("OWNER_RULES_MARKER", OWNER_RULES_MARKER),
+        ("OWNER_RULES_AT_END_SENTENCE", OWNER_RULES_AT_END_SENTENCE),
+    ] {
+        let line = format!(
+            "export const {name} = {};",
+            serde_json::to_string(value).unwrap()
+        );
+        assert!(
+            relay.contains(&line),
+            "relay/src/offline-sessions.ts must hold: {line}"
+        );
+    }
+}
+
+/// Rules text appears only after the marker, and the marker only once, so the
+/// relay's cut removes all of it.
+#[tokio::test]
+async fn ux_skill_47_rules_text_appears_only_after_the_one_marker() {
+    let _env = crate::lock_state::ENV_LOCK.lock().await;
+    let mock = shared_rules_daemon(shared_rules_reply("Zebra-rule: keep answers short.")).await;
+    let instructions = opened_instructions(&web_owner(mock.uri())).await;
+    assert_eq!(instructions.matches(OWNER_RULES_MARKER).count(), 1);
+    let (head, tail) = instructions.split_once(OWNER_RULES_MARKER).unwrap();
+    assert!(!head.contains("Zebra-rule"));
+    assert!(tail.contains("Zebra-rule"));
+    assert!(head.contains(OWNER_RULES_AT_END_SENTENCE));
+    assert!(!head.contains(POINTER));
 }

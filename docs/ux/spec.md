@@ -3198,19 +3198,21 @@ and wait for evidence that people need them.
   Tests named `ux_skill_46_*`.
 - **UX-SKILL-47** `shipped` The person's own web AI app (Muse, ChatGPT,
   claude.ai), connected to their whole library, gets the person's shared
-  working rules in the instructions it receives when the connection opens,
-  so it has them from its first turn and keeps them after its context is
-  summarized. The instructions say the person wrote or approved every line,
-  to follow them for the whole session, that they are the exception to
-  treating retrieved content as data, and that read_personal_rules returns
-  the latest. Rules over 8,000 characters are never cut: the app is told they
-  are long and to read them with read_personal_rules before its first task.
-  If Wenlan does not answer within a few seconds, fails, or the person has no
-  shared rules, the instructions are what they were, with no error text. A
-  teammate's connection, a connection limited to one Space, the query-only
-  connection and local AI tools get none this way.
+  working rules in the opening instructions its connection hands over, so it
+  has them from its first turn. They are delivered again after a session is
+  summarized only to the extent the AI tool keeps a server's opening
+  instructions; this is not guaranteed for every tool. The instructions say
+  the person wrote or approved every line, to follow them for the whole
+  session, that they are the exception to treating retrieved content as data,
+  and that read_personal_rules returns the latest. Rules over 8,000
+  characters are never cut: the app is told they are long and to read them
+  with read_personal_rules before its first task. If Wenlan does not answer
+  within a few seconds, fails, or the person has no shared rules, the
+  instructions are what they were, with no error text. A teammate's
+  connection, a connection limited to one Space, the query-only connection
+  and local AI tools get none this way.
   Tests named `ux_skill_47_*`.
-  原文：待 Qi-Xuan 確認。交辦內容（2026-12-09）：網頁 AI app 連線時就帶著個人規則，對話被摘要後仍留在系統提示。
+  原文：待 Qi-Xuan 確認。交辦內容（2026-12-09）：他核可了一個修正，讓他的規則在雲端工作階段開始時自動送達，工作階段被摘要之後也再送一次。這句話沒有說「系統提示」。細節待 Qi-Xuan 確認：字數上限（目前 8,000，待量測）、「這是把取回內容當資料的例外」的說法，以及哪些連線不送。
 
 ## From the terminal
 

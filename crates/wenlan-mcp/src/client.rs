@@ -298,6 +298,15 @@ impl WenlanClient {
         &self,
         build: impl Fn() -> reqwest::RequestBuilder,
     ) -> Result<reqwest::Response, WenlanError> {
+        self.send_attempts(MAX_RETRIES, build).await
+    }
+
+    /// [`Self::send_with_retry`] with a chosen number of attempts.
+    async fn send_attempts(
+        &self,
+        attempts: u32,
+        build: impl Fn() -> reqwest::RequestBuilder,
+    ) -> Result<reqwest::Response, WenlanError> {
         #[cfg(feature = "in-process-test")]
         if let Some(send) = &self.in_process {
             let request = build()
@@ -306,7 +315,7 @@ impl WenlanClient {
             return send(request).await;
         }
         let mut last_err = None;
-        for attempt in 0..MAX_RETRIES {
+        for attempt in 0..attempts {
             if attempt > 0 {
                 tokio::time::sleep(BACKOFF_BASE * attempt).await;
             }
@@ -479,6 +488,25 @@ impl WenlanClient {
             .send_with_retry(|| {
                 let req = self.client.get(&url);
                 self.attach_common_headers(req).header(name, value)
+            })
+            .await?;
+        let bytes = Self::read_body(resp).await?;
+        Self::parse_response(&bytes)
+    }
+
+    /// [`Self::post`] with a single attempt: an unreachable daemon fails at
+    /// once instead of waiting through the restart backoff. For a caller that
+    /// must never make a person wait (the connection handshake).
+    pub async fn post_once<B: Serialize, R: DeserializeOwned>(
+        &self,
+        path: &str,
+        body: &B,
+    ) -> Result<R, WenlanError> {
+        let url = format!("{}{}", self.base_url, path);
+        let resp = self
+            .send_attempts(1, || {
+                let req = self.client.post(&url).json(body);
+                self.attach_common_headers(req)
             })
             .await?;
         let bytes = Self::read_body(resp).await?;

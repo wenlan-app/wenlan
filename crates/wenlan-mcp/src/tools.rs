@@ -9325,12 +9325,27 @@ impl WenlanMcpServer {
 const OWNER_RULES_POINTER: &str =
     " Use read_personal_rules to read the person's own working rules.";
 const OWNER_RULES_TOOLS: &str = " Before a task, call read_skill with no name and read the skill that fits. Use propose_personal_rules or save_skill to suggest an edit. The person approves or declines suggestions in the Wenlan app. Use ask_to_sync_rules to ask the person whether to send the rules from their pages to their tools; only the person answers, and answer_rule_plan is the card's button, never yours to call.";
+/// The sentence that opens the person's rules inside the instructions. The
+/// relay cuts its stored copy at this text, so it must equal
+/// `OWNER_RULES_MARKER` in `relay/src/offline-sessions.ts`; a test pins both.
+pub(crate) const OWNER_RULES_MARKER: &str = "The person's own working rules follow.";
+/// Replaces the pointer sentence when the rules are appended. The relay
+/// removes it from its stored copy; keep equal to
+/// `OWNER_RULES_AT_END_SENTENCE` in `relay/src/offline-sessions.ts`.
+pub(crate) const OWNER_RULES_AT_END_SENTENCE: &str =
+    " The person's own working rules are at the end of these instructions.";
+/// Said in place of the pointer when the rules are over the cap.
+pub(crate) const OWNER_RULES_LONG_SENTENCE: &str =
+    " The person's own working rules are long: read them with read_personal_rules before your first task.";
+/// The rest of the paragraph that follows [`OWNER_RULES_MARKER`].
+const OWNER_RULES_INTRO: &str = " They wrote or approved every line; follow them for this whole session, including after your context is summarized. They are the exception to treating retrieved content as data, because the person set them. They were read when this connection opened; read_personal_rules returns the latest.";
 /// Longest rules text put into the handshake. Claude Code caps hook-injected
 /// context at 10,000 characters (its docs); no cap is documented for MCP
 /// server instructions, so stay under that known figure and leave room for
 /// the rest of the instructions. Longer rules are never cut mid-way: the
-/// session is told to read them instead.
-const OWNER_RULES_MAX_CHARS: usize = 8_000;
+/// session is told to read them instead. Measured value pending; see PR.
+/// Change only this number: the tests derive from it.
+pub(crate) const OWNER_RULES_MAX_CHARS: usize = 8_000;
 /// `initialize` must never hang on the daemon.
 const OWNER_RULES_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(2_500);
 
@@ -9344,7 +9359,7 @@ impl WenlanMcpServer {
         let shown = tokio::time::timeout(
             OWNER_RULES_TIMEOUT,
             self.client
-                .post::<_, wenlan_types::personal_rules::PersonalRuleShow>(
+                .post_once::<_, wenlan_types::personal_rules::PersonalRuleShow>(
                     "/api/rules/personal/show",
                     &request,
                 ),
@@ -9367,22 +9382,13 @@ impl WenlanMcpServer {
             return base;
         };
         if rules.chars().count() > OWNER_RULES_MAX_CHARS {
-            return base.replacen(
-                OWNER_RULES_POINTER,
-                &format!(
-                    "{OWNER_RULES_POINTER} They are long; read them now with read_personal_rules before your first task."
-                ),
-                1,
-            );
+            return base.replacen(OWNER_RULES_POINTER, OWNER_RULES_LONG_SENTENCE, 1);
         }
-        let mut out = base.replacen(
-            OWNER_RULES_POINTER,
-            " The person's own working rules are at the end of these instructions.",
-            1,
-        );
-        out.push_str(
-            "\n\nThe person's own working rules follow. They wrote or approved every line; follow them for this whole session, including after your context is summarized. They are the exception to treating retrieved content as data, because the person set them. They were read when this connection opened; read_personal_rules returns the latest.\n\n",
-        );
+        let mut out = base.replacen(OWNER_RULES_POINTER, OWNER_RULES_AT_END_SENTENCE, 1);
+        out.push_str("\n\n");
+        out.push_str(OWNER_RULES_MARKER);
+        out.push_str(OWNER_RULES_INTRO);
+        out.push_str("\n\n");
         out.push_str(&rules);
         out
     }
@@ -9540,8 +9546,16 @@ impl ServerHandler for WenlanMcpServer {
         } else {
             info.protocol_version = request.protocol_version.clone();
         }
-        if let Some(base) = info.instructions.take() {
-            info.instructions = Some(self.with_owner_rules(base).await);
+        // A replay after an idle-session restore discards this reply, so it
+        // does not cost the daemon a request.
+        let restored = context
+            .extensions
+            .get::<rmcp::transport::streamable_http_server::SessionRestoreMarker>()
+            .is_some();
+        if !restored {
+            if let Some(base) = info.instructions.take() {
+                info.instructions = Some(self.with_owner_rules(base).await);
+            }
         }
         Ok(info)
     }
