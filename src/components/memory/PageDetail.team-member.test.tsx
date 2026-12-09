@@ -5,6 +5,7 @@ import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import PageDetail from "./PageDetail";
 import { i18n } from "../../i18n";
+import { getKnowledgeGraph } from "../../lib/tauri";
 import { TeamAccessProvider, teamAccessFor, type TeamAccess } from "../../web/teamAccess";
 
 const tauriMocks = vi.hoisted(() => ({
@@ -117,6 +118,30 @@ describe("PageDetail info panel for a team member", () => {
     await user.click(document.querySelector(".note-revision-open") as HTMLElement);
     await waitFor(() => expect(screen.getAllByRole("dialog").length).toBeGreaterThan(1));
   }
+
+  it("omits unavailable team-library connections, history and invalid dates", async () => {
+    tauriMocks.getPage.mockResolvedValue({ ...PAGE, last_modified: "", last_compiled: "invalid" });
+    tauriMocks.getPageRevisions.mockRejectedValue(new Error("unavailable"));
+    const access = teamAccessFor({ member_id: "m-amy", name: "Amy", spaces: [{ space: "Field Notes", access: "read" }], app_read_only: true });
+    const { user } = renderPage(access);
+    await openInfo(user);
+    expect(document.body.textContent).not.toContain("NaN");
+    expect(graph()).toBeNull();
+    expect(getKnowledgeGraph).not.toHaveBeenCalled();
+    expect(tauriMocks.getPageRevisions).not.toHaveBeenCalled();
+    expect(screen.queryByText(i18n.t("pageInfo.revisionsError"))).toBeNull();
+  });
+
+  it("hides unsupported optional reads for a migrated hosted-only member", async () => {
+    vi.mocked(getKnowledgeGraph).mockRejectedValueOnce(new Error("409"));
+    tauriMocks.getPageRevisions.mockRejectedValue(new Error("409"));
+    const { user } = renderPage(member("read"));
+    await openInfo(user);
+    await waitFor(() => expect(tauriMocks.getPageRevisions).toHaveBeenCalled());
+    await waitFor(() => expect(getKnowledgeGraph).toHaveBeenCalled());
+    await waitFor(() => expect(screen.queryByText(i18n.t("pageInfo.revisionsError"))).toBeNull());
+    expect(screen.queryByText(i18n.t("knowledgeContext.linksError"))).toBeNull();
+  });
 
   it("the owner keeps the lock, the graph and the Pages section", async () => {
     const { user } = renderPage();

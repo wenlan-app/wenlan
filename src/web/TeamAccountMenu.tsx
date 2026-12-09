@@ -24,6 +24,7 @@ import {
   type TeamMe,
 } from "./team";
 import "./teamWeb.css";
+import { teamAccessFor } from "./teamAccess";
 
 const KNOWN = ["google", "github"];
 
@@ -106,6 +107,7 @@ export function TeamAccountMenu({ compact = false, className, labelClassName, gl
   if (!me) return null;
   const account = me.accounts?.[0];
   const team = me.team?.name ?? t("teamWeb.teamFallback");
+  const viewOnly = !teamAccessFor(me).canWriteAnywhere;
   const pick = (next: "tools" | "desktop" | "accounts") => {
     setOpen(false);
     setDialog(next);
@@ -145,14 +147,14 @@ export function TeamAccountMenu({ compact = false, className, labelClassName, gl
         type="button"
         aria-haspopup="menu"
         aria-expanded={open}
-        aria-label={t("teamWeb.menuFor", { name: me.name })}
+        aria-label={`${t("teamWeb.menuFor", { name: me.name })}${viewOnly ? ` · ${team} · ${t("teamWeb.viewOnly")}` : ""}`}
         className={`${className} team-account-row`}
         data-testid="team-account-row"
         onClick={() => setOpen(!open)}
         title={compact ? me.name : undefined}
       >
         <span aria-hidden="true" className={`${glyphClassName ?? ""} team-account-face`}>{initialOf(me.name)}</span>
-        {!compact && <span className={`${labelClassName ?? ""} team-account-name`}>{me.name}</span>}
+        {!compact && <span className={`${labelClassName ?? ""} team-account-name`}>{me.name}{viewOnly && <span className="block text-xs text-[var(--text-secondary)]"><span>{team}</span> · <span>{t("teamWeb.viewOnly")}</span></span>}</span>}
       </button>
       {open && createPortal(
         <div
@@ -166,6 +168,7 @@ export function TeamAccountMenu({ compact = false, className, labelClassName, gl
             <span className="team-account-big" aria-hidden="true">{initialOf(me.name)}</span>
             <div className="team-account-who">
               <b>{me.name}</b>
+              {viewOnly && <span>{team} · {t("teamWeb.viewOnly")}</span>}
               {key ? (
                 <span>{t("teamWeb.joinedWithLink")}</span>
               ) : account ? (

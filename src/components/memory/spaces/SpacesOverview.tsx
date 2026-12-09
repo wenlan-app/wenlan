@@ -30,6 +30,7 @@ import "../assets/assetCards.css";
 import "../pages/pageActions.css";
 import "./spaces.css";
 import "./spacesInventory.css";
+import { useTeamAccess } from "../../../web/teamAccess";
 import { isWebBuild } from "../../../web/runtime";
 import { JoinedTeamLibraryGroups, useJoinedTeamLibrary } from "../team/joinedLibrary";
 import "../team/joinedLibrary.css";
@@ -81,6 +82,8 @@ function actionKey(action: SpaceRowAction): string {
 
 export function SpacesOverview(props: SpacesOverviewProps) {
   const web = isWebBuild();
+  const access = useTeamAccess();
+  const readOnlyMember = access.member && access.writable.length === 0;
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const [joining, setJoining] = useState(false);
@@ -118,9 +121,9 @@ export function SpacesOverview(props: SpacesOverviewProps) {
 
   useEffect(() => {
     if (props.createIntent !== true) return;
-    setCreating(true);
+    if (!readOnlyMember) setCreating(true);
     props.onCreateIntentHandled?.();
-  }, [props.createIntent, props.onCreateIntentHandled]);
+  }, [props.createIntent, props.onCreateIntentHandled, readOnlyMember]);
 
   const execute = async (action: SpaceRowAction, key: string): Promise<boolean> => {
     try {
@@ -166,6 +169,7 @@ export function SpacesOverview(props: SpacesOverviewProps) {
   };
 
   const submit = (action: SpaceRowAction): Promise<boolean> => {
+    if (action.kind === "create" && readOnlyMember) return Promise.resolve(false);
     const key = actionKey(action);
     if (pendingRef.current.has(key)) return Promise.resolve(false);
     pendingRef.current.add(key);
@@ -213,6 +217,7 @@ export function SpacesOverview(props: SpacesOverviewProps) {
           <AssetLensToggle value={lens} onChange={handleLensChange} />
           <SuggestedSpaces
             spaces={suggested}
+            readOnly={readOnlyMember}
             labels={props.labels}
             pendingIds={pendingIds}
             onSelect={props.onSelectSpace}
@@ -228,7 +233,7 @@ export function SpacesOverview(props: SpacesOverviewProps) {
               {t("sharing.joinEntry")}
             </button>
           )}
-          {(!scope.team || scope.team.owner) && (
+          {!readOnlyMember && (!scope.team || scope.team.owner) && (
             <button type="button" className="page-create-action spaces-new-action collection-control collection-control--primary" onClick={() => setCreating(true)}>
               {props.labels.newSpace}
             </button>
@@ -245,7 +250,7 @@ export function SpacesOverview(props: SpacesOverviewProps) {
           }}
         />
       ) : null}
-      {creating ? (
+      {creating && !readOnlyMember ? (
         <SpaceEditor
           labels={props.labels}
           spaces={allSpaces}
@@ -271,8 +276,9 @@ export function SpacesOverview(props: SpacesOverviewProps) {
             {teamGroups.length > 0 || hasJoinedTeams ? <h2 className="spaces-group-title">{t("team.groupMine")}</h2> : null}
           <ConfirmedSpaces
             spaces={ownConfirmed}
+            readOnly={readOnlyMember}
             allSpaces={allSpaces}
-            labels={props.labels}
+            labels={readOnlyMember ? { ...props.labels, noConfirmed: t("spaces.overview.memberEmpty") } : props.labels}
             filter={filter}
             noResults={noResults}
             pageCounts={pageCounts}
@@ -292,6 +298,7 @@ export function SpacesOverview(props: SpacesOverviewProps) {
               <h2 className="spaces-group-title">{teamLabel(t, group.team)}</h2>
           <ConfirmedSpaces
             spaces={group.spaces}
+            readOnly={readOnlyMember}
             allSpaces={allSpaces}
             labels={props.labels}
             filter={filter}

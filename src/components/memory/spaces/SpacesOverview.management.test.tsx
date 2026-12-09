@@ -41,6 +41,28 @@ describe("SpacesOverview management", () => {
     api.toggleSpaceStarred.mockResolvedValue(true);
   });
 
+  it.each(["rows", "cards"] as const)("keeps read-only member %s navigable without management controls", async (lens) => {
+    const onSelectSpace = vi.fn();
+    renderOverview({ onSelectSpace }, undefined, {
+      lens,
+      teamAccess: { member: true, canEdit: () => false, writable: [], canWriteAnywhere: false, teamLibrary: false },
+    });
+    const item = await screen.findByTestId(`space-${lens === "rows" ? "row" : "card"}-work`);
+    expect(within(item).queryByRole("button", { name: labels.actionsFor("Work") })).not.toBeInTheDocument();
+    expect(within(item).queryByRole("button", { name: labels.dragSpace("Work") })).not.toBeInTheDocument();
+    fireEvent.click(within(item).getByRole("button", { name: lens === "rows" ? "Work" : /Open Work/ }));
+    expect(onSelectSpace).toHaveBeenCalledWith("Work");
+  });
+
+  it("does not offer suggestion mutations to a read-only member", async () => {
+    renderOverview({}, undefined, {
+      teamAccess: { member: true, canEdit: () => false, writable: [], canWriteAnywhere: false, teamLibrary: false },
+    });
+    const row = await screen.findByTestId("space-row-suggested");
+    expect(within(row).queryByRole("button", { name: labels.keep, hidden: true })).not.toBeInTheDocument();
+    expect(within(row).queryByRole("button", { name: labels.discard, hidden: true })).not.toBeInTheDocument();
+  });
+
   it("opens row detail and maps Suggested Keep and Discard directly", async () => {
     // Given a mixed inventory
     const onSelectSpace = vi.fn();

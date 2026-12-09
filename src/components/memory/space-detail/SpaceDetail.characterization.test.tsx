@@ -43,6 +43,8 @@ import {
   updateSpace,
 } from "../../../lib/tauri";
 import SpaceDetail from "../SpaceDetail";
+import { TeamAccessProvider, teamAccessFor } from "../../../web/teamAccess";
+vi.mock("./SpaceRecentChanges", () => ({ SpaceRecentChanges: () => <div data-testid="recent-changes" /> }));
 import { SPACE_DETAIL_TEST_COPY } from "./testTranslation";
 
 const space = {
@@ -137,6 +139,20 @@ describe("SpaceDetail existing behavior", () => {
       chunk_count: 0, last_modified: 1, url: "https://example.com/article",
     }]);
     vi.mocked(listAllTags).mockResolvedValue({ tags: [], document_tags: {}, categories: [], document_categories: {} });
+  });
+
+  it("does not request recent changes in a library Space", async () => {
+    vi.stubGlobal("__WENLAN_WEB__", true);
+    window.history.pushState({}, "", "/app");
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const access = teamAccessFor({ member_id: "m", name: "M", spaces: [], library_access: "read" });
+    const view = render(<TeamAccessProvider value={access}><QueryClientProvider client={client}><SpaceDetail copy={SPACE_DETAIL_TEST_COPY} spaceName="Origin" onBack={vi.fn()} onSelectPage={vi.fn()} /></QueryClientProvider></TeamAccessProvider>);
+    await waitFor(() => expect(getSpace).toHaveBeenCalled());
+    await screen.findByRole("textbox", { name: "Name" });
+    expect(screen.queryByTestId("recent-changes")).toBeNull();
+    view.unmount();
+    vi.unstubAllGlobals();
+    window.history.pushState({}, "", "/");
   });
 
   it("keeps a suggested space through confirmSpace", async () => {

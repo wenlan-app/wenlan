@@ -353,6 +353,12 @@ pub struct TeamMe {
     /// listed yet. Left out otherwise (and by an older server).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub library_access: Option<TeamAccess>,
+    /// Whether the legacy web app gate permits only reads. Absent on older servers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app_read_only: Option<bool>,
+    /// Whether any available Space or library grants write, before session restrictions.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub has_write_grant: Option<bool>,
     /// The team. Left out by an older server.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub team: Option<TeamInfo>,
