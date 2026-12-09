@@ -60,6 +60,14 @@ case "\$1" in
 esac
 exit 0
 EOF
+  # df -Pk: state/free_kb is the free space (plenty when absent);
+  # state/df-broken makes it fail.
+  cat >"$fb/df" <<EOF
+#!/usr/bin/env bash
+[ -f "$st/df-broken" ] && exit 1
+echo "Filesystem 1024-blocks Used Available Capacity Mounted on"
+echo "/dev/fake 999999999 1 \$(cat "$st/free_kb" 2>/dev/null || echo 900000000) 1% /"
+EOF
   cat >"$fb/id" <<'EOF'
 #!/usr/bin/env bash
 echo 501
@@ -135,7 +143,7 @@ case "\$1" in
   cat-file) exit 0 ;;
 esac
 EOF
-  # cargo writes three fake binaries for this tree's sha. A sha listed in
+  # cargo writes four fake binaries for this tree's sha. A sha listed in
   # state/broken never comes up (and `background on` exits 1); state/foreign
   # makes the app's daemon take the port instead; state/damage makes the
   # failing start damage the data once; state/tagged builds a bare version.
@@ -144,6 +152,10 @@ EOF
 sha=\$(cat .git/HEAD); short=\${sha:0:8}
 v="$VERSION+g\$short"; [ -f "$st/tagged" ] && v=$VERSION
 out="\${CARGO_TARGET_DIR:-\$PWD/target}/release"
+if [ -n "\${CARGO_TARGET_DIR:-}" ]; then
+  echo "\$CARGO_TARGET_DIR" >>"$st/cargo-targets.log"
+  ls "\$out/.fingerprint" >"$st/pr-build-seen" 2>/dev/null || : >"$st/pr-build-seen"
+fi
 mkdir -p "\$out"
 cat >"\$out/wenlan" <<BIN
 #!/usr/bin/env bash
@@ -175,6 +187,7 @@ serve \\\$WENLAN_PORT \$v "\\\$0"
 echo "\\\$WENLAN_DATA_DIR" >"$st/\\\$WENLAN_PORT.root"
 BIN
 printf '#!/usr/bin/env bash\n' >"\$out/wenlan-mcp"
+printf '#!/usr/bin/env bash\n' >"\$out/wenlan-tray"
 chmod +x "\$out"/*
 EOF
   cat >"$fb/curl" <<EOF
@@ -198,7 +211,7 @@ run() {
   shift
   env -i PATH="$root/fake-bin:/usr/bin:/bin" HOME="$root/home" \
     WENLAN_DEV_ROOT="$root/home/.wenlan-dev" \
-    WENLAN_DEV_GH_DIRS= \
+    WENLAN_DEV_GH_DIRS= WENLAN_DEV_OSASCRIPT="$root/fake-bin/osascript" \
     bash "$REPO_ROOT/scripts/dev-channel.sh" "$@"
 }
 
@@ -404,7 +417,10 @@ check "previews skip a fork, a draft and the release PR" \
 check "tried PRs share a key that is not the real one" \
   'cmp -s "$pr/51/home/Library/Application Support/wenlan/person.key" "$pr/52/home/Library/Application Support/wenlan/person.key" && ! grep -q "real key" "$pr/52/home/Library/Application Support/wenlan/person.key"'
 run "$root" previews >/dev/null 2>&1 || true
-check "each PR builds in a folder of its own" '[ -x "$pr/51/target/release/wenlan-server" ] && [ -x "$pr/52/target/release/wenlan-server" ]'
+check "each PR builds in a folder of its own" \
+  'grep -qx "$pr/51/target" "$root/state/cargo-targets.log" && grep -qx "$pr/52/target" "$root/state/cargo-targets.log"'
+check "a built preview keeps no build folder" \
+  '[ ! -e "$pr/51/target" ] && [ ! -e "$pr/52/target" ] && [ -x "$pr/51/bin/wenlan-server" ]'
 check "an unchanged running preview is left alone" '[ "$(wc -l <"$root/state/7951.starts" | tr -d " ")" = 1 ]'
 PATH="$root/fake-bin:$PATH" serve 7951
 run "$root" previews >/dev/null 2>&1 || true
@@ -449,8 +465,9 @@ check "the real library is untouched by previews" \
 root=$(make_fixture previews_fail)
 echo deadbeef88 >"$root/state/pr_sha"
 printf '[%s]\n' "$(pr_json 61 deadbeef88 wenlan-app/wenlan feat/x false)" >"$root/state/prs.json"
-printf '#!/usr/bin/env bash\necho build >>"%s/state/cargo.log"\nexit 1\n' "$root" >"$root/fake-bin/cargo"
+printf '#!/usr/bin/env bash\necho build >>"%s/state/cargo.log"\nmkdir -p "$CARGO_TARGET_DIR/release"\nexit 1\n' "$root" >"$root/fake-bin/cargo"
 run "$root" previews >/dev/null 2>&1 || true
+check "a failed PR build keeps no build folder" '[ -d "$(dev "$root")/pr/61" ] && [ ! -e "$(dev "$root")/pr/61/target" ]'
 run "$root" previews >/dev/null 2>&1 || true
 check "a failed PR build is not tried again at once" '[ "$(wc -l <"$root/state/cargo.log" | tr -d " ")" = 1 ]'
 touch -t 202001010000 "$(dev "$root")/pr/61/failed-sha"
@@ -484,8 +501,105 @@ rm "$(dev "$root")/previews.off"
 run "$root" update >/dev/null 2>&1 || true
 check "update keeps the previews" '[ -s "$root/state/7971" ]'
 check "a PR's build folder starts from main's, without Wenlan's own crates" \
-  '[ -d "$(dev "$root")/pr/71/target/release/.fingerprint/serde-1" ] && [ ! -e "$(dev "$root")/pr/71/target/release/.fingerprint/wenlan-core-1" ]'
+  'grep -qx serde-1 "$root/state/pr-build-seen" && ! grep -q wenlan-core "$root/state/pr-build-seen"'
 check "main stays live next to a preview" '[ "$(served "$root")" = "$VERSION+gaaaaaaaa" ]'
+
+# 17. Old backups go even when they hold read-only folders, a link in the
+# backups folder is removed without touching what it points at, and the
+# backup just taken is kept.
+root=$(make_fixture backup_prune)
+echo aaaaaaaa11 >"$root/state/main_sha"
+run "$root" install >/dev/null 2>&1 || true
+b="$(dev "$root")/backups"
+for i in 01 02 03 04 05 06 07 08 09 10; do
+  mkdir -p "$b/20200101-0000$i-1/home-wenlan/artifacts/docs"
+  echo x >"$b/20200101-0000$i-1/home-wenlan/artifacts/docs/a.md"
+  chmod 555 "$b/20200101-0000$i-1/home-wenlan/artifacts/docs" "$b/20200101-0000$i-1/home-wenlan/artifacts"
+done
+mkdir -p "$root/outside"
+echo keep >"$root/outside/file"
+ln -s "$root/outside" "$b/19990101-000000-1"
+echo bbbbbbbb22 >"$root/state/main_sha"
+run "$root" update >/dev/null 2>&1 || true
+check "backups past the newest seven are removed" '[ "$(nbackups "$root" | tr -d " ")" = 7 ]'
+check "a backup with read-only folders is removed fully" '[ ! -e "$b/20200101-000001-1" ] && [ ! -e "$b/20200101-000005-1" ]'
+check "the newest backups are kept" '[ -d "$b/20200101-000010-1" ] && ls "$b" | grep -q "^$(date +%Y)"'
+check "a link among the backups is removed, never followed" '[ ! -e "$b/19990101-000000-1" ] && [ "$(cat "$root/outside/file")" = keep ]'
+check "the real library is untouched by pruning" '[ "$(db "$root")" = "real db" ]'
+# Names a clock gone wrong made, and files that are not backups, do not push
+# out the backup just taken.
+for i in 1 2 3 4 5 6 7 8; do mkdir -p "$b/20991231-00000$i-1"; done
+echo note >"$b/README"
+echo cccccccc33 >"$root/state/main_sha"
+run "$root" update >/dev/null 2>&1 || true
+check "the backup just taken is kept" '[ "$(ls "$b" | grep -c "^$(date +%Y)")" = 1 ] && [ -f "$b/README" ]'
+# A PR folder that is a link to elsewhere is never emptied through.
+mkdir -p "$root/elsewhere/mywork/target/release"
+echo mine >"$root/elsewhere/mywork/target/release/f"
+ln -s "$root/elsewhere/mywork" "$(dev "$root")/pr/90" 2>/dev/null || { mkdir -p "$(dev "$root")/pr"; ln -s "$root/elsewhere/mywork" "$(dev "$root")/pr/90"; }
+run "$root" cleanup >/dev/null 2>&1 || true
+check "cleanup never removes through a linked PR folder" '[ -f "$root/elsewhere/mywork/target/release/f" ]'
+# A backups folder that is a link to elsewhere is never pruned through.
+rm -rf "$(dev "$root")/pr/90"
+mv "$b" "$root/ext-backups"
+ln -s "$root/ext-backups" "$b"
+for i in 1 2 3; do mkdir -p "$root/ext-backups/20991231-10000$i-1"; done
+run "$root" cleanup >/dev/null 2>&1 || true
+check "pruning never removes through a linked backups folder" \
+  '[ "$(ls "$root/ext-backups" | grep -c "^2099")" = 10 ] && grep -q "a link on the way leads out" "$(dev "$root")/dev-channel.log"'
+
+# 18. Low disk: no build of main or of a PR starts, the log says why, and one
+# notification is shown until space is back. Could-not-measure counts as low.
+root=$(make_fixture low_disk)
+echo aaaaaaaa11 >"$root/state/main_sha"
+echo abcdabcd77 >"$root/state/pr_sha"
+run "$root" install >/dev/null 2>&1 || true
+printf '[%s]\n' "$(pr_json 81 abcdabcd77 wenlan-app/wenlan feat/a false)" >"$root/state/prs.json"
+echo bbbbbbbb22 >"$root/state/main_sha"
+echo 10485760 >"$root/state/free_kb"   # 10 GB
+run "$root" update >/dev/null 2>&1 || true
+run "$root" update >/dev/null 2>&1 || true
+log="$(dev "$root")/dev-channel.log"
+check "low disk skips the build of main" '[ ! -e "$(dev "$root")/builds/bbbbbbbb" ] && [ "$(served "$root")" = "$VERSION+gaaaaaaaa" ]'
+check "low disk skips the preview builds" '[ ! -e "$(dev "$root")/pr/81/bin" ] && [ ! -f "$(dev "$root")/pr/81/failed-sha" ]'
+check "low disk is a warning in the log" 'grep -q "warning: only 10 GB free, under the 40 GB a build needs; skipping the build of main bbbbbbbb" "$log" && grep -q "skipping the preview build of PR #81" "$log"'
+check "low disk notifies once" '[ "$(grep -c "Dev builds are paused" "$root/state/osascript.log")" = 1 ]'
+rm "$root/state/free_kb"
+touch "$root/state/df-broken"
+run "$root" update >/dev/null 2>&1 || true
+check "free disk that cannot be measured also skips the build" '[ ! -e "$(dev "$root")/builds/bbbbbbbb" ] && grep -q "could not measure free disk" "$log"'
+rm "$root/state/df-broken"
+run "$root" update >/dev/null 2>&1 || true
+check "builds resume once space is back" '[ "$(served "$root")" = "$VERSION+gbbbbbbbb" ] && [ -x "$(dev "$root")/pr/81/bin/wenlan-server" ] && [ ! -f "$(dev "$root")/low-disk" ]'
+rc=0; echo 10485760 >"$root/state/free_kb"; run "$root" try 82 >/dev/null 2>&1 || rc=$?
+check "a hand-run try refuses on low disk" \
+  '[ "$rc" -ne 0 ] && [ ! -e "$(dev "$root")/pr/82/bin" ] && grep -q "not enough free disk to build PR #82" "$log"'
+# A stopped preview later in the list is started again while a newer PR
+# waits for space.
+printf '[%s,%s]\n' "$(pr_json 84 abcdabcd77 wenlan-app/wenlan feat/n false)" \
+  "$(pr_json 81 abcdabcd77 wenlan-app/wenlan feat/a false)" >"$root/state/prs.json"
+PATH="$root/fake-bin:$PATH" serve 7981
+run "$root" previews >/dev/null 2>&1 || true
+check "on low disk a stopped preview still starts again" '[ -s "$root/state/7981" ] && [ ! -e "$(dev "$root")/pr/84/bin" ]'
+
+# 19. Leftover PR build folders are removed by the next round, and by
+# `cleanup`, without touching a running preview or a hand-made folder.
+rm -f "$root/state/free_kb"
+p81="$(dev "$root")/pr/81"
+mkdir -p "$p81/target/release" "$p81/target.seed"
+chmod 555 "$p81/target/release"
+run "$root" previews >/dev/null 2>&1 || true
+check "a leftover PR build folder is removed by the next round" '[ ! -e "$p81/target" ] && [ ! -e "$p81/target.seed" ]'
+check "the preview keeps running after its build folder goes" '[ -s "$root/state/7981" ] && [ -x "$p81/bin/wenlan-server" ]'
+mkdir -p "$p81/target" "$(dev "$root")/pr/83/src" "$(dev "$root")/pr/83/target"
+touch "$(dev "$root")/pr/83/src/.foreign"
+touch "$(dev "$root")/previews.off"
+run "$root" update >/dev/null 2>&1 || true
+check "with previews off, update still cleans up" '[ ! -e "$p81/target" ]'
+check "a hand-made PR folder keeps its build folder" '[ -d "$(dev "$root")/pr/83/target" ]'
+mkdir -p "$p81/target"
+run "$root" cleanup >/dev/null 2>&1 || true
+check "cleanup removes leftover build folders" '[ ! -e "$p81/target" ]'
 
 if [ "$failures" -ne 0 ]; then
   echo "$failures failure(s)"

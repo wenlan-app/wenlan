@@ -798,7 +798,7 @@ Options:
 
 To review: list changes, or answer one item.
 
-Skill proposals and updates also accept `dismiss`. A plan that waits for your yes (such as taking out the heading) takes just its ID; you type yes or no when asked. The start of an ID is enough when no other item starts the same way.
+Skill proposals and updates also accept `dismiss`. A plan that waits for your yes (such as taking out the heading) takes just its ID; you type yes or no when asked. The start of an ID is enough when no other item starts the same way. An ID alone, at your own terminal, shows that item whole.
 
 ```text
 wenlan rules review [OPTIONS] [ID] [ANSWER]

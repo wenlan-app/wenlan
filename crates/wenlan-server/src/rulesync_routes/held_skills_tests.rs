@@ -611,3 +611,45 @@ fn held_skills_say_which_managed_tools_hold_each_one_on_disk() {
         ]
     );
 }
+
+#[test]
+fn held_skills_in_a_large_library_list_every_name_once() {
+    // 100 names: the first 60 held personally, 40..80 saved, 50..100 from
+    // the registry, so 30 names live in two stores and 10 in all three.
+    let names_of = crate::large_library_fixture::skill_names(100);
+    let long = "技能說明 a description far longer than a list row ".repeat(12);
+    let registry_root = tempfile::tempdir().unwrap();
+    for name in &names_of[50..] {
+        install(registry_root.path(), name, &[], Verdict::Pass, Scope::All);
+    }
+    let registry = held_ready_skills(registry_root.path()).unwrap();
+    assert!(registry.withheld.is_empty());
+    let personal: Vec<AdoptedSkill> = names_of[..60]
+        .iter()
+        .map(|name| adopted(name, true, &["claudecode"], &skill_md(name, &long)))
+        .collect();
+    let saved = names_of[40..80]
+        .iter()
+        .map(|name| {
+            (
+                name.clone(),
+                HeldSkillScope::Every,
+                files(&[("SKILL.md", &skill_md(name, "Saved copy"))]),
+            )
+        })
+        .collect();
+
+    let skills = held_skills(&personal, saved, registry, &BTreeMap::new());
+
+    let listed: Vec<&str> = skills.iter().map(|s| s.summary.name.as_str()).collect();
+    assert_eq!(listed, names_of, "every name once, in order");
+    let from = |store| skills.iter().filter(|s| s.summary.store == store).count();
+    assert_eq!(from(HeldSkillStore::Personal), 60);
+    assert_eq!(from(HeldSkillStore::Saved), 20);
+    assert_eq!(from(HeldSkillStore::Registry), 20);
+    let description = skills[0].summary.description.as_deref().unwrap();
+    assert!(description.starts_with("技能說明"));
+    // 300 characters and the mark that says it was cut, on a character edge.
+    assert_eq!(description.chars().count(), 301);
+    assert!(description.ends_with('…'), "{description}");
+}

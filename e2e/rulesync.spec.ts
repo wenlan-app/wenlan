@@ -117,10 +117,10 @@ test("UX-SKILL-19, UX-SKILL-25 a real-shape setup: one list, the plan's Apply ta
   await expect(rows).toHaveCount(4);
   await expect(setup.getByRole("button", { name: "Used by 8 tools · 4 need you" })).toBeVisible();
   const plan = rows.filter({ hasText: "Claude Code proposes new rules" });
-  await expect(plan).toContainText("Puts back Codex’s deleted rules file");
+  await expect(plan).toContainText("Puts back Codex’s missing rules file");
   await expect(plan).toContainText("Shared rules: 3 updated");
   // The plan and the move both skip Muse Code: said once, on the row that ends it.
-  const muse = rows.filter({ hasText: "Put back Muse Code’s deleted rules file" });
+  const muse = rows.filter({ hasText: "Put back Muse Code’s missing rules file" });
   await expect(muse).toContainText("Rule changes skip Muse Code until you answer this.");
   await expect(muse.getByRole("button")).toHaveText(["Put it back", "Leave it"]);
   await expect(plan).not.toContainText(/Skips/);
@@ -164,7 +164,7 @@ test("UX-SKILL-42 the Skills page on a real-shape setup: skill rows, a new versi
   const list = setup.getByRole("region", { name: "To review" });
   const rows = list.locator(".rules-need-row");
   await expect(rows.locator(".rules-need-title")).toHaveText([
-    "Claude Code changed the skill Harness retro", "Claude Code deleted the command Standup", "New skill: Ship", "3 skills have new versions",
+    "Claude Code changed the skill Harness retro", "The command Standup is missing from Claude Code", "New skill: Ship", "3 skills have new versions",
   ]);
   await expect(setup.getByRole("button", { name: "Used by 8 tools · 4 need you" })).toBeVisible();
   const ship = rows.filter({ hasText: "New skill: Ship" });
