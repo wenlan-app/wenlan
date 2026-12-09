@@ -228,14 +228,14 @@ mod tests {
     /// running", and its own sentence stays.
     #[tokio::test]
     async fn ux_cli_4_a_failed_request_to_another_host_keeps_its_own_sentence() {
-        // The name is pinned to a local port that is bound but never listens,
+        // The name is pinned to a local port whose listener was just closed,
         // so the connect is refused at once with no lookup and no network,
-        // while the request still names the other host.
-        let held =
-            socket2::Socket::new(socket2::Domain::IPV4, socket2::Type::STREAM, None).unwrap();
-        held.bind(&std::net::SocketAddr::from(([127, 0, 0, 1], 0)).into())
-            .unwrap();
-        let refused = held.local_addr().unwrap().as_socket().unwrap();
+        // while the request still names the other host. (A port that is bound
+        // but never listens is not refused on macOS: the connect times out.)
+        let refused = {
+            let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+            listener.local_addr().unwrap()
+        };
         let error = reqwest::Client::builder()
             .no_proxy()
             .resolve("team.invalid", refused)
@@ -249,7 +249,6 @@ mod tests {
             .send()
             .await
             .expect_err("nothing listens on that port");
-        drop(held);
         assert!(error.is_connect(), "{error:?}");
         let error = anyhow::Error::new(error).context("https://team.example cannot be reached");
         assert!(super::connect_failure_line(&error, LOCAL).is_none());
