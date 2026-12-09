@@ -1,4 +1,4 @@
-<!-- README_SYNC: source=README.md sha256=397693f0e3f680cddcb048ec9170e5b0b245576480d5557d06c4ff2498c395a0 -->
+<!-- README_SYNC: source=README.md sha256=b82bc67bf2fd86a9550cedcf88686d3d46056daa107b372d757b512160e5e2a1 -->
 
 <p align="center">
   <picture>
