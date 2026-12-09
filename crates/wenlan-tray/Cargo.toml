@@ -12,13 +12,22 @@ linux-gui = ["dep:tao", "dep:tray-icon", "tray-icon/gtk", "dep:image", "dep:open
 [dependencies]
 fs2.workspace = true
 dirs.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 
 [target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
 tao = "0.35.3"
+wry = "0.55.1"
 tray-icon = { version = "0.24.2", default-features = false }
 image = { version = "0.25", default-features = false, features = ["png"] }
 open = "5"
 reqwest = { workspace = true, features = ["blocking"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-app-kit = { version = "0.3", default-features = false, features = ["block2", "NSApplication", "NSResponder", "NSView", "NSWindow", "NSScreen", "NSGraphics"] }
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Gdi"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 tao = { version = "0.35.3", optional = true }

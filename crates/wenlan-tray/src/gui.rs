@@ -13,6 +13,10 @@ use tray_icon::{
     Icon, MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent,
 };
 
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+#[path = "panel.rs"]
+mod panel;
+
 fn options() -> Result<(PathBuf, String), String> {
     let mut root = wenlan_tray::data_root();
     let mut host = wenlan_tray::host();
@@ -190,13 +194,86 @@ fn launch_installed_app(root: &Path, host: &str) -> std::io::Result<bool> {
     Ok(false)
 }
 
+/// The "Open in" setting (`open_in` in daemon config): "web" sends Open Wenlan
+/// and the panel's links to the browser even when the app is installed.
+/// Unset or "app" keeps the default: the app when installed, else the browser.
+fn prefers_web(host: &str) -> bool {
+    let Ok(client) = reqwest::blocking::Client::builder()
+        .timeout(Duration::from_secs(2))
+        .build()
+    else {
+        return false;
+    };
+    client
+        .get(format!("{}/api/config", host.trim_end_matches('/')))
+        .send()
+        .ok()
+        .filter(|response| response.status().is_success())
+        .and_then(|response| response.json::<serde_json::Value>().ok())
+        .is_some_and(|config| open_in_is_web(&config))
+}
+
+fn open_in_is_web(config: &serde_json::Value) -> bool {
+    config.get("open_in").and_then(|value| value.as_str()) == Some("web")
+}
+
 fn open_wenlan(root: &Path, host: &str) -> std::io::Result<()> {
     // The bundled desktop app owns the normal installation. A helper attached
     // to a scratch/custom instance must open that instance's browser instead.
-    if launch_installed_app(root, host)? {
+    if !prefers_web(host) && launch_installed_app(root, host)? {
         return Ok(());
     }
     open::that_detached(format!("{}/", host.trim_end_matches('/')))
+}
+
+#[cfg(target_os = "macos")]
+fn open_page(root: &Path, host: &str, page_id: &str) -> std::io::Result<bool> {
+    if !is_default_instance(root, host) || !panel::valid_page_id(page_id) {
+        return Ok(false);
+    }
+    let url = format!("wenlan://page/{page_id}");
+    let mut command = Command::new("open");
+    command.args(["-b", "com.wenlan.desktop", &url]);
+    configure_app_environment(&mut command, root, host);
+    Ok(command.status().is_ok_and(|status| status.success()))
+}
+
+#[cfg(target_os = "macos")]
+fn open_panel_target(
+    root: &Path,
+    host: &str,
+    target: Option<panel::Target>,
+) -> std::io::Result<()> {
+    if let Some(panel::Target::Page { page_id }) = target {
+        if !prefers_web(host) && open_page(root, host, &page_id)? {
+            return Ok(());
+        }
+    }
+    open_wenlan(root, host)
+}
+
+#[cfg(target_os = "windows")]
+fn open_panel_target(
+    root: &Path,
+    host: &str,
+    _target: Option<panel::Target>,
+) -> std::io::Result<()> {
+    open_wenlan(root, host)
+}
+
+fn quit_wenlan(root: &Path, host: &str, control_flow: &mut ControlFlow) {
+    if wenlan_tray::app_running(root).unwrap_or(true) {
+        if let Err(e) = std::fs::write(root.join("tray.quit"), b"quit\n") {
+            eprintln!("Could not forward Quit to Wenlan: {e}");
+        }
+        *control_flow = ControlFlow::Exit;
+        return;
+    }
+    match command(root, host, "stop").and_then(|mut c| c.wait()) {
+        Ok(status) if status.success() => *control_flow = ControlFlow::Exit,
+        Ok(status) => eprintln!("Could not stop Wenlan: {status}"),
+        Err(e) => eprintln!("Could not stop Wenlan: {e}"),
+    }
 }
 
 fn healthy(client: &reqwest::blocking::Client, host: &str) -> bool {
@@ -246,9 +323,21 @@ fn reconcile_tray(
 
 enum Message {
     Menu(MenuEvent),
-    PrimaryClick,
+    PrimaryClick(Option<ClickRect>),
     Tick(bool),
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    Panel(String),
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    PanelReady,
     Exit,
+}
+
+#[derive(Clone, Copy)]
+struct ClickRect {
+    x: f64,
+    y: f64,
+    w: f64,
+    h: f64,
 }
 
 pub fn run() -> Result<(), Box<dyn std::error::Error>> {
@@ -273,15 +362,20 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     }));
     let proxy = event_loop.create_proxy();
     TrayIconEvent::set_event_handler(Some(move |event| {
-        if matches!(
-            event,
-            TrayIconEvent::Click {
-                button: MouseButton::Left,
-                button_state: MouseButtonState::Up,
-                ..
-            }
-        ) {
-            let _ = proxy.send_event(Message::PrimaryClick);
+        if let TrayIconEvent::Click {
+            button: MouseButton::Left,
+            button_state: MouseButtonState::Up,
+            rect,
+            ..
+        } = event
+        {
+            let rect = Some(ClickRect {
+                x: rect.position.x,
+                y: rect.position.y,
+                w: rect.size.width as f64,
+                h: rect.size.height as f64,
+            });
+            let _ = proxy.send_event(Message::PrimaryClick(rect));
         }
     }));
     let menu = Menu::new();
@@ -301,9 +395,14 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     let icon = Icon::from_rgba(img.as_raw().clone(), img.width(), img.height())?;
     // Creation must happen after the native event loop starts (especially on macOS).
     let mut tray: Option<(tray_icon::TrayIcon, std::fs::File)> = None;
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    let mut tray_panel: Option<panel::TrayPanel> = None;
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    let mut last_health = healthy(&client, &host);
     let proxy = event_loop.create_proxy();
     let poll_root = root.clone();
     let poll_host = host.clone();
+    let panel_proxy = event_loop.create_proxy();
     std::thread::spawn(move || {
         loop {
             if wenlan_tray::should_exit(&poll_root) {
@@ -317,20 +416,131 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
         let _ = proxy.send_event(Message::Exit);
     });
-    event_loop.run(move |event, _, control_flow| {
+    event_loop.run(move |event, target, control_flow| {
         *control_flow = ControlFlow::WaitUntil(Instant::now() + Duration::from_secs(10));
         match event {
             Event::NewEvents(StartCause::Init) => {
                 reconcile_tray(&root, &menu, &icon, &mut tray);
             }
             Event::UserEvent(Message::Tick(healthy)) => {
+                #[cfg(any(target_os = "macos", target_os = "windows"))]
+                {
+                    last_health = healthy;
+                }
                 status.set_text(wenlan_tray::status_text(healthy));
                 reconcile_tray(&root, &menu, &icon, &mut tray);
+                #[cfg(any(target_os = "macos", target_os = "windows"))]
+                {
+                    let app_running = wenlan_tray::app_running(&root).unwrap_or(true);
+                    if let Some(panel) = tray_panel.as_mut() {
+                        panel.update_health(healthy);
+                        if app_running {
+                            panel.hide();
+                        }
+                    }
+                    let debug_path = root.join("tray.show-panel");
+                    if !app_running && debug_path.exists() {
+                        match std::fs::remove_file(&debug_path) {
+                            Ok(()) => {
+                                if tray_panel.is_none() {
+                                    match panel::TrayPanel::new(
+                                        target,
+                                        panel_proxy.clone(),
+                                        &host,
+                                        healthy,
+                                    ) {
+                                        Ok(created) => tray_panel = Some(created),
+                                        Err(e) => eprintln!("Cannot create Wenlan tray panel: {e}"),
+                                    }
+                                }
+                                if let Some(panel) = tray_panel.as_mut() {
+                                    if wenlan_tray::app_running(&root).unwrap_or(true) {
+                                        panel.hide();
+                                    } else {
+                                        panel.show(None, target);
+                                    }
+                                }
+                            }
+                            Err(e) => eprintln!("Could not consume tray panel debug hook: {e}"),
+                        }
+                    }
+                }
             }
             Event::UserEvent(Message::Exit) => *control_flow = ControlFlow::Exit,
-            Event::UserEvent(Message::PrimaryClick) => {
-                if let Err(e) = open_wenlan(&root, &host) {
-                    eprintln!("Cannot open Wenlan: {e}");
+            Event::UserEvent(Message::PrimaryClick(rect)) => {
+                #[cfg(any(target_os = "macos", target_os = "windows"))]
+                {
+                    if wenlan_tray::app_running(&root).unwrap_or(true) {
+                        if let Some(panel) = tray_panel.as_mut() {
+                            panel.hide();
+                        }
+                        if let Err(e) = open_wenlan(&root, &host) {
+                            eprintln!("Cannot open Wenlan: {e}");
+                        }
+                    } else if last_health {
+                        if tray_panel.is_none() {
+                            match panel::TrayPanel::new(
+                                target,
+                                panel_proxy.clone(),
+                                &host,
+                                last_health,
+                            ) {
+                                Ok(created) => tray_panel = Some(created),
+                                Err(e) => eprintln!("Cannot create Wenlan tray panel: {e}"),
+                            }
+                        }
+                        if let Some(panel) = tray_panel.as_mut() {
+                            let icon = rect.map(|r| panel::Rect {
+                                x: r.x,
+                                y: r.y,
+                                w: r.w,
+                                h: r.h,
+                            });
+                            panel.toggle(icon, target);
+                        } else if let Err(e) = open_wenlan(&root, &host) {
+                            eprintln!("Cannot open Wenlan: {e}");
+                        }
+                    } else if let Err(e) = open_wenlan(&root, &host) {
+                        eprintln!("Cannot open Wenlan: {e}");
+                    }
+                }
+                #[cfg(target_os = "linux")]
+                {
+                    let _ = rect;
+                    if let Err(e) = open_wenlan(&root, &host) {
+                        eprintln!("Cannot open Wenlan: {e}");
+                    }
+                }
+            }
+            #[cfg(any(target_os = "macos", target_os = "windows"))]
+            Event::UserEvent(Message::PanelReady) => {
+                if let Some(panel) = tray_panel.as_mut() {
+                    panel.page_loaded();
+                }
+            }
+            #[cfg(any(target_os = "macos", target_os = "windows"))]
+            Event::UserEvent(Message::Panel(raw)) => {
+                let Some(panel) = tray_panel.as_mut() else {
+                    return;
+                };
+                match panel::parse_ipc(&raw) {
+                    Some(panel::Ipc::Open(target)) => {
+                        panel.hide();
+                        if let Err(e) = open_panel_target(&root, &host, target) {
+                            eprintln!("Cannot open Wenlan: {e}");
+                        }
+                    }
+                    Some(panel::Ipc::Height(height)) => panel.set_height(height, target),
+                    Some(panel::Ipc::Ready) => panel.frontend_ready(),
+                    Some(panel::Ipc::Hide) => panel.hide(),
+                    Some(panel::Ipc::Quit) => quit_wenlan(&root, &host, control_flow),
+                    Some(panel::Ipc::Capture) => {
+                        panel.hide();
+                        if let Err(e) = open_wenlan(&root, &host) {
+                            eprintln!("Cannot open Wenlan: {e}");
+                        }
+                    }
+                    None => eprintln!("Ignoring invalid tray panel IPC message"),
                 }
             }
             Event::UserEvent(Message::Menu(event)) if event.id.as_ref() == "open" => {
@@ -339,17 +549,19 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
             Event::UserEvent(Message::Menu(event)) if event.id.as_ref() == "quit" => {
-                if wenlan_tray::app_running(&root).unwrap_or(true) {
-                    if let Err(e) = std::fs::write(root.join("tray.quit"), b"quit\n") {
-                        eprintln!("Could not forward Quit to Wenlan: {e}");
-                    }
-                    *control_flow = ControlFlow::Exit;
-                    return;
-                }
-                match command(&root, &host, "stop").and_then(|mut c| c.wait()) {
-                    Ok(status) if status.success() => *control_flow = ControlFlow::Exit,
-                    Ok(status) => eprintln!("Could not stop Wenlan: {status}"),
-                    Err(e) => eprintln!("Could not stop Wenlan: {e}"),
+                quit_wenlan(&root, &host, control_flow);
+            }
+            #[cfg(any(target_os = "macos", target_os = "windows"))]
+            Event::WindowEvent {
+                window_id,
+                event: tao::event::WindowEvent::Focused(false),
+                ..
+            } if tray_panel
+                .as_ref()
+                .is_some_and(|panel| panel.window.id() == window_id) =>
+            {
+                if let Some(panel) = tray_panel.as_mut() {
+                    panel.focus_lost();
                 }
             }
             _ => (),
@@ -361,6 +573,14 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn open_in_web_only_when_config_says_web() {
+        assert!(open_in_is_web(&serde_json::json!({"open_in": "web"})));
+        assert!(!open_in_is_web(&serde_json::json!({"open_in": "app"})));
+        assert!(!open_in_is_web(&serde_json::json!({"open_in": null})));
+        assert!(!open_in_is_web(&serde_json::json!({})));
+    }
 
     #[test]
     fn app_resolution_uses_the_normal_instance_only() {
