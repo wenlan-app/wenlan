@@ -1957,15 +1957,32 @@ pub async fn check_write_citations_keeping(
             .await?;
         if *citations_json != original {
             let current: Vec<PageCitation> = serde_json::from_str(citations_json)?;
-            *summary = format!(
-                "{} verified, {} unverified, {} unevaluated; source lifecycle requires review",
+            *summary = plain_citation_summary(
                 current.iter().filter(|c| c.status == "verified").count(),
                 current.iter().filter(|c| c.status == "unverified").count(),
-                current.iter().filter(|c| c.status == "unevaluated").count()
+                current.iter().filter(|c| c.status == "unevaluated").count(),
+                SOURCE_CHANGED_NOTE,
             );
         }
     }
     Ok(checked)
+}
+
+/// Said when a cited source was archived or changed after the page was written.
+pub(crate) const SOURCE_CHANGED_NOTE: &str =
+    "A source this page cites was archived or changed. Open the page and review those lines.";
+
+/// The citation line a person reads on a page's history: how many citations
+/// match their source, do not match, or are not checked yet, then one note.
+pub(crate) fn plain_citation_summary(
+    verified: usize,
+    unverified: usize,
+    unchecked: usize,
+    note: &str,
+) -> String {
+    format!(
+        "{verified} match their source, {unverified} do not, {unchecked} not checked yet. {note}"
+    )
 }
 
 /// The gate for a person-asked write that keeps unchanged cited paragraphs:
@@ -1989,12 +2006,14 @@ fn check_carried_citations(
         }
     }
     let count = |status: &str| cites.iter().filter(|c| c.status == status).count();
-    let summary = format!(
-        "{} verified, {} unverified, {} unevaluated; {} unchanged citations kept as they were",
+    let summary = plain_citation_summary(
         count("verified"),
         count("unverified"),
         count("unevaluated"),
-        carry.kept.len()
+        &format!(
+            "{} unchanged citations were kept as they were.",
+            carry.kept.len()
+        ),
     );
     Ok(Ok(WriteCitations::Checked {
         body,

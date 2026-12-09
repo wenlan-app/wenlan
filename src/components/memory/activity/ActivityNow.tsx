@@ -113,8 +113,12 @@ export default function ActivityNow({ onOpenIntelligence }: { readonly onOpenInt
     }
   }
 
-  const primaryCause = summary === "blocked" ? causes[0] : undefined;
-  const additionalCauses = primaryCause ? causes.slice(1) : causes;
+  // No AI model is usable at all: say it once, with the next step, instead of
+  // a Blocked label and a paused line per item.
+  const noModel = summary === "blocked" && ROUTES.every((job) => !activity[job].available);
+  const primaryCause = summary === "blocked" && !noModel ? causes[0] : undefined;
+  const additionalCauses = noModel ? [] : primaryCause ? causes.slice(1) : causes;
+  const shown = <S extends string>(state: S): S | "waiting" => (noModel && state === "blocked" ? "waiting" : state);
 
   return (
     <section data-testid="activity-now" className="mem-activity-now-surface">
@@ -126,7 +130,7 @@ export default function ActivityNow({ onOpenIntelligence }: { readonly onOpenInt
             off: "activityStatus.nowOff",
             waiting: "activityStatus.nowWaiting",
             running: "activityStatus.nowRunning",
-            blocked: "activityStatus.nowBlocked",
+            blocked: noModel ? (ROUTES.some((job) => activity[job].mode === "pinned_unavailable") ? "activityStatus.nowModelDown" : "activityStatus.nowNoModel") : "activityStatus.nowBlocked",
             idle: "activityStatus.nowIdle",
           } as const)[summary])}
         </p>
@@ -146,7 +150,7 @@ export default function ActivityNow({ onOpenIntelligence }: { readonly onOpenInt
           <div className="mem-activity-asset-list">
             {assets.map((asset) => {
               const sentence = assetSentence(activity, asset);
-              const assetState = assetDisplayState(asset, summary === "off");
+              const assetState = shown(assetDisplayState(asset, summary === "off"));
               const AssetIcon = ASSET_ICONS[asset.kind];
               return (
                 <section key={asset.kind} className="mem-activity-asset-row" aria-label={t(`activityStatus.asset.${asset.kind}`)}>
@@ -159,7 +163,7 @@ export default function ActivityNow({ onOpenIntelligence }: { readonly onOpenInt
                   <div className="mem-activity-step-list">
                     {asset.steps.filter(shownStep).map((step) => {
                       const count = { key: `activityStatus.compactStepCount.${STEP_UNIT[step.name]}` as const, params: { count: step.total, done: step.done } };
-                      const state = stepDisplayState(step, summary === "off");
+                      const state = shown(stepDisplayState(step, summary === "off"));
 
                       const measurable = Number.isFinite(step.total) && step.total > 0 && Number.isFinite(step.done) && step.done >= 0;
                       const completed = measurable && step.done >= step.total;

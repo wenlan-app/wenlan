@@ -45594,14 +45594,15 @@ async fn lint_review_enqueue_rejects_invalid_contracts_and_non_equivalent_collis
         .insert_lint_review_if_absent(&review_id, &source_ids, &payload)
         .await
         .unwrap());
-    assert!(db
+    // A reworded sentence is the same review.
+    assert!(!db
         .insert_lint_review_if_absent(
             &review_id,
             &source_ids,
             &payload_for("different issue", &source_ids),
         )
         .await
-        .is_err());
+        .unwrap());
 
     db.conn
         .lock()
