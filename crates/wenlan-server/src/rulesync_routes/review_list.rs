@@ -321,6 +321,7 @@ pub(super) async fn list(
             .map(|manifest| {
                 queue.updated = super::skill_update::updated_lines(&manifest);
                 queue.sent = super::tool_change::sent_lines(&manifest);
+                queue.applied = super::personal_rules::applied::result_lines(&manifest);
                 (manifest.master.skills, manifest.dismissed_skill_updates)
             })
             .unwrap_or_default();
@@ -464,6 +465,7 @@ pub(super) fn local_queue(setup: &Setup) -> Result<RulesReviewList> {
         review_tools: tools,
         updated: Vec::new(),
         sent: Vec::new(),
+        applied: Vec::new(),
     })
 }
 

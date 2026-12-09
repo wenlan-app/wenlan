@@ -122,19 +122,19 @@ impl Drop for EnvGuard {
     }
 }
 
-struct Scratch {
+pub(crate) struct Scratch {
     _temp: tempfile::TempDir,
     _env: EnvGuard,
-    data: PathBuf,
-    home: PathBuf,
+    pub(crate) data: PathBuf,
+    pub(crate) home: PathBuf,
     config: PathBuf,
-    pages: PathBuf,
-    db: Arc<MemoryDB>,
-    shared: SharedState,
+    pub(crate) pages: PathBuf,
+    pub(crate) db: Arc<MemoryDB>,
+    pub(crate) shared: SharedState,
 }
 
 impl Scratch {
-    async fn new(enabled: bool) -> Self {
+    pub(crate) async fn new(enabled: bool) -> Self {
         let temp = tempfile::tempdir().unwrap();
         let data = temp.path().join("data");
         let home = temp.path().join("home");
@@ -200,7 +200,7 @@ fn person_headers() -> HeaderMap {
     headers
 }
 
-async fn create_person_page(
+pub(crate) async fn create_person_page(
     db: &MemoryDB,
     pages: &Path,
     space: &str,

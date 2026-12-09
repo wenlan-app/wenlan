@@ -155,6 +155,14 @@ pub(crate) fn register(router: TrackedRouter<SharedState>) -> TrackedRouter<Shar
             "/api/rules/personal/ai-tool/answer",
             post(personal_rules::ai_tool::answer),
         )
+        .route(
+            "/api/rules/personal/applied",
+            get(personal_rules::applied::list),
+        )
+        .route(
+            "/api/rules/personal/applied/{id}/undo",
+            post(personal_rules::applied::undo),
+        )
         .route("/api/rules/personal/history", get(personal_rules::history))
         .route(
             "/api/rules/personal/history/{id}",
@@ -1187,6 +1195,8 @@ impl Setup {
         let root = self.home_files()?;
         let mut stale_key_receipt = false;
         let mut affected = BTreeSet::new();
+        // Why each tool needs review, for the first source that marked it.
+        let mut why = BTreeMap::new();
         for share in &manifest.keys.shares {
             if !self.key_share_receipt_matches_live(&root, share)? {
                 stale_key_receipt = true;
@@ -1206,6 +1216,7 @@ impl Setup {
                     .map_or("the receiving tool", |target| target.tool.display_name());
                 if let Some(target) = location.and_then(|location| personal_target(location.tool)) {
                     affected.insert(target.tool);
+                    why.entry(target.tool).or_insert(Code::KeyShareChanged);
                 }
                 let note = format!(
                     "{name} in {destination_tool} was removed or changed since sharing. Review both tools before syncing."
@@ -1354,16 +1365,13 @@ impl Setup {
             .map(|target| target.id)
             .collect();
         let skill_reviews = rulesync_registry::pending_skill_reviews(self, &enrolled)?;
+        // A skill proposal for one tool marks that tool. One for every tool
+        // (a shared skill an AI saved) is a row on the Skills list: it is not
+        // a rule file of any tool, so it marks none (UX-SKILL-19).
         for proposal in &skill_reviews {
             if let Some(tool) = review_list::proposal_tool(proposal) {
                 affected.insert(tool);
-            } else {
-                affected.extend(
-                    PERSONAL_TARGETS
-                        .iter()
-                        .filter(|target| manifest.master.enrolls_target(target.id))
-                        .map(|target| target.tool),
-                );
+                why.entry(tool).or_insert(Code::SkillWaiting);
             }
         }
         status.in_sync &= skill_reviews.is_empty()
@@ -1416,6 +1424,7 @@ impl Setup {
                     let current = root.read(path, false)?;
                     if current != delivery.delivered {
                         affected.insert(target.tool);
+                        why.entry(target.tool).or_insert(Code::SettingsChanged);
                         status.in_sync = false;
                         // Cards name a settings file by its parts joined with "/".
                         let shown = path
@@ -1455,19 +1464,43 @@ impl Setup {
                 }
             }
         }
-        affected.extend(
-            blocked
-                .keys()
-                .chain(manifest.pending.iter().map(|entry| &entry.path))
-                .chain(manifest.stages.keys())
-                .chain(manifest.delivery_issues.keys())
-                .chain(drafts.iter().map(|draft| &draft.path))
-                .filter_map(|path| tool_for_path(path).map(|target| target.tool)),
-        );
+        // Each source names its own reason, so a tool never needs review
+        // for no stated reason.
+        let sources: [(Vec<&PathBuf>, Option<Code>); 4] = [
+            (blocked.keys().collect(), None),
+            (
+                manifest
+                    .pending
+                    .iter()
+                    .map(|entry| &entry.path)
+                    .chain(manifest.stages.keys())
+                    .collect(),
+                Some(Code::WriteInterrupted),
+            ),
+            (
+                manifest.delivery_issues.keys().collect(),
+                Some(Code::DeliveryFailed),
+            ),
+            (
+                drafts.iter().map(|draft| &draft.path).collect(),
+                Some(Code::ToolEditWaiting),
+            ),
+        ];
+        for (paths, code) in sources {
+            for path in paths {
+                if let Some(target) = tool_for_path(path) {
+                    affected.insert(target.tool);
+                    if let Some(code) = code {
+                        why.entry(target.tool).or_insert(code);
+                    }
+                }
+            }
+        }
         for file in status.proposals.iter().flat_map(|card| &card.files) {
             let path = Path::new(file);
             if let Some(target) = tool_for_path(path) {
                 affected.insert(target.tool);
+                why.entry(target.tool).or_insert(Code::ToolEditWaiting);
                 status.review_tools.insert(file.clone(), tool_label(target));
             }
         }
@@ -1481,6 +1514,7 @@ impl Setup {
                 .find(|row| row.tool.id == target.agent)
             {
                 row.state = RulesToolState::NeedsReview;
+                row.reason_code = why.get(&target.tool).copied();
             }
         }
         // A tool that keeps its own rule file is still managed: it needs no
@@ -1531,6 +1565,7 @@ impl Setup {
                 .notes
                 .extend(dead_pointer_notes(&self.home, &manifest));
         }
+        status.applied = personal_rules::applied::result_lines(&manifest);
         status.waiting_plans = personal_rules::pending_page_plans(self)?
             .into_iter()
             .map(|plan| wenlan_types::rulesync::WaitingRulePlan {
@@ -2242,6 +2277,16 @@ struct Manifest<Content = Vec<u8>> {
     /// Rule lines the person chose to keep in their existing overlays.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     kept_share_rules: BTreeSet<String>,
+    /// Changes Wenlan made to the person's rules by itself, newest last, the
+    /// last 50. Saved at the same checkpoint as the rules they changed
+    /// (UX-SKILL-51).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    auto_changes: Vec<wenlan_core::rule_auto::AutoChange>,
+    /// What the person undid, so no pass does it again: each rule's words
+    /// (case, spacing and punctuation taken out) and each memory
+    /// (`preference:<id>`).
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    auto_undone: BTreeSet<String>,
     /// Locations we can report without retaining the original text or its hash.
     #[serde(default, skip_serializing_if = "CredentialLocations::is_empty")]
     credentials: CredentialLocations,
@@ -2334,6 +2379,8 @@ impl Manifest {
             flowed_skill_updates: Vec::new(),
             sent_tool_changes: Vec::new(),
             kept_share_rules: BTreeSet::new(),
+            auto_changes: Vec::new(),
+            auto_undone: BTreeSet::new(),
             credentials: CredentialLocations::default(),
             keys: key_shares::KeyState::default(),
         }

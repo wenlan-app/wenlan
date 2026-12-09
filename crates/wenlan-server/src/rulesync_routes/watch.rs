@@ -56,6 +56,9 @@ impl RulesWatch {
         {
             return Self::default();
         }
+        // Rules Wenlan applies by itself: retry a change that waited on a
+        // tool's file, and the one-time cleanup of page-made lines.
+        super::personal_rules::applied::rules_tick(state).await;
         let generated = match super::personal_rules::tool_lines_within(
             state,
             super::personal_rules::LIBRARY_WAIT,

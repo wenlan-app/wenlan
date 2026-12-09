@@ -1,0 +1,664 @@
+//! Rules Wenlan applies by itself, with Undo (UX-SKILL-51), and the one-time
+//! cleanup of the lines pages made before that (UX-SKILL-52).
+
+use super::super::super::tests::{
+    fixture_rule_renderer, pullback_file, review_file, Fixture, CLAUDE, CODEX,
+};
+use super::{adopted_fixture, page_rule, page_rules_moved_fixture, preference_rule};
+use crate::rulesync_routes::personal_rules::applied::{
+    self, auto_line, AutoOutcome, AutoRequest, CleanupOutcome,
+};
+use crate::rulesync_routes::personal_rules::{PageRuleSnapshot, PageRulesState};
+use crate::skill_grow::tests::{create_person_page, Scratch};
+use std::collections::BTreeSet;
+use wenlan_core::rule_auto::{AutoCaller, AutoOp, AutoState};
+use wenlan_core::rule_evidence::Evidence;
+use wenlan_types::rulesync::{AppliedChangeKind, PullbackAction};
+
+fn manifest(f: &Fixture) -> super::super::super::Manifest {
+    f.setup.load().unwrap().unwrap()
+}
+
+fn add(f: &Fixture, rules: Vec<super::PageRule>, waiting_id: Option<String>) -> AutoOutcome {
+    let lines = rules
+        .iter()
+        .map(|rule| auto_line(rule, &Evidence::default()))
+        .collect();
+    f.setup
+        .apply_by_wenlan_blocking(
+            &crate::skill_grow::tfl(&["One rule.".to_string()]),
+            AutoRequest {
+                caller: AutoCaller::SpaceNight,
+                op: AutoOp::Add,
+                lines,
+                waiting_id,
+                snapshot: PageRuleSnapshot {
+                    rules,
+                    ..Default::default()
+                },
+            },
+            &fixture_rule_renderer,
+        )
+        .unwrap()
+}
+
+fn remove(f: &Fixture, rules: &[super::PageRule]) -> AutoOutcome {
+    f.setup
+        .apply_by_wenlan_blocking(
+            &crate::skill_grow::tfl(&["One rule.".to_string()]),
+            AutoRequest {
+                caller: AutoCaller::SpaceNight,
+                op: AutoOp::Remove,
+                lines: rules
+                    .iter()
+                    .map(|rule| auto_line(rule, &Evidence::default()))
+                    .collect(),
+                waiting_id: None,
+                snapshot: PageRuleSnapshot::default(),
+            },
+            &fixture_rule_renderer,
+        )
+        .unwrap()
+}
+
+fn shared(f: &Fixture) -> String {
+    manifest(f).master.shared
+}
+
+/// What Wenlan applies is recorded as done by Wenlan, never by the person,
+/// with the record kept at the same checkpoint as the rules.
+#[test]
+fn ux_skill_51_a_line_wenlan_applies_is_recorded_as_wenlan_not_person() {
+    let f = page_rules_moved_fixture();
+    let rule = page_rule("Wenlan line.", "page-b", 2);
+    let AutoOutcome::Applied { id, count } = add(&f, vec![rule], None) else {
+        panic!("not applied");
+    };
+    assert_eq!(count, 1);
+    let manifest = manifest(&f);
+    assert!(manifest.master.shared.contains("Wenlan line."));
+    assert!(f.text(CLAUDE).contains("Wenlan line."));
+    assert!(f.text(CODEX).contains("Wenlan line."));
+    let lines = super::super::applied::result_lines(&manifest);
+    assert_eq!(lines.len(), 1);
+    assert_eq!((lines[0].id.as_str(), lines[0].count), (id.as_str(), 1));
+    assert_eq!(lines[0].kind, AppliedChangeKind::Added);
+    // The line's record says Wenlan confirmed it.
+    let records = super::origin_lines(
+        &manifest,
+        &super::PersonalRuleLayer::Shared,
+        &manifest.master.shared,
+    )
+    .unwrap();
+    let origin = manifest
+        .master
+        .shared
+        .split_inclusive('\n')
+        .zip(records)
+        .find(|(line, _)| line.contains("Wenlan line."))
+        .and_then(|(_, origin)| origin)
+        .expect("a record for the line");
+    assert_eq!(origin.confirmer.as_deref(), Some("wenlan"));
+    assert_eq!(origin.author, None);
+    assert!(origin.pages.iter().all(|page| page.confirmer == "wenlan"));
+    // And so does the history entry.
+    let version = super::read_version(
+        &f.setup,
+        &manifest,
+        manifest.personal_rule_history.last().unwrap(),
+    )
+    .unwrap();
+    assert_eq!(version.summary.confirmer.as_deref(), Some("wenlan"));
+    assert_eq!(version.summary.author, None);
+}
+
+#[test]
+fn person_written_or_confirmed_line_is_never_removed_or_reworded() {
+    let f = page_rules_moved_fixture();
+    // "One rule." was moved with the person's yes. The person also confirmed
+    // a preference and has a line of their own in the shared rules.
+    f.setup
+        .change_page_rules(
+            &crate::skill_grow::tfl(&["One rule.".to_string()]),
+            super::PageChange {
+                snapshot: PageRuleSnapshot {
+                    rules: vec![preference_rule("Keep commits small.", "mem_small", 1)],
+                    ..Default::default()
+                },
+                remove: BTreeSet::new(),
+                confirmed: true,
+                proposer: None,
+            },
+            &fixture_rule_renderer,
+        )
+        .unwrap();
+    let wenlan = page_rule("Wenlan line.", "page-b", 2);
+    add(&f, vec![wenlan.clone()], None);
+    let before = shared(&f);
+    assert!(before.contains("Keep commits small."));
+
+    let outcome = remove(
+        &f,
+        &[
+            page_rule("One rule.", "rule-page", 4),
+            preference_rule("Keep commits small.", "mem_small", 1),
+            wenlan,
+        ],
+    );
+    assert!(matches!(outcome, AutoOutcome::Applied { count: 1, .. }), "{outcome:?}");
+    let after = shared(&f);
+    // Only Wenlan's own line went; the person's, word for word, stayed.
+    assert!(!after.contains("Wenlan line."), "{after}");
+    assert!(after.contains("One rule."), "{after}");
+    assert!(after.contains("Keep commits small."), "{after}");
+    for line in before.lines().filter(|line| !line.contains("Wenlan line.")) {
+        assert!(after.lines().any(|kept| kept == line), "{line}");
+    }
+    let change = manifest(&f).auto_changes.last().cloned().unwrap();
+    assert_eq!(change.lines.len(), 1);
+    assert_eq!(change.lines[0].text, "Wenlan line.");
+
+    // Asking to remove only the person's lines changes nothing at all.
+    let outcome = remove(&f, &[page_rule("One rule.", "rule-page", 4)]);
+    assert_eq!(outcome, AutoOutcome::Nothing);
+    assert_eq!(shared(&f), after);
+}
+
+#[test]
+fn repeat_covered_by_persons_line_adds_nothing() {
+    let f = page_rules_moved_fixture();
+    let before = shared(&f);
+    let versions = manifest(&f).personal_rule_history.len();
+    // The person's confirmed line already says it, in other words and case.
+    let outcome = add(&f, vec![page_rule("one rule", "page-c", 1)], None);
+    assert_eq!(outcome, AutoOutcome::Nothing);
+    let manifest = manifest(&f);
+    assert_eq!(manifest.master.shared, before);
+    assert_eq!(manifest.personal_rule_history.len(), versions);
+    assert!(manifest.auto_changes.is_empty());
+}
+
+#[test]
+fn apply_waits_while_every_tool_needs_review_then_retries() {
+    let f = page_rules_moved_fixture();
+    // Both tools' rule files were removed outside Wenlan: every tool needs
+    // review, so nothing can reach any of them.
+    std::fs::remove_file(f.setup.home.join(CLAUDE)).unwrap();
+    std::fs::remove_file(f.setup.home.join(CODEX)).unwrap();
+    let report = f.sync_with("");
+    let cards = [pullback_file(&report, CLAUDE), pullback_file(&report, CODEX)];
+    let before = shared(&f);
+
+    let AutoOutcome::Waiting { id } = add(&f, vec![page_rule("Wenlan line.", "page-b", 2)], None)
+    else {
+        panic!("it should wait");
+    };
+    // Nothing was written past a held file, and nothing is shown as done.
+    assert_eq!(shared(&f), before);
+    assert!(!f.setup.home.join(CLAUDE).exists());
+    assert!(!f.setup.home.join(CODEX).exists());
+    let held = manifest(&f);
+    assert_eq!(held.auto_changes.len(), 1);
+    assert_eq!(held.auto_changes[0].state, AutoState::Waiting);
+    assert!(applied::result_lines(&held).is_empty());
+    let listed = applied::changes_of(&held);
+    assert!(listed.changes.iter().all(|line| line.waiting));
+
+    // It tries again while the files still need review, and keeps waiting.
+    let again = add(&f, vec![page_rule("Wenlan line.", "page-b", 2)], Some(id.clone()));
+    assert_eq!(again, AutoOutcome::Waiting { id: id.clone() });
+    assert_eq!(manifest(&f).auto_changes.len(), 1);
+
+    // Once the person answers both files, the same change goes through.
+    for card in &cards {
+        review_file(&f, card, PullbackAction::Revert, None).unwrap();
+    }
+    let done = add(&f, vec![page_rule("Wenlan line.", "page-b", 2)], Some(id.clone()));
+    assert_eq!(done, AutoOutcome::Applied { id: id.clone(), count: 1 });
+    let manifest = manifest(&f);
+    assert_eq!(manifest.auto_changes.len(), 1, "the waiting record was finished");
+    assert_eq!(manifest.auto_changes[0].state, AutoState::Applied);
+    assert!(f.text(CLAUDE).contains("Wenlan line."));
+    assert!(f.text(CODEX).contains("Wenlan line."));
+}
+
+#[test]
+fn undo_restores_all_and_later_pass_does_not_readd_or_repropose_preference() {
+    let f = page_rules_moved_fixture();
+    let first = page_rule("Wenlan line.", "page-b", 2);
+    let second = preference_rule("Answer in short paragraphs.", "mem_short", 1);
+    let AutoOutcome::Applied { id, .. } = add(&f, vec![first.clone(), second.clone()], None)
+    else {
+        panic!("not applied");
+    };
+    assert!(f.text(CLAUDE).contains("Answer in short paragraphs."));
+
+    let undone = f
+        .setup
+        .undo_applied_blocking(
+            &id,
+            &crate::skill_grow::tfl(&["One rule.".to_string()]),
+            &fixture_rule_renderer,
+        )
+        .unwrap();
+    assert_eq!((undone.kind, undone.count), (AppliedChangeKind::Added, 2));
+    let manifest = manifest(&f);
+    for line in ["Wenlan line.", "Answer in short paragraphs."] {
+        assert!(!manifest.master.shared.contains(line), "{line}");
+        assert!(!f.text(CLAUDE).contains(line), "{line}");
+    }
+    // The person's own line is still there.
+    assert!(manifest.master.shared.contains("One rule."));
+    assert_eq!(manifest.auto_changes[0].state, AutoState::Undone);
+    assert!(applied::result_lines(&manifest).is_empty());
+
+    // The weekly pass reads what was undone, texts and memories apart.
+    let listed = applied::changes_of(&manifest);
+    assert!(listed
+        .undone
+        .contains(&wenlan_core::skill_grow::normalized("Wenlan line.")));
+    assert_eq!(listed.undone_memories, vec!["preference:mem_short".to_string()]);
+
+    // A later pass does not put them back, and a second Undo is refused.
+    assert_eq!(add(&f, vec![first, second], None), AutoOutcome::Nothing);
+    assert!(!shared(&f).contains("Wenlan line."));
+    let again = f.setup.undo_applied_blocking(
+        &id,
+        &crate::skill_grow::tfl(&[]),
+        &fixture_rule_renderer,
+    );
+    assert!(again.unwrap_err().to_string().contains("already undone"));
+}
+
+/// An AI tool cannot undo what Wenlan did for the person.
+#[tokio::test]
+async fn undo_refused_for_ai_caller() {
+    let f = page_rules_moved_fixture();
+    let AutoOutcome::Applied { id, .. } =
+        add(&f, vec![page_rule("Wenlan line.", "page-b", 2)], None)
+    else {
+        panic!("not applied");
+    };
+    let before = shared(&f);
+    let state = std::sync::Arc::new(tokio::sync::RwLock::new(
+        crate::state::ServerState::default(),
+    ));
+    let mut headers = axum::http::HeaderMap::new();
+    headers.insert("x-agent-name", "claude-code".parse().unwrap());
+    let refused = applied::undo(
+        axum::extract::State(state.clone()),
+        headers,
+        axum::extract::Path(id.clone()),
+    )
+    .await;
+    assert!(refused.is_err());
+    // The same with the person's marker but a named AI tool.
+    let mut headers = axum::http::HeaderMap::new();
+    headers.insert(
+        wenlan_types::requests::CALLER_HEADER,
+        wenlan_types::requests::PERSON_CALLER_VALUE.parse().unwrap(),
+    );
+    headers.insert("x-agent-name", "claude-code".parse().unwrap());
+    assert!(applied::undo(
+        axum::extract::State(state),
+        headers,
+        axum::extract::Path(id.clone())
+    )
+    .await
+    .is_err());
+    let manifest = manifest(&f);
+    assert_eq!(manifest.master.shared, before);
+    assert_eq!(manifest.auto_changes[0].state, AutoState::Applied);
+}
+
+fn all_pass(rules: &[super::PageRule]) -> Vec<Evidence> {
+    rules.iter().map(|_| Evidence::the_persons_own()).collect()
+}
+
+/// UX-SKILL-52: nineteen Spaces were accepted one at a time and the library
+/// was never answered. One cleanup moves the lines that pass, asks nothing,
+/// shows no line (they already reached the tools), and the library's one yes
+/// is recorded.
+#[tokio::test]
+async fn nineteen_accepted_spaces_without_library_yes_get_one_cleanup_and_record_the_yes() {
+    let _lock = crate::TEST_DATA_DIR_LOCK
+        .get_or_init(|| tokio::sync::Mutex::new(()))
+        .lock()
+        .await;
+    let scratch = Scratch::new(true).await;
+    assert!(!wenlan_core::config::load_config().skills_answered);
+    let f = adopted_fixture();
+    let generated: Vec<String> = (0..19).map(|space| format!("Rule of space {space}.")).collect();
+    f.sync_generated(&generated);
+    let rules: Vec<_> = generated
+        .iter()
+        .enumerate()
+        .map(|(space, text)| page_rule(text, &format!("space-{space}"), 3))
+        .collect();
+    let snapshot = PageRuleSnapshot {
+        rules: rules.clone(),
+        ..Default::default()
+    };
+    let tool_lines = crate::skill_grow::ToolFileLines::from_lines(generated.clone());
+    let outcome = f
+        .setup
+        .cleanup_blocking(&tool_lines, snapshot.clone(), &all_pass(&rules), &fixture_rule_renderer)
+        .unwrap();
+    assert_eq!(outcome, CleanupOutcome { moved: 19, taken_out: 0 });
+    let after = manifest(&f);
+    assert_eq!(after.page_rules, PageRulesState::Merged);
+    for text in &generated {
+        assert!(after.master.shared.contains(text), "{text}");
+        assert_eq!(f.text(CLAUDE).matches(text.as_str()).count(), 1, "{text}");
+    }
+    // Quiet: lines the tools already had need no line, and nothing asks.
+    assert!(after.auto_changes.is_empty());
+    assert!(applied::result_lines(&after).is_empty());
+    assert!(super::pending_page_plans(&f.setup).unwrap().is_empty());
+    // One cleanup: a second run finds nothing to do.
+    assert_eq!(
+        f.setup
+            .cleanup_blocking(&tool_lines, snapshot, &all_pass(&rules), &fixture_rule_renderer)
+            .unwrap(),
+        CleanupOutcome::default()
+    );
+    // The library's one yes is recorded with it.
+    applied::record_the_library_yes_after_cleanup().unwrap();
+    assert!(wenlan_core::config::load_config().skills_answered);
+    drop(scratch);
+}
+
+/// The cleanup does not wait for the person to answer the 24-hour offer to
+/// move the rules: it runs while that offer is held, and drops it.
+#[test]
+fn cleanup_runs_while_a_move_plan_is_held_and_drops_the_24h_offer() {
+    let f = adopted_fixture();
+    let generated = ["Keep this.".to_string(), "Drop this.".to_string()];
+    f.sync_generated(&generated);
+    let rules = vec![
+        page_rule("Keep this.", "page-a", 1),
+        page_rule("Drop this.", "page-b", 1),
+    ];
+    let snapshot = PageRuleSnapshot {
+        rules: rules.clone(),
+        ..Default::default()
+    };
+    let offer = super::preview_page_move(&f, snapshot.clone(), &generated);
+    assert_eq!(super::pending_page_plans(&f.setup).unwrap().len(), 1);
+    let tool_lines = crate::skill_grow::ToolFileLines::from_lines(generated.to_vec());
+    let evidence = vec![Evidence::the_persons_own(), Evidence::default()];
+    let outcome = f
+        .setup
+        .cleanup_blocking(&tool_lines, snapshot, &evidence, &fixture_rule_renderer)
+        .unwrap();
+    assert_eq!(outcome, CleanupOutcome { moved: 1, taken_out: 1 });
+    assert!(super::pending_page_plans(&f.setup).unwrap().is_empty());
+    assert!(super::find_plan(&f.setup, &offer.id, false).is_err());
+    assert_eq!(manifest(&f).page_rules, PageRulesState::Merged);
+    assert!(f.text(CLAUDE).contains("Keep this."));
+    assert!(!f.text(CLAUDE).contains("Drop this."));
+}
+
+/// A library whose every line fails the bar: nothing is written to shared,
+/// the move still happens, and the one line says how many were taken out,
+/// with one Undo that puts every one back.
+#[test]
+fn ux_skill_52_what_is_taken_out_is_one_change_with_one_undo() {
+    let f = adopted_fixture();
+    let generated: Vec<String> = (0..4).map(|n| format!("Page rule {n}.")).collect();
+    f.sync_generated(&generated);
+    let rules: Vec<_> = generated
+        .iter()
+        .enumerate()
+        .map(|(n, text)| page_rule(text, &format!("page-{n}"), 1))
+        .collect();
+    let snapshot = PageRuleSnapshot {
+        rules: rules.clone(),
+        ..Default::default()
+    };
+    let tool_lines = crate::skill_grow::ToolFileLines::from_lines(generated.clone());
+    let evidence: Vec<_> = rules.iter().map(|_| Evidence::default()).collect();
+    let outcome = f
+        .setup
+        .cleanup_blocking(&tool_lines, snapshot, &evidence, &fixture_rule_renderer)
+        .unwrap();
+    assert_eq!(outcome, CleanupOutcome { moved: 0, taken_out: 4 });
+    let after = manifest(&f);
+    assert_eq!(after.page_rules, PageRulesState::Merged);
+    let shown = applied::result_lines(&after);
+    assert_eq!(shown.len(), 1);
+    assert_eq!((shown[0].kind, shown[0].count), (AppliedChangeKind::TakenOut, 4));
+    assert!(shown[0].texts.iter().all(|text| generated.contains(text)));
+
+    let id = shown[0].id.clone();
+    let undone = f
+        .setup
+        .undo_applied_blocking(&id, &tool_lines, &fixture_rule_renderer)
+        .unwrap();
+    assert_eq!((undone.kind, undone.count), (AppliedChangeKind::TakenOut, 4));
+    let restored = manifest(&f);
+    for text in &generated {
+        assert!(restored.master.shared.contains(text), "{text}");
+        assert!(f.text(CLAUDE).contains(text.as_str()), "{text}");
+    }
+    assert!(applied::result_lines(&restored).is_empty());
+}
+
+fn quote_for(n: usize) -> String {
+    format!("Quote number {n} says to check the build output before saying it works.")
+}
+
+async fn memory(db: &wenlan_core::db::MemoryDB, id: &str, session: Option<(&str, &str)>) {
+    db.upsert_documents(vec![wenlan_core::sources::RawDocument {
+        source: "memory".into(),
+        source_id: id.into(),
+        title: id.into(),
+        content: format!("Memory {id}."),
+        memory_type: Some("fact".into()),
+        space: Some("Lines".into()),
+        source_agent: Some("claude-code".into()),
+        ..Default::default()
+    }])
+    .await
+    .unwrap();
+    if let Some((tool, external)) = session {
+        db.stamp_memory_session(
+            id,
+            &wenlan_types::sessions::SessionRef::new(tool, external).unwrap(),
+            None,
+        )
+        .await
+        .unwrap();
+    }
+}
+
+/// An AI-written page line citing `memories`.
+async fn ai_page(scratch: &Scratch, n: usize, memories: &[&str]) -> String {
+    let id = create_person_page(
+        &scratch.db,
+        &scratch.pages,
+        "Lines",
+        &format!("Page {n}"),
+        "Placeholder to fill in.",
+    )
+    .await;
+    let markers: String = (1..=memories.len()).map(|m| format!("[{m}]")).collect();
+    scratch
+        .db
+        .update_page_content(
+            &id,
+            &format!("{}{markers}", quote_for(n)),
+            memories,
+            "agent_refresh",
+        )
+        .await
+        .unwrap();
+    if !memories.is_empty() {
+        let citations: Vec<_> = memories
+            .iter()
+            .enumerate()
+            .map(|(at, memory)| {
+                serde_json::json!({"occurrence": 1, "marker": at + 1, "source_kind": "memory",
+                    "locator": memory, "score": 0.9, "status": "verified"})
+            })
+            .collect();
+        scratch
+            .db
+            .set_page_citations(&id, Some(&serde_json::Value::Array(citations).to_string()))
+            .await
+            .unwrap();
+    }
+    id
+}
+
+/// UX-SKILL-51/52: a library of 37 page lines. Three pass (the person's own
+/// page, an AI line two separate conversations back up, a preference they
+/// confirmed); the other 34 fail (a page whose writer nobody can name, an AI
+/// line one conversation backs up, the same conversation imported twice, an
+/// AI line with no source) and leave shared as ONE removed-line change.
+#[tokio::test]
+async fn thirty_seven_lines_mixed_evidence_three_pass_rest_one_removed_line() {
+    let _lock = crate::TEST_DATA_DIR_LOCK
+        .get_or_init(|| tokio::sync::Mutex::new(()))
+        .lock()
+        .await;
+    let scratch = Scratch::new(true).await;
+    scratch.db.create_space("Lines", None, false).await.unwrap();
+    let mut rules = Vec::new();
+    let mut want = Vec::new();
+    let mut push = |n: usize, page: String, pass: bool| {
+        rules.push({
+            let mut rule = page_rule(&quote_for(n), &page, 1);
+            rule.source_text = quote_for(n);
+            rule
+        });
+        want.push(pass);
+    };
+
+    // 1. The person's own page.
+    let person = create_person_page(
+        &scratch.db,
+        &scratch.pages,
+        "Lines",
+        "Page 0",
+        &quote_for(0),
+    )
+    .await;
+    push(0, person, true);
+    // 2. An AI line, backed up by two memories from separate conversations.
+    memory(&scratch.db, "m_a", Some(("claude-code", "chat-a"))).await;
+    memory(&scratch.db, "m_b", Some(("codex", "chat-b"))).await;
+    let two = ai_page(&scratch, 1, &["m_a", "m_b"]).await;
+    push(1, two, true);
+    // 3. (the confirmed preference is added below)
+
+    // The same conversation, imported twice, is one conversation.
+    memory(&scratch.db, "m_dup1", Some(("claude-code", "chat-dup"))).await;
+    memory(&scratch.db, "m_dup2", Some(("claude-code", "chat-dup"))).await;
+    memory(&scratch.db, "m_one", Some(("claude-code", "chat-one"))).await;
+    for n in 2..12 {
+        // One conversation only.
+        let page = ai_page(&scratch, n, &["m_one"]).await;
+        push(n, page, false);
+    }
+    for n in 12..22 {
+        // Two memories, one conversation imported twice.
+        let page = ai_page(&scratch, n, &["m_dup1", "m_dup2"]).await;
+        push(n, page, false);
+    }
+    for n in 22..26 {
+        // An AI line with no source at all.
+        let page = ai_page(&scratch, n, &[]).await;
+        push(n, page, false);
+    }
+    for n in 26..36 {
+        // A page whose writer nobody can name.
+        let id = create_person_page(
+            &scratch.db,
+            &scratch.pages,
+            "Lines",
+            &format!("Page {n}"),
+            "Placeholder to fill in.",
+        )
+        .await;
+        scratch
+            .db
+            .update_page_content(&id, &quote_for(n), &[], "someone-unrecognised")
+            .await
+            .unwrap();
+        push(n, id, false);
+    }
+    // 3. A preference the person confirmed.
+    rules.push(preference_rule("Keep commits small.", "mem_small", 1));
+    want.push(true);
+
+    assert_eq!(rules.len(), 37);
+    let snapshot = PageRuleSnapshot {
+        rules: rules.clone(),
+        ..Default::default()
+    };
+    let evidence = applied::rule_evidence(&scratch.db, &snapshot).await.unwrap();
+    let got: Vec<bool> = evidence.iter().map(Evidence::passes).collect();
+    assert_eq!(got, want, "{evidence:#?}");
+    assert_eq!(got.iter().filter(|pass| **pass).count(), 3);
+    // The duplicate import is one conversation, not two.
+    assert_eq!(evidence[13].sessions.len(), 1, "{:?}", evidence[13]);
+    assert_eq!(evidence[1].sessions.len(), 2, "{:?}", evidence[1]);
+
+    let f = adopted_fixture();
+    let outcome = f
+        .setup
+        .cleanup_blocking(
+            &crate::skill_grow::tfl(&[]),
+            snapshot,
+            &evidence,
+            &fixture_rule_renderer,
+        )
+        .unwrap();
+    assert_eq!(outcome, CleanupOutcome { moved: 3, taken_out: 34 });
+    let manifest = manifest(&f);
+    assert_eq!(manifest.page_rules, PageRulesState::Merged);
+    assert_eq!(manifest.auto_changes.len(), 1, "ONE removed-line change");
+    assert_eq!(manifest.auto_changes[0].lines.len(), 34);
+    assert_eq!(manifest.auto_changes[0].op, AutoOp::Remove);
+    assert_eq!(manifest.auto_changes[0].caller, AutoCaller::Cleanup);
+    for n in 2..36 {
+        assert!(!manifest.master.shared.contains(&quote_for(n)), "{n}");
+    }
+    for kept in [quote_for(0), quote_for(1), "Keep commits small.".into()] {
+        assert!(manifest.master.shared.contains(&kept), "{kept}");
+    }
+    let shown = applied::result_lines(&manifest);
+    assert_eq!((shown[0].kind, shown[0].count), (AppliedChangeKind::TakenOut, 34));
+}
+
+/// UX-SKILL-19: a shared AI skill proposal waits on the Skills list; it does
+/// not mark every tool as needing review, and a tool that does need review
+/// says why.
+#[test]
+fn a_shared_skill_proposal_marks_no_tool_and_each_tool_that_needs_review_says_why() {
+    use crate::rulesync_routes::skill_ai_tool_tests::{propose, request, skill_fixture};
+    let f = skill_fixture();
+    propose(&f, &request("Shared one.\n", &[]));
+    let status = f.setup.stored_status(true).unwrap();
+    assert!(
+        status
+            .tools
+            .iter()
+            .all(|tool| tool.state != wenlan_types::rulesync::RulesToolState::NeedsReview),
+        "{:?}",
+        status.tools
+    );
+    // A tool whose rule file was removed outside Wenlan needs review, with
+    // its reason.
+    std::fs::remove_file(f.setup.home.join(CODEX)).unwrap();
+    f.sync_with("");
+    let status = f.setup.stored_status(true).unwrap();
+    let codex = status
+        .tools
+        .iter()
+        .find(|tool| tool.tool.id.contains("codex"))
+        .unwrap();
+    assert_eq!(codex.state, wenlan_types::rulesync::RulesToolState::NeedsReview);
+    assert!(codex.reason_code.is_some(), "{codex:?}");
+}

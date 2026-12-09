@@ -118,7 +118,9 @@ struct GrowLine {
     general: bool,
 }
 
-fn normalized(text: &str) -> String {
+/// A line's words without case, spacing or punctuation, to tell whether two
+/// lines say the same.
+pub fn normalized(text: &str) -> String {
     text.chars()
         .filter(|c| c.is_alphanumeric())
         .flat_map(char::to_lowercase)

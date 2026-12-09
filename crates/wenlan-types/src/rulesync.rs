@@ -59,6 +59,18 @@ pub enum RulesSetupCode {
     /// changes. Only the person uses the shared rules there again, for that
     /// one tool; a full Bring in skips it.
     RuleFileOwnVersion,
+    /// A key Wenlan shared between tools was removed or changed since.
+    KeyShareChanged,
+    /// A write to the tool's files was interrupted; a sync finishes it.
+    WriteInterrupted,
+    /// A delivery to the tool's files failed; a sync tries again.
+    DeliveryFailed,
+    /// An edit made in the tool waits for an answer.
+    ToolEditWaiting,
+    /// The tool's settings file changed since Wenlan wrote it.
+    SettingsChanged,
+    /// A skill's change for this tool waits for an answer.
+    SkillWaiting,
     PersonalFileEdit,
     CompetingPersonalFiles,
     RestoreReview,
@@ -621,6 +633,11 @@ pub struct RulesSetupStatus {
     /// be read. `notes` carries the same in plain terminal words.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub notice_codes: Vec<RulesSetupNotice>,
+    /// Rules Wenlan added or took out by itself, shown as one quiet line
+    /// each with Undo (UX-SKILL-51). Not proposals and not counted as
+    /// waiting on the person.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub applied: Vec<AppliedChangeLine>,
 }
 
 /// One rule plan waiting for the person to confirm it.
@@ -686,6 +703,63 @@ pub struct RulesReviewList {
     /// itself. They need nothing from the person; each can be undone.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sent: Vec<ToolChangeSentLine>,
+    /// Rules Wenlan added to, or took out of, the person's tools by itself
+    /// (UX-SKILL-51, UX-SKILL-52). One quiet line each, never a row and
+    /// never counted with what needs the person; each can be undone.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub applied: Vec<AppliedChangeLine>,
+}
+
+/// What a change Wenlan made by itself did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AppliedChangeKind {
+    /// `N rules added from your pages`.
+    Added,
+    /// `N rules taken out of your tools: no evidence`.
+    TakenOut,
+}
+
+/// One change Wenlan made to the person's rules by itself, for the result
+/// line and its Undo.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AppliedChangeLine {
+    /// Names this change for Undo.
+    pub id: String,
+    pub kind: AppliedChangeKind,
+    /// How many rules.
+    pub count: usize,
+    /// Seconds since 1970.
+    pub at: u64,
+    /// Held back until a tool's file is reviewed. Not shown as done.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub waiting: bool,
+    /// The rules, in the person's words, for a tool that reads them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub texts: Vec<String>,
+}
+
+/// `GET /api/rules/personal/applied`: the changes Wenlan made by itself, and
+/// what the person undid, so a later pass does not do it again.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AppliedChanges {
+    pub changes: Vec<AppliedChangeLine>,
+    /// The words of each rule the person undid, with case, spacing and
+    /// punctuation taken out.
+    #[serde(default)]
+    pub undone: Vec<String>,
+    /// The memories (`preference:<id>`) behind the rules the person undid.
+    /// A pass does not propose a preference in this set again.
+    #[serde(default)]
+    pub undone_memories: Vec<String>,
+}
+
+/// The answer to an Undo of a change Wenlan made by itself.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AppliedChangeUndone {
+    pub id: String,
+    pub kind: AppliedChangeKind,
+    pub count: usize,
 }
 
 /// `Wenlan sent your <tool> change to <name> to <tools>`, with Undo.

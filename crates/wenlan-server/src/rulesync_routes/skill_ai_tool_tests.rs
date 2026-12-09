@@ -19,7 +19,7 @@ const BODY: &str = "# Run tests\n\nBefore you push:\n\n```sh\ncargo test --works
 const PLAIN: &str = "Run cargo test before you push.\n- Fix what fails first.\n";
 
 /// An adopted setup whose tools take skills.
-fn skill_fixture() -> Fixture {
+pub(super) fn skill_fixture() -> Fixture {
     let fixture = Fixture::new();
     fixture.adopt_from_plan();
     allow_fixture_tool_folders(&fixture);
@@ -27,7 +27,7 @@ fn skill_fixture() -> Fixture {
     fixture
 }
 
-fn request(body: &str, files: &[(&str, &str)]) -> SaveSkillRequest {
+pub(super) fn request(body: &str, files: &[(&str, &str)]) -> SaveSkillRequest {
     SaveSkillRequest {
         name: NAME.into(),
         description: "Run the tests.".into(),
@@ -43,7 +43,7 @@ fn request(body: &str, files: &[(&str, &str)]) -> SaveSkillRequest {
     }
 }
 
-fn propose(fixture: &Fixture, request: &SaveSkillRequest) -> SkillProposal {
+pub(super) fn propose(fixture: &Fixture, request: &SaveSkillRequest) -> SkillProposal {
     propose_for_test(&fixture.setup, "codex", request).unwrap()
 }
 

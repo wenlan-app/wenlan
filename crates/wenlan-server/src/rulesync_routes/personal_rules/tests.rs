@@ -4,6 +4,7 @@ use super::super::tests::{fixture_rule_renderer, fixture_skill_renderer, Fixture
 use super::*;
 use wenlan_types::personal_rules::{PersonalRuleEdit, PersonalRuleLayer};
 
+mod applied;
 mod real_shapes;
 mod stuck_tool;
 
@@ -88,6 +89,7 @@ fn page_rule(text: &str, id: &str, line: usize) -> PageRule {
         rule_id: format!("{id}:{line}"),
         author: None,
         proposer: None,
+        person_made: false,
     }
 }
 
@@ -102,6 +104,7 @@ fn preference_rule(text: &str, memory: &str, line: usize) -> PageRule {
         rule_id: format!("preference:{memory}"),
         author: None,
         proposer: None,
+        person_made: true,
     }
 }
 

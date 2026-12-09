@@ -1,0 +1,787 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Rules Wenlan applies to the person's tools by itself and tells them after,
+//! with Undo (UX-SKILL-51, UX-SKILL-52).
+//!
+//! A line from the person's pages reaches their tools when it passes the
+//! evidence bar (`wenlan_core::rule_evidence`), without asking. Each such
+//! change is one record on the setup manifest, saved at the same checkpoint
+//! as the rules it changed, so the record and the rules never disagree:
+//!
+//! - the lines are recorded as done by Wenlan, never by the person;
+//! - a line the person wrote, confirmed or edited is never removed or
+//!   reworded (`wenlan_core::rule_auto::decide`);
+//! - while a tool's file needs review the change waits and is retried, and
+//!   nothing is written past a held file;
+//! - Undo is the person's alone, puts the lines back as they were, and is
+//!   remembered, so a later pass does not do the same thing again.
+
+use std::collections::BTreeSet;
+
+use wenlan_core::rule_auto::{
+    self, AutoCaller, AutoChange, AutoLine, AutoOp, AutoState, AutoTarget, Skip,
+};
+use wenlan_core::rule_evidence::{Evidence, SentenceReads};
+use wenlan_types::rulesync::{
+    AppliedChangeKind, AppliedChangeLine, AppliedChangeUndone, AppliedChanges,
+};
+
+use super::pages::{data_only_setup, page_change_settled};
+use super::*;
+
+/// What a plan records with its commit when Wenlan applied it, or the person
+/// undid one of Wenlan's.
+#[derive(Clone, Serialize, Deserialize)]
+pub(in crate::rulesync_routes) struct AutoUpdate {
+    /// Wenlan applied the lines itself: their records say `wenlan`.
+    pub by_wenlan: bool,
+    /// The change to keep. One with the same id replaces it (a waiting change
+    /// that was applied).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub record: Option<AutoChange>,
+    /// The change the person undid: it is marked, and its texts and
+    /// memories are remembered.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub undo: Option<String>,
+}
+
+impl AutoUpdate {
+    pub(in crate::rulesync_routes) fn commit(self, manifest: &mut Manifest) {
+        if let Some(record) = self.record {
+            manifest.auto_changes.retain(|old| old.id != record.id);
+            manifest.auto_changes.push(record);
+            manifest.auto_changes = rule_auto::trimmed(std::mem::take(&mut manifest.auto_changes));
+        }
+        if let Some(id) = self.undo {
+            if let Some(change) = manifest.auto_changes.iter_mut().find(|old| old.id == id) {
+                let (texts, memories) = change.remembered();
+                change.state = AutoState::Undone;
+                manifest.auto_undone.extend(texts);
+                manifest.auto_undone.extend(memories);
+            }
+        }
+    }
+}
+
+/// How a page change differs when Wenlan applies it or the person undoes one.
+#[derive(Default)]
+pub(in crate::rulesync_routes) struct Extras {
+    /// The change moves page rules into shared for the first time.
+    pub merge: bool,
+    pub auto: Option<AutoUpdate>,
+}
+
+/// The records of lines Wenlan itself confirmed. Only a line new in this
+/// change is touched: one already in shared keeps the record it has.
+pub(in crate::rulesync_routes) fn made_by_wenlan(origins: &mut [Option<PersonalRuleOrigin>]) {
+    for origin in origins.iter_mut().flatten() {
+        if origin.time.is_none() && !origin.kept_shared && !origin.pages.is_empty() {
+            origin.confirmer = Some(rule_auto::WENLAN.into());
+            for page in &mut origin.pages {
+                page.confirmer = rule_auto::WENLAN.into();
+            }
+        }
+    }
+}
+
+/// Put `auto` on the plan held under `plan_id`, so its commit records it.
+pub(in crate::rulesync_routes) fn attach(
+    setup: &Setup,
+    plan_id: &str,
+    auto: AutoUpdate,
+) -> Result<()> {
+    let _guard = PLANS_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+    let (mut plans, seen) = load_plans(setup)?;
+    let held = plans
+        .get_mut(plan_id)
+        .context("This plan has expired. Propose the change again.")?;
+    held.auto = Some(auto);
+    save_plans(setup, &plans, &seen)
+}
+
+fn now() -> i64 {
+    chrono::Utc::now().timestamp()
+}
+
+fn tool_name(id: &str) -> String {
+    personal_target(id).map_or_else(|| id.to_owned(), |item| item.tool.display_name().to_owned())
+}
+
+/// What a caller asks Wenlan to apply.
+pub(crate) struct AutoRequest {
+    pub caller: AutoCaller,
+    pub op: AutoOp,
+    pub lines: Vec<AutoLine>,
+    /// Retrying a change that waited: the record to finish.
+    pub waiting_id: Option<String>,
+    /// The page rules the lines were made from, for an addition.
+    pub snapshot: PageRuleSnapshot,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum AutoOutcome {
+    /// Written. The id names the record the person can undo.
+    Applied { id: String, count: usize },
+    /// A tool's file needs review first: kept to retry.
+    Waiting { id: String },
+    /// Every line was left out (undone before, the person's own, a repeat).
+    Nothing,
+}
+
+/// The shared rules with each line's record.
+fn shared_lines(manifest: &Manifest) -> Result<Vec<(String, Option<PersonalRuleOrigin>)>> {
+    let shared = &manifest.master.shared;
+    let origins = origin_lines(manifest, &PersonalRuleLayer::Shared, shared)?;
+    Ok(shared
+        .split_inclusive('\n')
+        .map(str::to_owned)
+        .zip(origins)
+        .collect())
+}
+
+/// Whether Wenlan should hold a change back now: a write is pending, or a
+/// tool's rule file waits for the person's review.
+fn must_wait(manifest: &Manifest, op_after_move: bool) -> bool {
+    settled(manifest).is_err() || (op_after_move && page_change_settled(manifest).is_err())
+}
+
+fn waits_for_review(error: &anyhow::Error) -> bool {
+    error.is::<NeedsReviewFirst>() || error.to_string() == refusal::SETUP_WRITE_PENDING
+}
+
+impl Setup {
+    /// Keep `auto` at the manifest's next save, under the rules lock the
+    /// caller already holds.
+    pub(super) fn record_auto(&self, auto: AutoUpdate) -> Result<()> {
+        let mut manifest = self.load_if_present()?.unwrap_or_else(empty_manifest);
+        auto.commit(&mut manifest);
+        self.save(&manifest)
+    }
+
+    /// Apply `request` by Wenlan, or keep it waiting. Holds the rules lock.
+    pub(crate) fn apply_by_wenlan_blocking(
+        &self,
+        generated: &crate::skill_grow::ToolFileLines,
+        request: AutoRequest,
+        render: &impl Fn(&str, &str) -> Result<SkillFiles>,
+    ) -> Result<AutoOutcome> {
+        let AutoRequest {
+            caller,
+            op,
+            lines,
+            waiting_id,
+            snapshot,
+        } = request;
+        let manifest = {
+            let _lock = self.lock()?;
+            self.load_if_present()?.unwrap_or_else(empty_manifest)
+        };
+        let merged = manifest.page_rules == PageRulesState::Merged;
+        let decisions = rule_auto::decide(
+            &lines,
+            &shared_lines(&manifest)?,
+            &manifest.auto_undone,
+            op,
+        );
+        let going = rule_auto::going(&decisions);
+        if going.is_empty() {
+            // Nothing to write; a waiting change that is moot just ends.
+            if let Some(id) = waiting_id {
+                let _lock = self.lock()?;
+                let mut manifest = self.load_if_present()?.unwrap_or_else(empty_manifest);
+                manifest.auto_changes.retain(|change| change.id != id);
+                self.save(&manifest)?;
+            }
+            return Ok(AutoOutcome::Nothing);
+        }
+        let id = waiting_id.unwrap_or_else(|| Uuid::new_v4().simple().to_string());
+        let mut change = AutoChange {
+            id: id.clone(),
+            at: now(),
+            caller,
+            op,
+            target: AutoTarget::Shared,
+            lines: going.clone(),
+            state: AutoState::Applied,
+            skipped_tools: Vec::new(),
+        };
+        let keep_waiting = |setup: &Setup, change: &AutoChange| -> Result<AutoOutcome> {
+            let mut waiting = change.clone();
+            waiting.state = AutoState::Waiting;
+            let _lock = setup.lock()?;
+            setup.record_auto(AutoUpdate {
+                by_wenlan: true,
+                record: Some(waiting),
+                undo: None,
+            })?;
+            Ok(AutoOutcome::Waiting {
+                id: change.id.clone(),
+            })
+        };
+        // Nothing can be changed in shared before the page rules have moved:
+        // until then every line reaches the tools through the generated part.
+        if !merged {
+            return Ok(AutoOutcome::Nothing);
+        }
+        if must_wait(&manifest, merged) {
+            return keep_waiting(self, &change);
+        }
+        let kept: BTreeSet<String> = going
+            .iter()
+            .map(|line| wenlan_core::skill_grow::normalized(&line.text))
+            .collect();
+        let mut snapshot = snapshot;
+        let remove = match op {
+            AutoOp::Add => {
+                snapshot.rules.retain(|rule| {
+                    kept.contains(&wenlan_core::skill_grow::normalized(&rule.text))
+                });
+                BTreeSet::new()
+            }
+            AutoOp::Remove => {
+                snapshot = PageRuleSnapshot::default();
+                going
+                    .iter()
+                    .filter_map(|line| line.rule_id.clone())
+                    .collect()
+            }
+        };
+        let outcome = self.change_page_rules_as(
+            generated,
+            PageChange {
+                snapshot,
+                remove,
+                confirmed: true,
+                proposer: Some(PAGES_PROPOSER.into()),
+            },
+            Extras {
+                merge: false,
+                auto: Some(AutoUpdate {
+                    by_wenlan: true,
+                    record: Some(change.clone()),
+                    undo: None,
+                }),
+            },
+            render,
+        );
+        match outcome {
+            Ok(outcome) => {
+                change.skipped_tools = outcome
+                    .skipped_tools
+                    .iter()
+                    .map(|skipped| tool_name(&skipped.tool))
+                    .collect();
+                if !change.skipped_tools.is_empty() {
+                    let _lock = self.lock()?;
+                    self.record_auto(AutoUpdate {
+                        by_wenlan: true,
+                        record: Some(change.clone()),
+                        undo: None,
+                    })?;
+                }
+                Ok(AutoOutcome::Applied {
+                    id,
+                    count: going.len(),
+                })
+            }
+            Err(error) if waits_for_review(&error) => keep_waiting(self, &change),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// The person takes back a change Wenlan made.
+    pub(crate) fn undo_applied_blocking(
+        &self,
+        id: &str,
+        generated: &crate::skill_grow::ToolFileLines,
+        render: &impl Fn(&str, &str) -> Result<SkillFiles>,
+    ) -> Result<AppliedChangeUndone> {
+        let manifest = {
+            let _lock = self.lock()?;
+            self.load_if_present()?.unwrap_or_else(empty_manifest)
+        };
+        let change = manifest
+            .auto_changes
+            .iter()
+            .find(|change| change.id == id)
+            .cloned()
+            .context("Wenlan has no change like that to undo.")?;
+        ensure!(
+            change.state != AutoState::Undone,
+            "That change was already undone."
+        );
+        let done = AppliedChangeUndone {
+            id: change.id.clone(),
+            kind: kind_of(&change),
+            count: change.lines.len(),
+        };
+        let undo = AutoUpdate {
+            by_wenlan: false,
+            record: None,
+            undo: Some(change.id.clone()),
+        };
+        if change.state == AutoState::Waiting {
+            // Nothing was written yet: it only must not come back.
+            let _lock = self.lock()?;
+            self.record_auto(undo)?;
+            return Ok(done);
+        }
+        let (snapshot, remove) = match change.op {
+            // The inverse of an addition takes its lines out of shared; the
+            // inverse of a removal puts them back.
+            AutoOp::Add => (
+                PageRuleSnapshot::default(),
+                change
+                    .lines
+                    .iter()
+                    .filter_map(|line| line.rule_id.clone())
+                    .collect(),
+            ),
+            AutoOp::Remove => (
+                PageRuleSnapshot {
+                    rules: change.lines.iter().map(page_rule_of).collect(),
+                    ..Default::default()
+                },
+                BTreeSet::new(),
+            ),
+        };
+        self.change_page_rules_as(
+            generated,
+            PageChange {
+                snapshot,
+                remove,
+                confirmed: true,
+                proposer: Some(PAGES_PROPOSER.into()),
+            },
+            Extras {
+                merge: false,
+                auto: Some(undo),
+            },
+            render,
+        )?;
+        Ok(done)
+    }
+
+    /// The first move of page rules into shared when no line needs
+    /// writing, with the record of what was left out. Also drops every held
+    /// offer of the move: the one question it asked is gone.
+    pub(crate) fn mark_merged_by_wenlan(&self, record: Option<AutoChange>) -> Result<()> {
+        let _lock = self.lock()?;
+        let mut manifest = self.load_if_present()?.unwrap_or_else(|| {
+            let mut manifest = empty_manifest();
+            manifest.settings_only = true;
+            manifest
+        });
+        settled(&manifest)?;
+        manifest.page_rules = PageRulesState::Merged;
+        if let Some(record) = record {
+            AutoUpdate {
+                by_wenlan: true,
+                record: Some(record),
+                undo: None,
+            }
+            .commit(&mut manifest);
+        }
+        self.save(&manifest)?;
+        drop_merge_offers(self)
+    }
+}
+
+/// Every held offer of the page move leaves: it was answered by the move.
+pub(in crate::rulesync_routes) fn drop_merge_offers(setup: &Setup) -> Result<()> {
+    let _guard = PLANS_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+    let (mut plans, seen) = load_plans(setup)?;
+    let before = plans.len();
+    plans.retain(|_, plan| !plan.pages.as_ref().is_some_and(PagePlan::is_merge));
+    if plans.len() != before {
+        save_plans(setup, &plans, &seen)?;
+    }
+    Ok(())
+}
+
+fn page_rule_of(line: &AutoLine) -> PageRule {
+    PageRule {
+        text: line.text.clone(),
+        source_text: if line.source_text.is_empty() {
+            line.text.clone()
+        } else {
+            line.source_text.clone()
+        },
+        location: wenlan_types::personal_rules::PageRuleLocation {
+            page_id: line.page_id.clone(),
+            line: line.line.max(1),
+        },
+        rule_id: line.rule_id.clone().unwrap_or_default(),
+        author: None,
+        proposer: None,
+        person_made: line.person_made,
+    }
+}
+
+fn kind_of(change: &AutoChange) -> AppliedChangeKind {
+    match change.op {
+        AutoOp::Add => AppliedChangeKind::Added,
+        AutoOp::Remove => AppliedChangeKind::TakenOut,
+    }
+}
+
+fn line_of(change: &AutoChange) -> AppliedChangeLine {
+    AppliedChangeLine {
+        id: change.id.clone(),
+        kind: kind_of(change),
+        count: change.lines.len(),
+        at: change.at.max(0) as u64,
+        waiting: change.state == AutoState::Waiting,
+        texts: change.lines.iter().map(|line| line.text.clone()).collect(),
+    }
+}
+
+/// The result lines still shown: applied within the last 7 days and not
+/// undone, newest first. Not rows, and not counted with what needs the person.
+pub(in crate::rulesync_routes) fn result_lines(manifest: &Manifest) -> Vec<AppliedChangeLine> {
+    let at = now();
+    let mut lines: Vec<_> = manifest
+        .auto_changes
+        .iter()
+        .filter(|change| change.shown(at) && !change.lines.is_empty())
+        .map(line_of)
+        .collect();
+    lines.sort_by_key(|line| std::cmp::Reverse(line.at));
+    lines
+}
+
+/// What `GET /api/rules/personal/applied` answers.
+pub(in crate::rulesync_routes) fn changes_of(manifest: &Manifest) -> AppliedChanges {
+    let mut changes = result_lines(manifest);
+    changes.extend(
+        manifest
+            .auto_changes
+            .iter()
+            .filter(|change| change.state == AutoState::Waiting)
+            .map(line_of),
+    );
+    let (memories, texts): (Vec<_>, Vec<_>) = manifest
+        .auto_undone
+        .iter()
+        .cloned()
+        .partition(|entry| entry.starts_with("preference:"));
+    AppliedChanges {
+        changes,
+        undone: texts,
+        undone_memories: memories,
+    }
+}
+
+pub(in crate::rulesync_routes) async fn list(
+    headers: HeaderMap,
+) -> Result<Json<AppliedChanges>, ServerError> {
+    require_local_reader(&headers)?;
+    tokio::task::spawn_blocking(|| {
+        let manifest = data_only_setup().load_if_present()?;
+        Ok::<_, anyhow::Error>(manifest.map(|manifest| changes_of(&manifest)).unwrap_or_default())
+    })
+    .await
+    .map_err(|error| ServerError::Internal(error.to_string()))?
+    .map(Json)
+    .map_err(server_error)
+}
+
+/// Undo is the person's alone: an AI tool cannot take back what Wenlan did
+/// for the person, nor put it back.
+pub(in crate::rulesync_routes) async fn undo(
+    State(state): State<SharedState>,
+    headers: HeaderMap,
+    RoutePath(id): RoutePath<String>,
+) -> Result<Json<AppliedChangeUndone>, ServerError> {
+    require_local_person(&headers)?;
+    let _serial = crate::skill_grow::SKILLS_MUTATION_LOCK.lock().await;
+    let generated = tool_lines_within(&state, LIBRARY_WAIT).await?;
+    tokio::task::spawn_blocking(move || {
+        let setup = rendering_setup()?;
+        let session = RenderSession::new(&setup.binary);
+        setup.undo_applied_blocking(&id, &generated, &|tool, text| {
+            setup.render_member_rule(&session, tool, text)
+        })
+    })
+    .await
+    .map_err(|error| ServerError::Internal(error.to_string()))?
+    .map(Json)
+    .map_err(server_error)
+}
+
+/// Apply `request` by Wenlan once the library is read. The caller holds
+/// [`crate::skill_grow::SKILLS_MUTATION_LOCK`].
+pub(crate) async fn apply_by_wenlan_with(
+    generated: crate::skill_grow::ToolFileLines,
+    request: AutoRequest,
+) -> Result<AutoOutcome, ServerError> {
+    tokio::task::spawn_blocking(move || {
+        let setup = rendering_setup()?;
+        let session = RenderSession::new(&setup.binary);
+        setup.apply_by_wenlan_blocking(&generated, request, &|tool, text| {
+            setup.render_member_rule(&session, tool, text)
+        })
+    })
+    .await
+    .map_err(|error| ServerError::Internal(error.to_string()))?
+    .map_err(server_error)
+}
+
+/// [`apply_by_wenlan_with`], reading the library first.
+pub(crate) async fn apply_by_wenlan(
+    state: &SharedState,
+    request: AutoRequest,
+) -> Result<AutoOutcome, ServerError> {
+    let generated = tool_lines_within(state, LIBRARY_WAIT).await?;
+    apply_by_wenlan_with(generated, request).await
+}
+
+/// One line of a page, with what it rests on, as a change records it.
+pub(crate) fn auto_line(rule: &PageRule, evidence: &Evidence) -> AutoLine {
+    AutoLine {
+        text: rule.text.clone(),
+        wenlan_worded: false,
+        person_made: rule.person_made,
+        page_id: rule.location.page_id.clone(),
+        line: rule.location.line,
+        source_text: rule.source_text.clone(),
+        rule_id: Some(rule.rule_id.clone()),
+        memory_ids: if rule.is_preference() {
+            vec![rule.rule_id.clone()]
+        } else {
+            evidence.memory_ids.iter().cloned().collect()
+        },
+        session_ids: evidence.sessions.iter().cloned().collect(),
+    }
+}
+
+/// The evidence behind each rule of `snapshot`, in order. A line the person
+/// made, and a confirmed preference, passes without a lookup.
+pub(crate) async fn rule_evidence(
+    db: &wenlan_core::db::MemoryDB,
+    snapshot: &PageRuleSnapshot,
+) -> Result<Vec<Evidence>, ServerError> {
+    let mut reads = SentenceReads::default();
+    let mut out = Vec::with_capacity(snapshot.rules.len());
+    for rule in &snapshot.rules {
+        let evidence = match (&rule.location.page_id, rule.person_made) {
+            (_, true) | (None, _) => Evidence::the_persons_own(),
+            (Some(page_id), false) => {
+                wenlan_core::rule_evidence::line_evidence_with(
+                    db,
+                    &mut reads,
+                    page_id,
+                    &rule.source_text,
+                )
+                .await?
+            }
+        };
+        out.push(evidence);
+    }
+    Ok(out)
+}
+
+/// The result of the one-time cleanup, for a caller that wants to say it.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct CleanupOutcome {
+    pub moved: usize,
+    pub taken_out: usize,
+}
+
+impl Setup {
+    /// The one-time cleanup (UX-SKILL-52), once the evidence is known: lines
+    /// that pass go into shared rules quietly; lines that fail stay out of
+    /// shared, so they stop reaching tools, as one change with one Undo.
+    /// `evidence` lines up with `snapshot.rules`.
+    pub(crate) fn cleanup_blocking(
+        &self,
+        generated: &crate::skill_grow::ToolFileLines,
+        snapshot: PageRuleSnapshot,
+        evidence: &[Evidence],
+        render: &impl Fn(&str, &str) -> Result<SkillFiles>,
+    ) -> Result<CleanupOutcome> {
+        ensure!(
+            snapshot.rules.len() == evidence.len(),
+            "The evidence does not match the rules."
+        );
+        let manifest = self.load_if_present()?.unwrap_or_else(empty_manifest);
+        if !manifest.adopted
+            || manifest.settings_only
+            || !pages::merge_offered(&manifest)
+            || !snapshot.has_candidates()
+        {
+            return Ok(CleanupOutcome::default());
+        }
+        // One line stays once: a second page with the same sentence adds its
+        // provenance to the first, so it passes when either does.
+        let mut passing = PageRuleSnapshot {
+            excluded: snapshot.excluded.clone(),
+            revisions: snapshot.revisions.clone(),
+            ..Default::default()
+        };
+        let mut failing = Vec::new();
+        for (rule, evidence) in snapshot.rules.iter().zip(evidence) {
+            if evidence.passes() || rule.person_made {
+                passing.rules.push(rule.clone());
+            } else {
+                failing.push(auto_line(rule, evidence));
+            }
+        }
+        // A failing line another page lets through is not taken out.
+        let passing_texts: BTreeSet<String> = passing
+            .rules
+            .iter()
+            .map(|rule| wenlan_core::skill_grow::normalized(&rule.text))
+            .collect();
+        failing.retain(|line| {
+            !passing_texts.contains(&wenlan_core::skill_grow::normalized(&line.text))
+        });
+        // The person's own shared lines are never taken out, and a
+        // failing line a shared line of the person's already says changes
+        // nothing.
+        let decisions = rule_auto::decide(
+            &failing,
+            &shared_lines(&manifest)?,
+            &manifest.auto_undone,
+            AutoOp::Remove,
+        );
+        let failing: Vec<AutoLine> = decisions
+            .into_iter()
+            .filter(|decision| decision.skip != Some(Skip::PersonsLine))
+            .map(|decision| decision.line)
+            .collect();
+        let taken_out = failing.len();
+        let record = (!failing.is_empty()).then(|| AutoChange {
+            id: Uuid::new_v4().simple().to_string(),
+            at: now(),
+            caller: AutoCaller::Cleanup,
+            op: AutoOp::Remove,
+            target: AutoTarget::Shared,
+            lines: failing,
+            state: AutoState::Applied,
+            skipped_tools: Vec::new(),
+        });
+        let moved = passing.rules.len();
+        if passing.rules.is_empty() {
+            self.mark_merged_by_wenlan(record)?;
+            return Ok(CleanupOutcome { moved, taken_out });
+        }
+        self.change_page_rules_as(
+            generated,
+            PageChange {
+                snapshot: passing,
+                remove: BTreeSet::new(),
+                confirmed: true,
+                proposer: Some(PAGES_PROPOSER.into()),
+            },
+            Extras {
+                merge: true,
+                auto: Some(AutoUpdate {
+                    by_wenlan: true,
+                    record,
+                    undo: None,
+                }),
+            },
+            render,
+        )?;
+        Ok(CleanupOutcome { moved, taken_out })
+    }
+}
+
+/// The daemon's rules tick: retry a change that waited, and run the
+/// one-time cleanup while the page rules were never answered. Quiet: nothing
+/// here asks the person, and a failure only means it tries again next tick.
+pub(crate) async fn rules_tick(state: &SharedState) {
+    // A pass over the library never blocks the tick behind another one.
+    let Ok(_serial) = crate::skill_grow::SKILLS_MUTATION_LOCK.try_lock() else {
+        return;
+    };
+    if let Err(error) = retry_waiting(state).await {
+        tracing::debug!(%error, "[rules] a waiting change stays waiting");
+    }
+    if let Err(error) = cleanup(state).await {
+        tracing::debug!(%error, "[rules] the one-time cleanup waits for the next tick");
+    }
+}
+
+async fn retry_waiting(state: &SharedState) -> Result<(), ServerError> {
+    let waiting: Vec<AutoChange> = tokio::task::spawn_blocking(|| {
+        Ok::<_, anyhow::Error>(
+            data_only_setup()
+                .load_if_present()?
+                .map(|manifest| {
+                    manifest
+                        .auto_changes
+                        .into_iter()
+                        .filter(|change| change.state == AutoState::Waiting)
+                        .collect()
+                })
+                .unwrap_or_default(),
+        )
+    })
+    .await
+    .map_err(|error| ServerError::Internal(error.to_string()))?
+    .map_err(server_error)?;
+    for change in waiting {
+        let snapshot = PageRuleSnapshot {
+            rules: change.lines.iter().map(page_rule_of).collect(),
+            ..Default::default()
+        };
+        apply_by_wenlan(
+            state,
+            AutoRequest {
+                caller: change.caller,
+                op: change.op,
+                lines: change.lines,
+                waiting_id: Some(change.id),
+                snapshot,
+            },
+        )
+        .await?;
+    }
+    Ok(())
+}
+
+async fn cleanup(state: &SharedState) -> Result<(), ServerError> {
+    if !page_rules_unanswered()? {
+        return Ok(());
+    }
+    let (db, root) = {
+        let state = state.read().await;
+        (
+            state.db.clone().ok_or(ServerError::DbNotInitialized)?,
+            state.lint_config.page_root().map(Path::to_path_buf),
+        )
+    };
+    let snapshot = library_within(
+        LIBRARY_WAIT,
+        crate::skill_grow::page_rules::all(&db, root.as_deref()),
+    )
+    .await?;
+    if !snapshot.has_candidates() {
+        return Ok(());
+    }
+    let evidence = library_within(LIBRARY_WAIT, rule_evidence(&db, &snapshot)).await?;
+    let generated = tool_lines_within(state, LIBRARY_WAIT).await?;
+    let outcome = tokio::task::spawn_blocking(move || {
+        let setup = rendering_setup()?;
+        let session = RenderSession::new(&setup.binary);
+        setup.cleanup_blocking(&generated, snapshot, &evidence, &|tool, text| {
+            setup.render_member_rule(&session, tool, text)
+        })
+    })
+    .await
+    .map_err(|error| ServerError::Internal(error.to_string()))?
+    .map_err(server_error)?;
+    let _ = outcome;
+    record_the_library_yes_after_cleanup()
+}
+
+/// Once the page rules are no longer unanswered, the library's one yes was
+/// never asked for: Spaces the person accepted one at a time share it now
+/// (UX-SKILL-1). Only while the feature is on.
+pub(crate) fn record_the_library_yes_after_cleanup() -> Result<(), ServerError> {
+    if !page_rules_unanswered()? && wenlan_core::config::load_config().skills_from_library {
+        crate::skill_grow::record_library_answer(true)?;
+    }
+    Ok(())
+}

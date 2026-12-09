@@ -52,6 +52,10 @@ pub(crate) struct PageRule {
     /// Who proposed the line, when not the pages themselves: the tool a
     /// confirmed preference came from.
     pub proposer: Option<String>,
+    /// The person wrote, saved or edited this line themselves, or it is a
+    /// preference they confirmed: it needs no evidence check (UX-SKILL-51).
+    #[serde(default)]
+    pub person_made: bool,
 }
 
 impl PageRule {

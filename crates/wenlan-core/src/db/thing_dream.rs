@@ -291,6 +291,43 @@ impl MemoryDB {
         Ok(count)
     }
 
+    /// The separate conversations a memory shows in, as `(tool, external id)`
+    /// pairs: the one it was saved in and each other one it was seen again
+    /// in. A chat imported twice has one pair. `memory_id` is the memory's
+    /// `source_id`. Used by the evidence check for a rule (UX-SKILL-51).
+    pub async fn memory_session_keys(
+        &self,
+        memory_id: &str,
+    ) -> Result<std::collections::BTreeSet<(String, String)>, WenlanError> {
+        let conn = self.conn.lock().await;
+        let mut rows = conn
+            .query(
+                "SELECT tool, external_id FROM agent_sessions
+                  WHERE id IN (SELECT session_id FROM memories
+                                WHERE source = 'memory' AND source_id = ?1
+                                  AND session_id IS NOT NULL)
+                 UNION
+                 SELECT tool, external_id FROM preference_seen_again WHERE memory_id = ?1",
+                libsql::params![memory_id],
+            )
+            .await
+            .map_err(db_err("memory session keys"))?;
+        let mut keys = std::collections::BTreeSet::new();
+        while let Some(row) = rows
+            .next()
+            .await
+            .map_err(db_err("memory session keys row"))?
+        {
+            keys.insert((
+                row.get::<String>(0)
+                    .map_err(db_err("memory session keys tool"))?,
+                row.get::<String>(1)
+                    .map_err(db_err("memory session keys id"))?,
+            ));
+        }
+        Ok(keys)
+    }
+
     /// Migration 158: `conversation_labels.unread_at`, the last line of a
     /// conversation whose transcript was gone when a night came to read it,
     /// and `memories.said_line`, the line the person typed that a night's
