@@ -119,19 +119,104 @@ fn ux_skill_12_skills_show_prints_the_files_before_any_install() {
             .assert()
             .success()
             .stdout(predicate::str::starts_with(
-                "Meeting Notes  (o/r/meeting-notes)\nTurn transcripts into decisions.\n\n\
+                "Latest on skills.sh, not necessarily the copy Wenlan holds\n\n\
+                 Meeting Notes  (o/r/meeting-notes)\nTurn transcripts into decisions.\n\n\
                  Safety: passed 1 safety check\n  Snyk: pass (ok)\nText only, no programs.\n",
             ))
             .stdout(predicate::str::contains(
                 "\n----- SKILL.md -----\n# Notes\n\n----- logo.png -----\n(not a text file)\n----- end -----\n",
             ));
     }
-    // A name that is not owner/repo/skill never reaches the daemon.
-    cli("http://127.0.0.1:9")
-        .args(["skills", "show", "meeting-notes"])
+    // A bare name is looked up among the skills `skills list` prints: a
+    // skill taken from this computer shows its row, an unknown name says how
+    // to see the names.
+    let local = json!({"skills": [{
+        "name": "ship", "source": "local", "skillId": "ship", "repoPath": "", "commit": "",
+        "hash": "h", "verdict": "pass", "scope": {"kind": "all"}, "description": null,
+        "installedAt": 1, "updatedAt": 1, "additions": "",
+    }]})
+    .to_string();
+    // A held skill shows the copy Wenlan holds (what `read_skill` returns),
+    // labelled as such, not the list row or a fresh fetch.
+    let copy = json!({
+        "name": "ship", "description": "Ship it.", "store": "personal",
+        "scope": {"kind": "every"}, "file": "SKILL.md", "text": "# Ship\nRun the checks.\n",
+        "files": [{"path": "SKILL.md", "readable": true}, {"path": "notes.md", "readable": true}],
+        "version": "v1",
+    })
+    .to_string();
+    let (base, received) = spawn_stub(vec![
+        ("GET /api/skills/registry/installed", local.clone()),
+        ("POST /api/rules/personal/skills/read", copy),
+    ]);
+    cli(&base)
+        .args(["--format", "table", "skills", "show", "ship"])
+        .assert()
+        .success()
+        .stdout(predicate::str::starts_with(
+            "Wenlan's copy of ship\nShip it.\n",
+        ))
+        .stdout(predicate::str::contains("Run the checks."))
+        .stdout(predicate::str::contains(
+            "Other files in this skill, kept with it by Wenlan: notes.md",
+        ));
+    assert_eq!(
+        received.try_iter().map(|r| r.0).collect::<Vec<_>>(),
+        vec![
+            "GET /api/skills/registry/installed",
+            "POST /api/rules/personal/skills/read"
+        ]
+    );
+    // When the copy cannot be read, the list row still answers.
+    let (base, _received) = spawn_stub(vec![
+        ("GET /api/skills/registry/installed", local),
+        ("POST /api/rules/personal/skills/read", "404:{}".to_string()),
+    ]);
+    cli(&base)
+        .args(["--format", "table", "skills", "show", "ship"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(
+            "- ship  All Spaces, from this computer",
+        ));
+    let (base, _received) = spawn_stub(vec![("GET /api/skills/registry/installed", held())]);
+    cli(&base)
+        .args(["skills", "show", "nope"])
         .assert()
         .failure()
-        .stderr(predicate::str::contains("owner/repo/skill"));
+        .stderr(predicate::str::contains(
+            "`wenlan skills list` prints the names",
+        ));
+}
+
+/// `wenlan skills review` is in the help and takes no argument (it lists what
+/// is waiting), because both AI tools tell people to run it.
+#[test]
+fn skills_review_is_listed_and_needs_no_argument() {
+    cli("http://127.0.0.1:9")
+        .args(["skills", "--help"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("review"));
+    // It gets past argument parsing: the person-key check is what stops it here.
+    cli("http://127.0.0.1:9")
+        .args(["skills", "review"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("person key"));
+}
+
+/// `--tool` and `--shared` only mean something with a proposal to accept.
+#[test]
+fn skills_review_flags_need_a_proposal_id() {
+    for flag in [["--tool", "codex"].as_slice(), ["--shared"].as_slice()] {
+        cli("http://127.0.0.1:9")
+            .args(["skills", "review"])
+            .args(flag)
+            .assert()
+            .failure()
+            .stderr(predicate::str::contains("<ID>"));
+    }
 }
 
 #[test]
