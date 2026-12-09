@@ -1,6 +1,7 @@
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
+use tokio::sync::oneshot;
 
 use axum::body::{to_bytes, Body};
 use axum::extract::Request;
@@ -120,6 +121,14 @@ pub async fn run_serve(config: ServeConfig) -> anyhow::Result<()> {
 pub async fn run_serve_with_profile(
     config: ServeConfig,
     tool_profile: ToolProfile,
+) -> anyhow::Result<()> {
+    run_serve_with_profile_and_parent_shutdown(config, tool_profile, None).await
+}
+
+pub async fn run_serve_with_profile_and_parent_shutdown(
+    config: ServeConfig,
+    tool_profile: ToolProfile,
+    parent_shutdown: Option<oneshot::Receiver<()>>,
 ) -> anyhow::Result<()> {
     if is_connector_profile(tool_profile)
         && config
@@ -245,14 +254,29 @@ pub async fn run_serve_with_profile(
             let ctrl_c = tokio::signal::ctrl_c();
             let mut sigterm =
                 signal(SignalKind::terminate()).expect("failed to register SIGTERM handler");
-            tokio::select! {
-                _ = ctrl_c => {},
-                _ = sigterm.recv() => {},
+            if let Some(parent_shutdown) = parent_shutdown {
+                tokio::select! {
+                    _ = ctrl_c => {},
+                    _ = sigterm.recv() => {},
+                    _ = parent_shutdown => {},
+                }
+            } else {
+                tokio::select! {
+                    _ = ctrl_c => {},
+                    _ = sigterm.recv() => {},
+                }
             }
         }
         #[cfg(not(unix))]
         {
-            tokio::signal::ctrl_c().await.ok();
+            if let Some(parent_shutdown) = parent_shutdown {
+                tokio::select! {
+                    _ = tokio::signal::ctrl_c() => {},
+                    _ = parent_shutdown => {},
+                }
+            } else {
+                tokio::signal::ctrl_c().await.ok();
+            }
         }
         tracing::info!("Shutting down wenlan-mcp HTTP server");
     };

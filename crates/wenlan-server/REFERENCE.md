@@ -57,6 +57,25 @@ These flags control ignored, target-Mac profiling tests; they are not daemon run
 | `WENLAN_FILES_MIRROR` | Set to `0` to stop `files_mirror.rs` from keeping `<data root>/files-mirror/`. When unset, from two minutes after start the daemon brings `files-mirror/files/` up to date at most every two minutes after the database changed (longer when a refresh is slow: at most a tenth of the time goes to refreshing), writing only the files that changed (read from one snapshot of the database, no copy). Once a day, and only after a change, from ten minutes after start, it also copies the database (`VACUUM INTO`), refreshes the files from the copy and rebuild-checks them. At start, when `memorydb/origin_memory.db` is missing or empty and the copy has a manifest, the daemon rebuilds the database from it (`store/restore.rs`) and moves the files it read to `files-mirror/files-restored-<time>/`. Every change to a table the files hold is first appended to `files-mirror/log/` and synced (`store/write_log.rs`, installed through a SQLite auto extension on each connection to the database file); a commit whose log line cannot be written is refused. Each refresh records how far into the log its files go (`files/log-position.json`) and removes the log segments they hold; a restore applies the lines after that position, and at start the last logged transaction is applied when the database lost it. With it off, nothing is logged, refreshed or restored (a missing database with a copy present is logged); `/api/status` then reports `files_mirror.state: off`. |
 | `WENLAN_FILES_MIRROR_REFRESH_SECS` | For process tests: seconds before the first `files-mirror/` refresh and the least gap between two refreshes, in place of two minutes (`files_mirror.rs`). `tests/delete_database_rebuild.rs` sets it to `1` so a saved page and memory reach the files within seconds. Unset in normal use. |
 
+## Remote-link and relay environment
+
+| Flag | Contract |
+|---|---|
+| `WENLAN_REMOTE_LINK_DIR` | Optional absolute override for the daemon's remote-link profile directory. The daemon rejects an empty or relative value. |
+| `WENLAN_REMOTE_STORE_DIR` | Legacy fallback directory override for the remote-link store, used only when `WENLAN_REMOTE_LINK_DIR` is unset. |
+| `WENLAN_REMOTE_MCP_TOKEN` | Secret passed to the remote MCP child process for authenticating its relay connection; never log or expose it. |
+| `WENLAN_DEV_RELAY_ORIGIN` | Development-only relay origin override used by the remote-link supervisor; unset for normal relay discovery. |
+| `WENLAN_RELAY_CONTRACT_ORIGIN` | Required synthetic origin for the relay transport contract test fixture. |
+| `WENLAN_RELAY_CONTRACT_TRANSPORT` | Selects the synthetic relay contract transport variant (including `reverse` and `reverse-runtime`) in relay contract tests. |
+| `WENLAN_RELAY_CONTRACT_MCP_PORT` | Local MCP listener port supplied by the reverse-transport relay contract fixture. |
+| `WENLAN_REMOTE_LINK_RELOAD_RACE_CHILD` | Child-process marker used only by the remote-link reload race regression test. |
+| `WENLAN_REMOTE_LINK_TEST_STUB` | Enables the in-process test MCP stub entry point; test harness only. |
+| `WENLAN_REMOTE_LINK_TEST_STUB_LOG` | Log file path consumed by the test MCP stub; test harness only. |
+| `WENLAN_REMOTE_LINK_TEST_STUB_PORT` | Listener port consumed by the test MCP stub; test harness only. |
+| `WENLAN_TEST_MCP_BIN` | Absolute path to a specifically rebuilt MCP binary for opt-in native sidecar contract tests; no installed binary is substituted. |
+| `WENLAN_TEST_PUBLIC_RELAY` | Explicit opt-in gate for tests that contact the public relay; unset tests use synthetic/local fixtures. |
+| `WENLAN_TEST_RELEASE_ORIGIN_CHILD` | Child-process marker used only by release-origin isolation tests. |
+
 ### Local delivery observations
 
 `GET /api/telemetry` additionally returns nullable `last_delivery`. This is a

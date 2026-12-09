@@ -17,6 +17,7 @@ import { OPEN_RECENT_PLACE_EVENT, recordRecentPlace, takeRequestedPlace } from "
 import { isWebBuild } from "../../../web/runtime";
 import { HELD_SKILLS_KEY, INSTALLED_SKILLS_KEY, LOCAL_SKILLS_KEY, refusalText } from "./FindSkillsView";
 import { targetDisplayName } from "./RulesToolsHeader";
+import { matchesQuery, TileSearch } from "./TileSearch";
 import { ToolFilterChips } from "./ToolFilterChips";
 import { SkillText } from "./RulesNeedYou";
 import { toolList } from "./rulesSetupText";
@@ -52,6 +53,7 @@ export function SkillsList({ held, local = [], shareable = [], canUse = true, to
   const { t, i18n } = useTranslation();
   const [open, setOpen] = useState<string | null>(null);
   const [filter, setFilter] = useState<string | null>(null);
+  const [query, setQuery] = useState("");
   const [used, setUsed] = useState<readonly string[]>([]);
   const [note, setNote] = useState<import("./RulesSetupReviews").ReviewNote>();
   const review = useRulesSetupReview(reviewEnabled);
@@ -92,7 +94,9 @@ export function SkillsList({ held, local = [], shareable = [], canUse = true, to
     const where = placed(entry.skill);
     return where.kind === "every" || (where.kind === "tools" && toolNames(entry.skill).includes(tool));
   };
-  const visible = filter ? entries.filter(has(filter)) : entries;
+  // The search reads a skill's name and what it says it does.
+  const visible = (filter ? entries.filter(has(filter)) : entries)
+    .filter((entry) => matchesQuery(query, entry.skill.name, entry.skill.description));
   const usedNotes = used.flatMap((name) => {
     const skill = held.find((item) => item.name === name);
     if (!skill) return [];
@@ -123,6 +127,7 @@ export function SkillsList({ held, local = [], shareable = [], canUse = true, to
       const name = takeRequestedPlace("skill");
       if (!name) return;
       setFilter(null);
+      setQuery("");
       setOpen(name);
       setScrollTo(name);
     };
@@ -134,6 +139,7 @@ export function SkillsList({ held, local = [], shareable = [], canUse = true, to
     <><section className="skills-list" aria-label={t("sidebar.skills")}>
       {usedNotes}
       {note && <p className="rules-setup-note" role={note.failed ? "alert" : "status"}>{note.message}</p>}
+      <TileSearch value={query} onChange={(value) => { setQuery(value); setOpen(null); }} label={t("rulesSetup.skillList.search")} />
       <ToolFilterChips all={entries.length} active={filter} onChange={setFilter} label={t("rulesSetup.skillList.filterLabel")}
         tools={tools.map(([name, id]) => ({ name, id, count: entries.filter(has(name)).length }))} />
       <ul className="skills-list-tiles">
@@ -142,9 +148,10 @@ export function SkillsList({ held, local = [], shareable = [], canUse = true, to
             source={canUse ? shareable.find((skill) => skill.name === entry.skill.name && !skill.tooLarge) : undefined} onUsed={() => setUsed((names) => [...names, entry.skill.name])} />
           : <LocalSkillItem key={`local-${entry.skill.name}-${entry.skill.tool ?? ""}`} skill={entry.skill} waiting={waiting(entry.skill.name)} canUse={canUse} onUsed={() => setUsed((names) => [...names, entry.skill.name])} />)}
       </ul>
+      {visible.length === 0 && query.trim() && <p className="skills-list-none" role="status">{t("rulesSetup.skillList.searchNone", { query: query.trim() })}</p>}
       {after}
     </section>
-      {!filter && otherUpdates.length > 0 && <ul className="skills-list-tiles skills-other-updates" aria-label={t("rulesSetup.skillList.otherUpdates")}>
+      {!filter && !query.trim() && otherUpdates.length > 0 && <ul className="skills-list-tiles skills-other-updates" aria-label={t("rulesSetup.skillList.otherUpdates")}>
         {otherUpdates.map((line) => <li key={line.id} className="skills-list-tile">
           <div className="skills-tile-content"><span className="skills-tile-title">{line.name}</span></div>
           <TileUpdate line={line} onNote={setNote} />

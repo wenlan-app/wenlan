@@ -142,7 +142,7 @@ awk -v ver="$NEW_VERSION" '
   $0 == "[[package]]" { in_pkg=1; is_member=0; print; next }
   in_pkg && $1 == "name" && $2 == "=" {
     n=$3; gsub(/"/, "", n)
-    is_member = (n=="wenlan" || n=="wenlan-app" || n=="wenlan-core" || n=="wenlan-mcp" || n=="wenlan-server" || n=="wenlan-types")
+    is_member = (n=="wenlan" || n=="wenlan-app" || n=="wenlan-core" || n=="wenlan-mcp" || n=="wenlan-server" || n=="wenlan-remote-link" || n=="wenlan-types")
     print; next
   }
   in_pkg && is_member && /^version = / { print "version = \"" ver "\""; in_pkg=0; is_member=0; next }

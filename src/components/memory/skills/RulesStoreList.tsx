@@ -13,6 +13,7 @@ import { toolList } from "./rulesSetupText";
 import { isHowIWorkPage, parseHowIWorkLines } from "./howIWorkModel";
 import { BUSY_RETRY, RULES_OVERVIEW_QUERY_KEY, readHealth } from "./useRulesSetup";
 import { ToolFilterChips } from "./ToolFilterChips";
+import { matchesQuery, TileSearch } from "./TileSearch";
 import "./findSkills.css";
 import { RulesReadState } from "./RulesReadState";
 import "./rulesSetup.css";
@@ -168,6 +169,7 @@ export function RulesStoreList({ showStore, spacePages, pages, toolIds = [], wai
   const { t, i18n } = useTranslation();
   const overview = useRulesOverview(showStore);
   const [filter, setFilter] = useState<string | null>(null);
+  const [query, setQuery] = useState("");
   const [open, setOpen] = useState<string | null>(null);
   const health = readHealth(overview);
   const [scrollTo, setScrollTo] = useState<string | null>(null);
@@ -186,6 +188,7 @@ export function RulesStoreList({ showStore, spacePages, pages, toolIds = [], wai
       const key = takeRequestedPlace("rule");
       if (!key) return;
       setFilter(null);
+      setQuery("");
       setOpen(key);
       setScrollTo(key);
     };
@@ -221,7 +224,9 @@ export function RulesStoreList({ showStore, spacePages, pages, toolIds = [], wai
   const matches = (entry: RuleTile, name: string) => entry.tools === null || entry.tools.includes(name);
   // Chips count rules, as the title and the sidebar do; a rules page counts as one.
   const ruleTotal = (list: readonly RuleTile[]) => list.reduce((sum, entry) => sum + (entry.rules ?? 1), 0);
-  const visible = filter ? entries.filter((entry) => matches(entry, filter)) : entries;
+  // The search reads a tile's title, its tag and every rule in it.
+  const visible = (filter ? entries.filter((entry) => matches(entry, filter)) : entries)
+    .filter((entry) => matchesQuery(query, entry.title, entry.tag, entry.body));
   const status = showStore && health === "ok" && overview.data === undefined && !overview.isError
     ? <p className="section-list-state" role="status">{t("rulesSetup.loadingRules")}</p>
     : showStore && (health !== "ok" || overview.data === undefined)
@@ -229,6 +234,7 @@ export function RulesStoreList({ showStore, spacePages, pages, toolIds = [], wai
   return <>
     {status}
     {entries.length > 0 && <section className="skills-list rules-tiles" aria-label={t("sidebar.rules")}>
+      <TileSearch value={query} onChange={(value) => { setQuery(value); setOpen(null); }} label={t("rulesSetup.store.search")} />
       <ToolFilterChips all={ruleTotal(entries)} active={filter} onChange={(value) => { setFilter(value); setOpen(null); }} label={t("rulesSetup.store.filterLabel")}
         tools={[...tools].sort(([a], [b]) => a.localeCompare(b)).map(([name, id]) => ({ name, id, count: ruleTotal(entries.filter((entry) => matches(entry, name))) }))} />
       <ul className="skills-list-tiles">
@@ -243,6 +249,7 @@ export function RulesStoreList({ showStore, spacePages, pages, toolIds = [], wai
             }} openPage={openPage} openMenu={openMenu} />;
         })}
       </ul>
+      {visible.length === 0 && query.trim() && <p className="skills-list-none" role="status">{t("rulesSetup.store.searchNone", { query: query.trim() })}</p>}
     </section>}
   </>;
 }

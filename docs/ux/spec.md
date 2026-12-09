@@ -957,8 +957,8 @@ and wait for evidence that people need them.
   outside every Space's folder, making it if needed; when that cannot be
   done it says so and makes no page elsewhere. A page picked from a list
   opens in the group of pages that has focus. Below the rows come the
-  pinned pages (UX-FIND-6) and then Recent (最近): the last four things opened
-  on this computer, each marked with where it lives: pages from all three
+  pinned pages (UX-FIND-6) and then Recent (最近): the last eight things opened
+  on this computer (four until 2026-12-09: "what's better number of items there"), each marked with where it lives: pages from all three
   sections, Spaces, and the skills and rules opened on the Skills and Rules
   lists, which have no page of their own. Picking a skill or rule opens its
   list with that tile open.
@@ -2181,7 +2181,10 @@ and wait for evidence that people need them.
   read-when-needed items, Space rules pages and other rules pages. Tiles show
   a plain-text preview, rule count when nonzero, and a tag identifying Every
   tool, Only in a tool, Read when needed, Space or Page. Filter chips show All
-  and each managed tool with tile counts. Shared and unrestricted
+  and each managed tool with tile counts. A search box above the chips
+  narrows the tiles as the person types, by a tile's title, its tag and the
+  rules inside it, the same way as on the Skills page (UX-SKILL-42); when
+  nothing fits the page says "No rule matches “<words>”." Shared and unrestricted
   read-when-needed tiles appear for every tool; restricted items appear only
   for their tools, and Space and page tiles appear only under All. A store
   tile opens its rules in place and closes on a second press; a Space or page
@@ -3072,7 +3075,17 @@ and wait for evidence that people need them.
   where it is: "Every tool", "Only in Claude Code", the tool names for several
   tools, "Only in <Space>", or "Not in any tool's folder". Filter chips above
   it show "All · N" and one chip with its logo for each tool that has skills.
-  A tool's chip shows the skills it has, including every-tool skills. The tag
+  A tool's chip shows the skills it has, including every-tool skills. A
+  search box above the chips narrows the tiles as the person types, by a
+  skill's name and description: every word must be there, in any order and
+  letter case, and with a tool chosen only that tool's skills are searched.
+  The counts on the chips and in the title do not change, Escape clears the
+  box, typing closes an open skill and leaves out the updates of skills
+  that have no tile, and when nothing fits the page says "No skill matches
+  “<words>”."
+  It searches only the skills the person has; Find skills stays the way to
+  look for new ones ("We also need a search in the skill/rule page",
+  Qi-Xuan 2026-12-09). The tag
   reflects the tools whose folders hold the skill on disk, not where it was
   meant to go. An AI tool reading skills is not told where they sit on disk.
   A skill that also has a page is listed and counted once. The

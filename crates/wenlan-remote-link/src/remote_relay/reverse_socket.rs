@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: Apache-2.0
 //! Owned outbound socket. Successful upgrade is not verified readiness or consent.
 
 use super::reverse_peer::{run_peer, WriteRoute};
@@ -21,7 +21,7 @@ type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
 /// Enforced separately from user-supplied logging directives: the upstream
 /// library traces raw handshake credentials and message bodies.
-pub(crate) fn transport_log_filter() -> tracing_subscriber::filter::Targets {
+pub fn transport_log_filter() -> tracing_subscriber::filter::Targets {
     tracing_subscriber::filter::Targets::new()
         .with_default(tracing::level_filters::LevelFilter::TRACE)
         .with_target("tungstenite", tracing::level_filters::LevelFilter::OFF)
@@ -52,7 +52,9 @@ impl ReverseConnection {
         self.task.as_ref().is_none_or(JoinHandle::is_finished)
     }
 
-    /// Stops transport only. It never represents server-confirmed revocation.
+    /// Stop and join the transport task. Its return value reports local task
+    /// closure only; a relay error already produced by the task is handled by
+    /// the owner loop as a reconnect reason.
     pub(crate) async fn shutdown(mut self) -> Result<(), RelayError> {
         if let Some(stop) = self.stop.take() {
             let _ = stop.send(());
@@ -60,16 +62,14 @@ impl ReverseConnection {
         // Retain ownership across await so cancellation still runs Drop's abort.
         if let Some(task) = self.task.as_mut() {
             match tokio::time::timeout(IO_TIMEOUT, &mut *task).await {
-                Ok(result) => result.map_err(|_| RelayError::Unavailable)?,
+                Ok(_task_result) => {}
                 Err(_) => {
                     task.abort();
                     let _ = task.await;
-                    Err(RelayError::Unavailable)
                 }
             }
-        } else {
-            Ok(())
         }
+        Ok(())
     }
 }
 
@@ -91,7 +91,7 @@ fn upgrade_request(
 ) -> Result<Request, RelayError> {
     credential.validate()?;
     let production = origin.as_str().trim_end_matches('/') == RELAY_ORIGIN;
-    let fixture = cfg!(test)
+    let fixture = (cfg!(debug_assertions) || cfg!(test) || cfg!(feature = "review-fixtures"))
         && origin.scheme() == "http"
         && origin.host_str() == Some("127.0.0.1")
         && origin.port().is_some()

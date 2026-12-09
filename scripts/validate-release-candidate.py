@@ -80,7 +80,15 @@ REQUIRED_RELEASE_PATHS = RELEASE_MANAGED_PATHS
 # release 0.15.5 → 0.15.6). Its transform is therefore scoped to exactly these
 # workspace package stanzas instead of a whole-file version replace.
 WORKSPACE_LOCK_PACKAGES = frozenset(
-    {"wenlan", "wenlan-app", "wenlan-core", "wenlan-mcp", "wenlan-server", "wenlan-types"}
+    {
+        "wenlan",
+        "wenlan-app",
+        "wenlan-core",
+        "wenlan-mcp",
+        "wenlan-remote-link",
+        "wenlan-server",
+        "wenlan-types",
+    }
 )
 WORKSPACE_LOCK_QUALIFIED_REF_PATTERNS = {
     name: re.compile(

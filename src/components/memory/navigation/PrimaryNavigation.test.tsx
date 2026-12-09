@@ -133,13 +133,15 @@ describe("PrimaryNavigation", () => {
     expect(railLabels()).toEqual(["Home", "Spaces", "Rules", "Skills", "Docs"]);
   });
 
-  it("UX-FIND-4: lists the pages opened lately under Recent, each with its section, four at most", async () => {
+  it("UX-FIND-4: lists the pages opened lately under Recent, each with its section, eight at most", async () => {
     const user = userEvent.setup();
     const open = vi.fn();
     const recent = [
       { id: "r1", title: "Pricing", section: "docs" }, { id: "r2", title: "Write release notes", section: "skills" },
       { id: "r3", title: "How we work", section: "rules" }, { id: "r4", title: "Onboarding", section: "docs" },
-      { id: "r5", title: "One too many", section: "docs" },
+      { id: "r5", title: "Fifth", section: "docs" }, { id: "r6", title: "Sixth", section: "docs" },
+      { id: "r7", title: "Seventh", section: "docs" }, { id: "r8", title: "Eighth", section: "docs" },
+      { id: "r9", title: "One too many", section: "docs" },
     ] as const;
     const navigation = (compact: boolean) => <PrimaryNavigation
       active={null}
@@ -151,7 +153,7 @@ describe("PrimaryNavigation", () => {
     />;
     const { rerender } = render(navigation(false));
     const group = screen.getByRole("group", { name: "Recent" });
-    expect([...group.querySelectorAll("button")].map((row) => row.textContent)).toEqual(["PricingDocs", "Write release notesSkills", "How we workRules", "OnboardingDocs"]);
+    expect([...group.querySelectorAll("button")].map((row) => row.textContent)).toEqual(["PricingDocs", "Write release notesSkills", "How we workRules", "OnboardingDocs", "FifthDocs", "SixthDocs", "SeventhDocs", "EighthDocs"]);
     expect(screen.getByRole("button", { name: "How we work" })).toHaveAccessibleDescription("Rules");
     await user.click(screen.getByRole("button", { name: "Write release notes" }));
     expect(open).toHaveBeenCalledWith("r2");

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: Apache-2.0
 //! Bounded native disconnect coordination.
 
 use super::store::{Profile, Store, StoreError};
@@ -8,7 +8,7 @@ use super::RelayClient;
 ///
 /// This deliberately has no `Debug` or `Serialize` implementation. The
 /// profile may contain the device management credential needed for revocation.
-pub(crate) struct StopPlan {
+pub struct StopPlan {
     profile: Option<Profile>,
     persistence_error: Option<StoreError>,
 }
@@ -19,6 +19,12 @@ impl StopPlan {
             profile,
             persistence_error,
         }
+    }
+
+    /// Report whether persisting the local stop intent failed without
+    /// exposing the retained profile or any credential material.
+    pub fn persistence_failed(&self) -> bool {
+        self.persistence_error.is_some()
     }
 }
 
@@ -309,6 +315,7 @@ mod tests {
             enrolled.device().unwrap().id
         );
         assert_eq!(plan.persistence_error, Some(StoreError::Storage));
+        assert!(plan.persistence_failed());
     }
 
     #[tokio::test]

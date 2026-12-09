@@ -1,4 +1,4 @@
-<!-- README_SYNC: source=README.md sha256=397693f0e3f680cddcb048ec9170e5b0b245576480d5557d06c4ff2498c395a0 -->
+<!-- README_SYNC: source=README.md sha256=4e7d293bb40bec109afb0cb2d4db32d383abe053cdc706b1344a1fef333eac95 -->
 
 <p align="center">
   <picture>
@@ -38,7 +38,7 @@ https://github.com/user-attachments/assets/05a32c9d-de71-415d-8474-8354e4a73e81
 
 ## 为什么用文澜
 
-每个 AI 工具各记各的、规则各一份。有了文澜，你定下的事，你的工具、代理和队友都拿得到。
+每个 AI 工具各记各的、规则各一份。文澜把你工作中定下的事写成文档、技能和规则，一直保持最新，你的 AI 工具拿到的都是同一份。
 
 免费、开源。给每天用好几个 AI 工具的人，和小团队，全是工程师或混着其他角色都行。
 
@@ -97,7 +97,7 @@ https://github.com/user-attachments/assets/05a32c9d-de71-415d-8474-8354e4a73e81
 
 3. 你的 AI 工具把你定下的事整理成文档和规则，每条都附出处。装了[插件](docs/setup-with-ai.md)的 Claude Code，下次打开时会自己开始；其他情况，跟你的 AI 工具说“帮我写页面”。装了本地模型或 API 密钥，文澜也可以在后台自己做。
 
-   你让 AI 工具存进某个空间的规则马上生效。个人规则（对所有空间都适用）要等你在 App 或 `wenlan rules review` 点一次头。AI 自己提议的规则，要等你在 App 的规则页或 `wenlan rules review` 点头。之后 Claude Code、Codex 和文澜管理的其他工具，就会在自己的规则文件里读到。
+   你让 AI 工具存进某个空间的规则马上生效。个人规则（对所有空间都适用）和 AI 自己提议的规则，要等你点一次头：AI 工具能问你时就在工具里，或在 App 的规则页，或用 `wenlan rules review`。之后 Claude Code、Codex 和文澜管理的其他工具，就会在自己的规则文件里读到。
 
 4. 在浏览器里看和改你的页面：`wenlan open`。
 
@@ -120,8 +120,8 @@ https://github.com/user-attachments/assets/730f2395-0540-4d9c-9be1-563d94bf18fe
 
 ## 能带进什么
 
-- **文件和文件夹：** Markdown、文本文件、文本型 PDF、DOCX。导入一次，或持续同步。
-- **Obsidian 仓库和 Logseq 图谱：** 持续同步或只导入一次。你自己写的笔记默认是“先问我”。
+- **文件和文件夹：** Markdown、文本文件、文本型 PDF、DOCX。导入一次，或让文澜持续留意这个文件夹。
+- **Obsidian 仓库和 Logseq 图谱：** 持续同步或只导入一次。你自己写的笔记默认是“不能改”：AI 只读，不会改。
 - **网页链接：** 在页面里粘贴链接，就会保存为来源。
 - **Gmail、Notion、Google Drive、Slack、GitHub：** 你的 AI 工具读取后存下重点，附上原文链接。
 - **AI 对话：** 决定和发现会存成记忆。ChatGPT 和 Claude 导出的 ZIP 也能带进来。
@@ -177,21 +177,23 @@ OKF 文件夹也可以。扫描版 PDF 需要先提取文字。[导入指南](do
 你的 AI 工具把你带进来的资料写成 Markdown 页面，连起相关的页面、标出引用的出处，并保持最新。
 
 <p align="center">
-  <img src="./docs/assets/wenlan-updates-history-zh-Hans.animated.svg" alt="示意流程：AI 对话、文件与文件夹（含 Obsidian）、代码和网页内容进入沉淀。它把几条记忆写成新页、合并重复的页，并更新旧页，引用会对照来源核查；设成“先问我”的页会等你点头。它也会找出新关联，处理矛盾时改用较新的说法，旧的留在记录可还原。下次再问，AI 工具会引用更新后的页面。" width="100%">
+  <img src="./docs/assets/wenlan-updates-history-zh-Hans.animated.svg" alt="示意流程：AI 对话、文件与文件夹（含 Obsidian）、代码和网页内容进入沉淀。它把几条记忆写成新页、合并重复的页，并更新旧页，引用会对照来源核查；锁定的页会等你点头。它也会找出新关联，处理矛盾时改用较新的说法，旧的留在记录可还原。下次再问，AI 工具会引用更新后的页面。" width="100%">
 </p>
 <p>示意图依据当前的更新行为绘制；并非 App 截图。</p>
 
 - **有出处的页面：** 引用大多对不上来源的页面，文澜不会保存。通过检查不代表内容一定正确。
 - **跟着来源更新：** 来源、记忆或引用的代码变了，依据它们的页面会被标出来等更新。
-- **AI 能改什么由你决定：** 每一页可以设成“直接改”或“先问我”，也能还原到之前的版本。
+- **AI 能改什么由你决定：** 锁定一页，AI 的每个修改都等你点头；也能还原到之前的版本。
 - **两种方式：** 你的 AI 工具边工作边写（默认），或由你选的模型在后台处理。[沉淀指南](docs/steep.md)。
-- **技能：** 把你已有的技能收进来，或找新的来装。文澜会建议怎么改，你点了才改。
+- **技能：** 把你已有的技能收进来，或找新的来装。共用的技能在一个工具里改了文字，其他工具也会跟着改，可以撤销；更大的改动会先问你。
 - **在你的 AI 工具里：** 用平常的话说，提到文澜就行。装了插件还有 `/wenlan` 快捷指令。[全部指令](plugin/skills/README.md)。
 - **在 App 里：** 不连 AI 也能加资料、改页面、看你的规则、审核修改建议。在浏览器里，文件夹和文件要从 App 或 `wenlan sources add` 添加。
 
 https://github.com/user-attachments/assets/908fb7ef-49ac-46a7-8c95-0ecae4138c38
 
 https://github.com/user-attachments/assets/5de34d88-bc24-4718-8ee7-a78f2e65038f
+
+https://github.com/user-attachments/assets/02ec8fa5-2854-429a-acea-613bc42558f7
 
 已经用 Claude Code 或 Codex 管一个笔记文件夹？继续用就好。文澜补上引用检查和每一页的修改控制。
 
@@ -270,7 +272,7 @@ wenlan init
 - 云端 AI 工具可能会把找回的内容传给它的服务商，云端模型也会收到它处理的内容，所以本地存储不代表这些交互都留在本机。
 - 使用统计默认关闭。
 
-**网页访问（实验中）：** 在“设置”中开启“网页访问”，就能让 Claude、ChatGPT 或 Muse 等网页 AI 客户端，在你的电脑保持在线时搜索整个资料库或指定空间。允许应用时可以选“只能搜索”或“搜索和写入”；可以写入的应用还能新增、修改和删除内容，AI 应用可以在每次改动前先问你。查询与结果会经过中继服务，详见[隐私边界](docs/PRIVACY.md#pre-release-standalone-wenlan-relay-connector)。
+**网页访问（实验中）：** 在“设置”中开启“网页访问”，就能让 Claude、ChatGPT 或 Muse 等网页 AI 客户端，在你的电脑保持在线时搜索整个资料库或指定空间，并读取你的规则和技能。允许应用时可以选“只能搜索”或“搜索和写入”；可以写入的应用还能新增、修改和删除内容，AI 应用可以在每次改动前先问你。查询与结果会经过中继服务，详见[隐私边界](docs/PRIVACY.md#pre-release-standalone-wenlan-relay-connector)。
 
 [文件位置、备份与移除](docs/setup-and-data.zh-Hans.md#backup-and-removal) · [联网与隐私详情](docs/PRIVACY.md#when-wenlan-reaches-the-network)。
 

@@ -443,6 +443,56 @@ describe("a connection that is on", () => {
     await waitFor(() => expect(mocks.toggleRemoteAccess.mock.calls).toEqual([[false]]));
   });
 
+  it("shows the localized reason when the remote-link sidecar is missing", async () => {
+    mocks.getRemoteAccessStatus.mockResolvedValue({ status: "off", reason: "sidecar_missing" });
+    panel();
+    expect(await screen.findByText(
+      "Remote access is off because wenlan-mcp was not found next to wenlan-server.",
+    )).toBeInTheDocument();
+    expect(await findToggle()).toHaveAttribute("aria-pressed", "false");
+  });
+
+  it("shows the missing-sidecar reason when saved access is enabled", async () => {
+    mocks.getRemoteAccessProfile.mockResolvedValue(profile);
+    mocks.getRemoteAccessStatus.mockResolvedValue({ status: "off", reason: "sidecar_missing" });
+    panel();
+    expect(await screen.findByText(
+      "Remote access is off because wenlan-mcp was not found next to wenlan-server.",
+    )).toBeInTheDocument();
+    expect(screen.getByText("Off")).toBeInTheDocument();
+  });
+
+  it("explains why remote access is unavailable in a scratch data directory", async () => {
+    mocks.getRemoteAccessStatus.mockResolvedValue({ status: "off", reason: "scratch_data_directory" });
+    panel();
+    expect(await screen.findByText(
+      "Remote access is unavailable while Wenlan uses a scratch data directory.",
+    )).toBeInTheDocument();
+  });
+
+  it("explains that authorization was rejected while keeping retry status", async () => {
+    mocks.getRemoteAccessStatus.mockResolvedValue({ status: "starting", retry_reason: "authorization_rejected" });
+    panel();
+    expect(await screen.findByText("Connecting…")).toBeInTheDocument();
+    expect(await screen.findByText("Wenlan is retrying because the access key was rejected.")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("keeps a pending stop visible and offers only Stop access", async () => {
+    mocks.getRemoteAccessProfile.mockResolvedValue(profile);
+    mocks.getRemoteAccessStatus.mockResolvedValue({
+      status: "error", error: "storage write failed", pending_stop: true,
+    });
+    panel();
+    expect(await screen.findByText(
+      "The stop setting could not be confirmed. Access may reconnect if Wenlan restarts. Retry Stop access.",
+    )).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Reconnect" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Stop access" })).toBeInTheDocument();
+    fireEvent.click(button("Stop access"));
+    await waitFor(() => expect(mocks.toggleRemoteAccess).toHaveBeenCalledWith(false));
+  });
+
   it("allows another Stop when local processes are unconfirmed, and offers no Turn on beside it", async () => {
     mocks.getRemoteAccessProfile.mockResolvedValue({ ...profile, enabled: false });
     mocks.getRemoteAccessStatus.mockResolvedValue({ status: "error", error: "Local remote-access processes have not been confirmed stopped. New connections are blocked; retry Stop access." });

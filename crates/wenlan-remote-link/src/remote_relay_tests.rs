@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: Apache-2.0
 use super::reverse_client::{PreparedReverse, ReverseCandidate};
 use super::reverse_peer::WriteRoute;
 use super::*;
@@ -434,7 +434,8 @@ async fn actual_worker_contract() {
         })
         .await
         .unwrap();
-        assert!(active.connection.shutdown().await.is_err());
+        assert!(active.connection.is_finished());
+        active.connection.shutdown().await.unwrap();
         (device, Some(replacement.connection))
     } else if reverse {
         let port = std::env::var("WENLAN_RELAY_CONTRACT_MCP_PORT")
@@ -602,7 +603,8 @@ async fn actual_worker_contract() {
         })
         .await
         .unwrap();
-        assert!(connection.shutdown().await.is_err());
+        assert!(connection.is_finished());
+        connection.shutdown().await.unwrap();
     }
 }
 
