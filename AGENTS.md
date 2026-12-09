@@ -67,6 +67,31 @@ selected explicitly with `-p wenlan-app`.
 - A missing fixture or unavailable gate is `unchecked`, never a pass. Follow
   `docs/ci-flake-policy.md` before rerunning or quarantining an intermittent CI failure.
 
+## Before a person sees it
+
+The maintainer found each of these himself on a change that had passed tests and
+review. Before reporting a change a person sees, the lead walks its screens on the
+real-setup copy and answers every line; the independent reviewer of the screenshots
+answers them again. A "no" is fixed first or stated in the report's first line.
+
+- Remove: can a person remove, undo or hide every item the screen shows, from where
+  it is shown? An outdated tile, card or row that cannot be removed is a bug.
+- Duplicates: is each thing shown and asked once? Check on the real-setup copy, where
+  the same skill or rule lives in several tools.
+- Numbers: does every cap, count and default ("show 4", "at most 3") come from the
+  maintainer's words or a measurement the PR cites? Otherwise show everything, or ask.
+  Do not add a limit, default or setting nobody asked for.
+- Long lists: does a list that can outgrow one screen have search or a filter?
+- Navigation: is there one way back, and no two controls that do the same thing?
+- Cause: does each message name what actually happened and the right actor? Do not
+  say a tool was deleted when one file is missing.
+- Look: quiet borders and contrast, tiles or cards instead of row after row, nothing
+  on screen the person does not need.
+- Words: no internal ids, paths or jargon; no hardcoded tool name; no "Untitled";
+  English fits without wrapping or an ellipsis at 1280 and 2000 px wide.
+- Boards agents keep for him (the Director desk) match reality: every open PR and
+  preview is on it before the report is sent.
+
 ## Helper sessions
 
 A lead that hands work to a helper session (on the maintainer's Mac through Remote
