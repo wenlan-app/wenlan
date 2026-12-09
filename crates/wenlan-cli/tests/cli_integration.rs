@@ -32,6 +32,9 @@ fn cli_with_isolated_runtime(runtime: &IsolatedRuntime) -> Command {
         .env("WENLAN_DATA_DIR", runtime.data.path())
         .env("WENLAN_HOST", "http://127.0.0.1:9")
         .env("WENLAN_NO_AUTOSTART", "1")
+        .env_remove("WENLAN_AGENT_NAME")
+        .env_remove("WENLAN_SESSION")
+        .env_remove("CODEX_THREAD_ID")
         .env("WENLAN_BIND_ADDR", "127.0.0.1:9")
         .env(
             "WENLAN_TEST_TRAY_EXECUTABLE",
@@ -206,6 +209,101 @@ fn write_fake_tray_launcher(fake_bin: &Path) {
     let mut permissions = fs::metadata(&path).unwrap().permissions();
     permissions.set_mode(0o755);
     fs::set_permissions(path, permissions).unwrap();
+}
+
+#[test]
+fn connect_errors_are_one_plain_line_across_cli_commands() {
+    let runtime = IsolatedRuntime::new();
+    fs::write(runtime.data.path().join("person.key"), "a".repeat(64)).unwrap();
+    let harmless_source = runtime.root.path().join("harmless-source");
+    fs::create_dir_all(&harmless_source).unwrap();
+    fs::write(harmless_source.join("note.txt"), "harmless").unwrap();
+    let table: Vec<(Vec<std::ffi::OsString>, bool, bool)> = vec![
+        (vec!["brief".into()], false, true),
+        (vec!["recall".into(), "x".into()], false, true),
+        // Saved locally instead: its own sentence, still no transport error.
+        (vec!["capture".into(), "x".into()], true, false),
+        (vec!["pages".into()], false, true),
+        (vec!["memories".into()], false, true),
+        (
+            vec!["rules".into(), "adopt".into(), "--dry-run".into()],
+            true,
+            false,
+        ),
+        (vec!["rules".into(), "status".into()], false, true),
+        (vec!["skills".into(), "list".into()], false, true),
+        (vec!["lint".into()], false, true),
+        (vec!["spaces".into(), "list".into()], false, true),
+        (
+            vec![
+                "sources".into(),
+                "add".into(),
+                harmless_source.as_os_str().into(),
+            ],
+            false,
+            true,
+        ),
+        (vec!["status".into(), "--quiet".into()], false, true),
+        (
+            vec!["status".into(), "--format".into(), "json".into()],
+            false,
+            true,
+        ),
+        (
+            vec!["connect".into(), "claude-code".into(), "--dry-run".into()],
+            true,
+            false,
+        ),
+    ];
+    let forbidden = [
+        "os error",
+        "/api/",
+        " failed",
+        "starting it in the background",
+        "Caused by:",
+        "error sending request",
+        "tcp connect error",
+        "connection refused",
+        "Connection refused",
+    ];
+
+    for (args, should_succeed_offline, should_print_hint) in table {
+        let printable_args = args
+            .iter()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect::<Vec<_>>();
+        let output = cli_with_isolated_runtime(&runtime)
+            .args(&args)
+            .env("WENLAN_RULESYNC", "1")
+            .output()
+            .expect("run CLI command");
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(
+            output.status.success(),
+            should_succeed_offline,
+            "unexpected exit for {printable_args:?}; stdout={stdout:?}; stderr={stderr:?}"
+        );
+        if should_print_hint {
+            assert!(
+                stderr.contains("Wenlan is not running") && stderr.contains("wenlan start"),
+                "expected the start hint for {printable_args:?}; stderr={stderr:?}"
+            );
+        }
+        if !should_succeed_offline {
+            assert_eq!(
+                stderr.lines().count(),
+                1,
+                "connect failure should be one line for {printable_args:?}: {stderr:?}"
+            );
+        }
+        for text in forbidden {
+            assert!(
+                !stdout.contains(text) && !stderr.contains(text),
+                "raw transport detail {text:?} leaked for {printable_args:?}; stdout={stdout:?}; stderr={stderr:?}"
+            );
+        }
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -1145,6 +1243,119 @@ fn connecting_a_tool_that_already_has_wenlan_is_not_an_error() {
         ));
 }
 
+#[cfg(unix)]
+#[test]
+fn quiet_setup_preserves_explicit_session_for_nested_connect() {
+    let runtime = IsolatedRuntime::new();
+    write_fake_command(runtime.fake_bin.path(), "claude");
+    let log = runtime.root.path().join("setup-connect.log");
+    fs::write(runtime.data.path().join("person.key"), "a".repeat(64)).unwrap();
+    let agent = serde_json::json!({
+        "id":"claude-code", "name":"claude-code", "agent_type":"other", "description":null,
+        "enabled":true, "trust_level":"trusted", "last_seen_at":null,
+        "memory_count":0, "created_at":0, "updated_at":0
+    });
+    // A whole status answer: with a short one the connect step could not
+    // read it and would skip the sync for any caller.
+    let status = serde_json::json!({
+        "enabled":true, "adopted":true, "can_adopt":false, "can_restore":true,
+        "in_sync":false, "proposals":[], "review_tools":{}
+    });
+    let health = serde_json::json!({"status":"ok","db_initialized":true,"version":"test"});
+    let (host, requests) = common::spawn_stub(vec![
+        ("GET /api/agents", "[]".into()),
+        ("POST /api/agents", agent.to_string()),
+        ("GET /api/rules/setup/status", status.to_string()),
+        ("GET /api/health", health.to_string()),
+        ("GET /api/health", health.to_string()),
+        ("GET /api/health", health.to_string()),
+    ]);
+
+    cli_with_isolated_runtime(&runtime)
+        .env("PATH", only_fake_tools_on_path(&runtime))
+        .env("WENLAN_TEST_CLI_LOG", log)
+        .env("WENLAN_RULESYNC", "1")
+        .env("WENLAN_HOST", host)
+        .args(["--quiet", "--session", "codex:fixture", "setup", "--finish"])
+        .assert()
+        .success();
+
+    let requests: Vec<_> = requests.try_iter().collect();
+    assert_eq!(
+        requests
+            .iter()
+            .filter(|(route, _)| route == "POST /api/rules/setup/sync")
+            .count(),
+        0,
+        "the explicit session must reach the nested quiet connect",
+    );
+    assert_eq!(
+        requests
+            .iter()
+            .filter(|(route, _)| route == "GET /api/rules/setup/status")
+            .count(),
+        1,
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn ux_cli_12_ai_run_setup_names_rules_sync_for_a_newly_connected_tool() {
+    let runtime = IsolatedRuntime::new();
+    write_fake_command(runtime.fake_bin.path(), "claude");
+    let log = runtime.root.path().join("setup-connect.log");
+    fs::write(runtime.data.path().join("person.key"), "a".repeat(64)).unwrap();
+    let agent = serde_json::json!({
+        "id":"claude-code", "name":"claude-code", "agent_type":"other", "description":null,
+        "enabled":true, "trust_level":"trusted", "last_seen_at":null,
+        "memory_count":0, "created_at":0, "updated_at":0
+    });
+    // A whole status answer: with a short one the connect step could not
+    // read it and would skip the sync for any caller.
+    let status = serde_json::json!({
+        "enabled":true, "adopted":true, "can_adopt":false, "can_restore":true,
+        "in_sync":false, "proposals":[], "review_tools":{}
+    });
+    let health = serde_json::json!({"status":"ok","db_initialized":true,"version":"test"});
+    let (host, requests) = common::spawn_stub(vec![
+        ("GET /api/agents", "[]".into()),
+        ("POST /api/agents", agent.to_string()),
+        ("GET /api/rules/setup/status", status.to_string()),
+        ("GET /api/health", health.to_string()),
+        ("GET /api/health", health.to_string()),
+        ("GET /api/health", health.to_string()),
+    ]);
+
+    cli_with_isolated_runtime(&runtime)
+        .env("PATH", only_fake_tools_on_path(&runtime))
+        .env("WENLAN_TEST_CLI_LOG", log)
+        .env("WENLAN_RULESYNC", "1")
+        .env("WENLAN_HOST", host)
+        .args(["--session", "codex:fixture", "setup", "--finish"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(
+            "If your rules are not in Claude Code yet, run `wenlan rules sync` from your own terminal.",
+        ));
+
+    let requests: Vec<_> = requests.try_iter().collect();
+    assert_eq!(
+        requests
+            .iter()
+            .filter(|(route, _)| route == "POST /api/rules/setup/sync")
+            .count(),
+        0,
+        "an AI session never syncs the person's tools",
+    );
+    assert_eq!(
+        requests
+            .iter()
+            .filter(|(route, _)| route == "GET /api/rules/setup/status")
+            .count(),
+        1,
+    );
+}
+
 /// PATH with only the fake tools, so a developer's real `claude` or `codex`
 /// is never found, plus the folders the shell scripts themselves need.
 #[cfg(unix)]
@@ -1699,21 +1910,9 @@ fn status_json_prints_unreachable_but_exits_non_zero_when_daemon_is_unreachable(
         .args(["status", "--format", "json"])
         .assert()
         .failure()
-        .stdout(predicate::str::contains("\"status\": \"unreachable\""));
-}
-
-#[test]
-fn memories_reports_existing_connection_error_without_autostart() {
-    cli()
-        .env("WENLAN_HOST", "http://127.0.0.1:9")
-        .env("WENLAN_NO_AUTOSTART", "1")
-        .args(["memories"])
-        .assert()
-        .failure()
-        .stderr(predicate::str::contains(
-            "GET http://127.0.0.1:9/api/spaces failed",
-        ))
-        .stderr(predicate::str::contains("starting it in the background").not());
+        .stdout(predicate::str::contains("\"status\": \"unreachable\""))
+        .stdout(predicate::str::contains("\"host\": \"http://127.0.0.1:9\""))
+        .stdout(predicate::str::contains("os error").not());
 }
 
 #[cfg(unix)]

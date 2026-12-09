@@ -1638,7 +1638,7 @@ pub const EMBEDDING_DIM: usize = 768;
 /// `entities` table, skip every `version < N` branch, and quietly operate
 /// against a schema it cannot see. Refusing to open is recoverable; writing is
 /// not.
-pub const SCHEMA_VERSION: u32 = 172;
+pub const SCHEMA_VERSION: u32 = 173;
 
 /// The text a `source = 'memory'` row is embedded from: `[space] ` when the
 /// row has a space, its retrieval cue on its own line when it has one, then
@@ -11254,6 +11254,16 @@ impl MemoryDB {
             }
             if version < 172 {
                 self.migrate_172_retry_fixed_checks(version).await?;
+            }
+
+            // Migration 173: `preference_seen_again`, one row per standing
+            // preference and conversation it was said again in. See
+            // db/thing_dream.rs.
+            if ceiling < 173 {
+                return Ok(());
+            }
+            if version < 173 {
+                self.migrate_173_preference_seen_again(version).await?;
             }
         }
 
@@ -33652,6 +33662,12 @@ impl MemoryDB {
         pages_already_marked: bool,
     ) -> Result<(), WenlanError> {
         if source == "memory" {
+            conn.execute(
+                "DELETE FROM preference_seen_again WHERE memory_id = ?1",
+                libsql::params![source_id],
+            )
+            .await
+            .map_err(|e| WenlanError::VectorDb(format!("delete preference repeats: {e}")))?;
             research_write::revision_removed(conn, source_id).await?;
             Self::return_pages_to_replaced_memory(conn, source_id).await?;
         }

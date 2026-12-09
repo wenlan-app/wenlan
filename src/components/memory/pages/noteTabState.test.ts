@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { describe, expect, it } from "vitest";
-import { matchesNote, noteReadingKey, promoteNoteTab, reorderNoteTab, upsertNoteTab } from "./noteTabState";
+import { isNoteView, isTabView, matchesNote, noteId, noteReadingKey, promoteNoteTab, reorderNoteTab, upsertNoteTab } from "./noteTabState";
 describe("note tab identities", () => {
  it("deduplicates repeated canonical opens and preserves label", () => {
   const first=upsertNoteTab([], {kind:"page",pageId:"a"}).map(tab=>({...tab,title:"A"}));
@@ -42,5 +42,23 @@ describe("stable tab drop ordering", () => {
  it("keeps a draft's reading key stable across its first save", () => {
   expect(noteReadingKey({kind:"page-draft",space:null,sessionKey:4})).toBe(noteReadingKey({kind:"page-draft",space:null,sessionKey:4,draftId:"saved"}));
   expect(noteReadingKey({kind:"page",pageId:"saved"})).toBe("page:saved");
+ });
+ it("UX-SKILL-42: a skill is a tab by its name, a rules tile by its key; neither is a page and neither matches one", () => {
+  const skill={kind:"skill-tile",name:"ship"} as const;
+  const rule={kind:"rule-tile",key:"tool-codex",title:"Codex"} as const;
+  const tabs=upsertNoteTab(upsertNoteTab(upsertNoteTab([],{kind:"page",pageId:"ship"}),skill),rule);
+  expect(tabs.map(tab=>[tab.key,tab.title])).toEqual([["note:ship",""],["skill:ship","ship"],["rule:tool-codex","Codex"]]);
+  // Opening again finds the same tab; the page with the same word is another tab.
+  expect(upsertNoteTab(tabs,skill)).toHaveLength(3);
+  expect(upsertNoteTab(tabs,{...rule,title:"Codex (renamed)"})).toHaveLength(3);
+  expect(upsertNoteTab(tabs,{kind:"skill-tile",name:"other"})).toHaveLength(4);
+  expect(matchesNote(tabs[0],skill)).toBe(false);
+  expect(matchesNote(tabs[1],{kind:"page",pageId:"ship"})).toBe(false);
+  expect(matchesNote(tabs[1],{kind:"page-draft",space:null})).toBe(false);
+  expect(noteId(skill)).toBeUndefined();
+  expect([isNoteView(skill),isTabView(skill),isTabView(rule),isNoteView({kind:"page",pageId:"a"})]).toEqual([false,true,true,true]);
+  expect(isTabView({kind:"pages"})).toBe(false);
+  // They reorder like any tab.
+  expect(reorderNoteTab(tabs,"rule:tool-codex","note:ship").map(tab=>tab.key)).toEqual(["rule:tool-codex","note:ship","skill:ship"]);
  });
 });

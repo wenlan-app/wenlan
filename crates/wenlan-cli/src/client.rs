@@ -39,6 +39,7 @@ use wenlan_types::{
 mod lint;
 pub(crate) mod recovery;
 pub use lint::origin_host_from_env;
+pub use recovery::{connect_failure_line, is_connect_failure};
 
 const DEFAULT_HOST: &str = "http://127.0.0.1:7878";
 

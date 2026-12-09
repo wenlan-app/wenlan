@@ -98,7 +98,23 @@ fn prerequisite_assessment() -> Assessment {
 }
 
 async fn load_pages(context: &LintContext<'_, '_>) -> Result<Vec<DbPage>, ()> {
-    let (sql, params) = match context.scope().filter() {
+    load_pages_for_scope(context.snapshot(), context.scope().filter()).await
+}
+
+pub(crate) async fn has_active_pages(
+    snapshot: &crate::lint::snapshot::LintReadSnapshot<'_>,
+) -> Result<bool, ()> {
+    Ok(load_pages_for_scope(snapshot, &ScopeFilter::Global)
+        .await?
+        .iter()
+        .any(|page| page.status == "active"))
+}
+
+async fn load_pages_for_scope(
+    snapshot: &crate::lint::snapshot::LintReadSnapshot<'_>,
+    scope: &ScopeFilter,
+) -> Result<Vec<DbPage>, ()> {
+    let (sql, params) = match scope {
         ScopeFilter::Global => (
             "SELECT id, status, version FROM pages ORDER BY id",
             libsql::params::Params::None,
@@ -112,11 +128,7 @@ async fn load_pages(context: &LintContext<'_, '_>) -> Result<Vec<DbPage>, ()> {
             libsql::params::Params::None,
         ),
     };
-    let mut rows = context
-        .snapshot()
-        .query(sql, params)
-        .await
-        .map_err(|_| ())?;
+    let mut rows = snapshot.query(sql, params).await.map_err(|_| ())?;
     let mut pages = Vec::new();
     while let Some(row) = rows.next().await.map_err(|_| ())? {
         pages.push(DbPage {
