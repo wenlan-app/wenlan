@@ -117,7 +117,8 @@ copy_tree "$REAL_DATA" "$DATA" \
   --exclude 'outbox/' --exclude 'team.json' --exclude 'team.lock' \
   --exclude 'shared-spaces.json' --exclude 'shared-spaces.lock' \
   --exclude 'person.key' --exclude 'presence_secret*' --exclude 'repo-wiki*' \
-  --exclude '*.bak*' --exclude 'models/' --exclude 'fastembed_cache/'
+  --exclude '*.bak*' --exclude 'models/' --exclude 'fastembed_cache/' \
+  --exclude 'rulesync-stage-*/'
 # The library database: the live db and its write-ahead log, no backups.
 mkdir -p "$DATA/memorydb"
 for f in "$REAL_DATA/memorydb"/*; do
@@ -129,7 +130,9 @@ for f in "$REAL_DATA/memorydb"/*; do
 done
 # The embedding model, cloned so the copy needs no download.
 clone_tree "$REAL_DATA/memorydb/fastembed_cache" "$DATA/memorydb/fastembed_cache"
-note "skipped from data root: backups, logs, outbox, team/shared-space files, person key, publisher, models"
+# rulesync-stage-*: short-lived folders a running Wenlan creates and removes; a file
+# vanishing mid-copy made rsync fail and the whole copy stop.
+note "skipped from data root: backups, logs, outbox, team/shared-space files, person key, publisher, models, in-progress rule staging"
 
 # --- ~/.wenlan --------------------------------------------------------------
 copy_tree "$REAL_HOME/.wenlan" "$FAKE_HOME/.wenlan" \
