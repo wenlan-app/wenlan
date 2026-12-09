@@ -1844,7 +1844,7 @@ and wait for evidence that people need them.
   same tile with the tag "Your change" and the line "You have a change waiting
   for this rule"; the owner still accepts it or sets it aside. After an answer
   the tab says what it did (Accept: "Accepted. Teammates get it at their next
-  sync.", then why when it did not reach the tool files), and the offer leaves
+  sync."), and the offer leaves
   the list when it is read again. A refused answer shows the daemon's reason
   and the terminal command (`wenlan team rules proposals decide <id> --accept`
   or `--not-now`). Tests `UX-RULE-SHARE-4` in `RulesPageOwnerShape.test.tsx`

@@ -50,9 +50,8 @@ export function useOfferDecision(offer: TeamRulesHostProposal | undefined, onDec
   const decide = async (accept: boolean) => {
     setBusy(true);
     setRefusal(null);
-    let note: string | null | undefined;
     try {
-      note = (await teamRulesDecide(offer.id, accept)).note;
+      await teamRulesDecide(offer.id, accept);
     } catch (error) {
       const message = error instanceof TeamRulesShareError ? error.message : error instanceof Error ? error.message : String(error);
       setRefusal({ message, accept });
@@ -61,9 +60,9 @@ export function useOfferDecision(offer: TeamRulesHostProposal | undefined, onDec
       void client.invalidateQueries({ queryKey: TEAM_RULES_OFFERS_QUERY_KEY });
       return;
     }
-    // An Accept that did not reach the tool files says why, after the outcome.
-    const said = t(accept ? "rulesSetup.store.teamOffer.accepted" : "rulesSetup.store.teamOffer.setAside");
-    onDecided(accept && note?.trim() ? `${said} ${note.trim()}` : said);
+    // The decision's note is about this computer's own repository files
+    // (the same note share leaves out): teammates get the rules either way.
+    onDecided(t(accept ? "rulesSetup.store.teamOffer.accepted" : "rulesSetup.store.teamOffer.setAside"));
     setBusy(false);
     void client.invalidateQueries({ queryKey: TEAM_RULES_OFFERS_QUERY_KEY });
     if (accept) void client.invalidateQueries({ queryKey: TEAM_RULES_SHARED_QUERY_KEY });

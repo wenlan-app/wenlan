@@ -2048,11 +2048,13 @@ describe("UX-RULE-SHARE-4: on the team owner's computer each open offer is a til
     const tab = (await screen.findByRole("heading", { level: 1, name: "Change to Roadmap releases" })).closest<HTMLElement>(".tile-tab")!;
     expect(tagsOf(tab)).toEqual(["Team: Acme · Roadmap", "Your change"]);
     expect(within(tab).getAllByRole("button").map((button) => button.textContent)).toEqual(["Accept", "Not now"]);
-    // When accepting did not reach the tool files, the tab says why after the outcome.
+    // The decision's repository note (English, about this computer's own
+    // repository files) is not shown: the outcome line stands alone.
     acceptNote = "accepted; not in any repository's tool files yet — bind a repository to this Space";
     await userEvent.click(within(tab).getByRole("button", { name: "Accept" }));
     await waitFor(() => expect(mock).toHaveBeenCalledWith("team_rules_decide", { id: "change-owner-roadmap", accept: true }));
-    expect(await screen.findByText(`Accepted. Teammates get it at their next sync. ${acceptNote}`)).toBeInTheDocument();
+    expect(await screen.findByText("Accepted. Teammates get it at their next sync.")).toBeInTheDocument();
+    expect(screen.queryByText(/bind a repository/)).not.toBeInTheDocument();
   });
 
   it("UX-RULE-SHARE-4: a stale change of the owner's own asks the owner to make it again", async () => {
