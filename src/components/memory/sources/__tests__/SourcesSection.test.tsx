@@ -20,6 +20,20 @@ describe("SourcesSection", () => {
     );
   });
 
+  it("shows a single-file source as File with a singular count", async () => {
+    vi.mocked(tauri.listRegisteredSources).mockResolvedValue([
+      { id: "f1", source_type: "directory", path: "/docs/Plan.md", status: "Active", last_sync: 1712700000, file_count: 1, memory_count: 2 },
+      { id: "d1", source_type: "directory", path: "/docs/notes", status: "Active", last_sync: 1712700000, file_count: 1, memory_count: 2 },
+    ]);
+    vi.mocked(tauri.listIndexedFiles).mockResolvedValue([
+      { source: "file", source_agent: "directory", source_id: "f1::/docs/Plan.md", title: "Plan", chunk_count: 1, last_modified: 1 },
+    ]);
+    render(<SourcesSection />, { wrapper });
+    expect(await screen.findByText(/^File · 1 file · 2 memories/)).toBeInTheDocument();
+    expect(screen.getByText(/^Folder · 1 file · 2 memories/)).toBeInTheDocument();
+    expect(screen.queryByText(/1 files/)).not.toBeInTheDocument();
+  });
+
   it("renders empty state when no obsidian sources", async () => {
     vi.mocked(tauri.listRegisteredSources).mockResolvedValue([]);
 

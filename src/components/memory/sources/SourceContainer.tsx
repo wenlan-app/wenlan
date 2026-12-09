@@ -31,6 +31,8 @@ import PageInfoDrawer from "../page/PageInfoDrawer";
 import { useDetailInfoOpen } from "../useDetailInfoOpen";
 import { SourceDocumentLayout } from "./SourceDocumentReader";
 import SourceDocumentContent from "./SourceDocumentContent";
+import { indexedFileKey, normalizeSourcePath } from "./sourceFileKind";
+import { isWebBuild } from "../../../web/runtime";
 import { getSourceAppFromUrl, getSourcePresentation, isNoteApp } from "./sourcePresentation";
 import { SourceCollection, SourceCollectionBreadcrumbs, SourceCollectionToolbar, type SourceCollectionItem } from "./SourceCollection";
 import { SourceTypeIcon } from "./SourceTypeIcon";
@@ -63,7 +65,7 @@ interface Props {
 
 const supportedText = new Set(["md", "markdown", "mdx", "txt", "text"]);
 
-function normalized(path: string) { return path.replace(/\\/g, "/").replace(/\/+$/, ""); }
+const normalized = normalizeSourcePath;
 function basename(path: string) { return normalized(path).split("/").pop() || path; }
 function extension(name: string) { return name.toLowerCase().split(".").pop() ?? ""; }
 function childPath(parent: string, name: string) { return `${normalized(parent)}/${name}`; }
@@ -183,8 +185,9 @@ export default function SourceContainer({ location, search, filter, lens, onSear
     for (const file of filesQuery.data ?? []) {
       const id = (file.source === "obsidian" || isNoteApp(file.source_agent))
         ? file.source_id.replace(/::\d+$/, "") : file.source_id;
-      const prior = result.get(id);
-      result.set(id, { ...file, source_id: id,
+      const key = normalizeSourcePath(id);
+      const prior = result.get(key);
+      result.set(key, { ...file, source_id: id,
         chunk_count: file.chunk_count + (prior?.chunk_count ?? 0),
         last_modified: Math.max(file.last_modified, prior?.last_modified ?? 0) });
     }
@@ -196,7 +199,7 @@ export default function SourceContainer({ location, search, filter, lens, onSear
   }), [dirQuery.data]);
   const needle = search.trim().toLocaleLowerCase();
   const items: SourceCollectionItem[] = entries.filter((entry) => {
-    const file = !entry.isDirectory ? indexedByPath.get(`${location.sourceId}::${childPath(location.path, entry.name)}`) : undefined;
+    const file = !entry.isDirectory ? indexedByPath.get(indexedFileKey(location.sourceId, childPath(location.path, entry.name))) : undefined;
     const isLink = file?.source === "webpage";
     const app = isLink && file ? getSourceAppFromUrl(file.url ?? file.source_id) : null;
     return (filter === "all" || (filter === "folders" ? entry.isDirectory : filter === "links" ? isLink && !app
@@ -204,7 +207,7 @@ export default function SourceContainer({ location, search, filter, lens, onSear
       entry.name.toLocaleLowerCase().includes(needle);
   }).map((entry) => {
     const path = childPath(location.path, entry.name);
-    const indexed = indexedByPath.get(`${location.sourceId}::${path}`);
+    const indexed = indexedByPath.get(indexedFileKey(location.sourceId, path));
     const presentation = getSourcePresentation(indexed ?? { source: "file", source_id: path, title: entry.name }, { document: t("sourceLibrary.document"), webExcerpt: t("sourceLibrary.webExcerpt"), language: i18n.language });
     const kind = entry.isDirectory ? "folder" : presentation.iconKind;
     return {
@@ -236,11 +239,24 @@ export default function SourceContainer({ location, search, filter, lens, onSear
   const crumbs = pathParts.slice(rootParts.length);
   const rootName = basename(source?.path ?? "");
   // A single file added as a source has no folder to list: open the file itself.
-  const isFileSource = !!source && indexedByPath.has(`${source.id}::${normalized(source.path)}`);
+  const indexedAsFile = !!source && indexedByPath.has(indexedFileKey(source.id, source.path));
+  // Until the indexed list settles, a folder read that failed may only mean "this is a file".
+  const filesSettled = !filesQuery.isPending;
+  // Not indexed yet (just added): in the app, a folder read that fails but reads as text is a file.
+  const probeFile = !!source && !indexedAsFile && dirQuery.isError && filesSettled && !isWebBuild();
+  const probeQuery = useQuery({
+    queryKey: ["fileText", normalized(source?.path ?? "")],
+    queryFn: () => readSourceText(normalized(source!.path)),
+    enabled: probeFile,
+    retry: false,
+  });
+  const isFileSource = indexedAsFile || (probeFile && probeQuery.isSuccess);
+  const folderReadFailed = dirQuery.isError && !isFileSource;
+  const deciding = !!source && !isFileSource && (dirQuery.isPending || (dirQuery.isError && (!filesSettled || (probeFile && probeQuery.isPending))));
   const fileSourceEntry: SourceDirEntry | null = isFileSource && source ? { name: basename(source.path), isDirectory: false } : null;
   const openFileEntry = selectedFile ?? fileSourceEntry;
   const selectedPath = openFileEntry ? (isFileSource && source ? normalized(source.path) : childPath(location.path, openFileEntry.name)) : "";
-  const selectedIndexed = openFileEntry ? indexedByPath.get(`${location.sourceId}::${selectedPath}`) : undefined;
+  const selectedIndexed = openFileEntry ? indexedByPath.get(indexedFileKey(location.sourceId, selectedPath)) : undefined;
   const localFile: IndexedFileInfo | null = openFileEntry ? (selectedIndexed ? { ...selectedIndexed, title: openFileEntry.name } : {
     source: "file", source_agent: source?.source_type ?? "folder", source_id: selectedPath,
     title: openFileEntry.name, chunk_count: 0, last_modified: 0,
@@ -304,8 +320,8 @@ export default function SourceContainer({ location, search, filter, lens, onSear
           onLensChange={onLensChange} onAdd={onAdd} trailing={<InfoToggle ref={infoToggleRef} open={infoState.open} onClick={infoState.toggle} />} />
         <FolderImportOrganize sourceId={source.id} className="source-folder-finish" />
         <div className="source-container-notices">
-          {dirQuery.isPending && <p role="status">{t("sourceContainer.loading")}</p>}
-          {dirQuery.isError && <div role="alert"><span>{t("sourceContainer.folderReadError")}</span><button type="button" onClick={() => void dirQuery.refetch()}>{t("sourceContainer.retryFolder")}</button></div>}
+          {(dirQuery.isPending || deciding) && <p role="status">{t("sourceContainer.loading")}</p>}
+          {folderReadFailed && !deciding && <div role="alert"><span>{t("sourceContainer.folderReadError")}</span><button type="button" onClick={() => void dirQuery.refetch()}>{t("sourceContainer.retryFolder")}</button></div>}
           {filesQuery.isError && <div role="alert"><span>{t("sourceLibrary.documentError")}</span><button type="button" onClick={() => void filesQuery.refetch()}>{t("sourceLibrary.retryDocuments")}</button></div>}
         </div>
         {!dirQuery.isPending && !dirQuery.isError && items.length > 0 && <SourceCollection items={items} lens={lens} label={t("sourceContainer.containerList")} />}

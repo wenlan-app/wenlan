@@ -2,6 +2,7 @@ import { useState, useCallback, useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import {
+  listIndexedFiles,
   listRegisteredSources,
   syncRegisteredSource,
   removeSource,
@@ -13,6 +14,7 @@ import AddSourceMenu from "./AddSourceMenu";
 import ZoteroDisconnectDialog from "./ZoteroDisconnectDialog";
 import { FolderImportOrganize } from "./FolderImportOrganize";
 import { Button } from "../settings/primitives";
+import { isFileSource } from "./sourceFileKind";
 import { isWebBuild } from "../../../web/runtime";
 
 function relativeTime(ts: number | null): string {
@@ -42,6 +44,8 @@ export default function SourcesSection({ onQuickChats }: { onQuickChats?: () => 
     queryFn: listRegisteredSources,
     refetchInterval: 10_000,
   });
+
+  const { data: indexedFiles = [] } = useQuery({ queryKey: ["indexedFiles"], queryFn: () => listIndexedFiles(), refetchInterval: 5000 });
 
   const syncMutation = useMutation({
     mutationFn: (id: string) => syncRegisteredSource(id),
@@ -146,7 +150,7 @@ export default function SourcesSection({ onQuickChats }: { onQuickChats?: () => 
                     >
                       {disconnectPending ? t("zoteroDisconnect.pendingRow") : isSyncing
                         ? "Syncing…"
-                        : `${source.source_type === "obsidian" ? "Obsidian vault" : source.source_type === "logseq" ? "Logseq graph" : source.source_type === "zotero" ? "Zotero collection" : "Folder"} · ${source.file_count.toLocaleString()} files · ${source.memory_count.toLocaleString()} memories · ${relativeTime(source.last_sync)}`}
+                        : `${source.source_type === "obsidian" ? "Obsidian vault" : source.source_type === "logseq" ? "Logseq graph" : source.source_type === "zotero" ? "Zotero collection" : isFileSource(source, indexedFiles) ? t("sourceContainer.fileType") : t("sourceLibrary.folder")} · ${t("sourceContainer.rowFiles", { count: source.file_count, n: source.file_count.toLocaleString() })} · ${source.memory_count.toLocaleString()} memories · ${relativeTime(source.last_sync)}`}
                     </p>
                   </div>
 

@@ -81,6 +81,8 @@ export const enSourceContainer = {
   "loading": "Loading folder…",
   "containerList": "Folder contents",
   "fileType": "File",
+  "rowFiles_one": "{{n}} file",
+  "rowFiles_other": "{{n}} files",
 } as const;
 
 type SourceContainerMessages = Record<keyof typeof enSourceContainer, string>;
@@ -167,6 +169,8 @@ export const hantSourceContainer: SourceContainerMessages = {
   "loading": "正在載入資料夾…",
   "containerList": "資料夾內容",
   "fileType": "檔案",
+  "rowFiles_one": "{{n}} 個檔案",
+  "rowFiles_other": "{{n}} 個檔案",
 };
 
 export const hansSourceContainer: SourceContainerMessages = {
@@ -251,4 +255,6 @@ export const hansSourceContainer: SourceContainerMessages = {
   "loading": "正在加载文件夹…",
   "containerList": "文件夹内容",
   "fileType": "文件",
+  "rowFiles_one": "{{n}} 个文件",
+  "rowFiles_other": "{{n}} 个文件",
 };
