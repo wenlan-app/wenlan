@@ -24,6 +24,7 @@ import { useTileListState } from "./tileListMemory";
 import { toolList } from "./rulesSetupText";
 import { dropAnswered, readHealth, refreshRulesSetup, useRulesSetupReview } from "./useRulesSetup";
 import { isSkillItem } from "./RulesNeedYou";
+import { reviewItemTitle } from "./RulesSetupReviews";
 import { TileUpdate } from "./SkillsNeedYou";
 import "./findSkills.css";
 
@@ -139,6 +140,8 @@ export function SkillsList({ onOpen, held, local = [], shareable = [], canUse = 
   const visible = (shownFilter ? entries.filter(has(shownFilter)) : entries)
     .filter((entry) => inPlace(shownPlace, whereOf(entry), someOf(entry)))
     .filter((entry) => matchesQuery(query, entry.skill.name, entry.skill.description));
+  // A card above the tiles that the search found (a new skill has no tile yet) means something matched.
+  const cardMatches = !!query.trim() && !!data && data.items.some((item) => isSkillItem(item) && matchesQuery(query, reviewItemTitle(t, item, data)));
   const usedNotes = used.flatMap((name) => {
     const skill = held.find((item) => item.name === name);
     return skill ? [<p key={name} className="find-skills-muted skills-list-used" role="status">{usedNoteText(t, i18n.resolvedLanguage, skill)}</p>] : [];
@@ -158,7 +161,7 @@ export function SkillsList({ onOpen, held, local = [], shareable = [], canUse = 
             source={canUse ? shareable.find((skill) => skill.name === entry.skill.name && !skill.tooLarge) : undefined} onUsed={() => setUsed((names) => [...names, entry.skill.name])} />
           : <LocalSkillItem key={`local-${entry.skill.name}-${entry.skill.tool ?? ""}`} skill={entry.skill} waiting={waiting(entry.skill.name)} canUse={canUse} onUsed={() => setUsed((names) => [...names, entry.skill.name])} />)}
       </ul>
-      {visible.length === 0 && entries.length > 0 && <p className="skills-list-none" role="status">{query.trim() ? t("rulesSetup.skillList.searchNone", { query: query.trim() }) : t("rulesSetup.where.none")}</p>}
+      {visible.length === 0 && entries.length > 0 && !cardMatches && <p className="skills-list-none" role="status">{query.trim() ? t("rulesSetup.skillList.searchNone", { query: query.trim() }) : t("rulesSetup.where.none")}{query.trim() && <> <button type="button" className="rules-need-link" onClick={() => setQuery("")}>{t("rulesSetup.where.clearSearch")}</button></>}</p>}
       {after}
     </section>
       {!shownFilter && shownPlace.kind === "all" && !query.trim() && otherUpdates.length > 0 && <ul className="skills-list-tiles skills-other-updates" aria-label={t("rulesSetup.skillList.otherUpdates")}>

@@ -238,7 +238,7 @@ export function RulesStoreList({ showStore, spacePages, pages, toolIds = [], wai
             open={() => onOpen(entry.key, title)} openPage={openPage} openMenu={openMenu} />;
         })}
       </ul>
-      {visible.length === 0 && <p className="skills-list-none" role="status">{query.trim() ? t("rulesSetup.store.searchNone", { query: query.trim() }) : t("rulesSetup.where.none")}</p>}
+      {visible.length === 0 && <p className="skills-list-none" role="status">{query.trim() ? t("rulesSetup.store.searchNone", { query: query.trim() }) : t("rulesSetup.where.none")}{query.trim() && <> <button type="button" className="rules-need-link" onClick={() => setQuery("")}>{t("rulesSetup.where.clearSearch")}</button></>}</p>}
     </section>}
   </>;
 }

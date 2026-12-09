@@ -2198,7 +2198,7 @@ and wait for evidence that people need them.
   leave no tile. A search box above the chips
   narrows the tiles as the person types, by a tile's title, its tag and the
   rules inside it, the same way as on the Skills page (UX-SKILL-42); when
-  nothing fits the page says "No rule matches “<words>”." Shared and unrestricted
+  nothing fits the page says "No rule matches “<words>”." with a Clear search button beside it. Shared and unrestricted
   read-when-needed tiles appear for every tool; restricted items appear only
   for their tools, and Space and page tiles appear only under All. A store
   tile opens its rules as a tab, the way a doc opens: in the tab strip, taking the
@@ -3127,7 +3127,9 @@ and wait for evidence that people need them.
   The counts on the chips and in the title do not change, Escape clears the
   box, typing closes an open skill and leaves out the updates of skills
   that have no tile, and when nothing fits the page says "No skill matches
-  “<words>”."
+  “<words>”." with a Clear search button beside it. The same words also
+  narrow the cards that need the person above the tiles, by each card's
+  title, so one search reads the whole page.
   It searches only the skills the person has; Find skills stays the way to
   look for new ones ("We also need a search in the skill/rule page",
   Qi-Xuan 2026-12-09). The tag

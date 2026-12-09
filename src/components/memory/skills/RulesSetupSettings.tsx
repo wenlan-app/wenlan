@@ -7,12 +7,14 @@ import {
   adoptRulesSetup, daemonErrorMessage, previewRulesAdoption, previewUseSharedAgain, restoreRulesSetup, applySharedRulesAgain, syncRulesSetup, getRulesDelivery,
   type RulesAdoptionPlan, type RulesSetupNotice, type RulesSetupStatus, type RulesSyncReport,
 } from "../../../lib/tauri";
-import { RulesNeedYou, answerableRows, isSkillItem, needRows, skillAnswersHoldingRules, skillNeedRows, useSpaceRulesWaiting, type NeedToolRow } from "./RulesNeedYou";
+import { RulesNeedYou, answerableRows, isSkillItem, needRows, skillAnswersHoldingRules, skillNeedRows, useSpaceRulesWaiting, type NeedRow, type NeedToolRow } from "./RulesNeedYou";
 import { RulesReadState } from "./RulesReadState";
 import { UpdatedLines } from "./SkillsNeedYou";
 import { ConfirmDialog } from "../../ConfirmDialog";
 import { Button } from "../settings/primitives";
-import { SettingsChanges, reviewItemTools } from "./RulesSetupReviews";
+import { SettingsChanges, reviewItemTitle, reviewItemTools } from "./RulesSetupReviews";
+import { matchesQuery } from "./TileSearch";
+import { useTileListQuery } from "./tileListMemory";
 import { RulesToolsHeader, ToolMark } from "./RulesToolsHeader";
 import { OverflowMenu } from "../page/OverflowMenu";
 import { isWebBuild } from "../../../web/runtime";
@@ -148,8 +150,17 @@ function EnabledRulesSetupSettings({ status, onSkills, menuSlot, onOpenPageId, o
   // and the Spaces and held tools still show; a busy Spaces read marks only
   // its own row.
   const listKnown = reviewData !== undefined || reviewHealth === "failed";
-  const rows = !listKnown ? [] : rulesPage ? needRows(reviewData, spaces, toolRows, spacesRead) : skillNeedRows(reviewData);
-  const pill = statusStale ? 0 : answerableRows(rows);
+  const skillQuery = useTileListQuery("skills");
+  const allRows: NeedRow[] = !listKnown ? [] : rulesPage ? needRows(reviewData, spaces, toolRows, spacesRead) : skillNeedRows(reviewData);
+  // On Skills the search box narrows these cards too, by the title each card shows.
+  const rows = rulesPage || !skillQuery.trim() || !reviewData ? allRows : allRows.flatMap((row): NeedRow[] => {
+    const shows = (item: Parameters<typeof reviewItemTitle>[1]) => matchesQuery(skillQuery, reviewItemTitle(t, item, reviewData));
+    if (row.kind === "item") return shows(row.item) ? [row] : [];
+    if (row.kind === "updates") { const items = row.items.filter(shows); return items.length ? [{ ...row, items }] : []; }
+    return [row];
+  });
+  // The pill keeps counting everything that waits, whatever the search shows.
+  const pill = statusStale ? 0 : answerableRows(allRows);
   // A rules change held back by a skill answer says so once, and opens Skills.
   const skillHold = rulesPage ? skillAnswersHoldingRules(reviewData) : undefined;
   // On the Rules page Sync now follows the daemon's own answer: a sync is
