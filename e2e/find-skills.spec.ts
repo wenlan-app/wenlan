@@ -61,6 +61,8 @@ for (const locale of ["zh-Hant", "en"] as const) {
     await expect(opened).toContainText("Follow the house style.");
     await expect(page.getByRole("tab", { name: "meeting-notes" })).toHaveAttribute("aria-selected", "true");
     await expect(page.locator(".tile-panel")).toHaveCount(0);
+    // UX-SKILL-42: its row in Recent reads as the open one.
+    await expect(page.locator('.notes-recent-pages button[data-active="true"]')).toContainText("meeting-notes");
     await page.locator(".workspace-history-navigation").getByRole("button").first().click();
     await expect(skills.getByRole("button", { name: zh ? "打開 meeting-notes" : "Open meeting-notes" })).toBeVisible();
     await shot(page, `4-your-skills-${locale}`);

@@ -789,7 +789,9 @@ export default function Main({
       // A tab may be closed while the current editor's asynchronous save runs.
       // Completion must not resurrect that explicitly closed destination.
       if (existingTab && !noteTabsRef.current.some(tab => tab.key === existingTab.key)) return;
-      updateHistory([...viewHistoryRef.current, sourceView], []);
+      // A skill or rule tab that was closed (it is gone) is not a place to come back to.
+      const sourceGone = isTileView(sourceView) && !noteTabsRef.current.some(tab => tab.key === tileTabKey(sourceView));
+      updateHistory(sourceGone ? viewHistoryRef.current : [...viewHistoryRef.current, sourceView], []);
       // Allocate only after the current editor's save guard succeeds.
       showView(existingTab?.view ?? (next.kind === "page-draft" && next.sessionKey == null
         ? { ...next, sessionKey: ++nextDraftSessionRef.current }
@@ -935,12 +937,20 @@ export default function Main({
   };
   // A section's row always opens that section's list (UX-FIND-4).
   // A skill or Rules tile opens as a tab, as a doc does.
+  // The tab's title follows the live skill or rule once it has loaded.
+  const handleTileTitle = (key: string, title: string) => {
+    const next = noteTabsRef.current.map(tab => tab.key === key && tab.title !== title ? { ...tab, title } : tab);
+    if (next.some((tab, index) => tab !== noteTabsRef.current[index])) updateNoteTabs(next);
+  };
   const openSkillTile = (name: string) => navigateTo({ kind: "skill-tile", name });
   const openRuleTile = (key: string, title: string) => navigateTo({ kind: "rule-tile", key, title });
   // A tab whose skill or rule has gone: close it and show the list it came from.
   const leaveTile = (tile: TileView) => {
     const key = tileTabKey(tile);
     updateNoteTabs(noteTabsRef.current.filter(tab => tab.key !== key));
+    // Back must not re-show the tile that is gone, as with a deleted page.
+    const isTile = (candidate: View) => isTileView(candidate) && tileTabKey(candidate) === key;
+    updateHistory(viewHistoryRef.current.filter(candidate => !isTile(candidate)), viewForwardRef.current.filter(candidate => !isTile(candidate)));
     navigateSection(tile.kind === "skill-tile" ? "skills" : "rules");
   };
   const navigateSection = (section: PageSection) => navigateTo(section === "docs" ? { kind: "pages" } : { kind: "pages", section });
@@ -1690,6 +1700,7 @@ export default function Main({
             onOpenPinnedPage={teamSide ? undefined : (pageId) => navigateTo({ kind: "page", pageId })}
             onOpenSpace={(spaceId, spaceName) => navigateTo({ kind: "space", spaceId, spaceName })}
             activePageId={view.kind === "page" ? view.pageId : null}
+            activeRecentTile={view.kind === "skill-tile" ? { kind: "skill", id: view.name } : view.kind === "rule-tile" ? { kind: "rule", id: view.key } : null}
             // The graph and topics read the whole library, so a team's side
             // leaves them out.
             onNavigateEntities={teamSide ? undefined : () => navigateTo({ kind: "entities" })}
@@ -2036,8 +2047,8 @@ export default function Main({
               onRestorePage={handlePageRestored}
             >
               {view.kind === "skill-tile"
-                ? <SkillTabView key={view.name} name={view.name} onBackToList={() => leaveTile(view)} />
-                : <RuleTabView key={view.key} tileKey={view.key} title={view.title} onBackToList={() => leaveTile(view)} />}
+                ? <SkillTabView key={view.name} name={view.name} onBackToList={() => leaveTile(view)} onTitle={(title) => handleTileTitle(tileTabKey(view), title)} />
+                : <RuleTabView key={view.key} tileKey={view.key} title={view.title} onBackToList={() => leaveTile(view)} onTitle={(title) => handleTileTitle(tileTabKey(view), title)} />}
             </WikiWorkspace>
           ) : view.kind === "distill-review" ? (
             <DistillReviewPanel

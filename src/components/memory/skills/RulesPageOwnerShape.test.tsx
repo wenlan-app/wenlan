@@ -15,6 +15,7 @@ import { HELD_SKILLS_KEY } from "./FindSkillsView";
 import { RulesReadState } from "./RulesReadState";
 import { RulesStoreList } from "./RulesStoreList";
 import { RuleTabView } from "./TileTabView";
+import { setExampleWikiActive } from "../../../lib/exampleWiki/mode";
 import type { Page } from "../../../lib/tauri";
 import { BUSY_RETRY, readHealth } from "./useRulesSetup";
 import { createOwnerRulesFixture, OWNER_PLAN, OWNER_SKILLS } from "../../../../preview/rulesOwnerFixture";
@@ -45,11 +46,11 @@ function mount(clear = false, fixture: Fixture = createOwnerRulesFixture(), with
 }
 
 /** A Rules tile opened as a tab, on the same setup. */
-function mountRuleTab(key: string, title: string, fixture: Fixture = createOwnerRulesFixture()) {
+function mountRuleTab(key: string, title: string, fixture: Fixture = createOwnerRulesFixture(), onTitle?: (title: string) => void) {
   mock.mockImplementation(async (command, args) => fixture(command, args as Record<string, unknown> | undefined, false));
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const onBackToList = vi.fn();
-  render(<QueryClientProvider client={client}><RuleTabView tileKey={key} title={title} onBackToList={onBackToList} /></QueryClientProvider>);
+  render(<QueryClientProvider client={client}><RuleTabView tileKey={key} title={title} onBackToList={onBackToList} onTitle={onTitle} /></QueryClientProvider>);
   return { onBackToList };
 }
 
@@ -351,6 +352,24 @@ describe("UX-SKILL-19, UX-SKILL-25: the Rules page on a real-shape setup", () =>
     expect(await screen.findByText("This rule is no longer here.")).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Back to Rules" }));
     expect(onBackToList).toHaveBeenCalledOnce();
+  });
+
+  it("UX-SKILL-42: a rules tab tells its tab strip the live title once the rules have loaded", async () => {
+    const onTitle = vi.fn();
+    mountRuleTab("shared-h:Working together", "stale title", createOwnerRulesFixture(), onTitle);
+    await screen.findByRole("heading", { level: 1, name: "Working together" });
+    expect(onTitle).toHaveBeenLastCalledWith("Working together");
+  });
+
+  it("UX-SKILL-42: a rules tab whose rules cannot load here (the example wiki) says it is no longer here, not Loading rules", async () => {
+    setExampleWikiActive(true);
+    try {
+      const { onBackToList } = mountRuleTab("shared-h:Working together", "Working together");
+      expect(await screen.findByText("This rule is no longer here.")).toBeInTheDocument();
+      expect(screen.queryByText(/Loading rules/u)).toBeNull();
+      await userEvent.click(screen.getByRole("button", { name: "Back to Rules" }));
+      expect(onBackToList).toHaveBeenCalledOnce();
+    } finally { setExampleWikiActive(false); }
   });
 
   it("UX-SKILL-1: Accept all that stops partway says how many Spaces were accepted", async () => {

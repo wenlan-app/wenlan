@@ -43,7 +43,7 @@ function TileGone({ message, back, onBack }: { readonly message: string; readonl
 /** A held skill, opened as a tab: what it says it does, where it came from,
  *  Use in all tools, the person's additions and Remove (for a skill Wenlan
  *  installed or took in), then its text. */
-export function SkillTabView({ name, onBackToList }: { readonly name: string; readonly onBackToList: () => void }) {
+export function SkillTabView({ name, onBackToList, onTitle }: { readonly name: string; readonly onBackToList: () => void; readonly onTitle?: (title: string) => void }) {
   const { t, i18n } = useTranslation();
   const client = useQueryClient();
   const held = useQuery({ queryKey: HELD_SKILLS_KEY, queryFn: listHeldSkills, retry: false });
@@ -62,6 +62,8 @@ export function SkillTabView({ name, onBackToList }: { readonly name: string; re
   const [used, setUsed] = useState(false);
   const use = useInAllTools(name, () => setUsed(true));
   useEffect(() => { if (skill) recordRecentPlace({ kind: "skill", id: name, title: name }); }, [skill !== undefined, name]); // eslint-disable-line react-hooks/exhaustive-deps
+  const liveName = skill?.name;
+  useEffect(() => { if (liveName) onTitle?.(liveName); }, [liveName]); // eslint-disable-line react-hooks/exhaustive-deps
   if (gone) return <TileGone message={t("rulesSetup.tile.skillGone")} back={t("rulesSetup.tile.backToSkills")} onBack={onBackToList} />;
   if (!skill) return <div className="page-detail tile-tab"><DetailReadingFrame className="page-detail-document">
     {held.isError ? <p className="find-skills-note" role="alert">{t("rulesSetup.skillList.readFailed")}</p> : <p className="find-skills-muted" role="status">{t("findSkills.opening")}</p>}
@@ -89,12 +91,16 @@ export function SkillTabView({ name, onBackToList }: { readonly name: string; re
 
 /** A Rules tile that is not a page (shared rules, one tool's own rules, or
  *  what is read when needed), opened as a tab. */
-export function RuleTabView({ tileKey, title, onBackToList }: { readonly tileKey: string; readonly title: string; readonly onBackToList: () => void }) {
+export function RuleTabView({ tileKey, title, onBackToList, onTitle }: { readonly tileKey: string; readonly title: string; readonly onBackToList: () => void; readonly onTitle?: (title: string) => void }) {
   const { t, i18n } = useTranslation();
   const overview = useRulesOverview(true);
   const entry = overview.data ? storeRuleEntries(overview.data, t, i18n.resolvedLanguage).find((item) => item.key === tileKey) : undefined;
-  const gone = overview.isSuccess && !entry;
+  // A query that is off (a team's side, the example wiki) with nothing cached
+  // never loads: that is "not here", not "loading".
+  const gone = (overview.isSuccess && !entry) || (overview.isPending && overview.fetchStatus === "idle");
   const shown = entry ? rulePreview(entry.title) : title;
+  const liveTitle = entry ? rulePreview(entry.title) : undefined;
+  useEffect(() => { if (liveTitle) onTitle?.(liveTitle); }, [liveTitle]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (entry) recordRecentPlace({ kind: "rule", id: tileKey, title: rulePreview(entry.title) }); }, [entry !== undefined, tileKey]); // eslint-disable-line react-hooks/exhaustive-deps
   if (gone) return <TileGone message={t("rulesSetup.tile.ruleGone")} back={t("rulesSetup.tile.backToRules")} onBack={onBackToList} />;
   if (!entry) return <div className="page-detail tile-tab"><DetailReadingFrame className="page-detail-document">

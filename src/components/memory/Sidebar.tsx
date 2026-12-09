@@ -62,6 +62,7 @@ interface SidebarProps {
   /** Opens a Space listed under Recent. */
   readonly onOpenSpace?: (spaceId: string, spaceName: string) => void;
   readonly activePageId?: string | null;
+  readonly activeRecentTile?: { readonly kind: "skill" | "rule"; readonly id: string } | null;
 }
 
 function closeAfterNavigation<Arguments extends readonly unknown[]>(
@@ -114,6 +115,7 @@ export default function Sidebar({
   onOpenPinnedPage,
   onOpenSpace,
   activePageId = null,
+  activeRecentTile = null,
 }: SidebarProps) {
   const web = isWebBuild();
   const teamMember = isTeamMemberMode();
@@ -252,6 +254,7 @@ export default function Sidebar({
             onOpenRecent={closeAfterNavigation(openRecent, closeOverlay)}
             pinnedPages={pinnedPages}
             activePinnedPageId={activePageId}
+            activeRecentTile={activeRecentTile}
             onOpenPinnedPage={closeAfterNavigation(onOpenPinnedPage, closeOverlay)}
             onUnpinPage={unpinPage}
             onMovePinnedPage={movePinnedPage}

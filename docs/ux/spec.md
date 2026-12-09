@@ -3144,8 +3144,10 @@ and wait for evidence that people need them.
   first; then its text read as Markdown (headings, lists, code), never as
   source. There is no panel beside the list and no row that opens inside it
   ("no panel at all", 2026-12-09, after "I want not just a dropdown when click
-  in..."). Back, or closing the tab, returns to the list with its filter,
-  search and place as they were, and its scroll position, as a doc's list does.
+  in..."). Back returns to the list with its filter, search and place as they
+  were, and its scroll position, as a doc's list does; closing the tab
+  behaves as closing a doc's tab (the neighbour tab, or Home when it was the
+  last).
   A tab whose skill is no longer held (removed, renamed) says so in one line
   with a way back to the list, never a blank tab. At 400px no line is cut or scrolls sideways, also
   after the window narrows: a line too long for one line takes its shorter
