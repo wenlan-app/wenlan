@@ -186,7 +186,7 @@ export default function TeamSection() {
               // Allowing asks Windows for an administrator on this computer, which a
               // browser cannot do and no command does for the person: the web build
               // says what to do in Windows instead of offering a button that fails.
-              control={isWebBuild() ? <></> : <Button onClick={() => void allow()} disabled={allowing}>{allowing ? t("team.firewall.allowing") : t("team.firewall.allow")}</Button>}
+              control={isWebBuild() ? undefined : <Button onClick={() => void allow()} disabled={allowing}>{allowing ? t("team.firewall.allowing") : t("team.firewall.allow")}</Button>}
             />
           )}
           {listening && (

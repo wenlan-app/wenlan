@@ -30,13 +30,37 @@ describe("production browser adapter", () => {
     expect(first.source_id).not.toBe(second.source_id);
   });
 
-  it("says Zotero cannot be reached, not the daemon's 502 reply", async () => {
+  it("tells Zotero being unreachable from the daemon's other 502 replies", async () => {
     vi.stubGlobal("__WENLAN_WEB__", true);
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ error: "request Zotero local API" }), { status: 502 })));
-    const failure = await liveInvoke("list_zotero_collections").catch((error) => error);
-    expect(isZoteroUnreachable(failure)).toBe(true);
-    const addFailure = await liveInvoke("add_zotero_source", { collectionKey: "A1", space: "Research" }).catch((error) => error);
-    expect(isZoteroUnreachable(addFailure)).toBe(true);
+    expect(isZoteroUnreachable(await liveInvoke("list_zotero_collections").catch((error) => error))).toBe(true);
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ error: "Zotero server identity does not match the selected library" }), { status: 502 })));
+    const other = (await liveInvoke("list_zotero_collections").catch((error) => error)) as Error;
+    expect(isZoteroUnreachable(other)).toBe(false);
+    expect(other.message).toContain("identity does not match");
+  });
+
+  it("reaches the model, the key and Web access through the daemon", async () => {
+    vi.stubGlobal("__WENLAN_WEB__", true);
+    const calls: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      calls.push(`${init?.method} ${url} ${init?.body ?? ""}`);
+      const body = url.endsWith("/api/setup/status") ? { anthropic_key_configured: true } : { ok: true };
+      return new Response(JSON.stringify(body), { status: 200 });
+    }));
+    await liveInvoke("download_on_device_model", { modelId: "qwen3-4b" });
+    expect(await liveInvoke("get_api_key")).toBe("••••••••");
+    await liveInvoke("set_api_key", { key: " sk-fake " });
+    await liveInvoke("set_api_key", { key: "" });
+    await liveInvoke("toggle_remote_access", { enabled: false });
+    await expect(liveInvoke("toggle_remote_access", { enabled: true })).rejects.toThrow();
+    expect(calls).toEqual([
+      'POST /api/on-device-model/download {"model_id":"qwen3-4b"}',
+      "GET /api/setup/status ",
+      'PUT /api/setup/anthropic-key {"api_key":"sk-fake"}',
+      "DELETE /api/setup/anthropic-key ",
+      "POST /api/remote-link/stop {}",
+    ]);
   });
 
   it("rejects unmapped and native-only commands instead of returning fixtures", async () => {

@@ -2,7 +2,6 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import * as tauri from "../../../lib/tauri";
-import { ZOTERO_UNREACHABLE } from "../../../lib/zoteroError";
 import ZoteroSourceDialog from "./ZoteroSourceDialog";
 
 vi.mock("../../../lib/tauri");
@@ -84,13 +83,13 @@ describe("ZoteroSourceDialog", () => {
   });
 
   it("says in plain words that Zotero went away mid-import, not the daemon's reply", async () => {
-    vi.mocked(tauri.addZoteroSource).mockRejectedValue(new Error(ZOTERO_UNREACHABLE));
+    vi.mocked(tauri.addZoteroSource).mockRejectedValue(new Error('{"error":"request Zotero local API"}'));
     renderDialog();
     await screen.findByText("Connected to local Zotero");
     fireEvent.click(screen.getByRole("button", { name: "Import collection" }));
 
     expect(await screen.findByText("Wenlan cannot reach Zotero. Open Zotero 7 on this computer.")).toBeInTheDocument();
-    expect(screen.queryByText(ZOTERO_UNREACHABLE)).not.toBeInTheDocument();
+    expect(screen.queryByText(/request Zotero local API/)).not.toBeInTheDocument();
   });
 
   it("keeps collection selection and an actionable error when sync fails, then permits an idempotent retry", async () => {

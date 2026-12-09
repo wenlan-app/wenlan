@@ -3,7 +3,6 @@
 // Dev preview uses /daemon through Vite; the shipped web build is same-origin.
 
 import { daemonMeetsFloor } from "../lib/daemonVersion";
-import { ZOTERO_UNREACHABLE } from "../lib/zoteroError";
 import type { RenamePageResponse, RestorePageResponse } from "../lib/tauri";
 import { archiveFixturePage, restoreFixturePage } from "../../e2e/tauriMock/pageRestore";
 import { isWebBuild } from "./runtime";
@@ -139,12 +138,6 @@ function withSpacePaths(value: any): any {
   if ("space_path" in value) out.storage_path = value.space_path ?? null;
   return out;
 }
-// The daemon answers 502 when it cannot reach Zotero on this computer; the
-// Zotero dialog turns this into its own words (see lib/zoteroError).
-const zoteroCall = <T,>(call: () => Promise<T>): Promise<T> =>
-  call().catch((error) => {
-    throw error instanceof HttpError && error.status === 502 ? new Error(ZOTERO_UNREACHABLE) : error;
-  });
 const get = (p: string, headers?: Record<string, string>) => http("GET", p, undefined, headers);
 const post = (p: string, b: unknown = {}, headers?: Record<string, string>) => http("POST", p, b, headers);
 const put = (p: string, b: unknown = {}) => http("PUT", p, b);
@@ -627,9 +620,9 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
   get_research_dispute: a => { requireSourcePreview(); return get(`/api/research/disputes/${enc(a.id)}${qs({space:a.space})}`); },
   decide_research_dispute: a => { requireSourcePreview(); return post(`/api/research/disputes/${enc(a.id)}/decision`, {space:a.space,expected_payload_digest:a.expectedPayloadDigest,decision:a.decision,reason:a.reason}); },
   get_zotero_disconnect_preview: a => { requireSourcePreview(); return get(`/api/zotero/sources/${enc(a.id)}/disconnect-preview`); },
-  list_zotero_items: a => { requireSourcePreview(); return zoteroCall(() => get(`/api/zotero/items${qs({collection_key:a.collectionKey,expected_server_id:a.expectedServerId})}`)); },
-  list_zotero_collections: () => { requireSourcePreview(); return zoteroCall(() => get("/api/zotero/collections")); },
-  add_zotero_source: (a) => { requireSourcePreview(); return zoteroCall(() => post("/api/zotero/sources", { collection_key: a.collectionKey, expected_server_id: a.expectedServerId, space: a.space, item_keys: a.itemKeys })); },
+  list_zotero_items: a => { requireSourcePreview(); return get(`/api/zotero/items${qs({collection_key:a.collectionKey,expected_server_id:a.expectedServerId})}`); },
+  list_zotero_collections: () => { requireSourcePreview(); return get("/api/zotero/collections"); },
+  add_zotero_source: (a) => { requireSourcePreview(); return post("/api/zotero/sources", { collection_key: a.collectionKey, expected_server_id: a.expectedServerId, space: a.space, item_keys: a.itemKeys }); },
   get_zotero_document: (a) => { requireSourcePreview(); return get(`/api/zotero/documents${qs({source_id:a.sourceId,space:a.space,attachment_key:a.attachmentKey,expected_digest:a.expectedDigest,allow_retained:a.allowRetained})}`); },
   read_zotero_pdf: async (a) => {
     requireSourcePreview();
@@ -2059,8 +2052,7 @@ export const DEFAULTS: Record<string, unknown> = {
 const PREVIEW_ONLY_HANDLERS = new Set([
   "add_source", "approve_remote_pairing", "attach_bytes_to_page",
   "attach_image_url_to_page", "configure_remote_access", "deny_remote_pairing",
-  "download_on_device_model", "get_on_device_model", "import_theme_image",
-  "inspect_remote_pairing", "lookup_remote_pairing", "on_device_model_download_bytes",
+  "import_theme_image", "inspect_remote_pairing", "lookup_remote_pairing",
   "open_themes_folder", "problem_report", "reconnect_remote_access",
   "renew_remote_access", "repair_apply", "repair_cancel", "repair_lint",
   "repair_operation_status", "repair_plan", "repair_plan_entries", "repair_prepare",
@@ -2110,6 +2102,24 @@ const NATIVE_ONLY_COMMANDS = new Set([
  */
 const optional = (value: unknown) => (value === undefined ? null : value);
 export const WEB_HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
+  // The model on this computer and the Anthropic key go through the daemon,
+  // as the app's commands do. The daemon never hands a key back, so a saved
+  // one shows as dots; the download has no byte count to read from a browser.
+  get_on_device_model: () => get("/api/on-device-model"),
+  download_on_device_model: async (a) => { await post("/api/on-device-model/download", { model_id: a.modelId }); },
+  on_device_model_download_bytes: async () => null,
+  // Web access: see it and stop it. Turning it on pairs an app, which only
+  // the app on this computer does.
+  get_remote_access_status: () => get("/api/remote-link/status", AS_PERSON),
+  toggle_remote_access: async (a) => {
+    if (a.enabled) throw unsupportedWebCommand("toggle_remote_access");
+    return post("/api/remote-link/stop", {}, AS_PERSON);
+  },
+  get_api_key: async () => ((await get("/api/setup/status")).anthropic_key_configured ? "••••••••" : null),
+  set_api_key: async (a) => {
+    const key = String(a.key ?? "").trim();
+    await (key ? put("/api/setup/anthropic-key", { api_key: key }) : del("/api/setup/anthropic-key"));
+  },
   quick_capture: async (a) => {
     const req = a.req as { content: string; title?: string; tags?: string[]; domain?: string; memory_type?: string };
     const firstLine = req.content.split(/\r?\n/).map((line) => line.trim()).find(Boolean) ?? "Untitled";

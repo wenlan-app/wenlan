@@ -18,6 +18,8 @@ vi.mock("../../lib/tauri", () => ({
   deleteAgent: vi.fn(() => Promise.resolve()),
   detectMcpClients: vi.fn(() => Promise.resolve([])),
   getCaptureStats: vi.fn(() => Promise.resolve({ clipboard: 0, screen: 0 })),
+  getRemoteAccessStatus: vi.fn(() => Promise.resolve({ status: "connected", tunnel_url: null, relay_url: null })),
+  toggleRemoteAccess: vi.fn(() => Promise.resolve({ status: "off" })),
   getKnowledgePath: vi.fn(() => Promise.resolve("/Users/test/Wenlan/pages")),
   getOpenIn: vi.fn(() => Promise.resolve(null)),
   getProfile: vi.fn(() => Promise.resolve({
@@ -147,7 +149,7 @@ describe("SettingsPage language selector", () => {
     expect(setUiLanguage).toHaveBeenCalledWith("zh-Hant");
   });
 
-  it("tells the owner's web build the terminal command for tools not connected, and leaves out Web access", async () => {
+  it("tells the owner's web build the terminal command for tools not connected, and shows Web access with a Stop button", async () => {
     vi.stubGlobal("__WENLAN_WEB__", true);
     renderSettingsPage("agents");
 
@@ -155,7 +157,8 @@ describe("SettingsPage language selector", () => {
     expect(note.textContent).toBe("To connect the AI tools on this computer, run wenlan setup in a terminal.");
     expect(note.querySelector("code")?.textContent).toBe("wenlan setup");
     expect(screen.queryByText("Open the Wenlan app for this.")).not.toBeInTheDocument();
-    expect(screen.queryByText("Web access")).not.toBeInTheDocument();
+    expect(await screen.findByText("Web access")).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Stop access" })).toBeInTheDocument();
   });
 
   it("opens any section on the owner's web build", () => {

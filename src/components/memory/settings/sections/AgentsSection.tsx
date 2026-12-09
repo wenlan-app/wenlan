@@ -22,6 +22,7 @@ import {
   toolFamilyOf,
 } from "../../../../lib/agents";
 import { RemoteAccessPanel } from "../../RemoteAccessPanel";
+import { WebRemoteAccess } from "../../WebRemoteAccess";
 import { HowIWorkSetting } from "../../skills/HowIWorkSetting";
 import { WebCommandNote, Button, Card, ConfirmActionButton, SectionHeader, Select, Toggle } from "../primitives";
 import { isWebBuild } from "../../../../web/runtime";
@@ -292,11 +293,11 @@ export default function AgentsSection({
         />
       )}
 
-      {/* Web access is paired and kept by the app on this computer; neither
-          the daemon nor the terminal can set it up, so the browser omits it. */}
-      {!web && (
+      {/* Pairing is done by the app on this computer; the browser shows the
+          state and can stop Web access. */}
+      {(
         <section className="mem-fade-up" style={{ animationDelay: "60ms" }}>
-          <RemoteAccessPanel currentSpace={currentSpace} />
+          {web ? <WebRemoteAccess /> : <RemoteAccessPanel currentSpace={currentSpace} />}
         </section>
       )}
     </>

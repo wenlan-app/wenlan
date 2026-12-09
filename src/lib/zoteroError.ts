@@ -1,13 +1,22 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 /**
- * What the browser's Zotero calls throw when the daemon answers 502: the
- * daemon could not reach Zotero on this computer (Zotero closed, or its
- * "Allow other applications" setting off). The dialog says that in plain
- * words with the steps to fix it, instead of showing the daemon's reply.
+ * What the daemon says when it could not reach Zotero on this computer
+ * (Zotero closed, or its "Allow other applications" setting off). The daemon
+ * answers 502 for other Zotero problems too (a different Zotero, a missing
+ * collection), so only this exact text means "unreachable"; the web build
+ * passes the reply body `{"error": "..."}` and the app passes the text.
  */
-export const ZOTERO_UNREACHABLE = "zotero-unreachable";
+const UNREACHABLE_TEXT = "request Zotero local API";
 
 export function isZoteroUnreachable(cause: unknown): boolean {
-  return cause instanceof Error && cause.message === ZOTERO_UNREACHABLE;
+  const raw = cause instanceof Error ? cause.message : typeof cause === "string" ? cause : "";
+  let text = raw.trim();
+  try {
+    const parsed = JSON.parse(text);
+    if (parsed && typeof parsed.error === "string") text = parsed.error.trim();
+  } catch {
+    // not JSON: the text itself
+  }
+  return text === UNREACHABLE_TEXT;
 }
