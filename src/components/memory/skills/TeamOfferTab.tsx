@@ -50,8 +50,9 @@ export function useOfferDecision(offer: TeamRulesHostProposal | undefined, onDec
   const decide = async (accept: boolean) => {
     setBusy(true);
     setRefusal(null);
+    let note: string | null | undefined;
     try {
-      await teamRulesDecide(offer.id, accept);
+      note = (await teamRulesDecide(offer.id, accept)).note;
     } catch (error) {
       const message = error instanceof TeamRulesShareError ? error.message : error instanceof Error ? error.message : String(error);
       setRefusal({ message, accept });
@@ -60,9 +61,11 @@ export function useOfferDecision(offer: TeamRulesHostProposal | undefined, onDec
       void client.invalidateQueries({ queryKey: TEAM_RULES_OFFERS_QUERY_KEY });
       return;
     }
-    // The decision's note is about this computer's own repository files
-    // (the same note share leaves out): teammates get the rules either way.
-    onDecided(t(accept ? "rulesSetup.store.teamOffer.accepted" : "rulesSetup.store.teamOffer.setAside"));
+    // A note on Accept means the Space has no repository linked (or it has
+    // no origin): teammates receive the text, but no AI tool gets it until
+    // one is linked. The daemon's English note is not shown as is.
+    onDecided(t(!accept ? "rulesSetup.store.teamOffer.setAside"
+      : note?.trim() ? "rulesSetup.store.teamOffer.acceptedNoRepository" : "rulesSetup.store.teamOffer.accepted"));
     setBusy(false);
     void client.invalidateQueries({ queryKey: TEAM_RULES_OFFERS_QUERY_KEY });
     if (accept) void client.invalidateQueries({ queryKey: TEAM_RULES_SHARED_QUERY_KEY });

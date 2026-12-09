@@ -2048,12 +2048,12 @@ describe("UX-RULE-SHARE-4: on the team owner's computer each open offer is a til
     const tab = (await screen.findByRole("heading", { level: 1, name: "Change to Roadmap releases" })).closest<HTMLElement>(".tile-tab")!;
     expect(tagsOf(tab)).toEqual(["Team: Acme · Roadmap", "Your change"]);
     expect(within(tab).getAllByRole("button").map((button) => button.textContent)).toEqual(["Accept", "Not now"]);
-    // The decision's repository note (English, about this computer's own
-    // repository files) is not shown: the outcome line stands alone.
+    // A Space with no repository linked: teammates' AI tools get it only once
+    // one is linked; the daemon's English note is not shown as is.
     acceptNote = "accepted; not in any repository's tool files yet — bind a repository to this Space";
     await userEvent.click(within(tab).getByRole("button", { name: "Accept" }));
     await waitFor(() => expect(mock).toHaveBeenCalledWith("team_rules_decide", { id: "change-owner-roadmap", accept: true }));
-    expect(await screen.findByText("Accepted. Teammates get it at their next sync.")).toBeInTheDocument();
+    expect(await screen.findByText("Accepted. Teammates’ AI tools get it once a repository is linked to this Space.")).toBeInTheDocument();
     expect(screen.queryByText(/bind a repository/)).not.toBeInTheDocument();
   });
 
