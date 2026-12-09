@@ -995,7 +995,9 @@ pub async fn dream_with(
             let id = match keep_memory(db, writer, request, &from.session_id).await {
                 Kept::New(id) => id,
                 Kept::Already(existing) => {
-                    if let Some(existing) = existing {
+                    // What an assistant typed for the person is no new
+                    // evidence: it may only be applying the kept item.
+                    if let (Some(existing), false) = (existing, on_behalf[item.from]) {
                         let recorded = db.record_seen_again(&existing, from, seen_at).await;
                         if let Err(error) = recorded {
                             tracing::warn!(
