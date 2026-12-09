@@ -2781,11 +2781,11 @@ fn review_list_size(ai_identity: bool) -> Option<ReviewListSize> {
 /// an item whole requires) whose size is known: that command is theirs alone
 /// to run.
 fn review_list_cut_size(
-    stdout_is_terminal: bool,
+    at_terminal: bool,
     ai_identity: bool,
     rows_and_columns: Option<(u16, u16)>,
 ) -> Option<ReviewListSize> {
-    if !stdout_is_terminal || ai_identity {
+    if !at_terminal || ai_identity {
         return None;
     }
     let (rows, columns) = rows_and_columns?;
@@ -2802,6 +2802,9 @@ fn review_list_cut_size(
 /// columns (a CJK character takes two).
 fn bounded_review_line(line: &str, size: ReviewListSize) -> String {
     let max = size.columns.saturating_mul(2).max(1);
+    if console::measure_text_width(line) <= max {
+        return line.to_string();
+    }
     console::truncate_str(line, max, "…").into_owned()
 }
 
@@ -2829,8 +2832,8 @@ fn lines_within(lines: &[&str], budget: usize, columns: usize) -> usize {
         used += rows;
         shown += 1;
     }
-    // Hiding a single line only swaps it for the note.
-    if lines.len() - shown == 1 {
+    // Hiding a single line that takes one row only swaps it for the note.
+    if lines.len() - shown == 1 && wrapped_rows(lines[shown], columns) <= 1 {
         lines.len()
     } else {
         shown
@@ -2994,6 +2997,10 @@ fn review_items_with_limit(review: &RulesReviewList, limited: Option<ReviewListS
                             .map(|line| wrapped_rows(line, size.columns))
                             .sum();
                         remaining = remaining.saturating_sub(used);
+                        if shown < lines.len() {
+                            // Each cut change adds its own note row.
+                            remaining = remaining.saturating_sub(1);
+                        }
                         if shown < lines.len() {
                             change.diff = lines[..shown].join("\n");
                             if shown > 0 {

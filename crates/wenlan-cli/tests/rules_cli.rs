@@ -2236,7 +2236,7 @@ fn ux_cli_11_piped_and_ai_review_lists_keep_long_items_whole() {
             .success()
             .stdout(predicate::str::contains(reason.trim_end()))
             .stdout(predicate::str::contains("line 59"))
-            .stdout(predicate::str::contains("more lines").not());
+            .stdout(predicate::str::contains("more line").not());
     }
 }
 
