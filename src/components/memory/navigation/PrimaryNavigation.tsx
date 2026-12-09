@@ -17,8 +17,10 @@ export type RecentNavigationPage = {
   /** A page when left out. */
   readonly kind?: "page" | "space" | "skill" | "rule";
 };
-/** How many recently opened pages the left side lists. */
-export const SIDEBAR_RECENT_LISTED = 4;
+/** How many recently opened things the left side lists. Eight fills the room
+ *  under the rows on an ordinary window and still reads at a glance; on a
+ *  short window the left side scrolls. */
+export const SIDEBAR_RECENT_LISTED = 8;
 
 type PrimaryNavigationLabels = {
   readonly entities: string;
