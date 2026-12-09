@@ -636,10 +636,14 @@ fn describe_change(proposal: &TeamRulesHostProposal) -> String {
     } else {
         format!("\"{}\"", one_line(&proposal.space))
     };
+    let what = if proposal.by_owner {
+        format!("Your change to {place}")
+    } else {
+        format!("{} a change to {place}", who_offers(proposal))
+    };
     let mut out = format!(
-        "{}  {} a change to {place}  {}\n",
+        "{}  {what}  {}\n",
         one_line(&proposal.proposal.id),
-        who_offers(proposal),
         one_line(&proposal.proposal.proposed_at),
     );
     let indented = |out: &mut String, text: &str, indent: &str| {
@@ -688,6 +692,9 @@ fn who_offers(proposal: &TeamRulesHostProposal) -> String {
 
 /// Why a stale change cannot be accepted, and what to do instead.
 fn stale_note(proposal: &TeamRulesHostProposal) -> String {
+    if proposal.by_owner {
+        return "The team's rules changed after you made this change: choose Not now and propose it again.".to_string();
+    }
     let name = proposal
         .author_name
         .as_deref()
@@ -719,6 +726,7 @@ mod tests {
             space: "everyone".into(),
             author_name: None,
             by_ai_tool: false,
+            by_owner: false,
             stale: false,
             changes,
             proposal: TeamRulesProposal {
@@ -743,6 +751,18 @@ mod tests {
         proposal.by_ai_tool = true;
         proposal.space = "Roadmap".into();
         assert!(describe(&proposal).contains("Amy's AI tool offers a change to \"Roadmap\""));
+    }
+
+    #[test]
+    fn the_owners_own_change_reads_your_change() {
+        let mut proposal = offered(Vec::new());
+        proposal.author_name = Some("Olivia".into());
+        proposal.by_owner = true;
+        assert!(describe(&proposal).starts_with("abc  Your change to Everywhere  "));
+        proposal.stale = true;
+        assert!(describe(&proposal).ends_with(
+            "  The team's rules changed after you made this change: choose Not now and propose it again.\n"
+        ));
     }
 
     #[test]

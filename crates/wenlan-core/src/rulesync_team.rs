@@ -1401,7 +1401,7 @@ pub fn host_proposals(settings_path: &Path) -> Result<Vec<TeamRulesHostProposal>
     let team_path = team_path(settings_path);
     let _authority = authority_lock(&team_path)?;
     let file = team::read_team(&team_path)?;
-    host_owner(&file)?;
+    let owner = host_owner(&file)?;
     let mut all = Vec::new();
     for space in host_scope_names(&file, settings_path)? {
         let Some(hosted) = scope_rules_in(&file, settings_path, &space)? else {
@@ -1427,6 +1427,7 @@ pub fn host_proposals(settings_path: &Path) -> Result<Vec<TeamRulesHostProposal>
                 space: space.clone(),
                 author_name,
                 by_ai_tool: kind == version::AuthorKind::Ai,
+                by_owner: kind == version::AuthorKind::Person && proposal.author == owner.id,
                 stale: head.as_ref().map(|head| head.sha.as_str()) != Some(proposal.base.as_str()),
                 changes: group_changes(approved, &proposal.markdown),
                 proposal,

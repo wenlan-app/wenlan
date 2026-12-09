@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // On the computer that hosts a team, the tab of a change a teammate offers to
-// the team's Rules (UX-RULE-SHARE-4): what it changes, group by group, before
+// the team's Rules (or the owner's own change waiting there) (UX-RULE-SHARE-4): what it changes, group by group, before
 // and after, and the owner's two answers, Accept and Not now, sent as the
 // person. An offer made on a version the team has since changed can only be
 // set aside.
@@ -50,8 +50,9 @@ export function useOfferDecision(offer: TeamRulesHostProposal | undefined, onDec
   const decide = async (accept: boolean) => {
     setBusy(true);
     setRefusal(null);
+    let note: string | null | undefined;
     try {
-      await teamRulesDecide(offer.id, accept);
+      note = (await teamRulesDecide(offer.id, accept)).note;
     } catch (error) {
       const message = error instanceof TeamRulesShareError ? error.message : error instanceof Error ? error.message : String(error);
       setRefusal({ message, accept });
@@ -60,14 +61,17 @@ export function useOfferDecision(offer: TeamRulesHostProposal | undefined, onDec
       void client.invalidateQueries({ queryKey: TEAM_RULES_OFFERS_QUERY_KEY });
       return;
     }
-    onDecided(t(accept ? "rulesSetup.store.teamOffer.accepted" : "rulesSetup.store.teamOffer.setAside"));
+    // An Accept that did not reach the tool files says why, after the outcome.
+    const said = t(accept ? "rulesSetup.store.teamOffer.accepted" : "rulesSetup.store.teamOffer.setAside");
+    onDecided(accept && note?.trim() ? `${said} ${note.trim()}` : said);
     setBusy(false);
     void client.invalidateQueries({ queryKey: TEAM_RULES_OFFERS_QUERY_KEY });
     if (accept) void client.invalidateQueries({ queryKey: TEAM_RULES_SHARED_QUERY_KEY });
   };
   const stale = offer.stale === true;
-  const notes: ReactNode = stale ? <p className="rules-received-line" role="note">{name
-    ? t("rulesSetup.store.teamOffer.stale", { name }) : t("rulesSetup.store.teamOffer.staleNoName")}</p> : null;
+  const staleText = offer.by_owner === true ? t("rulesSetup.store.teamOffer.staleOwner")
+    : name ? t("rulesSetup.store.teamOffer.stale", { name }) : t("rulesSetup.store.teamOffer.staleNoName");
+  const notes: ReactNode = stale ? <p className="rules-received-line" role="note">{staleText}</p> : null;
   const actions = <>
     {!stale && <Button type="button" variant="primary" size="sm" disabled={busy} onClick={() => void decide(true)}>{t("rulesSetup.store.teamOffer.accept")}</Button>}
     <Button type="button" size="sm" disabled={busy} onClick={() => void decide(false)}>{t("rulesSetup.store.teamOffer.notNow")}</Button>

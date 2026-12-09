@@ -179,6 +179,7 @@ async fn team_library_space_rules_reach_a_bound_checkout() {
         assert_eq!(listed.space, scope);
         assert_eq!(listed.proposal.markdown, text);
         assert_eq!(listed.author_name.as_deref(), Some("Owner"));
+        assert!(listed.by_owner, "the owner's own change: {listed:?}");
         assert!(!listed.proposal.proposed_at.is_empty());
     }
 
@@ -2122,7 +2123,10 @@ async fn team_rules_offer_from_a_read_only_member_is_accepted_by_the_owner() {
     assert_eq!(change.proposal.id, id);
     assert_eq!(change.space, rulesync_team::SPACE);
     assert_eq!(change.author_name.as_deref(), Some("Amy"));
-    assert!(!change.by_ai_tool && !change.stale, "{change:?}");
+    assert!(
+        !change.by_ai_tool && !change.stale && !change.by_owner,
+        "{change:?}"
+    );
     assert_eq!(
         change.changes,
         [wenlan_types::team::TeamRuleGroupChange {
@@ -2178,6 +2182,7 @@ async fn team_rules_offer_by_an_ai_tool_is_labelled_for_the_owner() {
     assert_eq!(waiting.len(), 1);
     assert_eq!(waiting[0].author_name.as_deref(), Some("Amy"));
     assert!(waiting[0].by_ai_tool);
+    assert!(!waiting[0].by_owner);
 }
 
 /// A member given only Roadmap offers there; the team-wide page, a Space

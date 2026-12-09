@@ -310,7 +310,7 @@ export function RuleTabView({ tileKey, title, onBackToList, onTitle, onOpenTile 
   }
   const actions = share.actionsFor(entry);
   // Each open offer that changes this team rule: one line that opens its tab.
-  const touching = offersTouching(share.offers, entry);
+  const touching = offersTouching(share.offers, entry, share.team);
   const offerLines = touching.length > 0 ? <>{touching.map((item) => {
     const line = offerTouchLine(t, item);
     const target = offerRuleEntries(share.team, [item], t, i18n.resolvedLanguage)[0];

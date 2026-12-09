@@ -473,3 +473,12 @@ export function ownerOffers(now = Date.now()): TeamRulesHostProposal[] {
       changes: [{ heading: "Writing", before: "- Say the main point first.", after: "- Say the main point first.\n- Use short sentences." }] },
   ];
 }
+
+/** The owner's own waiting change (`wenlan team rules propose`), on the
+ *  Roadmap page: the owner's to accept, not a teammate's offer. */
+export function ownerOwnChange(now = Date.now()): TeamRulesHostProposal {
+  return { id: "change-owner-roadmap", space: "Roadmap", author: "member-owner", author_name: "Sam", by_ai_tool: false, by_owner: true, stale: false, base: "head-roadmap",
+    proposed_at: new Date(now - 3_600_000).toISOString(),
+    markdown: "## Roadmap releases\n\n- Tag a release only from main, after CI passes.\n",
+    changes: [{ heading: "Roadmap releases", before: "- Tag a release only from main.", after: "- Tag a release only from main, after CI passes." }] };
+}

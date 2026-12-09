@@ -3,7 +3,7 @@ import type {
   AdoptedSkillUpdate, PullbackCard, PullbackDecision, RulesAdoptionPlan,
   RulesReviewItem, RulesSetupStatus, RulesSyncReport, TeamRulesHostProposal, TeamRulesReceived, TeamRulesShared, ToolRulesDelivery,
 } from "../src/lib/tauri";
-import { createOwnerRulesFixture, HOSTED_TEAM_STATUS, hostedTeamRules, ownerOffers, teammateReceivedRules } from "./rulesOwnerFixture";
+import { createOwnerRulesFixture, HOSTED_TEAM_STATUS, hostedTeamRules, ownerOffers, ownerOwnChange, teammateReceivedRules } from "./rulesOwnerFixture";
 
 export const rulesSetupStates = [
   { id: "synced", label: "In sync" },
@@ -169,9 +169,9 @@ export function createRulesSetupFixture() {
       // The team owner's computer: an answer changes only this page's copy.
       if (command === "team_status") return HOSTED_TEAM_STATUS;
       if (command === "team_rules_shared") return hosted ??= hostedTeamRules();
-      if (command === "team_rules_proposals") return offers ??= ownerOffers();
+      if (command === "team_rules_proposals") return offers ??= [...ownerOffers(), ownerOwnChange()];
       if (command === "team_rules_decide") {
-        const current = offers ??= ownerOffers();
+        const current = offers ??= [...ownerOffers(), ownerOwnChange()];
         const offer = current.find((item) => item.id === args?.id);
         if (!offer) throw new Error(`HTTP POST /api/team/rules/proposals/x/decision returned 404: ${JSON.stringify({ error: "That change is no longer waiting." })}`);
         offers = current.filter((item) => item !== offer);

@@ -4,7 +4,7 @@ import { X } from "@phosphor-icons/react";
 import type { TFunction } from "i18next";
 import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { getPersonalRulesOverview, teamRulesProposals, teamRulesReceived, teamRulesShared, teamRulesShare, teamRulesUnshare, TEAM_RULES_EVERYONE, TeamRulesShareError, type AppliedChangeLine, type PersonalRulesOverview, type Page, type RulesSetupStatus, type TeamRulesHostProposal, type TeamRulesReceived, type TeamRulesReceivedTeam, type TeamRulesShared } from "../../../lib/tauri";
+import { getPersonalRulesOverview, teamRulesProposals, teamRulesReceived, teamRulesShared, teamRulesShare, teamRulesUnshare, TEAM_RULES_EVERYONE, TeamRulesShareError, type AppliedChangeLine, type PersonalRulesOverview, type Page, type RulesSetupStatus, type TeamRuleGroupChange, type TeamRulesHostProposal, type TeamRulesReceived, type TeamRulesReceivedTeam, type TeamRulesShared } from "../../../lib/tauri";
 import { relativeTime } from "../../../lib/relativeTime";
 import { CommandText } from "../../../web/CommandText";
 import { useExampleWikiActive } from "../../../lib/exampleWiki/mode";
@@ -479,6 +479,16 @@ export function storeRuleEntries(data: PersonalRulesOverview, t: TFunction, lang
   return entries;
 }
 
+/** The chip of a tile on the team's Rules this computer hosts: "Team: Acme"
+ *  for the team-wide page, "Team: Acme · Roadmap" for a Space's. An offer's
+ *  tile uses the same chip, so it reads like its neighbours. */
+function hostedTeamChip(t: TFunction, team: string | null | undefined, space: string): string {
+  const name = team?.trim();
+  return space === TEAM_RULES_EVERYONE
+    ? name ? t("rulesSetup.store.teamShare.chipTeamName", { team: name }) : t("rulesSetup.store.teamShare.chipTeam")
+    : name ? t("rulesSetup.store.teamShare.chipSpace", { team: name, space }) : t("rulesSetup.store.teamShare.chipSpaceNoName", { space });
+}
+
 /** The tiles the team's Rules this computer hosts make: one per group, each
  *  with the team chip as its tag. `own` is the person's own rules, to tell a
  *  team rule shared from one of them (same heading, same text) from one
@@ -490,9 +500,7 @@ export function teamRuleEntries(team: TeamRulesShared, own: PersonalRulesOvervie
     const groups = ruleGroups(scope.markdown);
     const keys = teamRuleKeys(scope.space, groups);
     // The chip says what the tile is: the team's rule, not a second copy of the person's own.
-    const chip = scope.space === TEAM_RULES_EVERYONE
-      ? team.team ? t("rulesSetup.store.teamShare.chipTeamName", { team: team.team }) : t("rulesSetup.store.teamShare.chipTeam")
-      : team.team ? t("rulesSetup.store.teamShare.chipSpace", { team: team.team, space: scope.space }) : t("rulesSetup.store.teamShare.chipSpaceNoName", { space: scope.space });
+    const chip = hostedTeamChip(t, team.team, scope.space);
     for (const [index, group] of groups.entries()) {
       entries.push({ key: keys[index], title: group.heading ?? t("rulesSetup.store.general"), body: group.body,
         where: undefined, tag: chip, tools: [], rules: group.rules, teamSpace: scope.space, teamHead: scope.head, shareHeading: group.heading ?? undefined,
@@ -504,8 +512,10 @@ export function teamRuleEntries(team: TeamRulesShared, own: PersonalRulesOvervie
 }
 
 /** Who offers a change, as its tile's tag says it: "Offered by Amy",
- *  "Offered by Amy's AI tool", or a teammate when no name is recorded. */
+ *  "Offered by Amy's AI tool", a teammate when no name is recorded, or
+ *  "Your change" for the owner's own (still the owner's to accept). */
 export function offeredBy(t: TFunction, offer: TeamRulesHostProposal): string {
+  if (offer.by_owner === true) return t("rulesSetup.store.teamOffer.byOwner");
   const name = offer.author_name?.trim();
   const ai = offer.by_ai_tool === true;
   return name ? t(ai ? "rulesSetup.store.teamOffer.byAi" : "rulesSetup.store.teamOffer.by", { name })
@@ -514,6 +524,7 @@ export function offeredBy(t: TFunction, offer: TeamRulesHostProposal): string {
 
 /** The line in a team rule's tab that an offer changes it. */
 export function offerTouchLine(t: TFunction, offer: TeamRulesHostProposal): string {
+  if (offer.by_owner === true) return t("rulesSetup.store.teamOffer.touchesOwner");
   const name = offer.author_name?.trim();
   const ai = offer.by_ai_tool === true;
   return name ? t(ai ? "rulesSetup.store.teamOffer.touchesAi" : "rulesSetup.store.teamOffer.touches", { name })
@@ -521,11 +532,39 @@ export function offerTouchLine(t: TFunction, offer: TeamRulesHostProposal): stri
 }
 
 /** The offers that change a team rule's tile: on its page, the group with
- *  its heading (the general group for one without). */
-export function offersTouching(offers: readonly TeamRulesHostProposal[] | undefined, entry: RuleTile): TeamRulesHostProposal[] {
+ *  its heading (the general group for one without). A change to the whole
+ *  text (one that could not be split into groups) reaches the general tile
+ *  only when that tile is the page's only one. */
+export function offersTouching(offers: readonly TeamRulesHostProposal[] | undefined, entry: RuleTile, team?: TeamRulesShared): TeamRulesHostProposal[] {
   if (entry.teamSpace === undefined) return [];
   const heading = entry.shareHeading ?? null;
-  return (offers ?? []).filter((offer) => offer.space === entry.teamSpace && (offer.changes ?? []).some((change) => (change.heading ?? null) === heading));
+  const scope = team?.scopes.find((item) => item.space === entry.teamSpace);
+  const onlyTile = scope !== undefined && ruleGroups(scope.markdown).length === 1;
+  return (offers ?? []).filter((offer) => offer.space === entry.teamSpace && (offer.changes ?? []).some((change) => {
+    if ((change.heading ?? null) !== heading) return false;
+    const whole = change.heading == null && change.after === offer.markdown;
+    return !whole || onlyTile;
+  }));
+}
+
+/** The bullet or number a rule line starts with. */
+const LIST_MARK = /^\s*(?:[-*+]|\d+[.)])\s+/;
+
+/** An offer tile's preview: the first line the offer adds, or, when it only
+ *  takes lines out, the first line it takes out, said so. */
+export function offerPreview(t: TFunction, changes: readonly TeamRuleGroupChange[]): string {
+  const lines = (text: string) => text.split("\n").map((line) => line.trim()).filter(Boolean);
+  for (const change of changes) {
+    const before = new Set(lines(change.before));
+    const added = lines(change.after).find((line) => !before.has(line));
+    if (added) return added;
+  }
+  for (const change of changes) {
+    const after = new Set(lines(change.after));
+    const removed = lines(change.before).find((line) => !after.has(line));
+    if (removed) return t("rulesSetup.store.teamOffer.takenOutLine", { line: removed.replace(LIST_MARK, "") });
+  }
+  return "";
 }
 
 /** A tile's key for an offer. */
@@ -535,18 +574,14 @@ export const offerKey = (offer: TeamRulesHostProposal) => `offer-${offer.id}`;
  *  titled by the groups it changes, with the team chip saying where it
  *  applies and who offers it. */
 export function offerRuleEntries(team: TeamRulesShared | undefined, offers: readonly TeamRulesHostProposal[], t: TFunction, language: string | undefined): RuleTile[] {
-  const name = team?.team?.trim();
   return offers.map((offer) => {
-    const everywhere = offer.space === TEAM_RULES_EVERYONE;
-    const chip = everywhere
-      ? name ? t("rulesSetup.store.teamReceived.chipEverywhere", { team: name }) : t("rulesSetup.store.teamReceived.chipEverywhereNoName")
-      : name ? t("rulesSetup.store.teamReceived.chipSpace", { team: name, space: offer.space }) : t("rulesSetup.store.teamReceived.chipSpaceNoName", { space: offer.space });
+    const chip = hostedTeamChip(t, team?.team, offer.space);
     const changes = offer.changes ?? [];
     const names = [...new Set(changes.map((change) => change.heading?.trim() || t("rulesSetup.store.general")))];
     const title = names.length === 0 ? t("rulesSetup.store.teamOffer.titleNone")
       : names.length <= 2 ? t("rulesSetup.store.teamOffer.title", { names: toolList(language, names) })
       : t("rulesSetup.store.teamOffer.titleMore", { name: names[0], count: names.length - 1 });
-    const body = changes.map((change) => change.after.trim() || change.before.trim()).filter(Boolean).join("\n\n");
+    const body = offerPreview(t, changes);
     return { key: offerKey(offer), title, body, where: undefined, tag: chip, moreTags: [offeredBy(t, offer)], tools: [], offer };
   });
 }

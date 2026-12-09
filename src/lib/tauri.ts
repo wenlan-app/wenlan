@@ -2095,8 +2095,8 @@ export async function teamRulesUnshare(space: string, heading: string, head: str
  *  group it adds or takes away. */
 export interface TeamRuleGroupChange { heading?: string | null; before: string; after: string }
 /** A change waiting on one of the Rules pages this team host keeps
- *  (`wenlan_types::team::TeamRulesHostProposal`): a teammate's offer, or one
- *  made on this computer. */
+ *  (`wenlan_types::team::TeamRulesHostProposal`): a teammate's offer, or the
+ *  owner's own change made on this computer (`by_owner`). */
 export interface TeamRulesHostProposal {
   id: string;
   /** `everyone` for the team-wide page, else the team Space's name. */
@@ -2106,6 +2106,9 @@ export interface TeamRulesHostProposal {
   author_name?: string | null;
   /** The member's AI tool sent it (the member says so). */
   by_ai_tool?: boolean;
+  /** The host's owner wrote it as a person (`wenlan team rules propose`):
+   *  the owner's own change, still the owner's to accept. */
+  by_owner?: boolean;
   /** The page's Rules changed after it was offered: it can only be set aside. */
   stale?: boolean;
   changes?: TeamRuleGroupChange[];
@@ -2115,7 +2118,10 @@ export interface TeamRulesHostProposal {
 }
 /** The changes waiting on this team host's Rules pages. Person only. */
 export async function teamRulesProposals(): Promise<TeamRulesHostProposal[]> { return teamRulesCall("team_rules_proposals"); }
-/** Accepts (`accept`) or sets aside one waiting change, as the person. */
+/** Accepts (`accept`) or sets aside one waiting change, as the person.
+ *  The daemon answers `wenlan_types::team::TeamRulesHostDecision`, which has
+ *  the same fields as `TeamRulesDecision`; `note` says when an accepted
+ *  change did not reach the tool files it goes to. */
 export async function teamRulesDecide(id: string, accept: boolean): Promise<TeamRulesDecision> { return teamRulesCall("team_rules_decide", { id, accept }); }
 
 /** Where a team's received Rules page applies (`wenlan_types::team::TeamRulesPlace`). */

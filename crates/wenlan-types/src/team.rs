@@ -480,6 +480,11 @@ pub struct TeamRulesHostProposal {
     /// accepts it.
     #[serde(default)]
     pub by_ai_tool: bool,
+    /// The host's owner wrote it as a person (`wenlan team rules propose`
+    /// or the shared-rules propose route): the owner's own change, not a
+    /// teammate's offer. It still waits for the owner's Accept.
+    #[serde(default)]
+    pub by_owner: bool,
     /// The page's approved Rules changed after this was offered: it cannot
     /// be accepted, only set aside (Not now) and offered again.
     #[serde(default)]
