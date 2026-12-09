@@ -1836,6 +1836,7 @@ export default function Main({
               onSpaceRenamed={handleSpaceRenamed}
               onRegisterFlush={registerSpaceIdentityFlush}
               onOpenSettings={(section) => navigateTo({ kind: "settings", section: section ?? "general" })}
+              onOpenSection={navigateSection}
             />
           ) : view.kind === "team-page" ? (
             <TeamJoinedPage teamId={view.teamId} pageId={view.pageId} onBack={navigateBack} />

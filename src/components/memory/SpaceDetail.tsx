@@ -25,6 +25,7 @@ import { SharedWithLine } from "./sharing/SharedWithLine";
 import { SpaceRecentChanges } from "./space-detail/SpaceRecentChanges";
 import { spaceShare, useShares } from "./sharing/sharing";
 import { SpaceRulesAsk } from "./skills/SpaceRulesAsk";
+import { SpaceAppliesHere } from "./skills/SpaceAppliesHere";
 import "./space-detail/space-detail-header.css";
 import "./space-detail/space-detail.css";
 import "./pages/pageActions.css";
@@ -45,6 +46,8 @@ export type SpaceDetailProps = {
   readonly onRegisterFlush?: (flush: (() => Promise<boolean>) | null) => void;
   /** Opens Settings, where the name people see is changed. */
   readonly onOpenSettings?: (section?: SettingsSection) => void;
+  /** Opens the Rules or the Skills page; without it the Space page leaves "Applies here" out. */
+  readonly onOpenSection?: (section: "rules" | "skills") => void;
   readonly spaceName: string;
 };
 
@@ -65,6 +68,7 @@ export default function SpaceDetail({
   onSelectPage,
   onRegisterFlush,
   onOpenSettings,
+  onOpenSection,
   spaceName,
 }: SpaceDetailProps) {
   const web = isWebBuild();
@@ -187,6 +191,7 @@ export default function SpaceDetail({
 
       <SpaceRulesAsk space={space} onOpenPage={onSelectPage} />
       <SpaceBrief spaceName={space.name} />
+      {onOpenSection && <SpaceAppliesHere space={space.name} pages={pages} onOpenPage={onSelectPage} onOpenSection={onOpenSection} />}
       {((!web && share) || isTeamMemberMode()) && <SpaceRecentChanges space={space.name} shares={shares.data} />}
       <SpaceProjectContent
         key={`${space.id}:${space.name}`}

@@ -32,7 +32,7 @@ import "./findSkills.css";
 const placed = (skill: HeldSkill) => skill.placed ?? skill.scope;
 /** Where a held skill applies, as its chip says: a Space's name, null for
  *  Everywhere, or undefined when no tool's folder has it (no chip). */
-function skillWhere(skill: HeldSkill): string | null | undefined {
+export function skillWhere(skill: HeldSkill): string | null | undefined {
   const where = placed(skill);
   if (skill.scope.kind === "space") return skill.scope.name;
   if (where.kind === "space") return where.name;

@@ -3214,6 +3214,20 @@ and wait for evidence that people need them.
   Qi-Xuan chose "Yes, all of it" (a new skill in one tool stays there, no
   badge), 2026-12-02.
   Tests named `ux_skill_46_*`.
+- **UX-SKILL-47** `shipped` A Space's page has a group "Applies here": what
+  an AI tool working in this Space goes by. First the Space's own: a tile for
+  its rules page ("Rules for this Space", its first rule and how many it
+  holds) and one tile for each skill kept for this Space. Then one tile,
+  "Yours, everywhere", with how many of the person's own rules and skills
+  apply in every Space. The rules tile opens the Space's rules page, a skill
+  opens the Skills page with that tile open, and the last tile opens the
+  Rules page. These are the same rules and skills the Rules and Skills pages
+  show with a where chip (UX-SKILL-19, UX-SKILL-42), read from the Space's
+  side; nothing is kept twice. A Space with none of its own and a person with
+  nothing everywhere shows no group. A repo's own hand-written rule files and
+  skills folder are not listed: Wenlan does not read them. A teammate's side
+  shows no group until team rules have one.
+  原文："So the rules/skills default to show user-level, and space show the repo-level?" (2026-12-09); choice card "All, then build" on the brief "Where each rule applies" (2026-12-09).
 
 ## From the terminal
 
