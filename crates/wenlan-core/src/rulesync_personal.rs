@@ -2141,6 +2141,7 @@ impl PersonalMaster {
         let own = crate::rulesync_team_part::own_of_brought_in(
             own,
             crate::skill_grow::team_part(generated),
+            written_before.and_then(crate::rulesync_team_part::part_of_generated),
         )
         .context(crate::rulesync_team_part::DAMAGED_TEAM_PART)?;
         let own = match written_before {
@@ -2737,6 +2738,51 @@ mod tests {
             off.starts_with(&master.authored_rule_text("codexcli")),
             "{off}"
         );
+    }
+
+    /// UX-RULE-SHARE-3: a kept file whose earlier team part is on record
+    /// keeps every line of the person's around it, also one written after
+    /// it, when the team's rules changed since.
+    #[test]
+    fn rulesync_team_part_on_record_keeps_the_persons_line_after_it() {
+        use crate::rulesync_team_part::team_section;
+        let mut master = PersonalMaster {
+            overlays: BTreeMap::new(),
+            ..serde_json::from_str(
+                r#"{"shared":"","overlays":{},"codex_sync_replaced":false,"skills":[],"overrides":{}}"#,
+            )
+            .unwrap()
+        };
+        let home = Path::new("/home/person");
+        let generated = |part: &str| {
+            [
+                crate::skill_grow::team_part_entry(part),
+                "Prefer tests.".to_owned(),
+            ]
+        };
+        let earlier = generated(&team_section(
+            "Fixture team",
+            "2026-12-01",
+            "- Write the test first.\n",
+        ));
+        let current_part = team_section("Fixture team", "2026-12-09", "- Read the diff.\n");
+        let current = generated(&current_part);
+        let written_before = master.with_generated("codexcli", "", &earlier, home);
+        master.overlays.insert(
+            "codexcli".into(),
+            format!("Codex rule.\n{written_before}- my line\n"),
+        );
+        master
+            .settle_written_part("codexcli", &current, Some(&written_before), home)
+            .unwrap();
+        let own = &master.overlays["codexcli"];
+        assert_eq!(own.matches("- my line").count(), 1, "{own}");
+        assert!(!own.contains("Write the test first."), "{own}");
+        let text = master.base_rule_text("codexcli", &current, home);
+        assert_eq!(text.matches("- my line").count(), 1, "{text}");
+        assert!(text.ends_with(&current_part), "{text}");
+        assert!(text.find("- my line") < text.find(&current_part), "{text}");
+        assert!(!text.contains("Write the test first."), "{text}");
     }
 
     #[test]

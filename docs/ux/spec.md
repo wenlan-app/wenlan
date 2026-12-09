@@ -1693,7 +1693,13 @@ and wait for evidence that people need them.
   to any other file. A file brought in (from another computer, or kept from
   an earlier setup) drops every section Wenlan wrote, of any version, and
   gets the current one; one whose section was changed past telling it
-  apart is not brought in, with the same reason. Restore gives back the
+  apart is not brought in, with the same reason. A section with a current
+  heading and date but other rules is the person's edit, and the file is
+  not brought in, with the same reason. When Wenlan has on record the
+  section it last wrote into a kept file, it finds that one by its exact
+  text and every line around it stays the person's. In a file Wenlan has
+  no record of, lines after an old team section, up to the next heading,
+  are treated as part of that section. Restore gives back the
   tool files
   exactly as they were before Wenlan. A team Space's Rules (One project) go
   only to the local rule files Wenlan keeps for a copy of the repository
@@ -1717,6 +1723,9 @@ and wait for evidence that people need them.
   `real_setup_a_brought_in_file_keeps_no_team_section_as_its_own`,
   `a_tool_only_version_is_split_from_its_team_part_of_any_version`,
   `a_brought_in_file_keeps_no_team_section_of_any_version`,
+  `a_kept_file_with_its_earlier_part_on_record_keeps_the_lines_after_it`,
+  `a_current_section_with_a_changed_body_is_the_persons_edit_and_refused`,
+  `rulesync_team_part_on_record_keeps_the_persons_line_after_it`,
   `rulesync_team_part_is_last_and_never_the_persons`,
   `the_persons_lines_around_the_team_part_stay_theirs`,
   `a_changed_team_part_is_damaged_with_one_or_two_teams`,

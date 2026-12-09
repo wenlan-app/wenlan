@@ -332,18 +332,79 @@ pub fn without_wenlan_sections(text: &str) -> String {
 /// The person's own text of a tool file Wenlan did not write in this setup
 /// (brought in, perhaps from another computer, or kept): `live` without the
 /// team part Wenlan writes now (`part`, found by its exact text and with the
-/// lines around it kept) and without any older team section. `None` when
-/// what is left of a team part cannot be told apart from the person's own
-/// text: that file is refused ([`DAMAGED_TEAM_PART`]).
-pub fn own_of_brought_in(live: &str, part: Option<&str>) -> Option<String> {
+/// lines around it kept) and without any older team section. `earlier` is
+/// the team part Wenlan last wrote into the file, when that is on record:
+/// found by its exact text, every line outside it is the person's, also
+/// one written after it. With no record, an older section runs to the next
+/// heading of level one or two, and the lines after it go with it. `None`
+/// when what is left of a team part cannot be told apart from the person's
+/// own text, or a section with a current heading and date holds other
+/// rules (the person's edit): that file is refused ([`DAMAGED_TEAM_PART`]).
+pub fn own_of_brought_in(live: &str, part: Option<&str>, earlier: Option<&str>) -> Option<String> {
+    if let Some(own) = earlier.and_then(|earlier| {
+        place_last(live, earlier)
+            .own()
+            .filter(|_| has_trace(live, earlier))
+            .map(str::to_owned)
+    }) {
+        // Any other team section left (the current part, or an older one)
+        // is still the team's.
+        let own = match part {
+            Some(part) if has_trace(&own, part) => place_last(&own, part)
+                .own()
+                .map_or_else(|| without_wenlan_sections(&own), without_wenlan_sections),
+            _ => own,
+        };
+        return (!edited_current_section(&own, part)).then_some(own);
+    }
     let Some(part) = part else {
         return Some(without_wenlan_sections(live));
     };
     if let Some(own) = place_last(live, part).own() {
-        return Some(without_wenlan_sections(own));
+        return (!edited_current_section(own, Some(part))).then(|| without_wenlan_sections(own));
+    }
+    if edited_current_section(live, Some(part)) {
+        return None;
     }
     let cleaned = without_wenlan_sections(live);
     place_last(&cleaned, part).own().map(str::to_owned)
+}
+
+/// Whether `text` holds a section with the heading and first line (its
+/// "Last approved" date) of one of `part`'s sections but other rules: the
+/// person changed it, so it is not an old section to drop.
+fn edited_current_section(text: &str, part: Option<&str>) -> bool {
+    let Some(part) = part else {
+        return false;
+    };
+    let current: Vec<(&str, &str, &str)> = sections(part)
+        .into_iter()
+        .filter_map(|section| {
+            let mut lines = section.lines();
+            let heading = lines.next()?;
+            lines.next()?;
+            Some((heading, lines.next()?, section))
+        })
+        .collect();
+    let lines = lines_at(text);
+    (0..lines.len())
+        .filter(|index| wenlan_section_at(&lines, *index))
+        .any(|index| {
+            let mut end = index + 3;
+            while end < lines.len() && !top_heading(lines[end].1) {
+                end += 1;
+            }
+            while end > index + 3 && lines[end - 1].1.trim().is_empty() {
+                end -= 1;
+            }
+            let stop = lines.get(end).map_or(text.len(), |next| next.0);
+            let found = text[lines[index].0..stop].replace("\r\n", "\n");
+            current.iter().any(|(heading, intro, section)| {
+                *heading == lines[index].1
+                    && *intro == lines[index + 2].1
+                    && found.trim_end() != section.trim_end()
+            })
+        })
 }
 
 /// `text` without the team part Wenlan wrote at its end, when it ends with
@@ -520,13 +581,11 @@ mod tests {
             format!("{own}\n{stale}\n{current}"),
             format!("{own}\n{current}"),
             own.to_owned(),
-            // A rule in a section of Wenlan's rewritten: still the team's.
-            format!("{own}\n{current}").replace("Read the diff", "Skip the diff"),
         ] {
-            let mine = own_of_brought_in(&live, Some(&current)).expect("not damaged");
+            let mine = own_of_brought_in(&live, Some(&current), None).expect("not damaged");
             assert_eq!(mine, format!("{own}\n"), "{live}");
             assert_eq!(
-                own_of_brought_in(&live, None).as_deref(),
+                own_of_brought_in(&live, None, None).as_deref(),
                 Some(own),
                 "{live}"
             );
@@ -535,7 +594,7 @@ mod tests {
         let live = format!(
             "{own}\n{stale}\n## Mine after\n- Kept.\n\n{TEAM_PART_HEADING}X\n\n{TEAM_PART_INTRO} By hand.\n"
         );
-        let mine = own_of_brought_in(&live, None).unwrap();
+        let mine = own_of_brought_in(&live, None, None).unwrap();
         assert_eq!(
             mine,
             format!("{own}\n## Mine after\n- Kept.\n\n{TEAM_PART_HEADING}X\n\n{TEAM_PART_INTRO} By hand.\n")
@@ -543,6 +602,47 @@ mod tests {
         // A part whose first words a tool translated is damaged: what is
         // left of it cannot be told apart from the person's own text.
         let damaged = format!("{own}\n{current}").replace(TEAM_PART_INTRO, "Von Wenlan.");
-        assert_eq!(own_of_brought_in(&damaged, Some(&current)), None);
+        assert_eq!(own_of_brought_in(&damaged, Some(&current), None), None);
+    }
+
+    #[test]
+    fn a_kept_file_with_its_earlier_part_on_record_keeps_the_lines_after_it() {
+        let own = "# Mine\n\n- Keep it short.\n";
+        let earlier = team_section("Fixture team", "2026-11-01", "- An older rule.\n");
+        let current = part();
+        let live = format!("{own}\n{earlier}- my line\n");
+        // With no record, the line cannot be told apart from the old section.
+        assert_eq!(
+            own_of_brought_in(&live, Some(&current), None).as_deref(),
+            Some(format!("{own}\n").as_str())
+        );
+        // With the earlier part on record, it stays the person's, once.
+        let mine = own_of_brought_in(&live, Some(&current), Some(&earlier)).unwrap();
+        assert_eq!(mine, format!("{own}- my line\n\n"));
+        // A file that no longer holds the earlier part exactly falls back.
+        let other = format!("{own}\n{current}");
+        assert_eq!(
+            own_of_brought_in(&other, Some(&current), Some(&earlier)).as_deref(),
+            Some(format!("{own}\n").as_str())
+        );
+    }
+
+    #[test]
+    fn a_current_section_with_a_changed_body_is_the_persons_edit_and_refused() {
+        let own = "# Mine\n\n- Keep it short.\n";
+        let current = part();
+        // Same heading and date as a current section, another rule: refused.
+        let edited = format!("{own}\n{current}").replace("Read the diff", "Skip the diff");
+        assert_eq!(own_of_brought_in(&edited, Some(&current), None), None);
+        // Also above an exact current part.
+        let copy = team_section("Fixture team", "2026-12-09", "- Mine instead.\n");
+        let above = format!("{own}\n{copy}\n## Mine again\n\n{current}");
+        assert_eq!(own_of_brought_in(&above, Some(&current), None), None);
+        // An older date with another body is an old section, dropped.
+        let stale = team_section("Fixture team", "2026-11-01", "- Mine instead.\n");
+        assert_eq!(
+            own_of_brought_in(&format!("{own}\n{stale}"), Some(&current), None).as_deref(),
+            Some(format!("{own}\n").as_str())
+        );
     }
 }
