@@ -27,6 +27,11 @@ Sharing would also save little disk. On 2026-12-09 one worktree's
 programs and libraries built from this repository, which differ per checkout.
 Third-party crates, the only part two checkouts could share, took about 3 GB.
 
+Turning incremental builds off for tests does not help either. Measured the same
+day on `cargo test -p wenlan-mcp --no-run`: the build folder went from 8.3 GB to
+8.6 GB (the 3.8 GB of incremental data was replaced by larger test programs), and
+rebuilding after a one-line change went from 12 s to 64-70 s.
+
 One guarded exception: `.claude/skills/run-wenlan-app/driver.sh` builds the
 desktop app in the main checkout's `target/`. It runs no tests there, marks its own
 crates changed before each build, and launches a copy of the app it checks against
