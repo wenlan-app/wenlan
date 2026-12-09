@@ -700,6 +700,8 @@ function SpacesRow({ rowKey, spaces, open, onToggle, onNote }: {
       await (accept ? acceptSpaceRules(space.space_id, false) : declineSpaceRules(space.space_id, true));
       answered(space.space_id);
       if (accept) {
+        // The answer covers the whole library, so the other Spaces' cards go too.
+        void client.invalidateQueries({ queryKey: HOW_I_WORK_QUERY_KEYS.spaceSuggestions });
         changedPages([space.space_name]);
         await refreshRulesSetup(client);
       }
@@ -729,6 +731,7 @@ function SpacesRow({ rowKey, spaces, open, onToggle, onNote }: {
         : isRulesBusy(error) ? t("rulesSetup.busyNothingChanged") : t("howIWork.ask.failed"));
     } finally {
       if (done.length) {
+        void client.invalidateQueries({ queryKey: HOW_I_WORK_QUERY_KEYS.spaceSuggestions });
         changedPages(done);
         void refreshRulesSetup(client);
       }
@@ -740,6 +743,7 @@ function SpacesRow({ rowKey, spaces, open, onToggle, onNote }: {
     <Row rowKey={rowKey} titleId={titleId} title={t("rulesSetup.need.spacesReviewTitle", { count: spaces.length })} open={open}
       extra={<>
         <p className="rules-need-sub rules-need-why">{t(spaces.some((space) => space.lines.some((line) => line.general)) ? "rulesSetup.need.whySpacesEvery" : "rulesSetup.need.spacesReviewLine")}</p>
+        <p className="rules-need-sub">{t("rulesSetup.need.spacesAnswersAll")}</p>
         {progress && <p className="rules-need-sub" role="status">{t("rulesSetup.need.accepting", progress)}</p>}
         {failed && !open && <p className="rules-setup-note" role="alert">{failed}</p>}
       </>}

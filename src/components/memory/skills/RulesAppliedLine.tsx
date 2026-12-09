@@ -26,7 +26,7 @@ export function RulesAppliedLine({ lines }: { readonly lines: readonly AppliedCh
       const kept = done.kept ?? 0;
       // Say only what happened: nothing was taken out when every line stayed.
       const parts = [
-        done.count > 0 || kept === 0 ? t(line.kind === "added" ? "rulesSetup.need.appliedUndoneAdded" : "rulesSetup.need.appliedUndoneTakenOut") : "",
+        done.count > 0 || kept === 0 ? t(line.kind === "added" ? "rulesSetup.need.appliedUndoneAdded" : "rulesSetup.need.appliedUndoneTakenOut", { count: done.count }) : "",
         kept > 0 ? t("rulesSetup.need.appliedUndoneKept", { count: kept }) : "",
       ].filter(Boolean);
       setNote({ failed: false, message: parts.join(" ") });

@@ -321,6 +321,7 @@ describe("UX-SKILL-19, UX-SKILL-25: the Rules page on a real-shape setup", () =>
     const user = userEvent.setup();
     const spaces = row(await needList(), "New rules from your pages, in 20 Spaces");
     expect(within(spaces).getByText("Each set applies only in its own Space, except rules marked Every Space.")).toBeInTheDocument();
+    expect(within(spaces).getByText("Your answer counts for every Space.")).toBeInTheDocument();
     expect(within(spaces).getByRole("button", { name: "Accept all" })).toBeInTheDocument();
     expect(within(spaces).getByRole("button", { name: "Go through them" })).toBeInTheDocument();
     expect(within(spaces).queryByRole("list")).toBeNull();
@@ -767,6 +768,23 @@ describe("UX-SKILL-25: one tap answers on the Rules and Skills pages", () => {
     expect(within(writing).getByText("Read it aloud once.")).toBeInTheDocument();
     expect(within(writing).getByText("each answer").tagName).toBe("STRONG");
     expect(writing).not.toHaveTextContent("**");
+  });
+
+  it("UX-SKILL-1: after one Space's Accept the waiting Spaces are read again, so cards the server no longer returns go", async () => {
+    const owner = createOwnerRulesFixture();
+    let accepted = false;
+    mount(false, (command, args, clear) => {
+      if (command === "accept_space_rules") accepted = true;
+      if (command === "list_space_rules_suggestions" && accepted) return [];
+      return owner(command, args, clear);
+    });
+    const user = userEvent.setup();
+    const list = await needList();
+    const spaces = row(list, "New rules from your pages, in 20 Spaces");
+    await user.click(within(spaces).getByRole("button", { name: "Go through them" }));
+    const writing = within(spaces).getByText("writing", { selector: ".skills-tile-title" }).closest("li")!;
+    await user.click(within(writing).getByRole("button", { name: "Accept the rules for writing" }));
+    await waitFor(() => expect(within(list).queryByText(/New rules from your pages, in/)).toBeNull());
   });
 
   it("UX-SKILL-1: Accept all says which Space it is on while it runs", async () => {

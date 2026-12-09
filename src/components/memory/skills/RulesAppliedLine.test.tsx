@@ -49,15 +49,22 @@ describe("rules applied line", () => {
     fireEvent.click(screen.getByRole("button", { name: "Undo" }));
     await waitFor(() => expect(api.undo).toHaveBeenCalledWith("c1"));
     expect(api.undo).toHaveBeenCalledTimes(1);
-    expect(await screen.findByText("Took those rules back out. Wenlan will not add them again.")).toBeTruthy();
+    expect(await screen.findByText("Took 3 rules out of your tools. Wenlan won't add them again.")).toBeTruthy();
     expect(api.refresh).toHaveBeenCalled();
+  });
+
+  it("Undo of a taken-out change says in the past tense that the rules were put back", async () => {
+    api.undo.mockResolvedValueOnce({ id: "c2", kind: "taken_out", count: 1 });
+    renderLine([out]);
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    expect(await screen.findByText("Put 1 rule back in your tools. Wenlan won't take it out again.")).toBeTruthy();
   });
 
   it("Undo says some lines stayed, or that nothing was taken out when all stayed", async () => {
     api.undo.mockResolvedValueOnce({ id: "c1", kind: "added", count: 2, kept: 1 });
     const first = renderLine([added]);
     fireEvent.click(screen.getByRole("button", { name: "Undo" }));
-    expect(await screen.findByText("Took those rules back out. Wenlan will not add them again. 1 rule stayed because it is yours now.")).toBeTruthy();
+    expect(await screen.findByText("Took 2 rules out of your tools. Wenlan won't add them again. 1 rule stayed because it is yours now.")).toBeTruthy();
     first.unmount();
     api.undo.mockResolvedValueOnce({ id: "c1", kind: "added", count: 0, kept: 3 });
     const second = renderLine([added]);
