@@ -937,4 +937,23 @@ describe("rule count from the shared store", () => {
     expect(fenced[0].body).toContain("# install first");
     expect(fenced[0].body).toContain("## not a heading");
   });
+
+  it("UX-SKILL-19: a bare label is no tile of its own: it joins the next group, or the one before it", async () => {
+    const { ruleGroups } = await import("../skills/RulesStoreList");
+    // A label under a heading, with no rule: it leads the next group instead of being a tile.
+    const before = ruleGroups("## Proof\n\nPR proof\n\n## Checks\n\n- Run the tests.\n");
+    expect(before.map((group) => [group.heading, group.rules])).toEqual([["Checks", 1]]);
+    expect(before[0].body).toContain("PR proof");
+    expect(before[0].body).toContain("- Run the tests.");
+    // A label as the last group joins the group before it.
+    const after = ruleGroups("## Checks\n\n- Run the tests.\n\n## Proof\n\nPR proof\n");
+    expect(after.map((group) => group.heading)).toEqual(["Checks"]);
+    expect(after[0].body).toContain("PR proof");
+    // Text of nothing else but a label shows no tile, and a sentence still does.
+    expect(ruleGroups("PR proof\n")).toEqual([]);
+    expect(ruleGroups("## Proof\n\nShow the screenshots before asking for review.\n").map((group) => group.heading)).toEqual(["Proof"]);
+    expect(ruleGroups("## Proof\n\n- PR proof\n").map((group) => group.rules)).toEqual([1]);
+    // A heading with nothing under it is skipped.
+    expect(ruleGroups("## Empty\n\n## Checks\n\n- Run the tests.\n").map((group) => group.heading)).toEqual(["Checks"]);
+  });
 });

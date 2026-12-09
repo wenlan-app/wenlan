@@ -44,9 +44,27 @@ export function ruleGroups(text: string): RuleGroup[] {
     // A rule is a list item: "-", "*" or "+" bullets, or numbered "1." / "1)".
     if (/^\s*(?:[-*+]|\d+[.)])\s+\S/.test(line)) current.rules += 1;
   }
-  return groups
+  const filled = groups
     .map(({ heading, lines: body, rules }) => ({ heading, body: body.join("\n").trim(), rules }))
     .filter((group) => group.body.length > 0);
+  // A bare label ("PR proof") is no tile: it joins the group after it, or the one before it
+  // when it is last, and a text of nothing else shows no tile.
+  const merged: RuleGroup[] = [];
+  let carried = "";
+  for (const group of filled) {
+    if (isBareLabel(group)) { carried += `${carried ? "\n\n" : ""}${group.heading ? `### ${group.heading}\n\n` : ""}${group.body}`; continue; }
+    merged.push(carried ? { ...group, body: `${carried}\n\n${group.body}` } : group);
+    carried = "";
+  }
+  if (carried && merged.length > 0) merged[merged.length - 1] = { ...merged[merged.length - 1], body: `${merged[merged.length - 1].body}\n\n${carried}` };
+  return merged;
+}
+
+/** A group with no rule whose whole text is one short line of a few words, with
+ *  no sentence in it: a label, not something to read. */
+function isBareLabel(group: RuleGroup): boolean {
+  if (group.rules > 0 || group.body.includes("\n") || /^\s*(?:`{3,}|~{3,})/.test(group.body)) return false;
+  return group.body.split(/\s+/).length <= 4 && group.body.length <= 32 && !/[.!?:。！？：]$/.test(group.body);
 }
 
 /** Read-only view of the rules every tool gets and each tool's own lines.
@@ -227,7 +245,7 @@ export function RulesStoreList({ showStore, spacePages, pages, toolIds = [], wai
     {entries.length > 0 && <section className="skills-list rules-tiles" aria-label={t("sidebar.rules")}>
       <TileSearch value={query} onChange={setQuery} label={t("rulesSetup.store.search")} />
       <ToolFilterChips all={ruleTotal(entries)} active={shownFilter} onChange={setFilter} label={t("rulesSetup.where.placeLabel")} toolsLabel={t("rulesSetup.store.filterLabel")}
-        everywhere={ruleTotal(entries.filter((entry) => entry.where === null))} some={ruleTotal(entries.filter(isSome))} place={shownPlace} onPlace={setPlace}
+        everywhere={ruleTotal(entries.filter((entry) => entry.where === null))} some={ruleTotal(entries.filter(isSome))} pages={ruleTotal(entries.filter(isPageOnly))} place={shownPlace} onPlace={setPlace}
         spaces={spaceNames.map((name) => ({ name, count: ruleTotal(entries.filter((entry) => entry.where === name)) }))}
         tools={[...tools].sort(([a], [b]) => a.localeCompare(b)).map(([name, id]) => ({ name, id, count: ruleTotal(entries.filter((entry) => matches(entry, name))) }))} />
       <ul className="skills-list-tiles">
@@ -244,6 +262,8 @@ export function RulesStoreList({ showStore, spacePages, pages, toolIds = [], wai
 }
 
 const isSomeTools = (entry: RuleTile) => entry.tools !== null && entry.tools.length > 0;
+/** A rules page in no Space: not shared, not a tool's, not a Space's. */
+const isPageOnly = (entry: RuleTile) => entry.where === undefined && !isSomeTools(entry);
 
 /** A tile's tag. Where tools hold it the logos say so; a read-when-needed
  *  tile keeps its words and shows them beside it. The tab says it all in words. */
