@@ -74,7 +74,7 @@ const ACTIVITY_FIXTURE: ActivityResponse = {
     mode: "pinned",
     available: true,
   },
-  refinement: { ready_for_review: 0, not_ready: 0, groups: [] },
+  refinement: { ready_for_review: 0, not_ready: 0, found_not_applied: 0, groups: [] },
 };
 
 async function installActivityFixture(page: Page): Promise<void> {
@@ -256,7 +256,7 @@ const IDLE_ACTIVITY: ActivityResponse = {
   assets: [],
   everyday: { job: "everyday", lane: "none", model: null, mode: "unconfigured", available: false },
   synthesis: { job: "synthesis", lane: "none", model: null, mode: "unconfigured", available: false },
-  refinement: { ready_for_review: 0, not_ready: 0, groups: [] },
+  refinement: { ready_for_review: 0, not_ready: 0, found_not_applied: 0, groups: [] },
 };
 
 async function installPr4ActivityFixture(page: Page, activity: ActivityResponse): Promise<void> {

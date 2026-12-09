@@ -54,7 +54,7 @@ describe("isActionableReviewItem", () => {
     })).toBe(false);
   });
 
-  it("admits lint repair only when its dedicated flow payload action matches", () => {
+  it("never admits housekeeping kinds: found by Wenlan, not decisions", () => {
     const matching: ReviewItem = {
       kind: "refinement",
       id: "repair-1",
@@ -72,8 +72,9 @@ describe("isActionableReviewItem", () => {
       confidence: 1,
       timestampMs: null,
     };
-    expect(isActionableReviewItem(matching)).toBe(true);
-    expect(isActionableReviewItem({ ...matching, payload: { action: "detect_contradiction" } as never })).toBe(false);
+    expect(isActionableReviewItem(matching)).toBe(false);
+    expect(isActionableReviewItem({ ...matching, action: "entity_merge", payload: null })).toBe(false);
+    expect(isActionableReviewItem({ ...matching, action: "vocab_promote", payload: null })).toBe(false);
   });
 
   it("leaves stale page refreshes actionable and rejects unsupported proposals", () => {

@@ -42,6 +42,11 @@ pub struct ListRefinementsQuery {
     pub space: Option<String>,
     pub action: Option<String>,
     pub limit: Option<usize>,
+    /// Also list the housekeeping kinds (`is_housekeeping_action`). Off by
+    /// default: the queue is the person's decisions. Activity turns it on to
+    /// show what Wenlan found and did not apply.
+    #[serde(default)]
+    pub include_found: bool,
 }
 
 pub async fn handle_list_refinements(
@@ -83,7 +88,7 @@ pub async fn handle_list_refinements(
         .filter(|p| p.status == "awaiting_review")
         .filter(|p| match &q.action {
             Some(a) => &p.action == a,
-            None => true,
+            None => q.include_found || !is_housekeeping_action(&p.action),
         })
         .filter_map(|p| {
             let action = match parse_action(&p.action) {
@@ -280,6 +285,15 @@ pub(crate) fn parse_action(s: &str) -> Option<ProposalAction> {
         "vocab_promote" => Some(ProposalAction::VocabPromote),
         _ => None,
     }
+}
+
+/// Housekeeping Wenlan finds but never applies on its own and cannot undo:
+/// fuzzy duplicate merges, new vocabulary terms, and source repair. They are
+/// not decisions, so the queue leaves them out and Activity lists them as
+/// found, not applied. Shared with `activity_routes` so every "to decide"
+/// count is one rule. Naming one in `action` still lists it.
+pub(crate) fn is_housekeeping_action(s: &str) -> bool {
+    matches!(s, "entity_merge" | "vocab_promote" | "lint_repair_review")
 }
 
 fn parse_accept_decision(body: &[u8]) -> Result<RefinementDecision, ServerError> {

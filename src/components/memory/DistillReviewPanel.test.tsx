@@ -218,18 +218,16 @@ beforeEach(async () => {
 });
 
 describe("DistillReviewPanel", () => {
-  it("accepts vocabulary through the existing command and refreshes affected entity caches", async () => {
-    vi.mocked(listRefinements).mockResolvedValueOnce({ proposals: [{ id: "vocab", action: "vocab_promote", source_ids: ["ent_1"], payload: { action: "vocab_promote", kind: "entity", old_value: "research-method" }, confidence: 0.9, created_at: "2026-09-13T10:00:00Z" }] }).mockResolvedValue({ proposals: [] });
-    const { user, client } = renderPanel();
-    client.setQueryData(["entities", "all"], [{ id: "ent_1", entity_type: "concept" }]);
-    client.setQueryData(["entityDetail", "ent_1"], { entity: { entity_type: "concept" } });
-    await user.click(await screen.findByRole("button", { name: "Review research-method" }));
-    const button = screen.getByRole("button", { name: "Add to vocabulary" });
-    await waitFor(() => expect(button).toBeEnabled());
-    await user.click(button);
-    await waitFor(() => expect(acceptRefinement).toHaveBeenCalledWith("vocab"));
-    await waitFor(() => expect(client.getQueryState(["entities", "all"])?.isInvalidated).toBe(true));
-    expect(client.getQueryState(["entityDetail", "ent_1"])?.isInvalidated).toBe(true);
+  it("leaves housekeeping out of Review: duplicate merges, new terms and source repair are found on Activity", async () => {
+    vi.mocked(listRefinements).mockResolvedValue({ proposals: [
+      { id: "vocab", action: "vocab_promote", source_ids: ["ent_1"], payload: { action: "vocab_promote", kind: "entity", old_value: "research-method" }, confidence: 0.9, created_at: "2026-09-13T10:00:00Z" },
+      { id: "merge", action: "entity_merge", source_ids: ["ent_2", "ent_1"], payload: { action: "entity_merge", existing_id: "ent_1", new_id: "ent_2", similarity: 0.9 }, confidence: 0.9, created_at: "2026-11-06T00:00:00Z" },
+    ] } as unknown as Awaited<ReturnType<typeof listRefinements>>);
+    renderPanel();
+    expect(await screen.findByRole("heading", { name: "Review" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Review research-method" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /look like the same entity/ })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Merges & suggestions" })).toBeNull();
   });
   it("loads the page review once on mount", async () => {
     const { client } = renderPanel();
@@ -260,7 +258,7 @@ describe("DistillReviewPanel", () => {
     expect(screen.queryByRole("button", { name: "Review Temporal page refresh" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Review Vector clocks" })).toBeNull();
     const filters = screen.getByRole("group", { name: "Filter reviews" });
-    expect(within(filters).getByRole("button", { name: /^All1$/ })).toBeInTheDocument();
+    expect(within(filters).getByRole("button", { name: /^All1\+$/ })).toBeInTheDocument();
     expect(within(filters).queryByRole("button", { name: /^Candidates/ })).toBeNull();
     expect(within(filters).queryByRole("button", { name: /^Topics/ })).toBeNull();
     expect(screen.queryByText("Coffee routine")).toBeNull();
@@ -637,39 +635,6 @@ describe("DistillReviewPanel review queue", () => {
     });
   });
 
-  it("renders refinement proposals and approves through the daemon verb", async () => {
-    vi.mocked(listRefinements)
-      .mockResolvedValueOnce({
-        proposals: [
-          {
-            id: "prop_1",
-            action: "entity_merge",
-            source_ids: ["ent_2", "ent_1"],
-            payload: { action: "entity_merge", existing_id: "ent_1", new_id: "ent_2", similarity: 0.94 },
-            confidence: 0.94,
-            created_at: "2026-07-09T00:00:00Z",
-          },
-        ],
-      })
-      .mockResolvedValue({ proposals: [] });
-    const { user } = renderPanel();
-
-    expect(await screen.findByRole("heading", { name: "Merges & suggestions" })).toBeInTheDocument();
-    // Both entity ids resolve through the same mocked detail, so the card
-    // titles itself with the fetched names instead of the bare kind label.
-    await user.click(
-      await screen.findByRole("button", { name: /look like the same entity/ }),
-    );
-
-    const dialog = await screen.findByRole("dialog");
-    expect(await within(dialog).findByText("94% confidence")).toBeInTheDocument();
-    await user.click(within(dialog).getByRole("button", { name: "Approve" }));
-
-    await waitFor(() => {
-      expect(acceptRefinement).toHaveBeenCalledWith("prop_1");
-    });
-  });
-
   it("opens the contradiction dialog with before/after panes and resolves it", async () => {
     vi.mocked(listRefinements).mockResolvedValue({
       proposals: [
@@ -816,14 +781,6 @@ describe("DistillReviewPanel review queue", () => {
     vi.mocked(listRefinements).mockResolvedValue({
       proposals: [
         {
-          id: "ref-merge",
-          action: "entity_merge",
-          source_ids: ["ent_2", "ent_1"],
-          payload: { action: "entity_merge", existing_id: "ent_1", new_id: "ent_2", similarity: 0.94 },
-          confidence: 0.94,
-          created_at: "2026-07-09T00:00:00Z",
-        },
-        {
           id: "ref-page-merge",
           action: "page_merge",
           source_ids: ["page-keep", "page-absorb"],
@@ -845,10 +802,9 @@ describe("DistillReviewPanel review queue", () => {
 
     // The dialog walks one ranked list, so each item's position is its rank.
     const expected: Array<[RegExp, string]> = [
-      [/Review Target memory/, "1 of 4"],
-      [/contradicts/, "2 of 4"],
-      [/Page merge/, "3 of 4"],
-      [/look like the same entity/, "4 of 4"],
+      [/Review Target memory/, "1 of 3"],
+      [/contradicts/, "2 of 3"],
+      [/Page merge/, "3 of 3"],
     ];
     for (const [card, position] of expected) {
       await user.click(await screen.findByRole("button", { name: card }));
@@ -959,23 +915,23 @@ describe("DistillReviewPanel review filter", () => {
     orphan_topics: [],
   };
 
-  it("groups source classifications separately from merges", async () => {
+  it("groups source classifications separately from page merges", async () => {
     vi.mocked(distillReview).mockResolvedValue(emptyDistill);
     vi.mocked(listRefinements).mockResolvedValue({ proposals: [
       { id: "classification", action: "source_classification", source_ids: ["paper"], payload: { action: "source_classification", run_id: "run", space_id: "space", rules_digest: "rules", changes: [{ source: "file", source_id: "paper", title: "Paper", source_content_digest: "digest", expected_decision_revision: 0, before_tags: [], add_tags: ["method"], remove_tags: [], reason: "Methods" }] }, confidence: 1, created_at: "2026-11-06T00:00:00Z" },
-      { id: "merge", action: "entity_merge", source_ids: ["ent_2", "ent_1"], payload: { action: "entity_merge", existing_id: "ent_1", new_id: "ent_2", similarity: 0.9 }, confidence: 0.9, created_at: "2026-11-06T00:00:00Z" },
+      { id: "merge", action: "page_merge", source_ids: ["page-keep", "page-absorb"], payload: null, confidence: 0.9, created_at: "2026-11-06T00:00:00Z" },
     ] } as unknown as Awaited<ReturnType<typeof listRefinements>>);
     const { user } = renderPanel();
     const filters = await screen.findByRole("group", { name: "Filter reviews" });
     const classifications = await within(filters).findByRole("button", { name: /^Classification suggestions/ });
     expect(classifications).toHaveTextContent("1");
-    const merges = within(filters).getByRole("button", { name: /^Merges/ });
+    const merges = within(filters).getByRole("button", { name: /^Pages/ });
     expect(merges).toHaveTextContent("1");
     await user.click(classifications);
     expect(screen.getByRole("heading", { name: "Classification suggestions" })).toBeInTheDocument();
-    expect(screen.queryByRole("heading", { name: "Merges & suggestions" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Pages" })).not.toBeInTheDocument();
     await user.click(merges);
-    expect(screen.getByRole("heading", { name: "Merges & suggestions" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Pages" })).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Classification suggestions" })).not.toBeInTheDocument();
   });
 

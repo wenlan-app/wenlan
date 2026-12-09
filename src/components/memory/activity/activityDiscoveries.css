@@ -2,8 +2,13 @@
 .mem-activity-discoveries { color: var(--mem-text); font: 14px/1.55 var(--mem-font-body); min-width: 0; }
 .mem-activity-discoveries-body { display: grid; gap: 24px; }
 .mem-activity-discovery-group { min-width: 0; }
-.mem-activity-discovery-group > h3 { display: flex; align-items: center; gap: 8px; color: var(--mem-text); font: 600 15px/1.4 var(--mem-font-body); margin: 0 0 8px; }
-.mem-activity-discovery-group > h3 > svg { flex: none; color: var(--mem-text-secondary); }
+.mem-activity-found > summary { cursor: pointer; list-style: none; }
+.mem-activity-found > summary::-webkit-details-marker { display: none; }
+.mem-activity-found > summary:focus-visible { outline: 2px solid var(--mem-focus-ring); outline-offset: 3px; border-radius: var(--mem-r-3); }
+.mem-activity-discovery-group > h3,
+.mem-activity-found > summary > h3 { display: flex; align-items: center; gap: 8px; color: var(--mem-text); font: 600 15px/1.4 var(--mem-font-body); margin: 0 0 8px; }
+.mem-activity-discovery-group > h3 > svg,
+.mem-activity-found > summary > h3 > svg { flex: none; color: var(--mem-text-secondary); }
 .mem-activity-discovery-group-count { display: inline-grid; place-items: center; min-width: 20px; height: 20px; margin-inline-start: 1px; padding-inline: 5px; border-radius: 999px; color: var(--mem-text-secondary); background: var(--mem-hover); font-size: 12px; font-weight: 500; }
 .mem-activity-discoveries h4 { color: var(--mem-text); font: 500 14px/1.45 var(--mem-font-body); margin: 0 0 3px; }
 .mem-activity-discoveries ul { list-style: none; padding: 0; margin: 0; }

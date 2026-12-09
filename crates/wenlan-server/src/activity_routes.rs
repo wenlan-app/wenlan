@@ -8,7 +8,7 @@
 use crate::config_routes::{resolve_job_routes, JobRoute};
 use crate::error::ServerError;
 use crate::import_routes::DEFAULT_ACTIVE_IMPORT_BATCH_LIMIT;
-use crate::refinery_routes::parse_action;
+use crate::refinery_routes::{is_housekeeping_action, parse_action};
 use crate::route_registry::{get, TrackedRouter};
 use crate::scheduler::AmbientGateSnapshot;
 use crate::state::SharedState;
@@ -262,8 +262,9 @@ fn route_of(job: ActivityJob, route: &JobRoute) -> ActivityRoute {
 /// Split the open refinement rows by whether the review queue lists them.
 ///
 /// Ready for review is an `awaiting_review` row whose action
-/// `refinery_routes::parse_action` knows, the same filter
-/// `GET /api/refinery/queue` applies. Every other open row is not ready: a
+/// `refinery_routes::parse_action` knows and that is not housekeeping, the
+/// same filter `GET /api/refinery/queue` applies. Housekeeping rows
+/// (`is_housekeeping_action`) are counted apart as found, not applied. Every other open row is not ready: a
 /// `pending` row the refinery has not processed yet, or an `awaiting_review`
 /// row in an action the queue cannot show (`community_split`, say), which no
 /// list reaches. Known gap: the queue also skips a `lint_repair_review` row
@@ -275,7 +276,9 @@ fn route_of(job: ActivityJob, route: &JobRoute) -> ActivityRoute {
 fn refinement_of(counts: &ActivityCounts) -> ActivityRefinement {
     let mut refinement = ActivityRefinement::default();
     for row in &counts.refinement_open {
-        if row.status == "awaiting_review" && parse_action(&row.action).is_some() {
+        if row.status == "awaiting_review" && is_housekeeping_action(&row.action) {
+            refinement.found_not_applied += row.count;
+        } else if row.status == "awaiting_review" && parse_action(&row.action).is_some() {
             refinement.ready_for_review += row.count;
         } else {
             refinement.not_ready += row.count;
@@ -948,11 +951,13 @@ mod tests {
                 open_row("entity_merge", "awaiting_review", 3),
                 open_row("entity_merge", "pending", 4),
                 open_row("page_merge", "awaiting_review", 5),
+                open_row("vocab_promote", "awaiting_review", 6),
             ],
             ..empty_counts()
         };
         let response = compose_activity(counts, &[], &everyday, &synthesis);
-        assert_eq!(response.refinement.ready_for_review, 3 + 5);
+        assert_eq!(response.refinement.ready_for_review, 5);
+        assert_eq!(response.refinement.found_not_applied, 3 + 6);
         assert_eq!(response.refinement.not_ready, 2 + 4);
         assert_eq!(
             response
@@ -966,6 +971,7 @@ mod tests {
                 ("entity_merge", "awaiting_review", 3),
                 ("entity_merge", "pending", 4),
                 ("page_merge", "awaiting_review", 5),
+                ("vocab_promote", "awaiting_review", 6),
             ]
         );
     }

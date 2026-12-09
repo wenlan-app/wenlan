@@ -3476,12 +3476,15 @@ pub async fn dismiss_contradiction(
 pub async fn list_refinements(
     state: tauri::State<'_, State>,
     limit: Option<usize>,
+    include_found: Option<bool>,
 ) -> Result<responses::ListRefinementsResponse, String> {
     let client = {
         let s = state.read().await;
         s.client.clone()
     };
-    client.list_refinements(limit).await
+    client
+        .list_refinements(limit, include_found.unwrap_or(false))
+        .await
 }
 
 #[tauri::command]

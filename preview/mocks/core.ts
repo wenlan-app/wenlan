@@ -523,7 +523,7 @@ export async function invoke(
     }
     case "list_refinements":
       if (REVIEW_FAIL.queue) throw new Error("[preview] simulated queue failure");
-      return { proposals: REVIEW_STATE.proposals };
+      return { proposals: REVIEW_STATE.proposals.filter((proposal) => (args as { include_found?: boolean } | undefined)?.include_found === true || !["entity_merge", "vocab_promote", "lint_repair_review"].includes(proposal.action)) };
     case "repair_recovery":
       // Fixture mode has no pending daemon repair artifact. The product must
       // continue through its normal ready path rather than inventing one.

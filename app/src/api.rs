@@ -2921,10 +2921,19 @@ impl WenlanClient {
     pub async fn list_refinements(
         &self,
         limit: Option<usize>,
+        include_found: bool,
     ) -> Result<wenlan_types::responses::ListRefinementsResponse, String> {
         let mut path = "/api/refinery/queue".to_string();
+        let mut query = Vec::new();
         if let Some(limit) = limit {
-            path.push_str(&format!("?limit={limit}"));
+            query.push(format!("limit={limit}"));
+        }
+        if include_found {
+            query.push("include_found=true".to_string());
+        }
+        if !query.is_empty() {
+            path.push('?');
+            path.push_str(&query.join("&"));
         }
         // The daemon can run ahead of our pinned wenlan-types and emit proposal
         // actions this build doesn't know yet. Parse proposals one-by-one so an

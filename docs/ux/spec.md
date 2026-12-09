@@ -4110,19 +4110,24 @@ and wait for evidence that people need them.
 
 ## Review
 
-- **UX-REVIEW-1** `planned` Review asks only about real conflicts: two
-  sources that disagree, merges that are not exact, and anything else that needs
-  the person's own yes. Wenlan does the housekeeping itself (source repair, new
-  vocabulary terms, exact-duplicate merges), records each in Activity with
-  Undo, and never asks about it. A kind with no safe Undo is not done on its
-  own. Until it has one, it stays in Review.
-  原文：maintainer 2026-12-09: Wenlan does housekeeping itself with Undo, asks only real conflicts（「fix the second」）。
-- **UX-REVIEW-2** `planned` Every count on Review (the header "N to decide", the
-  "All" chip, the sidebar and entry points) is the same number: the items the
-  person has to decide, notes with a changed source or code included. The terminal
-  and AI-tool listings of the queue show the same items. (The header and the
-  "All" chip agree today; the terminal and AI-tool lists are not checked yet.)
-  原文：maintainer 2026-12-09：同一個畫面上的數字要一致。
+- **UX-REVIEW-1** `planned` Review lists only real decisions: two sources
+  that disagree, and anything else that needs the person's own yes. Housekeeping
+  Wenlan finds (fuzzy duplicate entity merges, new vocabulary terms, source
+  repair) is not a decision and has no safe Undo today, so it is not applied and
+  not asked. Activity lists it as found, not applied, where the person can
+  dismiss it. Wenlan applying it itself, with Undo, comes later and needs an Undo
+  that works first.
+  Maintainer 2026-12-09 18:03Z: "fix the second". Summary (not his words): move
+  the housekeeping out of Review into Activity, apply nothing automatically.
+- **UX-REVIEW-2** `planned` Every count of what the person has to decide is
+  the same number: the Review header "N to decide", the "All" chip, Activity's
+  "ready for review" count, and the terminal and AI-tool listing of the queue
+  (the daemon queue leaves housekeeping out unless asked). Notes with a changed
+  source or code count too. The dialog's "3 of N" counts only the items the
+  dialog walks, so it is lower by the notes with a changed source, which are
+  decided on the note. There is no sidebar count.
+  Summary of the maintainer's 2026-12-09 ask (not his words): the same number
+  everywhere on one screen.
 
 ## Working in the background
 

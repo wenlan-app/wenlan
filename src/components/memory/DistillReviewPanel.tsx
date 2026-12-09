@@ -589,7 +589,7 @@ export default function DistillReviewPanel({
     actionableItems.length + basisPending.entries.length + codeBasisPending.entries.length;
   // One number for everything the person has to decide: the header and the
   // "All" chip show the same value, with "+" when the queue was cut short.
-  const allCountLabel = queue.decisionsTruncated || lastResult?.stale_truncated ? `${allCount}+` : String(allCount);
+  const allCountLabel = queue.decisionsTruncated || lastResult?.stale_truncated === true ? `${allCount}+` : String(allCount);
   const sectionCounts = actionableItems.reduce<Partial<Record<ReviewSection, number>>>(
     (acc, item) => {
       const section = reviewItemSection(item);

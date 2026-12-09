@@ -254,6 +254,8 @@ export const enActivityStatus = {
     ready_other: "{{count}} waiting for your review",
     notReady_one: "{{count}} not yet ready for review",
     notReady_other: "{{count}} not yet ready for review",
+    found_one: "{{count}} found, not applied",
+    found_other: "{{count}} found, not applied",
   },
 
   // ── Import handoff ────────────────────────────────────────────────────
@@ -469,6 +471,8 @@ export const hansActivityStatus = {
     ready_other: "{{count}} 条等待你审阅",
     notReady_one: "{{count}} 条尚未进入审阅",
     notReady_other: "{{count}} 条尚未进入审阅",
+    found_one: "{{count}} 条已找到，未套用",
+    found_other: "{{count}} 条已找到，未套用",
   },
   importHandoff_one:
     "已存入 {{count}} 条记忆，现在即可搜索。文澜会在后台继续整理。可在「动态」查看后续进度。",
@@ -679,6 +683,8 @@ export const hantActivityStatus = {
     ready_other: "{{count}} 則等待你審閱",
     notReady_one: "{{count}} 則尚未進入審閱",
     notReady_other: "{{count}} 則尚未進入審閱",
+    found_one: "{{count}} 則已找到，未套用",
+    found_other: "{{count}} 則已找到，未套用",
   },
   importHandoff_one:
     "已存入 {{count}} 則記憶，現在即可搜尋。文瀾會在背景繼續整理。可在「活動」查看後續進度。",

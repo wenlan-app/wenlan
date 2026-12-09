@@ -361,7 +361,7 @@ export function blockedCauses(activity: ActivityResponse): Phrase[] {
 
 /** One Suggestions line: which count it is, and its sentence. */
 export interface SuggestionLine extends Phrase {
-  readonly kind: "ready" | "not-ready";
+  readonly kind: "ready" | "not-ready" | "found";
 }
 
 /**
@@ -370,7 +370,7 @@ export interface SuggestionLine extends Phrase {
  * state: some open suggestions never move on their own.
  */
 export function suggestionLines(activity: ActivityResponse): SuggestionLine[] {
-  const { ready_for_review: ready, not_ready: notReady } = activity.refinement;
+  const { ready_for_review: ready, not_ready: notReady, found_not_applied: found } = activity.refinement;
   const lines: SuggestionLine[] = [];
   if (ready > 0) {
     lines.push({
@@ -384,6 +384,13 @@ export function suggestionLines(activity: ActivityResponse): SuggestionLine[] {
       kind: "not-ready",
       key: "activityStatus.suggestions.notReady",
       params: { count: notReady },
+    });
+  }
+  if (found > 0) {
+    lines.push({
+      kind: "found",
+      key: "activityStatus.suggestions.found",
+      params: { count: found },
     });
   }
   return lines;

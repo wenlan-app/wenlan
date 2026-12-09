@@ -11,7 +11,7 @@ const response: ActivityResponse = {
  state: "blocked", last_activity_at: null,
  everyday: {job:"everyday",lane:"none",model:null,mode:"unconfigured",available:false},
  synthesis: {job:"synthesis",lane:"none",model:null,mode:"unconfigured",available:false},
- refinement:{ready_for_review:0,not_ready:0,groups:[]},
+ refinement:{ready_for_review:0,not_ready: 0, found_not_applied: 0,groups:[]},
  assets:[
  {kind:"pages",state:"idle",done:2,total:2,blocked:0,steps:[]},
  {kind:"memories",state:"blocked",done:4,total:8,blocked:4,steps:[{name:"store",state:"idle",done:8,total:8,failed:0,job:null}]},

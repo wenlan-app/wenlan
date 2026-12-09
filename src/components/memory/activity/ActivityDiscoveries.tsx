@@ -7,11 +7,14 @@ import { PageIcon } from "../assets/PageIcon";
 import { Button } from "../settings/primitives";
 import { distillReview, listRefinements, rejectRefinement } from "../../../lib/tauri";
 import { DISTILL_REVIEW_SESSION_QUERY_KEY, pageCandidateItems } from "../pages/pageReviewSignals";
-import { isActionableReviewItem } from "../reviewDisposition";
+import { isActionableReviewItem, isHousekeepingAction } from "../reviewDisposition";
 import { useReviewItemSummary } from "../ReviewDialog";
-import { REVIEW_QUEUE_LIMIT, type ReviewItem } from "../useReviewQueue";
+import { type ReviewItem } from "../useReviewQueue";
 import { reviewSuppressKey, useSuppressedReviewItems } from "../reviewSuppression";
 import "./activityDiscoveries.css";
+
+/** The daemon's own cap on one queue listing; Activity asks for all of it. */
+const ACTIVITY_FOUND_LIMIT = 500;
 
 const UUID_LABEL = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/iu;
 
@@ -28,10 +31,12 @@ export function topicName(label: string, t: TFunction): string {
   return name && !UUID_LABEL.test(name) ? name : t("activityDiscoveries.untitledTopic");
 }
 
-function Finding({ item, onDismiss, dismissPending }: {
+function Finding({ item, onDismiss, dismissPending, found = false }: {
   item: ReviewItem & { kind: "refinement" };
   onDismiss: (item: ReviewItem & { kind: "refinement" }) => void;
   dismissPending: boolean;
+  /** Housekeeping Wenlan found and did not apply. */
+  found?: boolean;
 }) {
   const { t } = useTranslation();
   const summary = useReviewItemSummary(item);
@@ -50,7 +55,8 @@ function Finding({ item, onDismiss, dismissPending }: {
         </div>
         <p className="mem-activity-discovery-hint">{t("activityDiscoveries.crossSpaceHint")}</p>
       </>}
-      {(!crossSpace || !crossSpacePayload) && <>
+      {found && <p className="mem-activity-discovery-hint">{t("activityDiscoveries.foundHint")}</p>}
+      {!found && (!crossSpace || !crossSpacePayload) && <>
         <p className="mem-activity-discovery-hint">{summary.reason || t("activityDiscoveries.unavailableHint")}</p>
         {summary.reason && <p className="mem-activity-discovery-hint">{t("activityDiscoveries.unavailableHint")}</p>}
       </>}
@@ -72,8 +78,9 @@ export default function ActivityDiscoveries() {
     retry: false,
   });
   const refinements = useQuery({
-    queryKey: ["refinement-proposals"],
-    queryFn: () => listRefinements(REVIEW_QUEUE_LIMIT),
+    // Its own key: Review's list leaves the housekeeping kinds out.
+    queryKey: ["refinement-proposals", "with-found"],
+    queryFn: () => listRefinements(ACTIVITY_FOUND_LIMIT, true),
     staleTime: 30_000,
     retry: false,
   });
@@ -86,6 +93,8 @@ export default function ActivityDiscoveries() {
     sourceIds: proposal.source_ids, payload: proposal.payload ?? null,
     confidence: proposal.confidence, timestampMs: null,
   })).filter(item => !item.id.startsWith("example:") && !isActionableReviewItem(item));
+  const foundItems = findings.filter(item => isHousekeepingAction(item.action));
+  const relatedItems = findings.filter(item => !isHousekeepingAction(item.action));
   const candidates = pageCandidateItems(discoveries.data, t("review.untitledCluster"))
     .filter((item): item is Extract<ReviewItem, { kind: "page_candidate" }> =>
       item.kind === "page_candidate" && !hiddenKeys.has(reviewSuppressKey(item) ?? ""));
@@ -95,7 +104,7 @@ export default function ActivityDiscoveries() {
     !hiddenKeys.has(reviewSuppressKey(item) ?? ""));
   const pending = discoveries.isPending || refinements.isPending;
   const failed = discoveries.isError || refinements.isError;
-  const partial = (refinements.data?.proposals.length ?? 0) >= REVIEW_QUEUE_LIMIT;
+  const partial = (refinements.data?.proposals.length ?? 0) >= ACTIVITY_FOUND_LIMIT;
   const activityHiddenEntries = hiddenEntries.filter((entry) => entry.kind === "page_candidate" || entry.kind === "topic");
   const hasResults = candidates.length + topics.length + findings.length > 0;
   const firstSourceExcerpt = (contents: string[]) => contents.find((content) => content.trim().length > 0)?.trim();
@@ -125,7 +134,11 @@ export default function ActivityDiscoveries() {
           <button className="mem-activity-discovery-action" type="button" onClick={() => hide(item)}>{t("review.hide")}</button>
         </li>)}</ul>
       </section>}
-      {findings.length > 0 && <section className="mem-activity-discovery-group">{groupHeading(Brain, t("activityDiscoveries.proposals"), findings.length)}<ul>{findings.map(item => <Finding key={item.id} item={item} onDismiss={dismiss.mutate} dismissPending={dismiss.isPending} />)}</ul></section>}
+      {relatedItems.length > 0 && <section className="mem-activity-discovery-group">{groupHeading(Brain, t("activityDiscoveries.proposals"), relatedItems.length)}<ul>{relatedItems.map(item => <Finding key={item.id} item={item} onDismiss={dismiss.mutate} dismissPending={dismiss.isPending} />)}</ul></section>}
+      {foundItems.length > 0 && <details className="mem-activity-discovery-group mem-activity-found">
+        <summary>{groupHeading(Brain, t("activityDiscoveries.found"), foundItems.length)}</summary>
+        <ul>{foundItems.map(item => <Finding key={item.id} item={item} onDismiss={dismiss.mutate} dismissPending={dismiss.isPending} found />)}</ul>
+      </details>}
       {topics.length > 0 && <section className="mem-activity-discovery-group">{groupHeading(Shapes, t("activityDiscoveries.topics"), topics.length)}<ul>{topics.map(topic => <li className="mem-activity-discovery-row" key={topic.label}>
         <div className="mem-activity-discovery-row-copy"><h4>{topicName(topic.label, t)}</h4><p className="mem-activity-discovery-hint">{t("activityDiscoveries.topicCount", { count: topic.count })}</p></div>
         <button className="mem-activity-discovery-action" type="button" onClick={() => hide(topic)}>{t("review.hide")}</button>

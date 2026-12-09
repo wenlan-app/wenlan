@@ -80,7 +80,7 @@ function getPendingItems(
     if ((proposal.action === "page_merge" || proposal.action === "page_keep_or_archive")
       && proposalMatchesPage(proposal, page.id)) {
       matches.push({ reviewId: `refinement:${item.id}`, category: "pageSuggestion" });
-    } else if ((proposal.action === "detect_contradiction" || proposal.action === "lint_repair_review")
+    } else if (proposal.action === "detect_contradiction"
       && proposalMatchesLinkedSource(proposal, sourceIds)) {
       matches.push({ reviewId: `refinement:${item.id}`, category: "sourceReview" });
     }

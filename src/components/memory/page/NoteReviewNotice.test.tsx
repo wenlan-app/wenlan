@@ -83,10 +83,6 @@ describe("NoteReviewNotice", () => {
         action: "page_keep_or_archive", page_id: "page-2", source_count: 2,
       }),
       proposal("contradiction", "detect_contradiction", ["memory-2", "memory-1"]),
-      proposal("lint", "lint_repair_review", ["memory-1"], {
-        action: "lint_repair_review", check_id: "check", occurrence_digest: "occurrence",
-        owner_binding_digest: "owner", issue: "Issue", choices: [], suggested_research_queries: [],
-      }),
       proposal("unlinked", "detect_contradiction", ["memory-elsewhere"]),
       proposal("unconfirmed-noise", "vocab_promote", ["memory-1"], {
         action: "vocab_promote", kind: "entity", old_value: "ignored",
@@ -95,9 +91,9 @@ describe("NoteReviewNotice", () => {
     const onReview = vi.fn();
     renderNotice({ ...basePage, review_status: "unconfirmed" }, { onReview });
 
-    expect(await screen.findByRole("status")).toHaveTextContent("6 items need review");
+    expect(await screen.findByRole("status")).toHaveTextContent("5 items need review");
     expect(screen.getByText("Page revisions (1)")).toBeInTheDocument();
-    expect(screen.getByText("Related source issues (3)")).toBeInTheDocument();
+    expect(screen.getByText("Related source issues (2)")).toBeInTheDocument();
     expect(screen.getByText("Page suggestions (2)")).toBeInTheDocument();
     expect(screen.getByRole("status")).not.toHaveTextContent("other-page");
     expect(screen.getByRole("status")).not.toHaveTextContent("unlinked");
