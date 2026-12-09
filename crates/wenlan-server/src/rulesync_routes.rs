@@ -2075,7 +2075,7 @@ fn dead_pointer_notes(home: &Path, manifest: &Manifest) -> Vec<String> {
     }
     if !missing.is_empty() {
         notes.push(format!(
-            "These lines in your rules point to a file your AI tools can't find there: {}. Ask your AI tool to bring each file in as a rule read when needed, or to remove the line.",
+            "These lines in your rules point to a file that isn't there for the tools named: {}. If you still have the file, ask your AI tool to bring it in as a rule read when needed; otherwise ask it to remove the line.",
             list(&missing)
         ));
     }

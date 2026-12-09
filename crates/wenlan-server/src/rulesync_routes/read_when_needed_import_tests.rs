@@ -1066,7 +1066,7 @@ fn ux_skill_29_status_names_saved_pointer_lines_that_lead_nowhere() {
     assert!(
         notes.contains("`rules/design-review.md` (for Claude Code, Codex)")
             && notes.contains("`rules/evidence.md` (for Codex)")
-            && notes.contains("Ask your AI tool to bring each file in"),
+            && notes.contains("ask your AI tool to bring it in as a rule read when needed"),
         "{notes}"
     );
     assert!(!notes.contains("already keeps"), "{notes}");

@@ -2592,11 +2592,15 @@ and wait for evidence that people need them.
   own lines next to it still work. Team sharing leaves these items out.
   Bringing rules in for the first time follows a rule line that points to a
   Markdown file ("Before opening a pull request: read `rules/pr-proof.md`",
-  also "see" and a Markdown link, with any words after the path). A comma
+  also "see" and a Markdown link, with words after the path that only
+  qualify it, such as "first"; a sentence that goes on with another clause
+  or another path after the path stays as text, so nothing in it is lost). A comma
   works in place of the colon when the sentence starts with a word that says
   when ("Before, After, When, Whenever, While, During, If, Once, For, To, On":
   "Before a merge, read `rules/merge.md`."). Each sentence of a line is read on
-  its own, so a line with two pointers brings in both files. The path is
+  its own (a sentence ends before a capital letter, not after an
+  abbreviation such as "e.g."), so a line with two pointers brings in both
+  files; a numbered list item counts like a bulleted one. The path is
   relative to the folder of the file holding the line, or starts at `~/`.
   Each pointed file that exists becomes an item: its name comes from the file
   name, its "when" sentence from the words before the colon or comma, and its

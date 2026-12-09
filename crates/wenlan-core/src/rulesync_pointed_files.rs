@@ -445,9 +445,14 @@ const COMMA_WHEN_WORDS: [&str; 11] = [
 /// Where the words of a line start, after its indent and list marker.
 fn list_item_start(line: &str) -> usize {
     let body = line.trim_start();
+    let numbered = body
+        .trim_start_matches(|c: char| c.is_ascii_digit())
+        .strip_prefix(['.', ')'])
+        .filter(|rest| body.starts_with(|c: char| c.is_ascii_digit()) && rest.starts_with(' '));
     let item = ["- ", "* ", "+ "]
         .iter()
         .find_map(|marker| body.strip_prefix(marker))
+        .or(numbered)
         .unwrap_or(body)
         .trim_start();
     line.len() - item.len()
@@ -455,8 +460,8 @@ fn list_item_start(line: &str) -> usize {
 
 /// The sentences of a line from `start`, each with the spaces after it. A
 /// sentence ends at `.`, `!` or `?` outside backticks, followed by a space
-/// and a capital letter, so a path ("rules/a.md") or "e.g. this" does not
-/// end one.
+/// and a capital letter, so a path ("rules/a.md") does not end one, and
+/// not after an abbreviation ("e.g. Vercel").
 fn sentences(line: &str, start: usize) -> Vec<Range<usize>> {
     let mut spans = Vec::new();
     let mut begin = start;
@@ -471,7 +476,10 @@ fn sentences(line: &str, start: usize) -> Vec<Range<usize>> {
         }
         let after = &line[at + 1..];
         let next = after.trim_start();
-        if next.len() == after.len() || !next.starts_with(char::is_uppercase) {
+        if next.len() == after.len()
+            || !next.starts_with(char::is_uppercase)
+            || (character == '.' && abbreviation(&line[begin..at]))
+        {
             continue;
         }
         let end = line.len() - next.len();
@@ -484,10 +492,34 @@ fn sentences(line: &str, start: usize) -> Vec<Range<usize>> {
     spans
 }
 
+/// Whether the last word of `text` is an abbreviation when a period follows
+/// it: "e.g", "i.e", a single letter, or a common short form.
+fn abbreviation(text: &str) -> bool {
+    let word = text
+        .rsplit(char::is_whitespace)
+        .next()
+        .unwrap_or_default()
+        .trim_start_matches(|c: char| !c.is_alphanumeric());
+    if !word.chars().all(|c| c.is_alphabetic() || c == '.')
+        || word.to_ascii_lowercase().ends_with(".md")
+    {
+        return false;
+    }
+    let single_letter = word.chars().count() == 1;
+    word.contains('.')
+        || single_letter
+        || [
+            "etc", "vs", "cf", "mr", "mrs", "ms", "dr", "st", "no", "approx", "incl", "fig",
+        ]
+        .iter()
+        .any(|short| word.eq_ignore_ascii_case(short))
+}
+
 /// Every pointer sentence in a rule line, optionally a list item: "<when>:
 /// read <path>" or "<when>: see <path>", or the same with a comma when the
 /// "when" starts with one of [`COMMA_WHEN_WORDS`]; the path bare, in
-/// backticks or as a Markdown link, and any words after it in its sentence.
+/// backticks or as a Markdown link, and words after it in its sentence that
+/// only qualify it ("first"), never another clause or another path.
 /// An `@path` is a Claude import and a URL is a link; neither is a pointer.
 fn pointers(line: &str) -> Vec<Pointer<'_>> {
     sentences(line, list_item_start(line))
@@ -528,15 +560,25 @@ fn verb_target(rest: &str) -> Option<&str> {
             .filter(|start| start.eq_ignore_ascii_case(verb))
             .map(|_| rest[verb.len()..].trim_start())
     })?;
-    let target = if let Some(link) = rest.strip_prefix('[') {
+    let (target, tail) = if let Some(link) = rest.strip_prefix('[') {
         let (_, after) = link.split_once("](")?;
-        after.split_once(')')?.0
+        after.split_once(')')?
     } else if let Some(code) = rest.strip_prefix('`') {
-        code.split_once('`')?.0
+        code.split_once('`')?
     } else {
         let word = rest.split_whitespace().next()?;
-        word.trim_end_matches(['.', ',', ';', ':', '!', '?'])
+        let target = word.trim_end_matches(['.', ',', ';', ':', '!', '?']);
+        (target, &rest[target.len()..])
     };
+    // Words after the path may only qualify it ("first", "and follow it"):
+    // another clause or another path there would be lost with the line.
+    let tail = tail
+        .trim()
+        .trim_end_matches(['.', ',', ';', ':', '!', '?'])
+        .trim();
+    if tail.contains([',', ';', ':', '`', '(', '[']) || tail.to_ascii_lowercase().contains(".md") {
+        return None;
+    }
     let markdown = Path::new(target)
         .extension()
         .is_some_and(|extension| extension.eq_ignore_ascii_case("md"));
@@ -814,6 +856,21 @@ mod tests {
                 "rules/flake.md",
             ),
             (
+                "- Before deploying (e.g. Vercel): read `rules/deploy.md`.",
+                "Before deploying (e.g. Vercel)",
+                "rules/deploy.md",
+            ),
+            (
+                "1. Before a merge, read `rules/merge.md`.",
+                "Before a merge",
+                "rules/merge.md",
+            ),
+            (
+                "2) Before a PR: read rules/pr.md and follow it.",
+                "Before a PR",
+                "rules/pr.md",
+            ),
+            (
                 "Before a release (e.g. a tag), read `rules/release.md`.",
                 "Before a release (e.g. a tag)",
                 "rules/release.md",
@@ -837,6 +894,10 @@ mod tests {
             "The guide says, read `rules/pr-proof.md`.",
             "Yes, read rules/pr-proof.md",
             "Invoke it only when asked; then read `rules/pr-proof.md`.",
+            "Before using Muse, read `rules/muse.md`; use the current host's tools.",
+            "Before a PR: read rules/pr-proof.md, then the checklist.",
+            "Before a PR: read `rules/a.md` and `rules/b.md`.",
+            "Before a PR: read rules/a.md and rules/b.md.",
         ] {
             assert!(found(text).is_empty(), "{text}");
         }
@@ -853,8 +914,11 @@ mod tests {
                 ("Before C", "c.md", "Before C, see c.md."),
             ]
         );
-        // A sentence ends only before a capital letter, outside backticks.
-        assert_eq!(sentences("A `x. Y` b. c. D", 0), [0..15, 15..16]);
+        // A sentence ends only before a capital letter, outside backticks,
+        // and not after an abbreviation or a single letter.
+        assert_eq!(sentences("A `x. Y` bb. cc. D", 0), [0..17, 17..18]);
+        assert_eq!(sentences("e.g. Vercel. Next", 0), [0..13, 13..17]);
+        assert_eq!(sentences("Plan A. Then B", 0).len(), 1);
     }
 
     #[test]
