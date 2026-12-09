@@ -37,6 +37,7 @@ vi.mock("../../lib/tauri", () => ({
   getCaptureStats: vi.fn(() => Promise.resolve({ clipboard: 0, screen: 0 })),
   getDaemonVersion: vi.fn(() => Promise.resolve("0.18.16")),
   getKnowledgePath: vi.fn(() => Promise.resolve("/Users/test/Wenlan/pages")),
+  getOpenIn: vi.fn(() => Promise.resolve(null)),
   getBackgroundAiEnabled: vi.fn(() => Promise.resolve(false)),
   getExternalLlm: vi.fn(() => Promise.resolve([null, null])),
   getExternalLlmKeyConfigured: vi.fn(() => Promise.resolve(false)),
@@ -61,6 +62,7 @@ vi.mock("../../lib/tauri", () => ({
   listAgents: vi.fn(() => Promise.resolve([])),
   setAvatar: vi.fn(() => Promise.resolve()),
   setRunAtLogin: vi.fn(() => Promise.resolve()),
+  setOpenIn: vi.fn(() => Promise.resolve()),
   setTelemetryEnabled: vi.fn(() =>
     Promise.resolve({ enabled: false, available: true, pending_operations: 0 }),
   ),

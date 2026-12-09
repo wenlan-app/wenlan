@@ -14,6 +14,8 @@ import {
   setRunAtLogin,
   getTelemetryStatus,
   setTelemetryEnabled,
+  getOpenIn,
+  setOpenIn,
   exportPagesAsOkf,
   getKnowledgePath,
   openFile,
@@ -325,11 +327,50 @@ function OwnerGeneralSection() {
         })
       : null;
 
+  const openInQuery = useQuery({
+    queryKey: ["openIn"],
+    queryFn: getOpenIn,
+  });
+  const openInState = openInQuery.isSuccess ? openInQuery.data ?? "auto" : undefined;
+  const openInMutation = useMutation({
+    mutationFn: (openIn: "auto" | "app" | "web") => setOpenIn(openIn),
+    onSettled: () => openInQuery.refetch(),
+  });
+
   return (
     <>
       <ProfileSettingsBlock />
       <SettingsGroup heading={t("settings.general.appSection")} className="mem-fade-up" style={{ animationDelay: "0ms" }}>
           <LanguageSettingRow />
+          <SettingRow
+            title={t("settings.general.openInTitle")}
+            description=""
+            details={t("settings.general.openInDescription")}
+            error={openInQuery.isError
+              ? t("settings.general.openInReadFailed")
+              : openInMutation.isError
+                ? t("settings.general.openInSaveFailed")
+                : null}
+            control={openInState === undefined ? (
+              <span role="status" aria-label={t("settings.general.openInTitle")}>
+                {openInQuery.isError ? t("settings.general.openInUnavailable") : t("settings.general.openInLoading")}
+              </span>
+            ) : (
+              <div className="w-fit shrink-0">
+                <Select
+                  size="sm"
+                  aria-label={t("settings.general.openInTitle")}
+                  value={openInState}
+                  disabled={openInMutation.isPending}
+                  onChange={(event) => openInMutation.mutate(event.currentTarget.value as "auto" | "app" | "web")}
+                >
+                  <option value="auto">{t("settings.general.openInAuto")}</option>
+                  <option value="app">{t("settings.general.openInApp")}</option>
+                  <option value="web">{t("settings.general.openInWeb")}</option>
+                </Select>
+              </div>
+            )}
+          />
           {web ? (
             <SettingRow
               title={t("settings.general.runAtLoginTitle")}

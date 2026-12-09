@@ -2008,6 +2008,8 @@ pub fn run() {
             // Setup wizard commands
             search::get_setup_completed,
             search::set_setup_completed,
+            search::get_open_in,
+            search::set_open_in,
             search::get_background_ai_enabled,
             search::get_space_folders,
             search::set_space_folders,

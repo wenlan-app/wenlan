@@ -56,6 +56,21 @@ describe("owner web settings mappings", () => {
     await expect(liveInvoke("set_telemetry_enabled", {})).rejects.toThrow("Invalid telemetry setting");
   });
 
+  it("reads and writes the menu bar panel destination through app config", async () => {
+    const last = stubDaemon({ open_in: "app" });
+    await expect(liveInvoke("get_open_in")).resolves.toBe("app");
+    expect(last()).toMatchObject({ url: "/api/config", method: "GET" });
+
+    await expect(liveInvoke("set_open_in", { openIn: "web" })).resolves.toBeUndefined();
+    expect(last()).toEqual({ url: "/api/config", method: "PUT", body: { open_in: "web" } });
+    await expect(liveInvoke("set_open_in", { openIn: "bad" })).rejects.toThrow("Invalid menu bar panel setting");
+  });
+
+  it("returns null when the daemon has no saved panel destination", async () => {
+    stubDaemon({});
+    await expect(liveInvoke("get_open_in")).resolves.toBeNull();
+  });
+
   it("reads and writes setup completion", async () => {
     const last = stubDaemon({ setup_completed: true });
     await expect(liveInvoke("get_setup_completed")).resolves.toBe(true);

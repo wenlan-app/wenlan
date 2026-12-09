@@ -1919,6 +1919,8 @@ export const DEFAULTS: Record<string, unknown> = {
   // implying that preview can collect or send usage data.
   get_telemetry_status: { enabled: false, available: false, pending_operations: 0 },
   set_telemetry_enabled: { enabled: false, available: false, pending_operations: 0 },
+  get_open_in: null,
+  set_open_in: null,
   // Shapes below mirror src/lib/tauri.ts exactly. A stub that returns null or the
   // wrong keys where the Rust command returns a struct doesn't just render empty —
   // it white-screens the step (RemoteAccessPanel reads status.status unguarded).
@@ -2106,6 +2108,20 @@ export const WEB_HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
   set_telemetry_enabled: (a) => {
     if (typeof a?.enabled !== "boolean") return Promise.reject(new Error("Invalid telemetry setting"));
     return put("/api/telemetry", { enabled: a.enabled });
+  },
+  // The panel setting is shared by the desktop app and owner web build.
+  get_open_in: async () => {
+    const value = (await get("/api/config")).open_in ?? null;
+    if (value !== null && value !== "auto" && value !== "app" && value !== "web") {
+      throw new Error("Invalid menu bar panel setting");
+    }
+    return value;
+  },
+  set_open_in: async (a) => {
+    if (a?.openIn !== "auto" && a?.openIn !== "app" && a?.openIn !== "web") {
+      throw new Error("Invalid menu bar panel setting");
+    }
+    await put("/api/config", { open_in: a.openIn });
   },
   // app/src/search.rs `get_setup_completed` / `set_setup_completed`
   get_setup_completed: () => get("/api/setup/status").then((r) => r?.setup_completed === true),

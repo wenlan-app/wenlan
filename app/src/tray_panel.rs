@@ -241,6 +241,26 @@ pub async fn tray_panel_open_main(app: AppHandle, target: TrayPanelTarget) -> Re
     if let Some(win) = app.get_webview_window(LABEL) {
         hide(&win);
     }
+    let state: tauri::State<'_, std::sync::Arc<tokio::sync::RwLock<crate::state::AppState>>> =
+        app.state();
+    let client = { state.read().await.client.clone() };
+    if client
+        .get_config()
+        .await
+        .ok()
+        .and_then(|c| c.open_in)
+        .as_deref()
+        == Some("web")
+    {
+        let base = format!("{}/", client.base_url().trim_end_matches('/'));
+        if let Ok(pass) = client.browser_pass().await {
+            let url = format!("{base}?pass={}", pass.pass);
+            return tokio::task::spawn_blocking(move || open_private_browser(&url))
+                .await
+                .map_err(|e| e.to_string())?;
+        }
+        return open::that_detached(base).map_err(|e| e.to_string());
+    }
     let for_main = app.clone();
     app.run_on_main_thread(move || {
         crate::reveal_main_window(&for_main);
@@ -254,6 +274,45 @@ pub async fn tray_panel_open_main(app: AppHandle, target: TrayPanelTarget) -> Re
         }
     })
     .map_err(|e| e.to_string())
+}
+
+#[cfg(unix)]
+fn open_private_browser(url: &str) -> Result<(), String> {
+    use std::io::Write;
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+    let folder = tempfile::Builder::new()
+        .prefix("wenlan-open-")
+        .tempdir()
+        .map_err(|e| e.to_string())?;
+    std::fs::set_permissions(folder.path(), std::fs::Permissions::from_mode(0o700))
+        .map_err(|e| e.to_string())?;
+    let path = folder.path().join("open-wenlan.html");
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&path)
+        .map_err(|e| e.to_string())?;
+    write!(file, "<!doctype html><meta charset=\"utf-8\"><meta name=\"referrer\" content=\"no-referrer\"><meta http-equiv=\"refresh\" content=\"0;url={url}\"><title>Wenlan</title>").map_err(|e| e.to_string())?;
+    file.sync_all().map_err(|e| e.to_string())?;
+    open::that_detached(&path).map_err(|e| e.to_string())?;
+    let start = Instant::now();
+    while start.elapsed() < Duration::from_secs(60) {
+        if std::fs::metadata(&path)
+            .and_then(|m| Ok(m.accessed()? > m.modified()?))
+            .unwrap_or(true)
+        {
+            std::thread::sleep(Duration::from_millis(500));
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn open_private_browser(url: &str) -> Result<(), String> {
+    open::that_detached(url).map_err(|e| e.to_string())
 }
 
 #[tauri::command]

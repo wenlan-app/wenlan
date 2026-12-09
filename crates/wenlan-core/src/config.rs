@@ -33,6 +33,30 @@ fn default_skip_title_patterns() -> Vec<String> {
     vec![]
 }
 
+/// Typed interpretation of the link-opening preference stored in config.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OpenIn {
+    App,
+    Web,
+}
+
+impl OpenIn {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::App => "app",
+            Self::Web => "web",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "app" => Some(Self::App),
+            "web" => Some(Self::Web),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct Config {
     /// Legacy field — kept for backward compat with old config files.
@@ -148,6 +172,10 @@ pub struct Config {
     /// folder, `dir/note.md` = one file). Stored here, never in the notes.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub note_ai_changes: BTreeMap<String, BTreeMap<String, AiChanges>>,
+    /// Preferred surface for opening Wenlan links. Unknown stored values are
+    /// treated as unset by [`Config::open_in`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub open_in: Option<String>,
 }
 
 /// Generate a source ID slug from a directory path (last component, lowercased, sanitized).
@@ -159,6 +187,11 @@ fn slug_from_path(path: &std::path::Path) -> String {
 }
 
 impl Config {
+    /// Parse the stored link-opening preference, ignoring unknown legacy values.
+    pub fn open_in(&self) -> Option<OpenIn> {
+        self.open_in.as_deref().and_then(OpenIn::parse)
+    }
+
     pub fn background_ai_enabled(&self) -> bool {
         self.background_ai_enabled.unwrap_or(true)
     }
@@ -625,6 +658,16 @@ fn write_config_locked(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn open_in_reads_known_values_and_ignores_invalid_stored_values() {
+        let app: Config = serde_json::from_str(r#"{"open_in":"app"}"#).unwrap();
+        let web: Config = serde_json::from_str(r#"{"open_in":"web"}"#).unwrap();
+        let invalid: Config = serde_json::from_str(r#"{"open_in":"unsupported"}"#).unwrap();
+        assert_eq!(app.open_in(), Some(OpenIn::App));
+        assert_eq!(web.open_in(), Some(OpenIn::Web));
+        assert_eq!(invalid.open_in(), None);
+    }
 
     #[test]
     fn new_install_is_off_but_old_config_keeps_legacy_behavior() {

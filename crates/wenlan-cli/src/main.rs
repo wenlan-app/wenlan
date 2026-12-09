@@ -903,6 +903,9 @@ async fn dispatch(cli: Cli) -> anyhow::Result<ExitCode> {
             commands::service::run_background(commands::service::BackgroundCommand::Off).await?
         }
         Commands::Background { command } => commands::service::run_background(command).await?,
+        Commands::Icon {
+            command: commands::icon::IconCommand::OpenIn { target },
+        } => commands::icon::run_open_in(&client, target, format, cli.quiet).await?,
         Commands::Icon { command } => commands::icon::run_icon(command)?,
         Commands::Restart => commands::service::restart().await?,
         Commands::Tool { .. }

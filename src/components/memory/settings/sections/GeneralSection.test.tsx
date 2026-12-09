@@ -6,11 +6,13 @@ import GeneralSection from "./GeneralSection";
 import { open } from "@tauri-apps/plugin-dialog";
 import {
   exportPagesAsOkf,
+  getOpenIn,
   getKnowledgePath,
   getTelemetryStatus,
   isRunAtLoginEnabled,
   openFile,
   setRunAtLogin,
+  setOpenIn,
   setTelemetryEnabled,
 } from "../../../../lib/tauri";
 
@@ -48,6 +50,8 @@ vi.mock("../../../../lib/tauri", async () => {
   setTelemetryEnabled: vi.fn((enabled: boolean) =>
     Promise.resolve({ enabled, available: true, pending_operations: 0 }),
   ),
+  getOpenIn: vi.fn(() => Promise.resolve(null)),
+  setOpenIn: vi.fn(() => Promise.resolve()),
   };
 });
 
@@ -160,6 +164,20 @@ describe("GeneralSection app card merge", () => {
     expect(merged.textContent).toContain("Run Wenlan in background at login");
     expect(merged.textContent).toContain("Language");
     expect(merged.textContent).not.toContain("Theme");
+  });
+
+  it("lets the person choose where the menu bar panel opens", async () => {
+    renderGeneralSection();
+
+    const select = await screen.findByRole("combobox", { name: "Menu bar panel opens" });
+    expect(select).toHaveValue("auto");
+    expect(screen.getByRole("option", { name: "Automatic" })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "App" })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "Web" })).toBeInTheDocument();
+
+    vi.mocked(getOpenIn).mockResolvedValue("app");
+    fireEvent.change(select, { target: { value: "app" } });
+    await waitFor(() => expect(setOpenIn).toHaveBeenCalledWith("app"));
   });
 });
 

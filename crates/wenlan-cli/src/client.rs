@@ -97,6 +97,30 @@ pub struct WenlanClient {
     person_key_root: Option<std::path::PathBuf>,
 }
 
+/// The icon destination saved in daemon config. `None` means automatic.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum IconOpenInPreference {
+    App,
+    Web,
+}
+
+/// Typed mirror of the relevant `/api/config` fields. The CLI does not depend
+/// on the server crate, so unknown config fields are intentionally ignored.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IconOpenInConfig {
+    #[serde(default)]
+    pub open_in: Option<IconOpenInPreference>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum IconOpenInSelection {
+    App,
+    Web,
+    Auto,
+}
+
 impl WenlanClient {
     /// Create a client using `WENLAN_HOST` env var, or default to `http://127.0.0.1:7878`.
     pub fn from_env() -> Self {
@@ -449,6 +473,21 @@ impl WenlanClient {
     /// GET /api/health — daemon liveness + version.
     pub async fn health(&self) -> Result<HealthResponse> {
         self.get_json("/api/health", true).await
+    }
+
+    /// GET `/api/config`'s icon destination preference (`null` means auto).
+    pub async fn icon_open_in(&self) -> Result<IconOpenInConfig> {
+        self.get_json("/api/config", true).await
+    }
+
+    /// PUT the icon destination preference. `auto` is stored as JSON null by
+    /// the daemon, matching the GET representation.
+    pub async fn set_icon_open_in(&self, open_in: IconOpenInSelection) -> Result<IconOpenInConfig> {
+        #[derive(Serialize)]
+        struct Request {
+            open_in: IconOpenInSelection,
+        }
+        self.put_json("/api/config", &Request { open_in }).await
     }
 
     /// POST /api/memory/search — semantic recall for one query.

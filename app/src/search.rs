@@ -256,6 +256,18 @@ pub async fn get_setup_completed(state: tauri::State<'_, State>) -> Result<bool,
 }
 
 #[tauri::command]
+pub async fn get_open_in(state: tauri::State<'_, State>) -> Result<Option<String>, String> {
+    let client = { state.read().await.client.clone() };
+    Ok(client.get_config().await?.open_in)
+}
+
+#[tauri::command]
+pub async fn set_open_in(state: tauri::State<'_, State>, open_in: String) -> Result<(), String> {
+    let client = { state.read().await.client.clone() };
+    client.set_open_in(open_in).await
+}
+
+#[tauri::command]
 pub async fn get_background_ai_enabled(state: tauri::State<'_, State>) -> Result<bool, String> {
     let client = { state.read().await.client.clone() };
     client.background_ai_enabled().await

@@ -1043,6 +1043,9 @@ pub struct ConfigResponse {
     pub clipboard_enabled: bool,
     pub screen_capture_enabled: bool,
     pub remote_access_enabled: bool,
+    /// Surface preference (`app` or `web`); unknown stored values are unset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub open_in: Option<String>,
     /// Anthropic model used for fast/routine tasks (e.g. classification, tagging).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub routine_model: Option<String>,
