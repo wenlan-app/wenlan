@@ -104,6 +104,13 @@ pub struct SkillProposal {
     /// The personal tool ids (as in a rule plan) an accepted change reaches.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub reaches_tools: Vec<String>,
+    /// Other AI tools that saved a different version of this skill while this
+    /// one waits: the person decides between the versions (UX-SKILL-47).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub also_saved_by: Vec<String>,
+    /// A web AI app suggested it, not an AI tool on this computer.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub from_web: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

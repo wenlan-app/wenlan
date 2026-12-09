@@ -819,6 +819,8 @@ mod tests {
             files: Vec::new(),
             changes: None,
             reaches_tools: Vec::new(),
+            also_saved_by: Vec::new(),
+            from_web: false,
             base_changed: false,
             base_conflict: false,
         };

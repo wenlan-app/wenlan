@@ -647,7 +647,7 @@ it("ux_skill_36_a_web_suggestion_card_names_the_app_and_shows_the_whole_change",
   const skill = {
     id: "web-skill", kind: "skill_proposal", answers: ["all_tools", "dismiss"], proposal: {
       id: "web-skill", name: "release-notes", origin: { kind: "agent", agent: "Muse" }, scope: { kind: "shared" },
-      base_changed: true, reaches_tools: ["claude-code", "codex"],
+      base_changed: true, from_web: true, reaches_tools: ["claude-code", "codex"],
       files: [{ path: "SKILL.md", text: null, diff: "--- SKILL.md\n+++ SKILL.md\n@@ -1,1 +1,2 @@\n-Link each change.\n+Link each change to its pull request.\n+Run ./scripts/release before you start.\n" }],
     },
   };
@@ -673,7 +673,7 @@ it("ux_skill_36_a_web_suggestion_card_names_the_app_and_shows_the_whole_change",
   mount(<RulesSetupSettings onSkills />);
   await openNeedRow("New skill: Release notes");
   const proposal = await screen.findByRole("article", { name: "New skill: Release notes" });
-  expect(proposal).toHaveTextContent("Proposed by Muse");
+  expect(proposal).toHaveTextContent("Saved from a web AI app.");
   expect(proposal).toHaveTextContent("Wenlan also changed since Muse last read it.");
   expect(proposal).toHaveTextContent("Will reach 2 AI tools");
   expect(proposal).toHaveTextContent("Link each change.");

@@ -7,7 +7,7 @@ import type { TFunction } from "i18next";
 import {
   applyPersonalRulePlan, applyRulesReview, applyRulesSettings, declinePageRuleMerge, dismissRulesSkillUpdate, previewRulesReview, reviewRulesSkill,
   type PullbackAction, type PullbackCard, type PullbackDecision, type PullbackPreview, type RulesSettingsPlan,
-  type PersonalRulePlan, type PersonalRulesOverview, type RulesReviewItem, type RulesReviewList, type RulesSetupStatus, type RulesSkillReviewRequest,
+  type PersonalRulePlan, type PersonalRulesOverview, type RulesReviewItem, type RulesReviewList, type RulesSetupStatus, type RulesSkillProposal, type RulesSkillReviewRequest,
 } from "../../../lib/tauri";
 import { ConfirmDialog } from "../../ConfirmDialog";
 import { Button } from "../settings/primitives";
@@ -543,6 +543,7 @@ export function reviewItemWhy(t: TFunction, item: RulesReviewItem, review: Rules
   if (item.kind === "settings") return [t("rulesSetup.need.whySettings")];
   if (item.kind === "skill_update") return [t("rulesSetup.need.whySkillUpdate")];
   if (item.kind === "skill_proposal") {
+    if (item.proposal.origin.kind === "agent") return skillSavedLines(t, item.proposal);
     const tool = rulesSetupName(review.review_tools[item.id]?.name);
     return [tool ? t("rulesSetup.need.whySkillFrom", { tool }) : t("rulesSetup.need.whySkillProposalAny")];
   }
@@ -605,11 +606,27 @@ export function deletedFromOnlyTool(card: Pick<PullbackCard, "files" | "removed"
   return removesFile(card) && card.files.every((file) => only.includes(file));
 }
 
+/** A waiting skill's title: a change to a skill Wenlan holds reads as an update of that skill (UX-SKILL-47). */
+export function skillProposalTitle(t: TFunction, proposal: RulesSkillProposal): string {
+  const name = humanName(proposal.name);
+  return t(proposal.origin.kind === "agent" && proposal.changes ? "rulesSetup.need.skillChange" : "rulesSetup.need.skillProposal", { name });
+}
+
+/** Where an AI tool's waiting skill came from, in plain words with no tool ids; more when two tools saved different versions. */
+export function skillSavedLines(t: TFunction, proposal: RulesSkillProposal): string[] {
+  if (proposal.origin.kind !== "agent") return [];
+  const others = proposal.also_saved_by ?? [];
+  return [
+    t(proposal.from_web ? "rulesSetup.need.savedByWeb" : "rulesSetup.need.savedByLocal"),
+    ...(others.length ? [t("rulesSetup.need.alsoSavedBy", { count: others.length })] : []),
+  ];
+}
+
 export function reviewItemTitle(t: TFunction, item: RulesReviewItem, review: RulesReviewList, overview?: PersonalRulesOverview): string {
   if (item.kind === "personal_plan") return planTitle(t, item.plan, true);
   if (item.kind === "settings") return t("rulesSetup.settingsChanges");
   if (item.kind === "skill_update") return t("rulesSetup.updateFor", { name: item.update.name });
-  if (item.kind === "skill_proposal") return t("rulesSetup.need.skillProposal", { name: humanName(item.proposal.name) });
+  if (item.kind === "skill_proposal") return skillProposalTitle(t, item.proposal);
   const { card } = item;
   const tools = review.review_tools;
   const [file] = card.files;
@@ -750,7 +767,7 @@ function OtherReviewCard({ item, toolName, toolIds, busy, onChoice, labelledBy }
       {item.kind === "settings" && (item.answers.length ? <SettingsChanges plan={item.plan} area={!!labelledBy} />
         : <p>{t("rulesSetup.previewFailed")}</p>)}
       {item.kind === "skill_update" && item.update.status.state === "available" && <>{!isCommit(item.update.status.revision) && <p>{item.update.status.revision}</p>}<p>{t("rulesSetup.dismissUpdateExplanation")}</p></>}
-      {proposal?.origin.kind === "agent" && <p>{t("rulesSetup.proposedBy", { agent: toolDisplayName(proposal.origin.agent) })}</p>}
+      {proposal && skillSavedLines(t, proposal).map((line) => <p key={line}>{line}</p>)}
       {proposal?.base_changed && <p>{t("rulesSetup.baseChanged", { agent: proposal.origin.kind === "agent" ? toolDisplayName(proposal.origin.agent) : "" })}</p>}
       {proposal?.base_conflict && <p>{t("rulesSetup.baseConflict")}</p>}
       {!!proposal?.reaches_tools?.length && <p className="rules-setup-files">{t("rulesSetup.reachesTools", { count: proposal.reaches_tools.length })}</p>}

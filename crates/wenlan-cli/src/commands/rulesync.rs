@@ -21,7 +21,8 @@ use wenlan_types::rulesync_settings::{SettingsApplyRequest, SettingsPlan, Settin
 use wenlan_types::skills::{RulesDeliveryState, ToolRulesDelivery};
 
 use super::skills::{
-    one_line, person_says_yes, review_saved_skill, skill_proposal_summary, SkillReviewChoice,
+    one_line, person_says_yes, review_saved_skill, skill_proposal_line, skill_proposal_summary,
+    SkillReviewChoice,
 };
 use crate::{client::WenlanClient, output::ResolvedFormat};
 use wenlan_types::rulesync_skill::{SavedSkillScope, SkillProposalOrigin};
@@ -1220,6 +1221,22 @@ async fn run_inner(
             }
             if let Some(line) = sent_line(&review, id).filter(|_| answer.is_none()) {
                 let tools = tool_names(&line.tools);
+                if line.from_ai_tool {
+                    if !confirm(&format!(
+                        "Put {} back to the text from before an AI tool changed it, in {tools}? Wenlan will ask again if the same text is saved.",
+                        one_line(&line.name)
+                    ))? {
+                        return Ok(());
+                    }
+                    let undone = client.undo_rules_skill_update(&line.id).await?;
+                    return show(format, quiet, &undone, |undone| {
+                        format!(
+                            "{} is back to the earlier text in {}.\n",
+                            one_line(&undone.name),
+                            tool_names(&undone.tools)
+                        )
+                    });
+                }
                 if !confirm(&format!(
                     "Give {tools} the earlier {} back? Your change stays in {}.",
                     one_line(&line.name),
@@ -2675,6 +2692,17 @@ fn sent_for_a_person(review: &RulesReviewList) -> String {
     }
     out.push_str("\nSent to your other tools\n");
     for line in &review.sent {
+        if line.from_ai_tool {
+            writeln!(
+                out,
+                "  {}, changed by an AI tool, now in {}.  Undo: {TO_REVIEW_COMMAND} {}",
+                one_line(&line.name),
+                tool_names(&line.tools),
+                one_line(&line.id)
+            )
+            .unwrap();
+            continue;
+        }
         writeln!(
             out,
             "  {}, changed in {}, now also in {}.  Undo: {TO_REVIEW_COMMAND} {}",
@@ -2707,7 +2735,7 @@ fn review_items_for_a_person(review: &RulesReviewList) -> String {
                 append_diff(&mut out, &card.diff);
             }
             RulesReviewContent::SkillProposal { proposal } => {
-                out.push_str(&format!("\n{}", skill_proposal_summary(proposal)))
+                out.push_str(&format!("\n{}", skill_proposal_line(proposal)))
             }
             RulesReviewContent::SkillUpdate { update, can_update } => {
                 if let SkillUpdateStatus::Available { revision, .. } = &update.status {
@@ -4258,6 +4286,7 @@ mod tests {
                 name: "standup".into(),
                 tool: "Claude Code".into(),
                 tools: vec!["Codex".into(), "Cursor".into(), "OpenCode".into()],
+                from_ai_tool: false,
                 at: 0,
             }],
             ..RulesReviewList::default()

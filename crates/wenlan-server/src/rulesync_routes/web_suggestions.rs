@@ -605,20 +605,14 @@ fn check_skill(name: &str, skill_md: &str) -> Result<(String, Checked)> {
     ))
 }
 
-/// What a `SKILL.md` a card proposes must hold, whether the app wrote it
-/// or Wenlan merged it.
-fn check_skill_text(name: &str, text: &str) -> Result<(), WebRefusal> {
-    if text.len() > MAX_CONTENT_BYTES {
-        return Err(WebRefusal::TOO_LARGE);
-    }
-    if text.is_empty() {
-        return Err(WebRefusal::EMPTY);
-    }
+/// What any text file of a skill may not hold: a key, text the person could
+/// not see, or code that runs by itself.
+fn check_file_text(path: &str, text: &str) -> Result<(), WebRefusal> {
     if contains_credential_bytes(text.as_bytes()) {
         return Err(WebRefusal::CREDENTIAL);
     }
     let shown = [SkillFile {
-        path: "SKILL.md".into(),
+        path: path.into(),
         bytes: text.as_bytes().to_vec(),
     }];
     // A preview marks a zero-width character instead of hiding it; a web
@@ -628,9 +622,52 @@ fn check_skill_text(name: &str, text: &str) -> Result<(), WebRefusal> {
     {
         return Err(WebRefusal::HIDDEN);
     }
-    if skill_registry::is_runnable("SKILL.md", text.as_bytes()) {
+    if skill_registry::is_runnable(path, text.as_bytes()) {
         return Err(WebRefusal::RUNNABLE);
     }
+    Ok(())
+}
+
+/// The checks a change made to a skill's files must pass to go on without a
+/// question (UX-SKILL-47): each changed file is readable text that holds no
+/// key, nothing hidden and nothing that runs, and adds no script or command
+/// the file did not already have.
+pub(crate) fn plain_skill_files(
+    name: &str,
+    before: &SkillFiles,
+    after: &SkillFiles,
+) -> Result<(), WebRefusal> {
+    for (path, bytes) in after {
+        if before.get(path) == Some(bytes) {
+            continue;
+        }
+        let Ok(text) = std::str::from_utf8(bytes) else {
+            return Err(WebRefusal::RUNNABLE);
+        };
+        if path == Path::new("SKILL.md") {
+            check_skill_text(name, text)?;
+        } else {
+            check_file_text(&path.to_string_lossy(), text)?;
+        }
+        let earlier = before
+            .get(path)
+            .map(|bytes| String::from_utf8_lossy(bytes).into_owned())
+            .unwrap_or_default();
+        check_skill_code(&earlier, text)?;
+    }
+    Ok(())
+}
+
+/// What a `SKILL.md` a card proposes must hold, whether the app wrote it
+/// or Wenlan merged it.
+fn check_skill_text(name: &str, text: &str) -> Result<(), WebRefusal> {
+    if text.len() > MAX_CONTENT_BYTES {
+        return Err(WebRefusal::TOO_LARGE);
+    }
+    if text.is_empty() {
+        return Err(WebRefusal::EMPTY);
+    }
+    check_file_text("SKILL.md", text)?;
     let named = skill_registry::front_matter_field(text, "name");
     let described = skill_registry::front_matter_field(text, "description")
         .is_some_and(|line| !line.is_empty() && !line.contains(['\n', '\r']));

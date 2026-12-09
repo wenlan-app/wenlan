@@ -578,13 +578,56 @@ pub(super) fn skill_proposal_summary(proposal: &SkillProposal) -> String {
     )
 }
 
+/// One plain line for a waiting skill, with the start of its ID: what the
+/// lists show. The changes and the text come with the ID, on request.
+pub(super) fn skill_proposal_line(proposal: &SkillProposal) -> String {
+    let id: String = proposal.id.chars().take(8).collect();
+    let name = one_line(&proposal.name);
+    let what = match &proposal.origin {
+        SkillProposalOrigin::Agent { .. } => {
+            let (change, by) = (
+                proposal.changes.is_some(),
+                if proposal.from_web {
+                    "from a web AI app"
+                } else {
+                    "by an AI tool on this computer"
+                },
+            );
+            if change {
+                format!("change suggested {by}")
+            } else {
+                format!("new skill suggested {by}")
+            }
+        }
+        SkillProposalOrigin::Tool { tool } => {
+            format!("changed in the {} skills folder", tool.display_name())
+        }
+        SkillProposalOrigin::Delivery { tool } => {
+            format!("ready to send to {}", tool.display_name())
+        }
+    };
+    let mut line = format!("{}  {name}: {what}\n", one_line(&id));
+    if !proposal.also_saved_by.is_empty() {
+        line.push_str(&format!(
+            "  {} saved a different version too: you choose.\n",
+            proposal
+                .also_saved_by
+                .iter()
+                .map(|agent| one_line(agent))
+                .collect::<Vec<_>>()
+                .join(" and ")
+        ));
+    }
+    line
+}
+
 fn pending_skills_for_a_person(pending: &SkillProposalsResponse) -> String {
     if pending.proposals.is_empty() {
         return "No skill proposals are waiting for review.\n".into();
     }
     let mut out = String::new();
     for proposal in &pending.proposals {
-        out.push_str(&skill_proposal_summary(proposal));
+        out.push_str(&skill_proposal_line(proposal));
     }
     out.push_str("\nReview with `wenlan rules review <id> <all-tools|tool-only|dismiss>`.\n");
     out
@@ -810,6 +853,14 @@ fn preview_for_a_person(preview: &SkillPreview) -> String {
 fn push_skill_preview_files(out: &mut String, files: &[SkillPreviewFile]) {
     for file in files {
         out.push_str(&format!("\n----- {} -----\n", file_label(&file.path)));
+        // A change to a held skill shows only the lines that change.
+        if let Some(diff) = file.diff.as_deref() {
+            out.push_str(&printable(diff));
+            if !diff.ends_with('\n') {
+                out.push('\n');
+            }
+            continue;
+        }
         match file.text.as_deref() {
             Some(text) => {
                 // A byte-order mark at the very start is no part of what the
@@ -1555,6 +1606,8 @@ mod tests {
             base_changed: false,
             base_conflict: false,
             reaches_tools: Vec::new(),
+            also_saved_by: Vec::new(),
+            from_web: false,
             changes: Some(SkillProposalChanges {
                 removed: vec!["examples/old.md".into()],
                 permissions: Vec::new(),

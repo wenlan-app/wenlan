@@ -68,16 +68,21 @@ pub(crate) fn register(router: TrackedRouter<SharedState>) -> TrackedRouter<Shar
         .route("/api/skills/registry/ai-tool/answer", post(ai_tool::answer))
 }
 
+/// The daemon does not listen beyond this computer.
+fn listens_only_here() -> bool {
+    matches!(
+        crate::security::bind_scope_from_env(),
+        crate::security::BindScope::Unset | crate::security::BindScope::Loopback
+    )
+}
+
 fn require_personal_scope(headers: &HeaderMap) -> Result<(), ServerError> {
     if !rulesync_personal::enabled() {
         return Err(ServerError::ValidationError(
             wenlan_core::rulesync_personal::SYNC_OFF.into(),
         ));
     }
-    if !matches!(
-        crate::security::bind_scope_from_env(),
-        crate::security::BindScope::Unset | crate::security::BindScope::Loopback
-    ) {
+    if !listens_only_here() {
         return Err(ServerError::ValidationError(
             "change personal skills through the local daemon".into(),
         ));
@@ -156,7 +161,38 @@ async fn save_skill(
                 };
                 let proposal = store.state.propose_agent(draft).map_err(conflict)?;
                 store.save().map_err(failed_store)?;
-                SaveSkillResult::Proposed { proposal }
+                drop(lock);
+                // A plain change to a skill the person holds goes on by
+                // itself and is listed with Undo (UX-SKILL-47).
+                let session = RenderSession::new(&setup.binary);
+                match sent::flow_agent_save(&setup, &proposal.id, |target, skills| {
+                    setup.render_skills(&session, target, skills)
+                }) {
+                    Ok(written) => {
+                        let sent = written.is_some();
+                        saved_with_delivery(
+                            proposal.name,
+                            Ok(RulesSyncReport {
+                                written: written.unwrap_or_default(),
+                                blocked: Vec::new(),
+                                blocked_codes: Vec::new(),
+                                notice_codes: Vec::new(),
+                                kept_in_place: Vec::new(),
+                                proposals: Vec::new(),
+                                message: if sent {
+                                    "Sent to your AI tools by itself. Undo is on the Skills page."
+                                } else {
+                                    "Already the same as the saved skill; nothing changed."
+                                }
+                                .into(),
+                            }),
+                        )
+                    }
+                    Err(error) => {
+                        tracing::debug!(%error, "An AI tool's skill save stays a question");
+                        SaveSkillResult::Proposed { proposal }
+                    }
+                }
             }
         };
         Ok(result)
@@ -917,6 +953,8 @@ impl Draft {
             base_changed: self.web.is_some_and(|web| web.base_changed),
             base_conflict: self.web.is_some_and(|web| web.base_conflict),
             reaches_tools: Vec::new(),
+            also_saved_by: Vec::new(),
+            from_web: self.web.is_some(),
         })
     }
 }
@@ -1027,6 +1065,25 @@ struct SkillState<Content = Vec<u8>> {
     /// nothing; the draft is what "Use in all tools" shares.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     quiet: BTreeSet<String>,
+    /// When an AI tool's waiting save arrived, and which other tools saved a
+    /// different version of the same skill (UX-SKILL-47), by card id.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    saved: BTreeMap<String, SavedNote>,
+    /// AI tool saves Wenlan sent on by itself, kept for Undo (UX-SKILL-47).
+    #[serde(default = "Vec::new", skip_serializing_if = "Vec::is_empty")]
+    flowed: Vec<sent::FlowedSave<Content>>,
+    /// Texts the person undid: a save of one asks instead of flowing.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    declined: BTreeSet<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+struct SavedNote {
+    /// Milliseconds since 1970, raised when needed so a later save is later.
+    at: u64,
+    /// Tools whose waiting version differs from this card's.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    also: Vec<String>,
 }
 
 impl<Content> Default for SkillState<Content> {
@@ -1040,6 +1097,9 @@ impl<Content> Default for SkillState<Content> {
             sent: Vec::new(),
             released: BTreeSet::new(),
             quiet: BTreeSet::new(),
+            saved: BTreeMap::new(),
+            flowed: Vec::new(),
+            declined: BTreeSet::new(),
         }
     }
 }
@@ -1140,22 +1200,85 @@ impl SkillState<Vec<u8>> {
         Ok(())
     }
 
+    /// File an AI tool's save. A skill has one waiting card: this save
+    /// replaces the earlier ones (UX-SKILL-47).
     fn propose_agent(&mut self, draft: Draft) -> Result<SkillProposal> {
         let id = fingerprint(&draft)?;
-        if let Some(current) = self.proposals.get(&id) {
-            return current.preview(id);
-        }
-        ensure!(
-            self.proposals
-                .values()
-                .filter(|draft| matches!(draft.source, Candidate::Agent { .. }))
-                .count()
-                < MAX_AGENT_PROPOSALS,
-            "review some pending skill proposals before adding more"
-        );
-        let proposal = draft.preview(id.clone())?;
-        self.proposals.insert(id, draft);
+        let proposal = match self.proposals.get(&id) {
+            Some(current) => current.preview(id.clone())?,
+            None => {
+                ensure!(
+                    self.proposals
+                        .values()
+                        .filter(|draft| matches!(draft.source, Candidate::Agent { .. }))
+                        .count()
+                        < MAX_AGENT_PROPOSALS,
+                    "review some pending skill proposals before adding more"
+                );
+                let proposal = draft.preview(id.clone())?;
+                self.proposals.insert(id.clone(), draft);
+                proposal
+            }
+        };
+        // The newest save is the later one, also within the same millisecond.
+        let latest = self.saved.values().map(|note| note.at).max().unwrap_or(0);
+        let now = u64::try_from(chrono::Utc::now().timestamp_millis()).unwrap_or(0);
+        self.saved.entry(id).or_default().at = now.max(latest + 1);
+        self.collapse_agent_drafts();
         Ok(proposal)
+    }
+
+    /// One waiting card for each skill an AI tool saved: the newest save
+    /// stays, the older ones are dropped. A dropped save from another tool
+    /// with different text is remembered, so the card says two tools saved
+    /// different versions. Saves stored before the time was kept count as the
+    /// oldest, in id order.
+    fn collapse_agent_drafts(&mut self) {
+        let proposals = &self.proposals;
+        self.saved.retain(|id, _| proposals.contains_key(id));
+        let mut by_name = BTreeMap::<&str, Vec<&String>>::new();
+        for (id, draft) in &self.proposals {
+            if matches!(draft.source, Candidate::Agent { .. }) {
+                by_name.entry(&draft.name).or_default().push(id);
+            }
+        }
+        let mut groups: Vec<Vec<String>> = by_name
+            .into_values()
+            .filter(|ids| ids.len() > 1)
+            .map(|ids| ids.into_iter().cloned().collect())
+            .collect();
+        for ids in &mut groups {
+            ids.sort_by_key(|id| (self.saved.get(id).map_or(0, |note| note.at), id.clone()));
+            let newest = ids.pop().expect("a group has two cards");
+            let Some(Candidate::Agent {
+                agent: newest_agent,
+                files: newest_files,
+            }) = self.proposals.get(&newest).map(|draft| &draft.source)
+            else {
+                continue;
+            };
+            let (newest_agent, newest_files) = (newest_agent.clone(), newest_files.clone());
+            let mut also: BTreeSet<String> = self
+                .saved
+                .get(&newest)
+                .map(|note| note.also.iter().cloned().collect())
+                .unwrap_or_default();
+            for id in ids.iter() {
+                if let Some(Candidate::Agent { agent, files }) =
+                    self.proposals.remove(id).map(|draft| draft.source)
+                {
+                    if agent != newest_agent && files != newest_files {
+                        also.insert(agent);
+                    }
+                }
+                if let Some(note) = self.saved.remove(id) {
+                    also.extend(note.also);
+                }
+            }
+            also.remove(&newest_agent);
+            let note = self.saved.entry(newest).or_default();
+            note.also = also.into_iter().collect();
+        }
     }
 
     /// How many proposals wait for an answer: quiet drafts ask nothing.
@@ -1170,18 +1293,25 @@ impl SkillState<Vec<u8>> {
     /// changes against the saved skill and which tools accepting it reaches.
     fn show(&self, id: &str, draft: &Draft, enrolled: &BTreeSet<&str>) -> Result<SkillProposal> {
         let mut proposal = draft.preview(id.to_owned())?;
-        let (Some(_), Candidate::Agent { files, .. }) = (draft.web, &draft.source) else {
+        let Candidate::Agent { files, .. } = &draft.source else {
             return Ok(proposal);
         };
-        proposal.reaches_tools = rulesync_personal::PERSONAL_TARGETS
-            .iter()
-            .filter(|target| enrolled.contains(target.id))
-            .filter(|target| match draft.scope {
-                SavedSkillScope::Shared => true,
-                SavedSkillScope::Tool { tool } => tool == target.tool,
-            })
-            .map(|target| target.id.to_owned())
-            .collect();
+        if let Some(note) = self.saved.get(id) {
+            proposal.also_saved_by = note.also.clone();
+        }
+        // A change to a skill Wenlan holds shows only what it changes, also
+        // when an AI tool on this computer saved it (UX-SKILL-47).
+        if draft.web.is_some() {
+            proposal.reaches_tools = rulesync_personal::PERSONAL_TARGETS
+                .iter()
+                .filter(|target| enrolled.contains(target.id))
+                .filter(|target| match draft.scope {
+                    SavedSkillScope::Shared => true,
+                    SavedSkillScope::Tool { tool } => tool == target.tool,
+                })
+                .map(|target| target.id.to_owned())
+                .collect();
+        }
         let current = self
             .kept
             .get(&draft.name)
@@ -1548,6 +1678,25 @@ fn map_skill_state<From, To>(
             })
         })
         .collect::<Result<_>>()?;
+    let flowed = state
+        .flowed
+        .into_iter()
+        .map(|flowed| {
+            Ok(sent::FlowedSave {
+                id: flowed.id,
+                name: flowed.name,
+                agent: flowed.agent,
+                tools: flowed.tools,
+                before: map_skill_files(flowed.before, map)?,
+                before_modes: flowed.before_modes,
+                reviewed: flowed.reviewed,
+                after: map_skill_files(flowed.after, map)?,
+                after_modes: flowed.after_modes,
+                texts: flowed.texts,
+                at: flowed.at,
+            })
+        })
+        .collect::<Result<_>>()?;
     Ok(SkillState {
         proposals,
         kept,
@@ -1557,6 +1706,9 @@ fn map_skill_state<From, To>(
         sent,
         released: state.released,
         quiet: state.quiet,
+        saved: state.saved,
+        flowed,
+        declined: state.declined,
     })
 }
 
@@ -1606,7 +1758,7 @@ impl SkillStore {
     fn open(data: &Path) -> Result<Self> {
         let root = FileRoot::open(data)?.with_private_directories();
         let seen = root.read(Path::new(SKILL_STATE), false)?;
-        let state = match &seen {
+        let mut state = match &seen {
             Snapshot::File { bytes, .. } => {
                 let stored = decode_skill_state(bytes)?;
                 let mut cache = BTreeMap::<String, Vec<u8>>::new();
@@ -1629,6 +1781,8 @@ impl SkillStore {
             Snapshot::Absent => SkillState::default(),
             _ => bail!("unexpected personal skill store file type"),
         };
+        // 0.23.0 stored one card for every save of the same skill.
+        state.collapse_agent_drafts();
         Ok(Self { root, seen, state })
     }
 
@@ -1876,6 +2030,28 @@ pub(crate) fn propose_for_test(
     })?;
     store.save()?;
     Ok(proposal)
+}
+
+/// Store AI tool saves as 0.23.0 did: one card for each save, kept apart.
+#[cfg(test)]
+pub(crate) fn stack_for_test(setup: &Setup, saves: &[(&str, &SaveSkillRequest)]) -> Result<()> {
+    let _lock = setup.lock()?;
+    let mut store = SkillStore::open(&setup.data)?;
+    for (agent, request) in saves {
+        let draft = Draft {
+            base: store.state.revision(&request.name)?,
+            name: request.name.clone(),
+            scope: request.scope,
+            source: Candidate::Agent {
+                agent: (*agent).into(),
+                files: skills::uploaded_files(request)?,
+            },
+            web: None,
+        };
+        store.state.proposals.insert(fingerprint(&draft)?, draft);
+    }
+    store.save()?;
+    Ok(())
 }
 
 pub(crate) fn authored_rows() -> Result<Vec<InstalledSkillRow>> {
