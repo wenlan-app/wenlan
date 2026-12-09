@@ -778,6 +778,9 @@ pub struct UpdateConfigRequest {
     pub screen_capture_enabled: Option<bool>,
     #[serde(default)]
     pub remote_access_enabled: Option<bool>,
+    /// Surface for opening links: `app` or `web`. Omitted preserves; `""` clears.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub open_in: Option<String>,
     /// Anthropic model used for fast/routine tasks (e.g. classification, tagging).
     #[serde(default)]
     pub routine_model: Option<String>,
@@ -1374,6 +1377,16 @@ mod tests {
             serde_json::from_str(r#"{"everyday_source":"on_device","only_if_unset":true}"#)
                 .unwrap();
         assert_eq!(r.only_if_unset, Some(true));
+    }
+
+    #[test]
+    fn update_config_request_preserves_open_in_wire_value() {
+        let request: UpdateConfigRequest = serde_json::from_str(r#"{"open_in":"app"}"#).unwrap();
+        assert_eq!(request.open_in.as_deref(), Some("app"));
+        let clear: UpdateConfigRequest = serde_json::from_str(r#"{"open_in":""}"#).unwrap();
+        assert_eq!(clear.open_in.as_deref(), Some(""));
+        let omitted: UpdateConfigRequest = serde_json::from_str("{}").unwrap();
+        assert_eq!(omitted.open_in, None);
     }
 
     #[test]

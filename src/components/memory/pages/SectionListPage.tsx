@@ -15,8 +15,9 @@ import { howIWorkPageTitle, howIWorkSpaceName, isHowIWorkPage } from "../skills/
 import { RulesSetupSettings } from "../skills/RulesSetupSettings";
 import { isSkillItem, SpaceRulesWaiting, useSpaceRulesWaiting } from "../skills/RulesNeedYou";
 import { HELD_SKILLS_KEY, LOCAL_SKILLS_KEY } from "../skills/FindSkillsView";
+import { useTileListState } from "../skills/tileListMemory";
 import { SkillsList } from "../skills/SkillsList";
-import { overviewHasRules, RulesStoreList, storeRuleCount, useRulesOverview } from "../skills/RulesStoreList";
+import { overviewHasRules, RulesStoreList, rulesStoreReadable, storeRuleCount, teamHasRules, useHostTeamRules, useRulesOverview } from "../skills/RulesStoreList";
 import { reviewItemTools } from "../skills/RulesSetupReviews";
 import { targetAgentId } from "../skills/RulesToolsHeader";
 import { readHealth, useRulesSetup, useRulesSetupRead, useRulesSetupReview } from "../skills/useRulesSetup";
@@ -120,9 +121,9 @@ export function SectionListPage({
   // Stored rules stay visible after a restore turns delivery off: the store
   // still holds them, and the sidebar counts them.
   // Unreadable saved rules already say so above; the store has nothing to list.
-  const savedRulesUnreadable = !!rulesSetup?.notice_codes?.some((notice) => notice.code === "saved_rules_unreadable");
-  const showStore = section === "rules" && !!rulesSetup && !savedRulesUnreadable;
+  const showStore = section === "rules" && rulesStoreReadable(rulesSetup);
   const overview = useRulesOverview(showStore);
+  const teamRules = useHostTeamRules(showStore);
   const waitingReview = useRulesSetupReview(showStore || (section === "skills" && !!rulesSetup));
   const waitingSpaces = useSpaceRulesWaiting(section === "rules");
   const waitingReviewKeys = new Map<string, string>();
@@ -140,7 +141,8 @@ export function SectionListPage({
   const waitingSpaceIds = new Map(waitingSpaces.spaces.map((space) => [space.space_name, space.space_id]));
   // A busy refresh keeps the last overview; one that failed otherwise is out of date.
   const overviewData = showStore && readHealth(overview) === "failed" ? undefined : overview.data;
-  const storeHasRules = showStore && overviewHasRules(overviewData);
+  // The team's rules this computer hosts show as tiles too.
+  const storeHasRules = showStore && (overviewHasRules(overviewData) || teamHasRules(teamRules));
   // "No rules yet" waits for the overview, and never sits beside its load error.
   const storeSettledEmpty = !rulesSetupUnknown && (!showStore || (overviewData !== undefined && !storeHasRules));
   const pinnedPages = usePinnedPages();
@@ -348,6 +350,14 @@ export function SectionListPage({
   const shownPageRows = section === "skills" ? pageRows.filter((page) => !(page.status === "active" && skillNames.has(page.title))) : pageRows;
   const updateNames = readHealth(waitingReview) === "failed" ? [] : [...waitingReview.data?.updated ?? [], ...waitingReview.data?.sent ?? []].map((line) => line.name);
   const extraUpdates = new Set(updateNames.filter((name) => !skillNames.has(name)));
+  // One search for the Skills page: the list's box narrows its tiles and, while
+  // the box is on screen, the cards that need the person above them.
+  const skillListState = useTileListState("skills");
+  const showSkillList = ownSkills && heldRows.length + localLeft.length + extraUpdates.size > 0;
+  const skillSearch = showSkillList ? {
+    query: skillListState.query, clear: () => skillListState.setQuery(""),
+    describe: (name: string) => heldRows.find((skill) => skill.name === name)?.description ?? localLeft.find((skill) => skill.name === name)?.description,
+  } : undefined;
   const skillCount = ownSkills && heldSkills.isSuccess && sections.loaded ? heldRows.length + localLeft.length : null;
   // Skills · 37: the count the sidebar shows, once it is known.
   // Rules count the same way as the sidebar: each rules page, plus every rule the shared store hands out.
@@ -423,7 +433,7 @@ export function SectionListPage({
         </div>
       </header>
 
-      {rulesSetup && <RulesSetupSettings onSkills={section === "skills"} menuSlot={menuSlot} onOpenPageId={onOpenPageId}
+      {rulesSetup && <RulesSetupSettings onSkills={section === "skills"} skillSearch={skillSearch} menuSlot={menuSlot} onOpenPageId={onOpenPageId}
         onOpenSkills={onOpenSkills} />}
       {section === "rules" && <RulesReadState health={rulesRead.health} retry={rulesRead.retry} className="section-list-state"
         failed={t(rulesRead.hasData ? "rulesSetup.statusStale" : "rulesSetup.statusReadFailed")} />}
@@ -459,7 +469,7 @@ export function SectionListPage({
             pages={shownPageRows.map((page) => ({ page, label: page.status === "draft" && !page.title.trim() ? t("pages.overview.untitledDraft") : howIWorkPageTitle(page, t) }))}
             toolIds={rulesSetup?.tools?.map((tool) => tool.id)} waitingReviewKeys={waitingReviewKeys} waitingSpaceIds={waitingSpaceIds} openPage={openRow} openMenu={openMenuAt} />}
           {/* Every skill Wenlan holds, in its group; skill pages follow. */}
-          {ownSkills && heldRows.length + localLeft.length + extraUpdates.size > 0 && <SkillsList onOpen={(name) => onOpenSkill?.(name)} held={heldRows} local={localLeft} shareable={localHeld} toolIds={rulesSetup?.tools?.map((tool) => tool.id)} canUse={rulesRead.hasData && (!rulesSetup || rulesSetup.adopted)} reviewEnabled={!!rulesSetup} />}
+          {showSkillList && <SkillsList listState={skillListState} onOpen={(name) => onOpenSkill?.(name)} held={heldRows} local={localLeft} shareable={localHeld} toolIds={rulesSetup?.tools?.map((tool) => tool.id)} canUse={rulesRead.hasData && (!rulesSetup || rulesSetup.adopted)} reviewEnabled={!!rulesSetup} />}
           {folderCards.length > 0 && (
             <>
               <h2 className="section-list-label" id={`${id}-folders`}>{t("pages.folders.title")}</h2>

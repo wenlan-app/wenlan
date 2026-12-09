@@ -24,23 +24,36 @@ import { useTileListState } from "./tileListMemory";
 import { toolList } from "./rulesSetupText";
 import { dropAnswered, readHealth, refreshRulesSetup, useRulesSetupReview } from "./useRulesSetup";
 import { isSkillItem } from "./RulesNeedYou";
+import { reviewItemTitle } from "./RulesSetupReviews";
 import { TileUpdate } from "./SkillsNeedYou";
 import "./findSkills.css";
 
+/** The skill names a waiting answer is about: a new skill, a new version of it, or the skills a tool's edit touched. */
+export function reviewItemSkillNames(item: import("../../../lib/tauri").RulesReviewItem): string[] {
+  if (!isSkillItem(item)) return [];
+  if (item.kind === "skill_proposal") return [item.proposal.name];
+  if (item.kind === "skill_update") return [item.update.name];
+  if (item.kind !== "tool_edit") return [];
+  return item.card.files.flatMap((file) => {
+    const parts = file.replace(/\\/g, "/").split("/");
+    const index = parts.findIndex((part) => /^(skills|commands?|agents?|prompts)$/.test(part));
+    const candidate = parts[index + 1];
+    return index >= 0 && candidate ? [candidate.replace(/\.md$/i, "")] : [];
+  });
+}
+
 /** The answer still waiting for a skill: a new skill, a new version of it, or an edit a tool made to its folder. */
 export function waitingReview(data: { readonly items: readonly import("../../../lib/tauri").RulesReviewItem[] } | undefined, name: string) {
-  return data?.items.find((item) => {
-    if (!isSkillItem(item)) return false;
-    if (item.kind === "skill_proposal") return item.proposal.name === name;
-    if (item.kind === "skill_update") return item.update.name === name;
-    if (item.kind !== "tool_edit") return false;
-    return item.card.files.some((file) => {
-      const parts = file.replace(/\\/g, "/").split("/");
-      const index = parts.findIndex((part) => /^(skills|commands?|agents?|prompts)$/.test(part));
-      const candidate = parts[index + 1];
-      return index >= 0 && !!candidate && candidate.replace(/\.md$/i, "") === name;
-    });
-  });
+  return data?.items.find((item) => reviewItemSkillNames(item).includes(name));
+}
+
+/** Whether the search keeps a card that needs the person: by the card's title,
+ *  and by the same name and description a skill's tile is searched by, so a
+ *  tile the search keeps never loses the card its "Needs your answer" opens. */
+export function reviewItemMatches(query: string, title: string, item: import("../../../lib/tauri").RulesReviewItem, describe: (name: string) => string | null | undefined): boolean {
+  const names = reviewItemSkillNames(item);
+  if (matchesQuery(query, title, ...names)) return true;
+  return names.some((name) => matchesQuery(query, name, describe(name)));
 }
 
 /** What a press of "Use in all tools" did, in words. */
@@ -78,7 +91,7 @@ const toolsOf = (skill: HeldSkill) => {
   return [...seen.values()];
 };
 
-export function SkillsList({ onOpen, held, local = [], shareable = [], canUse = true, toolIds: knownTools = [], after, reviewEnabled = true }: {
+export function SkillsList({ onOpen, held, local = [], shareable = [], canUse = true, toolIds: knownTools = [], after, reviewEnabled = true, listState }: {
   /** Open a held skill as a tab. */
   readonly onOpen: (name: string) => void;
   readonly held: readonly HeldSkill[];
@@ -94,9 +107,12 @@ export function SkillsList({ onOpen, held, local = [], shareable = [], canUse = 
   readonly after?: ReactNode;
   /** Whether to read the review list (only when rules setup exists). */
   readonly reviewEnabled?: boolean;
+  /** The filters and search, when the page also narrows the cards above the list with them. */
+  readonly listState?: ReturnType<typeof useTileListState>;
 }) {
   const { t, i18n } = useTranslation();
-  const { filter, setFilter, place, setPlace, query, setQuery } = useTileListState("skills");
+  const ownState = useTileListState("skills");
+  const { filter, setFilter, place, setPlace, query, setQuery } = listState ?? ownState;
   const [used, setUsed] = useState<readonly string[]>([]);
   const [note, setNote] = useState<import("./RulesSetupReviews").ReviewNote>();
   const review = useRulesSetupReview(reviewEnabled);
@@ -139,6 +155,10 @@ export function SkillsList({ onOpen, held, local = [], shareable = [], canUse = 
   const visible = (shownFilter ? entries.filter(has(shownFilter)) : entries)
     .filter((entry) => inPlace(shownPlace, whereOf(entry), someOf(entry)))
     .filter((entry) => matchesQuery(query, entry.skill.name, entry.skill.description));
+  // A card above the tiles that the search found (a new skill has no tile yet) means something matched,
+  // unless a chip emptied the tiles: then the line stays, with its Clear search.
+  const describe = (name: string) => held.find((skill) => skill.name === name)?.description ?? local.find((skill) => skill.name === name)?.description;
+  const cardMatches = !!query.trim() && !shownFilter && shownPlace.kind === "all" && !!data && data.items.some((item) => isSkillItem(item) && reviewItemMatches(query, reviewItemTitle(t, item, data), item, describe));
   const usedNotes = used.flatMap((name) => {
     const skill = held.find((item) => item.name === name);
     return skill ? [<p key={name} className="find-skills-muted skills-list-used" role="status">{usedNoteText(t, i18n.resolvedLanguage, skill)}</p>] : [];
@@ -158,7 +178,7 @@ export function SkillsList({ onOpen, held, local = [], shareable = [], canUse = 
             source={canUse ? shareable.find((skill) => skill.name === entry.skill.name && !skill.tooLarge) : undefined} onUsed={() => setUsed((names) => [...names, entry.skill.name])} />
           : <LocalSkillItem key={`local-${entry.skill.name}-${entry.skill.tool ?? ""}`} skill={entry.skill} waiting={waiting(entry.skill.name)} canUse={canUse} onUsed={() => setUsed((names) => [...names, entry.skill.name])} />)}
       </ul>
-      {visible.length === 0 && entries.length > 0 && <p className="skills-list-none" role="status">{query.trim() ? t("rulesSetup.skillList.searchNone", { query: query.trim() }) : t("rulesSetup.where.none")}</p>}
+      {visible.length === 0 && entries.length > 0 && !cardMatches && <p className="skills-list-none" role="status">{query.trim() ? t("rulesSetup.skillList.searchNone", { query: query.trim() }) : t("rulesSetup.where.none")}{query.trim() && <> <button type="button" className="rules-need-link" onClick={() => setQuery("")}>{t("rulesSetup.where.clearSearch")}</button></>}</p>}
       {after}
     </section>
       {!shownFilter && shownPlace.kind === "all" && !query.trim() && otherUpdates.length > 0 && <ul className="skills-list-tiles skills-other-updates" aria-label={t("rulesSetup.skillList.otherUpdates")}>

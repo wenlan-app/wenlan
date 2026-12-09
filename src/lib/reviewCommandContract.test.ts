@@ -44,6 +44,10 @@ const OUTSIDE_THE_REVIEW_SURFACE: readonly string[] = [
   "remove_page_look",
   "restore_page_look",
   "report_page_look_error",
+  // "Open in" decides where the menu-bar icon opens Wenlan; Review has no
+  // icon, and the setting row shows its unavailable state there.
+  "get_open_in",
+  "set_open_in",
   // The fixture sets nothing aside, so home never offers "Try again".
   "release_set_aside_material",
   // Sharing needs a real cloud folder and a second Wenlan; the fixture lists

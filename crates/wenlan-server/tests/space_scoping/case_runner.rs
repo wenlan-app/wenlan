@@ -445,13 +445,14 @@ pub fn assert_wave_4_knowledge_catalog_contract() {
     // answer) adds two more Global routes; answering an AI tool's saved
     // skill there (waiting and answer) adds two more; showing and taking an
     // adopted skill's new version adds two more; undoing one Wenlan took adds one more;
-    // the daemon-owned Remote Link status and control routes add two more.
-    assert_eq!(rows.len(), 210);
+    // the daemon-owned Remote Link status and control routes add two more;
+    // the team owner's shared Rules read, share and take back add three more.
+    assert_eq!(rows.len(), 213);
     assert_eq!(
         rows.iter()
             .filter(|row| row.scope_binding == ScopeBinding::Global)
             .count(),
-        87
+        90
     );
     assert_eq!(
         rows.iter()
@@ -495,7 +496,7 @@ pub fn assert_global_executed_keys(executed: impl IntoIterator<Item = (Method, &
     let executed = executed.into_iter().collect::<Vec<_>>();
     let unique = executed.iter().copied().collect::<BTreeSet<_>>();
 
-    assert_eq!(expected.len(), 87, "Global route catalog count drifted");
+    assert_eq!(expected.len(), 90, "Global route catalog count drifted");
     assert_eq!(
         unique.len(),
         executed.len(),

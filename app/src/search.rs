@@ -256,6 +256,18 @@ pub async fn get_setup_completed(state: tauri::State<'_, State>) -> Result<bool,
 }
 
 #[tauri::command]
+pub async fn get_open_in(state: tauri::State<'_, State>) -> Result<Option<String>, String> {
+    let client = { state.read().await.client.clone() };
+    Ok(client.get_config().await?.open_in)
+}
+
+#[tauri::command]
+pub async fn set_open_in(state: tauri::State<'_, State>, open_in: String) -> Result<(), String> {
+    let client = { state.read().await.client.clone() };
+    client.set_open_in(open_in).await
+}
+
+#[tauri::command]
 pub async fn get_background_ai_enabled(state: tauri::State<'_, State>) -> Result<bool, String> {
     let client = { state.read().await.client.clone() };
     client.background_ai_enabled().await
@@ -4028,6 +4040,56 @@ pub async fn team_library_sent(
     daemon_client(&state)
         .await
         .team_library_sent(kind, &id)
+        .await
+}
+
+#[tauri::command]
+pub async fn team_rules_shared(
+    state: tauri::State<'_, State>,
+) -> Result<wenlan_types::team::TeamRulesShared, String> {
+    daemon_client(&state).await.team_rules_shared().await
+}
+
+#[tauri::command]
+pub async fn team_rules_share(
+    state: tauri::State<'_, State>,
+    space: String,
+    heading: String,
+    head: Option<String>,
+    text: String,
+) -> Result<wenlan_types::team::TeamRulesHostDecision, String> {
+    daemon_client(&state)
+        .await
+        .team_rules_share(
+            "share",
+            &wenlan_types::team::TeamRulesShareRequest {
+                space,
+                heading,
+                head,
+                text: Some(text),
+            },
+        )
+        .await
+}
+
+#[tauri::command]
+pub async fn team_rules_unshare(
+    state: tauri::State<'_, State>,
+    space: String,
+    heading: String,
+    head: Option<String>,
+) -> Result<wenlan_types::team::TeamRulesHostDecision, String> {
+    daemon_client(&state)
+        .await
+        .team_rules_share(
+            "unshare",
+            &wenlan_types::team::TeamRulesShareRequest {
+                space,
+                heading,
+                head,
+                text: None,
+            },
+        )
         .await
 }
 

@@ -7,12 +7,13 @@ import {
   adoptRulesSetup, daemonErrorMessage, previewRulesAdoption, previewUseSharedAgain, restoreRulesSetup, applySharedRulesAgain, syncRulesSetup, getRulesDelivery,
   type RulesAdoptionPlan, type RulesSetupNotice, type RulesSetupStatus, type RulesSyncReport,
 } from "../../../lib/tauri";
-import { RulesNeedYou, answerableRows, isSkillItem, needRows, skillAnswersHoldingRules, skillNeedRows, useSpaceRulesWaiting, type NeedToolRow } from "./RulesNeedYou";
+import { RulesNeedYou, answerableRows, isSkillItem, needRows, skillAnswersHoldingRules, skillNeedRows, useSpaceRulesWaiting, type NeedRow, type NeedToolRow } from "./RulesNeedYou";
 import { RulesReadState } from "./RulesReadState";
 import { UpdatedLines } from "./SkillsNeedYou";
 import { ConfirmDialog } from "../../ConfirmDialog";
 import { Button } from "../settings/primitives";
-import { SettingsChanges, reviewItemTools } from "./RulesSetupReviews";
+import { SettingsChanges, reviewItemTitle, reviewItemTools } from "./RulesSetupReviews";
+import { reviewItemMatches } from "./SkillsList";
 import { RulesToolsHeader, ToolMark } from "./RulesToolsHeader";
 import { OverflowMenu } from "../page/OverflowMenu";
 import { isWebBuild } from "../../../web/runtime";
@@ -25,6 +26,8 @@ import "./rulesSetup.css";
 
 interface RulesSetupSettingsProps {
   readonly onSkills?: boolean;
+  /** Skills: the list's search, which narrows these cards too while its box is on screen. */
+  readonly skillSearch?: { readonly query: string; readonly clear: () => void; readonly describe: (name: string) => string | null | undefined };
   /** Where the "⋯" menu goes, beside New in the page header. */
   readonly menuSlot?: HTMLElement | null;
   /** Rules page: opens a page a Space's suggested rule came from. */
@@ -33,13 +36,13 @@ interface RulesSetupSettingsProps {
   readonly onOpenSkills?: () => void;
 }
 
-export function RulesSetupSettings({ onSkills = false, menuSlot, onOpenPageId, onOpenSkills }: RulesSetupSettingsProps = {}) {
+export function RulesSetupSettings({ onSkills = false, menuSlot, onOpenPageId, onOpenSkills, skillSearch }: RulesSetupSettingsProps = {}) {
   const status = useRulesSetup();
-  return status ? <EnabledRulesSetupSettings status={status} onSkills={onSkills} menuSlot={menuSlot} onOpenPageId={onOpenPageId}
+  return status ? <EnabledRulesSetupSettings status={status} onSkills={onSkills} skillSearch={skillSearch} menuSlot={menuSlot} onOpenPageId={onOpenPageId}
     onOpenSkills={onOpenSkills} /> : null;
 }
 
-function EnabledRulesSetupSettings({ status, onSkills, menuSlot, onOpenPageId, onOpenSkills }: RulesSetupSettingsProps & { readonly status: RulesSetupStatus; readonly onSkills: boolean }) {
+function EnabledRulesSetupSettings({ status, onSkills, menuSlot, onOpenPageId, onOpenSkills, skillSearch }: RulesSetupSettingsProps & { readonly status: RulesSetupStatus; readonly onSkills: boolean }) {
   const { t, i18n } = useTranslation();
   const client = useQueryClient();
   // Rules and Skills each hold one list of what waits for the person, with
@@ -148,8 +151,17 @@ function EnabledRulesSetupSettings({ status, onSkills, menuSlot, onOpenPageId, o
   // and the Spaces and held tools still show; a busy Spaces read marks only
   // its own row.
   const listKnown = reviewData !== undefined || reviewHealth === "failed";
-  const rows = !listKnown ? [] : rulesPage ? needRows(reviewData, spaces, toolRows, spacesRead) : skillNeedRows(reviewData);
-  const pill = statusStale ? 0 : answerableRows(rows);
+  const skillQuery = rulesPage ? "" : skillSearch?.query ?? "";
+  const allRows: NeedRow[] = !listKnown ? [] : rulesPage ? needRows(reviewData, spaces, toolRows, spacesRead) : skillNeedRows(reviewData);
+  // On Skills the search box narrows these cards too, by the title each card shows.
+  const rows = rulesPage || !skillQuery.trim() || !reviewData ? allRows : allRows.flatMap((row): NeedRow[] => {
+    const shows = (item: Parameters<typeof reviewItemTitle>[1]) => reviewItemMatches(skillQuery, reviewItemTitle(t, item, reviewData), item, skillSearch?.describe ?? (() => undefined));
+    if (row.kind === "item") return shows(row.item) ? [row] : [];
+    if (row.kind === "updates") { const items = row.items.filter(shows); return items.length ? [{ ...row, items }] : []; }
+    return [row];
+  });
+  // The pill keeps counting everything that waits, whatever the search shows.
+  const pill = statusStale ? 0 : answerableRows(allRows);
   // A rules change held back by a skill answer says so once, and opens Skills.
   const skillHold = rulesPage ? skillAnswersHoldingRules(reviewData) : undefined;
   // On the Rules page Sync now follows the daemon's own answer: a sync is
@@ -181,7 +193,11 @@ function EnabledRulesSetupSettings({ status, onSkills, menuSlot, onOpenPageId, o
   }
   const openReview = (toolId?: string) => {
     if (toolId && onlySkills.has(toolId) && onOpenSkills) onOpenSkills();
-    else setFocusTool(toolId ?? null);
+    else {
+      // A tool's review opens its card, so a search that hides it is cleared first.
+      if (skillQuery.trim()) skillSearch?.clear();
+      setFocusTool(toolId ?? null);
+    }
   };
   const focused = useCallback(() => setFocusTool(null), []);
   const list = <>
@@ -226,7 +242,7 @@ function EnabledRulesSetupSettings({ status, onSkills, menuSlot, onOpenPageId, o
             {(status.adopted && managed.length > 0 ? managed : tools).map((tool) => <ToolMark key={tool.id} id={tool.id} badge={(rulesSetupName(tool.name) || "?").slice(0, 1)} />)}
           </span>}
           <span>{toolsLine}</span>
-          {/* The pill counts exactly the rows of the list below it. */}
+          {/* The pill counts every row that waits, also while the Skills search narrows the list below it. */}
           {pill > 0 && <span className="rules-need-pill">{t("rulesSetup.need.pill", { count: pill })}</span>}
           <svg className="rules-setup-line-caret" aria-hidden="true" focusable="false" viewBox="0 0 12 12" width="12" height="12">
             <path d="M4.5 2.5 8 6l-3.5 3.5" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />

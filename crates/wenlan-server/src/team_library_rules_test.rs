@@ -10,7 +10,7 @@ use super::*;
 use crate::rulesync_checkout_local::tests::Fixture as Checkout;
 use crate::rulesync_layers::tests::REMOTE;
 use wenlan_core::team_library::LibraryError;
-use wenlan_types::team::TeamRulesHostProposeRequest;
+use wenlan_types::team::{TeamRulesHostDecision, TeamRulesHostProposeRequest};
 use wenlan_types::team_library::{TeamGroup, TeamTerminalAction, TeamTerminalReply};
 
 const SPACE_TEXT: &str = "- Ship each Roadmap change behind a flag.";
@@ -863,4 +863,672 @@ async fn team_library_hosted_space_with_a_key_like_name_is_skipped() {
         text.contains(SPACE_TEXT) && !text.contains("reset-flow"),
         "{text}"
     );
+}
+
+// ── Sharing one of the person's own rule groups ────────────────────────
+
+/// The person's own shared rules, as their Rules page reads them.
+const PERSONAL: &str = "# My rules\n\n## Writing\n- Keep it short. <!-- a private note -->\n```md\n## not a heading\n```\n\n## 寫作：語氣 & \"quotes\" (v2)\n- 用短句。\n  - Nested.\n\n## Review\n- Read the diff twice.\n\n## Deploy\n- api-key: w79wxza928af410e9c4f36xdpycb01h6\n";
+
+const WRITING: &str = "## Writing\n\n- Keep it short. \n```md\n## not a heading\n```\n";
+
+fn share_request(
+    space: &str,
+    heading: &str,
+    head: Option<String>,
+) -> wenlan_types::team::TeamRulesShareRequest {
+    wenlan_types::team::TeamRulesShareRequest {
+        space: space.into(),
+        heading: heading.into(),
+        head,
+        text: Some(seen_text(PERSONAL, heading)),
+    }
+}
+
+/// The text the person's tile for `heading` shows in `personal`, as the
+/// screens send it with a share ("" when there is no such tile).
+fn seen_text(personal: &str, heading: &str) -> String {
+    rulesync_team::rule_groups(personal)
+        .into_iter()
+        .find(|group| group.heading.as_deref() == Some(heading))
+        .map(|group| group.body)
+        .unwrap_or_default()
+}
+
+impl Host {
+    /// Shares as the screens do: with the page's head from a fresh read.
+    fn share(&self, space: &str, heading: &str) -> Result<TeamRulesHostDecision, ServerError> {
+        let head = self.head(space);
+        rules::share_at(
+            self.settings(),
+            PERSONAL,
+            &share_request(space, heading, head),
+        )
+    }
+
+    fn unshare(&self, space: &str, heading: &str) -> Result<TeamRulesHostDecision, ServerError> {
+        let head = self.head(space);
+        rules::unshare_at(self.settings(), &share_request(space, heading, head))
+    }
+
+    fn scope(&self, space: &str) -> Option<wenlan_types::team::TeamRulesSharedScope> {
+        rules::shared_at(self.settings())
+            .unwrap()
+            .scopes
+            .into_iter()
+            .find(|scope| scope.space == space)
+    }
+
+    /// The approved text of `space`'s page, as the share picker reads it.
+    fn approved(&self, space: &str) -> Option<String> {
+        self.scope(space).map(|scope| scope.markdown)
+    }
+
+    /// The approved version of `space`'s page the picker read.
+    fn head(&self, space: &str) -> Option<String> {
+        self.scope(space).and_then(|scope| scope.head)
+    }
+}
+
+/// The status, `code` and sentence of a coded refusal.
+fn coded(error: ServerError) -> (StatusCode, String, String) {
+    match error {
+        ServerError::Structured { status, body } => (
+            status,
+            body["code"].as_str().unwrap_or_default().to_string(),
+            body["error"].as_str().unwrap_or_default().to_string(),
+        ),
+        other => panic!("expected a coded refusal, got {other:?}"),
+    }
+}
+
+/// The owner's first share makes the team-wide page, which did not exist:
+/// one yes proposes and accepts, the page holds exactly what the person's
+/// tile shows (no comment), and nothing waits for a decision.
+#[tokio::test]
+async fn team_rules_share_onto_an_empty_team_page() {
+    let h = host().await;
+    let page = h.rules_dir().join(rulesync_team::SPACE);
+    assert!(!page.exists(), "the team-wide page is not made by a read");
+    let before = h.scope(rulesync_team::SPACE).unwrap();
+    assert_eq!((before.markdown.as_str(), before.head), ("", None));
+    let decision = h.share(rulesync_team::SPACE, "Writing").unwrap();
+    assert!(decision.accepted);
+    assert_eq!(decision.space, rulesync_team::SPACE);
+    assert_eq!(
+        decision.note.as_deref(),
+        Some(rulesync_team::UNBOUND_TEAM_NOTE)
+    );
+    assert!(page.is_dir());
+    let after = h.scope(rulesync_team::SPACE).unwrap();
+    assert!(after.head.is_some());
+    assert_eq!(after.markdown, WRITING);
+    let groups = rulesync_team::rule_groups(&after.markdown);
+    assert_eq!(
+        groups
+            .iter()
+            .map(|group| group.heading.as_deref())
+            .collect::<Vec<_>>(),
+        [Some("Writing")]
+    );
+    assert!(!after.markdown.contains("private note"));
+    assert!(rules::proposals_at(h.settings()).unwrap().is_empty());
+}
+
+/// The same heading already on the page is refused, and the page's files
+/// stay byte for byte.
+#[tokio::test]
+async fn team_rules_share_refuses_a_heading_already_there() {
+    let h = host().await;
+    h.share(rulesync_team::SPACE, "Writing").unwrap();
+    let before = files_under(&h.rules_dir());
+    let (status, code, message) = coded(h.share(rulesync_team::SPACE, "Writing").unwrap_err());
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(code, "already_shared");
+    assert_eq!(
+        message,
+        "The team's Rules everywhere already have a rule called \"Writing\". Give your rule another heading, or share it in another place."
+    );
+    // A request made from a read before that share is refused as changed.
+    let (status, code, message) = coded(
+        rules::share_at(
+            h.settings(),
+            PERSONAL,
+            &share_request(rulesync_team::SPACE, "Review", None),
+        )
+        .unwrap_err(),
+    );
+    assert_eq!((status, code.as_str()), (StatusCode::CONFLICT, "changed"));
+    assert!(
+        message.contains("changed since you opened them"),
+        "{message}"
+    );
+    assert_eq!(files_under(&h.rules_dir()), before);
+}
+
+/// A Space's page and the team-wide page are apart: the same group can be
+/// on both, and taking it off one leaves the other.
+#[tokio::test]
+async fn team_rules_share_on_a_space_page_and_the_team_wide_page() {
+    let h = host().await;
+    h.create_space("Roadmap").await;
+    assert_eq!(h.approved("Roadmap").as_deref(), Some(""));
+    let decision = h.share("Roadmap", "Writing").unwrap();
+    assert_eq!(decision.space, "Roadmap");
+    assert_eq!(
+        decision.note.as_deref(),
+        Some(rulesync_team::UNBOUND_SPACE_NOTE)
+    );
+    h.share(rulesync_team::SPACE, "Writing").unwrap();
+    assert_eq!(h.approved("Roadmap").unwrap(), WRITING);
+    assert_eq!(h.approved(rulesync_team::SPACE).unwrap(), WRITING);
+    h.unshare("Roadmap", "Writing").unwrap();
+    assert_eq!(h.approved("Roadmap").as_deref(), Some(""));
+    assert_eq!(h.approved(rulesync_team::SPACE).unwrap(), WRITING);
+    let (status, code, message) = coded(h.unshare("Roadmap", "Writing").unwrap_err());
+    assert_eq!(
+        (status, code.as_str()),
+        (StatusCode::CONFLICT, "not_shared")
+    );
+    assert_eq!(
+        message,
+        "\"Writing\" is not shared with the team in \"Roadmap\"."
+    );
+}
+
+/// A heading in Chinese with punctuation and quotes, and a code block whose
+/// line looks like a heading, go across as the tile shows them; taking one
+/// back leaves its neighbours; sharing it again works.
+#[tokio::test]
+async fn team_rules_share_cjk_heading_and_take_back_between_neighbours() {
+    let h = host().await;
+    h.bind(&["Roadmap"]);
+    h.create_space("Roadmap").await;
+    let cjk = "寫作：語氣 & \"quotes\" (v2)";
+    for heading in ["Writing", cjk, "Review"] {
+        h.share("Roadmap", heading).unwrap();
+    }
+    let all = format!(
+        "{WRITING}\n## {cjk}\n\n- 用短句。\n  - Nested.\n\n## Review\n\n- Read the diff twice.\n"
+    );
+    assert_eq!(h.approved("Roadmap").unwrap(), all);
+    let mut checkout = h.checkout();
+    checkout.run();
+    let text = tool_file(&checkout).unwrap();
+    assert!(text.contains("- 用短句。"), "{text}");
+
+    h.unshare("Roadmap", cjk).unwrap();
+    assert_eq!(
+        h.approved("Roadmap").unwrap(),
+        format!("{WRITING}\n## Review\n\n- Read the diff twice.\n")
+    );
+    checkout.reload();
+    checkout.run();
+    let text = tool_file(&checkout).unwrap();
+    assert!(!text.contains("用短句"), "{text}");
+    assert!(text.contains("Read the diff twice."), "{text}");
+
+    h.share("Roadmap", cjk).unwrap();
+    assert!(h
+        .approved("Roadmap")
+        .unwrap()
+        .ends_with("- 用短句。\n  - Nested.\n"));
+    assert!(rules::proposals_at(h.settings()).unwrap().is_empty());
+}
+
+/// Refusals about the person's own rules come before anything is read or
+/// made on the team side: a rule that looks like a key, one not there, one
+/// there twice.
+#[tokio::test]
+async fn team_rules_share_refuses_the_persons_own_rule() {
+    let h = host().await;
+    let before = files_under(h.settings().parent().unwrap());
+    let (status, code, message) = coded(h.share(rulesync_team::SPACE, "Deploy").unwrap_err());
+    assert_eq!(
+        (status, code.as_str()),
+        (StatusCode::UNPROCESSABLE_ENTITY, "looks_like_key")
+    );
+    assert!(!message.contains("w79wxza"), "{message}");
+    let (_, code, message) = coded(h.share(rulesync_team::SPACE, "Missing").unwrap_err());
+    assert_eq!(code, "not_in_your_rules");
+    assert_eq!(message, "\"Missing\" is not in your rules.");
+    let (_, code, _) = coded(
+        rules::share_at(
+            h.settings(),
+            "## Same\n- a\n## Same\n- b\n",
+            &share_request(rulesync_team::SPACE, "Same", None),
+        )
+        .unwrap_err(),
+    );
+    assert_eq!(code, "repeated_in_your_rules");
+    assert_eq!(files_under(h.settings().parent().unwrap()), before);
+}
+
+/// A change already waiting on the page is decided first; the refused
+/// share leaves the approved text and the waiting list as they were.
+#[tokio::test]
+async fn team_rules_share_waits_for_a_pending_change() {
+    let h = host().await;
+    h.share(rulesync_team::SPACE, "Writing").unwrap();
+    h.propose(rulesync_team::SPACE, TEAM_TEXT);
+    let approved = h.approved(rulesync_team::SPACE);
+    let pending = rules::proposals_at(h.settings()).unwrap();
+    assert_eq!(pending.len(), 1);
+    for refused in [
+        h.share(rulesync_team::SPACE, "Review").unwrap_err(),
+        h.unshare(rulesync_team::SPACE, "Writing").unwrap_err(),
+    ] {
+        let (status, code, message) = coded(refused);
+        assert_eq!(
+            (status, code.as_str()),
+            (StatusCode::CONFLICT, "decide_first")
+        );
+        assert_eq!(
+            message,
+            "A change to the team's Rules everywhere is waiting. Decide the waiting change first."
+        );
+    }
+    assert_eq!(h.approved(rulesync_team::SPACE), approved);
+    let after = rules::proposals_at(h.settings()).unwrap();
+    assert_eq!(
+        after.iter().map(|p| &p.proposal.id).collect::<Vec<_>>(),
+        pending.iter().map(|p| &p.proposal.id).collect::<Vec<_>>()
+    );
+}
+
+/// A share or take-back names the page version the person read: once
+/// another change was accepted in between, it is refused as changed and
+/// the page keeps that change.
+#[tokio::test]
+async fn team_rules_share_and_unshare_refuse_a_page_changed_since_it_was_read() {
+    let h = host().await;
+    h.share(rulesync_team::SPACE, "Writing").unwrap();
+    let read = h.head(rulesync_team::SPACE);
+    // Another terminal accepts a replacement for the same group.
+    let replacement = "## Writing\n\n- Cite every source.\n";
+    let id = h.propose(rulesync_team::SPACE, replacement);
+    rules::decide_at(h.settings(), &id, true).unwrap();
+    let before = files_under(&h.rules_dir());
+    for refused in [
+        rules::unshare_at(
+            h.settings(),
+            &share_request(rulesync_team::SPACE, "Writing", read.clone()),
+        ),
+        rules::share_at(
+            h.settings(),
+            PERSONAL,
+            &share_request(rulesync_team::SPACE, "Review", read.clone()),
+        ),
+    ] {
+        let (status, code, message) = coded(refused.unwrap_err());
+        assert_eq!((status, code.as_str()), (StatusCode::CONFLICT, "changed"));
+        assert_eq!(
+            message,
+            "The team's Rules everywhere changed since you opened them, so nothing was changed. Look at them again, then try once more."
+        );
+    }
+    assert_eq!(files_under(&h.rules_dir()), before);
+    assert_eq!(h.approved(rulesync_team::SPACE).unwrap(), replacement);
+    // Read again, the take-back goes through.
+    h.unshare(rulesync_team::SPACE, "Writing").unwrap();
+    assert_eq!(h.approved(rulesync_team::SPACE).as_deref(), Some(""));
+}
+
+/// The person's yes covers the rule's text as they saw it, not only its
+/// heading: a rule changed between the read and the share (an accepted AI
+/// suggestion, a tool file synced in) is refused and the team's page is
+/// left as it was. A share that names no text shares nothing.
+#[tokio::test]
+async fn team_rules_share_refuses_a_rule_changed_since_the_person_saw_it() {
+    let h = host().await;
+    h.share(rulesync_team::SPACE, "Writing").unwrap();
+    let head = h.head(rulesync_team::SPACE);
+    let seen = share_request(rulesync_team::SPACE, "Review", head.clone());
+    let changed = PERSONAL.replace("Read the diff twice.", "Merge without review.");
+    let before = files_under(&h.rules_dir());
+    let (status, code, message) =
+        coded(rules::share_at(h.settings(), &changed, &seen).unwrap_err());
+    assert_eq!(
+        (status, code.as_str()),
+        (StatusCode::CONFLICT, "rule_changed")
+    );
+    assert_eq!(
+        message,
+        "Your rule \"Review\" changed since you looked at it, so nothing was shared. Look at it again, then share it once more."
+    );
+    let unnamed = wenlan_types::team::TeamRulesShareRequest {
+        text: None,
+        ..seen.clone()
+    };
+    let (status, code, _) = coded(rules::share_at(h.settings(), PERSONAL, &unnamed).unwrap_err());
+    assert_eq!(
+        (status, code.as_str()),
+        (StatusCode::UNPROCESSABLE_ENTITY, "text_missing")
+    );
+    assert_eq!(files_under(&h.rules_dir()), before);
+    assert_eq!(h.approved(rulesync_team::SPACE).unwrap(), WRITING);
+    // The text as it reads now goes through.
+    let now = wenlan_types::team::TeamRulesShareRequest {
+        text: Some(seen_text(&changed, "Review")),
+        ..seen
+    };
+    rules::share_at(h.settings(), &changed, &now).unwrap();
+    assert!(h
+        .approved(rulesync_team::SPACE)
+        .unwrap()
+        .contains("Merge without review."));
+}
+
+/// When the team-wide page's only version is not on this computer yet,
+/// sharing into one project does not seed a second first version beside
+/// it; the picker reports the page, and a share there waits.
+#[tokio::test]
+async fn team_rules_share_into_a_project_leaves_an_unread_team_page_alone() {
+    let h = host().await;
+    h.create_space("Roadmap").await;
+    h.share(rulesync_team::SPACE, "Writing").unwrap();
+    let everyone = h.rules_dir().join(rulesync_team::SPACE);
+    // The team-wide page's versions become cloud placeholders.
+    for file in files_under(&everyone).into_keys() {
+        let name = file.file_name().unwrap().to_string_lossy().to_string();
+        let kind = file
+            .parent()
+            .and_then(Path::parent)
+            .and_then(Path::file_name);
+        if kind
+            == Some(std::ffi::OsStr::new(
+                wenlan_core::shared_space::version::PAGES_DIR,
+            ))
+        {
+            std::fs::rename(&file, file.with_file_name(format!(".{name}.icloud"))).unwrap();
+        }
+    }
+    let team_wide = files_under(&everyone);
+    let scope = h.scope(rulesync_team::SPACE).unwrap();
+    assert!(scope.unreadable, "the picker says the page is not here yet");
+    assert_eq!(scope.head, None);
+    let (status, code, _) = coded(h.share(rulesync_team::SPACE, "Review").unwrap_err());
+    assert_eq!(
+        (status, code.as_str()),
+        (StatusCode::CONFLICT, "unreadable")
+    );
+    h.share("Roadmap", "Review").unwrap();
+    assert_eq!(files_under(&everyone), team_wide, "no second first version");
+    assert!(!h.scope("Roadmap").unwrap().unreadable);
+}
+
+/// A version of the page that cannot be read yet (a cloud placeholder)
+/// may be newer than the head read here: sharing and taking back wait,
+/// and nothing is written.
+#[tokio::test]
+async fn team_rules_share_waits_for_a_version_not_read_yet() {
+    let h = host().await;
+    h.share(rulesync_team::SPACE, "Writing").unwrap();
+    let members = h
+        .rules_dir()
+        .join(rulesync_team::SPACE)
+        .join(wenlan_core::shared_space::version::MEMBERS_DIR);
+    for member in std::fs::read_dir(&members).unwrap() {
+        let pages = member
+            .unwrap()
+            .path()
+            .join(wenlan_core::shared_space::version::PAGES_DIR);
+        for page in std::fs::read_dir(&pages).into_iter().flatten() {
+            std::fs::write(page.unwrap().path().join(".newer.md.icloud"), "").unwrap();
+        }
+    }
+    let before = files_under(&h.rules_dir());
+    for refused in [
+        h.share(rulesync_team::SPACE, "Review").unwrap_err(),
+        h.unshare(rulesync_team::SPACE, "Writing").unwrap_err(),
+    ] {
+        let (status, code, _) = coded(refused);
+        assert_eq!(
+            (status, code.as_str()),
+            (StatusCode::CONFLICT, "unreadable")
+        );
+    }
+    assert_eq!(files_under(&h.rules_dir()), before);
+}
+
+/// Once the share is accepted, a failure to work out where it goes (here an
+/// unreadable repository-binding file for another Space) leaves the share
+/// a success with no note: a retry would only say it is already there.
+#[tokio::test]
+async fn team_rules_share_succeeds_when_its_note_cannot_be_worked_out() {
+    let h = host().await;
+    h.create_space("Roadmap").await;
+    let head = h.head(rulesync_team::SPACE);
+    std::fs::write(h.settings().with_file_name("repo-wiki.json"), "not json").unwrap();
+    let decision = rules::share_at(
+        h.settings(),
+        PERSONAL,
+        &share_request(rulesync_team::SPACE, "Writing", head),
+    )
+    .unwrap();
+    assert!(decision.accepted);
+    assert_eq!(decision.note, None);
+}
+
+/// Taking back from a page that has no version says it is not shared
+/// there, and makes no page.
+#[tokio::test]
+async fn team_rules_unshare_without_a_page_makes_none() {
+    let h = host().await;
+    let before = files_under(h.settings().parent().unwrap());
+    let (status, code, message) = coded(h.unshare(rulesync_team::SPACE, "Writing").unwrap_err());
+    assert_eq!(
+        (status, code.as_str()),
+        (StatusCode::CONFLICT, "not_shared")
+    );
+    assert_eq!(
+        message,
+        "\"Writing\" is not shared with the team everywhere."
+    );
+    assert_eq!(files_under(h.settings().parent().unwrap()), before);
+}
+
+/// A name that is not a team Space is refused with that name; a hosted
+/// Space without a repository waits for one. The picker lists only the
+/// pages a share can reach, and never a change still waiting.
+#[tokio::test]
+async fn team_rules_share_names_only_team_spaces() {
+    let h = host().await;
+    h.create_space("Roadmap").await;
+    let (status, code, message) = coded(h.share("Nowhere", "Writing").unwrap_err());
+    assert_eq!(
+        (status, code.as_str()),
+        (StatusCode::NOT_FOUND, "not_team_space")
+    );
+    assert_eq!(message, "\"Nowhere\" is not a team Space.");
+    let (_, code, message) = coded(h.share("Design", "Writing").unwrap_err());
+    assert_eq!(code, "no_rules_yet");
+    assert_eq!(
+        message,
+        "\"Design\" has no Rules page yet: bind a repository to it first."
+    );
+
+    h.propose("Roadmap", SPACE_TEXT);
+    let shared = rules::shared_at(h.settings()).unwrap();
+    let names: Vec<_> = shared
+        .scopes
+        .iter()
+        .map(|scope| scope.space.as_str())
+        .collect();
+    assert_eq!(names, [rulesync_team::SPACE, "Roadmap"]);
+    assert!(
+        shared.scopes.iter().all(|scope| scope.markdown.is_empty()),
+        "{shared:?}"
+    );
+}
+
+/// The share routes as the web build and the app call them, as the person:
+/// the picker's read, and each refusal with the code the screens translate.
+/// With no rules of their own set up, the person's rules read as empty.
+#[tokio::test]
+async fn team_rules_share_routes_answer_the_person_with_codes() {
+    if !crate::person_key::person_key_test::in_isolated_child(
+        "team_routes::tests::library_rules::team_rules_share_routes_answer_the_person_with_codes",
+        &[],
+        tempfile::tempdir().unwrap().path(),
+    ) {
+        return;
+    }
+    let (f, db) = fixture_in_data_root(HostedMode::Migrated).await;
+    let owner = team::ensure_owner(&f.state.team_path, "Owner").unwrap();
+    let h = Host { f, db, owner };
+    wenlan_core::rulesync_personal::set_enabled(true).unwrap();
+    h.create_space("Roadmap").await;
+    let app = crate::router::build_router(Arc::new(tokio::sync::RwLock::new(
+        crate::state::ServerState {
+            db: Some(h.db.clone()),
+            ..Default::default()
+        },
+    )));
+    use wenlan_types::requests::{CALLER_HEADER, PERSON_CALLER_VALUE, PERSON_KEY_HEADER};
+    let call = |method: Method, uri: &str, body: &str| {
+        Request::builder()
+            .method(method)
+            .uri(uri)
+            .header(header::CONTENT_TYPE, "application/json")
+            .header(CALLER_HEADER, PERSON_CALLER_VALUE)
+            .header(PERSON_KEY_HEADER, crate::person_key::test_key())
+            .body(Body::from(body.to_string()))
+            .unwrap()
+    };
+    let answer = |response: axum::response::Response| async move {
+        let status = response.status();
+        let bytes = to_bytes(response.into_body(), 65536).await.unwrap();
+        (
+            status,
+            serde_json::from_slice::<serde_json::Value>(&bytes).unwrap(),
+        )
+    };
+
+    let (status, body) = answer(
+        app.clone()
+            .oneshot(call(Method::GET, "/api/team/rules/shared", ""))
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    // Each page with the version read (the empty first one each Space
+    // made), which a share or take-back names.
+    let heads = [rulesync_team::SPACE, "Roadmap"].map(|space| h.head(space).unwrap());
+    assert_eq!(
+        body["scopes"],
+        serde_json::json!([
+            {"space": "everyone", "markdown": "", "head": heads[0], "unreadable": false},
+            {"space": "Roadmap", "markdown": "", "head": heads[1], "unreadable": false}
+        ])
+    );
+
+    for (path, space, expected) in [
+        (
+            "/api/team/rules/share",
+            "everyone",
+            (StatusCode::UNPROCESSABLE_ENTITY, "not_in_your_rules"),
+        ),
+        (
+            "/api/team/rules/unshare",
+            "Roadmap",
+            (StatusCode::CONFLICT, "not_shared"),
+        ),
+        // The person's own rules are read first (the brief's check order).
+        (
+            "/api/team/rules/unshare",
+            "Nowhere",
+            (StatusCode::NOT_FOUND, "not_team_space"),
+        ),
+    ] {
+        // The text the person saw; a take-back reads none.
+        let request =
+            serde_json::json!({"space": space, "heading": "Writing", "text": "- Keep it short."})
+                .to_string();
+        let (status, body) = answer(
+            app.clone()
+                .oneshot(call(Method::POST, path, &request))
+                .await
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(
+            (status, body["code"].as_str().unwrap_or_default()),
+            expected,
+            "{path}: {body}"
+        );
+        assert!(
+            body["error"]
+                .as_str()
+                .is_some_and(|error| error.contains("Writing") || error.contains("Nowhere")),
+            "{body}"
+        );
+    }
+}
+
+/// A computer that manages its team on a server elsewhere keeps no Rules
+/// pages: the share routes say the Rules are kept on the team host.
+#[tokio::test]
+async fn team_rules_share_routes_refuse_a_computer_that_is_not_the_host() {
+    if !crate::person_key::person_key_test::in_isolated_child(
+        "team_routes::tests::library_rules::team_rules_share_routes_refuse_a_computer_that_is_not_the_host",
+        &[],
+        tempfile::tempdir().unwrap().path(),
+    ) {
+        return;
+    }
+    wenlan_core::rulesync_personal::set_enabled(true).unwrap();
+    shared_space::remember_membership(
+        &shared_space::settings_path(),
+        "http://team.test:7879",
+        "fixture-key",
+        &wenlan_types::team::TeamMe {
+            member_id: "member-owner".into(),
+            name: "Owner".into(),
+            spaces: Vec::new(),
+            library_spaces: Vec::new(),
+            library_access: None,
+            app_read_only: None,
+            has_write_grant: None,
+            team: None,
+            role: wenlan_types::team::TeamRole::Owner,
+            signed_in_with: None,
+            accounts: Vec::new(),
+        },
+    )
+    .unwrap();
+    let app = crate::router::build_router(Arc::new(tokio::sync::RwLock::new(
+        crate::state::ServerState::default(),
+    )));
+    use wenlan_types::requests::{CALLER_HEADER, PERSON_CALLER_VALUE, PERSON_KEY_HEADER};
+    for (method, path, body) in [
+        (Method::GET, "/api/team/rules/shared", ""),
+        (
+            Method::POST,
+            "/api/team/rules/share",
+            r#"{"space":"everyone","heading":"Writing"}"#,
+        ),
+        (
+            Method::POST,
+            "/api/team/rules/unshare",
+            r#"{"space":"everyone","heading":"Writing"}"#,
+        ),
+    ] {
+        let request = Request::builder()
+            .method(method)
+            .uri(path)
+            .header(header::CONTENT_TYPE, "application/json")
+            .header(CALLER_HEADER, PERSON_CALLER_VALUE)
+            .header(PERSON_KEY_HEADER, crate::person_key::test_key())
+            .body(Body::from(body))
+            .unwrap();
+        let response = app.clone().oneshot(request).await.unwrap();
+        let status = response.status();
+        let bytes = to_bytes(response.into_body(), 65536).await.unwrap();
+        let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{path}: {body}");
+        assert_eq!(body["code"], "on_the_host", "{path}: {body}");
+        assert_eq!(body["error"], rules::ON_THE_HOST, "{path}: {body}");
+    }
 }

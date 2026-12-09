@@ -10076,7 +10076,7 @@ checksum = "a28ac98ddc8b9274cb41bb4d9d4d5c425b6020c50c46f25559911905610b4a88"
 
 [[package]]
 name = "wenlan"
-version = "0.23.0"
+version = "0.23.1"
 dependencies = [
  "anyhow",
  "assert_cmd",
@@ -10107,7 +10107,7 @@ dependencies = [
 
 [[package]]
 name = "wenlan-app"
-version = "0.23.0"
+version = "0.23.1"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -10168,7 +10168,7 @@ dependencies = [
 
 [[package]]
 name = "wenlan-core"
-version = "0.23.0"
+version = "0.23.1"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -10229,7 +10229,7 @@ dependencies = [
 
 [[package]]
 name = "wenlan-mcp"
-version = "0.23.0"
+version = "0.23.1"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -10263,7 +10263,7 @@ dependencies = [
 
 [[package]]
 name = "wenlan-remote-link"
-version = "0.23.0"
+version = "0.23.1"
 dependencies = [
  "base64 0.22.1",
  "dirs 6.0.0",
@@ -10288,7 +10288,7 @@ dependencies = [
 
 [[package]]
 name = "wenlan-server"
-version = "0.23.0"
+version = "0.23.1"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -10343,21 +10343,26 @@ dependencies = [
 
 [[package]]
 name = "wenlan-tray"
-version = "0.23.0"
+version = "0.23.1"
 dependencies = [
  "dirs 6.0.0",
  "fs2",
  "image",
+ "objc2-app-kit",
  "open",
  "reqwest 0.12.28",
+ "serde",
+ "serde_json",
  "tao",
  "tempfile",
  "tray-icon",
+ "windows 0.61.3",
+ "wry",
 ]
 
 [[package]]
 name = "wenlan-types"
-version = "0.23.0"
+version = "0.23.1"
 dependencies = [
  "anyhow",
  "serde",

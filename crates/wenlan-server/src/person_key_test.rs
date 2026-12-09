@@ -817,41 +817,88 @@ async fn team_rules_routes_refuse_an_ai_tool() {
     ) {
         return;
     }
+    // This computer hosts a team, so the person's own read succeeds: a
+    // refusal below is the person gate's, not a missing team.
+    let settings = wenlan_core::shared_space::settings_path();
+    std::fs::create_dir_all(settings.parent().unwrap()).unwrap();
+    wenlan_core::team::ensure_owner(
+        &settings.with_file_name(wenlan_core::team::TEAM_FILE),
+        "Owner",
+    )
+    .unwrap();
     let app = crate::router::build_router(state());
-    for (path, body) in [
-        ("/api/team/rules/proposals", "{}"),
+    let person = HttpRequest::builder()
+        .uri("/api/team/rules/shared")
+        .header(CALLER_HEADER, PERSON_CALLER_VALUE)
+        .header(PERSON_KEY_HEADER, test_key())
+        .body(Body::empty())
+        .unwrap();
+    let response = app.clone().oneshot(person).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    for (method, path, body) in [
+        ("GET", "/api/team/rules/shared", ""),
         (
+            "POST",
+            "/api/team/rules/share",
+            r#"{"space":"everyone","heading":"Rule"}"#,
+        ),
+        (
+            "POST",
+            "/api/team/rules/unshare",
+            r#"{"space":"everyone","heading":"Rule"}"#,
+        ),
+        ("POST", "/api/team/rules/proposals", "{}"),
+        (
+            "POST",
             "/api/team/rules/propose",
             r#"{"space":"Roadmap","markdown":"- A rule"}"#,
         ),
         (
+            "POST",
             "/api/team/rules/proposals/abc/decision",
             r#"{"accept":true}"#,
         ),
     ] {
-        for identity in ["session", "agent"] {
+        for identity in ["session", "agent", "unproven"] {
             let mut request = HttpRequest::builder()
-                .method("POST")
+                .method(method)
                 .uri(path)
-                .header("content-type", "application/json")
-                .header(CALLER_HEADER, PERSON_CALLER_VALUE)
-                .header(PERSON_KEY_HEADER, test_key());
-            if identity == "agent" {
-                request = request.header("x-agent-name", "codex");
-            } else {
-                request = request.header(wenlan_types::SESSION_HEADER, "codex:fixture");
-            }
+                .header("content-type", "application/json");
+            request = match identity {
+                "agent" => request
+                    .header(CALLER_HEADER, PERSON_CALLER_VALUE)
+                    .header(PERSON_KEY_HEADER, test_key())
+                    .header("x-agent-name", "codex"),
+                "session" => request
+                    .header(CALLER_HEADER, PERSON_CALLER_VALUE)
+                    .header(PERSON_KEY_HEADER, test_key())
+                    .header(wenlan_types::SESSION_HEADER, "codex:fixture"),
+                // Says it is the person without the person's key.
+                _ => request.header(CALLER_HEADER, PERSON_CALLER_VALUE),
+            };
             let request = request.body(Body::from(body)).unwrap();
             let response = app.clone().oneshot(request).await.unwrap();
+            let status = response.status();
             let bytes = axum::body::to_bytes(response.into_body(), 65536)
                 .await
                 .unwrap();
             let answer: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            // Every caller here, the one without the person's key included,
+            // is stopped by the person gate itself.
+            assert_eq!(
+                status,
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "{path} {identity}: {answer}"
+            );
             assert_eq!(
                 refusal(&answer),
                 "only the person using the daemon on this computer can review the team's Rules",
                 "{path} {identity}: {answer}"
             );
+            if path.contains("share") {
+                // The share screens key their own wording on the code.
+                assert_eq!(answer["code"], "only_person", "{path}: {answer}");
+            }
         }
     }
 }

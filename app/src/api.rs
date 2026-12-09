@@ -1170,6 +1170,19 @@ impl WenlanClient {
             .map_err(|error| team_user_error("sent", error))
     }
 
+    pub async fn team_rules_shared(&self) -> Result<wenlan_types::team::TeamRulesShared, String> {
+        self.get_json_as_person("/api/team/rules/shared").await
+    }
+
+    pub async fn team_rules_share(
+        &self,
+        action: &str,
+        request: &wenlan_types::team::TeamRulesShareRequest,
+    ) -> Result<wenlan_types::team::TeamRulesHostDecision, String> {
+        self.post_json_as_person(&format!("/api/team/rules/{action}"), request)
+            .await
+    }
+
     pub async fn team_library_spaces(
         &self,
     ) -> Result<Vec<wenlan_types::team_library::TeamGroup>, String> {
@@ -2973,6 +2986,19 @@ impl WenlanClient {
         self.put_json("/api/config", &body).await
     }
 
+    pub async fn set_open_in(&self, value: String) -> Result<(), String> {
+        let mut req = empty_update();
+        req.open_in = Some(value);
+        self.update_config(req).await?;
+        Ok(())
+    }
+
+    pub async fn browser_pass(
+        &self,
+    ) -> Result<wenlan_types::person_key::BrowserPassResponse, String> {
+        self.post_empty_as_person("/api/person/browser-pass").await
+    }
+
     pub async fn background_ai_enabled(&self) -> Result<bool, String> {
         Ok(self
             .get_config()
@@ -3346,6 +3372,7 @@ fn empty_update() -> wenlan_types::requests::UpdateConfigRequest {
         everyday_source: None,
         synthesis_source: None,
         background_ai_enabled: None,
+        open_in: None,
         ui_language: None,
         page_map_auto_suggest: None,
         chat_check_enabled: None,

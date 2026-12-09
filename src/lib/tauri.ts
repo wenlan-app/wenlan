@@ -1998,6 +1998,60 @@ export async function teamJoinedPage(teamId: string, pageId: string): Promise<Jo
   return invoke("team_joined_page", { teamId, pageId });
 }
 
+/** The team-wide Rules page's name on the team host (`rulesync_team::SPACE`). */
+export const TEAM_RULES_EVERYONE = "everyone";
+
+/** `GET /api/team/rules/shared`: the approved text of each Rules page this
+ *  team host keeps, the team-wide page first. Never a change still waiting. */
+export interface TeamRulesShared { team: string; scopes: { space: string; markdown: string; head: string | null; /** A version there is not on this computer yet; a change there is refused. */ unreadable?: boolean }[] }
+export interface TeamRulesDecision { space: string; accepted: boolean; note?: string | null }
+
+/** A share or take-back the daemon refused. `code` names the case (for
+ *  example `already_shared` or `decide_first`) so the screen can say it in
+ *  the person's language; `message` is the daemon's own sentence. */
+export class TeamRulesShareError extends Error {
+  readonly code: string | null;
+  constructor(message: string, code: string | null) {
+    super(message);
+    this.name = "TeamRulesShareError";
+    this.code = code;
+  }
+}
+
+/** The daemon's `{ "error", "code" }` answer, wherever the app or the web
+ *  build put it in the thrown text. */
+function teamRulesShareError(error: unknown): unknown {
+  const text = error instanceof Error ? error.message : typeof error === "string" ? error : "";
+  const start = text.indexOf("{");
+  if (start < 0) return error;
+  try {
+    const body = JSON.parse(text.slice(start)) as { error?: unknown; code?: unknown };
+    if (typeof body.error !== "string") return error;
+    return new TeamRulesShareError(body.error, typeof body.code === "string" ? body.code : null);
+  } catch {
+    return error;
+  }
+}
+
+async function teamRulesCall<T>(command: string, args?: Record<string, unknown>): Promise<T> {
+  try {
+    return await invoke<T>(command, args);
+  } catch (error) {
+    throw teamRulesShareError(error);
+  }
+}
+
+export async function teamRulesShared(): Promise<TeamRulesShared> { return teamRulesCall("team_rules_shared"); }
+/** Shares one `##` group of the person's own rules onto the team's Rules:
+ *  proposed and accepted at once, on their one yes. `head` is the page's
+ *  version from the read the person decided on; the daemon refuses
+ *  (`changed`) once the page moved on. `text` is the rule's text as the
+ *  tile the person shared from showed it; the daemon refuses
+ *  (`rule_changed`) when the rule no longer reads so. */
+export async function teamRulesShare(space: string, heading: string, head: string | null, text: string): Promise<TeamRulesDecision> { return teamRulesCall("team_rules_share", { space, heading, head, text }); }
+/** Takes a shared group back off the team's Rules; `head` as for sharing. */
+export async function teamRulesUnshare(space: string, heading: string, head: string | null): Promise<TeamRulesDecision> { return teamRulesCall("team_rules_unshare", { space, heading, head }); }
+
 export async function teamStatus(): Promise<TeamStatus> {
   return invoke("team_status");
 }
@@ -6426,6 +6480,17 @@ export async function getTelemetryStatus(): Promise<TelemetryStatus> {
 
 export async function setTelemetryEnabled(enabled: boolean): Promise<TelemetryStatus> {
   return invoke<TelemetryStatus>("set_telemetry_enabled", { enabled });
+}
+
+export type OpenIn = "auto" | "app" | "web";
+
+/** Where the menu bar panel opens; null means Automatic on older configs. */
+export async function getOpenIn(): Promise<OpenIn | null> {
+  return invoke<OpenIn | null>("get_open_in");
+}
+
+export async function setOpenIn(openIn: OpenIn): Promise<void> {
+  return invoke("set_open_in", { openIn });
 }
 
 export async function quitWenlanFull(): Promise<void> {
