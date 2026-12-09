@@ -191,12 +191,11 @@ async fn team_library_space_rules_reach_a_bound_checkout() {
 
     let mut checkout = h.checkout();
     assert_eq!(checkout.project.len(), 1);
-    assert_eq!(checkout.team.len(), 1);
     checkout.run();
     let text = tool_file(&checkout).expect("the checkout's tool file is written");
-    let team = text.find(TEAM_TEXT).expect("team-wide section");
-    let project = text.find(SPACE_TEXT).expect("Space section");
-    assert!(team < project, "{text}");
+    assert!(text.contains(SPACE_TEXT), "{text}");
+    // UX-RULE-SHARE-3: the team-wide Rules go to teammates' own tool files.
+    assert!(!text.contains(TEAM_TEXT), "{text}");
 }
 
 /// Design test 2: accepting the Rules of a Space no repository is bound to
@@ -214,12 +213,10 @@ async fn team_library_unbound_space_accept_says_it_is_not_delivered() {
     );
     let team = h.propose(rulesync_team::SPACE, TEAM_TEXT);
     let decision = rules::decide_at(h.settings(), &team, true).unwrap();
-    assert_eq!(
-        decision.note.as_deref(),
-        Some("accepted; not in any repository's tool files yet — the team-wide Rules reach a repository together with a Space bound to it")
-    );
+    // The team-wide Rules go to teammates' own tool files: nothing to say.
+    assert_eq!(decision.note, None);
     let mut checkout = h.checkout();
-    assert!(checkout.project.is_empty() && checkout.team.is_empty());
+    assert!(checkout.project.is_empty());
     checkout.run();
     assert_eq!(tool_file(&checkout), None);
 }
@@ -432,10 +429,6 @@ async fn team_library_empty_seed_adds_no_section() {
     rules::decide_at(h.settings(), &change, true).unwrap();
     let mut checkout = h.checkout();
     assert_eq!(checkout.project.len(), 1);
-    assert!(
-        checkout.team.is_empty(),
-        "the team-wide page is still empty"
-    );
     checkout.run();
     let before = tool_file(&checkout).unwrap();
     assert!(before.contains(SPACE_TEXT));
@@ -461,8 +454,8 @@ async fn team_library_team_wide_accept_beside_an_empty_space_is_not_delivered() 
     let change = h.propose(rulesync_team::SPACE, TEAM_TEXT);
     let decision = rules::decide_at(h.settings(), &change, true).unwrap();
     assert_eq!(
-        decision.note.as_deref(),
-        Some(rulesync_team::UNBOUND_TEAM_NOTE)
+        decision.note, None,
+        "the team-wide Rules go to teammates' tools"
     );
     checkout.reload();
     checkout.run();
@@ -530,7 +523,7 @@ async fn team_library_rules_skip_a_checkout_of_another_repository() {
         assert_eq!(decision.note, None, "{decision:?}");
     }
     let mut checkout = h.checkout();
-    assert!(checkout.project.is_empty() && checkout.team.is_empty());
+    assert!(checkout.project.is_empty());
     checkout.run();
     assert_eq!(tool_file(&checkout), None);
 }
@@ -730,13 +723,13 @@ async fn team_library_accept_says_when_no_checkout_here_gets_the_rules() {
     };
     use crate::skill_grow::ToolFiles;
     const NO_CHECKOUT: &str = "accepted; this computer has no checkout of that repository yet";
-    for space in ["Roadmap", rulesync_team::SPACE] {
-        assert_eq!(
-            note(ToolFiles::Updated, space).await.as_deref(),
-            Some(NO_CHECKOUT),
-            "{space}: no receipt at all"
-        );
-    }
+    assert_eq!(
+        note(ToolFiles::Updated, "Roadmap").await.as_deref(),
+        Some(NO_CHECKOUT),
+        "no receipt at all"
+    );
+    // The team-wide Rules go to teammates' own tool files, not checkouts.
+    assert_eq!(note(ToolFiles::Updated, rulesync_team::SPACE).await, None);
     let setup = crate::rulesync_routes::Setup::system().unwrap();
     let elsewhere = tempfile::tempdir().unwrap();
     crate::rulesync_checkout::record_checkout_for_test(&setup, &elsewhere.path().join("gone"));
@@ -964,8 +957,8 @@ async fn team_rules_share_onto_an_empty_team_page() {
     assert!(decision.accepted);
     assert_eq!(decision.space, rulesync_team::SPACE);
     assert_eq!(
-        decision.note.as_deref(),
-        Some(rulesync_team::UNBOUND_TEAM_NOTE)
+        decision.note, None,
+        "the team-wide Rules go to teammates' tools"
     );
     assert!(page.is_dir());
     let after = h.scope(rulesync_team::SPACE).unwrap();

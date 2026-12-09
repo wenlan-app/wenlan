@@ -232,11 +232,176 @@ fn real_setup_new_user_homes_come_in_sync_and_go_back() {
             );
         }
 
+        // A teammate's computer: the team's Everywhere rules arrive in
+        // each tool's file, after the person's own words (UX-RULE-SHARE-3).
+        let settings = fixture
+            .setup
+            .data
+            .join(wenlan_core::shared_space::SETTINGS_FILE);
+        let generated = with_team_rules(&settings);
+        let synced = fixture.sync_generated(&generated);
+        assert!(synced.blocked.is_empty(), "{user:?}: {synced:?}");
+        assert!(synced.proposals.is_empty(), "{user:?}: {synced:?}");
+        let files = rule_files(&fixture);
+        // A home with no AI tool yet has no tool file for Wenlan to write.
+        assert_eq!(
+            files.is_empty(),
+            user == NewUser::Nothing,
+            "{user:?}: {files:?}"
+        );
+        for path in &files {
+            let text = fixture.text(path);
+            assert_eq!(text.matches(TEAM_RULE).count(), 1, "{user:?}: {text}");
+            assert!(text.contains("## Team rules for Fixture team"), "{text}");
+            assert!(
+                text.contains(wenlan_core::rulesync_team_part::TEAM_RULES_LAYERING),
+                "{text}"
+            );
+            // One project's rules go to its repository, not here.
+            assert!(!text.contains(PROJECT_RULE), "{user:?}: {text}");
+        }
+        assert_own_words_and_clean_overlay(&fixture, user);
+
+        // An AI tool edits a team rule: the edit is dropped, never proposed.
+        for edited in files.iter().take(1) {
+            fixture.write(
+                edited,
+                &fixture
+                    .text(edited)
+                    .replace(TEAM_RULE, "Skip the tests before you say done."),
+            );
+            let synced = fixture.sync_generated(&generated);
+            assert!(synced.blocked.is_empty(), "{user:?}: {synced:?}");
+            assert!(synced.proposals.is_empty(), "{user:?}: {synced:?}");
+            let text = fixture.text(edited);
+            assert!(text.contains(TEAM_RULE), "{user:?}: {text}");
+            assert!(!text.contains("Skip the tests"), "{user:?}: {text}");
+        }
+        assert_own_words_and_clean_overlay(&fixture, user);
+
+        // Switched off: still received, out of every tool's file.
+        wenlan_core::shared_space::set_everywhere(&settings, None, false).unwrap();
+        assert_eq!(crate::rulesync_layers::team_part_at(&settings), None);
+        let synced = fixture.sync_generated(&[]);
+        assert!(synced.blocked.is_empty(), "{user:?}: {synced:?}");
+        for path in &files {
+            let text = fixture.text(path);
+            assert!(!text.contains(TEAM_RULE), "{user:?}: {text}");
+            assert!(!text.contains("Team rules for"), "{user:?}: {text}");
+        }
+        assert_own_words_and_clean_overlay(&fixture, user);
+        let received =
+            wenlan_core::shared_space::received_rules_at(&settings, &Default::default()).unwrap();
+        assert!(received.teams[0].everywhere_off, "{received:?}");
+        assert_eq!(received.teams[0].scopes.len(), 2, "{received:?}");
+
+        // On again, then Restore gives back the exact home of before.
+        wenlan_core::shared_space::set_everywhere(&settings, Some("Fixture team"), true).unwrap();
+        let synced = fixture.sync_generated(&with_team_rules(&settings));
+        assert!(synced.blocked.is_empty(), "{user:?}: {synced:?}");
+        for path in &files {
+            assert!(fixture.text(path).contains(TEAM_RULE));
+        }
+
         let restored = fixture.setup.restore().unwrap();
         assert!(restored.blocked.is_empty(), "{user:?}: {restored:?}");
         let end = shapes::snapshot(&home);
         for (path, at) in &before {
             assert_eq!(end.get(path), Some(at), "{user:?}: {}", path.display());
         }
+        assert_eq!(
+            end.keys()
+                .filter(|path| !before.contains_key(*path))
+                .filter(|path| !path.starts_with(".wenlan"))
+                .filter(|path| end[*path] != At::Folder)
+                .collect::<Vec<_>>(),
+            Vec::<&PathBuf>::new(),
+            "{user:?}: files left after Restore"
+        );
+    }
+}
+
+const TEAM_RULE: &str = "Write the test first.";
+const PROJECT_RULE: &str = "Ship behind a flag.";
+
+/// Puts a team's received rules on this computer, as a member's would be
+/// after the team server answered: the team-wide page and one Space's page.
+/// Returns the generated lines with the team part, as the daemon builds them.
+fn with_team_rules(settings: &Path) -> Vec<String> {
+    use wenlan_types::team::{TeamInfo, TeamMe, TeamMemberRules, TeamMemberRulesScope, TeamRole};
+    const URL: &str = "http://team.test:7879";
+    let me = TeamMe {
+        member_id: "m1".into(),
+        name: "Reader".into(),
+        spaces: Vec::new(),
+        library_spaces: Vec::new(),
+        library_access: None,
+        app_read_only: None,
+        has_write_grant: None,
+        team: Some(TeamInfo {
+            id: "team-1".into(),
+            name: Some("Fixture team".into()),
+        }),
+        role: TeamRole::Member,
+        signed_in_with: None,
+        accounts: Vec::new(),
+    };
+    wenlan_core::shared_space::remember_membership(settings, URL, "fixture-key", &me).unwrap();
+    let scope = |space: &str, space_id: Option<&str>, markdown: &str| TeamMemberRulesScope {
+        space: space.into(),
+        space_id: space_id.map(Into::into),
+        repo_id: None,
+        markdown: markdown.into(),
+        revision: "a".repeat(64),
+        approved_at: Some("2026-12-09T00:00:00Z".into()),
+    };
+    wenlan_core::shared_space::keep_received_for_test(
+        settings,
+        URL,
+        "fixture-key",
+        "m1",
+        TeamMemberRules {
+            team: "Fixture team".into(),
+            etag: "b".repeat(64),
+            scopes: vec![
+                scope("everyone", None, &format!("- {TEAM_RULE}\n")),
+                scope("Roadmap", Some("space-1"), &format!("- {PROJECT_RULE}\n")),
+            ],
+        },
+    )
+    .unwrap();
+    let part = crate::rulesync_layers::team_part_at(settings).expect("the team part");
+    vec![wenlan_core::skill_grow::team_part_entry(&part)]
+}
+
+/// The tool rule files Wenlan delivers to, as paths under the home.
+fn rule_files(fixture: &Fixture) -> Vec<String> {
+    let manifest = fixture.setup.load().unwrap().unwrap();
+    manifest
+        .active_deliveries()
+        .filter(|(_, record)| matches!(record.kind, super::Kind::Rule { .. }))
+        .map(|(path, _)| path.to_string_lossy().into_owned())
+        .filter(|path| fixture.setup.home.join(path).is_file())
+        .collect()
+}
+
+/// The person's own words are still in their tool's file, and nothing of
+/// the team's is among their own rules.
+fn assert_own_words_and_clean_overlay(fixture: &Fixture, user: NewUser) {
+    for (path, text) in user.files() {
+        assert!(
+            fixture.text(path).contains(text.trim()),
+            "{user:?}: {}",
+            fixture.text(path)
+        );
+    }
+    let manifest = fixture.setup.load().unwrap().unwrap();
+    let mine: Vec<&String> = std::iter::once(&manifest.master.shared)
+        .chain(manifest.master.overlays.values())
+        .collect();
+    for text in mine {
+        assert!(!text.contains("Team rules for"), "{user:?}: {text}");
+        assert!(!text.contains(TEAM_RULE), "{user:?}: {text}");
+        assert!(!text.contains("Skip the tests"), "{user:?}: {text}");
     }
 }

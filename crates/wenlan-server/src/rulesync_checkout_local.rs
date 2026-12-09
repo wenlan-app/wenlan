@@ -68,11 +68,8 @@ fn managed_span(source: &str) -> Result<Option<std::ops::Range<usize>>> {
     Ok(Some(start..end))
 }
 
-fn local_text(teams: &[TeamRuleLayer], project: &[TeamRuleLayer]) -> Result<String> {
+fn local_text(project: &[TeamRuleLayer]) -> Result<String> {
     let mut text = String::new();
-    for layer in teams {
-        text.push_str(&rulesync_layers::format_layer("Team", layer)?);
-    }
     for layer in project {
         text.push_str(&rulesync_layers::format_layer("Project", layer)?);
     }
@@ -914,7 +911,6 @@ pub(super) fn sync(
     settings: &Path,
     repo: &Path,
     project: &[TeamRuleLayer],
-    teams: &[TeamRuleLayer],
     authorized: &BTreeMap<String, &TeamRuleLayer>,
     claude_record: &mut Option<String>,
     codex_record: &mut Option<String>,
@@ -925,7 +921,7 @@ pub(super) fn sync(
     key: &str,
 ) -> Result<()> {
     let root = FileRoot::open(repo)?;
-    let expected = local_text(teams, project)?;
+    let expected = local_text(project)?;
     let wanted = !project.is_empty();
     if !wanted {
         return revoke(
@@ -1199,17 +1195,6 @@ pub(crate) mod tests {
             trust_config(&trusted.display().to_string()),
         )
         .unwrap();
-        let team = TeamRuleLayer {
-            id: "team-codex-check".into(),
-            name: "Codex check team".into(),
-            markdown: "- WENLAN_TEAM_CHECK_TOKEN".into(),
-            revision: "a".repeat(64),
-            synced_at: "2026-11-26".into(),
-            approved_at: None,
-            project: None,
-            skills: Vec::new(),
-            proposal_decisions: BTreeMap::new(),
-        };
         let project = TeamRuleLayer {
             id: "project-codex-check".into(),
             name: "Codex check project".into(),
@@ -1225,7 +1210,7 @@ pub(crate) mod tests {
             skills: Vec::new(),
             proposal_decisions: BTreeMap::new(),
         };
-        let authorized = [&team, &project]
+        let authorized = [&project]
             .into_iter()
             .map(|layer| (rulesync_layers::key(layer).unwrap(), layer))
             .collect();
@@ -1241,7 +1226,6 @@ pub(crate) mod tests {
                 &data.join("shared-spaces.json"),
                 repo,
                 std::slice::from_ref(&project),
-                std::slice::from_ref(&team),
                 &authorized,
                 &mut claude,
                 &mut codex,
@@ -1255,7 +1239,6 @@ pub(crate) mod tests {
             assert!(repo.join("CLAUDE.local.md").exists());
         }
         let content = fs::read_to_string(trusted.join(".codex/config.toml")).unwrap();
-        assert!(content.contains("WENLAN_TEAM_CHECK_TOKEN"));
         assert!(content.contains("WENLAN_PROJECT_CHECK_TOKEN"));
         assert!(!untrusted.join(".codex/config.toml").exists());
     }
@@ -1269,7 +1252,6 @@ pub(crate) mod tests {
         key: String,
         pub(crate) settings: PathBuf,
         writer: wenlan_core::team::Member,
-        pub(crate) team: Vec<TeamRuleLayer>,
         pub(crate) project: Vec<TeamRuleLayer>,
         claude: Option<String>,
         codex: Option<String>,
@@ -1283,9 +1265,8 @@ pub(crate) mod tests {
                 let (settings, _, writer) = crate::rulesync_layers::tests::hosted_fixture(data);
                 (settings, writer)
             });
-            fixture.team = rulesync_team::load_layers(&fixture.settings).unwrap();
             fixture.project = rulesync_team::load_project_layers(&fixture.settings).unwrap();
-            assert!(!fixture.team.is_empty() && !fixture.project.is_empty());
+            assert!(!fixture.project.is_empty());
             fixture
         }
 
@@ -1300,7 +1281,7 @@ pub(crate) mod tests {
         /// Selects the layers again, as the checkout sync does.
         pub(crate) fn reload(&mut self) {
             let repo_id = rulesync_team::repo_identity(crate::rulesync_layers::tests::REMOTE);
-            (self.project, self.team) =
+            self.project =
                 crate::rulesync_checkout::layers_for_repo(&self.settings, repo_id.as_deref())
                     .unwrap();
         }
@@ -1350,7 +1331,6 @@ pub(crate) mod tests {
                 key,
                 settings,
                 writer,
-                team: Vec::new(),
                 project: Vec::new(),
                 claude: None,
                 codex: None,
@@ -1374,9 +1354,8 @@ pub(crate) mod tests {
         fn run_as(&mut self, person: bool) -> RulesSyncReport {
             let mut result = report("checkout");
             let authorized = self
-                .team
+                .project
                 .iter()
-                .chain(&self.project)
                 .map(|layer| (rulesync_layers::key(layer).unwrap(), layer))
                 .collect();
             sync(
@@ -1385,7 +1364,6 @@ pub(crate) mod tests {
                 &self.settings,
                 &self.repo,
                 &self.project,
-                &self.team,
                 &authorized,
                 &mut self.claude,
                 &mut self.codex,
@@ -1404,7 +1382,6 @@ pub(crate) mod tests {
                 rulesync_team::update_hosted_rules(&self.settings, space, markdown).unwrap();
             if space == rulesync_team::SPACE {
                 rulesync_team::decide_local_proposal(&self.settings, &proposal, true).unwrap();
-                self.team = rulesync_team::load_layers(&self.settings).unwrap();
             } else {
                 rulesync_team::decide_local_space_proposal(&self.settings, space, &proposal, true)
                     .unwrap();
@@ -1426,7 +1403,7 @@ pub(crate) mod tests {
             rulesync_team::pending_proposals(
                 &self.settings.with_file_name(team::TEAM_FILE),
                 &self.settings,
-                rulesync_team::SPACE,
+                crate::rulesync_layers::tests::PROJECT,
                 &self.writer.id,
                 CredentialKind::BrowserSession,
             )
@@ -1436,13 +1413,16 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn checkout_local_files_get_team_and_project_rules_in_a_matching_repo() {
+    fn checkout_local_files_get_project_rules_in_a_matching_repo() {
         let mut f = Fixture::new();
         f.trust();
         let before = fs::read(f.repo.join(".gitignore")).ok();
         f.run();
         let content = fs::read_to_string(f.repo.join("CLAUDE.local.md")).unwrap();
-        assert!(content.find("## Team rules").unwrap() < content.find("## Project rules").unwrap());
+        // UX-RULE-SHARE-3: the team-wide rules are in the person's own tool
+        // files, not in a checkout.
+        assert!(!content.contains("## Team rules"), "{content}");
+        assert!(content.contains("## Project rules"), "{content}");
         assert!(content.contains("Rules are listed from broadest to most specific"));
         assert_eq!(fs::read(f.repo.join(".gitignore")).ok(), before);
         let exclude =
@@ -1464,7 +1444,6 @@ pub(crate) mod tests {
     fn checkout_local_files_skip_a_repo_of_no_team_project() {
         let mut f = Fixture::new();
         f.project.clear();
-        f.team.clear();
         f.run();
         assert!(!f.repo.join("CLAUDE.local.md").exists());
     }
@@ -1493,7 +1472,7 @@ pub(crate) mod tests {
             .unwrap()
             .as_str()
             .unwrap()
-            .contains("## Team rules"));
+            .contains("## Project rules"));
         fs::remove_file(f.setup.home.join(".codex/config.toml")).unwrap();
         let report = f.run();
         assert!(report
@@ -1744,7 +1723,7 @@ pub(crate) mod tests {
         ] {
             let mut f = Fixture::new();
             f.trust();
-            f.approve_rules(rulesync_team::SPACE, rule);
+            f.approve_rules(crate::rulesync_layers::tests::PROJECT, rule);
             let first = f.run();
             assert!(
                 !first
@@ -1768,7 +1747,6 @@ pub(crate) mod tests {
                 before
             );
             f.project.clear();
-            f.team.clear();
             f.run();
             assert!(!f.repo.join("CLAUDE.local.md").exists());
             assert!(!f.repo.join(".codex/config.toml").exists());
@@ -1929,7 +1907,7 @@ pub(crate) mod tests {
         let old = rulesync_shared_answers::read(&f.setup.data).unwrap();
         let (old_id, old_edit) = old.waiting.iter().next().unwrap();
         f.approve_rules(
-            rulesync_team::SPACE,
+            crate::rulesync_layers::tests::PROJECT,
             "Use the approved checklist.\nNew approved line.\n",
         );
         f.run();
@@ -1967,7 +1945,7 @@ pub(crate) mod tests {
         let codex_before = fs::read(&codex).unwrap();
         fs::write(f.setup.home.join(".codex/config.toml"), "[projects\nbroken").unwrap();
         f.approve_rules(
-            rulesync_team::SPACE,
+            crate::rulesync_layers::tests::PROJECT,
             "Use the approved checklist.\nNew approved line.\n",
         );
         let report = f.run();
@@ -1996,7 +1974,6 @@ pub(crate) mod tests {
         f.trust();
         f.run();
         f.project.clear();
-        f.team.clear();
         f.run();
         assert!(!f.repo.join("CLAUDE.local.md").exists());
         assert!(!f.repo.join(".codex/config.toml").exists());
@@ -2016,7 +1993,6 @@ pub(crate) mod tests {
             .replace(END, "<!-- broken end -->\n");
         fs::write(&path, &broken).unwrap();
         f.project.clear();
-        f.team.clear();
         let report = f.run();
         assert_eq!(fs::read_to_string(&path).unwrap(), broken);
         assert!(!f.repo.join(".codex/config.toml").exists());
@@ -2034,7 +2010,6 @@ pub(crate) mod tests {
         let bytes = vec![0xff, 0xfe, 0x00];
         fs::write(f.repo.join("CLAUDE.local.md"), &bytes).unwrap();
         f.project.clear();
-        f.team.clear();
         let report = f.run();
         assert_eq!(fs::read(f.repo.join("CLAUDE.local.md")).unwrap(), bytes);
         assert!(!f.repo.join(".codex/config.toml").exists());
@@ -2052,7 +2027,6 @@ pub(crate) mod tests {
         f.run();
         assert_eq!(pending_id(&f).len(), 64);
         f.project.clear();
-        f.team.clear();
         let report = f.run();
         assert!(report
             .blocked
@@ -2094,7 +2068,17 @@ pub(crate) mod tests {
         let retained_key = rulesync_layers::key(&second).unwrap();
         let revoked_key = rulesync_layers::key(&f.project[0]).unwrap();
         f.project.push(second);
-        edit_both(&mut f);
+        f.trust();
+        f.run();
+        for name in ["CLAUDE.local.md", ".codex/config.toml"] {
+            let path = f.repo.join(name);
+            let text = fs::read_to_string(&path).unwrap().replacen(
+                "Other project checklist.",
+                "Use the revised checklist.",
+                1,
+            );
+            fs::write(&path, text).unwrap();
+        }
         f.run();
         let mut sample = f.project[0].clone();
         sample.id = "unrelated-personal-example".into();
@@ -2110,9 +2094,8 @@ pub(crate) mod tests {
         .unwrap();
         f.project.remove(0);
         let authorized = f
-            .team
+            .project
             .iter()
-            .chain(&f.project)
             .map(|layer| (rulesync_layers::key(layer).unwrap(), layer))
             .collect();
         let mut result = report("checkout");
@@ -2157,7 +2140,7 @@ pub(crate) mod tests {
         let proposals = rulesync_team::pending_proposals(
             &team_path,
             &f.settings,
-            rulesync_team::SPACE,
+            crate::rulesync_layers::tests::PROJECT,
             &f.writer.id,
             CredentialKind::BrowserSession,
         )
@@ -2165,14 +2148,14 @@ pub(crate) mod tests {
         rulesync_team::decide_proposal(
             &team_path,
             &f.settings,
-            rulesync_team::SPACE,
+            crate::rulesync_layers::tests::PROJECT,
             &f.writer.id,
             CredentialKind::BrowserSession,
             &proposals[0].id,
             true,
         )
         .unwrap();
-        f.team = rulesync_team::load_layers(&f.settings).unwrap();
+        f.project = rulesync_team::load_project_layers(&f.settings).unwrap();
         let report = f.run();
         assert!(report
             .blocked
@@ -2180,7 +2163,6 @@ pub(crate) mod tests {
             .any(|line| line.contains("your own settings")));
         assert_eq!(fs::read_to_string(&path).unwrap(), own);
         f.project.clear();
-        f.team.clear();
         let report = f.run();
         let after = fs::read_to_string(&path).unwrap();
         assert!(after.contains("model = \"custom\""));
@@ -2209,7 +2191,6 @@ pub(crate) mod tests {
         assert!(toml::from_str::<toml::Value>(&altered).is_ok());
         fs::write(&path, &altered).unwrap();
         f.project.clear();
-        f.team.clear();
         f.run();
         assert_eq!(
             fs::read_to_string(&path).unwrap(),
@@ -2243,7 +2224,6 @@ pub(crate) mod tests {
             fs::write(&path, &altered).unwrap();
             let receipt = f.codex.clone();
             f.project.clear();
-            f.team.clear();
             let result = f.run();
             assert_eq!(fs::read_to_string(&path).unwrap(), altered);
             assert_eq!(f.codex, receipt);
@@ -2276,7 +2256,7 @@ pub(crate) mod tests {
     fn checkout_local_files_without_a_receipt_are_left_for_review() {
         let mut f = Fixture::new();
         f.trust();
-        let rules = local_text(&f.team, &f.project).unwrap();
+        let rules = local_text(&f.project).unwrap();
         let claude = format!("{START}{rules}{END}My later edit.\n");
         fs::write(f.repo.join("CLAUDE.local.md"), &claude).unwrap();
         fs::create_dir(f.repo.join(".codex")).unwrap();
@@ -2475,7 +2455,7 @@ pub(crate) mod tests {
         let proposals = rulesync_team::pending_proposals(
             &team_path,
             &f.settings,
-            rulesync_team::SPACE,
+            crate::rulesync_layers::tests::PROJECT,
             &f.writer.id,
             CredentialKind::BrowserSession,
         )
@@ -2488,14 +2468,14 @@ pub(crate) mod tests {
         rulesync_team::decide_proposal(
             &team_path,
             &f.settings,
-            rulesync_team::SPACE,
+            crate::rulesync_layers::tests::PROJECT,
             &f.writer.id,
             CredentialKind::BrowserSession,
             &proposals[0].id,
             false,
         )
         .unwrap();
-        f.team = rulesync_team::load_layers(&f.settings).unwrap();
+        f.project = rulesync_team::load_project_layers(&f.settings).unwrap();
         f.run_as(false);
         assert_eq!(
             fs::read_to_string(f.repo.join("CLAUDE.local.md")).unwrap(),
@@ -2535,7 +2515,7 @@ pub(crate) mod tests {
         let proposals = rulesync_team::pending_proposals(
             &team_path,
             &f.settings,
-            rulesync_team::SPACE,
+            crate::rulesync_layers::tests::PROJECT,
             &f.writer.id,
             CredentialKind::BrowserSession,
         )
@@ -2544,16 +2524,16 @@ pub(crate) mod tests {
         rulesync_team::decide_proposal(
             &team_path,
             &f.settings,
-            rulesync_team::SPACE,
+            crate::rulesync_layers::tests::PROJECT,
             &f.writer.id,
             CredentialKind::BrowserSession,
             &proposals[0].id,
             true,
         )
         .unwrap();
-        f.team = rulesync_team::load_layers(&f.settings).unwrap();
+        f.project = rulesync_team::load_project_layers(&f.settings).unwrap();
         f.approve_rules(
-            rulesync_team::SPACE,
+            crate::rulesync_layers::tests::PROJECT,
             "Use the revised checklist.\nNew approved line.\n",
         );
         let report = f.run();
@@ -2629,7 +2609,7 @@ pub(crate) mod tests {
         let proposals = rulesync_team::pending_proposals(
             &team_path,
             &f.settings,
-            rulesync_team::SPACE,
+            crate::rulesync_layers::tests::PROJECT,
             &f.writer.id,
             wenlan_core::team::CredentialKind::BrowserSession,
         )
@@ -2637,14 +2617,14 @@ pub(crate) mod tests {
         rulesync_team::decide_proposal(
             &team_path,
             &f.settings,
-            rulesync_team::SPACE,
+            crate::rulesync_layers::tests::PROJECT,
             &f.writer.id,
             wenlan_core::team::CredentialKind::BrowserSession,
             &proposals[0].id,
             true,
         )
         .unwrap();
-        f.team = rulesync_team::load_layers(&f.settings).unwrap();
+        f.project = rulesync_team::load_project_layers(&f.settings).unwrap();
         f.run();
         assert!(fs::read_to_string(f.repo.join("CLAUDE.local.md"))
             .unwrap()
@@ -2666,7 +2646,7 @@ pub(crate) mod tests {
         let proposals = rulesync_team::pending_proposals(
             &team_path,
             &f.settings,
-            rulesync_team::SPACE,
+            crate::rulesync_layers::tests::PROJECT,
             &f.writer.id,
             CredentialKind::BrowserSession,
         )
@@ -2675,14 +2655,14 @@ pub(crate) mod tests {
         rulesync_team::decide_proposal(
             &team_path,
             &f.settings,
-            rulesync_team::SPACE,
+            crate::rulesync_layers::tests::PROJECT,
             &f.writer.id,
             CredentialKind::BrowserSession,
             &proposals[0].id,
             false,
         )
         .unwrap();
-        f.team = rulesync_team::load_layers(&f.settings).unwrap();
+        f.project = rulesync_team::load_project_layers(&f.settings).unwrap();
         f.run_as(false);
         assert_eq!(
             fs::read_to_string(f.repo.join("CLAUDE.local.md")).unwrap(),
@@ -2825,7 +2805,7 @@ pub(crate) mod tests {
             .replace("First edit.", "Second edit.");
         fs::write(&path, &latest).unwrap();
         f.approve_rules(
-            rulesync_team::SPACE,
+            crate::rulesync_layers::tests::PROJECT,
             "Use the approved checklist.\nNew approved line.\n",
         );
         let report = f.run();
@@ -2844,59 +2824,6 @@ pub(crate) mod tests {
         )
         .unwrap()
         .contains("New approved line."));
-    }
-
-    #[test]
-    fn rulesync_checkout_rebase_error_in_one_file_allows_other_file_to_update() {
-        let mut f = Fixture::new();
-        f.trust();
-        f.run();
-        let path = f.repo.join("CLAUDE.local.md");
-        fs::write(
-            &path,
-            fs::read_to_string(&path).unwrap().replacen(
-                "Use the approved checklist.",
-                "First team edit.",
-                1,
-            ),
-        )
-        .unwrap();
-        f.run();
-        let team_id = rulesync_shared_answers::read(&f.setup.data)
-            .unwrap()
-            .waiting
-            .keys()
-            .next()
-            .unwrap()
-            .clone();
-        f.decide_edit(team_id);
-        f.run();
-        fs::write(
-            &path,
-            fs::read_to_string(&path)
-                .unwrap()
-                .replace("Use the approved checklist.", "Waiting project edit."),
-        )
-        .unwrap();
-        f.run();
-        assert_eq!(
-            rulesync_shared_answers::read(&f.setup.data)
-                .unwrap()
-                .waiting
-                .len(),
-            1
-        );
-        let changed = fs::read_to_string(&path)
-            .unwrap()
-            .replace("First team edit.", "Changed sent edit.");
-        fs::write(&path, &changed).unwrap();
-        f.approve_rules(
-            rulesync_team::SPACE,
-            "Use the approved checklist.\nNew approved line.\n",
-        );
-        f.run();
-        assert_eq!(fs::read_to_string(&path).unwrap(), changed);
-        assert!(file_rules(&f.repo, ".codex/config.toml").contains("New approved line."));
     }
 
     #[test]
@@ -2920,7 +2847,7 @@ pub(crate) mod tests {
             .replace(END, "<!-- damaged checkout end -->\n");
         fs::write(&path, &broken).unwrap();
         f.approve_rules(
-            rulesync_team::SPACE,
+            crate::rulesync_layers::tests::PROJECT,
             "Use the approved checklist.\nNew approved line.\n",
         );
         f.run();
@@ -2982,7 +2909,7 @@ pub(crate) mod tests {
         f.run();
         let id = pending_id(&f);
         f.approve_rules(
-            rulesync_team::SPACE,
+            crate::rulesync_layers::tests::PROJECT,
             "Use the approved checklist.\nNew approved line.\n",
         );
         f.run_as(false);
@@ -3050,7 +2977,7 @@ pub(crate) mod tests {
         let old_id = answers.waiting.keys().next().unwrap().clone();
         assert_eq!(answers.waiting[&old_id].files.len(), 4);
         f.approve_rules(
-            rulesync_team::SPACE,
+            crate::rulesync_layers::tests::PROJECT,
             "Use the approved checklist.\nNew approved line.\n",
         );
         f.run();
@@ -3081,7 +3008,7 @@ pub(crate) mod tests {
                 fs::remove_file(f.setup.home.join(".codex/config.toml")).unwrap();
             }
             f.approve_rules(
-                rulesync_team::SPACE,
+                crate::rulesync_layers::tests::PROJECT,
                 "Use the approved checklist.\nNew approved line.\n",
             );
             f.run();
@@ -3099,7 +3026,7 @@ pub(crate) mod tests {
         f.run();
         let id = pending_id(&f);
         f.approve_rules(
-            rulesync_team::SPACE,
+            crate::rulesync_layers::tests::PROJECT,
             "Use the approved checklist.\nAnother approved line.\n",
         );
         let error = crate::rulesync_routes::decide_shared_edit_at(
@@ -3148,34 +3075,6 @@ pub(crate) mod tests {
             "Use the revised checklist.\nAnother approved line.\n"
         );
         f.decide_edit(new_id);
-    }
-
-    #[test]
-    fn rulesync_checkout_waiting_team_edit_delivers_new_project_section_in_same_file() {
-        let mut f = Fixture::new();
-        edit_both(&mut f);
-        f.run();
-        let id = pending_id(&f);
-        f.approve_rules(
-            crate::rulesync_layers::tests::PROJECT,
-            "Use the approved checklist.\nNew project instruction.\n",
-        );
-        let report = f.run();
-        assert!(report
-            .blocked
-            .iter()
-            .any(|line| line.contains("shared-edits")));
-        for name in ["CLAUDE.local.md", ".codex/config.toml"] {
-            let content = file_rules(&f.repo, name);
-            assert!(content.contains("Use the revised checklist."));
-            assert!(content.contains("New project instruction."));
-        }
-        let answers = rulesync_shared_answers::read(&f.setup.data).unwrap();
-        assert!(answers.waiting.contains_key(&id));
-        assert_eq!(
-            answers.waiting[&id].markdown,
-            "Use the revised checklist.\n"
-        );
     }
 
     #[test]

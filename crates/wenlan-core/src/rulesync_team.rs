@@ -116,8 +116,18 @@ fn load_scope_layers(
     projects: bool,
 ) -> Result<Vec<TeamRuleLayer>, WenlanError> {
     let mut layers = std::collections::BTreeMap::<String, TeamRuleLayer>::new();
+    // The pages received from each team's server (one project's rules
+    // only: the team-wide page goes into the person's own tool files), and
+    // those pulled through a Space linked to it; the newest of the same
+    // page wins.
+    let received = if projects {
+        shared_space::received_project_layers(settings_path)?
+    } else {
+        Vec::new()
+    };
     for layer in shared_space::cached_team_rule_layers(settings_path)?
         .into_iter()
+        .chain(received)
         .filter(|layer| layer.project.is_some() == projects)
     {
         check_markdown(&layer.markdown)?;
@@ -177,6 +187,16 @@ pub(crate) fn hosted_owner(settings_path: &Path) -> Result<Option<String>, Wenla
         .into_iter()
         .find(|member| member.role == TeamRole::Owner && member.is_active())
         .map(|member| member.id))
+}
+
+/// A layer's id: the team's own for the team-wide page, else one made from
+/// the team and the Space.
+pub(crate) fn layer_id(team_id: &str, project: Option<&TeamRulesProject>) -> String {
+    if project.is_some() {
+        page_id(team_id, project)
+    } else {
+        team_id.to_string()
+    }
 }
 
 fn page_id(team_id: &str, project: Option<&TeamRulesProject>) -> String {
@@ -787,11 +807,7 @@ fn layer(
     let name = info.name.as_deref().unwrap_or("Team");
     check_markdown(name)?;
     Ok(TeamRuleLayer {
-        id: if project.is_some() {
-            page_id(&info.id, project.as_ref())
-        } else {
-            info.id.clone()
-        },
+        id: layer_id(&info.id, project.as_ref()),
         name: name.to_string(),
         markdown: rules.page.body.clone(),
         revision: rules.sha.clone(),
@@ -1415,7 +1431,6 @@ pub fn host_proposals(settings_path: &Path) -> Result<Vec<TeamRulesHostProposal>
 pub const UNBOUND_SPACE_NOTE: &str =
     "accepted; not in any repository's tool files yet — bind a repository to this Space";
 pub const NO_ORIGIN_NOTE: &str = "accepted; the repository bound to this Space has no git origin remote, so team Rules cannot be written there yet — add a remote, then run `wenlan repo rules-checkout`";
-pub const UNBOUND_TEAM_NOTE: &str = "accepted; not in any repository's tool files yet — the team-wide Rules reach a repository together with a Space bound to it";
 
 /// Call only after authenticating the person on the team host's loopback daemon.
 /// Decides the pending change `proposal`, wherever on this host it waits.
@@ -1429,7 +1444,6 @@ pub fn host_decide(
     let file = team::read_team(&team_path)?;
     let owner = host_owner(&file)?;
     let mut target = None;
-    let mut spaces = Vec::new();
     for space in host_scope_names(&file, settings_path)? {
         let Some(hosted) = scope_rules_in(&file, settings_path, &space)? else {
             continue;
@@ -1441,15 +1455,13 @@ pub fn host_decide(
             .is_some_and(|versions| versions.iter().any(|version| version.sha == proposal));
         if holds && target.is_none() {
             target = Some((space, hosted));
-        } else if space != SPACE {
-            spaces.push(hosted);
         }
     }
     let (space, hosted) =
         target.ok_or_else(|| WenlanError::NotFound("team Rules proposal".into()))?;
     decide(&hosted, &owner.id, proposal, accept)?;
     let note = if accept {
-        accepted_note(settings_path, &space, &hosted, &spaces)
+        accepted_note(settings_path, &space, &hosted)
     } else {
         None
     };
@@ -1460,42 +1472,28 @@ pub fn host_decide(
     })
 }
 
-/// What an accept on `hosted` says when its Rules reach no repository's
-/// tool files; `None` when they do. `others` are the host's other Space
-/// pages: the team-wide page renders only beside a Space's own Rules, so it
-/// is delivered when some bound Space has more than its empty seed.
-fn accepted_note(
-    settings_path: &Path,
-    space: &str,
-    hosted: &HostedRules,
-    others: &[HostedRules],
-) -> Option<String> {
-    let delivered = if hosted.project.is_some() {
-        renders_in_a_checkout(hosted)
-    } else {
-        others.iter().try_fold(false, |found, other| {
-            Ok(found || renders_in_a_checkout(other)?)
-        })
-    }
-    .unwrap_or_else(|error: WenlanError| {
+/// What an accept on a Space's `hosted` page says when its Rules reach no
+/// repository's tool files; `None` when they do, and for the team-wide
+/// page.
+fn accepted_note(settings_path: &Path, space: &str, hosted: &HostedRules) -> Option<String> {
+    // The team-wide Rules reach each teammate's own tool files
+    // (UX-RULE-SHARE-3), not a repository: nothing to say about them.
+    let project = hosted.project.as_ref()?;
+    let delivered = renders_in_a_checkout(hosted).unwrap_or_else(|error: WenlanError| {
         // The decision is recorded; only the note about it is unknown.
         log::warn!("[rulesync-team] could not tell where accepted Rules go: {error}");
         true
     });
     (!delivered).then(|| {
-        if let Some(project) = &hosted.project {
-            let bound_without_origin = project.repo_id.is_none()
-                && repo_wiki::binding_at(&settings_path.with_file_name("repo-wiki.json"), space)
-                    .ok()
-                    .flatten()
-                    .is_some_and(|binding| binding.remote_url.as_deref().is_none_or(str::is_empty));
-            if bound_without_origin {
-                NO_ORIGIN_NOTE
-            } else {
-                UNBOUND_SPACE_NOTE
-            }
+        let bound_without_origin = project.repo_id.is_none()
+            && repo_wiki::binding_at(&settings_path.with_file_name("repo-wiki.json"), space)
+                .ok()
+                .flatten()
+                .is_some_and(|binding| binding.remote_url.as_deref().is_none_or(str::is_empty));
+        if bound_without_origin {
+            NO_ORIGIN_NOTE
         } else {
-            UNBOUND_TEAM_NOTE
+            UNBOUND_SPACE_NOTE
         }
         .to_string()
     })
@@ -2418,26 +2416,7 @@ fn change_group(
         &now(),
     )?;
     decide_locked(&hosted, &owner.id, &proposal, true)?;
-    // The change is approved: from here a failure only leaves out the note.
-    let others = || -> Result<Vec<HostedRules>, WenlanError> {
-        let file = team::read_team(&path)?;
-        let mut others = Vec::new();
-        for name in host_scope_names(&file, settings_path)? {
-            if name != space && name != SPACE {
-                if let Some(other) = scope_rules_in(&file, settings_path, &name)? {
-                    others.push(other);
-                }
-            }
-        }
-        Ok(others)
-    };
-    let note = match others() {
-        Ok(others) => accepted_note(settings_path, space, &hosted, &others),
-        Err(error) => {
-            log::warn!("[rulesync-team] could not tell where the shared Rules go: {error}");
-            None
-        }
-    };
+    let note = accepted_note(settings_path, space, &hosted);
     Ok(TeamRulesHostDecision {
         space: space.to_string(),
         accepted: true,

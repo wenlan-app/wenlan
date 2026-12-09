@@ -5157,7 +5157,12 @@ impl Setup {
                 .unwrap_or(&delivery.delivered)
                 .clone();
             let actual = root.read(&path, false)?;
-            if let (Ok(expected), Ok(current)) = (text(&seen), text(&actual)) {
+            // Only the team part changed (an edit there is dropped): the
+            // file is written over as if it had not.
+            let kept = without_team_part_edits(&seen, &actual);
+            if let (Ok(expected), Ok(current)) =
+                (text(&seen), text(kept.as_ref().unwrap_or(&actual)))
+            {
                 if expected.replace("\r\n", "\n") == current.replace("\r\n", "\n") {
                     seen = actual;
                 }
@@ -8194,6 +8199,17 @@ fn inspect(home: &Path, data: &Path, root: &FileRoot, manifest: &Manifest) -> Re
     })
 }
 
+/// `current` with its team part put back to the one in `baseline`, when
+/// `baseline` has one and they differ: an edit a tool made inside the team
+/// part is dropped (UX-RULE-SHARE-3). `None` when there is nothing to drop.
+fn without_team_part_edits(baseline: &Snapshot, current: &Snapshot) -> Option<Snapshot> {
+    let (Ok(before), Ok(after)) = (text(baseline), text(current)) else {
+        return None;
+    };
+    let kept = wenlan_core::rulesync_team_part::with_team_part_of(after, before)?;
+    (kept != after).then(|| with_bytes(current, kept.into_bytes()))
+}
+
 fn inspect_rule(
     data: &Path,
     path: &Path,
@@ -8222,8 +8238,17 @@ fn inspect_rule(
             }));
         }
     }
-    let (Ok(before), Ok(after)) = (text(baseline), text(&current)) else {
+    let (Ok(before), Ok(_)) = (text(baseline), text(&current)) else {
         blocked.insert(path.to_owned(), (Code::RuleEncoding, "The rules file is missing or is not UTF-8. Restore it as a UTF-8 text file and sync again.".into()));
+        return Ok(None);
+    };
+    // The team part is Wenlan's (UX-RULE-SHARE-3): what a tool did inside
+    // it is dropped, never proposed; the next delivery writes it again.
+    let current = match without_team_part_edits(baseline, &current) {
+        Some(kept) => kept,
+        None => current,
+    };
+    let Ok(after) = text(&current) else {
         return Ok(None);
     };
     if before.replace("\r\n", "\n") == after.replace("\r\n", "\n") {
@@ -16970,8 +16995,9 @@ mod tests {
         let layer = rulesync_team::load_layers(settings)
             .unwrap()
             .into_iter()
+            .chain(rulesync_team::load_project_layers(settings).unwrap())
             .find(|layer| {
-                layer.project.is_none()
+                (layer.project.is_none() || expected_page.is_some())
                     && expected_page.is_none_or(|page| {
                         rulesync_team::queued_proposal_path(
                             settings,
@@ -17088,7 +17114,7 @@ mod tests {
 
     #[tokio::test]
     async fn rulesync_literal_0228_upload_refusal_requires_new_confirmation() {
-        use crate::rulesync_layers::tests::{hosted_fixture, APPROVED, REMOTE};
+        use crate::rulesync_layers::tests::{hosted_fixture, APPROVED, PROJECT, REMOTE};
         use axum::{
             body::Body,
             http::{Request, Response, StatusCode},
@@ -17113,10 +17139,8 @@ mod tests {
         )
         .await
         .unwrap();
-        db.create_space(rulesync_team::SPACE, None, false)
-            .await
-            .unwrap();
-        let scope = Scope::Space(rulesync_team::SPACE.into());
+        db.create_space(PROJECT, None, false).await.unwrap();
+        let scope = Scope::Space(PROJECT.into());
         let share = shared_space::share_settings_at(&settings, &scope)
             .unwrap()
             .unwrap();
@@ -17125,11 +17149,11 @@ mod tests {
             share.member_id.clone_from(&owner.id);
         })
         .unwrap();
-        let pages = db.shared_folder_pages(rulesync_team::SPACE).await.unwrap();
+        let pages = db.shared_folder_pages(PROJECT).await.unwrap();
         let list = rulesync_team::hosted_file_list(
             &settings.with_file_name(wenlan_core::team::TEAM_FILE),
             &settings,
-            rulesync_team::SPACE,
+            PROJECT,
             &folder,
             TeamAccess::Read,
             &pages,
@@ -17189,15 +17213,13 @@ mod tests {
             } else {
                 BTreeMap::new()
             };
-            let layers = rulesync_team::load_layers(&settings).unwrap();
             let project = rulesync_team::load_project_layers(&settings).unwrap();
             assert_eq!(
                 project[0].project.as_ref().unwrap().repo_id.as_deref(),
                 rulesync_team::repo_identity(REMOTE).as_deref()
             );
-            let authorized = layers
+            let authorized = project
                 .iter()
-                .chain(&project)
                 .map(|layer| (rulesync_layers::key(layer).unwrap(), layer))
                 .collect();
             let mut result = report("Checked the local tool setup");
@@ -17207,7 +17229,6 @@ mod tests {
                 &settings,
                 &repo,
                 &project,
-                &layers,
                 &authorized,
                 &mut claude,
                 &mut codex,
@@ -17236,12 +17257,13 @@ mod tests {
             .iter()
             .all(|line| !line.contains("CLAUDE.local.md")));
         let checkout_file = repo.join("CLAUDE.local.md");
-        // Both the team and the project section carry the approved text; edit
-        // only the team one, whose page is the host's master page.
-        let team_layer = rulesync_team::load_layers(&settings)
+        // The project section, whose page is the host's master page. The
+        // team-wide rules are in the person's own tool files, not here
+        // (UX-RULE-SHARE-3).
+        let team_layer = rulesync_team::load_project_layers(&settings)
             .unwrap()
             .into_iter()
-            .find(|layer| layer.project.is_none())
+            .find(|layer| layer.project.is_some())
             .unwrap();
         let team_section = crate::rulesync_layers::tests::render_fixture_section(&team_layer);
         let before = fs::read_to_string(&checkout_file).unwrap();
@@ -17372,7 +17394,7 @@ mod tests {
                 host: Some(HostLink {
                     key: "fake-key".into(),
                     url,
-                    space: rulesync_team::SPACE.into(),
+                    space: PROJECT.into(),
                     space_id: None,
                 }),
                 rules_edit_proposals: &[
@@ -17426,7 +17448,8 @@ mod tests {
         else {
             panic!("reconfirmation did not queue a proposal")
         };
-        rulesync_team::decide_local_proposal(&settings, &new_proposal, true).unwrap();
+        rulesync_team::decide_local_space_proposal(&settings, PROJECT, &new_proposal, true)
+            .unwrap();
         let delivered = checkout_sync();
         assert!(
             !delivered
@@ -17435,7 +17458,9 @@ mod tests {
                 .any(|line| line.contains("CLAUDE.local.md")),
             "{delivered:?}"
         );
-        let current = rulesync_team::load_layers(&settings).unwrap().remove(0);
+        let current = rulesync_team::load_project_layers(&settings)
+            .unwrap()
+            .remove(0);
         let content = fs::read_to_string(checkout_file).unwrap();
         assert!(content.contains(&current.revision));
         assert!(content.contains("Use the refused checklist."));

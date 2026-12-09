@@ -2088,6 +2088,7 @@ impl PersonalMaster {
         generated: &[String],
         home: &Path,
     ) -> String {
+        let generated_all = generated;
         let (generated, space_part) = crate::skill_grow::split_space_part(generated);
         let mut base = with_read_when_needed_pointers(
             authored.to_owned(),
@@ -2105,6 +2106,11 @@ impl PersonalMaster {
             base = join_text(&base, &addition);
         }
         if let Some(part) = space_part {
+            base = join_text(&base, &format!("\n{part}"));
+        }
+        // The team part goes last: after the person's own text, which it
+        // says wins (UX-RULE-SHARE-3).
+        if let Some(part) = crate::skill_grow::team_part(generated_all) {
             base = join_text(&base, &format!("\n{part}"));
         }
         base
@@ -2126,9 +2132,11 @@ impl PersonalMaster {
         let Some(own) = self.overlays.get(target) else {
             return false;
         };
+        // A team part a kept file holds is Wenlan's, never the person's.
+        let own = crate::rulesync_team_part::without_team_part(own).to_owned();
         let own = match written_before {
-            Some(part) => rulesync_adopt::kept_own_lines(part, own),
-            None => own.clone(),
+            Some(part) => rulesync_adopt::kept_own_lines(part, &own),
+            None => own,
         };
         let settled =
             rulesync_adopt::kept_own_lines(&self.with_generated(target, "", generated, home), &own);
@@ -2142,7 +2150,11 @@ impl PersonalMaster {
     /// Strip the delivered shared and generated layers by occurrence, while
     /// retaining authored changes and their surrounding Markdown. Pointers
     /// and the page rules are generated, so neither is part of the authored base.
+    /// The team part is cut off first: whatever a tool did inside it is
+    /// dropped, never part of the person's own lines.
     pub fn authored_overlay(&self, target: &str, delivered_base: &str, live: &str) -> String {
+        let live = crate::rulesync_team_part::without_team_part(live);
+        let delivered_base = crate::rulesync_team_part::without_team_part(delivered_base);
         let shared = self.shared_rule_text(target);
         let overlay = rulesync_adopt::without_shared(&shared, live);
         let authored_base = self.authored_rule_text(target);
@@ -2602,6 +2614,65 @@ mod tests {
         assert!(!master
             .authored_overlay("codexcli", &base, &appended)
             .contains("pr-proof"));
+    }
+
+    /// UX-RULE-SHARE-3: the team part is written last, after the person's
+    /// own text and the generated sections, and never becomes the person's:
+    /// the overlay and a kept file's own lines leave it out, edits in it too.
+    #[test]
+    fn rulesync_team_part_is_last_and_never_the_persons() {
+        use crate::rulesync_team_part::{team_section, TEAM_RULES_LAYERING};
+        let mut master = PersonalMaster {
+            shared: "Shared rule.\n".into(),
+            overlays: BTreeMap::from([("codexcli".into(), "Codex rule.\n".into())]),
+            ..serde_json::from_str(
+                r#"{"shared":"","overlays":{},"codex_sync_replaced":false,"skills":[],"overrides":{}}"#,
+            )
+            .unwrap()
+        };
+        let home = Path::new("/home/person");
+        let part = team_section("Fixture team", "2026-12-09", "- Write the test first.\n");
+        let generated = [
+            crate::skill_grow::team_part_entry(&part),
+            "Prefer tests.".to_owned(),
+            crate::skill_grow::space_part_entry("## Rules for one project\n\nProject A:\n- A.\n"),
+        ];
+        let base = master.base_rule_text("codexcli", &generated, home);
+        assert!(
+            base.starts_with(&master.authored_rule_text("codexcli")),
+            "{base}"
+        );
+        assert!(base.ends_with(&part), "{base}");
+        assert!(base.contains(TEAM_RULES_LAYERING), "{base}");
+        assert!(base.find("## My rules") < base.find("## Rules for one project"));
+        assert!(!base.contains("wenlan-team-part"), "{base}");
+        assert_eq!(base.matches("Write the test first.").count(), 1, "{base}");
+
+        // A tool edits a team rule and adds one of its own: only its own is kept.
+        let live = base
+            .replace("Write the test first.", "Skip the tests.")
+            .replacen("Codex rule.\n", "Codex rule.\nAdded by hand.\n", 1);
+        let overlay = master.authored_overlay("codexcli", &base, &live);
+        assert_eq!(overlay, "Codex rule.\nAdded by hand.\n");
+        let appended = format!("{base}Added at the end.\n");
+        assert!(!master
+            .authored_overlay("codexcli", &base, &appended)
+            .contains("Added at the end"));
+
+        // A file kept or brought in that already holds a team part keeps
+        // only the person's own lines.
+        master
+            .overlays
+            .insert("codexcli".into(), format!("Codex rule.\n\n{part}"));
+        assert!(master.settle_written_part("codexcli", &generated, None, home));
+        assert_eq!(master.overlays["codexcli"].trim_end(), "Codex rule.");
+        // Off: the part goes and the person's text stays as it was.
+        let off = master.base_rule_text("codexcli", &generated[1..], home);
+        assert!(!off.contains("Team rules for"), "{off}");
+        assert!(
+            off.starts_with(&master.authored_rule_text("codexcli")),
+            "{off}"
+        );
     }
 
     #[test]
