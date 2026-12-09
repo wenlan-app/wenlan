@@ -2110,7 +2110,11 @@ export const WEB_HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
   on_device_model_download_bytes: async () => null,
   // Web access: see it and stop it. Turning it on pairs an app, which only
   // the app on this computer does.
-  get_remote_access_status: () => get("/api/remote-link/status", AS_PERSON),
+  // The daemon says "retrying" while it reconnects; the app shows that as starting.
+  get_remote_access_status: async () => {
+    const status = await get("/api/remote-link/status", AS_PERSON);
+    return status?.status === "retrying" ? { status: "starting", retry_reason: status.retry_reason } : status;
+  },
   toggle_remote_access: async (a) => {
     if (a.enabled) throw unsupportedWebCommand("toggle_remote_access");
     return post("/api/remote-link/stop", {}, AS_PERSON);

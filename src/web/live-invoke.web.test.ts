@@ -63,6 +63,24 @@ describe("production browser adapter", () => {
     ]);
   });
 
+  it("asks for Web access as the person, and shows retrying as starting", async () => {
+    vi.stubGlobal("__WENLAN_WEB__", true);
+    const seen: { url: string; headers: Record<string, string> }[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      seen.push({ url, headers: Object.fromEntries(new Headers(init?.headers).entries()) });
+      return new Response(JSON.stringify(url.endsWith("/status") ? { status: "retrying", attempt: 2, retry_reason: "authorization_rejected" } : { status: "off" }), { status: 200 });
+    }));
+    expect(await liveInvoke("get_remote_access_status")).toEqual({ status: "starting", retry_reason: "authorization_rejected" });
+    const key = "ab".repeat(32);
+    sessionStorage.setItem("wenlan-person-key", key);
+    await liveInvoke("toggle_remote_access", { enabled: false });
+    sessionStorage.removeItem("wenlan-person-key");
+    expect(seen.map((call) => call.url)).toEqual(["/api/remote-link/status", "/api/remote-link/stop"]);
+    for (const call of seen) expect(call.headers["x-wenlan-caller"]).toBe("person");
+    expect(seen[0].headers["x-wenlan-person-key"]).toBeUndefined();
+    expect(seen[1].headers["x-wenlan-person-key"]).toBe(key);
+  });
+
   it("rejects unmapped and native-only commands instead of returning fixtures", async () => {
     vi.stubGlobal("__WENLAN_WEB__", true);
     await expect(liveInvoke("not_a_real_command")).rejects.toThrow("desktop app");
