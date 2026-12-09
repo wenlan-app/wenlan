@@ -163,6 +163,17 @@ describe("NoteReviewNotice", () => {
     view.unmount();
   });
 
+  it("offers the existing Update from sources action when a source changed", async () => {
+    const onUpdateFromSources = vi.fn();
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+    render(<QueryClientProvider client={client}><NoteReviewNotice
+      page={{ ...basePage, stale_reason: "source_updated" }} onReview={vi.fn()} onShowSources={vi.fn()}
+      basis={{ actions: {} as never, onEditToConfirm: vi.fn(), onUpdateFromSources }}
+    /></QueryClientProvider>);
+    fireEvent.click(await screen.findByRole("button", { name: "Update from sources" }));
+    expect(onUpdateFromSources).toHaveBeenCalledOnce();
+  });
+
   it("does not repeat generic source-updated copy when a page revision is pending", async () => {
     vi.mocked(listPendingRevisions).mockResolvedValue([revision("page-1", "page")]);
     vi.mocked(listRefinements).mockResolvedValue({ proposals: [] });

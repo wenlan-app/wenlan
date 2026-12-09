@@ -198,6 +198,12 @@ export function NoteReviewNotice({ page, onReview, onShowSources, disabled = fal
         disabled={disabled}
         onClick={() => onReview(pendingItems[0].reviewId)}
       >{t("noteReview.reviewChanges")}</button>}
+      {staleMessage === "sourceUpdated" && basis && <button
+        type="button"
+        className="note-review-notice__button"
+        disabled={disabled || basis.updateFromSourcesDisabled}
+        onClick={basis.onUpdateFromSources}
+      >{t("noteBasis.updateFromSources")}</button>}
       {staleMessage && <button
         type="button"
         className="note-review-notice__button note-review-notice__button--quiet"

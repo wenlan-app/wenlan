@@ -146,3 +146,24 @@ test("tab Plus waits for a successful save and preserves the selected folder", a
  expect(runtime.calls().find(c=>c.command==="create_page_draft")?.args).toEqual(expect.objectContaining({folderPath:"Work"}));
  expect(errors.pageErrors).toEqual([]);expect(errors.consoleErrors).toEqual([]);
 });
+test("one click previews in a single tab; double-click or an edit keeps it; Back keeps the tree open",async({page})=>{
+ const {errors}=await start(page);
+ const tabs=page.getByRole("tablist").getByRole("tab");
+ await openWikiNote(page,"Why fixtures stay deterministic");
+ await expect(tabs).toHaveCount(1);
+ await expect(tabs.first()).toHaveAccessibleName("Why fixtures stay deterministic");
+ await openWikiNote(page,"CJK layout");
+ await expect(tabs).toHaveCount(1);
+ await expect(tabs.first()).toHaveAccessibleName("CJK layout");
+ await tabs.first().dblclick();
+ await openWikiNote(page,"Ada Lovelace");
+ await expect(tabs).toHaveCount(2);
+ await expect(tabs.nth(1)).toHaveAttribute("aria-selected","true");
+ const before=await page.locator(".notes-list-scroll [aria-expanded=\"true\"]").count();
+ await page.getByRole("button",{name:/^Expand /}).first().click();
+ const expanded=await page.locator(".notes-list-scroll [aria-expanded=\"true\"]").count();
+ expect(expanded).toBeGreaterThan(before);
+ await page.getByRole("button",{name:"Back",exact:true}).click();
+ await expect(page.locator(".notes-list-scroll [aria-expanded=\"true\"]")).toHaveCount(expanded);
+ expect(errors.pageErrors).toEqual([]);
+});

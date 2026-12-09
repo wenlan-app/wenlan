@@ -10,6 +10,8 @@ type NoteTabsProps<T extends NoteTab> = {
   readonly activeKey?: string;
   readonly onSelect: (tab: T) => void;
   readonly onClose: (tab: T) => void;
+  /** A double-click keeps a preview tab. */
+  readonly onKeep?: (tab: T) => void;
   /** Omitted where no page can be created, such as the read-only example wiki. */
   readonly onCreate?: () => void;
   readonly contentId?: string;
@@ -24,7 +26,7 @@ type NoteTabsProps<T extends NoteTab> = {
 
 type TabContextMenu<T extends NoteTab> = { readonly tab: T; readonly invoker: HTMLButtonElement; readonly x: number; readonly y: number };
 
-export function NoteTabs<T extends NoteTab = NoteTab>({ tabs, activeKey, onSelect, onClose, onCreate, contentId = "wiki-note-content", onMoveToOtherGroup, moveLabel, groupId = "primary", tabListLabel, onHome, homeActive = false }: NoteTabsProps<T>) {
+export function NoteTabs<T extends NoteTab = NoteTab>({ tabs, activeKey, onSelect, onClose, onKeep, onCreate, contentId = "wiki-note-content", onMoveToOtherGroup, moveLabel, groupId = "primary", tabListLabel, onHome, homeActive = false }: NoteTabsProps<T>) {
   const { t } = useTranslation();
   const id = useId();
   const list = useRef<HTMLDivElement>(null);
@@ -111,11 +113,12 @@ export function NoteTabs<T extends NoteTab = NoteTab>({ tabs, activeKey, onSelec
     </button>}
     {tabs.length > 0 && <div className="note-tabs-list" role="tablist" aria-label={tabListLabel ?? t("pages.tabs.label")} ref={list} data-tauri-drag-region>
       {tabs.map((tab, index) => {
-        const title = tab.title.trim() || t("pages.overview.untitledDraft");
-        return <div className="note-tab" data-note-tab-key={tab.key} data-active={tab.key === activeKey} key={tab.key}>
+        // A page not yet loaded shows no name rather than "New page"; only a draft is called that.
+        const title = tab.title.trim() || (tab.view.kind === "page" ? "" : t("pages.overview.untitledDraft"));
+        return <div className="note-tab" data-note-tab-key={tab.key} data-active={tab.key === activeKey} data-preview={tab.preview ? "true" : undefined} key={tab.key}>
           <button type="button" role="tab" id={`${id}-${index}`} aria-selected={tab.key === activeKey}
             aria-controls={contentId} tabIndex={tab.key === activeKey || (!activeKey && index === 0) ? 0 : -1}
-            title={title}
+            title={title || undefined} onDoubleClick={() => onKeep?.(tab)}
             onClick={event => {
               if (event.currentTarget.dataset.noteDragSwallowClick === "true") {
                 delete event.currentTarget.dataset.noteDragSwallowClick;

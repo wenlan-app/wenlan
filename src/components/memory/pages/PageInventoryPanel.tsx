@@ -94,6 +94,14 @@ type FolderContextMenuState = {
   readonly invoker: HTMLElement;
 };
 
+type TreePlace = { expanded: Set<string> | null; scrollTop: number };
+const treePlaces = new WeakMap<object, TreePlace>();
+function treePlaceFor(owner: object): TreePlace {
+  let place = treePlaces.get(owner);
+  if (!place) { place = { expanded: null, scrollTop: 0 }; treePlaces.set(owner, place); }
+  return place;
+}
+
 export function PageInventoryPanel({ currentPageId = null, currentFolderPath, fileTree = false, inventoryScope = "all", browsing = false, filter: controlledFilter, onFilterChange, onBrowse, onCreatePage, onOpenDraft, onOpenPage, onDeletePage, onArchiveOpenPage, onNoteCountChange }: PageInventoryPanelProps) {
   const { i18n, t } = useTranslation();
   // The example wiki is read-only: no page, draft or folder is created or deleted in it.
@@ -107,7 +115,11 @@ export function PageInventoryPanel({ currentPageId = null, currentFolderPath, fi
   // The Docs tree filter: kept here, never stored, so clearing it restores the
   // tree as it was (open folders and selection live in their own state).
   const [treeQuery, setTreeQuery] = useState("");
-  const [expanded, setExpanded] = useState<Set<string>>(() => new Set([""]));
+  // Which folders are open and how far the tree is scrolled outlive the panel,
+  // so Back (or any trip elsewhere) finds the tree as it was left.
+  const place = treePlaceFor(queryClient);
+  const [expanded, setExpandedState] = useState<Set<string>>(() => place.expanded ?? new Set([""]));
+  const setExpanded = (update: (previous: Set<string>) => Set<string>) => setExpandedState(previous => { const next = update(previous); place.expanded = next; return next; });
   const [creating, setCreating] = useState(false);
   const [name, setName] = useState("");
   const [createPending, setCreatePending] = useState(false);
@@ -117,6 +129,7 @@ export function PageInventoryPanel({ currentPageId = null, currentFolderPath, fi
   const contextMenuRef = useRef<HTMLDivElement>(null);
   const contextMenuItemRef = useRef<HTMLButtonElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const scrollRestored = useRef(false);
   const deletingRef = useRef(false);
   const folderFormInvokerRef = useRef<HTMLElement | null>(null);
   const folderCreation = useWikiFolderCreation();
@@ -155,6 +168,19 @@ export function PageInventoryPanel({ currentPageId = null, currentFolderPath, fi
     setCreationPath(selectedPath);
   }
   useEffect(() => { folderCreation?.reportCreationFolderPath(creationPath); }, [creationPath, folderCreation?.reportCreationFolderPath]);
+  useLayoutEffect(() => {
+    const scroller = scrollRef.current;
+    if (!fileTree || !scroller || scrollRestored.current || active.isPending || drafts.isPending) return;
+    scrollRestored.current = true;
+    scroller.scrollTop = place.scrollTop;
+  });
+  useEffect(() => {
+    const scroller = scrollRef.current;
+    if (!fileTree || !scroller) return;
+    const remember = () => { if (scrollRestored.current) place.scrollTop = scroller.scrollTop; };
+    scroller.addEventListener("scroll", remember, { passive: true });
+    return () => scroller.removeEventListener("scroll", remember);
+  }, [fileTree, place, active.isPending, drafts.isPending]);
   const toggleFolder = (path: string) => {
     setCreationPath(path);
     setExpanded(previous => { const next = new Set(previous); if (next.has(path)) next.delete(path); else next.add(path); return next; });

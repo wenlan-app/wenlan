@@ -312,3 +312,6 @@ body.note-tab-dragging *::after {
 .note-group-frame:has(.page-info-drawer-expanded-group) .note-tab > [role="tab"] > span {
   max-width: none;
 }
+
+/* A preview tab (one click) reads in italics until it is kept. */
+.note-tab[data-preview="true"] > [role="tab"] > span { font-style: italic; }
