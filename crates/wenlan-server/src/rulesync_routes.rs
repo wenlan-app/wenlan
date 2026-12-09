@@ -5157,11 +5157,14 @@ impl Setup {
                 .unwrap_or(&delivery.delivered)
                 .clone();
             let actual = root.read(&path, false)?;
-            // Only the team part changed (an edit there is dropped): the
-            // file is written over as if it had not.
-            let kept = without_team_part_edits(&seen, &actual);
+            // The file as read with the team part last, where its review
+            // left it (the person's lines after it moved above it).
+            let placed = match team_part_in(&delivery.kind, &actual) {
+                TeamPart::Placed(placed) => Some(placed),
+                TeamPart::InPlace | TeamPart::Damaged => None,
+            };
             if let (Ok(expected), Ok(current)) =
-                (text(&seen), text(kept.as_ref().unwrap_or(&actual)))
+                (text(&seen), text(placed.as_ref().unwrap_or(&actual)))
             {
                 if expected.replace("\r\n", "\n") == current.replace("\r\n", "\n") {
                     seen = actual;
@@ -6219,7 +6222,7 @@ impl Setup {
                     .context("file is no longer managed")?;
                 let expected = delivery.observed.as_ref().unwrap_or(&delivery.delivered);
                 ensure!(
-                    root.read(&scope.path, false)? == *expected,
+                    read_rule(&root, &scope.path, Some(&delivery.kind))? == *expected,
                     "the tool edited this file again. Run {SYNC_COMMAND}"
                 );
                 let Kind::Rule {
@@ -6277,7 +6280,7 @@ impl Setup {
                     .unwrap_or(&delivery.delivered)
                     .clone();
                 ensure!(
-                    root.read(&scope.path, false)? == expected,
+                    read_rule(&root, &scope.path, Some(&delivery.kind))? == expected,
                     "the tool edited this file again. Run {SYNC_COMMAND}"
                 );
                 let Kind::Rule { target, .. } = &delivery.kind else {
@@ -6336,8 +6339,9 @@ impl Setup {
         let all_tools = action == PullbackAction::AllTools;
         if all_tools {
             for draft in reviewed() {
+                let kind = manifest.delivered.get(&draft.path).map(|it| &it.kind);
                 ensure!(
-                    root.read(&draft.path, false)? == draft.current,
+                    read_rule(&root, &draft.path, kind)? == draft.current,
                     "the tool edited {} again. Run {SYNC_COMMAND}",
                     draft.path.display()
                 );
@@ -8199,15 +8203,55 @@ fn inspect(home: &Path, data: &Path, root: &FileRoot, manifest: &Manifest) -> Re
     })
 }
 
-/// `current` with its team part put back to the one in `baseline`, when
-/// `baseline` has one and they differ: an edit a tool made inside the team
-/// part is dropped (UX-RULE-SHARE-3). `None` when there is nothing to drop.
-fn without_team_part_edits(baseline: &Snapshot, current: &Snapshot) -> Option<Snapshot> {
-    let (Ok(before), Ok(after)) = (text(baseline), text(current)) else {
-        return None;
+/// What became of the team part Wenlan last delivered into a rule file
+/// (UX-RULE-SHARE-3).
+enum TeamPart {
+    /// The file has none to find, or has it last and whole already.
+    InPlace,
+    /// The file as it is, with the person's lines found after or between
+    /// the team sections moved above them, and the part last, as delivered.
+    Placed(Snapshot),
+    /// A tool changed or partly removed the part: the file is refused.
+    Damaged,
+}
+
+/// Finds the team part `kind` delivered in `current` by its exact text
+/// ([`wenlan_core::rulesync_team_part::place_last`]), never by a heading.
+fn team_part_in(kind: &Kind, current: &Snapshot) -> TeamPart {
+    use wenlan_core::rulesync_team_part::{part_of_generated, place_last, Placed};
+    let Kind::Rule {
+        base,
+        authored_ends: Some([_, authored]),
+        ..
+    } = kind
+    else {
+        return TeamPart::InPlace;
     };
-    let kept = wenlan_core::rulesync_team_part::with_team_part_of(after, before)?;
-    (kept != after).then(|| with_bytes(current, kept.into_bytes()))
+    let Some(part) = base.get(*authored..).and_then(part_of_generated) else {
+        return TeamPart::InPlace;
+    };
+    if !matches!(current, Snapshot::File { .. }) {
+        return TeamPart::InPlace;
+    }
+    let Ok(live) = text(current) else {
+        return TeamPart::InPlace;
+    };
+    match place_last(live, part) {
+        Placed::Last { text, .. } if text == live => TeamPart::InPlace,
+        Placed::Last { text, .. } => TeamPart::Placed(with_bytes(current, text.into_bytes())),
+        Placed::Damaged => TeamPart::Damaged,
+    }
+}
+
+/// A delivered rule file as review compares it with what inspection saw:
+/// with the person's lines after the team part read as written above it
+/// ([`team_part_in`]).
+fn read_rule(root: &FileRoot, path: &Path, kind: Option<&Kind>) -> Result<Snapshot> {
+    let actual = root.read(path, false)?;
+    Ok(match kind.map(|kind| team_part_in(kind, &actual)) {
+        Some(TeamPart::Placed(placed)) => placed,
+        _ => actual,
+    })
 }
 
 fn inspect_rule(
@@ -8242,11 +8286,23 @@ fn inspect_rule(
         blocked.insert(path.to_owned(), (Code::RuleEncoding, "The rules file is missing or is not UTF-8. Restore it as a UTF-8 text file and sync again.".into()));
         return Ok(None);
     };
-    // The team part is Wenlan's (UX-RULE-SHARE-3): what a tool did inside
-    // it is dropped, never proposed; the next delivery writes it again.
-    let current = match without_team_part_edits(baseline, &current) {
-        Some(kept) => kept,
-        None => current,
+    // The team part is Wenlan's (UX-RULE-SHARE-3), found by the exact text
+    // it delivered. The person's lines after it are read as written above
+    // it, so the normal own-edit flow sees them; a changed part is refused
+    // and the file left as it is.
+    let current = match team_part_in(&delivery.kind, &current) {
+        TeamPart::InPlace => current,
+        TeamPart::Placed(placed) => placed,
+        TeamPart::Damaged => {
+            blocked.insert(
+                path.to_owned(),
+                (
+                    Code::SharedRuleChanged,
+                    wenlan_core::rulesync_team_part::DAMAGED_TEAM_PART.into(),
+                ),
+            );
+            return Ok(None);
+        }
     };
     let Ok(after) = text(&current) else {
         return Ok(None);
@@ -8551,7 +8607,9 @@ fn materialize_tool_overrides(master: &PersonalMaster, home: &Path) -> PersonalM
         else {
             continue;
         };
-        let overlay = normalized.authored_overlay(tool, &local.base, &effective);
+        let Ok(overlay) = normalized.authored_overlay(tool, &local.base, &effective) else {
+            continue;
+        };
         let mut candidate = normalized.clone();
         candidate.overlays.insert(tool.clone(), overlay);
         candidate.overrides.remove(tool);

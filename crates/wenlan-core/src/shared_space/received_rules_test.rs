@@ -472,3 +472,53 @@ fn the_host_and_a_space_only_member_get_no_everywhere_layer() {
     assert!(everywhere_layers(&m.settings).unwrap().is_empty());
     assert!(project_layers(&m.settings).unwrap().is_empty());
 }
+
+/// A computer that reaches a team only through a Space linked to the team
+/// server (no membership kept) gets that team's Everywhere rules in its
+/// tools' files too, under the same switch: they no longer go to checkouts,
+/// so they must not silently disappear (UX-RULE-SHARE-3).
+#[test]
+fn a_space_linked_team_without_membership_gets_its_everywhere_layer() {
+    let dir = tempfile::tempdir().unwrap();
+    let settings = dir.path().join(super::super::SETTINGS_FILE);
+    let layer = |markdown: &str| {
+        serde_json::json!({
+            "id": rulesync_team::layer_id("team-1", None),
+            "name": "Linked team",
+            "markdown": markdown,
+            "revision": "c".repeat(64),
+            "synced_at": "2026-12-08T00:00:00Z",
+        })
+    };
+    let write = |markdown: &str| {
+        std::fs::write(
+            &settings,
+            serde_json::json!({
+                "spaces": {"Team": {
+                    "member_id": "m1",
+                    "member_name": "Reader",
+                    "folder": "/tmp/team",
+                    "host": {"url": URL, "key": KEY, "space": rulesync_team::SPACE},
+                }},
+                "team_rules": {URL: {rulesync_team::SPACE: layer(markdown)}},
+            })
+            .to_string(),
+        )
+        .unwrap();
+    };
+    write("- Linked rule.\n");
+    let layers = everywhere_layers(&settings).unwrap();
+    assert_eq!(layers.len(), 1, "{layers:?}");
+    assert_eq!(layers[0].name, "Linked team");
+    assert!(layers[0].markdown.contains("Linked rule."), "{layers:?}");
+    // Its rules go to no checkout as a project's rules.
+    assert!(project_layers(&settings).unwrap().is_empty());
+    // The same switch turns it off and on, by its name.
+    set_everywhere(&settings, Some("Linked team"), false).unwrap();
+    assert!(everywhere_layers(&settings).unwrap().is_empty());
+    set_everywhere(&settings, None, true).unwrap();
+    assert_eq!(everywhere_layers(&settings).unwrap().len(), 1);
+    // An empty page gives no section.
+    write("  \n");
+    assert!(everywhere_layers(&settings).unwrap().is_empty());
+}

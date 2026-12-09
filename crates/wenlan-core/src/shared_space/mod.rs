@@ -407,6 +407,27 @@ pub(crate) fn cached_team_rule_layers(path: &Path) -> Result<Vec<TeamRuleLayer>,
         .collect())
 }
 
+/// The team-wide layer of each team reached through a Space linked to its
+/// server, with that server's address.
+pub(crate) fn linked_team_wide_layers(
+    path: &Path,
+) -> Result<Vec<(String, TeamRuleLayer)>, WenlanError> {
+    let store = read_settings(path)?;
+    Ok(store
+        .spaces
+        .values()
+        .filter_map(|share| share.host.as_ref())
+        .filter(|host| rule_grant_matches(&store, host))
+        .filter_map(|host| {
+            let layer = store.team_rules.get(&host.url)?.get(&host.space)?;
+            layer
+                .project
+                .is_none()
+                .then(|| (host.url.clone(), layer.clone()))
+        })
+        .collect())
+}
+
 pub(crate) fn cached_project_rule_layer_for_space(
     path: &Path,
     local_space: &str,

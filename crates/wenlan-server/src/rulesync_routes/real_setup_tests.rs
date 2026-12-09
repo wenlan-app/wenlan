@@ -262,20 +262,20 @@ fn real_setup_new_user_homes_come_in_sync_and_go_back() {
         }
         assert_own_words_and_clean_overlay(&fixture, user);
 
-        // An AI tool edits a team rule: the edit is dropped, never proposed.
+        // An AI tool edits a team rule: the file is refused and left as it
+        // is, never proposed; put back, it syncs again.
         for edited in files.iter().take(1) {
-            fixture.write(
-                edited,
-                &fixture
-                    .text(edited)
-                    .replace(TEAM_RULE, "Skip the tests before you say done."),
-            );
+            let delivered = fixture.text(edited);
+            let damaged = delivered.replace(TEAM_RULE, "Skip the tests before you say done.");
+            fixture.write(edited, &damaged);
+            let synced = fixture.sync_generated(&generated);
+            assert_eq!(synced.blocked.len(), 1, "{user:?}: {synced:?}");
+            assert!(synced.proposals.is_empty(), "{user:?}: {synced:?}");
+            assert_eq!(fixture.text(edited), damaged);
+            assert_own_words_and_clean_overlay(&fixture, user);
+            fixture.write(edited, &delivered);
             let synced = fixture.sync_generated(&generated);
             assert!(synced.blocked.is_empty(), "{user:?}: {synced:?}");
-            assert!(synced.proposals.is_empty(), "{user:?}: {synced:?}");
-            let text = fixture.text(edited);
-            assert!(text.contains(TEAM_RULE), "{user:?}: {text}");
-            assert!(!text.contains("Skip the tests"), "{user:?}: {text}");
         }
         assert_own_words_and_clean_overlay(&fixture, user);
 
@@ -319,6 +319,150 @@ fn real_setup_new_user_homes_come_in_sync_and_go_back() {
             "{user:?}: files left after Restore"
         );
     }
+}
+
+/// UX-RULE-SHARE-3: the team part is found by the exact text Wenlan wrote,
+/// never by a heading alone. A line written after it, and a copied team
+/// heading above the person's own words, stay the person's: nothing of
+/// theirs is lost, and the team part stays last and whole.
+#[test]
+fn real_setup_lines_around_the_team_part_stay_the_persons() {
+    let user = NewUser::OnlyCodex;
+    let fixture = Fixture::plain();
+    user.build(&fixture.setup.home);
+    discover(&fixture);
+    let adopted = fixture.adopt_from_plan();
+    assert!(adopted.blocked.is_empty(), "{adopted:?}");
+    let settings = fixture
+        .setup
+        .data
+        .join(wenlan_core::shared_space::SETTINGS_FILE);
+    let generated = with_team_rules(&settings);
+    let synced = fixture.sync_generated(&generated);
+    assert!(synced.blocked.is_empty(), "{synced:?}");
+    let files = rule_files(&fixture);
+    let path = files.first().expect("a tool file");
+    let delivered = fixture.text(path);
+    let heading = "## Team rules for Fixture team";
+    let copied = format!(
+        "{heading}\n\n{} Copied by hand.\n\n- Mine under a copied heading.\n\n",
+        wenlan_core::rulesync_team_part::TEAM_PART_INTRO
+    );
+    let live = format!(
+        "{}- Added after the team part.\n",
+        delivered.replacen(heading, &format!("{copied}{heading}"), 1)
+    );
+    fixture.write(path, &live);
+
+    let mut synced = fixture.sync_generated(&generated);
+    assert!(
+        synced
+            .proposals
+            .iter()
+            .any(|card| card.diff.contains("+- Added after the team part.")),
+        "{synced:?}"
+    );
+    for card in synced.proposals.clone() {
+        // The normal flow for the person's own edit: the card for it.
+        let lines = crate::skill_grow::ToolFileLines::from_lines(generated.clone());
+        synced = fixture
+            .setup
+            .review_using(
+                &super::PullbackDecision {
+                    id: card.id.clone(),
+                    action: super::PullbackAction::AllTools,
+                    file: None,
+                },
+                |root, manifest| {
+                    fixture.setup.sync_locked(
+                        root,
+                        manifest,
+                        &lines,
+                        super::tests::fixture_rule_renderer,
+                        super::tests::fixture_skill_renderer,
+                    )
+                },
+            )
+            .unwrap();
+    }
+    assert!(synced.blocked.is_empty(), "{synced:?}");
+    let text = fixture.text(path);
+    let part_at = text.rfind(heading).expect("the team part");
+    for own in [
+        "Mine under a copied heading.",
+        "Added after the team part.",
+        "Copied by hand.",
+        "Run the tests before you say done.",
+    ] {
+        assert_eq!(text.matches(own).count(), 1, "{own}: {text}");
+        assert!(text.find(own) < Some(part_at), "{own}: {text}");
+    }
+    assert_eq!(text.matches(TEAM_RULE).count(), 1, "{text}");
+    assert!(text.trim_end().ends_with(TEAM_RULE), "{text}");
+    // The next sync leaves it as it is.
+    let again = fixture.sync_generated(&generated);
+    assert!(
+        again.blocked.is_empty() && again.proposals.is_empty(),
+        "{again:?}"
+    );
+    assert_eq!(fixture.text(path), text);
+    // With the team part gone (switched off), every line of theirs stays.
+    let off = fixture.sync_generated(&[]);
+    assert!(off.blocked.is_empty(), "{off:?}");
+    let text = fixture.text(path);
+    assert!(!text.contains(TEAM_RULE), "{text}");
+    for own in [
+        "Mine under a copied heading.",
+        "Added after the team part.",
+        "Copied by hand.",
+        "Run the tests before you say done.",
+    ] {
+        assert_eq!(text.matches(own).count(), 1, "{own}: {text}");
+    }
+}
+
+/// A tool that rewrote part of the team part: the file is refused with a
+/// plain reason and left exactly as it is, and nothing of the team's
+/// becomes the person's own. Put back, it syncs again.
+#[test]
+fn real_setup_a_damaged_team_part_is_refused_and_left_alone() {
+    let fixture = Fixture::plain();
+    NewUser::OnlyClaude.build(&fixture.setup.home);
+    discover(&fixture);
+    let adopted = fixture.adopt_from_plan();
+    assert!(adopted.blocked.is_empty(), "{adopted:?}");
+    let settings = fixture
+        .setup
+        .data
+        .join(wenlan_core::shared_space::SETTINGS_FILE);
+    let generated = with_team_rules(&settings);
+    assert!(fixture.sync_generated(&generated).blocked.is_empty());
+    let path = rule_files(&fixture).remove(0);
+    let delivered = fixture.text(&path);
+    for damaged in [
+        delivered.replace(TEAM_RULE, "Skip the tests before you say done."),
+        delivered.replace(
+            wenlan_core::rulesync_team_part::TEAM_PART_INTRO,
+            "Von Wenlan aus den Regeln meines Teams.",
+        ),
+    ] {
+        fixture.write(&path, &damaged);
+        let synced = fixture.sync_generated(&generated);
+        assert!(synced.proposals.is_empty(), "{synced:?}");
+        assert!(
+            synced
+                .blocked
+                .iter()
+                .any(|line| line.contains("team rules Wenlan keeps")),
+            "{synced:?}"
+        );
+        assert_eq!(fixture.text(&path), damaged);
+        assert_own_words_and_clean_overlay(&fixture, NewUser::OnlyClaude);
+    }
+    fixture.write(&path, &delivered);
+    let synced = fixture.sync_generated(&generated);
+    assert!(synced.blocked.is_empty(), "{synced:?}");
+    assert_eq!(fixture.text(&path), delivered);
 }
 
 const TEAM_RULE: &str = "Write the test first.";

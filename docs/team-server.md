@@ -284,10 +284,14 @@ Where the received Rules go on a teammate's computer:
 - **Everywhere** (the team-wide Rules): into the person's own rule file of
   each AI tool their Wenlan keeps in sync, at the end, one section per team
   ("Team rules for" and the team's name). The section says the person's own
-  rules above it win when the two disagree. Wenlan rewrites it on each sync;
-  an edit an AI tool makes inside it is dropped, never proposed or kept as the
-  person's own rule, and Restore gives the tool files back as they were
-  before Wenlan.
+  rules above it win when the two disagree. Wenlan rewrites it on each sync
+  and finds it by the exact text it wrote; every other line is the person's
+  own and is kept (a line written after the section moves above it). If an
+  AI tool changed part of the section, Wenlan leaves that file alone and says
+  to put the team rules back or remove them all. The team's text is never
+  kept as the person's own rule, and Restore gives the tool files back as
+  they were before Wenlan. A team this computer reaches only through a Space
+  linked to its server gets its team-wide Rules here too.
 - **One project** (a team Space's Rules): into the local rule files Wenlan
   keeps for a copy of the repository the team linked to that Space
   (`wenlan repo rules-checkout`), not into the tool files of every project.

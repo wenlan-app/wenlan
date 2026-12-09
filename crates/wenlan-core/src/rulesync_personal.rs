@@ -2132,8 +2132,16 @@ impl PersonalMaster {
         let Some(own) = self.overlays.get(target) else {
             return false;
         };
-        // A team part a kept file holds is Wenlan's, never the person's.
-        let own = crate::rulesync_team_part::without_team_part(own).to_owned();
+        // The team part a kept file holds, found by its exact text, is
+        // Wenlan's, never the person's; every other line stays theirs.
+        let own = match crate::skill_grow::team_part(generated)
+            .map(|part| crate::rulesync_team_part::place_last(own, part))
+        {
+            Some(placed @ crate::rulesync_team_part::Placed::Last { .. }) => {
+                placed.own().unwrap_or_default().to_owned()
+            }
+            _ => own.to_owned(),
+        };
         let own = match written_before {
             Some(part) => rulesync_adopt::kept_own_lines(part, &own),
             None => own,
@@ -2150,16 +2158,35 @@ impl PersonalMaster {
     /// Strip the delivered shared and generated layers by occurrence, while
     /// retaining authored changes and their surrounding Markdown. Pointers
     /// and the page rules are generated, so neither is part of the authored base.
-    /// The team part is cut off first: whatever a tool did inside it is
-    /// dropped, never part of the person's own lines.
-    pub fn authored_overlay(&self, target: &str, delivered_base: &str, live: &str) -> String {
-        let live = crate::rulesync_team_part::without_team_part(live);
-        let delivered_base = crate::rulesync_team_part::without_team_part(delivered_base);
-        let shared = self.shared_rule_text(target);
-        let overlay = rulesync_adopt::without_shared(&shared, live);
+    /// The team part Wenlan delivered is found in `live` by its exact text
+    /// and left out; the person's lines around it stay theirs. A file whose
+    /// team part a tool changed is refused: what is left of it cannot be
+    /// told apart from the person's own text (UX-RULE-SHARE-3).
+    pub fn authored_overlay(
+        &self,
+        target: &str,
+        delivered_base: &str,
+        live: &str,
+    ) -> Result<String> {
         let authored_base = self.authored_rule_text(target);
         let generated = delivered_base.strip_prefix(&authored_base).unwrap_or("");
-        rulesync_adopt::without_shared(generated, &overlay)
+        let (live, generated) = match crate::rulesync_team_part::part_of_generated(generated) {
+            Some(part) => {
+                let placed = crate::rulesync_team_part::place_last(live, part);
+                let own = placed
+                    .own()
+                    .context(crate::rulesync_team_part::DAMAGED_TEAM_PART)?
+                    .to_owned();
+                (
+                    own,
+                    crate::rulesync_team_part::without_part(generated, part),
+                )
+            }
+            None => (live.to_owned(), generated),
+        };
+        let shared = self.shared_rule_text(target);
+        let overlay = rulesync_adopt::without_shared(&shared, &live);
+        Ok(rulesync_adopt::without_shared(generated, &overlay))
     }
 
     /// Replace one read-when-needed rule from its canonical document; empty
@@ -2605,20 +2632,23 @@ mod tests {
 
         // A line the person adds inside the tool file is the only text kept.
         let live = base.replacen("Codex rule.\n", "Codex rule.\nAdded by hand.\n", 1);
-        let overlay = master.authored_overlay("codexcli", &base, &live);
+        let overlay = master.authored_overlay("codexcli", &base, &live).unwrap();
         assert_eq!(overlay, "Codex rule.\nAdded by hand.\n");
         let appended = format!("{base}Added at the end.\n");
         assert!(master
             .authored_overlay("codexcli", &base, &appended)
+            .unwrap()
             .ends_with("Added at the end.\n"));
         assert!(!master
             .authored_overlay("codexcli", &base, &appended)
+            .unwrap()
             .contains("pr-proof"));
     }
 
     /// UX-RULE-SHARE-3: the team part is written last, after the person's
     /// own text and the generated sections, and never becomes the person's:
-    /// the overlay and a kept file's own lines leave it out, edits in it too.
+    /// the overlay and a kept file's own lines leave it out. A line written
+    /// after it stays the person's; a changed team part is refused.
     #[test]
     fn rulesync_team_part_is_last_and_never_the_persons() {
         use crate::rulesync_team_part::{team_section, TEAM_RULES_LAYERING};
@@ -2648,16 +2678,28 @@ mod tests {
         assert!(!base.contains("wenlan-team-part"), "{base}");
         assert_eq!(base.matches("Write the test first.").count(), 1, "{base}");
 
-        // A tool edits a team rule and adds one of its own: only its own is kept.
-        let live = base
-            .replace("Write the test first.", "Skip the tests.")
-            .replacen("Codex rule.\n", "Codex rule.\nAdded by hand.\n", 1);
-        let overlay = master.authored_overlay("codexcli", &base, &live);
+        // A tool adds a line of its own: only its own is kept.
+        let live = base.replacen("Codex rule.\n", "Codex rule.\nAdded by hand.\n", 1);
+        let overlay = master.authored_overlay("codexcli", &base, &live).unwrap();
         assert_eq!(overlay, "Codex rule.\nAdded by hand.\n");
+        // A line after the team part is the person's too, never lost.
         let appended = format!("{base}Added at the end.\n");
-        assert!(!master
+        let overlay = master
             .authored_overlay("codexcli", &base, &appended)
-            .contains("Added at the end"));
+            .unwrap();
+        assert!(overlay.contains("Added at the end.\n"), "{overlay}");
+        assert!(!overlay.contains("Write the test first."), "{overlay}");
+        // A team rule a tool rewrote is refused, never read as the person's.
+        let edited = base.replace("Write the test first.", "Skip the tests.");
+        let refused = master
+            .authored_overlay("codexcli", &base, &edited)
+            .unwrap_err();
+        assert!(
+            refused
+                .to_string()
+                .contains(crate::rulesync_team_part::DAMAGED_TEAM_PART),
+            "{refused}"
+        );
 
         // A file kept or brought in that already holds a team part keeps
         // only the person's own lines.

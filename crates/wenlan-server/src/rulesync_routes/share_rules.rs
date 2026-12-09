@@ -168,7 +168,9 @@ pub(super) fn plan(
                 .context("invalid authored rule boundary")?;
             without_shared(generated, &without_shared(shared, &personal))
         } else {
-            manifest.master.authored_overlay(target.id, base, &personal)
+            manifest
+                .master
+                .authored_overlay(target.id, base, &personal)?
         };
         let (imported, native) = if target.id != "claudecode" {
             (BTreeSet::new(), None)

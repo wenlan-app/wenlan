@@ -498,6 +498,11 @@ fn describe_everywhere(answer: &TeamRulesEverywhereAnswer) -> String {
     };
     if answer.tool_sync_off {
         out.push_str(TOOL_SYNC_OFF);
+    } else {
+        out.push_str(&format!(
+            "Sync now with: {}\n",
+            wenlan_types::rulesync::SYNC_COMMAND
+        ));
     }
     out
 }
@@ -824,6 +829,23 @@ mod share_command_tests {
         });
         assert!(said.contains("are off for this computer"), "{said}");
         assert!(said.contains("still received"), "{said}");
+        let sync_now = format!("Sync now with: {}", wenlan_types::rulesync::SYNC_COMMAND);
+        assert!(said.contains(&sync_now), "{said}");
+        let on = describe_everywhere(&TeamRulesEverywhereAnswer {
+            team: Some("Fixture".into()),
+            url: "http://team.test:7879".into(),
+            on: true,
+            tool_sync_off: false,
+        });
+        assert!(on.contains(&sync_now), "{on}");
+        // With tool sync off, a sync would not change the files.
+        let off_here = describe_everywhere(&TeamRulesEverywhereAnswer {
+            team: Some("Fixture".into()),
+            url: "http://team.test:7879".into(),
+            on: true,
+            tool_sync_off: true,
+        });
+        assert!(!off_here.contains(&sync_now), "{off_here}");
     }
 
     #[test]

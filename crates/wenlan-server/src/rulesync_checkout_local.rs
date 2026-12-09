@@ -2827,6 +2827,63 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn rulesync_checkout_rebase_error_in_one_file_allows_other_file_to_update() {
+        let mut f = Fixture::new();
+        f.trust();
+        f.run();
+        let path = f.repo.join("CLAUDE.local.md");
+        fs::write(
+            &path,
+            fs::read_to_string(&path).unwrap().replacen(
+                "Use the approved checklist.",
+                "First project edit.",
+                1,
+            ),
+        )
+        .unwrap();
+        f.run();
+        let sent = rulesync_shared_answers::read(&f.setup.data)
+            .unwrap()
+            .waiting
+            .keys()
+            .next()
+            .unwrap()
+            .clone();
+        f.decide_edit(sent);
+        f.run();
+        // A later edit waits while the sent one is reviewed, and then the
+        // sent edit is changed again in this file.
+        fs::write(
+            &path,
+            fs::read_to_string(&path)
+                .unwrap()
+                .replace("First project edit.", "Waiting project edit."),
+        )
+        .unwrap();
+        f.run();
+        let changed = fs::read_to_string(&path)
+            .unwrap()
+            .replace("Waiting project edit.", "Changed sent edit.");
+        fs::write(&path, &changed).unwrap();
+        f.approve_rules(
+            crate::rulesync_layers::tests::PROJECT,
+            "Use the approved checklist.\nNew approved line.\n",
+        );
+        let report = f.run();
+        assert!(
+            report
+                .blocked
+                .iter()
+                .any(|line| line.contains("CLAUDE.local.md")),
+            "{report:?}"
+        );
+        // The file that cannot be rebased is left exactly as it is; the
+        // other file of the same checkout still gets the approved rules.
+        assert_eq!(fs::read_to_string(&path).unwrap(), changed);
+        assert!(file_rules(&f.repo, ".codex/config.toml").contains("New approved line."));
+    }
+
+    #[test]
     fn rulesync_checkout_broken_wrapper_during_rebase_does_not_block_codex() {
         let mut f = Fixture::new();
         f.trust();

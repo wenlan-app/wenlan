@@ -134,7 +134,7 @@ pub fn set_everywhere(
     on: bool,
 ) -> Result<EverywhereSwitch, WenlanError> {
     change_settings(settings_path, |store| {
-        let teams: Vec<(String, Option<String>)> = store
+        let mut teams: Vec<(String, Option<String>)> = store
             .memberships
             .keys()
             .map(|url| {
@@ -144,6 +144,24 @@ pub fn set_everywhere(
                 )
             })
             .collect();
+        // A team reached only through a Space linked to its server.
+        for host in store
+            .spaces
+            .values()
+            .filter_map(|share| share.host.as_ref())
+        {
+            let Some(layer) = store
+                .team_rules
+                .get(&host.url)
+                .and_then(|layers| layers.get(&host.space))
+                .filter(|layer| layer.project.is_none())
+            else {
+                continue;
+            };
+            if teams.iter().all(|(url, _)| url != &host.url) {
+                teams.push((host.url.clone(), Some(layer.name.clone())));
+            }
+        }
         let chosen = match team.map(str::trim) {
             None | Some("") if teams.len() == 1 => Ok(teams[0].clone()),
             None | Some("") if teams.is_empty() => Err(WenlanError::Validation(
@@ -289,18 +307,44 @@ fn as_layer(
 pub fn everywhere_layers(settings_path: &Path) -> Result<Vec<TeamRuleLayer>, WenlanError> {
     let off = everywhere_off(settings_path)?;
     let mut layers = Vec::new();
-    for (id, name, kept) in current_teams(settings_path)? {
+    let teams = current_teams(settings_path)?;
+    let received: BTreeSet<&str> = teams.iter().map(|(_, _, kept)| kept.url.as_str()).collect();
+    for (id, name, kept) in &teams {
         if off.contains(&digest(&kept.url)) {
             continue;
         }
-        let name = name.unwrap_or_else(|| format!("the team at {}", kept.url));
+        let name = name
+            .clone()
+            .unwrap_or_else(|| format!("the team at {}", kept.url));
         layers.extend(
             kept.scopes
                 .iter()
                 .filter(|scope| scope.space == rulesync_team::SPACE && scope.space_id.is_none())
                 .filter(|scope| !scope.markdown.trim().is_empty())
-                .map(|scope| as_layer(&id, Some(&name), kept.fetched_at.as_deref(), scope)),
+                .map(|scope| as_layer(id, Some(&name), kept.fetched_at.as_deref(), scope)),
         );
+    }
+    // A team reached only through a Space linked to its server: its
+    // team-wide page goes here too, under the same switch.
+    let hosted = hosted_team_id(settings_path).map(|id| rulesync_team::layer_id(&id, None));
+    for (url, layer) in super::linked_team_wide_layers(settings_path)? {
+        if received.contains(url.as_str())
+            || off.contains(&digest(&url))
+            || layer.markdown.trim().is_empty()
+            || hosted.as_ref() == Some(&layer.id)
+            || layers
+                .iter()
+                .any(|kept: &TeamRuleLayer| kept.id == layer.id)
+        {
+            continue;
+        }
+        if let Err(error) = rulesync_team::check_markdown(&layer.markdown)
+            .and_then(|()| rulesync_team::check_markdown(&layer.name))
+        {
+            log::warn!("[shared_space] team {url}: linked team Rules left out: {error}");
+            continue;
+        }
+        layers.push(layer);
     }
     layers.sort_by(|a, b| (&a.name, &a.id).cmp(&(&b.name, &b.id)));
     Ok(layers)

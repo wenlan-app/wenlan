@@ -3,10 +3,12 @@
 //! each team this person is on, one section per team, written by Wenlan
 //! after everything else in the file (UX-RULE-SHARE-3).
 //!
-//! The part is Wenlan's alone. It is never a line of the person's own
-//! rules: it is cut off before their own lines are read back, and an edit
-//! a tool makes inside it is dropped (the next delivery writes it again),
-//! never proposed or kept as the person's.
+//! The part is found by the exact text Wenlan last wrote, section by
+//! section, never by a heading alone. Everything else in the file is the
+//! person's own, also a line written after the part (it moves above it) or a
+//! copy of a team heading. A part a tool changed or partly removed cannot be
+//! told apart from the person's own text, so that file is refused and left
+//! as it is; the part is never read back as the person's own rules.
 
 /// Which rules win when a team rule and one of the person's own disagree.
 /// The maintainer's call is pending; this is the recommended option (the
@@ -18,15 +20,22 @@ pub const TEAM_RULES_LAYERING: &str = "My own rules above win when they disagree
 /// Every team section starts with this heading, then the team's name.
 pub const TEAM_PART_HEADING: &str = "## Team rules for ";
 
-/// The first words under each team section's heading. With the heading it
-/// marks where the team part starts in a tool's file.
+/// The first words under each team section's heading.
 pub const TEAM_PART_INTRO: &str = "Kept by Wenlan from my team's approved rules.";
+
+/// Why a tool file whose team part was changed is left alone, and what to
+/// do next.
+pub const DAMAGED_TEAM_PART: &str = "The team rules Wenlan keeps at the end of this file were \
+     changed or partly removed, so Wenlan cannot tell them apart from your own text. Nothing \
+     was written. Put the team rules back as they were, or remove all of them (each \
+     \"## Team rules for\" section to its last rule), then sync again. Your own text stays \
+     as it is.";
 
 /// The section of one team: its heading, what it is and which rules win,
 /// then its rules. `name`, `date` and `body` are already plain text for a
-/// tool file.
+/// tool file; a heading in `body` is put below the section's own heading.
 pub fn team_section(name: &str, date: &str, body: &str) -> String {
-    let body = body.trim_end_matches('\n');
+    let body = lower_headings(body.trim_end_matches('\n'));
     format!(
         "{TEAM_PART_HEADING}{name}\n\n{TEAM_PART_INTRO} Last approved {date}. Wenlan \
          rewrites this part; change these rules with the team, not here. \
@@ -34,106 +43,332 @@ pub fn team_section(name: &str, date: &str, body: &str) -> String {
     )
 }
 
-/// Where the team part starts in `text`: the first team heading followed
-/// by a blank line and the team part's first words. Line ends may be CRLF.
-pub fn part_start(text: &str) -> Option<usize> {
+/// `body` with every Markdown heading two levels lower (at most six), so
+/// that each sits under its team's own `##` heading and none can start a
+/// section of its own.
+fn lower_headings(body: &str) -> String {
+    body.split('\n')
+        .map(|line| {
+            let hashes = line.len() - line.trim_start_matches('#').len();
+            let heading =
+                (1..=6).contains(&hashes) && line[hashes..].starts_with([' ', '\t', '\r']);
+            if heading {
+                let lowered = (hashes + 2).min(6);
+                format!("{}{}", "#".repeat(lowered), &line[hashes..])
+            } else {
+                line.to_owned()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Where each section of a team part Wenlan wrote starts, in `part`: its
+/// heading line, a blank line and the section's first words.
+fn section_starts(part: &str) -> Vec<usize> {
     let mut lines = Vec::new();
     let mut at = 0;
-    for line in text.split_inclusive('\n') {
+    for line in part.split_inclusive('\n') {
         lines.push((at, line.trim_end_matches(['\n', '\r'])));
         at += line.len();
     }
-    lines.windows(3).find_map(|window| {
-        let [(start, heading), (_, blank), (_, intro)] = window else {
-            return None;
-        };
-        (heading.starts_with(TEAM_PART_HEADING)
-            && blank.trim().is_empty()
-            && intro.starts_with(TEAM_PART_INTRO))
-        .then_some(*start)
-    })
+    lines
+        .windows(3)
+        .filter_map(|window| {
+            let [(start, heading), (_, blank), (_, intro)] = window else {
+                return None;
+            };
+            (heading.starts_with(TEAM_PART_HEADING)
+                && blank.trim().is_empty()
+                && intro.starts_with(TEAM_PART_INTRO))
+            .then_some(*start)
+        })
+        .collect()
 }
 
-/// `text` without its team part.
-pub fn without_team_part(text: &str) -> &str {
-    part_start(text).map_or(text, |start| &text[..start])
+/// The team part at the end of `generated`, the text Wenlan itself wrote
+/// after the person's own (never the person's text, which may hold a copy
+/// of a team heading).
+pub fn part_of_generated(generated: &str) -> Option<&str> {
+    section_starts(generated)
+        .first()
+        .map(|start| &generated[*start..])
 }
 
-/// `live` with its team part (or, when a tool removed it, nothing) put
-/// back to the one in `delivered`: an edit a tool made inside the team
-/// part is dropped. `None` when `delivered` has no team part, so a text in
-/// `live` that only looks like one is left as it is.
-pub fn with_team_part_of(live: &str, delivered: &str) -> Option<String> {
-    let start = part_start(delivered)?;
-    let part = &delivered[start..];
-    let own = without_team_part(live);
-    if own.is_empty() || own.ends_with('\n') {
-        Some(format!("{own}{part}"))
-    } else {
-        let newline = if delivered[..start].ends_with("\r\n") || live.contains("\r\n") {
-            "\r\n"
-        } else {
-            "\n"
-        };
-        Some(format!("{own}{newline}{part}"))
+/// The sections of a team part Wenlan wrote.
+fn sections(part: &str) -> Vec<&str> {
+    let starts = section_starts(part);
+    starts
+        .iter()
+        .enumerate()
+        .map(|(index, start)| &part[*start..starts.get(index + 1).copied().unwrap_or(part.len())])
+        .collect()
+}
+
+/// A tool file with the team part Wenlan last wrote put where Wenlan writes
+/// it, or why it cannot be.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Placed {
+    /// The file with every line of the person's own kept, those found after
+    /// or between the team sections moved above them, and the team part
+    /// last, as delivered. The first `own_len` bytes are the person's own
+    /// text, with the blank line Wenlan writes before the team part.
+    Last { text: String, own_len: usize },
+    /// A tool changed, translated or removed part of the team part: what is
+    /// left of it cannot be told apart from the person's own text.
+    Damaged,
+}
+
+impl Placed {
+    /// The person's own part of a placed file: everything before the team
+    /// part.
+    pub fn own(&self) -> Option<&str> {
+        match self {
+            Self::Last { text, own_len } => Some(&text[..*own_len]),
+            Self::Damaged => None,
+        }
     }
+}
+
+/// `live` with `part` (the team part Wenlan last wrote into it) found by its
+/// exact text, section by section, and put last. Text before, between and
+/// after the sections is the person's own and is all kept, in its order,
+/// before the part. A part the file no longer holds at all is put back
+/// (nothing of the person's is lost); one only partly there, or with any
+/// of its heading, first words or sentence on which rules win left, is
+/// [`Placed::Damaged`].
+pub fn place_last(live: &str, part: &str) -> Placed {
+    let crlf = live.contains("\r\n");
+    let newline = if crlf { "\r\n" } else { "\n" };
+    let sections = sections(part);
+    // Wenlan writes its part last: search from the end, so a copy of a
+    // section higher up stays the person's.
+    let mut end = live.len();
+    let mut found = Vec::new();
+    for section in sections.iter().rev() {
+        let crlf_section = section.replace("\r\n", "\n").replace('\n', "\r\n");
+        let at = live[..end]
+            .rfind(section)
+            .map(|at| at..at + section.len())
+            .or_else(|| {
+                crlf.then(|| live[..end].rfind(&crlf_section))
+                    .flatten()
+                    .map(|at| at..at + crlf_section.len())
+            });
+        match at {
+            Some(span) => {
+                end = span.start;
+                found.push(span);
+            }
+            None => break,
+        }
+    }
+    found.reverse();
+    let written = if found.len() == sections.len() && !sections.is_empty() {
+        found
+            .iter()
+            .map(|span| &live[span.clone()])
+            .collect::<String>()
+    } else if found.is_empty() && !has_trace(live, part) {
+        // The whole part is gone: every line left is the person's.
+        found.clear();
+        if crlf {
+            part.replace("\r\n", "\n").replace('\n', "\r\n")
+        } else {
+            part.to_owned()
+        }
+    } else {
+        return Placed::Damaged;
+    };
+    let first = found.first().map_or(live.len(), |span| span.start);
+    let mut own = live[..first].to_owned();
+    // The blank line Wenlan writes before the team part.
+    for blank in ["\r\n", "\n"] {
+        if own == blank || own.ends_with(&format!("{blank}{blank}")) {
+            own.truncate(own.len() - blank.len());
+            break;
+        }
+    }
+    let after: String = found
+        .iter()
+        .enumerate()
+        .map(|(index, span)| {
+            let next = found.get(index + 1).map_or(live.len(), |next| next.start);
+            &live[span.end..next]
+        })
+        .collect();
+    if !after.trim().is_empty() {
+        if !own.is_empty() && !own.ends_with('\n') {
+            own.push_str(newline);
+        }
+        own.push_str(&after);
+    }
+    if !own.is_empty() && !own.ends_with('\n') {
+        own.push_str(newline);
+    }
+    own.push_str(newline);
+    let own_len = own.len();
+    Placed::Last {
+        text: own + &written,
+        own_len,
+    }
+}
+
+/// Whether `text` still holds a line only a team section has: one of
+/// `part`'s headings, its first words or the sentence on which rules win.
+fn has_trace(text: &str, part: &str) -> bool {
+    let headings: Vec<&str> = part
+        .lines()
+        .filter(|line| line.starts_with(TEAM_PART_HEADING))
+        .collect();
+    text.lines()
+        .map(|line| line.trim_end_matches('\r'))
+        .any(|line| {
+            line.starts_with(TEAM_PART_INTRO)
+                || line.contains(TEAM_RULES_LAYERING)
+                || headings.contains(&line)
+        })
+}
+
+/// `text` without the team part Wenlan wrote at its end, when it ends with
+/// exactly `part` (Wenlan's own text, such as what it delivered).
+pub fn without_part<'a>(text: &'a str, part: &str) -> &'a str {
+    text.strip_suffix(part).unwrap_or(text)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn file(own: &str) -> (String, String) {
-        let part = format!(
+    fn part() -> String {
+        format!(
             "{}{}",
             team_section("Fixture team", "2026-12-09", "- Write the test first.\n"),
             team_section("Other team", "2026-12-08", "## Review\n- Read the diff.\n"),
-        );
-        (format!("{own}\n{part}"), part)
+        )
+    }
+
+    fn file(own: &str) -> String {
+        format!("{own}\n{}", part())
+    }
+
+    fn placed(live: &str) -> String {
+        match place_last(live, &part()) {
+            Placed::Last { text, .. } => text,
+            Placed::Damaged => panic!("damaged: {live}"),
+        }
     }
 
     #[test]
-    fn the_team_part_is_found_and_cut_off() {
-        let (text, part) = file("# Mine\n\n- Keep it short.\n");
-        assert_eq!(part_start(&text), Some(text.len() - part.len()));
-        assert_eq!(without_team_part(&text), "# Mine\n\n- Keep it short.\n\n");
+    fn the_team_part_is_found_by_its_exact_text() {
+        let part = part();
+        let delivered = file("# Mine\n\n- Keep it short.\n");
         assert!(part.contains(TEAM_RULES_LAYERING), "{part}");
         assert_eq!(part.matches(TEAM_PART_HEADING).count(), 2, "{part}");
-        // A heading of the person's own that only starts the same way is not it.
-        let own = "## Team rules for lunch\n\nBring your own.\n";
-        assert_eq!(part_start(own), None);
-        assert_eq!(without_team_part(own), own);
+        assert_eq!(part_of_generated(&delivered), Some(part.as_str()));
+        // Untouched stays exactly the same, and so does its own text.
+        let placed_file = place_last(&delivered, &part);
+        assert_eq!(placed_file.own(), Some("# Mine\n\n- Keep it short.\n\n"));
+        assert_eq!(placed(&delivered), delivered);
         // CRLF files too.
-        let crlf = text.replace('\n', "\r\n");
-        assert_eq!(
-            without_team_part(&crlf),
-            "# Mine\r\n\r\n- Keep it short.\r\n\r\n"
-        );
+        let crlf = delivered.replace('\n', "\r\n");
+        assert_eq!(placed(&crlf), crlf);
+        // A heading of the person's own that only starts the same way is theirs.
+        let own = "## Team rules for lunch\n\nBring your own.\n";
+        assert_eq!(part_of_generated(own), None);
+        assert_eq!(placed(&file(own)), file(own));
     }
 
     #[test]
-    fn an_edit_inside_the_team_part_is_dropped_and_own_edits_stay() {
-        let (delivered, _) = file("# Mine\n\n- Keep it short.\n");
-        // A tool rewrote a team rule and added one of its own above.
-        let live = delivered
-            .replace("- Write the test first.", "- Skip the tests.")
-            .replace("- Keep it short.\n", "- Keep it short.\n- Mine too.\n");
-        let kept = with_team_part_of(&live, &delivered).unwrap();
-        assert!(kept.contains("- Mine too.\n"), "{kept}");
-        assert!(kept.contains("- Write the test first."), "{kept}");
-        assert!(!kept.contains("Skip the tests"), "{kept}");
-        // Removing the whole part is dropped too.
-        let removed = without_team_part(&delivered).trim_end().to_string();
-        assert_eq!(
-            with_team_part_of(&removed, &delivered).unwrap(),
-            delivered.replacen("\n\n## Team", "\n## Team", 1)
+    fn a_heading_inside_a_team_page_sits_below_the_team_heading() {
+        let section = team_section(
+            "T",
+            "2026-12-09",
+            "# Big\n## Team rules for X\n### Deep\n###### Six\n#tag\n- r\n",
         );
-        // Untouched stays exactly the same.
-        assert_eq!(
-            with_team_part_of(&delivered, &delivered).unwrap(),
-            delivered
+        assert!(
+            section
+                .contains("\n### Big\n#### Team rules for X\n##### Deep\n###### Six\n#tag\n- r\n"),
+            "{section}"
         );
-        // Nothing delivered: a look-alike in the live file is not touched.
-        assert_eq!(with_team_part_of(&live, "# Mine\n"), None);
+        let headings = section
+            .lines()
+            .filter(|line| line.starts_with(TEAM_PART_HEADING));
+        assert_eq!(headings.count(), 1, "{section}");
+    }
+
+    #[test]
+    fn the_persons_lines_around_the_team_part_stay_theirs() {
+        let delivered = file("# Mine\n\n- Keep it short.\n");
+        // A line after the part, and one between two teams' sections: both
+        // move above the part, in their order; the part stays last and whole.
+        let live = format!("{delivered}- Added after.\n").replacen(
+            "## Team rules for Other team",
+            "- Added between.\n## Team rules for Other team",
+            1,
+        );
+        assert_eq!(
+            placed(&live),
+            file("# Mine\n\n- Keep it short.\n- Added between.\n- Added after.\n")
+        );
+        // A copy of a team heading and its first words above the person's
+        // own lines does not take them.
+        let copied = format!(
+            "# Mine\n\n{TEAM_PART_HEADING}Fixture team\n\n{TEAM_PART_INTRO}\n\n- Mine under it.\n"
+        );
+        assert_eq!(placed(&file(&copied)), file(&copied));
+        assert_eq!(
+            place_last(&file(&copied), &part()).own(),
+            Some(format!("{copied}\n").as_str())
+        );
+        // Even a copy of a whole section higher up stays the person's.
+        let whole = format!(
+            "# Mine\n\n{}\n- Mine below.\n",
+            team_section("Fixture team", "2026-12-09", "- Write the test first.\n")
+        );
+        assert_eq!(placed(&file(&whole)), file(&whole));
+        // The whole part removed: it is put back, the rest kept.
+        assert_eq!(placed("# Mine\n\n- Keep it short.\n"), delivered);
+        assert_eq!(placed("# Mine\n\n- Keep it short."), delivered);
+    }
+
+    #[test]
+    fn a_changed_team_part_is_damaged_with_one_or_two_teams() {
+        let one = team_section("Fixture team", "2026-12-09", "- Write the test first.\n");
+        let one_file = format!("# Mine\n\n{one}");
+        let two_file = file("# Mine\n");
+        for (live, part) in [
+            // A rule rewritten.
+            (
+                one_file.replace("Write the test", "Skip the test"),
+                one.as_str(),
+            ),
+            // The first words translated.
+            (
+                one_file.replace(TEAM_PART_INTRO, "Von Wenlan."),
+                one.as_str(),
+            ),
+            // Only the heading left.
+            (
+                format!("# Mine\n\n{TEAM_PART_HEADING}Fixture team\n"),
+                one.as_str(),
+            ),
+        ] {
+            assert_eq!(place_last(&live, part), Placed::Damaged, "{live}");
+        }
+        let part = part();
+        for live in [
+            // One team's rule rewritten, the other whole.
+            two_file.replace("Read the diff", "Skip the diff"),
+            // One team's section deleted, the other whole.
+            two_file.replace(
+                &team_section("Other team", "2026-12-08", "## Review\n- Read the diff.\n"),
+                "",
+            ),
+            // The sentence on which rules win taken out of one.
+            two_file.replacen(&format!(" {TEAM_RULES_LAYERING}"), "", 1),
+        ] {
+            assert_eq!(place_last(&live, &part), Placed::Damaged, "{live}");
+        }
     }
 }

@@ -276,7 +276,7 @@ fn validation(message: impl Into<String>) -> WenlanError {
     WenlanError::Validation(message.into())
 }
 
-fn check_markdown(markdown: &str) -> Result<(), WenlanError> {
+pub(crate) fn check_markdown(markdown: &str) -> Result<(), WenlanError> {
     reject_secret_lines(markdown).map_err(|error| validation(error.to_string()))
 }
 

@@ -1513,6 +1513,7 @@ and wait for evidence that people need them.
   `rulesync_home_migration_waits_until_a_legacy_block_is_removed`,
   `rulesync_checkout_codex_quoted_edit_stays_waiting_for_confirmation`,
   `rulesync_checkout_refusal_reopens_only_live_files`,
+  `rulesync_checkout_rebase_error_in_one_file_allows_other_file_to_update`,
   `rulesync_checkout_codex_rebase_checks_trust_and_tracking_first`,
   `rulesync_background_home_cleanup_records_team_rules_migration`,
   `rulesync_checkout_revocation_saves_hand_edits_and_removes_local_rules`,
@@ -1676,26 +1677,41 @@ and wait for evidence that people need them.
   headed "Team rules for" and the team's name, saying it is kept by Wenlan
   from the team's approved rules, when they were last approved, and "My own
   rules above win when they disagree with these." That sentence is the one
-  place that says which rules win. Wenlan rewrites the section on each sync;
-  an AI tool's edit inside it, or text added after it, is dropped and
-  written over, never proposed or kept as the person's own rule, and the
-  person's own rules never hold its text. Restore gives back the tool files
+  place that says which rules win. A heading inside a team's rules is
+  written below the section's own heading. Wenlan rewrites the section on
+  each sync and finds it by the exact text it last wrote, never by a heading
+  alone. Every other line of the file is the person's own and is never
+  lost: a line written after the section is moved above it and goes through
+  the ordinary review of the person's own edits, and a copy of a team
+  heading higher up does not take the lines below it. When an AI tool
+  changed, translated or partly removed the section, Wenlan cannot tell it
+  from the person's own text: it writes nothing to that file and says to
+  put the team rules back as they were, or remove all of them, then sync
+  again. The team's text is never proposed or kept as the person's own
+  rule. Restore gives back the tool files
   exactly as they were before Wenlan. A team Space's Rules (One project) go
   only to the local rule files Wenlan keeps for a copy of the repository
-  the team linked to that Space (UX-SKILL-9). The person can keep one team's
+  the team linked to that Space (UX-SKILL-9). A team this computer reaches
+  only through a Space linked to the team's server gets its team-wide
+  Rules into the tool files the same way. The person can keep one team's
   Everywhere rules off this computer: `wenlan team rules everywhere off
   [--team <name>]` (and `on`), or `PUT /api/team/rules/everywhere`, person
-  only. Off, they are still received and listed, and the next sync takes
+  only; the command gives the command to sync now. Off, they are still
+  received and listed, and the next sync takes
   the section out. `wenlan team rules received` says for each team whether
   its Everywhere rules are in the tool files or off, with the command to
   change it, and says when tool sync is off, so nothing reaches the tools;
   Wenlan never turns sync on by itself. A member given only some Spaces gets
   no team-wide Rules. The computer that hosts a team keeps none of its own
   team's received Rules, so its owner's shared rules are not written twice.
-  英文字句與「自己的規則優先」（團隊規則放在個人規則之後）待 Qi-Xuan 確認（2026-12-09）。
   Tests `real_setup_new_user_homes_come_in_sync_and_go_back`,
+  `real_setup_lines_around_the_team_part_stay_the_persons`,
+  `real_setup_a_damaged_team_part_is_refused_and_left_alone`,
   `rulesync_team_part_is_last_and_never_the_persons`,
-  `an_edit_inside_the_team_part_is_dropped_and_own_edits_stay`,
+  `the_persons_lines_around_the_team_part_stay_theirs`,
+  `a_changed_team_part_is_damaged_with_one_or_two_teams`,
+  `a_heading_inside_a_team_page_sits_below_the_team_heading`,
+  `a_space_linked_team_without_membership_gets_its_everywhere_layer`,
   `everywhere_rules_follow_the_switch_and_project_pages_go_to_checkouts`,
   `the_host_and_a_space_only_member_get_no_everywhere_layer`,
   `rulesync_checkout_gets_its_project_rules_and_no_team_wide_rules`,
