@@ -1183,6 +1183,17 @@ impl Reader {
         TeamPages { pages }
     }
 
+    /// Every page this member can read, in stored order, without copying:
+    /// one pass for a caller that filters or pages by itself.
+    pub fn page_heads<'a>(&'a self, space: Option<&'a str>) -> impl Iterator<Item = &'a TeamItem> {
+        self.data
+            .heads()
+            .filter(move |record| {
+                record.item.kind == TeamItemKind::Page && self.can_read_item(&record.item, space)
+            })
+            .map(|record| &record.item)
+    }
+
     pub fn recall(&self, space: Option<&str>, topic: &str, limit: usize) -> TeamRecall {
         let lower = topic.to_lowercase();
         let words: Vec<_> = lower.split_whitespace().collect();

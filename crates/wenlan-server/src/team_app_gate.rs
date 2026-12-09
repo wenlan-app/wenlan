@@ -1038,9 +1038,13 @@ async fn library_app(
     // records are available through the new team API and MCP.
     let spaces = reader.info().spaces;
     if matches!(call.output, View::Spaces) {
+        let with_pages: std::collections::HashSet<&str> = reader
+            .page_heads(None)
+            .filter_map(|page| page.space_id.as_deref())
+            .collect();
         let spaces: Vec<_> = spaces
             .iter()
-            .filter(|space| !reader.pages(Some(&space.id), 1, 0).pages.is_empty())
+            .filter(|space| with_pages.contains(space.id.as_str()))
             .enumerate()
             .map(|(sort_order, space)| {
                 serde_json::json!({"id": space.id, "name": space.name, "sort_order": sort_order, "memory_count": 0, "entity_count": 0})
@@ -1135,28 +1139,18 @@ async fn library_app(
     let offset = from_query("offset")
         .and_then(|text| text.parse().ok())
         .unwrap_or(0);
-    let mut pages = Vec::new();
-    if status == "active" && limit > 0 {
-        let mut reader_offset = 0;
-        let mut skipped = 0;
-        loop {
-            let batch = reader.pages(scope.as_deref(), 200, reader_offset).pages;
-            let count = batch.len();
-            for page in batch.into_iter().filter_map(entry) {
-                if skipped < offset {
-                    skipped += 1;
-                } else {
-                    pages.push(page);
-                    if pages.len() == limit {
-                        break;
-                    }
-                }
-            }
-            if pages.len() == limit || count < 200 {
-                break;
-            }
-            reader_offset += count;
-        }
-    }
+    // One pass over the readable pages: pages outside a listed Space are
+    // left out before the offset is counted.
+    let pages: Vec<_> = if status == "active" {
+        reader
+            .page_heads(scope.as_deref())
+            .cloned()
+            .filter_map(entry)
+            .skip(offset)
+            .take(limit)
+            .collect()
+    } else {
+        Vec::new()
+    };
     MemberResponse::json(StatusCode::OK, view::MemberPages { pages })
 }
