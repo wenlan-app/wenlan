@@ -956,8 +956,8 @@ and wait for evidence that people need them.
   outside every Space's folder, making it if needed; when that cannot be
   done it says so and makes no page elsewhere. A page picked from a list
   opens in the group of pages that has focus. Below the rows come the
-  pinned pages (UX-FIND-6) and then Recent (最近): the last four things opened
-  on this computer, each marked with where it lives: pages from all three
+  pinned pages (UX-FIND-6) and then Recent (最近): the last eight things opened
+  on this computer (four until 2026-12-09: "what's better number of items there"), each marked with where it lives: pages from all three
   sections, Spaces, and the skills and rules opened on the Skills and Rules
   lists, which have no page of their own. Picking a skill or rule opens its
   list with that tile open.
