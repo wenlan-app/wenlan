@@ -39,19 +39,33 @@ its own checkout, so neither problem above reaches it.
 
 ## The low-disk stop
 
-`.cargo/config.toml` sets `scripts/cargo-low-disk-linker.sh` as the linker for
-macOS and Linux targets. Before each link it checks the free space on the disk the
-output goes to; under `WENLAN_BUILD_MIN_FREE_GB` (default 10) it stops the build
-with a message saying what to do. Otherwise it runs `cc`, the linker Rust uses
-anyway. The first link comes within seconds of a cold build (a build script), and
-every later link checks again, so a running build stops once the disk runs low.
+`scripts/cargo-low-disk-linker.sh` is a linker that checks the free space on the
+disk a link writes to. Under `WENLAN_BUILD_MIN_FREE_GB` (default 10) GB it stops
+the build with a message saying what to do; otherwise it runs `cc`, the linker
+Rust uses anyway. A cold build links its first build script within seconds, and
+every later link checks again. It acts only at links: incremental data written
+before the next link, or several links passing the check at once, can still use
+the last gigabytes.
 
-- `WENLAN_BUILD_MIN_FREE_GB=0` turns the stop off. CI sets it, because runners
-  are thrown away after each job.
-- An explicit `CARGO_TARGET_<TRIPLE>_LINKER` in the environment replaces it.
-- Windows builds are not covered.
-- Settings for one computer (for example `rustc-wrapper = "sccache"`) go in
-  `.cargo/local.toml`, which `.cargo/config.toml` reads and git ignores.
+It is switched on per computer, in `.cargo/local.toml` of the main checkout, with
+an absolute path to that checkout's copy:
+
+```toml
+[target.aarch64-apple-darwin]
+linker = "/Users/<you>/Repos/wenlan/scripts/cargo-low-disk-linker.sh"
+```
+
+Checkouts nested inside it (`.claude/worktrees/*`) read the same file, so they get
+the same path. It is not committed: a committed relative path becomes a different
+absolute path in each checkout, and Cargo and sccache both treat the linker path as
+part of every crate's identity. Measured on 2026-12-09 with two checkouts sharing a
+build folder, every third-party crate rebuilt each time the other checkout built;
+in an sccache test, a different linker path was a cache miss.
+
+- `WENLAN_BUILD_MIN_FREE_GB=0` turns the stop off for one command.
+- `CARGO_TARGET_<TRIPLE>_LINKER` in the environment replaces it.
+- Not covered: Windows, checkouts outside the main checkout (Codex worktrees,
+  dev-channel clones, which have their own 40 GB check), and CI.
 
 ## Freeing space
 

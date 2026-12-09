@@ -87,11 +87,6 @@ defaults:
   run:
     shell: bash
 
-env:
-  # CI runners are thrown away after each job, so the local low-disk stop
-  # (scripts/cargo-low-disk-linker.sh) is off here.
-  WENLAN_BUILD_MIN_FREE_GB: '0'
-
 jobs:
   resolve:
     name: Resolve release and inventory assets

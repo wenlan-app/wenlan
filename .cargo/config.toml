@@ -1,23 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # Committed Cargo settings for every checkout of this repository.
 #
-# Builds on macOS and Linux link through scripts/cargo-low-disk-linker.sh, which
-# stops the build when the disk is nearly full and otherwise runs cc, the linker
-# Rust would use anyway. See AGENTS.md "Build folders". Windows is not covered.
-# An explicit CARGO_TARGET_<TRIPLE>_LINKER in the environment still wins.
-#
-# Settings for one computer only (for example `[build] rustc-wrapper = "sccache"`)
-# go in .cargo/local.toml next to this file; git ignores it.
+# Settings for one computer only go in .cargo/local.toml next to this file; git
+# ignores it. Examples: `[build] rustc-wrapper = "sccache"`, or the low-disk build
+# stop described in docs/build-folders.md. A checkout nested inside another (such
+# as .claude/worktrees/*) also reads the outer checkout's local.toml.
 include = [{ path = "local.toml", optional = true }]
-
-[target.aarch64-apple-darwin]
-linker = "scripts/cargo-low-disk-linker.sh"
-
-[target.x86_64-apple-darwin]
-linker = "scripts/cargo-low-disk-linker.sh"
-
-[target.x86_64-unknown-linux-gnu]
-linker = "scripts/cargo-low-disk-linker.sh"
-
-[target.aarch64-unknown-linux-gnu]
-linker = "scripts/cargo-low-disk-linker.sh"

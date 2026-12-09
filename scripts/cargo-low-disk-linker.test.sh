@@ -20,13 +20,13 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 
 # Far above any real disk: refused, with the floor and the next step named.
 rm -f "$work/cc-args"
-if PATH="$work/bin:$PATH" WENLAN_BUILD_MIN_FREE_GB=999999999 \
+if PATH="$work/bin:$PATH" WENLAN_BUILD_MIN_FREE_GB=99999999 \
   "$linker" a.o -o "$work/out/app" 2>"$work/err"; then
   fail "linked although the floor was not met"
 fi
 [[ ! -e $work/cc-args ]] || fail "cc ran after the refusal"
 grep -q "Build stopped: only [0-9]* GB free" "$work/err" || fail "no refusal message: $(cat "$work/err")"
-grep -q "below 999999999 GB" "$work/err" || fail "message does not name the floor"
+grep -q "below 99999999 GB" "$work/err" || fail "message does not name the floor"
 grep -q "WENLAN_BUILD_MIN_FREE_GB=0" "$work/err" || fail "message does not say how to build anyway"
 
 # Floor 0 turns the check off; cc gets every argument unchanged and in order.
@@ -52,11 +52,15 @@ else
   [[ ! -e $work/cc-args ]] || fail "default floor linked with $((kb / 1048576)) GB free"
 fi
 
-# The committed config points every macOS and Linux target at the script.
-for triple in aarch64-apple-darwin x86_64-apple-darwin x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu; do
-  awk -v t="[target.$triple]" '$0 == t { getline; print; exit }' "$root/.cargo/config.toml" |
-    grep -qx 'linker = "scripts/cargo-low-disk-linker.sh"' || fail "$triple does not use the low-disk linker"
-done
+# A floor too long to compare also falls back to the default.
+rm -f "$work/cc-args"
+PATH="$work/bin:$PATH" WENLAN_BUILD_MIN_FREE_GB=99999999999999999999 "$linker" -o "$work/out/app" 2>/dev/null || true
+if ((kb / 1048576 >= 10)); then
+  [[ -e $work/cc-args ]] || fail "an overlong floor did not fall back to the default"
+else
+  [[ ! -e $work/cc-args ]] || fail "an overlong floor switched the check off"
+fi
+
 [[ -x $linker ]] || fail "the linker script is not executable"
 
 echo "cargo-low-disk-linker: all checks passed"

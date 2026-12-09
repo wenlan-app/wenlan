@@ -27,9 +27,6 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 env:
-  # CI runners are thrown away after each job, so the local low-disk stop
-  # (scripts/cargo-low-disk-linker.sh) is off here.
-  WENLAN_BUILD_MIN_FREE_GB: '0'
   CARGO_TERM_COLOR: always
   WENLAN_NO_AUTOSTART: '1'
   # Retry a failed test once and report it as flaky instead of failing the run
@@ -378,7 +375,6 @@ jobs:
               - 'clippy.toml'
               - 'rust-toolchain.toml'
               - '.cargo/config.toml'
-              - 'scripts/cargo-low-disk-linker.sh'
               - '.config/nextest.toml'
               - '.github/workflows/ci.yml'
               - '.github/workflows/main-canary.yml'
@@ -678,7 +674,6 @@ jobs:
               - 'crates/**/build.rs'
               - 'rust-toolchain.toml'
               - '.cargo/config.toml'
-              - 'scripts/cargo-low-disk-linker.sh'
               - '.github/workflows/ci.yml'
               - '.github/workflows/release.yml'
             windows:

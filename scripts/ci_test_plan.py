@@ -77,7 +77,6 @@ SHARED_TEST_HELPERS = {
 FULL_INPUTS = {
     "Cargo.toml",
     ".cargo/config.toml",
-    "scripts/cargo-low-disk-linker.sh",
     "Cargo.lock",
     "rust-toolchain.toml",
     ".config/nextest.toml",
@@ -830,7 +829,6 @@ def build_platform_plan(
     shared_platform_inputs = {
         "Cargo.toml",
         ".cargo/config.toml",
-        "scripts/cargo-low-disk-linker.sh",
         "Cargo.lock",
         "rust-toolchain.toml",
     }

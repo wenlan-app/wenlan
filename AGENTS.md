@@ -30,8 +30,8 @@ are read only when the task needs them.
 The default Cargo workspace covers the five daemon crates; the desktop app must be
 selected explicitly with `-p wenlan-app`.
 
-- One `target/` per checkout, never shared across checkouts; builds stop under
-  10 GB free (`docs/build-folders.md`).
+- One `target/` per checkout, never shared across checkouts; low-disk build stop
+  and freeing space: `docs/build-folders.md`.
 - During implementation, run the smallest test that exercises the changed behavior.
 - Before publishing a stable head, run the affected-package and reverse-dependency
   closure selected by the existing CI planner, or locally via `WENLAN_PUSH_FULL=1
