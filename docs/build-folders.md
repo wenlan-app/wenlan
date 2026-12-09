@@ -1,8 +1,8 @@
 # Build folders
 
 Each checkout of this repository builds into its own `target/` folder. Builds on
-macOS and Linux stop while the disk is nearly full. This page records why, with the
-measurements behind both rules.
+macOS and Linux can be set to stop while the disk is nearly full. This page records
+why, with the measurements behind both.
 
 ## Why checkouts do not share one build folder
 
@@ -51,16 +51,20 @@ It is switched on per computer, in `.cargo/local.toml` of the main checkout, wit
 an absolute path to that checkout's copy:
 
 ```toml
-[target.aarch64-apple-darwin]
+[target.aarch64-apple-darwin]   # your host triple: the `host:` line of `rustc -vV`
 linker = "/Users/<you>/Repos/wenlan/scripts/cargo-low-disk-linker.sh"
 ```
 
+It takes effect only while the main checkout has the committed `.cargo/config.toml`,
+which reads `local.toml`; on an older branch both the stop and anything else in
+`local.toml` (such as sccache) are silently off.
+
 Checkouts nested inside it (`.claude/worktrees/*`) read the same file, so they get
 the same path. It is not committed: a committed relative path becomes a different
-absolute path in each checkout, and Cargo and sccache both treat the linker path as
-part of every crate's identity. Measured on 2026-12-09 with two checkouts sharing a
-build folder, every third-party crate rebuilt each time the other checkout built;
-in an sccache test, a different linker path was a cache miss.
+absolute path in each checkout. Cargo's rebuild check and sccache's cache key both
+include the linker path: on 2026-12-09, in a test with two checkouts sharing a build
+folder, a third-party crate rebuilt each time the other checkout built, and in an
+sccache test a different linker path was a cache miss.
 
 - `WENLAN_BUILD_MIN_FREE_GB=0` turns the stop off for one command.
 - `CARGO_TARGET_<TRIPLE>_LINKER` in the environment replaces it.
