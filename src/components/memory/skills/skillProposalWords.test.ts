@@ -7,7 +7,7 @@ const proposal = (extra: Partial<RulesSkillProposal>): RulesSkillProposal => ({
   id: "abc", name: "muse-delegate", origin: { kind: "agent", agent: "wenlan-cli" }, scope: { kind: "shared" }, files: [], ...extra,
 });
 
-describe("UX-SKILL-49: a waiting skill is worded plainly", () => {
+describe("UX-SKILL-50: a waiting skill is worded plainly", () => {
   const t = i18n.getFixedT("en");
   it("reads a change to a held skill as a change, and shows no tool id", () => {
     const change = proposal({ changes: { removed: [] } });

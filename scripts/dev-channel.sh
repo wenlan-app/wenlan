@@ -17,6 +17,8 @@
 #   scripts/dev-channel.sh try-open <PR>  connect your browser to that copy
 #   scripts/dev-channel.sh previews     keep one such copy running per open
 #                                       PR, and remove those of closed PRs
+#   scripts/dev-channel.sh cleanup      remove old backups and leftover PR
+#                                       build folders now
 #
 # Live testing happens in the browser at http://localhost:7878/, not in the
 # desktop app.
@@ -65,6 +67,13 @@
 # browser connected to one preview with `try-open` stays connected to the
 # others. `touch ~/.wenlan-dev/previews.off` turns previews off.
 #
+# Disk: a preview's build folder is removed once its build is done (the next
+# commit starts again from a copy of main's). No build of main or of a PR
+# starts while less than $MIN_FREE_GB GB is free; the log says so with a
+# warning, and one notification is shown until space is back. Every round
+# also removes backups past the newest $KEEP_BACKUPS and leftover PR build
+# folders (`cleanup` runs that by hand).
+#
 # macOS only. Runs under the system bash 3.2.
 set -euo pipefail
 
@@ -73,6 +82,8 @@ REPO_URL="${WENLAN_DEV_REPO:-https://github.com/wenlan-app/wenlan.git}"
 KEEP_BACKUPS="${WENLAN_DEV_KEEP_BACKUPS:-7}"
 MAX_PREVIEWS="${WENLAN_DEV_MAX_PREVIEWS:-6}"
 PREVIEW_DAYS="${WENLAN_DEV_PREVIEW_DAYS:-14}"
+MIN_FREE_GB="${WENLAN_DEV_MIN_FREE_GB:-40}"
+[[ $MIN_FREE_GB =~ ^(0|[1-9][0-9]*)$ ]] || MIN_FREE_GB=40
 APP_CLI="${WENLAN_DEV_APP_CLI:-/Applications/Wenlan.app/Contents/MacOS/wenlan}"
 PORT=7878
 LABEL=com.wenlan.server
@@ -95,10 +106,65 @@ say() {
 notify() {
   # One macOS notification per outcome. Never fails the run.
   local text=${1//\"/\'}
-  /usr/bin/osascript -e "display notification \"$text\" with title \"Wenlan dev\"" \
+  "${WENLAN_DEV_OSASCRIPT:-/usr/bin/osascript}" -e "display notification \"$text\" with title \"Wenlan dev\"" \
     >/dev/null 2>&1 || true
 }
 die() { say "error: $*"; notify "$*"; exit 1; }
+
+# Removes $1, which must lie inside the dev root, also when every link on
+# the way is followed. Copies of the library can hold read-only folders (a
+# session's artifacts) that plain `rm -rf` cannot empty, so those are made
+# writable first. A link is removed, never followed.
+remove_tree() {
+  local dir=${1%/} parent root
+  case "$dir" in
+    */../* | */..) say "refusing to remove $dir: not a plain path"; return 1 ;;
+    "$DEV_ROOT"/?*) ;;
+    *) say "refusing to remove $dir: not inside $DEV_ROOT"; return 1 ;;
+  esac
+  [[ -e $dir || -L $dir ]] || return 0
+  # A folder on the way may be a link to somewhere else (pr/<n> made by
+  # hand); compare where the parent really is.
+  parent=$(cd "${dir%/*}" 2>/dev/null && pwd -P) || parent=""
+  root=$(cd "$DEV_ROOT" 2>/dev/null && pwd -P) || root=""
+  case "$parent/" in
+    "$root"/*) [[ -n $root ]] || parent="" ;;
+    *) parent="" ;;
+  esac
+  if [[ -z $parent ]]; then
+    say "refusing to remove $dir: a link on the way leads out of $DEV_ROOT"
+    return 1
+  fi
+  if [[ -L $dir ]]; then rm -f "$dir"; return; fi
+  # One chmod per folder, before find reads it, so a folder it could not
+  # list is opened first.
+  find "$dir" -type d ! -perm -u+rwx -exec chmod u+rwx {} \; 2>/dev/null || true
+  rm -rf "$dir" 2>>"$LOG" || true
+  [[ ! -e $dir && ! -L $dir ]]
+}
+
+# Whether a build may start: 0 = enough free disk, 1 = too little, 2 = could
+# not measure (treated as too little). $1 names what is skipped otherwise.
+# The log gets a warning every time; one notification until space is back.
+disk_ok() {
+  local what=$1 kb msg
+  kb=$(df -Pk "$DEV_ROOT" 2>/dev/null | awk 'NR == 2 { print $4 }') || kb=""
+  if [[ ! $kb =~ ^[0-9]+$ ]]; then
+    msg="could not measure free disk for $DEV_ROOT; skipping $what"
+  elif ((kb / 1048576 < MIN_FREE_GB)); then
+    msg="only $((kb / 1048576)) GB free, under the $MIN_FREE_GB GB a build needs; skipping $what"
+  else
+    rm -f "$DEV_ROOT/low-disk"
+    return 0
+  fi
+  say "warning: $msg"
+  if [[ ! -f $DEV_ROOT/low-disk ]]; then
+    touch "$DEV_ROOT/low-disk"
+    notify "Dev builds are paused: $msg"
+  fi
+  [[ $kb =~ ^[0-9]+$ ]] && return 1
+  return 2
+}
 
 require_macos() {
   [[ $(uname -s) == Darwin ]] || { echo "dev channel is macOS only" >&2; exit 1; }
@@ -305,11 +371,33 @@ backup_data() {
     printf '%s\n' "$pages" >"$dest/pages.path"
   fi
   if [[ -d $DATA_ROOT && ! -d $dest/data ]]; then return 1; fi
-  # Keep the newest $KEEP_BACKUPS (macOS `head` has no negative counts).
-  ls -1d "$BACKUPS"/*/ 2>/dev/null | sort -r | tail -n "+$((KEEP_BACKUPS + 1))" | while read -r old; do
-    rm -rf "$old"
-  done
+  prune_backups "$dest"
   echo "$dest"
+}
+
+# Keeps the newest $KEEP_BACKUPS backups (names sort by time) and $1, the one
+# just taken, or else the one written last (a clock that was wrong can name
+# old backups as newer); removes the rest. Only names this script gives a
+# backup count; anything else in the folder is left alone. macOS `head` has
+# no negative counts.
+prune_backups() {
+  local keep=${1:-} old removed=0 keep_n=$KEEP_BACKUPS
+  [[ $keep_n =~ ^[0-9]+$ && $keep_n -ge 1 ]] || keep_n=1
+  [[ -d $BACKUPS ]] || return 0
+  if [[ -z $keep ]]; then
+    old=$(ls -1t "$BACKUPS" | { grep -E '^[0-9]{8}-[0-9]{6}-[0-9]+$' || true; } | sed -n 1p) || old=""
+    [[ -z $old ]] || keep="$BACKUPS/$old"
+  fi
+  for old in $(ls -1 "$BACKUPS" | { grep -E '^[0-9]{8}-[0-9]{6}-[0-9]+$' || true; } \
+    | sort -r | tail -n "+$((keep_n + 1))"); do
+    [[ (-d $BACKUPS/$old || -L $BACKUPS/$old) && $BACKUPS/$old != "$keep" ]] || continue
+    if remove_tree "$BACKUPS/$old"; then
+      removed=$((removed + 1))
+    else
+      say "could not remove the old backup $BACKUPS/$old"
+    fi
+  done
+  [[ $removed -eq 0 ]] || say "removed $removed backup(s) past the newest $keep_n"
 }
 
 # Puts the backup back. Every folder is first copied next to its target;
@@ -397,6 +485,7 @@ cmd_update() {
     [[ $rc -eq 2 ]] && die "could not tell what serves port $PORT; nothing changed"
     say "service is not on $short; taking it back"
   else
+    disk_ok "the build of main $short" || exit 0
     say "building main $short"
     git -C "$SRC" checkout --quiet --force "$sha"
     git -C "$SRC" clean -fdq -e target -e node_modules
@@ -504,12 +593,12 @@ prune_builds() {
     [[ -d $dir && ! -L $dir ]] || continue
     case "$name" in "$keep1" | "$keep2") continue ;; esac
     kept=$((kept + 1))
-    if ((kept > 3)); then rm -rf "$dir"; fi
+    if ((kept > 3)); then remove_tree "$dir" || say "could not remove $dir"; fi
   done
   kept=0
   for name in $(ls -1t "$DEV_ROOT" | grep '^broken-' || true); do
     kept=$((kept + 1))
-    if ((kept > 3)); then rm -rf "${DEV_ROOT:?}/$name"; fi
+    if ((kept > 3)); then remove_tree "${DEV_ROOT:?}/$name" || say "could not remove $DEV_ROOT/$name"; fi
   done
 }
 
@@ -728,7 +817,7 @@ try_run() {
   else
     git -C "$base/src" checkout --quiet --force --detach "refs/dev-channel/pr-$n"
   fi
-  local sha
+  local sha rc
   sha=$(git -C "$base/src" rev-parse HEAD)
   say "building PR #$n (${sha:0:8})"
   # A build folder per PR: in a shared one cargo reuses crates another PR's
@@ -746,14 +835,17 @@ try_run() {
       rm -rf "$base/target.seed"
     fi
   fi
-  CARGO_TARGET_DIR="$base/target" build_tree "$base/src" "$base/bin" \
-    || die "PR #$n did not build (log: $LOG)"
+  rc=0; CARGO_TARGET_DIR="$base/target" build_tree "$base/src" "$base/bin" || rc=$?
+  # The build folder is several GB and only speeds up this PR's next commit;
+  # that one starts again from a copy of main's.
+  remove_tree "$base/target" || say "could not remove $base/target"
+  [[ $rc -eq 0 ]] || die "PR #$n did not build (log: $LOG)"
 
   try_stop_quiet "$n"
   rm -f "$base/live-sha"
   # A fresh copy of the real library each time, in a sandbox home.
   local sandbox="$base/home" data pages
-  rm -rf "$sandbox"
+  remove_tree "$sandbox" || die "could not remove the old copy of PR #$n"
   data=$(pr_data "$n")
   mkdir -p "$(dirname "$data")"
   clone_dir "$DATA_ROOT" "$data" || die "could not copy the library for PR #$n"
@@ -821,6 +913,7 @@ cmd_try() {
   # A copy tried by hand is yours to keep: `previews` no longer removes it
   # while the PR stays open.
   rm -f "$DEV_ROOT/pr/$n/auto"
+  disk_ok "PR #$n" || die "not enough free disk to build PR #$n; see $LOG"
   try_run "$n"
   try_open "$n"
 }
@@ -922,8 +1015,39 @@ preview_remove() {
   fi
   git -C "$SRC" worktree remove --force "$base/src" >/dev/null 2>&1 || true
   git -C "$SRC" update-ref -d "refs/dev-channel/pr-$n" >/dev/null 2>&1 || true
-  rm -rf "$base"
+  if ! remove_tree "$base"; then
+    say "PR #$n $why; its preview was stopped, but $base could not be removed fully"
+    return 0
+  fi
   say "PR #$n $why; its preview was stopped and removed"
+}
+
+# Frees what no round needs: backups past the newest $KEEP_BACKUPS, and PR
+# build folders a build left behind (an older version of this script, or a
+# run cut short). Runs under the lock, so no build is using them; a running
+# preview needs only its bin/ and its copy, never the build folder.
+tidy() {
+  local dir n t
+  prune_backups
+  for dir in "$DEV_ROOT"/pr/*/; do
+    n=$(basename "$dir")
+    [[ $n =~ ^[0-9]+$ && ! -L ${dir%/} ]] || continue
+    pr_src_is_ours "$n" || continue
+    for t in target target.seed; do
+      [[ -e $dir$t || -L $dir$t ]] || continue
+      if remove_tree "$dir$t"; then
+        say "PR #$n: removed its build folder $t"
+      else
+        say "PR #$n: could not remove $dir$t"
+      fi
+    done
+  done
+}
+
+cmd_cleanup() {
+  require_macos
+  lock
+  tidy
 }
 
 previews_list() {
@@ -943,6 +1067,7 @@ cmd_previews() {
   lock
   ensure_src
   local list kind n sha base rc dir
+  tidy
   if ! list=$(open_prs); then
     say "could not ask GitHub for the open PRs; nothing built or removed"
     # A preview that stopped (a restart of the Mac) still comes back.
@@ -998,6 +1123,9 @@ cmd_previews() {
       continue
     fi
     [[ $built -eq 0 ]] || continue
+    # Not counted as a failure: the PR is built once space is back. Later
+    # PRs still get their stopped previews started again.
+    if ! disk_ok "the preview build of PR #$n"; then built=1; continue; fi
     built=1
     set +e; ( set -e; try_run "$n" ) </dev/null; rc=$?; set -e
     if [[ $rc -eq 0 ]]; then
@@ -1024,6 +1152,8 @@ case "${1:-}" in
     set +e; ( set -e; cmd_update "$@" ); rc=$?; set -e
     if [[ -d $STABLE && ! -f $DEV_ROOT/previews.off ]]; then
       /bin/bash "$DEV_ROOT/dev-channel.sh" previews >/dev/null || true
+    elif [[ -d $STABLE ]]; then
+      /bin/bash "$DEV_ROOT/dev-channel.sh" cleanup >/dev/null 2>&1 || true
     fi
     exit "$rc"
     ;;
@@ -1033,5 +1163,6 @@ case "${1:-}" in
   try-stop) shift; cmd_try_stop "$@" ;;
   try-open) shift; cmd_try_open "$@" ;;
   previews) cmd_previews ;;
-  *) sed -n '4,20p' "$0"; exit 2 ;;
+  cleanup) cmd_cleanup ;;
+  *) sed -n '4,22p' "$0"; exit 2 ;;
 esac

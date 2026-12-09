@@ -995,12 +995,13 @@ pub async fn dream_with(
             let id = match keep_memory(db, writer, request, &from.session_id).await {
                 Kept::New(id) => id,
                 Kept::Already(existing) => {
-                    if let (intake::WorkingKind::Preference, Some(existing)) = (item.kind, existing)
-                    {
+                    // What an assistant typed for the person is no new
+                    // evidence: it may only be applying the kept item.
+                    if let (Some(existing), false) = (existing, on_behalf[item.from]) {
                         let recorded = db.record_seen_again(&existing, from, seen_at).await;
                         if let Err(error) = recorded {
                             tracing::warn!(
-                                "[things] preference repeat was not recorded; its conversation is read again next night: {error}"
+                                "[things] repeat was not recorded; its conversation is read again next night: {error}"
                             );
                             not_kept.insert(item.from);
                         }
@@ -1031,8 +1032,8 @@ pub async fn dream_with(
                 .map_err(|e| e.to_string())?;
             working.push(id);
         }
-        // A standing preference the person said again: only recorded, so
-        // repeats can be counted. Nothing is written or delivered for it.
+        // A kept preference, tool problem or lesson that happened again:
+        // only recorded, so repeats can be counted. Nothing is written or delivered for it.
         for repeat in dream.again {
             let (from, _) = &conversations[repeat.from];
             if let Err(error) = db
@@ -1040,7 +1041,7 @@ pub async fn dream_with(
                 .await
             {
                 tracing::warn!(
-                    "[things] preference repeat was not recorded; its conversation is read again next night: {error}"
+                    "[things] repeat was not recorded; its conversation is read again next night: {error}"
                 );
                 not_kept.insert(repeat.from);
             }

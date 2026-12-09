@@ -169,7 +169,7 @@ async fn save_skill(
                 store.save().map_err(failed_store)?;
                 drop(lock);
                 // A plain change to a skill the person holds goes on by
-                // itself and is listed with Undo (UX-SKILL-49).
+                // itself and is listed with Undo (UX-SKILL-50).
                 let session = RenderSession::new(&setup.binary);
                 match sent::flow_agent_save(&setup, &proposal.id, |target, skills| {
                     setup.render_skills(&session, target, skills)
@@ -1094,16 +1094,16 @@ struct SkillState<Content = Vec<u8>> {
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     quiet: BTreeSet<String>,
     /// When an AI tool's waiting save arrived, and which other tools saved a
-    /// different version of the same skill (UX-SKILL-49), by card id.
+    /// different version of the same skill (UX-SKILL-50), by card id.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     saved: BTreeMap<String, SavedNote>,
     /// A different version of a skill that another AI tool saved (or that a
     /// 0.23.0 stack held with no time), kept beside the one card the skill has
     /// so its only copy is never deleted. Leaving the card out brings the
-    /// newest of them up (UX-SKILL-49).
+    /// newest of them up (UX-SKILL-50).
     #[serde(default = "BTreeMap::new", skip_serializing_if = "BTreeMap::is_empty")]
     parked: BTreeMap<String, Draft<Content>>,
-    /// AI tool saves Wenlan sent on by itself, kept for Undo (UX-SKILL-49).
+    /// AI tool saves Wenlan sent on by itself, kept for Undo (UX-SKILL-50).
     #[serde(default = "Vec::new", skip_serializing_if = "Vec::is_empty")]
     flowed: Vec<sent::FlowedSave<Content>>,
     /// Texts the person undid or left out: a save of one asks instead of
@@ -1252,7 +1252,7 @@ impl SkillState<Vec<u8>> {
 
     /// File an AI tool's save. A skill has one waiting card: this save
     /// replaces the same tool's earlier ones, and another tool's different
-    /// version is kept beside it (UX-SKILL-49).
+    /// version is kept beside it (UX-SKILL-50).
     fn propose_agent(&mut self, draft: Draft) -> Result<SkillProposal> {
         // The person's interrupted review of this skill must be finished
         // first: a new save cannot take its place.
@@ -1438,7 +1438,7 @@ impl SkillState<Vec<u8>> {
     ) -> Result<SkillProposal> {
         let mut proposal = self.show_one(setup, id, draft, enrolled)?;
         // Another tool's different version waits beside the card: shown as a
-        // change of its own, so the person can see it (UX-SKILL-49).
+        // change of its own, so the person can see it (UX-SKILL-50).
         for other in self.saved.get(id).map_or(&[][..], |note| &note.others) {
             if let Some(other_draft) = self.parked.get(other) {
                 let version = self.show_one(setup, other, other_draft, enrolled)?;
@@ -1463,7 +1463,7 @@ impl SkillState<Vec<u8>> {
             return Ok(proposal);
         };
         // A change to a skill Wenlan holds shows only what it changes, also
-        // when an AI tool on this computer saved it (UX-SKILL-49).
+        // when an AI tool on this computer saved it (UX-SKILL-50).
         if draft.web.is_some() {
             proposal.reaches_tools = rulesync_personal::PERSONAL_TARGETS
                 .iter()
@@ -3023,7 +3023,7 @@ mod tests {
     }
 
     #[test]
-    fn ux_skill_49_collapse_leaves_a_skill_under_an_interrupted_review_whole() {
+    fn ux_skill_50_collapse_leaves_a_skill_under_an_interrupted_review_whole() {
         let scratch = tempfile::tempdir().unwrap();
         let (data, _home) = make_test_dirs(&scratch);
         let mut store = SkillStore::open(&data).unwrap();

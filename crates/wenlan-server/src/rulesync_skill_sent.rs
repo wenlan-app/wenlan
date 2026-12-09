@@ -7,7 +7,7 @@
 //! question or a line (UX-SKILL-46).
 //! A plain change an AI tool on this computer saved for a skill the person
 //! holds goes the same way, with one line and an Undo that restores the text
-//! from before the first such save (UX-SKILL-49).
+//! from before the first such save (UX-SKILL-50).
 
 use std::sync::Mutex;
 
@@ -38,7 +38,7 @@ pub(super) struct SentEdit<Content = Vec<u8>> {
     pub at: u64,
 }
 
-/// An AI tool's save of a skill Wenlan sent on by itself (UX-SKILL-49). One
+/// An AI tool's save of a skill Wenlan sent on by itself (UX-SKILL-50). One
 /// record for each skill: later saves keep the oldest `before`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(bound(deserialize = "Content: Deserialize<'de>"))]
@@ -209,7 +209,7 @@ pub(crate) fn send_tool_edits(
     setup: &Setup,
     render: impl Fn(&str, &SkillPackages) -> Result<SkillFiles>,
 ) -> Result<crate::rulesync_routes::PlainEditsSent> {
-    // Each card, and whether an AI tool saved it (UX-SKILL-49).
+    // Each card, and whether an AI tool saved it (UX-SKILL-50).
     let cards: Vec<(String, bool)> = {
         let _lock = setup.lock_quick()?;
         let state = SkillStore::open(&setup.data)?.state;
@@ -639,7 +639,7 @@ pub(super) fn text_key(name: &str, files: &BTreeMap<PathBuf, Vec<u8>>) -> Result
 }
 
 /// Answer an AI tool's save `card` for all tools, with no question, when it
-/// is a plain change (UX-SKILL-49): this computer's own AI tool saved it, the
+/// is a plain change (UX-SKILL-50): this computer's own AI tool saved it, the
 /// skill is one the person already holds and every connected tool that has
 /// it gets it the same way, the skill is not from an author, only files it
 /// has change, nothing can run, nothing looks like a key or hides, the text
@@ -679,7 +679,7 @@ pub(crate) fn flow_agent_save_where(
         "not a save for every tool from this computer"
     );
     // The one decision of why a save is held: the person's list shows the
-    // same answer (UX-SKILL-49).
+    // same answer (UX-SKILL-50).
     if let Some(hold) = save_hold(setup, &store.state, card, draft, &files) {
         bail!("{}", hold.sentence());
     }
@@ -775,7 +775,7 @@ pub(crate) fn flow_agent_save_where(
 /// Why an AI tool's save of a skill the person holds does not go on by
 /// itself: the first failing check, content first, then the rest. The gate
 /// that sends a plain save and the list that shows why one waits both call
-/// this, so the reason shown is the check that blocked it (UX-SKILL-49).
+/// this, so the reason shown is the check that blocked it (UX-SKILL-50).
 /// `None` for a save the checks do not stop, and for one they cannot judge
 /// from here: a skill brought in whose tools' copies are not read.
 pub(super) fn save_hold(

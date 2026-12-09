@@ -105,7 +105,7 @@ pub struct SkillProposal {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub reaches_tools: Vec<String>,
     /// Other AI tools that saved a different version of this skill while this
-    /// one waits: the person decides between the versions (UX-SKILL-49).
+    /// one waits: the person decides between the versions (UX-SKILL-50).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub also_saved_by: Vec<String>,
     /// Those other versions, each as a change of its own, so the person can
@@ -116,7 +116,7 @@ pub struct SkillProposal {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub from_web: bool,
     /// Why an AI tool's save of a skill the person holds asks instead of going
-    /// on by itself: the check that stopped it (UX-SKILL-49).
+    /// on by itself: the check that stopped it (UX-SKILL-50).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hold: Option<SkillHold>,
 }

@@ -252,8 +252,8 @@ it.each([
 });
 
 it.each([
-  ["en", "The Codex rules file was deleted", "Put it back", "Keep it removed", "Keep it removed if you meant to delete it; your other tools are not changed."],
-  ["zh-Hant", "Codex 的規則檔被刪除了", "放回去", "保持刪除", "如果是你有意刪除的，選「保持刪除」。其他工具不受影響。"],
+  ["en", "The Codex rules file is missing", "Put it back", "Keep it removed", "Keep it removed if you meant to delete it; your other tools are not changed."],
+  ["zh-Hant", "Codex 的規則檔不見了", "放回去", "保持刪除", "如果是你有意刪除的，選「保持刪除」。其他工具不受影響。"],
 ])("UX-SKILL-30: a removed rules file card offers Put it back and Keep it removed in %s", async (locale, title, back, keep, message) => {
   await i18n.changeLanguage(locale);
   const removed = ".codex/AGENTS.md";
@@ -673,7 +673,7 @@ it("ux_skill_36_a_web_suggestion_card_names_the_app_and_shows_the_whole_change",
   mount(<RulesSetupSettings onSkills />);
   await openNeedRow("New skill: Release notes");
   const proposal = await screen.findByRole("article", { name: "New skill: Release notes" });
-  // Said once, on the row: the opened card does not repeat it (UX-SKILL-49).
+  // Said once, on the row: the opened card does not repeat it (UX-SKILL-50).
   expect(screen.getAllByText("From a web AI app.")).toHaveLength(1);
   expect(proposal).toHaveTextContent("Wenlan also changed since Muse last read it.");
   expect(proposal).toHaveTextContent("Will reach 2 AI tools");
@@ -703,7 +703,7 @@ const heldChange = (hold: string) => {
   } };
 };
 
-it("UX-SKILL-49: a held change says why it asks once, reads as an update, and keeps code and the other version in the same view", async () => {
+it("UX-SKILL-50: a held change says why it asks once, reads as an update, and keeps code and the other version in the same view", async () => {
   mock.mockImplementation(async (command) => command === "rules_setup_status" ? status
     : command === "rules_setup_review_list" ? { items: [heldChange("runs_command")], review_tools: {} } : undefined);
   mount(<RulesSetupSettings onSkills />);
@@ -732,7 +732,7 @@ it("UX-SKILL-49: a held change says why it asks once, reads as an update, and ke
   expect(other.querySelector("[data-view='plain']")).toBeNull();
 });
 
-it("UX-SKILL-49: a held change's buttons and reason are worded in Chinese too", async () => {
+it("UX-SKILL-50: a held change's buttons and reason are worded in Chinese too", async () => {
   mock.mockImplementation(async (command) => command === "rules_setup_status" ? status
     : command === "rules_setup_review_list" ? { items: [heldChange("looks_like_key")], review_tools: {} } : undefined);
   for (const [language, update, reason] of [["zh-Hans", "全部工具都更新", "它含有看起来像密钥的文字。"], ["zh-Hant", "全部工具都更新", "它含有看起來像金鑰的文字。"]]) {
@@ -1954,7 +1954,7 @@ describe("Rules page review fixes from the real-setup walk", () => {
     await waitFor(() => expect([...list.querySelectorAll(".rules-need-title")].map((title) => title.textContent))
       .toEqual(["Move 2 rules from pages to every tool"]));
     const row = await needRow("Move 2 rules from pages to every tool");
-    expect(row).toHaveTextContent("Puts back Codex’s deleted rules file");
+    expect(row).toHaveTextContent("Puts back Codex’s missing rules file");
     expect(within(list).queryByRole("button", { name: "Put it back" })).toBeNull();
     expect(screen.getByText("1 needs you")).toBeInTheDocument();
     await user.click(within(row).getByRole("button", { name: "Move them" }));

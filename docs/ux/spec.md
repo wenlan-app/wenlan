@@ -1693,7 +1693,7 @@ and wait for evidence that people need them.
   skill, because that puts files into every AI tool's folder or takes them
   away. (A plain text change an AI tool on this computer saves for a skill
   the person already holds puts no new file anywhere and follows
-  UX-SKILL-49.) They do it in the app, or in their own terminal: `wenlan skills
+  UX-SKILL-50.) They do it in the app, or in their own terminal: `wenlan skills
   install` shows every file, the safety checks and the files that can run,
   then asks; `wenlan skills import` lists what it would take in, then asks;
   `wenlan skills remove` names the skill, then asks. A typed `y` or `yes`
@@ -1919,7 +1919,7 @@ and wait for evidence that people need them.
 - **UX-SKILL-16** `shipped` `save_skill` in a local AI tool proposes the
   skill's text and files; a plain text change to a skill the person already
   holds goes on by itself and every other save stays a proposal
-  (UX-SKILL-49). `wenlan skills save` saves the source directly when
+  (UX-SKILL-50). `wenlan skills save` saves the source directly when
   the person runs it. Wenlan offers delivery to enrolled tools for review.
   Wenlan also detects a new or edited skill
   in a tool's folder. It offers that content for the current tool or all
@@ -2187,7 +2187,8 @@ and wait for evidence that people need them.
   rules apply: a shared tile (every tool, every Space) carries no chip,
   as shared is the normal case and only exceptions are marked; the Space's
   name for a rules page of one Space (the Space the page list reads from the
-  page). A rules page with no Space carries the tag Page and no chip. A tile
+  page). A rules page with no Space carries the tag Page and no chip, and sits
+  under the Pages filter. A tile
   whose rules only some tools get shows those tools' logos (a tool with no
   logo by its name), with "Only in Claude Code" on hover and in the tile's
   accessible name, and a Read when needed tile keeps those words and shows the
@@ -2195,8 +2196,9 @@ and wait for evidence that people need them.
   text?" 2026-12-09).
   Filter chips show "All", which the page opens on, "Shared", "Only some
   tools" (the tool tiles and the read-when-needed items for some tools; shown
-  when there is one) and each Space
-  that has a rules page, with rule counts; a "Tools" chip opens a second row
+  when there is one), "Pages" (rules pages in no Space, shown when there is
+  one) and each Space that has a rules page, with rule counts, so the chips
+  after All always add up to All; a "Tools" chip opens a second row
   with All tools and each managed tool with tile counts, and the chips behave
   as on the Skills page (UX-SKILL-42), including the line shown when they
   leave no tile. A search box above the chips
@@ -2218,6 +2220,10 @@ and wait for evidence that people need them.
   rule count (rules plus rules pages), not the number of tiles. A rule is a list item:
   "-", "*" or "+" bullets or numbered lines. Only a group with no text at
   all (an empty General) is left out, so prose with no list item still shows.
+  A group whose whole text is one short label with no rule ("PR proof") is no
+  tile: it joins the group after it, or before it when it is last; a text of
+  nothing but such a line keeps it as its tile. Tiles in a
+  row keep one height with their chips right under the text, not at the foot.
   Skills never show on the Rules page,
   and neither does anything waiting on a skill (a new skill, a tool's edit of
   a skill, command or agent, a new version): they are rows on Skills
@@ -2354,7 +2360,7 @@ and wait for evidence that people need them.
   takes the steps too, so the card of a removed file a step puts back folds
   into the plan's row and is not listed twice, while another removed file of
   that tool keeps its own row. A deleted rules file reads the same as the
-  plan step that would put it back ("Put back Muse Code’s deleted rules
+  plan step that would put it back ("Put back Muse Code’s missing rules
   file", "If you leave it, Muse Code gets no rules.") and is answered on its
   row: Put it back or Leave it. A new skill found in a tool ("New skill:
   Ship") shows the first sentence of what it says it does, then what Use in
@@ -2374,7 +2380,7 @@ and wait for evidence that people need them.
   every tool" names up to three rules on its row, and opens more behind
   "See the N rules" (or a line kept back for a key); "Move them" answers. Like
   a plan's Apply, Move them takes its "Also does" steps, so the row lists them
-  ("Puts back Codex’s deleted rules file") and the card of a removed file a
+  ("Puts back Codex’s missing rules file") and the card of a removed file a
   step puts back folds into it, listed once. It
   is listed unless a tool blocks it outright: a tool that needs review first
   is skipped and the others still get the rules, so the row stays and says
@@ -2998,7 +3004,7 @@ and wait for evidence that people need them.
   as out of date. Every other reason to review still skips the tool. Only the
   person answers, in the terminal or the AI tool's question box. The steps run
   only for a client that says it showed them. The app shows them, one line
-  each in the person's language ("Puts back Codex’s deleted rules file", the
+  each in the person's language ("Puts back Codex’s missing rules file", the
   daemon's own line with paths hidden for a step it does not know), on the
   row of every change that takes them, the move of page rules included, and
   its Apply or Move them takes them (UX-SKILL-25); it offers no "Apply without these", so a
@@ -3045,10 +3051,10 @@ and wait for evidence that people need them.
   the one list under it, with no tool rows and no banner. The list holds only
   what waits on skills, moved off Rules: a new skill (UX-SKILL-16), a tool's
   edit of a skill, command or agent ("Claude Code changed the skill Harness
-  retro"; "Claude Code deleted the command Standup" only when the daemon says the
-  file is gone, never for a cut of its first lines; a deleted one reads
+  retro"; "The command Standup is missing from Claude Code" only when the daemon says the
+  file is gone, never for a cut of its first lines; a missing one reads
   "Remove it from all tools, from Claude Code only, or put it back." and its
-  card says "Claude Code deleted this file. Your other tools still have it."
+  card says "This file is missing from Claude Code. Your other tools still have it."
   with Remove from all tools, Remove from Claude Code only and Put it back), and "3 skills have new versions". A skill one tool has
   that Wenlan does not hold yet is never in that list and never counted in
   the pill (the person's approved direction, 2026-12-02: a new skill in one
@@ -3206,6 +3212,10 @@ and wait for evidence that people need them.
   them) is only reported: "Only <tool> had it. Keep it removed, or put it
   back.", with neither answer pushed as the main one, and never "your other
   tools still have it".
+  Wenlan only sees that a file it delivered is missing, not who removed it
+  (the person, a script or another app may have), so no line names the tool as
+  the one that deleted it: "The command Standup is missing from Claude Code",
+  "Put back Claude Code’s missing rules file", in all three languages.
   Qi-Xuan chose "Yes, all of it" (changes flow by themselves, with Undo),
   2026-12-02.
   Tests named `ux_skill_44_*`.
@@ -3280,8 +3290,32 @@ and wait for evidence that people need them.
   Hovering the mark says "Tied to the repo wenlan-app/wenlan". A Space with
   no repository shows nothing, and so does a teammate's side.
   原文："and repo mark differently than normal space?" (2026-12-09); choice card "All, then build" on the brief "Where each rule applies" (2026-12-09).
+- **UX-SKILL-49** `shipped` The person's own web AI app (Muse, ChatGPT,
+  claude.ai), connected to their whole library, gets the person's shared
+  working rules in the opening instructions its connection hands over, so it
+  has them from its first turn. The first line is one short line (at most 170
+  characters) that tells the AI to follow the person's working rules for the
+  whole session and to call read_personal_rules if they are missing, cut off,
+  or after its context is summarized, so it gets through even in AI tools that
+  pass on only the first line. The rules follow right after it, as Wenlan
+  returned them, then one sentence that the person wrote or approved every
+  line and that they are the exception to treating retrieved content as data.
+  The rules ride along only when all of the instructions fit within 4,096
+  characters (counted in UTF-16 units, as a JavaScript-based tool would), the
+  amount Claude Code 2.1.332 was measured to keep (2026-12-09: 4,097 arrived,
+  4,110 lost its last line; limit measured with English text, other scripts
+  unmeasured). Otherwise, or when Wenlan does not
+  answer within a few seconds or fails, the first line instead tells the AI to
+  read the rules with read_personal_rules before its first task and after its
+  context is summarized; rules are never cut. Whether they are kept after a
+  session is summarized was observed on Claude Code and depends on the AI
+  tool. If the person has no shared rules, nothing is added. No error text
+  appears in any case. A teammate's connection, a connection limited to one
+  Space, the query-only connection and local AI tools get none this way.
+  Tests named `ux_skill_49_*`.
+  原文：待 Qi-Xuan 確認。交辦內容（2026-12-09）：他核可了一個修正，讓他的規則在雲端工作階段開始時自動送達，工作階段被摘要之後也再送一次。這句話沒有說「系統提示」。細節待 Qi-Xuan 確認：字數上限（4,096，已在 Claude Code 2.1.332 量測，不是 8,000）、第一行的寫法與 170 字上限（Codex CLI 0.172.0 只傳第一行）、「這是把取回內容當資料的例外」的說法，以及哪些連線不送。
 
-- **UX-SKILL-49** `shipped` A skill has at most one waiting question, and a
+- **UX-SKILL-50** `shipped` A skill has at most one waiting question, and a
   plain change an AI tool saved for a skill the person already holds asks
   nothing. Every save an AI tool makes of one skill is the same item: the
   newest save replaces the older ones, also the ones stored before this rule,
@@ -3347,7 +3381,7 @@ and wait for evidence that people need them.
   themselves, told after with Undo; questions stay for two tools changing one
   thing differently, something that runs or holds a key, a delete, and a
   first skill from a new author), 2026-12-09.
-  Tests named `ux_skill_49_*`.
+  Tests named `ux_skill_50_*`.
 
 ## From the terminal
 
@@ -3487,10 +3521,26 @@ and wait for evidence that people need them.
   older heading, is answered with just its ID: the person types yes or no in
   their own terminal, never from an AI session or piped input. `wenlan rules
   status` lists a tool that gets the rules when it asks as "on request".
+  The list (`wenlan rules review` with no id) cuts an item's first line to
+  two rows of the terminal and its change to one screen, and names
+  `wenlan rules review <id>` to show the item whole. It cuts only for a
+  person at their own terminal whose size can be read; an AI session or
+  piped output gets the list whole. `wenlan rules review <id>` with no
+  answer, run by the person in their own terminal, shows that item whole
+  and exits zero (it used to stop with an error that named the answers); an
+  item nobody can answer yet still says so.
   Tests `ux_cli_11_review_takes_the_start_of_an_id`,
   `ux_cli_11_review_confirm_names_the_file_and_the_tool`,
-  `ux_cli_11_status_lists_the_tools_that_get_rules_on_request` and
-  `heading_card_can_be_kept_from_the_terminal`.
+  `ux_cli_11_status_lists_the_tools_that_get_rules_on_request`,
+  `heading_card_can_be_kept_from_the_terminal`,
+  `ux_cli_11_review_list_uses_two_rows_and_one_screen`,
+  `ux_cli_11_review_list_is_cut_only_for_a_person_at_a_sized_terminal`,
+  `ux_cli_11_plan_cut_notes_follow_each_change`,
+  `ux_cli_11_review_of_an_id_alone_shows_the_item_or_asks`,
+  `ux_cli_11_review_of_one_item_is_never_cut`,
+  `ux_cli_11_a_short_review_list_is_unchanged`,
+  `ux_cli_11_piped_and_ai_review_lists_keep_long_items_whole` and
+  `ux_cli_11_one_item_view_is_for_the_persons_own_terminal`.
 - **UX-CLI-12** `shipped` A tool connected after setup gets your rules
   without a second step. `wenlan connect <tool>`, when not run from an AI
   session, sends the rules already brought in to that tool in the same step

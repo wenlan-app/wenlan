@@ -99,7 +99,7 @@ impl WebRefusal {
     }
 
     /// The reason an AI tool's save asks, when this refusal is one of the
-    /// plain-change checks (UX-SKILL-49).
+    /// plain-change checks (UX-SKILL-50).
     pub(crate) fn hold(self) -> Option<wenlan_types::rulesync_skill::SkillHold> {
         use wenlan_types::rulesync_skill::SkillHold;
         match self {
@@ -641,7 +641,7 @@ fn check_file_text(path: &str, text: &str) -> Result<(), WebRefusal> {
 }
 
 /// The checks a change made to a skill's files must pass to go on without a
-/// question (UX-SKILL-49): each changed file is readable text that holds no
+/// question (UX-SKILL-50): each changed file is readable text that holds no
 /// key, nothing hidden and nothing that runs, and adds no script or command
 /// the file did not already have.
 pub(crate) fn plain_skill_files(

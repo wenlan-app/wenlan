@@ -119,6 +119,9 @@ mod web_static;
 pub mod websocket;
 
 #[cfg(test)]
+mod large_library_fixture;
+
+#[cfg(test)]
 #[path = "brief_files_test.rs"]
 mod brief_files_test;
 

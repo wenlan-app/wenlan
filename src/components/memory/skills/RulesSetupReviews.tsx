@@ -594,7 +594,7 @@ export function reviewItemTitles(t: TFunction, item: RulesReviewItem, review: Ru
 }
 
 /** A tool's edit that deleted its file(s), as the daemon says: the file is
- *  gone, not emptied or cut. The row says "deleted", not "changed". */
+ *  gone, not emptied or cut. The row says "missing", not "changed". */
 export function removesFile(card: Pick<PullbackCard, "files" | "removed">): boolean {
   const removed = card.removed ?? [];
   return removed.length > 0 && card.files.every((file) => removed.includes(file));
@@ -607,7 +607,7 @@ export function deletedFromOnlyTool(card: Pick<PullbackCard, "files" | "removed"
   return removesFile(card) && card.files.every((file) => only.includes(file));
 }
 
-/** A waiting skill's title: a change to a skill Wenlan holds reads as an update of that skill (UX-SKILL-49). */
+/** A waiting skill's title: a change to a skill Wenlan holds reads as an update of that skill (UX-SKILL-50). */
 export function skillProposalTitle(t: TFunction, proposal: RulesSkillProposal): string {
   const name = humanName(proposal.name);
   return t(proposal.origin.kind === "agent" && proposal.changes ? "rulesSetup.need.skillChange" : "rulesSetup.need.skillProposal", { name });
@@ -681,7 +681,7 @@ function ReviewCard({ card, answers, tools, toolIds, busy, onChoice, labelledBy 
   // Kept in its tool, this file would no longer hold the shared rules, so Wenlan
   // stops updating it; the card says so and offers the shared rules back (UX-SKILL-37).
   const leaving = !removed && !!card.leaves_shared?.includes(source);
-  // A command, agent or skill the tool deleted: its answers say remove or put back.
+  // A command, agent or skill missing from the tool: its answers say remove or put back.
   const deleted = !removed && card.kind !== "scope" && removesFile(card);
   // Only this tool had it: Wenlan reports the deletion and asks nothing to spread.
   const onlyHere = deleted && deletedFromOnlyTool(card);
@@ -759,7 +759,7 @@ function OtherReviewCard({ item, toolName, toolIds, busy, onChoice, labelledBy }
   const tool = rulesSetupName(toolName) || t("rulesSetup.thisTool");
   const label = (action: PullbackAction) => {
     if (action === "tool_only") return t("rulesSetup.toolOnly", { tool });
-    // A change to a skill Wenlan holds is an update, not a new skill (UX-SKILL-49).
+    // A change to a skill Wenlan holds is an update, not a new skill (UX-SKILL-50).
     const change = !!proposal?.changes && proposal.origin.kind === "agent";
     if (action === "all_tools") return t(change ? "rulesSetup.updateAllTools" : "rulesSetup.allTools");
     if (change) return t("rulesSetup.need.leaveOut");

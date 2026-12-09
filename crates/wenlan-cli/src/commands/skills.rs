@@ -599,7 +599,7 @@ pub(super) fn skill_proposal_summary(proposal: &SkillProposal) -> String {
 }
 
 /// A change an AI tool saved for a skill Wenlan already holds: worded as an
-/// update to leave out, not as a new skill to dismiss (UX-SKILL-49).
+/// update to leave out, not as a new skill to dismiss (UX-SKILL-50).
 pub(super) fn is_held_change(proposal: &SkillProposal) -> bool {
     matches!(proposal.origin, SkillProposalOrigin::Agent { .. }) && proposal.changes.is_some()
 }
@@ -1681,10 +1681,10 @@ mod tests {
         assert!(!complete_skill_preview(&files));
     }
 
-    /// UX-SKILL-49: a waiting skill is one plain line with the start of its
+    /// UX-SKILL-50: a waiting skill is one plain line with the start of its
     /// ID and no text.
     #[test]
-    fn ux_skill_49_a_waiting_skill_is_one_plain_line() {
+    fn ux_skill_50_a_waiting_skill_is_one_plain_line() {
         let mut proposal = SkillProposal {
             id: "0123456789abcdef".repeat(4),
             name: "muse-delegate".into(),
@@ -1725,10 +1725,10 @@ mod tests {
         assert!(!detail.contains("codex"));
     }
 
-    /// UX-SKILL-49: the list names a skill as a person reads it and gives one
+    /// UX-SKILL-50: the list names a skill as a person reads it and gives one
     /// hint that fits what is listed: no `tool-only` for a change.
     #[test]
-    fn ux_skill_49_the_list_hints_only_what_fits_the_items() {
+    fn ux_skill_50_the_list_hints_only_what_fits_the_items() {
         assert_eq!(human_name("muse-delegate"), "Muse delegate");
         assert_eq!(human_name("pr-proof"), "PR proof");
         assert_eq!(human_name("Already Named"), "Already Named");
@@ -1768,10 +1768,10 @@ mod tests {
         assert!(both.contains("For a change:") && both.contains("For a new skill:"));
     }
 
-    /// UX-SKILL-49: the waiting line says why the save asks, from the check
+    /// UX-SKILL-50: the waiting line says why the save asks, from the check
     /// that stopped it, and a change reads as an update.
     #[test]
-    fn ux_skill_49_a_waiting_line_says_why_and_a_change_is_an_update() {
+    fn ux_skill_50_a_waiting_line_says_why_and_a_change_is_an_update() {
         let mut proposal = SkillProposal {
             id: "0123456789abcdef".repeat(4),
             name: "muse-delegate".into(),
