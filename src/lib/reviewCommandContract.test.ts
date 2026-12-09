@@ -57,6 +57,9 @@ const OUTSIDE_THE_REVIEW_SURFACE: readonly string[] = [
   "team_status",
   "team_memberships",
   "team_joined_page",
+  // Team rules a teammate's computer received, and its per-team switch.
+  "team_rules_received",
+  "team_rules_everywhere",
   // Personal tool setup requires a local daemon. Review has its own fixtures.
   "rules_setup_status",
   "rules_setup_adopt_preview",
