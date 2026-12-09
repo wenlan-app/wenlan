@@ -2,6 +2,7 @@
 //! Icon helper registration and lifecycle commands.
 
 use anyhow::{Context, Result};
+use serde::Serialize;
 #[cfg(target_os = "macos")]
 use service_manager::ServiceLabel;
 use std::path::{Path, PathBuf};
@@ -294,6 +295,12 @@ mod tests {
 }
 #[derive(clap::Subcommand)]
 pub enum IconCommand {
+    /// Choose where links from the icon open: the app, web, or the automatic default.
+    OpenIn {
+        /// Omit to show the current destination.
+        #[arg(value_enum)]
+        target: Option<OpenInTarget>,
+    },
     /// Show the icon.
     On,
     /// Hide the icon.
@@ -302,6 +309,68 @@ pub enum IconCommand {
     Status,
     /// Remove this executable's Windows login task without changing icon preference.
     Cleanup { executable: PathBuf },
+}
+
+#[derive(clap::ValueEnum, Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OpenInTarget {
+    App,
+    Web,
+    Auto,
+}
+
+/// Read or update where links opened from Wenlan's icon go.
+pub async fn run_open_in(
+    client: &crate::client::WenlanClient,
+    target: Option<OpenInTarget>,
+    format: crate::output::ResolvedFormat,
+    quiet: bool,
+) -> Result<()> {
+    use crate::client::{IconOpenInConfig, IconOpenInPreference, IconOpenInSelection};
+
+    let config: IconOpenInConfig = match target {
+        Some(target) => {
+            let selection = match target {
+                OpenInTarget::App => IconOpenInSelection::App,
+                OpenInTarget::Web => IconOpenInSelection::Web,
+                OpenInTarget::Auto => IconOpenInSelection::Auto,
+            };
+            client.set_icon_open_in(selection).await?
+        }
+        None => client.icon_open_in().await?,
+    };
+    let value = match config.open_in {
+        Some(IconOpenInPreference::App) => OpenInTarget::App,
+        Some(IconOpenInPreference::Web) => OpenInTarget::Web,
+        None => OpenInTarget::Auto,
+    };
+    if quiet {
+        return Ok(());
+    }
+    match format {
+        crate::output::ResolvedFormat::Json => {
+            crate::output::print_json(&OpenInOutput { open_in: value })
+        }
+        crate::output::ResolvedFormat::Table => {
+            println!("Open in: {}", value.label());
+            Ok(())
+        }
+    }
+}
+
+#[derive(Serialize)]
+struct OpenInOutput {
+    open_in: OpenInTarget,
+}
+
+impl OpenInTarget {
+    fn label(self) -> &'static str {
+        match self {
+            Self::App => "App",
+            Self::Web => "Web",
+            Self::Auto => "Automatic (the app when installed, otherwise the web)",
+        }
+    }
 }
 
 pub(super) fn wait_for_icon_exit(root: &Path) -> Result<()> {
@@ -1014,6 +1083,9 @@ fn lock_is_held(root: &Path, name: &str) -> Result<bool> {
 pub fn run_icon(command: IconCommand) -> Result<()> {
     let root = wenlan_core::config::data_root();
     match command {
+        IconCommand::OpenIn { .. } => {
+            anyhow::bail!("open-in requires the daemon-backed icon preference command")
+        }
         IconCommand::On => {
             let host = tray_host_from_env()?;
             register_icon(&host)?;

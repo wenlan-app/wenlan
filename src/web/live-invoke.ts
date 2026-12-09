@@ -1923,6 +1923,8 @@ export const DEFAULTS: Record<string, unknown> = {
   // implying that preview can collect or send usage data.
   get_telemetry_status: { enabled: false, available: false, pending_operations: 0 },
   set_telemetry_enabled: { enabled: false, available: false, pending_operations: 0 },
+  get_open_in: null,
+  set_open_in: null,
   // Shapes below mirror src/lib/tauri.ts exactly. A stub that returns null or the
   // wrong keys where the Rust command returns a struct doesn't just render empty —
   // it white-screens the step (RemoteAccessPanel reads status.status unguarded).
@@ -2060,7 +2062,7 @@ const PREVIEW_ONLY_HANDLERS = new Set([
 const NATIVE_ONLY_COMMANDS = new Set([
   "acknowledge_guarded_quit_request", "cancel_guarded_quit_request", "daemon_version_status",
   "dismiss_quick_capture", "get_startup_preflight_status", "is_run_at_login_enabled",
-  "local_setup_completed", "open_quick_capture", "position_quick_capture", "quick_capture",
+  "local_setup_completed", "open_quick_capture", "position_quick_capture",
   "quit_wenlan_full", "restart_daemon", "restart_daemon_to_move_pages", "set_editor_composing",
   "set_run_at_login", "set_traffic_lights_visible", "start_daemon_sidecar", "take_open_link",
   "take_remote_pairing_link", "active_theme_image", "add_source", "add_watch_path",
@@ -2095,6 +2097,22 @@ const NATIVE_ONLY_COMMANDS = new Set([
  */
 const optional = (value: unknown) => (value === undefined ? null : value);
 export const WEB_HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
+  quick_capture: async (a) => {
+    const req = a.req as { content: string; title?: string; tags?: string[]; domain?: string; memory_type?: string };
+    const firstLine = req.content.split(/\r?\n/).map((line) => line.trim()).find(Boolean) ?? "Untitled";
+    const chars = Array.from(firstLine);
+    const title = req.title ?? (chars.length > 60 ? `${chars.slice(0, 60).join("")}...` : firstLine);
+    const metadata: Record<string, string> = { capture_source: "manual" };
+    if (req.tags) metadata.tags = req.tags.join(",");
+    if (req.domain) metadata.domain = req.domain;
+    if (req.memory_type) metadata.memory_type = req.memory_type;
+    const response: { chunks_created?: unknown } = await post("/api/ingest/memory", {
+      source: "memory", source_id: `manual_${crypto.randomUUID()}`, title,
+      content: req.content, tags: req.tags, metadata,
+    });
+    if (typeof response.chunks_created !== "number") throw new Error("Invalid capture response");
+    return response.chunks_created;
+  },
   // app/src/search.rs `update_profile`: the profile id is not sent.
   update_profile: (a) =>
     put("/api/profile", {
@@ -2109,6 +2127,20 @@ export const WEB_HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
   set_telemetry_enabled: (a) => {
     if (typeof a?.enabled !== "boolean") return Promise.reject(new Error("Invalid telemetry setting"));
     return put("/api/telemetry", { enabled: a.enabled });
+  },
+  // The panel setting is shared by the desktop app and owner web build.
+  get_open_in: async () => {
+    const value = (await get("/api/config")).open_in ?? null;
+    if (value !== null && value !== "auto" && value !== "app" && value !== "web") {
+      throw new Error("Invalid menu bar panel setting");
+    }
+    return value;
+  },
+  set_open_in: async (a) => {
+    if (a?.openIn !== "auto" && a?.openIn !== "app" && a?.openIn !== "web") {
+      throw new Error("Invalid menu bar panel setting");
+    }
+    await put("/api/config", { open_in: a.openIn });
   },
   // app/src/search.rs `get_setup_completed` / `set_setup_completed`
   get_setup_completed: () => get("/api/setup/status").then((r) => r?.setup_completed === true),

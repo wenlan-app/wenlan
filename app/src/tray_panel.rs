@@ -235,17 +235,88 @@ pub async fn tray_panel_set_height(app: AppHandle, height: f64) -> Result<(), St
     place(&app, &win)
 }
 
-/// Hide the panel, bring the main window forward and send it to `target`.
-#[tauri::command]
-pub async fn tray_panel_open_main(app: AppHandle, target: TrayPanelTarget) -> Result<(), String> {
-    if let Some(win) = app.get_webview_window(LABEL) {
-        hide(&win);
+fn browser_target(
+    target: &TrayPanelTarget,
+) -> Result<Option<wenlan_core::browser_open::OpenTarget>, String> {
+    use wenlan_core::browser_open::OpenTarget;
+    match target {
+        TrayPanelTarget::Home => Ok(None),
+        TrayPanelTarget::Page { page_id } => format!("page/{page_id}").parse().map(Some),
+        TrayPanelTarget::Review => Ok(Some(OpenTarget::Review)),
+        TrayPanelTarget::Search => Ok(Some(OpenTarget::Search)),
     }
+}
+
+/// Where the browser goes: an id that is not a page id never reaches the
+/// address, and Home opens instead.
+fn web_target(target: &TrayPanelTarget) -> Option<wenlan_core::browser_open::OpenTarget> {
+    browser_target(target).unwrap_or_else(|e| {
+        log::warn!("[tray-panel] not a page id; opening Wenlan's home: {e}");
+        None
+    })
+}
+
+/// Whether the browser took over. Not seen reading the launcher is not a
+/// failure: a slow browser or a noatime disk opens the tab anyway, and
+/// showing the app too would open Wenlan twice. Only a failed launch falls
+/// back to the app.
+fn browser_opened(launch: Result<bool, String>) -> Result<(), String> {
+    let read = launch?;
+    if !read {
+        log::warn!("[tray-panel] browser did not read the launcher within the wait");
+    }
+    Ok(())
+}
+
+/// Open the requested destination using the configured preference. Failures fall
+/// back to the main window so the tray always provides a way into Wenlan.
+pub async fn open_main(app: AppHandle, target: TrayPanelTarget) -> Result<(), String> {
+    let state: tauri::State<'_, std::sync::Arc<tokio::sync::RwLock<crate::state::AppState>>> =
+        app.state();
+    let client = { state.read().await.client.clone() };
+    if client
+        .get_config()
+        .await
+        .ok()
+        .and_then(|c| c.open_in)
+        .as_deref()
+        == Some("web")
+    {
+        let browser_target = web_target(&target);
+        let browser_result = match client.browser_pass().await {
+            Ok(pass) => {
+                let url = wenlan_core::browser_open::browser_url_with_pass(
+                    client.base_url(),
+                    &pass.pass,
+                    browser_target.as_ref(),
+                );
+                let launch = tokio::task::spawn_blocking(move || {
+                    wenlan_core::browser_open::open_with_pass(&url, |path| {
+                        wenlan_core::browser_open::open_launcher(path, |p| open::that_detached(p))
+                    })
+                })
+                .await
+                .map_err(|e| e.to_string())
+                .and_then(|r| r.map_err(|e| e.to_string()));
+                browser_opened(launch)
+            }
+            Err(e) => Err(e.to_string()),
+        };
+        match browser_result {
+            Ok(()) => return Ok(()),
+            Err(e) => log::warn!("[tray-panel] could not open browser; showing the app: {e}"),
+        }
+    }
+    // The app gets the same rule as the browser: a bad id opens Home.
+    let target = if browser_target(&target).is_err() {
+        TrayPanelTarget::Home
+    } else {
+        target
+    };
     let for_main = app.clone();
     app.run_on_main_thread(move || {
         crate::reveal_main_window(&for_main);
         let result = match &target {
-            // Main's ⌘K listener opens the search dialog.
             TrayPanelTarget::Search => for_main.emit_to("main", "focus-search", ()),
             _ => for_main.emit_to("main", NAVIGATE_EVENT, &target),
         };
@@ -254,6 +325,15 @@ pub async fn tray_panel_open_main(app: AppHandle, target: TrayPanelTarget) -> Re
         }
     })
     .map_err(|e| e.to_string())
+}
+
+/// Hide the panel and open the selected destination.
+#[tauri::command]
+pub async fn tray_panel_open_main(app: AppHandle, target: TrayPanelTarget) -> Result<(), String> {
+    if let Some(win) = app.get_webview_window(LABEL) {
+        hide(&win);
+    }
+    open_main(app, target).await
 }
 
 #[tauri::command]
@@ -320,6 +400,39 @@ mod tests {
         };
         let (_, y) = panel_origin(icon, area, 320.0, 360.0, 6.0, 8.0);
         assert_eq!(y, 1040.0 - 360.0 - 8.0);
+    }
+
+    #[test]
+    fn browser_target_rejects_untrusted_page_ids() {
+        use wenlan_core::browser_open::OpenTarget;
+        let page = |page_id: &str| TrayPanelTarget::Page {
+            page_id: page_id.into(),
+        };
+        assert_eq!(
+            browser_target(&page("valid-1")),
+            Ok(Some(OpenTarget::Page("valid-1".into())))
+        );
+        for id in ["", "a/b", "x\"><script>alert(1)</script>"] {
+            assert!(browser_target(&page(id)).is_err(), "{id}");
+        }
+    }
+
+    #[test]
+    fn web_mode_opens_home_for_a_bad_id_and_trusts_a_started_browser() {
+        use wenlan_core::browser_open::OpenTarget;
+        let page = |page_id: &str| TrayPanelTarget::Page {
+            page_id: page_id.into(),
+        };
+        assert_eq!(web_target(&page("x\"><b>")), None);
+        assert_eq!(
+            web_target(&page("ok-1")),
+            Some(OpenTarget::Page("ok-1".into()))
+        );
+        // Launched but not seen read: the browser has it, the app stays shut.
+        assert_eq!(browser_opened(Ok(false)), Ok(()));
+        assert_eq!(browser_opened(Ok(true)), Ok(()));
+        // A launch that failed falls back to the app.
+        assert!(browser_opened(Err("open exited with 1".into())).is_err());
     }
 
     #[test]

@@ -13,6 +13,22 @@ describe("production browser adapter", () => {
     expect(fetch).toHaveBeenCalledWith("/api/config", expect.objectContaining({ method: "GET" }));
   });
 
+  it("stores distinct manual captures with the authored body and returns the chunk count", async () => {
+    vi.stubGlobal("__WENLAN_WEB__", true);
+    const fetch = vi.fn(async () => new Response(JSON.stringify({ chunks_created: 2 })));
+    vi.stubGlobal("fetch", fetch);
+    const req = { content: "  First line  \n\n**body**\n", tags: ["a", "b"], domain: "work" };
+    await expect(liveInvoke("quick_capture", { req })).resolves.toBe(2);
+    await expect(liveInvoke("quick_capture", { req })).resolves.toBe(2);
+    const calls = fetch.mock.calls as unknown as [string, RequestInit][];
+    const first = JSON.parse(String(calls[0][1].body));
+    const second = JSON.parse(String(calls[1][1].body));
+    expect(calls[0][0]).toBe("/api/ingest/memory");
+    expect(first).toMatchObject({ source: "memory", title: "First line", content: req.content, tags: req.tags, metadata: { capture_source: "manual", tags: "a,b", domain: "work" } });
+    expect(first.source_id).toMatch(/^manual_/);
+    expect(first.source_id).not.toBe(second.source_id);
+  });
+
   it("rejects unmapped and native-only commands instead of returning fixtures", async () => {
     vi.stubGlobal("__WENLAN_WEB__", true);
     await expect(liveInvoke("not_a_real_command")).rejects.toThrow("desktop app");
@@ -54,6 +70,21 @@ describe("owner web settings mappings", () => {
     await expect(liveInvoke("set_telemetry_enabled", { enabled: true })).resolves.toEqual(status);
     expect(last()).toEqual({ url: "/api/telemetry", method: "PUT", body: { enabled: true } });
     await expect(liveInvoke("set_telemetry_enabled", {})).rejects.toThrow("Invalid telemetry setting");
+  });
+
+  it("reads and writes the menu bar panel destination through app config", async () => {
+    const last = stubDaemon({ open_in: "app" });
+    await expect(liveInvoke("get_open_in")).resolves.toBe("app");
+    expect(last()).toMatchObject({ url: "/api/config", method: "GET" });
+
+    await expect(liveInvoke("set_open_in", { openIn: "web" })).resolves.toBeUndefined();
+    expect(last()).toEqual({ url: "/api/config", method: "PUT", body: { open_in: "web" } });
+    await expect(liveInvoke("set_open_in", { openIn: "bad" })).rejects.toThrow("Invalid menu bar panel setting");
+  });
+
+  it("returns null when the daemon has no saved panel destination", async () => {
+    stubDaemon({});
+    await expect(liveInvoke("get_open_in")).resolves.toBeNull();
   });
 
   it("reads and writes setup completion", async () => {

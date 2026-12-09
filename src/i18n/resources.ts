@@ -2346,6 +2346,15 @@ const en = {
       runAtLoginTitle: "Run Wenlan in background at login",
       runAtLoginDescription:
         "Keeps the Wenlan service and tray icon running after you close the window, and starts them at login. To stop the service right now, use 'Quit and stop background service' in the tray menu.",
+      openInTitle: "Open in",
+      openInDescription: "Where Open Wenlan and the panel's pages go. Automatic uses the app when it is installed, otherwise your browser.",
+      openInAuto: "Automatic",
+      openInApp: "App",
+      openInWeb: "Web",
+      openInLoading: "Loading",
+      openInUnavailable: "Unavailable",
+      openInReadFailed: "Could not read where the menu bar panel opens.",
+      openInSaveFailed: "Could not save where the menu bar panel opens.",
       runAtLoginUnreadable:
         "Wenlan could not read whether this is on. launchctl did not answer, so the current setting is unavailable.",
       telemetryTitle: "Share optional usage stats",
@@ -6527,6 +6536,15 @@ const zhHans = {
       runAtLoginTitle: "登录时在后台运行文澜",
       runAtLoginDescription:
         "关闭窗口后，仍保持文澜服务与托盘图标运行，并在登录时启动。若要立即停止服务，请使用托盘菜单中的「Quit and stop background service」。",
+      openInTitle: "打开位置",
+      openInDescription: "“打开文澜”和面板里的页面在哪里打开。自动：装了应用就用应用，否则用浏览器。",
+      openInAuto: "自动",
+      openInApp: "应用",
+      openInWeb: "网页",
+      openInLoading: "正在读取",
+      openInUnavailable: "无法使用",
+      openInReadFailed: "无法读取菜单栏面板的打开位置。",
+      openInSaveFailed: "无法保存菜单栏面板的打开位置。",
       runAtLoginUnreadable:
         "文澜无法读取该项当前是否开启。launchctl 没有响应，因此暂时无法确认当前设置。",
       telemetryTitle: "分享可选使用统计",
@@ -10675,6 +10693,15 @@ const zhHant = {
       runAtLoginTitle: "登入時在背景執行文瀾",
       runAtLoginDescription:
         "關閉視窗後，仍保持文瀾服務與選單列圖示執行，並在登入時啟動。若要立即停止服務，請使用選單列中的「Quit and stop background service」。",
+      openInTitle: "開啟位置",
+      openInDescription: "「開啟文瀾」和面板裡的頁面在哪裡開啟。自動：裝了應用程式就用應用程式，否則用瀏覽器。",
+      openInAuto: "自動",
+      openInApp: "應用程式",
+      openInWeb: "網頁",
+      openInLoading: "正在讀取",
+      openInUnavailable: "無法使用",
+      openInReadFailed: "無法讀取選單列面板的開啟位置。",
+      openInSaveFailed: "無法儲存選單列面板的開啟位置。",
       runAtLoginUnreadable:
         "文瀾無法讀取此項目前是否已開啟。launchctl 沒有回應，因此暫時無法確認目前設定。",
       telemetryTitle: "分享選用使用統計",

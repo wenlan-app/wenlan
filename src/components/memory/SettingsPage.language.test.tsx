@@ -19,6 +19,7 @@ vi.mock("../../lib/tauri", () => ({
   detectMcpClients: vi.fn(() => Promise.resolve([])),
   getCaptureStats: vi.fn(() => Promise.resolve({ clipboard: 0, screen: 0 })),
   getKnowledgePath: vi.fn(() => Promise.resolve("/Users/test/Wenlan/pages")),
+  getOpenIn: vi.fn(() => Promise.resolve(null)),
   getProfile: vi.fn(() => Promise.resolve({
     id: "p1",
     name: "Lucian",
@@ -35,6 +36,7 @@ vi.mock("../../lib/tauri", () => ({
   listAgents: vi.fn(() => Promise.resolve([])),
   setAvatar: vi.fn(() => Promise.resolve()),
   setRunAtLogin: vi.fn(() => Promise.resolve()),
+  setOpenIn: vi.fn(() => Promise.resolve()),
   setTelemetryEnabled: vi.fn((enabled: boolean) =>
     Promise.resolve({ enabled, available: true, pending_operations: 0 }),
   ),

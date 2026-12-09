@@ -14,6 +14,7 @@ pub mod attachments;
 pub mod authorship;
 pub mod brief_plain;
 pub mod briefing;
+pub mod browser_open;
 pub mod cache;
 pub mod chat_check;
 pub mod chat_import;

@@ -6468,6 +6468,17 @@ export async function setTelemetryEnabled(enabled: boolean): Promise<TelemetrySt
   return invoke<TelemetryStatus>("set_telemetry_enabled", { enabled });
 }
 
+export type OpenIn = "auto" | "app" | "web";
+
+/** Where the menu bar panel opens; null means Automatic on older configs. */
+export async function getOpenIn(): Promise<OpenIn | null> {
+  return invoke<OpenIn | null>("get_open_in");
+}
+
+export async function setOpenIn(openIn: OpenIn): Promise<void> {
+  return invoke("set_open_in", { openIn });
+}
+
 export async function quitWenlanFull(): Promise<void> {
   return invoke("quit_wenlan_full");
 }
