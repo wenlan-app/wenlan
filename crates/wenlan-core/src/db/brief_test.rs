@@ -1431,7 +1431,8 @@ fn summary_request(space: &str, op: &str, text: &str, version: i64) -> BriefUpda
 }
 
 #[tokio::test]
-async fn handoff_refuses_stale_replaced_summary_but_accepts_an_honest_repeat() {
+async fn handoff_records_stale_replaced_summary_as_conflict_keeps_item_changes_and_accepts_an_honest_repeat(
+) {
     let (db, _temp) = test_db().await;
     db.apply_brief_update(&update_request("revive", "create", Vec::new()))
         .await
@@ -1443,16 +1444,50 @@ async fn handoff_refuses_stale_replaced_summary_but_accepts_an_honest_repeat() {
         .await
         .unwrap();
 
-    // A caller still on version 2 resending the replaced text is refused by code.
-    let error = db
-        .apply_brief_update(&summary_request("revive", "s3", "old summary", 2))
-        .await
-        .unwrap_err()
-        .to_string();
-    assert!(error.contains("brief_summary_replaced"), "{error}");
+    // A caller still on version 2 resending the replaced text: the summary is
+    // not saved (a version conflict) and a warning says why, but an Add sent
+    // with it still lands.
+    let mut stale = summary_request("revive", "s3", "old summary", 2);
+    stale.mutations = vec![add("Kept from the stale caller", BriefItemState::Active)];
+    let receipt = db.apply_brief_update(&stale).await.unwrap();
+    assert_eq!(receipt.conflicts.len(), 1, "{receipt:?}");
+    assert_eq!(
+        receipt.conflicts[0].reason,
+        BriefConflictReason::BriefVersionMismatch
+    );
+    assert!(receipt.conflicts[0].mutation_index.is_none());
+    assert!(
+        receipt
+            .warnings
+            .iter()
+            .any(|warning| warning.starts_with("brief_summary_replaced: ")),
+        "{receipt:?}"
+    );
+    assert!(
+        receipt
+            .applied
+            .iter()
+            .all(|entry| entry.kind != wenlan_types::BriefMutationKind::Summary),
+        "{receipt:?}"
+    );
+    assert_eq!(receipt.applied.len(), 1, "{receipt:?}");
     let brief = db.get_brief_by_space_name("revive").await.unwrap().unwrap();
     assert_eq!(brief.last_session_summary, "new summary");
-    assert_eq!(brief.version, 3);
+    assert_eq!(brief.active.len(), 1);
+    assert_eq!(brief.active[0].text, "Kept from the stale caller");
+    assert_eq!(brief.version, 4);
+    // The item is done, so the rest of this test starts from a clean list.
+    let (stale_item, stale_version) = (brief.active[0].id.clone(), brief.active[0].version);
+    db.apply_brief_update(&update_request(
+        "revive",
+        "finish-stale",
+        vec![BriefMutation::Complete {
+            item_id: stale_item,
+            expected_version: stale_version,
+        }],
+    ))
+    .await
+    .unwrap();
 
     // A current caller repeating an earlier summary honestly is saved, and a
     // Complete in the same request lands.

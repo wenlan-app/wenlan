@@ -3385,9 +3385,6 @@ fn refusal_next_step(status: u16, reason: Option<&str>) -> Option<&'static str> 
              its new version.",
         ),
         Some("too_short") => Some("Write a full sentence, with the reason, and save it again."),
-        Some("brief_summary_replaced") => {
-            Some("Call brief, then write a summary of this session's work only, not an older one.")
-        }
         // Any other code the daemon already explained in its own way; a step
         // by status could contradict it (a person-only refusal is not a
         // setting to change). Only a refusal with no code gets one.
@@ -13610,8 +13607,6 @@ mod tests {
             refusal_next_step(409, None)
         );
         assert_eq!(refusal_next_step(500, Some("mystery")), None);
-        assert!(refusal_next_step(422, Some("brief_summary_replaced: x"))
-            .is_some_and(|step| step.contains("call brief") || step.contains("Call brief")));
     }
 
     #[test]
