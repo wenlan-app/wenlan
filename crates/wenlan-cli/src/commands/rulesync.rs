@@ -887,7 +887,8 @@ pub enum RulesSetupCmd {
     /// Skill proposals and updates also accept `dismiss`. A plan that waits
     /// for your yes (such as taking out the heading) takes just its ID; you
     /// type yes or no when asked. The start of an ID is enough when no other
-    /// item starts the same way.
+    /// item starts the same way. An ID alone, at your own terminal, shows
+    /// that item whole.
     Review {
         /// The ID shown by `wenlan rules review`, or its start.
         id: Option<String>,
@@ -2770,14 +2771,15 @@ struct ReviewListSize {
 /// The terminal size the review list is cut to, read when the command runs.
 fn review_list_size(ai_identity: bool) -> Option<ReviewListSize> {
     review_list_cut_size(
-        io::stdout().is_terminal(),
+        io::stdin().is_terminal() && io::stdout().is_terminal(),
         ai_identity,
         console::Term::stdout().size_checked(),
     )
 }
 
-/// Cut only for a person looking at a terminal whose size is known: the
-/// command that shows an item whole is theirs alone to run.
+/// Cut only for a person at a terminal (both ends, as the command that shows
+/// an item whole requires) whose size is known: that command is theirs alone
+/// to run.
 fn review_list_cut_size(
     stdout_is_terminal: bool,
     ai_identity: bool,
@@ -2796,12 +2798,43 @@ fn review_list_cut_size(
     })
 }
 
+/// The first line cut to two rows of the terminal, counted in display
+/// columns (a CJK character takes two).
 fn bounded_review_line(line: &str, size: ReviewListSize) -> String {
     let max = size.columns.saturating_mul(2).max(1);
-    if line.chars().count() <= max {
-        return line.to_string();
+    console::truncate_str(line, max, "…").into_owned()
+}
+
+/// Rows a line takes once the terminal wraps it.
+fn wrapped_rows(line: &str, columns: usize) -> usize {
+    console::measure_text_width(line)
+        .max(1)
+        .div_ceil(columns.max(1))
+}
+
+/// How many of `lines` to show within `budget` rows. All of them when they
+/// fit, or when hiding them would save no more than the note costs.
+fn lines_within(lines: &[&str], budget: usize, columns: usize) -> usize {
+    let total: usize = lines.iter().map(|line| wrapped_rows(line, columns)).sum();
+    if total <= budget || lines.len() <= 1 {
+        return lines.len();
     }
-    format!("{}…", line.chars().take(max - 1).collect::<String>())
+    let mut used = 0;
+    let mut shown = 0;
+    for line in lines {
+        let rows = wrapped_rows(line, columns);
+        if used + rows > budget {
+            break;
+        }
+        used += rows;
+        shown += 1;
+    }
+    // Hiding a single line only swaps it for the note.
+    if lines.len() - shown == 1 {
+        lines.len()
+    } else {
+        shown
+    }
 }
 
 /// How many lines of one item's change fit one screen: the terminal's rows
@@ -2814,15 +2847,15 @@ fn change_budget(
     id: &str,
     total: usize,
 ) -> usize {
-    let width = size.columns.max(1);
-    let rows = |line: &str| line.chars().count().max(1).div_ceil(width);
+    let rows = |line: &str| wrapped_rows(line, size.columns);
     let note = more_lines_note(total, id);
     let own = rows(&bounded_review_line(heading, size)) + rows(answers) + rows(&note);
     size.rows.saturating_sub(own).max(1)
 }
 
 fn more_lines_note(hidden: usize, id: &str) -> String {
-    format!("  … {hidden} more lines. `{TO_REVIEW_COMMAND} {id}` shows all of it.")
+    let lines = if hidden == 1 { "line" } else { "lines" };
+    format!("  … {hidden} more {lines}. `{TO_REVIEW_COMMAND} {id}` shows all of it.")
 }
 
 fn review_items_with_limit(review: &RulesReviewList, limited: Option<ReviewListSize>) -> String {
@@ -2854,7 +2887,8 @@ fn review_items_with_limit(review: &RulesReviewList, limited: Option<ReviewListS
                 if let Some(size) = limited {
                     let diff = printable(&card.diff);
                     let lines: Vec<_> = diff.lines().collect();
-                    let max = change_budget(size, &line, &answers, &id, lines.len());
+                    let budget = change_budget(size, &line, &answers, &id, lines.len());
+                    let max = lines_within(&lines, budget, size.columns);
                     if lines.len() > max {
                         for line in &lines[..max] {
                             writeln!(out, "{line}").unwrap();
@@ -2929,13 +2963,37 @@ fn review_items_with_limit(review: &RulesReviewList, limited: Option<ReviewListS
                         .map(|change| printable(&change.diff).lines().count())
                         .sum();
                     let command = format!("  {TO_REVIEW_COMMAND} {}", one_line(&item.id));
+                    // The plan's own lines (who proposed it, each change's
+                    // heading and tools) take rows before any change does.
+                    let fixed: usize = rendered
+                        .lines()
+                        .skip(1)
+                        .map(|line| wrapped_rows(line, size.columns))
+                        .sum::<usize>()
+                        .saturating_sub(
+                            plan.changes
+                                .iter()
+                                .flat_map(|change| {
+                                    printable(&change.diff)
+                                        .lines()
+                                        .map(|line| wrapped_rows(line, size.columns))
+                                        .collect::<Vec<_>>()
+                                })
+                                .sum(),
+                        );
                     let mut remaining =
-                        change_budget(size, first, &command, &one_line(&item.id), total);
+                        change_budget(size, first, &command, &one_line(&item.id), total)
+                            .saturating_sub(fixed)
+                            .max(1);
                     for change in &mut shortened.changes {
                         let diff = printable(&change.diff);
                         let lines: Vec<_> = diff.lines().collect();
-                        let shown = remaining.min(lines.len());
-                        remaining -= shown;
+                        let shown = lines_within(&lines, remaining, size.columns);
+                        let used: usize = lines[..shown]
+                            .iter()
+                            .map(|line| wrapped_rows(line, size.columns))
+                            .sum();
+                        remaining = remaining.saturating_sub(used);
                         if shown < lines.len() {
                             change.diff = lines[..shown].join("\n");
                             if shown > 0 {
@@ -3385,7 +3443,7 @@ mod tests {
             let diff = (0..160).map(|i| format!("change {i}\n")).collect();
             let text = super::review_items_with_limit(&bounded_review(reason, diff), Some(size));
             let line = text.lines().find(|line| line.starts_with("c1  ")).unwrap();
-            assert_eq!(line.chars().count(), size.columns * 2);
+            assert_eq!(console::measure_text_width(line), size.columns * 2);
             let shown = size.rows - 4;
             assert_eq!(
                 text.lines()
@@ -3398,6 +3456,38 @@ mod tests {
                 "{text}"
             );
         }
+    }
+
+    #[test]
+    fn ux_cli_11_review_list_counts_rows_the_terminal_shows() {
+        let size = super::ReviewListSize {
+            columns: 80,
+            rows: 24,
+        };
+        // A CJK character takes two columns: two rows hold 80 of them.
+        let text = super::review_items_with_limit(
+            &bounded_review("規則".repeat(200), "change\n".into()),
+            Some(size),
+        );
+        let line = text.lines().find(|line| line.starts_with("c1  ")).unwrap();
+        assert!(console::measure_text_width(line) <= 160, "{line}");
+        assert!(line.ends_with('…'), "{line}");
+        // A line of 300 characters wraps to four rows of 80.
+        let diff = (0..40)
+            .map(|i| format!("change {i} {}\n", "x".repeat(290)))
+            .collect();
+        let text =
+            super::review_items_with_limit(&bounded_review("short".into(), diff), Some(size));
+        let shown = text
+            .lines()
+            .filter(|line| line.starts_with("change "))
+            .count();
+        assert_eq!(shown, (24 - 3) / 4, "{text}");
+        // Hiding one line would only swap it for the note: it is shown.
+        let diff = (0..22).map(|i| format!("change {i}\n")).collect();
+        let text =
+            super::review_items_with_limit(&bounded_review("short".into(), diff), Some(size));
+        assert!(!text.contains("more line"), "{text}");
     }
 
     #[test]
@@ -3419,7 +3509,7 @@ mod tests {
             proposer: None,
             changes: vec![
                 change((0..60).map(|i| format!("first {i}\n")).collect()),
-                change("second line\n".into()),
+                change("second a\nsecond b\nsecond c\n".into()),
             ],
             blocked_tools: vec![],
             skipped_tools: vec![],
@@ -3457,7 +3547,7 @@ mod tests {
             notes[0] < second_header && second_header < notes[1],
             "{text}"
         );
-        assert!(text.contains("… 1 more lines."), "{text}");
+        assert!(text.contains("… 3 more lines."), "{text}");
     }
 
     #[test]
