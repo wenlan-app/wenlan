@@ -291,8 +291,9 @@ fn check_path_collisions(paths: impl IntoIterator<Item = impl AsRef<str>>) -> Re
 }
 
 /// A skill's text as it reads, with what a person never sees left out: line
-/// endings, trailing spaces, blank lines at the end or after the front
-/// matter, and how a front-matter value is written (plain, quoted or folded).
+/// endings, trailing spaces outside code fences (a two-space line break
+/// stays), blank lines at the end or after the front matter, and how the
+/// description is written (plain, quoted or folded).
 fn reading_of(bytes: &[u8]) -> Vec<u8> {
     let Ok(text) = std::str::from_utf8(bytes) else {
         return bytes.to_vec();
@@ -315,23 +316,47 @@ fn reading_of(bytes: &[u8]) -> Vec<u8> {
         Some((front, body)) => (Some(front), body),
         None => (None, text),
     };
+    // Trailing spaces are left out except inside a code fence, where they are
+    // text, and as a two-space hard break before another line.
     let lines = |text: &str| -> String {
-        text.lines()
-            .map(str::trim_end)
-            .collect::<Vec<_>>()
-            .join("\n")
-            .trim_matches('\n')
-            .to_owned()
+        let all: Vec<&str> = text.lines().collect();
+        let mut fenced = false;
+        let mut out = Vec::with_capacity(all.len());
+        for (at, line) in all.iter().enumerate() {
+            let marker = line.trim_start_matches(' ');
+            if line.len() - marker.len() <= 3
+                && (marker.starts_with("```") || marker.starts_with("~~~"))
+            {
+                fenced = !fenced;
+                out.push(line.trim_end().to_owned());
+            } else if fenced {
+                out.push((*line).to_owned());
+            } else {
+                let kept = line.trim_end();
+                let hard_break = line.ends_with("  ")
+                    && !kept.is_empty()
+                    && all.get(at + 1).is_some_and(|next| !next.trim().is_empty());
+                out.push(if hard_break {
+                    format!("{kept}  ")
+                } else {
+                    kept.to_owned()
+                });
+            }
+        }
+        out.join("\n").trim_matches('\n').to_owned()
     };
+    // Only the description is read as a sentence: plain, quoted or folded.
     let front = front.map(
         |front| match serde_yaml::from_str::<serde_yaml::Value>(&front) {
             Ok(serde_yaml::Value::Mapping(map)) => map
                 .into_iter()
                 .map(|(key, value)| match value {
-                    serde_yaml::Value::String(text) => format!(
-                        "{key:?}: {:?}",
-                        text.split_whitespace().collect::<Vec<_>>().join(" ")
-                    ),
+                    serde_yaml::Value::String(text) if key.as_str() == Some("description") => {
+                        format!(
+                            "{key:?}: {:?}",
+                            text.split_whitespace().collect::<Vec<_>>().join(" ")
+                        )
+                    }
                     other => format!("{key:?}: {other:?}"),
                 })
                 .collect::<Vec<_>>()
@@ -487,6 +512,18 @@ mod tests {
         assert!(!same_skill_reading(
             &plain,
             &files("---\nname: eli5\ndescription: Explain it\n---\nBody.\n")
+        ));
+        // A code block's spaces, and a hard line break, are text.
+        let fenced = |tail: &str| files(&format!("Body.\n```\nrun it{tail}\n```\n"));
+        assert!(!same_skill_reading(&fenced(""), &fenced("  ")));
+        assert!(same_skill_reading(&fenced("  "), &fenced("  ")));
+        assert!(!same_skill_reading(
+            &files("one  \ntwo\n"),
+            &files("one\ntwo\n")
+        ));
+        assert!(same_skill_reading(
+            &files("one\ntwo  \n"),
+            &files("one\ntwo\n")
         ));
     }
 }

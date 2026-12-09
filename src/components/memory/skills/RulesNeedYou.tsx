@@ -508,7 +508,8 @@ function TwinSkillRow({ rowKey, item, open, onToggle, onNote }: {
   readonly rowKey: string; readonly item: RulesReviewItem & { kind: "skill_proposal" };
   readonly open: boolean; readonly onToggle: () => void; readonly onNote: (note: ReviewNote) => void;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const language = i18n.resolvedLanguage;
   const titleId = useId();
   const client = useQueryClient();
   const { proposal } = item;
@@ -530,7 +531,7 @@ function TwinSkillRow({ rowKey, item, open, onToggle, onNote }: {
       await client.cancelQueries({ queryKey: [...SKILL_PREVIEW_KEY, proposal.id] });
       client.removeQueries({ queryKey: [...SKILL_PREVIEW_KEY, proposal.id] });
       await dropAnswered(client, (other) => other.id === item.id);
-      onNote({ failed: false, message: keep ? t("rulesSetup.need.skillTwinKept", { name }) : t("rulesSetup.need.skillSaved", { name }) });
+      onNote({ failed: false, message: keep ? t("rulesSetup.need.skillTwinKept", { name }) : t("rulesSetup.need.skillTwinUsed", { name, tools: toolList(language, [twin.newer, ...twin.older].map(savedToolName)) }) });
     } catch (error) {
       setFailed(t(isRulesBusy(error) ? "rulesSetup.busyNothingChanged" : isSkillReviewStale(error) ? "rulesSetup.need.skillChanged" : "rulesSetup.changeFailed"));
     } finally {

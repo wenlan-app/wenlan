@@ -92,7 +92,8 @@ fn ux_skill_53_copies_that_differ_are_one_card_and_the_newer_wins() {
     let synced = f.sync_with("");
     // One card for the skill, never one for each tool.
     let [card] = pending(&f).try_into().unwrap();
-    assert_eq!(synced.blocked.len(), 2, "{synced:?}");
+    // One reason for one card, not one for each tool.
+    assert_eq!(synced.blocked.len(), 1, "{synced:?}");
     let twin = card.twin.clone().unwrap();
     assert_eq!(twin.newer, SavedSkillTool::ClaudeCode);
     assert_eq!(twin.older, [SavedSkillTool::Codex]);
@@ -135,4 +136,54 @@ fn ux_skill_53_keeping_each_tools_own_asks_again_only_when_one_changes() {
     );
     f.sync_with("");
     assert_eq!(pending(&f).len(), 1);
+}
+
+const NEWER: &str = "---\nname: eli5\ndescription: Explain it simply\n---\nNewer body.\n";
+const OLDER: &str = "---\nname: eli5\ndescription: Explain it simply\n---\nOlder body.\n";
+
+#[test]
+fn ux_skill_53_a_copy_that_runs_something_is_not_grouped() {
+    let f = two_tools(NEWER, OLDER);
+    // Only the older copy carries a script.
+    fs::create_dir_all(f.setup.home.join(".agents/skills/eli5/scripts")).unwrap();
+    f.write(".agents/skills/eli5/scripts/run.sh", "#!/bin/sh\necho hi\n");
+    let card = {
+        codex_is_older(&f);
+        f.sync_with("");
+        pending(&f)
+    };
+    assert!(card.iter().all(|card| card.twin.is_none()), "{card:?}");
+}
+
+#[test]
+fn ux_skill_53_a_copy_in_a_git_checkout_is_not_grouped() {
+    let f = two_tools(NEWER, OLDER);
+    fs::create_dir_all(f.setup.home.join(".agents/.git")).unwrap();
+    codex_is_older(&f);
+    f.sync_with("");
+    assert!(
+        pending(&f).iter().all(|card| card.twin.is_none()),
+        "{:?}",
+        pending(&f)
+    );
+}
+
+#[test]
+fn ux_skill_53_restore_brings_back_the_older_copy() {
+    let f = two_tools(NEWER, OLDER);
+    codex_is_older(&f);
+    f.sync_with("");
+    let card = twin_card_or_first(&f);
+    answer(&f, &card.id, SkillReviewAction::Accept);
+    assert!(f.text(CODEX).contains("Newer body"));
+    let restored = f.setup.restore().unwrap();
+    assert!(restored.blocked.is_empty(), "{restored:?}");
+    assert!(f.text(CODEX).contains("Older body"), "{}", f.text(CODEX));
+}
+
+fn twin_card_or_first(f: &Fixture) -> SkillProposal {
+    let all = pending(f);
+    all.into_iter()
+        .find(|card| card.twin.is_some())
+        .expect("a twin card")
 }

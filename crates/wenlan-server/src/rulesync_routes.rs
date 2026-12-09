@@ -5515,6 +5515,9 @@ impl Setup {
                 .map(|review| scope_card(manifest, &self.home, review)),
         );
         for (path, (code, reason)) in &blocked {
+            if skills.covered.contains(path) {
+                continue;
+            }
             block_path(result, path, *code, format!("{}: {reason}", path.display()));
         }
         // Report paths omitted from adoption without turning them into review
@@ -7578,7 +7581,14 @@ fn record_originals(
         {
             continue;
         }
+        // A skill Wenlan creates restores to nothing; a copy a tool already
+        // kept there and the person let Wenlan replace (UX-SKILL-53) restores
+        // to the text it had.
+        let replaces_own_copy = matches!(kind, Kind::RegistrySkill { .. })
+            && matches!(op.seen, Snapshot::File { .. })
+            && op.seen != op.desired;
         let original = if !adopting
+            && !replaces_own_copy
             && matches!(
                 kind,
                 Kind::RegistryDirectory { .. }

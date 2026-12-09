@@ -763,6 +763,7 @@ it("UX-SKILL-53: tools that keep their own different copy are one card with two 
   expect(row.textContent).not.toMatch(/Use in all tools|Replaces|can’t write|Off:/u);
   await userEvent.click(within(row).getByRole("button", { name: "Use the newer one everywhere" }));
   await waitFor(() => expect(mock).toHaveBeenCalledWith("rules_setup_skill_review", { request: { id: "twin", action: "accept", scope: { kind: "tool", tool: "claude_code" }, token: "t" } }));
+  expect(await screen.findByText("Now using the newer Eli5 in Claude Code and Codex. Restore brings back the older one.")).toBeInTheDocument();
 });
 
 it("UX-SKILL-53: the twin card is worded in Chinese too", async () => {

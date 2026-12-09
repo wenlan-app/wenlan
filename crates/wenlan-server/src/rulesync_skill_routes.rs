@@ -2651,6 +2651,9 @@ fn unchanged_tool_skill(
 pub(crate) struct ToolProposals {
     pub blocked: BTreeMap<PathBuf, (Code, String)>,
     pub credentials: BTreeMap<PathBuf, Option<String>>,
+    /// Blocked folders the sync report leaves unsaid: the older copies of a
+    /// skill whose one card is already reported (UX-SKILL-53).
+    pub covered: BTreeSet<PathBuf>,
 }
 
 #[cfg(test)]
@@ -2706,6 +2709,7 @@ pub(crate) fn collect_tool_proposals_beside(
     store.state.quiet.clear();
     let mut blocked = BTreeMap::new();
     let mut credentials = BTreeMap::new();
+    let mut covered = BTreeSet::new();
     // Names several tools each hold as their own new skill: settled as one
     // skill after the pass (UX-SKILL-53).
     let leaf = |folder: &Path| {
@@ -2920,7 +2924,14 @@ pub(crate) fn collect_tool_proposals_beside(
             store.state.proposals.insert(id, draft);
         }
         for (name, copies) in std::mem::take(&mut own_copies) {
-            match twin::settle(&mut store.state, &home_path, &name, copies, &mut blocked)? {
+            match twin::settle(
+                &mut store.state,
+                &home_path,
+                &name,
+                copies,
+                &mut blocked,
+                &mut covered,
+            )? {
                 twin::Settled::Done => {}
                 twin::Settled::Alone(copies) => {
                     work.extend(
@@ -2942,6 +2953,7 @@ pub(crate) fn collect_tool_proposals_beside(
     Ok(ToolProposals {
         blocked,
         credentials,
+        covered,
     })
 }
 

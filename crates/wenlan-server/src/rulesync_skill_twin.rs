@@ -12,7 +12,7 @@ use std::time::UNIX_EPOCH;
 
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
-use wenlan_core::rulesync_personal::fingerprint;
+use wenlan_core::rulesync_personal::{fingerprint, DeliveryWorktrees};
 use wenlan_core::rulesync_skill::{self as skills, same_skill_reading};
 use wenlan_core::skill_registry;
 use wenlan_types::rulesync::RulesSetupCode as Code;
@@ -89,6 +89,7 @@ pub(super) fn settle(
     name: &str,
     copies: Vec<OwnCopy>,
     blocked: &mut BTreeMap<PathBuf, (Code, String)>,
+    covered: &mut BTreeSet<PathBuf>,
 ) -> Result<Settled> {
     // One copy for each tool: its newest folder. A tool's other folder is
     // taken as it was before.
@@ -119,6 +120,20 @@ pub(super) fn settle(
         .map(|copy| (modified(home, &copy), copy))
         .collect();
     ranked.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.tool.cmp(&b.1.tool)));
+    // A copy Wenlan cannot write (a Git checkout, a linked folder) cannot be
+    // brought along; each copy is then taken the way a lone copy is.
+    let mut worktrees = DeliveryWorktrees::new(home)?;
+    for (_, copy) in &ranked {
+        let linked = copy.folder.ancestors().any(|path| {
+            !path.as_os_str().is_empty()
+                && std::fs::symlink_metadata(home.join(path))
+                    .is_ok_and(|metadata| metadata.is_symlink())
+        });
+        if linked || worktrees.at(&copy.folder)?.is_some() {
+            spare.extend(ranked.into_iter().map(|(_, copy)| copy));
+            return Ok(Settled::Alone(spare));
+        }
+    }
     let newest_files = ranked[0].1.current.files();
     let differs: Vec<bool> = ranked
         .iter()
@@ -137,7 +152,7 @@ pub(super) fn settle(
     if state.kept_twins.contains(&key) {
         return Ok(Settled::Alone(spare));
     }
-    // A copy that runs something is asked about the way a lone copy is.
+    // When any copy runs something, each is asked about the way a lone copy is.
     let runs = |snapshot: &ManagedSkill| {
         snapshot
             .files()
@@ -145,7 +160,9 @@ pub(super) fn settle(
             .any(|(path, bytes)| skill_registry::is_runnable(&path.to_string_lossy(), bytes))
             || snapshot.modes().files.values().any(|mode| mode.can_run())
     };
-    if runs(&ranked[0].1.current) || skills::preview(name, &newest_files).is_err() {
+    if ranked.iter().any(|(_, copy)| runs(&copy.current))
+        || skills::preview(name, &newest_files).is_err()
+    {
         spare.extend(ranked.into_iter().map(|(_, copy)| copy));
         return Ok(Settled::Alone(spare));
     }
@@ -165,6 +182,8 @@ pub(super) fn settle(
     let ((_, newest), _) = ranked.next().expect("two copies");
     let mut others = Vec::new();
     for ((_, copy), differs) in ranked {
+        // Held back like the newest, but the report gives one reason a card.
+        covered.insert(copy.folder.clone());
         blocked.insert(
             copy.folder.clone(),
             (

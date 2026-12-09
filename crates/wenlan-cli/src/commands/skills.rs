@@ -370,6 +370,9 @@ pub(super) async fn review_saved_skill(
         skill_review_for_a_person(&proposal, delivery.as_ref())
     );
     let held_change = is_held_change(&proposal);
+    // What "Use the newer one everywhere" did, and how to undo it.
+    let twin_note = (accept && proposal.twin.is_some() && scope == Some(proposal.scope))
+        .then(|| twin_used_line(&proposal));
     let question = if accept {
         ensure!(
             complete_skill_proposal(&proposal),
@@ -437,7 +440,32 @@ pub(super) async fn review_saved_skill(
             format!("Left out the change to {}.\n", one_line(name))
         });
     }
+    if let Some(note) = twin_note {
+        return show(format, quiet, &result, |_| note.clone());
+    }
     show(format, quiet, &result, saved_skill_result_for_a_person)
+}
+
+/// "Now using the newer Eli5 in Claude Code and Codex. Restore brings back the older one."
+fn twin_used_line(proposal: &SkillProposal) -> String {
+    let mut tools: Vec<&str> = proposal
+        .twin
+        .iter()
+        .map(|twin| twin.newer)
+        .map(|tool| tool.display_name())
+        .collect();
+    if let Some(twin) = &proposal.twin {
+        tools.extend(twin.older.iter().map(|tool| tool.display_name()));
+    }
+    let list = match tools.as_slice() {
+        [] => String::new(),
+        [only] => (*only).to_owned(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    };
+    format!(
+        "Now using the newer {} in {list}. Restore brings back the older one.\n",
+        human_name(&one_line(&proposal.name))
+    )
 }
 
 fn complete_skill_preview(files: &[SkillPreviewFile]) -> bool {
