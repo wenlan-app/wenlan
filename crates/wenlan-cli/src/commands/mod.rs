@@ -10,6 +10,7 @@ pub mod export;
 pub mod follow;
 pub mod handoff;
 pub mod home_bin;
+pub mod icon;
 pub mod ingest;
 pub mod init;
 pub mod lint;

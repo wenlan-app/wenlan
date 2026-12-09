@@ -337,6 +337,7 @@ describe("prepare-sidecars backend discovery", () => {
       "binaries/wenlan",
       "binaries/wenlan-server",
       "binaries/wenlan-mcp",
+      "binaries/wenlan-tray",
     ]);
 
     const spawnPermission = capability.permissions.find(
@@ -379,7 +380,7 @@ describe("prepare-sidecars backend discovery", () => {
     expect(result.stderr).not.toContain("cargo should not run");
   });
 
-  itPosix("stages exactly the three Wenlan executables without cloudflared", () => {
+  itPosix("stages exactly the four Wenlan executables without cloudflared", () => {
     const base = makeTempRoot();
     const appRoot = resolve(base, "wenlan-app");
     const backendRoot = resolve(base, "wenlan");
@@ -391,6 +392,7 @@ describe("prepare-sidecars backend discovery", () => {
     writeExecutable(resolve(sourceDir, "wenlan-server"), "server\n");
     writeExecutable(resolve(sourceDir, "wenlan-mcp"), "mcp\n");
     writeExecutable(resolve(sourceDir, "wenlan"), "cli\n");
+    writeExecutable(resolve(sourceDir, "wenlan-tray"), "tray\n");
     mkdirSync(binRoot, { recursive: true });
     writeExecutable(
       resolve(binRoot, "rustc"),
@@ -411,14 +413,56 @@ describe("prepare-sidecars backend discovery", () => {
       "wenlan-server-aarch64-apple-darwin",
       "wenlan-mcp-aarch64-apple-darwin",
       "wenlan-aarch64-apple-darwin",
+      "wenlan-tray-aarch64-apple-darwin",
     ];
     expect(readdirSync(binariesDir).sort()).toEqual([...expectedExecutables].sort());
     expect(readFileSync(resolve(binariesDir, expectedExecutables[0]), "utf8")).toBe("server\n");
     expect(readFileSync(resolve(binariesDir, expectedExecutables[1]), "utf8")).toBe("mcp\n");
     expect(readFileSync(resolve(binariesDir, expectedExecutables[2]), "utf8")).toBe("cli\n");
+    expect(readFileSync(resolve(binariesDir, expectedExecutables[3]), "utf8")).toBe("tray\n");
     for (const executable of expectedExecutables) {
       expect(statSync(resolve(binariesDir, executable)).mode & 0o111).not.toBe(0);
     }
+  });
+
+  itPosix("rebuilds cached Linux tray sidecars with the linux-gui feature", () => {
+    const base = makeTempRoot();
+    const appRoot = resolve(base, "wenlan-app");
+    const backendRoot = resolve(base, "wenlan");
+    const binRoot = resolve(base, "bin");
+    const sourceDir = resolve(backendRoot, "target/debug");
+    const cargoArgs = resolve(base, "cargo-args.txt");
+    writeAppScripts(appRoot);
+    writeBackendRepo(backendRoot);
+    mkdirSync(sourceDir, { recursive: true });
+    writeExecutable(resolve(sourceDir, "wenlan-server"), "server\n");
+    writeExecutable(resolve(sourceDir, "wenlan-mcp"), "mcp\n");
+    writeExecutable(resolve(sourceDir, "wenlan"), "cli\n");
+    writeExecutable(resolve(sourceDir, "wenlan-tray"), "cached stub\n");
+    mkdirSync(binRoot, { recursive: true });
+    writeExecutable(
+      resolve(binRoot, "rustc"),
+      "#!/usr/bin/env bash\nprintf 'host: x86_64-unknown-linux-gnu\\n'\n",
+    );
+    writeExecutable(
+      resolve(binRoot, "cargo"),
+      `#!/usr/bin/env bash\nprintf '%s\\n' "$*" > '${cargoArgs}'\nprintf 'linux gui tray\\n' > '${sourceDir}/wenlan-tray'\n`,
+    );
+
+    const result = spawnSync("bash", ["scripts/prepare-sidecars.sh"], {
+      cwd: appRoot,
+      encoding: "utf8",
+      env: childEnv({ PATH: `${binRoot}:/usr/bin:/bin` }),
+    });
+
+    expect(result.status).toBe(0);
+    expect(readFileSync(cargoArgs, "utf8")).toContain("--features wenlan-tray/linux-gui");
+    expect(
+      readFileSync(
+        resolve(appRoot, "app/binaries/wenlan-tray-x86_64-unknown-linux-gnu"),
+        "utf8",
+      ),
+    ).toBe("linux gui tray\n");
   });
 
   itPosix("uses target-specific executable suffixes without copying host tools", () => {

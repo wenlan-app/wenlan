@@ -79,9 +79,12 @@
 .skills-list-search { display: flex; align-items: center; gap: 8px; height: 36px; margin-bottom: 12px; padding: 0 12px; border: 1px solid var(--mem-control-border); border-radius: var(--mem-control-radius); background: var(--mem-card-surface); color: var(--mem-text-secondary); }
 .skills-list-search input { flex: 1; min-width: 0; border: 0; outline: none; background: transparent; color: var(--mem-text); font: 14px var(--mem-font-body); }
 .skills-list-search:focus-within { box-shadow: 0 0 0 2px var(--mem-focus-ring); }
+.space-applies-here { margin: 28px 0 20px; }
+.space-applies-heading { margin: 0 0 10px; color: var(--mem-text-secondary); font: 600 13px var(--mem-font-body); }
 .skills-list-none { margin: 0; color: var(--mem-text-secondary); font-size: 14px; }
 .skills-list-filters { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
 .skills-list-filters button { display: inline-flex; align-items: center; gap: 6px; box-sizing: border-box; height: 32px; padding: 0 10px; border: 1px solid var(--mem-border); border-radius: var(--mem-r-6); background: var(--mem-card-surface); color: var(--mem-text); font: 13px var(--mem-font-body); cursor: pointer; }
+.skills-list-tools-toggle > span { color: var(--mem-text-secondary); }
 .skills-list-filters button[aria-pressed="true"] { border-color: var(--mem-accent-indigo); background: var(--mem-hover-strong); color: var(--mem-text); font-weight: 600; }
 .skills-list-filters button:focus-visible, .skills-tile-button:focus-visible { outline: 2px solid var(--mem-focus-ring); outline-offset: 2px; }
 .skills-list-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr)); grid-auto-flow: row dense; gap: 12px; margin: 0; padding: 0; list-style: none; }
@@ -94,13 +97,19 @@
 .skills-list-tile { display: flex; flex-direction: column; min-width: 0; border: 1px solid var(--mem-border); border-radius: var(--mem-r-10); background: var(--mem-card-surface); overflow-wrap: anywhere; }
 .skills-tile-button, .skills-tile-content { flex: 1 0 auto; display: flex; flex-direction: column; align-items: flex-start; gap: 8px; width: 100%; min-width: 0; padding: 16px; color: var(--mem-text); font: inherit; text-align: left; }
 .skills-tile-button { border: 0; border-radius: inherit; background: transparent; cursor: pointer; }
-.skills-tile-button:hover, .skills-list-tile[data-open] > .skills-tile-button { background: var(--mem-hover); }
+.skills-tile-button:hover { background: var(--mem-hover); }
 .skills-tile-title { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
 .skills-tile-description { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; color: var(--mem-text-secondary); font-size: 13px; line-height: 1.5; }
 .skills-tile-tag { padding: 3px 8px; border-radius: var(--mem-r-6); background: var(--mem-hover); color: var(--mem-text-secondary); font-size: 12px; line-height: 1.4; }
 .skills-tile-local .skills-list-use { margin: 0; }
-/* The tag sits at the tile's foot, so tags line up across a row. */
-.skills-tile-tag { margin-top: auto; }
+/* The chips sit at the tile's foot, so they line up across a row. */
+/* Tools that hold a tile: quiet logos, no pill; a tool without a logo is named in words. */
+.skills-tile-marks { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; color: var(--mem-text-secondary); }
+.skills-tile-marks .rules-tools-logo { width: 16px; height: 16px; }
+.skills-tile-tags { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: auto; max-width: 100%; }
+.skills-tile-where { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 3px 8px; border-radius: var(--mem-r-6); background: var(--mem-hover); color: var(--mem-text-secondary); font-size: 12px; line-height: 1.4; }
+/* Everywhere is the usual case and stays quiet; one Space stands out. */
+.skills-tile-where[data-where="space"] { background: var(--mem-hover-strong); color: var(--mem-text); font-weight: 600; }
 .skills-tile-state { align-self: flex-start; margin: 0 16px 16px; padding: 3px 8px; border: 0; border-radius: var(--mem-r-6); background: var(--mem-hover); color: var(--mem-text-secondary); font: 12px/1.4 var(--mem-font-body); }
 button.skills-tile-state { cursor: pointer; }
 .skills-tile-attention { color: var(--mem-status-warning-text); }
@@ -116,6 +125,7 @@ button.skills-tile-state { cursor: pointer; }
 .skills-list-tile:has(> .skills-list-use) > .skills-tile-button:hover { background: transparent; }
 .skills-list-tile .skills-list-use { opacity: 0; }
 .skills-list-tile:hover .skills-list-use, .skills-list-tile:focus-within .skills-list-use, .skills-list-use:disabled { opacity: 1; }
+.skills-list-tiles[data-place="some"] .skills-list-use { opacity: 1; }
 @media (hover: none) { .skills-list-tile .skills-list-use { opacity: 1; } }
 @container (max-width: 520px) { .skills-list-tiles { grid-template-columns: 1fr; } .skills-list-tile .skills-list-use { opacity: 1; } }
 /* On a phone the tool chips are one row that scrolls sideways, so the tiles start near the top. */
@@ -143,3 +153,21 @@ button.skills-tile-state { cursor: pointer; }
 .rules-share-notice .find-skills-link-button { margin-left: 0; }
 .rules-share-notice-close { display: inline-grid; place-items: center; width: 20px; height: 20px; flex: none; padding: 0; border: 0; border-radius: var(--mem-r-4); background: transparent; color: var(--mem-text-secondary); cursor: pointer; }
 .rules-share-notice-close:hover { background: var(--mem-hover); color: var(--mem-text); }
+
+/* A skill or rule opened as a tab (UX-SKILL-42, UX-SKILL-19): laid out as a doc page; only what a page has no class for is here. */
+.tile-tab-chips { margin: 0 0 12px; }
+.tile-tab .skills-detail-what { margin: 0 0 8px; }
+.tile-tab .skills-detail-from { margin: 0 0 12px; }
+.tile-tab-actions { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px; margin: 0 0 16px; }
+.tile-tab-actions > .find-skills-additions, .tile-tab-actions > .find-skills-note { flex: 1 1 100%; }
+.tile-tab .skills-list-use { opacity: 1; margin: 0; }
+.tile-tab .find-skills-link-button { margin-left: 0; }
+.tile-tab .rules-store-body { padding: 0; }
+.tile-tab .rules-store-body h1, .tile-tab .rules-store-body h2 { margin: 16px 0 6px; font: 600 16px/1.4 var(--mem-font-body); color: var(--mem-text); }
+.tile-tab .rules-store-body pre { padding: 10px 12px; border-radius: var(--mem-r-6); background: var(--mem-hover); }
+.tile-tab .rules-store-body pre code { padding: 0; background: none; }
+.tile-tab .rules-store-body table { border-collapse: collapse; display: block; overflow-x: auto; }
+.tile-tab .rules-store-body th, .tile-tab .rules-store-body td { padding: 4px 8px; border: 1px solid var(--mem-border); }
+/* In a rule's tab the page's notice sits under the share actions, a line of its own. */
+.tile-tab-actions > .rules-share-notice { flex: 1 1 100%; margin: 4px 0 0; }
+.tile-tab-notice .rules-share-notice { margin: 0; }

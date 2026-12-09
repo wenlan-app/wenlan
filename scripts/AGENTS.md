@@ -17,9 +17,10 @@ part of packaging behavior, not generic local helpers.
 | Evidence wrapper | `attest.sh` | portable replacement for the personal `~/.claude/bin/attest.sh`; appends to `.claude/attest.jsonl` and fails when it cannot |
 | Negative controls | `negative-controls/` | each reverts one half of a shipped remedy and FAILS if the defending suite stays green; see its README |
 | Real-setup copy | `real-data-copy.sh`, `real-data-daemon.sh` | read-only copy of the person's real Wenlan data and AI tool files, plus a scratch daemon refused unless its data root and pages are inside the copy |
+| Real-setup shapes | `real-setup-shapes.py` | structure-only inventory of a copied AI-tool home |
 | Surface smokes | `smoke-cli.sh`, `smoke-mcp.sh` | isolated port + data dir + pages dir; asserted teardown; exact ledger multiset |
 | Version lockstep | `release-version-sync.test.ts` | app, Cargo, Tauri versions must match |
-| Sidecar tests | `prepare-sidecars.test.ts` | locks target paths and the three Wenlan sidecars |
+| Sidecar tests | `prepare-sidecars.test.ts` | locks target paths and the four Wenlan sidecars |
 | API route inventory | `refactor/api-route-diff.mjs` | route coverage signal, not a product requirement |
 
 ## CONVENTIONS
@@ -30,7 +31,7 @@ part of packaging behavior, not generic local helpers.
   `docs/history.md` for the retired pinned-download mode.
 - `prepare-tauri-build-sidecars.sh` is the Tauri hook; keep it aligned with
   `app/tauri.conf.json` `beforeBuildCommand`.
-- Stage only the three Wenlan executables declared by Tauri `externalBin`.
+- Stage only the four Wenlan executables declared by Tauri `externalBin`.
   Native reverse transport must not reintroduce a `cloudflared` dependency.
 - Update scripts, tests, and workflows together when release or sidecar behavior
   changes. The workflow comments are part of the operational contract.

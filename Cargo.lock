@@ -10084,6 +10084,7 @@ dependencies = [
  "clap",
  "console",
  "dirs 6.0.0",
+ "fs2",
  "open",
  "plist",
  "predicates",
@@ -10338,6 +10339,20 @@ dependencies = [
  "wenlan-remote-link",
  "wenlan-types",
  "zip",
+]
+
+[[package]]
+name = "wenlan-tray"
+version = "0.23.0"
+dependencies = [
+ "dirs 6.0.0",
+ "fs2",
+ "image",
+ "open",
+ "reqwest 0.12.28",
+ "tao",
+ "tempfile",
+ "tray-icon",
 ]
 
 [[package]]

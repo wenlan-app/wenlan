@@ -23,11 +23,12 @@ for (const locale of locales) {
     const section = store.locator(".skills-list-tile").filter({ hasText: t.rulesSetup.store.readWhenNeeded });
     await expect(section).toHaveCount(2);
     await expect(store).toContainText("Before opening a pull request");
-    await expect(section.filter({ hasText: "Cursor" })).toHaveCount(1);
+    await expect(section.filter({ has: page.getByRole("img", { name: /Cursor/ }) })).toHaveCount(1);
     await expect(store).not.toContainText("/Users/preview");
     if (shots) await store.screenshot({ path: `${shots}/rules-list-${locale}-collapsed.png` });
+    // It opens as a tab, as a doc does; Back returns to the list.
     await section.first().getByRole("button").click();
-    await expect(store).toContainText("Say what was not checked.");
+    await expect(page.locator(".tile-tab")).toContainText("Say what was not checked.");
     if (shots) {
       await page.screenshot({ path: `${shots}/rules-page-${locale}-expanded.png` });
       if (locale === "en") {
@@ -36,6 +37,8 @@ for (const locale of locales) {
         await page.setViewportSize({ width: 1280, height: 720 });
       }
     }
+    await page.locator(".workspace-history-navigation").getByRole("button").first().click();
+    await expect(store).toBeVisible();
 
     // One row per change, opening in place.
     const list = directory.getByRole("region", { name: t.rulesSetup.reviewAction });

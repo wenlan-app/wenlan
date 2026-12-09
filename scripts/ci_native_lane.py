@@ -58,12 +58,14 @@ NATIVE_IRRELEVANT_FILES = frozenset(
 
 # Paths whose change can only be proved on a native runner. Everything else is
 # proved on Linux for a PR and on every native lane after merge.
-NATIVE_ONLY_DIRS = ("app/", "crates/wenlan-remote-link/")
+NATIVE_ONLY_DIRS = ("app/", "crates/wenlan-remote-link/", "crates/wenlan-tray/")
 # The background-service code is different code on each system.
 NATIVE_ONLY_FILES = frozenset(
     {
         "crates/wenlan-cli/src/commands/service.rs",
         "crates/wenlan-cli/src/commands/service_binding.rs",
+        # Icon registration has distinct macOS, Unix, and Windows behavior.
+        "crates/wenlan-cli/src/commands/icon.rs",
     }
 )
 NATIVE_ONLY_SUFFIXES = (

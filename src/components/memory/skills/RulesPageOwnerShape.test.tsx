@@ -6,6 +6,7 @@
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -18,6 +19,9 @@ import { SectionListPage } from "../pages/SectionListPage";
 import { HELD_SKILLS_KEY } from "./FindSkillsView";
 import { RulesReadState } from "./RulesReadState";
 import { RulesStoreList } from "./RulesStoreList";
+import { RuleTabView } from "./TileTabView";
+import { setExampleWikiActive } from "../../../lib/exampleWiki/mode";
+import type { Page } from "../../../lib/tauri";
 import { BUSY_RETRY, readHealth } from "./useRulesSetup";
 import { createOwnerRulesFixture, OWNER_PLAN, OWNER_SKILLS } from "../../../../preview/rulesOwnerFixture";
 
@@ -37,13 +41,22 @@ function mount(clear = false, fixture: Fixture = createOwnerRulesFixture(), with
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   // The sidebar always loads the held skills; Rules must not list them from that cache.
   client.setQueryData(HELD_SKILLS_KEY, OWNER_SKILLS);
-  const handlers = { onBrowseFolder: vi.fn(), onCreatePage: vi.fn(), onOpenDraft: vi.fn(), onOpenPage: vi.fn(), onOpenPageId: vi.fn() };
+  const handlers = { onBrowseFolder: vi.fn(), onCreatePage: vi.fn(), onOpenDraft: vi.fn(), onOpenPage: vi.fn(), onOpenPageId: vi.fn(), onOpenRule: vi.fn() };
   render(<QueryClientProvider client={client}>
     {withSidebar && <Sidebar hidden={false} mode="labels" onEntityClick={() => {}} onNavigateGraph={() => {}} onNavigatePages={() => {}}
       onNavigateSkills={() => {}} onNavigateRules={() => {}} onNavigateSpaces={() => {}} />}
     <SectionListPage section={section} {...handlers} />
   </QueryClientProvider>);
   return { ...handlers, client };
+}
+
+/** A Rules tile opened as a tab, on the same setup. */
+function mountRuleTab(key: string, title: string, fixture: Fixture = createOwnerRulesFixture(), onTitle?: (title: string) => void) {
+  mock.mockImplementation(async (command, args) => fixture(command, args as Record<string, unknown> | undefined, false));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const onBackToList = vi.fn();
+  render(<QueryClientProvider client={client}><RuleTabView tileKey={key} title={title} onBackToList={onBackToList} onTitle={onTitle} /></QueryClientProvider>);
+  return { onBackToList };
 }
 
 const BUSY = 'HTTP POST /api/rules/personal/apply returned 409 Conflict: {"error":"Wenlan is busy and could not prepare this in time. Try again in a minute; nothing changed."}';
@@ -84,6 +97,26 @@ beforeEach(async () => {
 });
 
 describe("UX-SKILL-19, UX-SKILL-25: the Rules page on a real-shape setup", () => {
+  it("UX-SKILL-19: a Space's rules tile names the Space the page is for, also when the page stores none", () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const page = { id: "p1", title: "How I work — research", content: "- Cite the source.", space: null } as unknown as Page;
+    render(<QueryClientProvider client={client}><RulesStoreList onOpen={() => {}} showStore={false} spacePages={[{ page, label: "research", space: "research" }]} pages={[]} openPage={() => {}} openMenu={() => {}} /></QueryClientProvider>);
+    const chip = document.querySelector('[data-page-id="p1"] .skills-tile-where');
+    expect(chip).toHaveTextContent(/^research$/);
+    expect(chip).toHaveAttribute("data-where", "space");
+  });
+  it("UX-SKILL-19: a chosen Space that no longer has a rules page falls back to All", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const page = (id: string, title: string) => ({ id, title, content: "- Cite the source.", space: null }) as unknown as Page;
+    const list = (spaces: string[]) => <QueryClientProvider client={client}><RulesStoreList onOpen={() => {}} showStore={false} pages={[]} openPage={() => {}} openMenu={() => {}}
+      spacePages={spaces.map((space) => ({ page: page(space, `How I work — ${space}`), label: space, space }))} /></QueryClientProvider>;
+    const view = render(list(["research", "writing"]));
+    await userEvent.click(screen.getByRole("button", { name: "research · 1" }));
+    expect(document.querySelectorAll(".skills-list-tiles > .skills-list-tile")).toHaveLength(1);
+    view.rerender(list(["writing"]));
+    expect(screen.getByRole("button", { name: "All · 1" })).toHaveAttribute("aria-pressed", "true");
+    expect(document.querySelector('[data-page-id="writing"]')).not.toBeNull();
+  });
   it("UX-SKILL-19: the search narrows the rule tiles by title and by the rules inside, and says when nothing matches", async () => {
     mount();
     const section = await rulesTileSection();
@@ -306,6 +339,44 @@ describe("UX-SKILL-19, UX-SKILL-25: the Rules page on a real-shape setup", () =>
     expect(mock).toHaveBeenCalledWith("accept_space_rules", { spaceId: "space-writing", thisSpaceOnly: true });
   });
 
+  it("UX-SKILL-19: a shared rules tile opened as a tab shows its name, where it applies and its rules read as Markdown, laid out as a doc page", async () => {
+    mountRuleTab("shared-h:Working together", "Working together");
+    const title = await screen.findByRole("heading", { level: 1, name: "Working together" });
+    const tab = title.closest(".tile-tab") as HTMLElement;
+    expect(title).toHaveClass("page-detail-title");
+    expect(tab.querySelector(".reading-document-frame")).not.toBeNull();
+    expect(tab).toHaveTextContent("Shared");
+    expect(tab).toHaveTextContent("Working together: rule 2.");
+    expect(within(tab).getAllByRole("listitem").length).toBeGreaterThan(0);
+    expect(tab).not.toHaveTextContent(/\*\*/u);
+    expect(screen.queryByRole("button", { name: "Close" })).toBeNull();
+  });
+
+  it("UX-SKILL-19: a rules tile opened as a tab that is no longer there says so once and offers the way back to the list", async () => {
+    const { onBackToList } = mountRuleTab("shared-h:Removed long ago", "Removed long ago");
+    expect(await screen.findByText("This rule is no longer here.")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Back to Rules" }));
+    expect(onBackToList).toHaveBeenCalledOnce();
+  });
+
+  it("UX-SKILL-42: a rules tab tells its tab strip the live title once the rules have loaded", async () => {
+    const onTitle = vi.fn();
+    mountRuleTab("shared-h:Working together", "stale title", createOwnerRulesFixture(), onTitle);
+    await screen.findByRole("heading", { level: 1, name: "Working together" });
+    expect(onTitle).toHaveBeenLastCalledWith("Working together");
+  });
+
+  it("UX-SKILL-42: a rules tab whose rules cannot load here (the example wiki) says it is no longer here, not Loading rules", async () => {
+    setExampleWikiActive(true);
+    try {
+      const { onBackToList } = mountRuleTab("shared-h:Working together", "Working together");
+      expect(await screen.findByText("This rule is no longer here.")).toBeInTheDocument();
+      expect(screen.queryByText(/Loading rules/u)).toBeNull();
+      await userEvent.click(screen.getByRole("button", { name: "Back to Rules" }));
+      expect(onBackToList).toHaveBeenCalledOnce();
+    } finally { setExampleWikiActive(false); }
+  });
+
   it("UX-SKILL-1: Accept all that stops partway says how many Spaces were accepted", async () => {
     const owner = createOwnerRulesFixture();
     let accepted = 0;
@@ -331,27 +402,59 @@ describe("UX-SKILL-19, UX-SKILL-25: the Rules page on a real-shape setup", () =>
     // a short excerpt and where the rules go; pressing it opens and closes them.
     const working = within(store).getByRole("button", { name: /^Working together/ });
     expect(working).toHaveTextContent("6 rules");
-    expect(working).toHaveTextContent("Every tool");
+    // Shared is the normal case: no chip on the tile.
+    expect(working.querySelector(".skills-tile-where")).toBeNull();
+    expect(working.closest("li")).toHaveAttribute("data-reach", "shared");
+    expect(working.querySelector(".skills-tile-tag")).toBeNull();
     expect(working).toHaveTextContent("Working together: rule 1.");
+    // Pressing it asks to open it as a tab; nothing opens beside or inside the list.
     await userEvent.click(working);
-    expect(working).toHaveAttribute("aria-expanded", "true");
-    expect(within(store).getByRole("region", { name: "Working together" })).toHaveTextContent("Working together: rule 2.");
-    await userEvent.click(working);
-    expect(working).toHaveAttribute("aria-expanded", "false");
+    expect(handlers.onOpenRule).toHaveBeenCalledExactlyOnceWith("shared-h:Working together", "Working together");
+    expect(working).not.toHaveAttribute("aria-expanded");
+    expect(working.closest("li")).not.toHaveAttribute("data-open");
+    expect(store.querySelector(".skills-list-expanded, .tile-panel")).toBeNull();
     expect(within(store).queryByRole("region", { name: "Working together" })).toBeNull();
 
+    await userEvent.click(within(store).getByRole("button", { name: "Tools" }));
     const claude = within(store).getByRole("button", { name: /^Claude Code · \d+$/ });
     const claudeCount = Number(/(\d+)$/.exec(claude.textContent ?? "")![1]);
     await userEvent.click(claude);
     expect(claude).toHaveAttribute("aria-pressed", "true");
     expect(tileRuleSum(store)).toBe(claudeCount);
-    expect(within(store).getByRole("button", { name: /^Claude Code\d+ rules/ })).toHaveTextContent("Only in Claude Code");
+    expect(within(within(store).getByRole("button", { name: /^Claude Code\d+ rules/ })).getByRole("img", { name: "Only in Claude Code" })).toBeInTheDocument();
     expect(within(store).queryByRole("button", { name: /^Codex\d+ rules/ })).toBeNull();
+    await userEvent.click(within(store).getByRole("button", { name: "All tools" }));
+    expect(tileRuleSum(store)).toBe(allCount);
+    // The first row filters by where the rules apply: Shared, only some tools, or one Space.
+    const shared = within(store).getByRole("button", { name: /^Shared · \d+$/ });
+    const some = within(store).getByRole("button", { name: /^Only some tools · \d+$/ });
+    const count = (chip: HTMLElement) => Number(/(\d+)$/.exec(chip.textContent ?? "")![1]);
+    const spaceChips = within(store).getAllByRole("button", { name: /^research · \d+$/ });
+    expect(count(shared) + count(some) + spaceChips.reduce((sum, chip) => sum + count(chip), 0)).toBeLessThanOrEqual(allCount);
+    await userEvent.click(some);
+    const limited = [...store.querySelectorAll(".skills-list-tiles > .skills-list-tile")];
+    expect(limited.length).toBeGreaterThan(0);
+    expect(limited.every((tile) => tile.getAttribute("data-reach") === "some" && !tile.querySelector(".skills-tile-where"))).toBe(true);
+    expect(within(store).getByRole("button", { name: /^Claude Code\d+ rules/ })).toBeVisible();
+    await userEvent.click(shared);
+    expect(store.querySelectorAll(".skills-list-tiles > .skills-list-tile")).not.toHaveLength(0);
+    expect([...store.querySelectorAll(".skills-list-tiles > .skills-list-tile")].every((tile) => tile.getAttribute("data-reach") === "shared")).toBe(true);
+    expect(store.querySelectorAll('.skills-tile-where[data-where="space"]')).toHaveLength(0);
+    expect(store.querySelector('[data-page-id="owner-how-research"]')).toBeNull();
+    await userEvent.click(within(store).getByRole("button", { name: /^research · \d+$/ }));
+    expect([...store.querySelectorAll(".skills-list-tiles > .skills-list-tile")].map((tile) => tile.getAttribute("data-page-id"))).toEqual(["owner-how-research"]);
+    // A Space and a tool that share nothing say so, and the chip naming the tool clears it.
+    await userEvent.click(within(store).getByRole("button", { name: /^Claude Code · \d+$/ }));
+    expect(store.querySelectorAll(".skills-list-tiles > .skills-list-tile")).toHaveLength(0);
+    expect(within(store).getByRole("status")).toHaveTextContent("Nothing matches these filters.");
+    await userEvent.click(within(store).getByRole("button", { name: /^Claude Code$/ }));
+    expect(within(store).queryByRole("button", { name: "All tools" })).toBeNull();
+    expect(store.querySelector('[data-page-id="owner-how-research"]')).not.toBeNull();
     await userEvent.click(all);
     expect(tileRuleSum(store)).toBe(allCount);
 
     const research = store.querySelector<HTMLElement>('[data-page-id="owner-how-research"]')!;
-    expect(research).toHaveTextContent("Space");
+    expect(research.querySelector(".skills-tile-where")).toHaveTextContent(/^research$/);
     await userEvent.click(within(research).getByRole("button", { name: /How I work — research/ }));
     expect(handlers.onOpenPage).toHaveBeenCalledWith(expect.objectContaining({ id: "owner-how-research" }));
     // The 37 skills belong on Skills.
@@ -365,15 +468,15 @@ describe("UX-SKILL-19, UX-SKILL-25: the Rules page on a real-shape setup", () =>
     expect(tiles.querySelectorAll(".skills-list-tiles > .skills-list-tile")).toHaveLength(15);
     expect(within(tiles).getByRole("button", { name: `All · ${tileRuleSum(tiles)}`, pressed: true })).toBeInTheDocument();
     const shared = [...tiles.querySelectorAll<HTMLElement>(".skills-list-tile")]
-      .filter((tile) => tile.textContent?.includes("Every tool"));
+      .filter((tile) => tile.dataset.reach === "shared" && !tile.dataset.pageId);
     const sharedRules = shared.reduce((sum, tile) => sum + Number(/^(\d+)/.exec(tile.querySelector(".rules-tile-count")?.textContent ?? "")?.[1] ?? 0), 0);
     expect(sharedRules).toBe(55);
     const toolTiles = [...tiles.querySelectorAll<HTMLElement>(".skills-list-tile")]
-      .filter((tile) => tile.textContent?.includes("Only in "));
+      .filter((tile) => tile.dataset.reach === "some");
     const toolRules = toolTiles.reduce((sum, tile) => sum + Number(/^(\d+)/.exec(tile.querySelector(".rules-tile-count")?.textContent ?? "")?.[1] ?? 0), 0);
     expect(toolRules).toBe(32);
     const pageTiles = [...tiles.querySelectorAll<HTMLElement>(".skills-list-tile[data-page-id]")];
-    const spacePageCount = pageTiles.filter((tile) => tile.querySelector(".skills-tile-tag")?.textContent === "Space").length;
+    const spacePageCount = pageTiles.filter((tile) => tile.querySelector(".skills-tile-where")?.getAttribute("data-where") === "space").length;
     const pageTileCount = pageTiles.length;
     const tileRuleTotal = sharedRules + toolRules + pageTileCount;
     const sidebarRules = screen.getByRole("button", { name: /^Rules/ });
@@ -878,6 +981,9 @@ describe("UX-RULE-SHARE-1, UX-RULE-SHARE-2: the team owner shares a rule from it
   /** The personal Delegation group as its tile shows it, shared as is. */
   const DELEGATION_TEXT = Array.from({ length: 8 }, (_, index) => `- Delegation: rule ${index + 1}.`).join("\n");
   const DELEGATION = `## Delegation\n\n${DELEGATION_TEXT}\n`;
+  /** The owner's own Delegation tile, and the team's tile of that name. */
+  const OWN_DELEGATION = /^Delegation(?!.*Team:)/;
+  const TEAM_DELEGATION = /^Delegation.*Fixture team/;
   const hosting = (pages: { space: string; markdown: string; head?: string; unreadable?: boolean }[], answer: (command: string, args?: Record<string, unknown>) => unknown = () => undefined, status: object = HOST): Fixture => {
     const owner = createOwnerRulesFixture();
     const scopes = pages.map((scope) => ({ ...scope, head: scope.head ?? null }));
@@ -893,22 +999,48 @@ describe("UX-RULE-SHARE-1, UX-RULE-SHARE-2: the team owner shares a rule from it
   const refusal = (code: string, error: string) => {
     throw new Error(`HTTP POST /api/team/rules/share returned 409: ${JSON.stringify({ error, code })}`);
   };
+
+  /** The Rules list, and a rule tile opened as a tab in its place, as the
+   *  app's tab strip does; "Back" returns to the list. */
+  function RulesWithTabs() {
+    const [open, setOpen] = useState<{ key: string; title: string } | null>(null);
+    const handlers = { onBrowseFolder: vi.fn(), onCreatePage: vi.fn(), onOpenDraft: vi.fn(), onOpenPage: vi.fn(), onOpenPageId: vi.fn() };
+    return open
+      ? <><button type="button" onClick={() => setOpen(null)}>Back</button><RuleTabView tileKey={open.key} title={open.title} onBackToList={() => setOpen(null)} /></>
+      : <SectionListPage section="rules" {...handlers} onOpenRule={(key, title) => setOpen({ key, title })} />;
+  }
+  const mountTabs = (fixture: Fixture) => {
+    mock.mockImplementation(async (command, args) => fixture(command, args as Record<string, unknown> | undefined, false));
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    client.setQueryData(HELD_SKILLS_KEY, OWNER_SKILLS);
+    render(<QueryClientProvider client={client}><RulesWithTabs /></QueryClientProvider>);
+    return client;
+  };
+  /** Opens a tile as its tab and returns the tab, once its rule shows. */
   const openTile = async (section: HTMLElement, name: string | RegExp) => {
-    const tile = await within(section).findByRole("button", { name });
-    await userEvent.click(tile);
+    await userEvent.click(await within(section).findByRole("button", { name }));
+    const title = await screen.findByRole("heading", { level: 1 });
+    return title.closest<HTMLElement>(".tile-tab")!;
+  };
+  /** Back from a tab to the list, once its tiles show. */
+  const backToList = async () => {
+    await userEvent.click(screen.getByRole("button", { name: "Back" }));
+    return rulesTileSection();
   };
   const tileTags = (section: HTMLElement) => [...section.querySelectorAll(".skills-tile-tag")].map((tag) => tag.textContent);
 
   beforeEach(() => setConfirmPresenter(async () => true));
   afterEach(() => setConfirmPresenter());
 
-  it("UX-RULE-SHARE-1: without a team hosted here the tiles are as they were", async () => {
+  it("UX-RULE-SHARE-1: without a team hosted here the tiles and tabs are as they were", async () => {
     for (const status of [undefined, { ...HOST, remote: "https://team.example.test" }]) {
       mock.mockReset();
       const owner = createOwnerRulesFixture();
-      mount(false, (command, args, clear) => command === "team_status" ? status : owner(command, args, clear));
+      mountTabs((command, args, clear) => command === "team_status" ? status : owner(command, args, clear));
       const section = await rulesTileSection();
-      await userEvent.click(within(section).getByRole("button", { name: /^Delegation/ }));
+      expect(section.querySelector("[data-team]")).toBeNull();
+      const tab = await openTile(section, /^Delegation/);
+      expect(within(tab).getByRole("heading", { level: 1, name: "Delegation" })).toBeInTheDocument();
       expect(screen.queryByRole("button", { name: "Share with team" })).toBeNull();
       expect(mock.mock.calls.some(([command]) => command === "team_rules_shared")).toBe(false);
       document.body.innerHTML = "";
@@ -928,13 +1060,28 @@ describe("UX-RULE-SHARE-1, UX-RULE-SHARE-2: the team owner shares a rule from it
     expect(alone.length).toBeGreaterThan(1);
   });
 
-  it("UX-RULE-SHARE-1: the team's rules carry the team chip and a personal rule shares everywhere on one yes", async () => {
-    mount(false, hosting([{ space: "everyone", markdown: TEAM_TEXT, head: "head-everyone" }, { space: "Roadmap", markdown: "## Roadmap rule\n\n- Ship small.\n" }]));
+  it("UX-RULE-SHARE-1: the team's rules sit in the same list with the team chip, and open as a tab like any rule", async () => {
+    const { onOpenRule } = mount(false, hosting([{ space: "everyone", markdown: TEAM_TEXT }, { space: "Roadmap", markdown: "## Roadmap rule\n\n- Ship small.\n" }]));
+    const section = await rulesTileSection();
+    const practice = await within(section).findByRole("button", { name: /^Shared practice/ });
+    // A team tile is an exception worth marking: its chip, no where chip, no tool marks.
+    expect(practice.closest("li")).toHaveAttribute("data-team");
+    expect(practice.querySelector(".skills-tile-where, .skills-tile-marks")).toBeNull();
+    expect(within(practice).getByText("Team: Fixture team")).toHaveClass("skills-tile-tag");
+    await userEvent.click(practice);
+    expect(onOpenRule).toHaveBeenCalledExactlyOnceWith("team-everyone-h:Shared practice", "Shared practice");
+    // Shared and a Space show the person's own rules only; All shows the team's too.
+    await userEvent.click(within(section).getByRole("button", { name: /^Shared · \d+$/ }));
+    expect(section.querySelector("[data-team]")).toBeNull();
+  });
+
+  it("UX-RULE-SHARE-1: the team's rules carry the team chip and a personal rule shares everywhere on one yes, from its tab", async () => {
+    mountTabs(hosting([{ space: "everyone", markdown: TEAM_TEXT, head: "head-everyone" }, { space: "Roadmap", markdown: "## Roadmap rule\n\n- Ship small.\n" }]));
     const section = await rulesTileSection();
     await within(section).findByRole("button", { name: /^Shared practice/ });
     expect(tileTags(section)).toEqual(expect.arrayContaining(["Team: Fixture team", "Team: Fixture team · Roadmap"]));
-    await openTile(section, /^Delegation/);
-    await userEvent.click(within(section).getByRole("button", { name: "Share with team" }));
+    const tab = await openTile(section, /^Delegation/);
+    await userEvent.click(within(tab).getByRole("button", { name: "Share with team" }));
     const dialog = screen.getByRole("dialog", { name: "Share “Delegation” with Fixture team" });
     expect(dialog).toHaveTextContent("This rule goes into the team’s rules right away, with no review step. Your own rule stays as it is.");
     expect(within(dialog).getByRole("radio", { name: "Everywhere" })).toBeChecked();
@@ -944,14 +1091,13 @@ describe("UX-RULE-SHARE-1, UX-RULE-SHARE-2: the team owner shares a rule from it
     // and the rule's text as its tile showed it: the yes covers that text.
     await waitFor(() => expect(mock).toHaveBeenCalledWith("team_rules_share", { space: "everyone", heading: "Delegation", head: "head-everyone", text: DELEGATION_TEXT }));
     expect(screen.queryByRole("dialog")).toBeNull();
-    expect(await screen.findByText("Shared “Delegation” with the team everywhere.")).toHaveAttribute("role", "status");
+    expect(await within(tab).findByText("Shared “Delegation” with the team everywhere.")).toHaveAttribute("role", "status");
   });
 
   it("UX-RULE-SHARE-1: one project goes to the Space picked", async () => {
-    mount(false, hosting([{ space: "everyone", markdown: "" }, { space: "Roadmap", markdown: "" }, { space: "Website", markdown: "" }]));
-    const section = await rulesTileSection();
-    await openTile(section, /^Delegation/);
-    await userEvent.click(within(section).getByRole("button", { name: "Share with team" }));
+    mountTabs(hosting([{ space: "everyone", markdown: "" }, { space: "Roadmap", markdown: "" }, { space: "Website", markdown: "" }]));
+    const tab = await openTile(await rulesTileSection(), /^Delegation/);
+    await userEvent.click(within(tab).getByRole("button", { name: "Share with team" }));
     const dialog = screen.getByRole("dialog");
     await userEvent.click(within(dialog).getByRole("radio", { name: "One project" }));
     await userEvent.selectOptions(within(dialog).getByRole("combobox", { name: "Project" }), "Website");
@@ -962,10 +1108,9 @@ describe("UX-RULE-SHARE-1, UX-RULE-SHARE-2: the team owner shares a rule from it
   it("UX-RULE-SHARE-2: a page not on this computer yet is offered as such, and a rule changed since is said plainly", async () => {
     const answer = (command: string) => command === "team_rules_share"
       ? refusal("rule_changed", "English only.") : undefined;
-    mount(false, hosting([{ space: "everyone", markdown: "", unreadable: true }, { space: "Roadmap", markdown: "" }, { space: "Website", markdown: "", unreadable: true }], answer));
-    const section = await rulesTileSection();
-    await openTile(section, /^Delegation/);
-    await userEvent.click(within(section).getByRole("button", { name: "Share with team" }));
+    mountTabs(hosting([{ space: "everyone", markdown: "", unreadable: true }, { space: "Roadmap", markdown: "" }, { space: "Website", markdown: "", unreadable: true }], answer));
+    const tab = await openTile(await rulesTileSection(), /^Delegation/);
+    await userEvent.click(within(tab).getByRole("button", { name: "Share with team" }));
     const dialog = screen.getByRole("dialog");
     expect(within(dialog).getByRole("radio", { name: /Everywhere/ })).toBeDisabled();
     expect(within(dialog).getByText("Not on this computer yet")).toBeInTheDocument();
@@ -978,12 +1123,13 @@ describe("UX-RULE-SHARE-1, UX-RULE-SHARE-2: the team owner shares a rule from it
   });
 
   it("UX-RULE-SHARE-2: a rule already shared says so and its place is offered as already shared", async () => {
-    mount(false, hosting([{ space: "everyone", markdown: DELEGATION }, { space: "Roadmap", markdown: DELEGATION }, { space: "Website", markdown: "" }]));
+    mountTabs(hosting([{ space: "everyone", markdown: DELEGATION }, { space: "Roadmap", markdown: DELEGATION }, { space: "Website", markdown: "" }]));
     const section = await rulesTileSection();
-    await waitFor(() => expect(tileTags(section)).toContain("Every tool · Shared with team"));
-    await openTile(section, /^Delegation.*Every tool/);
-    expect(within(section).getByText("Shared with the team: Everywhere and Roadmap")).toBeInTheDocument();
-    await userEvent.click(within(section).getByRole("button", { name: "Share with team" }));
+    await waitFor(() => expect(tileTags(section)).toContain("Shared with team"));
+    const tab = await openTile(section, OWN_DELEGATION);
+    expect(within(tab).getByText("Shared with team")).toHaveClass("skills-tile-tag");
+    expect(within(tab).getByText("Shared with the team: Everywhere and Roadmap")).toBeInTheDocument();
+    await userEvent.click(within(tab).getByRole("button", { name: "Share with team" }));
     const dialog = screen.getByRole("dialog");
     expect(within(dialog).getByRole("radio", { name: /Everywhere/ })).toBeDisabled();
     expect(within(dialog).getByText("Already shared")).toBeInTheDocument();
@@ -993,26 +1139,24 @@ describe("UX-RULE-SHARE-1, UX-RULE-SHARE-2: the team owner shares a rule from it
   });
 
   it("UX-RULE-SHARE-2: with no team project, one project is off and says why", async () => {
-    mount(false, hosting([{ space: "everyone", markdown: "" }]));
-    const section = await rulesTileSection();
-    await openTile(section, /^Delegation/);
-    await userEvent.click(within(section).getByRole("button", { name: "Share with team" }));
+    mountTabs(hosting([{ space: "everyone", markdown: "" }]));
+    const tab = await openTile(await rulesTileSection(), /^Delegation/);
+    await userEvent.click(within(tab).getByRole("button", { name: "Share with team" }));
     const dialog = screen.getByRole("dialog");
     expect(within(dialog).getByRole("radio", { name: /One project/ })).toBeDisabled();
     expect(within(dialog).getByText("No team project yet")).toBeInTheDocument();
     await userEvent.keyboard("{Escape}");
     expect(screen.queryByRole("dialog")).toBeNull();
-    expect(within(section).getByRole("button", { name: "Share with team" })).toHaveFocus();
+    expect(within(tab).getByRole("button", { name: "Share with team" })).toHaveFocus();
     expect(mock.mock.calls.some(([command]) => command === "team_rules_share")).toBe(false);
   });
 
   it("UX-RULE-SHARE-2: a refusal shows in the dialog in the person's language", async () => {
     const answer = (command: string) => command === "team_rules_share"
       ? refusal("decide_first", "A change to the team's Rules is waiting. Decide the waiting change first.") : undefined;
-    mount(false, hosting([{ space: "everyone", markdown: "" }], answer));
-    const section = await rulesTileSection();
-    await openTile(section, /^Delegation/);
-    await userEvent.click(within(section).getByRole("button", { name: "Share with team" }));
+    mountTabs(hosting([{ space: "everyone", markdown: "" }], answer));
+    const tab = await openTile(await rulesTileSection(), /^Delegation/);
+    await userEvent.click(within(tab).getByRole("button", { name: "Share with team" }));
     await userEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Share" }));
     expect(await within(screen.getByRole("dialog")).findByRole("alert")).toHaveTextContent(
       "A change to the team’s rules everywhere is waiting. Decide the waiting change first.");
@@ -1023,10 +1167,9 @@ describe("UX-RULE-SHARE-1, UX-RULE-SHARE-2: the team owner shares a rule from it
 
   it("UX-RULE-SHARE-2: an unknown refusal shows the daemon's own words", async () => {
     const answer = (command: string) => command === "team_rules_share" ? refusal("something_new", "Something new went wrong.") : undefined;
-    mount(false, hosting([{ space: "everyone", markdown: "" }], answer));
-    const section = await rulesTileSection();
-    await openTile(section, /^Delegation/);
-    await userEvent.click(within(section).getByRole("button", { name: "Share with team" }));
+    mountTabs(hosting([{ space: "everyone", markdown: "" }], answer));
+    const tab = await openTile(await rulesTileSection(), /^Delegation/);
+    await userEvent.click(within(tab).getByRole("button", { name: "Share with team" }));
     await userEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Share" }));
     expect(await within(screen.getByRole("dialog")).findByRole("alert")).toHaveTextContent("Something new went wrong.");
   });
@@ -1037,46 +1180,60 @@ describe("UX-RULE-SHARE-1, UX-RULE-SHARE-2: the team owner shares a rule from it
     setConfirmPresenter(async (message) => { asked.push(message); return true; });
     const answer = (command: string) => command === "team_rules_unshare" && refuse
       ? refusal("not_shared", "\"Delegation\" is not shared with the team everywhere.") : undefined;
-    mount(false, hosting([{ space: "everyone", markdown: DELEGATION, head: "head-everyone" }], answer));
-    const section = await rulesTileSection();
-    await openTile(section, /^Delegation.*Fixture team/);
-    await userEvent.click(within(section).getByRole("button", { name: "Stop sharing" }));
+    mountTabs(hosting([{ space: "everyone", markdown: DELEGATION, head: "head-everyone" }], answer));
+    const tab = await openTile(await rulesTileSection(), TEAM_DELEGATION);
+    expect(within(tab).getByText("Team: Fixture team")).toBeInTheDocument();
+    await userEvent.click(within(tab).getByRole("button", { name: "Stop sharing" }));
     await waitFor(() => expect(mock).toHaveBeenCalledWith("team_rules_unshare", { space: "everyone", heading: "Delegation", head: "head-everyone" }));
     expect(asked).toEqual(["Stop sharing “Delegation” with the team everywhere?"]);
     expect(await screen.findByText("Stopped sharing “Delegation” everywhere.")).toHaveAttribute("role", "status");
     refuse = true;
-    await userEvent.click(within(section).getByRole("button", { name: "Stop sharing" }));
+    await userEvent.click(within(tab).getByRole("button", { name: "Stop sharing" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("“Delegation” is not shared with the team everywhere.");
   });
 
   it("UX-RULE-SHARE-1: a team rule that is none of the owner's own reads Remove from team, with the same one yes", async () => {
     const asked: string[] = [];
     setConfirmPresenter(async (message) => { asked.push(message); return true; });
-    mount(false, hosting([{ space: "everyone", markdown: `${TEAM_TEXT}\n## Delegation\n\n- Cite every source.\n`, head: "head-everyone" }]));
-    const section = await rulesTileSection();
-    await openTile(section, /^Shared practice/);
-    expect(within(section).queryByRole("button", { name: "Stop sharing" })).toBeNull();
-    await userEvent.click(within(section).getByRole("button", { name: "Remove from team" }));
+    mountTabs(hosting([{ space: "everyone", markdown: `${TEAM_TEXT}\n## Delegation\n\n- Cite every source.\n`, head: "head-everyone" }]));
+    const tab = await openTile(await rulesTileSection(), /^Shared practice/);
+    expect(within(tab).queryByRole("button", { name: "Stop sharing" })).toBeNull();
+    await userEvent.click(within(tab).getByRole("button", { name: "Remove from team" }));
     await waitFor(() => expect(mock).toHaveBeenCalledWith("team_rules_unshare", { space: "everyone", heading: "Shared practice", head: "head-everyone" }));
     expect(asked).toEqual(["Remove “Shared practice” from the team’s rules everywhere?"]);
     expect(await screen.findByText("Removed “Shared practice” from the team’s rules everywhere.")).toHaveAttribute("role", "status");
     // A rule that is not the owner's cannot be shared back from here: no Undo.
     expect(screen.queryByRole("button", { name: /^Undo/ })).toBeNull();
     // Same heading as one of the owner's rules, other text: not theirs either.
-    await openTile(section, /^Delegation.*Fixture team/);
-    expect(within(section).getByRole("button", { name: "Remove from team" })).toBeInTheDocument();
-    expect(within(section).queryByRole("button", { name: "Stop sharing" })).toBeNull();
+    const other = await openTile(await backToList(), TEAM_DELEGATION);
+    expect(within(other).getByRole("button", { name: "Remove from team" })).toBeInTheDocument();
+    expect(within(other).queryByRole("button", { name: "Stop sharing" })).toBeNull();
   });
+
+  it("UX-RULE-SHARE-1: a team rule removed from its tab says so with the way back, and the list still says what happened", async () => {
+    mountTabs(living([{ space: "everyone", markdown: TEAM_TEXT }]));
+    const tab = await openTile(await rulesTileSection(), /^Shared practice/);
+    await userEvent.click(within(tab).getByRole("button", { name: "Remove from team" }));
+    expect(await screen.findByText("This rule is no longer here.")).toBeInTheDocument();
+    expect(screen.getByText("Removed “Shared practice” from the team’s rules everywhere.")).toHaveAttribute("role", "status");
+    await userEvent.click(screen.getByRole("button", { name: "Back to Rules" }));
+    const section = await rulesTileSection();
+    const notice = screen.getByText("Removed “Shared practice” from the team’s rules everywhere.");
+    // The notice is the page's: it sits above the tiles, not in them.
+    expect(section.contains(notice)).toBe(false);
+    expect(within(section).queryByRole("button", { name: /^Shared practice/ })).toBeNull();
+  });
+
   it("UX-RULE-SHARE-2: a team rule with the same heading but other text is not marked shared, and the refusal says so plainly", async () => {
     const answer = (command: string) => command === "team_rules_share"
       ? refusal("already_shared", "The team's Rules everywhere already have a rule called \"Delegation\".") : undefined;
-    mount(false, hosting([{ space: "everyone", markdown: "## Delegation\n\n- Cite every source.\n" }], answer));
+    mountTabs(hosting([{ space: "everyone", markdown: "## Delegation\n\n- Cite every source.\n" }], answer));
     const section = await rulesTileSection();
-    await within(section).findByRole("button", { name: /^Delegation.*Fixture team/ });
-    expect(tileTags(section)).not.toContain("Every tool · Shared with team");
-    await openTile(section, /^Delegation.*Every tool/);
-    expect(within(section).queryByText(/^Shared with the team:/)).toBeNull();
-    await userEvent.click(within(section).getByRole("button", { name: "Share with team" }));
+    await within(section).findByRole("button", { name: TEAM_DELEGATION });
+    expect(tileTags(section)).not.toContain("Shared with team");
+    const tab = await openTile(section, OWN_DELEGATION);
+    expect(within(tab).queryByText(/^Shared with the team:/)).toBeNull();
+    await userEvent.click(within(tab).getByRole("button", { name: "Share with team" }));
     const dialog = screen.getByRole("dialog");
     expect(within(dialog).getByRole("radio", { name: "Everywhere" })).toBeEnabled();
     expect(within(dialog).queryByText("Already shared")).toBeNull();
@@ -1088,10 +1245,9 @@ describe("UX-RULE-SHARE-1, UX-RULE-SHARE-2: the team owner shares a rule from it
   it("UX-RULE-SHARE-2: a page changed since it was read, and sync turned off, are said in the person's language", async () => {
     let code = "sync_off";
     const answer = (command: string) => command === "team_rules_share" ? refusal(code, "English only.") : undefined;
-    mount(false, hosting([{ space: "everyone", markdown: "" }], answer));
-    const section = await rulesTileSection();
-    await openTile(section, /^Delegation/);
-    await userEvent.click(within(section).getByRole("button", { name: "Share with team" }));
+    mountTabs(hosting([{ space: "everyone", markdown: "" }], answer));
+    const tab = await openTile(await rulesTileSection(), /^Delegation/);
+    await userEvent.click(within(tab).getByRole("button", { name: "Share with team" }));
     const dialog = screen.getByRole("dialog");
     await i18n.changeLanguage("zh-Hant");
     await userEvent.click(within(dialog).getByRole("button", { name: "分享" }));
@@ -1125,16 +1281,17 @@ describe("UX-RULE-SHARE-1, UX-RULE-SHARE-2: the team owner shares a rule from it
   };
 
   it("UX-RULE-SHARE-1: after a share the page says so with Undo, which stops sharing at the version the share made", async () => {
-    mount(false, living([{ space: "everyone", markdown: TEAM_TEXT }]));
-    const section = await rulesTileSection();
-    await openTile(section, /^Delegation.*Every tool/);
-    await userEvent.click(within(section).getByRole("button", { name: "Share with team" }));
+    mountTabs(living([{ space: "everyone", markdown: TEAM_TEXT }]));
+    const tab = await openTile(await rulesTileSection(), OWN_DELEGATION);
+    await userEvent.click(within(tab).getByRole("button", { name: "Share with team" }));
     await userEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Share" }));
-    const done = await screen.findByText("Shared “Delegation” with the team everywhere.");
-    // The notice is the page's, not the tile's: one Shared line in the tile.
+    await within(tab).findByText("Shared “Delegation” with the team everywhere.");
+    await within(tab).findByText("Shared with the team: Everywhere");
+    // The notice is the page's, not the tile's: back on the list it sits above the tiles, once.
+    const section = await backToList();
+    const done = screen.getByText("Shared “Delegation” with the team everywhere.");
     expect(section.contains(done)).toBe(false);
-    await within(section).findByText("Shared with the team: Everywhere");
-    expect(within(section).queryByText(/^Shared “Delegation”/)).toBeNull();
+    expect(screen.getAllByText(/^Shared “Delegation”/)).toHaveLength(1);
     await userEvent.click(screen.getByRole("button", { name: "Undo sharing “Delegation”" }));
     await waitFor(() => expect(mock).toHaveBeenCalledWith("team_rules_unshare", { space: "everyone", heading: "Delegation", head: "everyone-1" }));
     expect(await screen.findByText("Stopped sharing “Delegation” everywhere.")).toHaveAttribute("role", "status");
@@ -1144,47 +1301,54 @@ describe("UX-RULE-SHARE-1, UX-RULE-SHARE-2: the team owner shares a rule from it
   it("UX-RULE-SHARE-1: after stop sharing the page says so with Undo, which shares the same text there again", async () => {
     const asked: string[] = [];
     setConfirmPresenter(async (message) => { asked.push(message); return true; });
-    mount(false, living([{ space: "everyone", markdown: DELEGATION }]));
-    const section = await rulesTileSection();
+    mountTabs(living([{ space: "everyone", markdown: DELEGATION }]));
     // The owner's own tile takes it back too, naming the place.
-    await openTile(section, /^Delegation.*Every tool/);
-    expect(within(section).getByText("Shared with the team: Everywhere")).toBeInTheDocument();
-    await userEvent.click(within(section).getByRole("button", { name: "Stop sharing everywhere" }));
+    const tab = await openTile(await rulesTileSection(), OWN_DELEGATION);
+    expect(within(tab).getByText("Shared with the team: Everywhere")).toBeInTheDocument();
+    await userEvent.click(within(tab).getByRole("button", { name: "Stop sharing everywhere" }));
     await waitFor(() => expect(mock).toHaveBeenCalledWith("team_rules_unshare", { space: "everyone", heading: "Delegation", head: "everyone-0" }));
     expect(asked).toEqual(["Stop sharing “Delegation” with the team everywhere?"]);
+    expect(await within(tab).findByText("Stopped sharing “Delegation” everywhere.")).toHaveAttribute("role", "status");
+    await waitFor(() => expect(within(tab).queryByText(/^Shared with the team:/)).toBeNull());
     // The team tile is gone; the page still says what happened.
-    await waitFor(() => expect(within(section).queryByRole("button", { name: /^Delegation.*Fixture team/ })).toBeNull());
+    const section = await backToList();
+    expect(within(section).queryByRole("button", { name: TEAM_DELEGATION })).toBeNull();
     expect(screen.getByText("Stopped sharing “Delegation” everywhere.")).toHaveAttribute("role", "status");
     await userEvent.click(screen.getByRole("button", { name: "Undo stopping sharing “Delegation”" }));
     await waitFor(() => expect(mock).toHaveBeenCalledWith("team_rules_share", { space: "everyone", heading: "Delegation", head: "everyone-1", text: DELEGATION_TEXT }));
     expect(await screen.findByText("Shared “Delegation” with the team everywhere.")).toHaveAttribute("role", "status");
-    expect(await within(section).findByRole("button", { name: /^Delegation.*Fixture team/ })).toBeInTheDocument();
+    expect(await within(section).findByRole("button", { name: TEAM_DELEGATION })).toBeInTheDocument();
   });
 
-  /** Shares Delegation everywhere from its own tile and waits for the page to say so. */
+  /** Shares Delegation everywhere from its own tab and waits for the page to say so; returns the tab. */
   const shareDelegation = async (section: HTMLElement) => {
-    await openTile(section, /^Delegation.*Every tool/);
-    await userEvent.click(within(section).getByRole("button", { name: "Share with team" }));
+    const tab = await openTile(section, OWN_DELEGATION);
+    await userEvent.click(within(tab).getByRole("button", { name: "Share with team" }));
     await userEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Share" }));
-    return screen.findByText("Shared “Delegation” with the team everywhere.");
+    await screen.findByText("Shared “Delegation” with the team everywhere.");
+    return tab;
   };
 
   it("UX-RULE-SHARE-1: the page's notice sits in the page, closes, and goes on a search, a filter or another tile action", async () => {
     const css = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), "findSkills.css"), "utf8");
     expect(/\.rules-share-notice\s*\{[^}]*sticky/.test(css)).toBe(false);
-    mount(false, living([{ space: "everyone", markdown: TEAM_TEXT }]));
-    const section = await rulesTileSection();
-    await shareDelegation(section);
+    mountTabs(living([{ space: "everyone", markdown: TEAM_TEXT }]));
+    await shareDelegation(await rulesTileSection());
+    let section = await backToList();
     await userEvent.type(within(section).getByRole("searchbox", { name: "Search your rules" }), "d");
     expect(screen.queryByText(/^Shared “Delegation”/)).toBeNull();
     await userEvent.clear(within(section).getByRole("searchbox", { name: "Search your rules" }));
-    await openTile(section, /^Delegation.*Every tool/);
-    await userEvent.click(within(section).getByRole("button", { name: "Stop sharing everywhere" }));
+    const tab = await openTile(section, OWN_DELEGATION);
+    await userEvent.click(within(tab).getByRole("button", { name: "Stop sharing everywhere" }));
     await screen.findByText("Stopped sharing “Delegation” everywhere.");
+    section = await backToList();
+    expect(screen.getByText("Stopped sharing “Delegation” everywhere.")).toBeInTheDocument();
     await userEvent.click(within(within(section).getByRole("group")).getAllByRole("button")[0]);
     expect(screen.queryByText(/^Stopped sharing/)).toBeNull();
     await shareDelegation(section);
     await userEvent.click(screen.getByRole("button", { name: "Close this message" }));
+    expect(screen.queryByText(/^Shared “Delegation”/)).toBeNull();
+    await backToList();
     expect(screen.queryByText(/^Shared “Delegation”/)).toBeNull();
     await i18n.changeLanguage("zh-Hans");
     expect(i18n.t("rulesSetup.store.teamShare.closeNotice")).toBe("关闭这条消息");
@@ -1194,9 +1358,8 @@ describe("UX-RULE-SHARE-1, UX-RULE-SHARE-2: the team owner shares a rule from it
 
   it("UX-RULE-SHARE-1: Undo of a share refused because the team's rules changed says so for the page", async () => {
     const fixture = living([{ space: "everyone", markdown: TEAM_TEXT }]);
-    mount(false, (command, args, clear) => command === "team_rules_unshare" ? refusal("changed", "English only.") : fixture(command, args, clear));
-    const section = await rulesTileSection();
-    await shareDelegation(section);
+    mountTabs((command, args, clear) => command === "team_rules_unshare" ? refusal("changed", "English only.") : fixture(command, args, clear));
+    await shareDelegation(await rulesTileSection());
     await userEvent.click(screen.getByRole("button", { name: "Undo sharing “Delegation”" }));
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "The team’s rules everywhere changed since you shared “Delegation”, so it was not taken back. Stop sharing it from its tile.");
@@ -1205,22 +1368,20 @@ describe("UX-RULE-SHARE-1, UX-RULE-SHARE-2: the team owner shares a rule from it
   it("UX-RULE-SHARE-1: no Undo after a share when the heading is there twice by then", async () => {
     let shared = false;
     const fixture = hosting([{ space: "everyone", markdown: TEAM_TEXT, head: "everyone-0" }]);
-    mount(false, (command, args, clear) => {
+    mountTabs((command, args, clear) => {
       if (command === "team_rules_shared" && shared) return { team: "Fixture team", scopes: [{ space: "everyone", markdown: `${TEAM_TEXT}\n${DELEGATION}\n${DELEGATION}`, head: "everyone-1" }] };
       if (command === "team_rules_share") shared = true;
       return fixture(command, args, clear);
     });
-    const section = await rulesTileSection();
-    await shareDelegation(section);
+    await shareDelegation(await rulesTileSection());
     expect(screen.queryByRole("button", { name: /^Undo/ })).toBeNull();
   });
 
   it("UX-RULE-SHARE-1: Undo of a stop refused because the rule changed says so for the page", async () => {
     const fixture = living([{ space: "everyone", markdown: DELEGATION }]);
-    mount(false, (command, args, clear) => command === "team_rules_share" ? refusal("rule_changed", "English only.") : fixture(command, args, clear));
-    const section = await rulesTileSection();
-    await openTile(section, /^Delegation.*Every tool/);
-    await userEvent.click(within(section).getByRole("button", { name: "Stop sharing everywhere" }));
+    mountTabs((command, args, clear) => command === "team_rules_share" ? refusal("rule_changed", "English only.") : fixture(command, args, clear));
+    const tab = await openTile(await rulesTileSection(), OWN_DELEGATION);
+    await userEvent.click(within(tab).getByRole("button", { name: "Stop sharing everywhere" }));
     await userEvent.click(await screen.findByRole("button", { name: "Undo stopping sharing “Delegation”" }));
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "Your rule “Delegation” changed since you stopped sharing it, so it was not shared again. Share it again from its tile.");
@@ -1228,29 +1389,32 @@ describe("UX-RULE-SHARE-1, UX-RULE-SHARE-2: the team owner shares a rule from it
     expect(i18n.t("rulesSetup.store.teamShare.pageRefused.undoStopRuleChanged", { name: "D" })).not.toMatch(/打開|關掉這裡/);
   });
 
-  it("UX-RULE-SHARE-1: while an Undo runs, the page's other share and stop controls wait", async () => {
+  it("UX-RULE-SHARE-1: while an Undo runs, the page's other share and stop controls wait, in the tab and on the list", async () => {
     let release = () => {};
     const fixture = living([{ space: "everyone", markdown: TEAM_TEXT }]);
-    mount(false, (command, args, clear) => command === "team_rules_unshare"
+    mountTabs((command, args, clear) => command === "team_rules_unshare"
       ? new Promise((resolve) => { release = () => resolve(fixture(command, args, clear)); }) : fixture(command, args, clear));
-    const section = await rulesTileSection();
-    await shareDelegation(section);
+    const tab = await shareDelegation(await rulesTileSection());
+    await waitFor(() => expect(within(tab).getByRole("button", { name: "Stop sharing everywhere" })).toBeEnabled());
     await userEvent.click(screen.getByRole("button", { name: "Undo sharing “Delegation”" }));
-    await waitFor(() => expect(within(section).getByRole("button", { name: "Stop sharing everywhere" })).toBeDisabled());
-    expect(within(section).getByRole("button", { name: "Share with team" })).toBeDisabled();
+    await waitFor(() => expect(within(tab).getByRole("button", { name: "Stop sharing everywhere" })).toBeDisabled());
+    expect(within(tab).getByRole("button", { name: "Share with team" })).toBeDisabled();
+    // The busy guard is the page's: the list's Undo waits as well.
+    await backToList();
+    expect(screen.getByRole("button", { name: "Undo sharing “Delegation”" })).toBeDisabled();
     release();
     expect(await screen.findByText("Stopped sharing “Delegation” everywhere.")).toBeInTheDocument();
-    await waitFor(() => expect(within(section).getByRole("button", { name: "Share with team" })).toBeEnabled());
+    const again = await openTile(await rulesTileSection(), OWN_DELEGATION);
+    await waitFor(() => expect(within(again).getByRole("button", { name: "Share with team" })).toBeEnabled());
   });
 
   it("UX-RULE-SHARE-2: after a rule changed since, the dialog does not send the old text again and the rules are read again", async () => {
     const answer = (command: string) => command === "team_rules_share" ? refusal("rule_changed", "English only.") : undefined;
-    mount(false, hosting([{ space: "everyone", markdown: "" }], answer));
-    const section = await rulesTileSection();
-    await openTile(section, /^Delegation/);
+    mountTabs(hosting([{ space: "everyone", markdown: "" }], answer));
+    const tab = await openTile(await rulesTileSection(), /^Delegation/);
     const reads = () => mock.mock.calls.filter(([command]) => command === "rules_setup_personal_overview").length;
     const before = reads();
-    await userEvent.click(within(section).getByRole("button", { name: "Share with team" }));
+    await userEvent.click(within(tab).getByRole("button", { name: "Share with team" }));
     const dialog = screen.getByRole("dialog");
     await userEvent.click(within(dialog).getByRole("button", { name: "Share" }));
     expect(await within(dialog).findByRole("alert")).toHaveTextContent("Close this, look at your rule again");
@@ -1259,23 +1423,24 @@ describe("UX-RULE-SHARE-1, UX-RULE-SHARE-2: the team owner shares a rule from it
     expect(mock.mock.calls.filter(([command]) => command === "team_rules_share")).toHaveLength(1);
   });
 
-  it("UX-RULE-SHARE-1: while the person's own rules are not read, a team tile offers no action", async () => {
+  it("UX-RULE-SHARE-1: while the person's own rules are not read, a team tile's tab offers no action", async () => {
     const fixture = hosting([{ space: "everyone", markdown: DELEGATION }]);
-    mount(false, (command, args, clear) => command === "rules_setup_personal_overview" ? new Promise(() => {}) : fixture(command, args, clear));
-    const tile = await screen.findByRole("button", { name: /^Delegation.*Fixture team/ });
+    mountTabs((command, args, clear) => command === "rules_setup_personal_overview" ? new Promise(() => {}) : fixture(command, args, clear));
+    const tile = await screen.findByRole("button", { name: TEAM_DELEGATION });
     await userEvent.click(tile);
+    expect(await screen.findByRole("heading", { level: 1, name: "Delegation" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Remove from team" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Stop sharing" })).toBeNull();
   });
 
   it("UX-RULE-SHARE-1: the team chip and the question read naturally in zh-Hant", async () => {
     await i18n.changeLanguage("zh-Hant");
-    mount(false, hosting([{ space: "everyone", markdown: TEAM_TEXT }, { space: "Roadmap", markdown: "## Roadmap rule\n\n- Ship small.\n" }]));
+    mountTabs(hosting([{ space: "everyone", markdown: TEAM_TEXT }, { space: "Roadmap", markdown: "## Roadmap rule\n\n- Ship small.\n" }]));
     const section = await rulesTileSection();
     await within(section).findByRole("button", { name: /^Shared practice/ });
     expect(tileTags(section)).toEqual(expect.arrayContaining(["團隊：Fixture team", "團隊：Fixture team · Roadmap"]));
-    await openTile(section, /^Delegation/);
-    await userEvent.click(within(section).getByRole("button", { name: "分享給團隊" }));
+    const tab = await openTile(section, /^Delegation/);
+    await userEvent.click(within(tab).getByRole("button", { name: "分享給團隊" }));
     expect(screen.getByRole("dialog", { name: "把「Delegation」分享給 Fixture team" })).toBeInTheDocument();
   });
 
@@ -1283,7 +1448,7 @@ describe("UX-RULE-SHARE-1, UX-RULE-SHARE-2: the team owner shares a rule from it
     const fixture = hosting([{ space: "everyone", markdown: TEAM_TEXT }]);
     mock.mockImplementation(async (command, args) => fixture(command, args as Record<string, unknown> | undefined, false));
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    const props = { spacePages: [], pages: [], openPage: vi.fn(), openMenu: vi.fn() };
+    const props = { spacePages: [], pages: [], openPage: vi.fn(), openMenu: vi.fn(), onOpen: vi.fn() };
     const { rerender } = render(<QueryClientProvider client={client}><RulesStoreList showStore {...props} /></QueryClientProvider>);
     expect(await screen.findByRole("button", { name: /^Shared practice/ })).toBeInTheDocument();
     // A joined team's view: the queries stop, their answers stay cached.
@@ -1294,19 +1459,33 @@ describe("UX-RULE-SHARE-1, UX-RULE-SHARE-2: the team owner shares a rule from it
     expect(screen.queryByText(/Fixture team/)).toBeNull();
   });
 
+  it("UX-RULE-SHARE-1: a team rule's tab on a joined team's side is not here, even from an earlier read", async () => {
+    const fixture = hosting([{ space: "everyone", markdown: TEAM_TEXT }]);
+    mock.mockImplementation(async (command, args) => fixture(command, args as Record<string, unknown> | undefined, false));
+    setExampleWikiActive(true);
+    try {
+      const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      client.setQueryData(["team-rules-shared"], { team: "Fixture team", scopes: [{ space: "everyone", markdown: TEAM_TEXT, head: null }] });
+      render(<QueryClientProvider client={client}><RuleTabView tileKey="team-everyone-h:Shared practice" title="Shared practice" onBackToList={vi.fn()} /></QueryClientProvider>);
+      expect(await screen.findByText("This rule is no longer here.")).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Remove from team" })).toBeNull();
+    } finally { setExampleWikiActive(false); }
+  });
+
   it("UX-RULE-SHARE-1: the page's notice goes once the store is not shown, and does not come back", async () => {
     const fixture = living([{ space: "everyone", markdown: DELEGATION }]);
     mock.mockImplementation(async (command, args) => fixture(command, args as Record<string, unknown> | undefined, false));
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    const props = { spacePages: [], pages: [], openPage: vi.fn(), openMenu: vi.fn() };
-    const { rerender } = render(<QueryClientProvider client={client}><RulesStoreList showStore {...props} /></QueryClientProvider>);
-    await userEvent.click(await screen.findByRole("button", { name: /^Delegation.*Every tool/ }));
-    await userEvent.click(screen.getByRole("button", { name: "Stop sharing everywhere" }));
+    const tab = render(<QueryClientProvider client={client}><RuleTabView tileKey="shared-h:Delegation" title="Delegation" onBackToList={vi.fn()} /></QueryClientProvider>);
+    await userEvent.click(await screen.findByRole("button", { name: "Stop sharing everywhere" }));
     await screen.findByText("Stopped sharing “Delegation” everywhere.");
-    rerender(<QueryClientProvider client={client}><RulesStoreList showStore={false} {...props} /></QueryClientProvider>);
+    // Back on the list, which a joined team's view then hides.
+    tab.unmount();
+    const props = { spacePages: [], pages: [], openPage: vi.fn(), openMenu: vi.fn(), onOpen: vi.fn() };
+    const { rerender } = render(<QueryClientProvider client={client}><RulesStoreList showStore={false} {...props} /></QueryClientProvider>);
     expect(screen.queryByText(/^Stopped sharing/)).toBeNull();
     rerender(<QueryClientProvider client={client}><RulesStoreList showStore {...props} /></QueryClientProvider>);
-    await screen.findByRole("button", { name: /^Delegation.*Every tool/ });
+    await screen.findByRole("button", { name: OWN_DELEGATION });
     expect(screen.queryByText(/^Stopped sharing/)).toBeNull();
   });
 });

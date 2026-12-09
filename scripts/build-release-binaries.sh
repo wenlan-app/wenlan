@@ -18,6 +18,7 @@ cargo build --release \
   -p wenlan \
   -p wenlan-server \
   -p wenlan-mcp \
+  -p wenlan-tray --features wenlan-tray/linux-gui \
   --target "$target"
 
 suffix=""
@@ -29,3 +30,4 @@ binary_dir="$target_root/$target/release"
 "$binary_dir/wenlan$suffix" --help
 "$binary_dir/wenlan-server$suffix" --help
 "$binary_dir/wenlan-mcp$suffix" --help
+"$binary_dir/wenlan-tray$suffix" --version

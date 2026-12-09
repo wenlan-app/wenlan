@@ -191,6 +191,8 @@ pub async fn run(
     format: ResolvedFormat,
     quiet: bool,
     space: Option<&str>,
+    agent_name: Option<&str>,
+    explicit_session: Option<&str>,
     command: WikiCommand,
 ) -> Result<()> {
     if let WikiCommand::RulesCheckout { repo } = command {
@@ -222,7 +224,7 @@ pub async fn run(
         (Some(space), WikiCommand::Publish)
             if client.repo_wiki_binding(space).await?.is_none() =>
         {
-            match super::init::set_up_to_publish(client, format, quiet).await? {
+            match super::init::set_up_to_publish(client, format, quiet, agent_name, explicit_session).await? {
                 Some(space) => {
                     set_up = space;
                     set_up.as_str()
@@ -232,7 +234,7 @@ pub async fn run(
         }
         (Some(space), _) => space,
         (None, WikiCommand::Publish) => {
-            match super::init::set_up_to_publish(client, format, quiet).await? {
+            match super::init::set_up_to_publish(client, format, quiet, agent_name, explicit_session).await? {
                 Some(space) => {
                     set_up = space;
                     set_up.as_str()

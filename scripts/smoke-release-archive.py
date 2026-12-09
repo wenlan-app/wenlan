@@ -65,12 +65,13 @@ def smoke_target(target: str, dist_dir: Path, windows_smoke_script: Path) -> Non
             if any(_sha256(main) != _sha256(standalone) for main, standalone in parity):
                 raise SmokeError("Darwin standalone archive bytes differ from the multi archive")
         suffix = ".exe" if target == "x86_64-pc-windows-msvc" else ""
-        for binary in ("wenlan", "wenlan-server", "wenlan-mcp"):
+        for binary in ("wenlan", "wenlan-server", "wenlan-mcp", "wenlan-tray"):
             executable = main_dir / f"{binary}{suffix}"
             if os.name != "nt":
                 executable.chmod(0o755)
+            argument = "--version" if binary == "wenlan-tray" else "--help"
             result = subprocess.run(
-                [str(executable), "--help"],
+                [str(executable), argument],
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
@@ -79,7 +80,7 @@ def smoke_target(target: str, dist_dir: Path, windows_smoke_script: Path) -> Non
             )
             if result.returncode != 0:
                 raise SmokeError(
-                    f"{executable.name} --help failed with {result.returncode}"
+                    f"{executable.name} {argument} failed with {result.returncode}"
                 )
 
         if target == "x86_64-pc-windows-msvc":

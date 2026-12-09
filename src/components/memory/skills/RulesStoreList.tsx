@@ -1,12 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { X } from "@phosphor-icons/react";
 import type { TFunction } from "i18next";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
-import { OPEN_RECENT_PLACE_EVENT, recordRecentPlace, takeRequestedPlace } from "../../../lib/recentPlaces";
 import { getPersonalRulesOverview, teamRulesShared, teamRulesShare, teamRulesUnshare, TEAM_RULES_EVERYONE, TeamRulesShareError, type PersonalRulesOverview, type Page, type TeamRulesShared } from "../../../lib/tauri";
 import { useExampleWikiActive } from "../../../lib/exampleWiki/mode";
 import { useScope } from "../team/scope";
@@ -14,8 +11,11 @@ import { targetAgentId, targetDisplayName, toolDisplayName } from "./RulesToolsH
 import { toolList } from "./rulesSetupText";
 import { isHowIWorkPage, parseHowIWorkLines } from "./howIWorkModel";
 import { BUSY_RETRY, RULES_OVERVIEW_QUERY_KEY, readHealth } from "./useRulesSetup";
-import { ToolFilterChips } from "./ToolFilterChips";
+import { ALL_PLACES, inPlace, reachOf, ToolFilterChips, type WhereFilter } from "./ToolFilterChips";
 import { matchesQuery, TileSearch } from "./TileSearch";
+import { WhereChip, type Where } from "./WhereChip";
+import { ToolMarks } from "./ToolMarks";
+import { useTileListState } from "./tileListMemory";
 import "./findSkills.css";
 import { RulesReadState } from "./RulesReadState";
 import { useTeamStatus } from "../sharing/team";
@@ -100,17 +100,22 @@ export function ruleGroups(text: string): RuleGroup[] {
 /** Read-only view of the rules every tool gets and each tool's own lines.
  *  Changing a rule stays a plan the person applies in To review. */
 export function useRulesOverview(enabled = true) {
-  const example = useExampleWikiActive();
-  const { team } = useScope();
+  const shown = useRulesStoreShown();
   return useQuery<PersonalRulesOverview>({
     queryKey: RULES_OVERVIEW_QUERY_KEY,
     queryFn: getPersonalRulesOverview,
     staleTime: 30_000,
     ...BUSY_RETRY,
-    // Personal rules live on this computer: the Review fixture, the example
-    // wiki and a team's library have none to show.
-    enabled: enabled && !__WENLAN_REVIEW__ && !example && !team,
+    enabled: enabled && shown,
   });
+}
+
+/** Whether this computer's personal rules can show here at all: the Review
+ *  fixture, the example wiki and a team's library have none to show. */
+export function useRulesStoreShown(): boolean {
+  const example = useExampleWikiActive();
+  const { team } = useScope();
+  return !__WENLAN_REVIEW__ && !example && !team;
 }
 
 /** A shared rule tile is known by its heading, so it keeps its key when
@@ -148,12 +153,25 @@ export function teamSharedPlaces(shared: TeamRulesShared | undefined, group: Rul
  *  a joined team's view, or a page without the store, shows none, even
  *  from an earlier read. */
 export function useHostTeamRules(showStore: boolean): TeamRulesShared | undefined {
+  return useHostTeamRulesState(showStore).team;
+}
+
+/** The team's Rules this computer hosts, and whether that is known yet:
+ *  `settled` once the team's status (and, when hosting, its Rules) has
+ *  answered; `failed` when the Rules could not be read. */
+function useHostTeamRulesState(showStore: boolean): { team: TeamRulesShared | undefined; hosting: boolean; settled: boolean; failed: boolean } {
   const host = useTeamStatus({ enabled: showStore });
   // Only the computer that hosts the team keeps its Rules pages; a team
   // managed on a server elsewhere shares from there.
   const hosting = Boolean(host.data?.team) && !host.data?.remote;
   const shared = useQuery({ queryKey: TEAM_RULES_SHARED_QUERY_KEY, queryFn: teamRulesShared, enabled: showStore && hosting, retry: false });
-  return showStore && hosting ? shared.data : undefined;
+  const statusSettled = host.isSuccess || host.isError;
+  return {
+    team: showStore && hosting ? shared.data : undefined,
+    hosting: showStore && hosting,
+    settled: !showStore || (statusSettled && (!hosting || shared.data !== undefined || shared.isError)),
+    failed: showStore && hosting && shared.isError && shared.data === undefined,
+  };
 }
 
 /** True when the team's Rules shown hold at least one rule tile. */
@@ -247,7 +265,8 @@ export function pageRulePreview(page: Pick<Page, "id" | "title" | "content">): s
   return rulePreview(first ? first.text : page.content ?? "");
 }
 
-type RuleTile = { key: string; title: string; body: string; tag: string; tools: string[] | null; rules?: number; page?: Page; waitingReviewKey?: string; waitingSpaceId?: string;
+
+export type RuleTile = { key: string; title: string; body: string; where: Where | undefined; tag: string | null; tools: string[] | null; toolIds?: string[]; rules?: number; page?: Page; waitingReviewKey?: string; waitingSpaceId?: string;
   /** A group of the person's own rules that may be shared with the team. */
   shareHeading?: string;
   /** Where on the team's Rules this person's group already is. */
@@ -261,12 +280,65 @@ type RuleTile = { key: string; title: string; body: string; tag: string; tools: 
    *  rules are not read. */
   ownRule?: string | null };
 
+/** The tiles the shared rules store makes: the shared groups, each tool's own lines and what is read when needed.
+ *  With the team's Rules this computer hosts, a shared group says where on them it already is. */
+export function storeRuleEntries(data: PersonalRulesOverview, t: TFunction, language: string | undefined, waitingReviewKeys: ReadonlyMap<string, string> = new Map(), team?: TeamRulesShared): RuleTile[] {
+  const entries: RuleTile[] = [];
+  const shared = ruleGroups(data.shared);
+  const sharedKeys = sharedRuleKeys(shared);
+  for (const [index, group] of shared.entries()) {
+    const places = teamSharedPlaces(team, group);
+    const sharedIn = places.size > 0 ? places : undefined;
+    // Shared with the team is an exception worth marking; shared everywhere is not.
+    entries.push({ key: sharedKeys[index], title: group.heading ?? t("rulesSetup.store.general"), body: group.body, where: null,
+      tag: sharedIn ? t("rulesSetup.store.teamShare.sharedShort") : null, tools: null, rules: group.rules,
+      shareHeading: team && group.heading ? group.heading : undefined, sharedIn });
+  }
+  for (const tool of data.tools) {
+    const name = toolDisplayName(tool.tool);
+    const groups = ruleGroups(tool.text);
+    if (!groups.length) continue;
+    const waitingReviewKey = waitingReviewKeys.get(targetAgentId(tool.tool));
+    entries.push({ key: `tool-${tool.tool}`, title: name, body: groups.map((group) => group.heading ? `### ${group.heading}\n\n${group.body}` : group.body).join("\n\n"), where: undefined, tag: t("rulesSetup.store.tileOnly", { name }), tools: [name], toolIds: [tool.tool], rules: groups.reduce((sum, group) => sum + group.rules, 0), waitingReviewKey });
+  }
+  for (const item of data.read_when_needed ?? []) {
+    const names = item.only.map(targetDisplayName);
+    entries.push({ key: `read-${item.name}`, title: item.when, body: item.body, where: names.length ? undefined : null, tag: names.length ? `${t("rulesSetup.store.readWhenNeeded")} · ${toolList(language, names)}` : t("rulesSetup.store.readWhenNeeded"), tools: names.length ? names : null, toolIds: names.length ? [...item.only] : undefined, rules: 1 });
+  }
+  return entries;
+}
+
+/** The tiles the team's Rules this computer hosts make: one per group, each
+ *  with the team chip as its tag. `own` is the person's own rules, to tell a
+ *  team rule shared from one of them (same heading, same text) from one
+ *  that is not theirs; undefined while they are not read. */
+export function teamRuleEntries(team: TeamRulesShared, own: PersonalRulesOverview | undefined, t: TFunction): RuleTile[] {
+  const mine = own ? ruleGroups(own.shared) : [];
+  const entries: RuleTile[] = [];
+  for (const scope of team.scopes) {
+    const groups = ruleGroups(scope.markdown);
+    const keys = teamRuleKeys(scope.space, groups);
+    // The chip says what the tile is: the team's rule, not a second copy of the person's own.
+    const chip = scope.space === TEAM_RULES_EVERYONE
+      ? team.team ? t("rulesSetup.store.teamShare.chipTeamName", { team: team.team }) : t("rulesSetup.store.teamShare.chipTeam")
+      : team.team ? t("rulesSetup.store.teamShare.chipSpace", { team: team.team, space: scope.space }) : t("rulesSetup.store.teamShare.chipSpaceNoName", { space: scope.space });
+    for (const [index, group] of groups.entries()) {
+      entries.push({ key: keys[index], title: group.heading ?? t("rulesSetup.store.general"), body: group.body,
+        where: undefined, tag: chip, tools: [], rules: group.rules, teamSpace: scope.space, teamHead: scope.head, shareHeading: group.heading ?? undefined,
+        // Until the person's own rules are read, whether it is theirs is unknown.
+        ownRule: own ? mine.find((rule) => rule.heading === group.heading && ruleText(rule.body) === ruleText(group.body))?.body ?? null : undefined });
+    }
+  }
+  return entries;
+}
+
 /** What the page says after the person shared or took back a rule. It is
- *  the page's, not a tile's: the tile it came from may move or go. */
+ *  the page's, not a tile's: the tile it came from may move or go, so the
+ *  Rules list and a rule's tab show the same one. */
 type ShareNotice = { text: string; refused: boolean; undo?: { label: string; run: () => Promise<void> } };
 
 /** A tile's button for sharing or taking back. */
-type TileAction = { readonly label: string; readonly run: () => void; readonly disabled?: boolean };
+export type TileAction = { readonly label: string; readonly run: () => void; readonly disabled?: boolean };
 
 /** What the page did when a refusal came back. */
 type PageStep = "stop" | "undoShare" | "undoStop";
@@ -295,38 +367,44 @@ function groupsThere(shared: TeamRulesShared | undefined, space: string, heading
   return ruleGroups(scope.markdown).filter((group) => group.heading === heading && (text === undefined || ruleText(group.body) === ruleText(text))).length;
 }
 
-export function RulesStoreList({ showStore, spacePages, pages, toolIds = [], waitingReviewKeys = new Map(), waitingSpaceIds = new Map(), openPage, openMenu }: {
-  readonly showStore: boolean; readonly spacePages: readonly { page: Page; label: string }[];
-  readonly pages: readonly { page: Page; label: string }[]; readonly toolIds?: readonly string[];
-  readonly waitingReviewKeys?: ReadonlyMap<string, string>;
-  readonly waitingSpaceIds?: ReadonlyMap<string, string>;
-  readonly openPage: (page: Page) => void;
-  readonly openMenu: (page: Page, invoker: HTMLElement, x: number, y: number) => void;
-}) {
-  const { t, i18n } = useTranslation();
-  const overview = useRulesOverview(showStore);
+/** The notice and the busy flag, kept with the page's queries so the Rules
+ *  list and a rule's tab share them, and a fresh setup starts with none. */
+type ShareState = { readonly notice: ShareNotice | null; readonly busy: boolean };
+const IDLE: ShareState = { notice: null, busy: false };
+const SHARE_STATE_KEY = ["team-rules-share-state"] as const;
+
+/** The team owner's share and take-back on the Rules page: the team's Rules
+ *  this computer hosts, what each tile offers, the share question and the
+ *  page's notice. The Rules list shows the notice at its top; a rule's tab
+ *  shows the actions, the question and the same notice. */
+export function useTeamRuleShare(showStore: boolean) {
+  const { t } = useTranslation();
   const client = useQueryClient();
-  const team = useHostTeamRules(showStore);
+  const host = useHostTeamRulesState(showStore);
+  const team = host.team;
+  const state = useQuery<ShareState>({ queryKey: SHARE_STATE_KEY, queryFn: () => client.getQueryData<ShareState>(SHARE_STATE_KEY) ?? IDLE,
+    initialData: IDLE, staleTime: Infinity, gcTime: Infinity, structuralSharing: false }).data ?? IDLE;
+  const read = () => client.getQueryData<ShareState>(SHARE_STATE_KEY) ?? IDLE;
+  const write = (patch: Partial<ShareState>) => client.setQueryData<ShareState>(SHARE_STATE_KEY, { ...read(), ...patch });
+  const setNotice = (notice: ShareNotice | null) => { if (read().notice !== notice) write({ notice }); };
   // The dialog keeps the read it opened on: what it offers, the page
   // versions the share names, and the rule's text as its tile showed it, so
   // a page or a rule changed since is refused.
   const [sharing, setSharing] = useState<{ heading: string; text: string; sharedIn: ReadonlySet<string>; team: TeamRulesShared } | null>(null);
-  const [notice, setNotice] = useState<ShareNotice | null>(null);
-  // One take-back or Undo at a time: while one runs the page's other share,
-  // stop and Undo controls wait, so a late answer never covers a newer one.
-  const [busy, setBusy] = useState(false);
-  const running = useRef(false);
   // A notice belongs to the team's Rules shown here: once they are not
   // (a joined team's view, or no team), it goes, and a late answer is dropped.
   const live = useRef(false);
   live.current = showStore && team !== undefined;
-  useEffect(() => { if (!showStore || !team) setNotice(null); }, [showStore, team]);
+  const gone = !showStore || (host.settled && !host.hosting);
+  useEffect(() => { if (gone) setNotice(null); }, [gone]); // eslint-disable-line react-hooks/exhaustive-deps
   const post = (next: ShareNotice) => { if (live.current) setNotice(next); };
+  // One take-back or Undo at a time, on the list and in a tab alike: while
+  // one runs the page's other share, stop and Undo controls wait, so a late
+  // answer never covers a newer one.
   const exclusive = async (work: () => Promise<void>) => {
-    if (running.current) return;
-    running.current = true;
-    setBusy(true);
-    try { await work(); } finally { running.current = false; setBusy(false); }
+    if (read().busy) return;
+    write({ busy: true });
+    try { await work(); } finally { write({ busy: false }); }
   };
   /** Reads the team's Rules again and returns what came back. */
   const reread = async (): Promise<TeamRulesShared | undefined> => {
@@ -348,11 +426,11 @@ export function RulesStoreList({ showStore, spacePages, pages, toolIds = [], wai
   // says only what changed, and offers Undo where it is safe.
   /** After a share: Undo takes back exactly what the share put there, at
    *  the version read right after the share. */
-  const afterShare = (heading: string, text: string, space: string, read: TeamRulesShared | undefined) => {
-    const head = headOf(read, space);
+  const afterShare = (heading: string, text: string, space: string, after: TeamRulesShared | undefined) => {
+    const head = headOf(after, space);
     const done = t("rulesSetup.store.teamShare.done", { name: heading, place: teamPlace(t, space) });
     // Undo only when the read after the share shows this rule there, once.
-    const safe = head !== undefined && groupsThere(read, space, heading) === 1 && groupsThere(read, space, heading, text) === 1;
+    const safe = head !== undefined && groupsThere(after, space, heading) === 1 && groupsThere(after, space, heading, text) === 1;
     post({ text: done, refused: false, undo: safe ? { label: t("rulesSetup.store.teamShare.undoShareNamed", { name: heading }), run: async () => {
       try {
         await teamRulesUnshare(space, heading, head);
@@ -361,9 +439,9 @@ export function RulesStoreList({ showStore, spacePages, pages, toolIds = [], wai
       } catch (error) { refused(error, heading, space, "undoShare"); }
     } } : undefined });
   };
-  const share = async (heading: string, text: string, space: string, read: TeamRulesShared) => {
+  const share = async (heading: string, text: string, space: string, from: TeamRulesShared) => {
     try {
-      await teamRulesShare(space, heading, headOf(read, space) ?? null, text);
+      await teamRulesShare(space, heading, headOf(from, space) ?? null, text);
     } catch (error) {
       refusedAfter(error);
       throw error;
@@ -388,105 +466,19 @@ export function RulesStoreList({ showStore, spacePages, pages, toolIds = [], wai
       refused(error, heading, space, "stop");
       return;
     }
-    const read = await reread();
-    const after = headOf(read, space);
+    const after = await reread();
+    const afterHead = headOf(after, space);
     const text = t(own !== null ? "rulesSetup.store.teamShare.stopped" : "rulesSetup.store.teamShare.removed", { name: heading, place });
-    const safe = own !== null && after !== undefined && groupsThere(read, space, heading) === 0;
+    const safe = own !== null && afterHead !== undefined && groupsThere(after, space, heading) === 0;
     post({ text, refused: false, undo: safe ? { label: t("rulesSetup.store.teamShare.undoStopNamed", { name: heading }), run: async () => {
       try {
-        await teamRulesShare(space, heading, after, own);
+        await teamRulesShare(space, heading, afterHead, own);
         await reread();
         post({ text: t("rulesSetup.store.teamShare.done", { name: heading, place }), refused: false });
       } catch (error) { refused(error, heading, space, "undoStop"); }
     } } : undefined });
   });
-  const [filter, setFilter] = useState<string | null>(null);
-  const [query, setQuery] = useState("");
-  const [open, setOpen] = useState<string | null>(null);
-  const health = readHealth(overview);
-  const [scrollTo, setScrollTo] = useState<string | null>(null);
-  // Once the tile is drawn (the rules may still be loading when Recent asks),
-  // bring it to the top so the rules it opens show below it.
-  useEffect(() => {
-    if (!scrollTo) return;
-    const tile = document.querySelector(`.rules-tiles [data-rule-key="${CSS.escape(scrollTo)}"]`);
-    if (!tile) return;
-    tile.scrollIntoView?.({ block: "start" });
-    setScrollTo(null);
-  });
-  // Recent opens the rule it lists, here or on the next visit.
-  useEffect(() => {
-    const take = () => {
-      const key = takeRequestedPlace("rule");
-      if (!key) return;
-      setFilter(null);
-      setQuery("");
-      setOpen(key);
-      setScrollTo(key);
-    };
-    take();
-    window.addEventListener(OPEN_RECENT_PLACE_EVENT, take);
-    return () => window.removeEventListener(OPEN_RECENT_PLACE_EVENT, take);
-  }, []);
-  const data = showStore && health !== "failed" ? overview.data : undefined;
-  const entries: RuleTile[] = [];
-  const tools = new Map<string, string>();
-  for (const id of toolIds) tools.set(targetDisplayName(id), id);
-  if (data) {
-    const shared = ruleGroups(data.shared);
-    const sharedKeys = sharedRuleKeys(shared);
-    for (const [index, group] of shared.entries()) {
-      const places = teamSharedPlaces(team, group);
-      const sharedIn = places.size > 0 ? places : undefined;
-      entries.push({ key: sharedKeys[index], title: group.heading ?? t("rulesSetup.store.general"), body: group.body,
-        tag: sharedIn ? `${t("rulesSetup.store.tileEvery")} · ${t("rulesSetup.store.teamShare.sharedShort")}` : t("rulesSetup.store.tileEvery"),
-        tools: null, rules: group.rules, shareHeading: team && group.heading ? group.heading : undefined, sharedIn });
-    }
-    for (const tool of data.tools) {
-      const name = toolDisplayName(tool.tool);
-      const groups = ruleGroups(tool.text);
-      if (!groups.length) continue;
-      const waitingReviewKey = waitingReviewKeys.get(targetAgentId(tool.tool));
-      entries.push({ key: `tool-${tool.tool}`, title: name, body: groups.map((group) => group.heading ? `### ${group.heading}\n\n${group.body}` : group.body).join("\n\n"), tag: t("rulesSetup.store.tileOnly", { name }), tools: [name], rules: groups.reduce((sum, group) => sum + group.rules, 0), waitingReviewKey });
-    }
-    for (const item of data.read_when_needed ?? []) {
-      const names = item.only.map(targetDisplayName);
-      entries.push({ key: `read-${item.name}`, title: item.when, body: item.body, tag: names.length ? `${t("rulesSetup.store.readWhenNeeded")} · ${toolList(i18n.resolvedLanguage, names)}` : t("rulesSetup.store.readWhenNeeded"), tools: names.length ? names : null, rules: 1 });
-    }
-  }
-  // The owner's own rule groups, to tell a team rule shared from one of
-  // them (same heading, same text) from one that is not theirs.
-  const own = data ? ruleGroups(data.shared) : [];
-  if (team) for (const scope of team.scopes) {
-    const groups = ruleGroups(scope.markdown);
-    const keys = teamRuleKeys(scope.space, groups);
-    // The chip says what the tile is: the team's rule, not a second copy of the person's own.
-    const chip = scope.space === TEAM_RULES_EVERYONE
-      ? team.team ? t("rulesSetup.store.teamShare.chipTeamName", { team: team.team }) : t("rulesSetup.store.teamShare.chipTeam")
-      : team.team ? t("rulesSetup.store.teamShare.chipSpace", { team: team.team, space: scope.space }) : t("rulesSetup.store.teamShare.chipSpaceNoName", { space: scope.space });
-    for (const [index, group] of groups.entries()) {
-      entries.push({ key: keys[index], title: group.heading ?? t("rulesSetup.store.general"), body: group.body,
-        tag: chip, tools: [], rules: group.rules, teamSpace: scope.space, teamHead: scope.head, shareHeading: group.heading ?? undefined,
-        // Until the person's own rules are read, whether it is theirs is unknown.
-        ownRule: data ? own.find((mine) => mine.heading === group.heading && ruleText(mine.body) === ruleText(group.body))?.body ?? null : undefined });
-    }
-  }
-  for (const { page, label } of spacePages) {
-    const waitingSpaceId = page.space ? waitingSpaceIds.get(page.space) : undefined;
-    entries.push({ key: `page-${page.id}`, title: label, body: page.content, tag: t("rulesSetup.store.tileSpace"), tools: [], page, waitingSpaceId });
-  }
-  for (const { page, label } of pages) entries.push({ key: `page-${page.id}`, title: label, body: page.content, tag: t("rulesSetup.store.tilePage"), tools: [], page });
-  const matches = (entry: RuleTile, name: string) => entry.tools === null || entry.tools.includes(name);
-  // Chips count the person's own rules, as the title and the sidebar do; a rules
-  // page counts as one. A team tile is a copy that no tool here reads, so it adds none.
-  const ruleTotal = (list: readonly RuleTile[]) => list.reduce((sum, entry) => sum + (entry.teamSpace === undefined ? entry.rules ?? 1 : 0), 0);
-  // The search reads a tile's title, its tag and every rule in it.
-  const visible = (filter ? entries.filter((entry) => matches(entry, filter)) : entries)
-    .filter((entry) => matchesQuery(query, entry.title, entry.tag, entry.body));
-  const status = showStore && health === "ok" && overview.data === undefined && !overview.isError
-    ? <p className="section-list-state" role="status">{t("rulesSetup.loadingRules")}</p>
-    : showStore && (health !== "ok" || overview.data === undefined)
-      ? <RulesReadState health={health} retry={() => void overview.refetch()} className="section-list-state" failed={t("rulesSetup.store.loadFailed")} /> : null;
+  const busy = state.busy;
   /** What a tile offers: share and stop sharing on the person's own rule,
    *  stop sharing or remove on a team rule once it is known whose it is. */
   const actionsFor = (entry: RuleTile): TileAction[] => {
@@ -509,40 +501,103 @@ export function RulesStoreList({ showStore, spacePages, pages, toolIds = [], wai
     }
     return actions;
   };
+  // Hidden at once when the team's Rules stop showing here; the effect above forgets it.
+  const notice = gone ? null : state.notice;
+  const noticeView: ReactNode = notice ? <div className="rules-share-notice" data-refused={notice.refused || undefined}>
+    <p role={notice.refused ? "alert" : "status"}>{notice.text}</p>
+    {notice.undo && <button type="button" className="find-skills-link-button" aria-label={notice.undo.label} disabled={busy}
+      onClick={() => { const run = notice.undo?.run; if (run) void exclusive(run); }}>{t("rulesSetup.store.teamShare.undo")}</button>}
+    <button type="button" className="rules-share-notice-close" aria-label={t("rulesSetup.store.teamShare.closeNotice")} onClick={() => setNotice(null)}>
+      <X size={12} weight="bold" aria-hidden="true" />
+    </button>
+  </div> : null;
+  const dialog: ReactNode = sharing && team ? <ShareRuleDialog heading={sharing.heading} team={sharing.team.team}
+    spaces={sharing.team.scopes.map((scope) => scope.space).filter((space) => space !== TEAM_RULES_EVERYONE)}
+    sharedIn={sharing.sharedIn} onClose={() => setSharing(null)}
+    notHere={new Set(sharing.team.scopes.filter((scope) => scope.unreadable).map((scope) => scope.space))}
+    onShare={(space) => share(sharing.heading, sharing.text, space, sharing.team)} /> : null;
+  return { team, settled: host.settled, failed: host.failed, actionsFor, noticeView, dialog, clearNotice: () => setNotice(null) };
+}
+
+/** "Shared with the team: Everywhere and Roadmap" for one of the person's own rules already there. */
+export function sharedWithTeamText(t: TFunction, language: string | undefined, entry: RuleTile): string | undefined {
+  if (!entry.sharedIn) return undefined;
+  const places = sortedPlaces(entry.sharedIn).map((space) => space === TEAM_RULES_EVERYONE ? t("rulesSetup.store.teamShare.everywhere") : space);
+  return t("rulesSetup.store.teamShare.sharedIn", { places: toolList(language, places) });
+}
+
+export function RulesStoreList({ showStore, spacePages, pages, toolIds = [], waitingReviewKeys = new Map(), waitingSpaceIds = new Map(), onOpen, openPage, openMenu }: {
+  /** Open a rules tile that is not a page as a tab. */
+  readonly onOpen: (key: string, title: string) => void;
+  readonly showStore: boolean;
+  /** A Space's rules page, with the Space it is for (read from the page, as the page list does). */
+  readonly spacePages: readonly { page: Page; label: string; space: string }[];
+  readonly pages: readonly { page: Page; label: string }[]; readonly toolIds?: readonly string[];
+  readonly waitingReviewKeys?: ReadonlyMap<string, string>;
+  readonly waitingSpaceIds?: ReadonlyMap<string, string>;
+  readonly openPage: (page: Page) => void;
+  readonly openMenu: (page: Page, invoker: HTMLElement, x: number, y: number) => void;
+}) {
+  const { t, i18n } = useTranslation();
+  const overview = useRulesOverview(showStore);
+  const teamShare = useTeamRuleShare(showStore);
+  const team = teamShare.team;
+  const list = useTileListState("rules");
+  const { filter, place, query } = list;
+  // A search or a filter changes what the page shows: the notice about an earlier step goes.
+  const setFilter = (value: string | null) => { list.setFilter(value); teamShare.clearNotice(); };
+  const setPlace = (value: WhereFilter) => { list.setPlace(value); teamShare.clearNotice(); };
+  const setQuery = (value: string) => { list.setQuery(value); teamShare.clearNotice(); };
+  const health = readHealth(overview);
+  const data = showStore && health !== "failed" ? overview.data : undefined;
+  const entries: RuleTile[] = data ? storeRuleEntries(data, t, i18n.resolvedLanguage, waitingReviewKeys, team) : [];
+  if (team) entries.push(...teamRuleEntries(team, data, t));
+  const tools = new Map<string, string>();
+  for (const id of toolIds) tools.set(targetDisplayName(id), id);
+  for (const { page, label, space } of spacePages) {
+    const waitingSpaceId = page.space ? waitingSpaceIds.get(page.space) : undefined;
+    entries.push({ key: `page-${page.id}`, title: label, body: page.content, where: space, tag: null, tools: [], page, waitingSpaceId });
+  }
+  for (const { page, label } of pages) entries.push({ key: `page-${page.id}`, title: label, body: page.content, where: page.space || undefined, tag: page.space ? null : t("rulesSetup.store.tilePage"), tools: [], page });
+  // A rules page with no Space is only known to be a page: it carries no where chip.
+  const matches = (entry: RuleTile, name: string) => entry.tools === null || entry.tools.includes(name);
+  // Chips count the person's own rules, as the title and the sidebar do; a rules
+  // page counts as one. A team tile is a copy that no tool here reads, so it adds none.
+  const ruleTotal = (list: readonly RuleTile[]) => list.reduce((sum, entry) => sum + (entry.teamSpace === undefined ? entry.rules ?? 1 : 0), 0);
+  // Only in some tools: a tool's own rules, or a read-when-needed item for some tools.
+  const isSome = isSomeTools;
+  // The search reads a tile's title, its tag and every rule in it.
+  const spaceNames = [...new Set(entries.flatMap((entry) => typeof entry.where === "string" ? [entry.where] : []))].sort((a, b) => a.localeCompare(b));
+  // A chosen Space that no longer has anything falls back to All, so the page is never left blank with no chip pressed.
+  const shownPlace = place.kind === "space" && !spaceNames.includes(place.name) ? ALL_PLACES : place;
+  // The same for a chosen tool that no longer has a chip.
+  const shownFilter = filter !== null && tools.has(filter) ? filter : null;
+  const visible = (shownFilter ? entries.filter((entry) => matches(entry, shownFilter)) : entries)
+    .filter((entry) => inPlace(shownPlace, entry.where, isSome(entry)))
+    .filter((entry) => matchesQuery(query, entry.title, entry.where === null ? t("rulesSetup.where.everywhere") : entry.where, entry.tag, entry.body));
+  const status = showStore && health === "ok" && overview.data === undefined && !overview.isError
+    ? <p className="section-list-state" role="status">{t("rulesSetup.loadingRules")}</p>
+    : showStore && (health !== "ok" || overview.data === undefined)
+      ? <RulesReadState health={health} retry={() => void overview.refetch()} className="section-list-state" failed={t("rulesSetup.store.loadFailed")} /> : null;
   return <>
     {status}
-    {notice && <div className="rules-share-notice" data-refused={notice.refused || undefined}>
-      <p role={notice.refused ? "alert" : "status"}>{notice.text}</p>
-      {notice.undo && <button type="button" className="find-skills-link-button" aria-label={notice.undo.label} disabled={busy}
-        onClick={() => { const run = notice.undo?.run; if (run) void exclusive(run); }}>{t("rulesSetup.store.teamShare.undo")}</button>}
-      <button type="button" className="rules-share-notice-close" aria-label={t("rulesSetup.store.teamShare.closeNotice")} onClick={() => setNotice(null)}>
-        <X size={12} weight="bold" aria-hidden="true" />
-      </button>
-    </div>}
+    {teamShare.noticeView}
     {entries.length > 0 && <section className="skills-list rules-tiles" aria-label={t("sidebar.rules")}>
-      <TileSearch value={query} onChange={(value) => { setQuery(value); setOpen(null); setNotice(null); }} label={t("rulesSetup.store.search")} />
-      <ToolFilterChips all={ruleTotal(entries)} active={filter} onChange={(value) => { setFilter(value); setOpen(null); setNotice(null); }} label={t("rulesSetup.store.filterLabel")}
+      <TileSearch value={query} onChange={setQuery} label={t("rulesSetup.store.search")} />
+      <ToolFilterChips all={ruleTotal(entries)} active={shownFilter} onChange={setFilter} label={t("rulesSetup.where.placeLabel")} toolsLabel={t("rulesSetup.store.filterLabel")}
+        everywhere={ruleTotal(entries.filter((entry) => entry.where === null))} some={ruleTotal(entries.filter(isSome))} place={shownPlace} onPlace={setPlace}
+        spaces={spaceNames.map((name) => ({ name, count: ruleTotal(entries.filter((entry) => entry.where === name)) }))}
         tools={[...tools].sort(([a], [b]) => a.localeCompare(b)).map(([name, id]) => ({ name, id, count: ruleTotal(entries.filter((entry) => matches(entry, name))) }))} />
       <ul className="skills-list-tiles">
         {visible.map((entry) => {
-          const expanded = open === entry.key;
           const preview = entry.page ? pageRulePreview(entry.page) : rulePreview(entry.body);
           const title = rulePreview(entry.title);
-          return <FragmentTile key={entry.key} entry={entry} title={title} preview={preview} expanded={expanded}
-            toggle={() => {
-              // Team tiles are not the person's own rules: Recent does not list them.
-              if (!expanded && entry.teamSpace === undefined) recordRecentPlace({ kind: "rule", id: entry.key, title });
-              setOpen(expanded ? null : entry.key);
-            }} openPage={openPage} openMenu={openMenu} actions={actionsFor(entry)} />;
+          return <FragmentTile key={entry.key} entry={entry} title={title} preview={preview}
+            open={() => onOpen(entry.key, title)} openPage={openPage} openMenu={openMenu} />;
         })}
       </ul>
-      {visible.length === 0 && query.trim() && <p className="skills-list-none" role="status">{t("rulesSetup.store.searchNone", { query: query.trim() })}</p>}
+      {visible.length === 0 && <p className="skills-list-none" role="status">{query.trim() ? t("rulesSetup.store.searchNone", { query: query.trim() }) : t("rulesSetup.where.none")}</p>}
     </section>}
-    {sharing && team && <ShareRuleDialog heading={sharing.heading} team={sharing.team.team}
-      spaces={sharing.team.scopes.map((scope) => scope.space).filter((space) => space !== TEAM_RULES_EVERYONE)}
-      sharedIn={sharing.sharedIn} onClose={() => setSharing(null)}
-      notHere={new Set(sharing.team.scopes.filter((scope) => scope.unreadable).map((scope) => scope.space))}
-      onShare={(space) => share(sharing.heading, sharing.text, space, sharing.team)} />}
   </>;
 }
 
@@ -551,38 +606,35 @@ function sortedPlaces(places: ReadonlySet<string> | undefined): string[] {
   return [...places ?? []].sort((a, b) => a === TEAM_RULES_EVERYONE ? -1 : b === TEAM_RULES_EVERYONE ? 1 : a.localeCompare(b));
 }
 
-function FragmentTile({ entry, title, preview, expanded, toggle, openPage, openMenu, actions }: {
-  entry: RuleTile; title: string; preview: string; expanded: boolean; toggle: () => void;
-  actions: readonly TileAction[];
+const isSomeTools = (entry: RuleTile) => entry.tools !== null && entry.tools.length > 0;
+
+/** A tile's tag. Where tools hold it the logos say so; a read-when-needed
+ *  tile keeps its words and shows them beside it. The tab says it all in words. */
+function RuleTileTag({ entry }: { readonly entry: RuleTile }) {
+  const { t } = useTranslation();
+  const marks = entry.toolIds && entry.tools ? <ToolMarks tools={entry.toolIds.map((id, index) => ({ id, name: entry.tools![index] }))} /> : null;
+  if (!marks) return entry.tag ? <span className="skills-tile-tag" data-team={entry.teamSpace !== undefined || undefined}>{entry.tag}</span> : null;
+  return entry.key.startsWith("read-") ? <><span className="skills-tile-tag">{t("rulesSetup.store.readWhenNeeded")}</span>{marks}</> : marks;
+}
+
+function FragmentTile({ entry, title, preview, open, openPage, openMenu }: {
+  entry: RuleTile; title: string; preview: string; open: () => void;
   openPage: (page: Page) => void; openMenu: (page: Page, invoker: HTMLElement, x: number, y: number) => void;
 }) {
-  const { t, i18n } = useTranslation();
-  const detailId = useId();
-  const sharedIn = entry.sharedIn && sortedPlaces(entry.sharedIn)
-    .map((space) => space === TEAM_RULES_EVERYONE ? t("rulesSetup.store.teamShare.everywhere") : space);
+  const { t } = useTranslation();
   return <>
-    <li className="skills-list-tile" data-open={expanded || undefined} data-page-id={entry.page?.id} data-rule-key={entry.page ? undefined : entry.key}>
-      <button type="button" className="skills-tile-button" aria-expanded={entry.page ? undefined : expanded} aria-controls={!entry.page ? detailId : undefined}
-        onClick={() => entry.page ? openPage(entry.page) : toggle()}
+    <li className="skills-list-tile" data-reach={reachOf(entry.where, isSomeTools(entry))} data-team={entry.teamSpace !== undefined || undefined} data-page-id={entry.page?.id} data-rule-key={entry.page ? undefined : entry.key}>
+      <button type="button" className="skills-tile-button"
+        onClick={() => entry.page ? openPage(entry.page) : open()}
         onContextMenu={(event) => { if (!entry.page) return; event.preventDefault(); openMenu(entry.page, event.currentTarget, event.clientX, event.clientY); }}
         onKeyDown={(event) => { if (!entry.page || (event.key !== "ContextMenu" && !(event.key === "F10" && event.shiftKey))) return; event.preventDefault(); const bounds = event.currentTarget.getBoundingClientRect(); openMenu(entry.page, event.currentTarget, bounds.left, bounds.bottom); }}>
         <span className="rules-tile-heading"><span className="skills-tile-title">{title}</span>
           {entry.rules !== undefined && entry.rules > 0 && <span className="rules-tile-count">{t("rulesSetup.store.count", { count: entry.rules })}</span>}</span>
         {preview && <span className="skills-tile-description">{preview}</span>}
-        <span className="skills-tile-tag">{entry.tag}</span>
+        <span className="skills-tile-tags">{entry.where !== undefined && <WhereChip where={entry.where} />}<RuleTileTag entry={entry} /></span>
       </button>
       {(entry.waitingReviewKey || entry.waitingSpaceId) && <button type="button" className="skills-tile-state skills-tile-attention" aria-label={t("rulesSetup.skillList.needsAnswerNamed", { name: title })}
         onClick={() => window.dispatchEvent(new CustomEvent("wenlan:open-review-row", { detail: entry.waitingSpaceId ? "spaces" : entry.waitingReviewKey }))}>{t("rulesSetup.skillList.needsAnswer")}</button>}
     </li>
-    {!entry.page && <li role="none" className="skills-list-expanded" hidden={!expanded}><div id={detailId} className="skills-detail" role="region" aria-label={title}>
-      <div className="rules-tile-detail-head">
-        <strong className="skills-detail-title">{title}</strong>
-        {actions.length > 0 && <div className="rules-tile-share">
-          {actions.map((action) => <button key={action.label} type="button" className="find-skills-link-button" disabled={action.disabled} onClick={action.run}>{action.label}</button>)}
-        </div>}
-      </div>
-      {sharedIn && <span className="find-skills-muted">{t("rulesSetup.store.teamShare.sharedIn", { places: toolList(i18n.resolvedLanguage, sharedIn) })}</span>}
-      <div className="rules-store-body"><ReactMarkdown remarkPlugins={[remarkGfm]} components={{ a: ({ children, href }) => <span className="rules-store-link" title={href}>{children}</span> }}>{entry.body}</ReactMarkdown></div>
-    </div></li>}
   </>;
 }

@@ -52,7 +52,7 @@ _ASSETS = (
         "name": "wenlan-darwin-arm64.tar.gz",
         "target": "aarch64-apple-darwin",
         "archive": "tar.gz",
-        "members": ["wenlan", "wenlan-server", "wenlan-mcp"],
+        "members": ["wenlan", "wenlan-server", "wenlan-mcp", "wenlan-tray"],
     },
     {
         "name": "wenlan-cli-darwin-arm64.tar.gz",
@@ -70,13 +70,13 @@ _ASSETS = (
         "name": "wenlan-linux-arm64.tar.gz",
         "target": "aarch64-unknown-linux-gnu",
         "archive": "tar.gz",
-        "members": ["wenlan", "wenlan-server", "wenlan-mcp"],
+        "members": ["wenlan", "wenlan-server", "wenlan-mcp", "wenlan-tray"],
     },
     {
         "name": "wenlan-linux-x64.tar.gz",
         "target": "x86_64-unknown-linux-gnu",
         "archive": "tar.gz",
-        "members": ["wenlan", "wenlan-server", "wenlan-mcp"],
+        "members": ["wenlan", "wenlan-server", "wenlan-mcp", "wenlan-tray"],
     },
     {
         "name": "wenlan-windows-x64.zip",
@@ -86,6 +86,7 @@ _ASSETS = (
             "wenlan.exe",
             "wenlan-server.exe",
             "wenlan-mcp.exe",
+            "wenlan-tray.exe",
             "onnxruntime.dll",
             "vulkan-1.dll",
             "VulkanRT-License.txt",

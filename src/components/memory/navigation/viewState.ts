@@ -25,6 +25,10 @@ export type View =
     /** Stable across autosaves and history; distinct for each new draft intent. */
     readonly sessionKey?: number;
   }
+  /** A held skill opened as a tab, like a doc (UX-SKILL-42). */
+  | { readonly kind: "skill-tile"; readonly name: string }
+  /** A Rules tile that is not a page, opened as a tab (UX-SKILL-19). `title` is what the tab says. */
+  | { readonly kind: "rule-tile"; readonly key: string; readonly title: string }
   /** The list page of one section (Docs when none is named); with a folder
    *  scope, that folder inside Docs. */
   | { readonly kind: "pages"; readonly section?: PageSection; readonly inventoryScope?: WikiInventoryScope }
@@ -71,7 +75,10 @@ export function activeNavigationForView(view: View): GlobalNavigation | null {
     case "pages":
       return navigationForSection(view.section);
     case "skills":
+    case "skill-tile":
       return "skills";
+    case "rule-tile":
+      return "rules";
     // The topic list opens from the graph, so the graph stays lit there.
     case "entities":
       return "graph";
