@@ -8338,7 +8338,7 @@ fn inspect(home: &Path, data: &Path, root: &FileRoot, manifest: &Manifest) -> Re
                     )
                 } else {
                     (
-                        "These changes do not have a verified author".into(),
+                        "This rules file was edited outside Wenlan".into(),
                         Code::UnverifiedRule,
                     )
                 };

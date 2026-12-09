@@ -875,6 +875,20 @@ it.each([
   expect(article).toHaveTextContent(locale === "en" ? "Only for Codex and Cursor" : /Codex 和 Cursor/);
 });
 
+it.each([
+  ["en", "This rules file was edited outside Wenlan."],
+  ["zh-Hant", "這個規則檔是在 Wenlan 之外改的。"],
+  ["zh-Hans", "这个规则文件是在 Wenlan 之外改的。"],
+])("UX-SKILL-20: a line added by hand names what happened, not an unverified author, in %s", async (locale, said) => {
+  await i18n.changeLanguage(locale);
+  const card: PullbackCard = { id: "new", kind: "conflict", files: [ruleFile], reason: raw, reason_code: "unverified_rule",
+    diff: diff(ruleFile, "", "- Use pnpm, not npm.") };
+  mount(<RulesSetupReviews review={{ review_tools: { [ruleFile]: cursor }, items: [{ id: "new", kind: "tool_edit", card, answers: ["tool_only", "all_tools", "revert"] }] }} />);
+  const article = await screen.findByRole("article");
+  expect(article).toHaveTextContent(said);
+  expect(article).not.toHaveTextContent(/verified|確認|确认/);
+});
+
 it("UX-SKILL-29: a plan card says its tools once and shows only the rule's text in the diff", async () => {
   const doc = "When: Before merging\nOnly: codexcli, cursor\n\nCheck.\n";
   const change = {
