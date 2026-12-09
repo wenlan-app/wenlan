@@ -353,6 +353,11 @@ pub fn own_of_brought_in(live: &str, part: Option<&str>, earlier: Option<&str>) 
             .then_some(own);
     }
     if let Some(Some(own)) = earlier_own {
+        // A section with the current heading and date but other rules is
+        // the person's edit: checked before any team section is left out.
+        if edited_current_section(&own, part) {
+            return None;
+        }
         // Any other team section left (the current part, or an older one)
         // is still the team's.
         let own = match part {
@@ -361,7 +366,7 @@ pub fn own_of_brought_in(live: &str, part: Option<&str>, earlier: Option<&str>) 
                 .map_or_else(|| without_wenlan_sections(&own), without_wenlan_sections),
             _ => own,
         };
-        return (!edited_current_section(&own, part)).then_some(own);
+        return Some(own);
     }
     let Some(part) = part else {
         return Some(without_wenlan_sections(live));
@@ -631,6 +636,21 @@ mod tests {
             own_of_brought_in(&other, Some(&current), Some(&earlier)).as_deref(),
             Some(format!("{own}\n").as_str())
         );
+    }
+
+    #[test]
+    fn an_edited_current_section_beside_the_earlier_part_on_record_is_refused() {
+        let own = "# Mine\n\n- Keep it short.\n";
+        let part = team_section("A", "2026-12-09", "- Read the diff.\n");
+        let earlier = team_section("A", "2026-12-01", "- Write the test first.\n");
+        let edited = team_section("A", "2026-12-09", "- Mine instead.\n");
+        let live = format!("{own}\n{edited}\n## M\n\n{earlier}");
+        assert_eq!(own_of_brought_in(&live, Some(&part), Some(&earlier)), None);
+        // An older section on record while the file holds only a stale one
+        // is refused too: what follows it may be the person's.
+        let stale = team_section("A", "2026-11-01", "- Old rule.\n");
+        let live = format!("{own}\n{stale}- my line\n");
+        assert_eq!(own_of_brought_in(&live, Some(&part), Some(&earlier)), None);
     }
 
     #[test]
