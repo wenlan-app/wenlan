@@ -355,7 +355,11 @@ start_from() {
   local dir=$1 b
   mkdir -p "$HOME_STATE/bin"
   for b in $BINS; do
-    ln -sfn "$dir/$b" "$HOME_STATE/bin/$b"
+    # A build made before a binary joined BINS (a rollback target) has no
+    # copy of it: keep the one in place rather than link to nothing.
+    if [[ -e $dir/$b ]]; then
+      ln -sfn "$dir/$b" "$HOME_STATE/bin/$b"
+    fi
   done
   "$dir/wenlan" background on >>"$LOG" 2>&1 || say "background on reported a failure for $dir"
 }
