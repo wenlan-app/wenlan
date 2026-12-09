@@ -3049,6 +3049,8 @@ describe("AtlasView", () => {
     expect(instance.settings.nodeReducer("e1", instance.graph.getNodeAttributes("e1")).highlighted).toBe(true);
     const bobConnection = within(aliceDrawer).getByRole("button", { name: "Bob" });
     await user.tab();
+    expect(within(aliceDrawer).getByRole("button", { name: "Archive" })).toHaveFocus();
+    await user.tab();
     expect(bobConnection).toHaveFocus();
     await user.keyboard("{Enter}");
     const bobDrawer = await screen.findByRole("dialog", { name: "Bob" });

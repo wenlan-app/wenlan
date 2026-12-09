@@ -34,6 +34,15 @@ pub enum SourcesCommand {
         #[arg(long = "type", value_enum, default_value_t = SourceKind::Directory)]
         source_type: SourceKind,
     },
+    /// Stop reading a folder or file source. What it already brought in stays.
+    /// Asks first.
+    Remove {
+        /// The source's folder or file path, or its name.
+        source: String,
+        /// Do not ask.
+        #[arg(short = 'y', long)]
+        yes: bool,
+    },
     /// Save one document read elsewhere (an email, a Notion or Drive page, a
     /// Slack thread, an article) with its link, so pages cite the original.
     /// Text comes from --file or stdin. Saving the same link again replaces
@@ -75,6 +84,69 @@ impl SourceKind {
     }
 }
 
+/// The registered source `wanted` names: by its path, its folder name or its
+/// id. A name two sources share is refused, never guessed.
+fn find_source<'a>(sources: &'a [Source], wanted: &str) -> Result<&'a Source, String> {
+    let wanted_path = wanted.trim_end_matches(['/', '\\']);
+    let matches: Vec<&Source> = sources
+        .iter()
+        .filter(|s| {
+            let path = s.path.to_string_lossy();
+            let path = path.trim_end_matches(['/', '\\']);
+            s.id == wanted
+                || path == wanted_path
+                || s.path
+                    .file_name()
+                    .is_some_and(|n| n.to_string_lossy() == wanted)
+        })
+        .collect();
+    match matches.as_slice() {
+        [one] => Ok(one),
+        [] => {
+            let known: Vec<String> = sources
+                .iter()
+                .map(|s| s.path.display().to_string())
+                .collect();
+            Err(if known.is_empty() {
+                format!("No source matches '{wanted}', and none is registered. `wenlan sources add <path>` adds one.")
+            } else {
+                format!(
+                    "No source matches '{wanted}'. Name one of: {}.",
+                    known.join(", ")
+                )
+            })
+        }
+        many => Err(format!(
+            "'{wanted}' names {} sources. Give the full path of one of: {}.",
+            many.len(),
+            many.iter()
+                .map(|s| s.path.display().to_string())
+                .collect::<Vec<_>>()
+                .join(", ")
+        )),
+    }
+}
+
+async fn remove_source(client: &WenlanClient, quiet: bool, wanted: &str, yes: bool) -> Result<()> {
+    let sources = client.list_sources().await?;
+    let source = find_source(&sources, wanted).map_err(anyhow::Error::msg)?;
+    let shown = source.path.display();
+    let question = format!(
+        "Stop reading {shown}? Files already taken in stay in Wenlan; this source stops syncing."
+    );
+    if !super::space::confirm_remove(&question, yes)? {
+        if !quiet {
+            println!("Nothing removed.");
+        }
+        return Ok(());
+    }
+    client.remove_source(&source.id).await?;
+    if !quiet {
+        println!("Stopped reading {shown}. Files already taken in stay in Wenlan.");
+    }
+    Ok(())
+}
+
 pub async fn run_sources(
     client: &WenlanClient,
     format: ResolvedFormat,
@@ -89,6 +161,7 @@ pub async fn run_sources(
         SourcesCommand::Add { path, source_type } => {
             run_in_space(client, format, quiet, path, source_type, space).await
         }
+        SourcesCommand::Remove { source, yes } => remove_source(client, quiet, &source, yes).await,
         SourcesCommand::Save {
             url,
             title,

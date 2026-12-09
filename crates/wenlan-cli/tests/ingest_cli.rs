@@ -328,3 +328,49 @@ fn sources_add_directory_sends_the_space_it_names() {
 fn sources_add_help_exits_zero() {
     cli().args(["sources", "add", "--help"]).assert().success();
 }
+
+#[test]
+fn sources_remove_takes_the_source_out_by_its_folder_name() {
+    let (base, recorded) = spawn_stub(vec![
+        format!(
+            "[{},{}]",
+            source_json("directory-notes", "/tmp/notes"),
+            source_json("directory-work", "/tmp/work")
+        ),
+        "{}".to_string(),
+    ]);
+    cli()
+        .env("WENLAN_HOST", &base)
+        .args(["sources", "remove", "notes", "--yes"])
+        .assert()
+        .success()
+        .stdout(predicates::str::contains(
+            "Files already taken in stay in Wenlan.",
+        ));
+    let reqs = recorded.lock().unwrap().clone();
+    assert!(
+        reqs.iter()
+            .any(|r| r.method == "DELETE" && r.path == "/api/sources/directory-notes"),
+        "{reqs:?}"
+    );
+}
+
+#[test]
+fn sources_remove_refuses_a_name_no_source_has_and_lists_the_ones_there_are() {
+    let (base, recorded) = spawn_stub(vec![format!(
+        "[{}]",
+        source_json("directory-notes", "/tmp/notes")
+    )]);
+    cli()
+        .env("WENLAN_HOST", &base)
+        .args(["sources", "remove", "elsewhere", "--yes"])
+        .assert()
+        .failure()
+        .stderr(predicates::str::contains("No source matches 'elsewhere'"))
+        .stderr(predicates::str::contains("/tmp/notes"));
+    assert!(recorded
+        .lock()
+        .unwrap()
+        .iter()
+        .all(|r| r.method != "DELETE"));
+}

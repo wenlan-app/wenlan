@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import type { ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Funnel, CaretRight, Plus } from "@phosphor-icons/react";
 import { SourceTypeIcon } from "./SourceTypeIcon";
@@ -16,25 +16,77 @@ export interface SourceCollectionItem {
   metadata: string;
   kind: SourceKind | SourceApp | "folder" | NoteApp;
   onSelect: () => void;
+  /** Takes the source out. The row's ⋯ menu (and a right-click) offers it; the owner asks first. */
+  onRemove?: () => void;
+}
+
+/** One row's ⋯ menu. It has the one step the row offers: Remove. */
+function SourceRowMenu({ title, onRemove, openRef }: { title: string; onRemove: () => void; openRef: { current: (() => void) | null } }) {
+  const { t } = useTranslation();
+  const [open, setOpen] = useState(false);
+  const anchorRef = useRef<HTMLSpanElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  openRef.current = () => setOpen(true);
+  useEffect(() => {
+    if (!open) return;
+    const outside = (event: Event) => {
+      if (!anchorRef.current?.contains(event.target as Node)) setOpen(false);
+    };
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      setOpen(false);
+      triggerRef.current?.focus();
+    };
+    document.addEventListener("pointerdown", outside, true);
+    document.addEventListener("focusin", outside);
+    document.addEventListener("keydown", escape, true);
+    return () => {
+      document.removeEventListener("pointerdown", outside, true);
+      document.removeEventListener("focusin", outside);
+      document.removeEventListener("keydown", escape, true);
+    };
+  }, [open]);
+  return <span className="source-row-menu-anchor" ref={anchorRef}>
+    <button ref={triggerRef} type="button" className="mem-icon-action source-row-menu-trigger"
+      aria-label={t("sourceLibrary.actionsFor", { name: title })} aria-haspopup="menu" aria-expanded={open}
+      onClick={() => setOpen((value) => !value)}>
+      <svg aria-hidden="true" width="16" height="4" viewBox="0 0 16 4" fill="currentColor">
+        <circle cx="2" cy="2" r="1.5" /><circle cx="8" cy="2" r="1.5" /><circle cx="14" cy="2" r="1.5" />
+      </svg>
+    </button>
+    {open && <div className="mem-popover-surface source-row-menu" role="menu">
+      <button type="button" role="menuitem" autoFocus className="source-row-menu-danger"
+        onClick={() => { setOpen(false); onRemove(); }}>{t("sourceLibrary.remove")}</button>
+    </div>}
+  </span>;
+}
+
+function SourceCollectionRow({ item }: { item: SourceCollectionItem }) {
+  const openMenu = useRef<(() => void) | null>(null);
+  return <li className={`source-collection-item${item.onRemove ? " source-collection-item--menu" : ""}`}
+    onContextMenu={item.onRemove ? (event) => { event.preventDefault(); openMenu.current?.(); } : undefined}>
+    <button className="source-library-row" data-source-key={item.id} type="button" onClick={(event) => {
+      event.currentTarget.focus({ preventScroll: true });
+      item.onSelect();
+    }}>
+      <span className={`source-library-icon${item.kind === "obsidian" ? " source-library-icon-obsidian" : ""}`}>
+        <SourceTypeIcon kind={item.kind} />
+      </span>
+      <span className="source-library-row-content">
+        <span className="source-library-row-title">{item.title}</span>
+        <span className="source-library-row-meta">{item.metadata}</span>
+      </span>
+      {(item.kind === "folder" || item.kind === "obsidian" || item.kind === "logseq") && <CaretRight className="source-collection-chevron" size={16} aria-hidden="true" />}
+    </button>
+    {item.onRemove && <SourceRowMenu title={item.title} onRemove={item.onRemove} openRef={openMenu} />}
+  </li>;
 }
 
 export function SourceCollection({ items, lens, label }: { items: SourceCollectionItem[]; lens: AssetLens; label: string }) {
   return <ul className="source-library-list source-collection-list" data-lens={lens} aria-label={label}>
-    {items.map((item) => <li key={item.id}>
-      <button className="source-library-row" data-source-key={item.id} type="button" onClick={(event) => {
-        event.currentTarget.focus({ preventScroll: true });
-        item.onSelect();
-      }}>
-        <span className={`source-library-icon${item.kind === "obsidian" ? " source-library-icon-obsidian" : ""}`}>
-          <SourceTypeIcon kind={item.kind} />
-        </span>
-        <span className="source-library-row-content">
-          <span className="source-library-row-title">{item.title}</span>
-          <span className="source-library-row-meta">{item.metadata}</span>
-        </span>
-        {(item.kind === "folder" || item.kind === "obsidian" || item.kind === "logseq") && <CaretRight className="source-collection-chevron" size={16} aria-hidden="true" />}
-      </button>
-    </li>)}
+    {items.map((item) => <SourceCollectionRow key={item.id} item={item} />)}
   </ul>;
 }
 

@@ -28,6 +28,15 @@ pub enum SpaceCmd {
         #[arg(long)]
         clear: bool,
     },
+    /// Remove a Space. Its pages and memories stay, no longer in any Space.
+    /// Asks first.
+    Remove {
+        /// Space name, as `wenlan spaces list` prints it.
+        name: String,
+        /// Do not ask.
+        #[arg(short = 'y', long)]
+        yes: bool,
+    },
     /// Bulk-reassign all memories from one space to another.
     #[command(hide = true)]
     Move {
@@ -74,6 +83,7 @@ pub async fn run(
         SpaceCmd::Default { name, clear } => {
             default_cmd(client, format, quiet, name.as_deref(), clear).await
         }
+        SpaceCmd::Remove { name, yes } => remove(client, quiet, &name, yes).await,
         SpaceCmd::Move { from, to } => move_cmd(client, format, quiet, &from, &to).await,
         SpaceCmd::Show { name } => show(client, format, quiet, &name).await,
         SpaceCmd::ShareSync {
@@ -152,6 +162,57 @@ async fn add(
     }
     Ok(())
 }
+async fn remove(client: &WenlanClient, quiet: bool, name: &str, yes: bool) -> Result<()> {
+    // Space names are case-sensitive: "wenlan" and "Wenlan" are two Spaces.
+    let spaces = client.list_spaces().await?;
+    let Some(space) = spaces.iter().find(|s| s.name == name) else {
+        let known: Vec<&str> = spaces.iter().map(|s| s.name.as_str()).collect();
+        anyhow::bail!(
+            "No Space named '{name}'. Names are case-sensitive; `wenlan spaces list` shows them{}.",
+            if known.is_empty() {
+                String::new()
+            } else {
+                format!(" ({})", known.join(", "))
+            }
+        );
+    };
+    let question = format!(
+        "Remove the Space '{}'? Its pages and memories stay, no longer in any Space.",
+        space.name
+    );
+    if !confirm_remove(&question, yes)? {
+        if !quiet {
+            println!("Nothing removed.");
+        }
+        return Ok(());
+    }
+    client.delete_space(&space.name).await?;
+    if !quiet {
+        println!(
+            "Removed the Space '{}'. Its pages and memories stay.",
+            space.name
+        );
+    }
+    Ok(())
+}
+
+/// The person's yes, typed. Without a terminal there is nobody to ask, so the
+/// refusal says how to go ahead.
+pub(crate) fn confirm_remove(question: &str, yes: bool) -> Result<bool> {
+    use std::io::{IsTerminal, Write};
+    if yes {
+        return Ok(true);
+    }
+    if !std::io::stdin().is_terminal() {
+        anyhow::bail!("{question} Pass --yes to remove without being asked.");
+    }
+    eprint!("{question} [y/N] ");
+    std::io::stderr().flush().ok();
+    let mut answer = String::new();
+    std::io::stdin().read_line(&mut answer)?;
+    Ok(matches!(answer.trim().to_lowercase().as_str(), "y" | "yes"))
+}
+
 async fn default_cmd(
     client: &WenlanClient,
     format: ResolvedFormat,

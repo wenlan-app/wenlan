@@ -286,7 +286,11 @@ const en = {
     "supportedFiles": "Supported files: PDF, Markdown and TXT.",
     "noMatches": "No matching sources",
     "noMatchesBody": "Try another search or show all source types.",
-    "clearFilters": "Clear search and filters"
+    "clearFilters": "Clear search and filters",
+    "remove": "Remove",
+    "actionsFor": "More for {{name}}",
+    "removeLinkConfirm": "Remove {{name}}? Wenlan deletes its saved copy of this link and can’t bring it back. The link itself is not touched.",
+    "removeLinkFailed": "Couldn’t remove the link. Try again."
   },
   common: {
     close: "Close",
@@ -3137,6 +3141,10 @@ const en = {
     filterConnections: "Filter connections",
     moreConnections: "Show more",
     openDetails: "Open details",
+    topicArchived: "{{name}} archived",
+    undo: "Undo",
+    undoFailed: "Couldn’t put it back. Find it under View archived topics.",
+    archiveFailed: "Couldn’t archive this topic. Try again.",
     openMindMap: "Mind map",
 
     searchPlaceholder: "Filter nodes",
@@ -4621,7 +4629,11 @@ const zhHans = {
     "supportedFiles": "支持的文件：PDF、Markdown 和 TXT。",
     "noMatches": "没有匹配的来源",
     "noMatchesBody": "试试其他搜索词，或显示所有来源类型。",
-    "clearFilters": "清除搜索与筛选"
+    "clearFilters": "清除搜索与筛选",
+    "remove": "移除",
+    "actionsFor": "{{name}} 的更多操作",
+    "removeLinkConfirm": "要移除 {{name}} 吗？文澜会删掉这个链接保存的副本，无法恢复。链接本身不受影响。",
+    "removeLinkFailed": "没能移除这个链接，请再试一次。"
   },
   common: {
     close: "关闭",
@@ -7436,6 +7448,10 @@ const zhHans = {
     filterConnections: "筛选关联",
     moreConnections: "显示更多",
     openDetails: "打开详情",
+    topicArchived: "已归档“{{name}}”",
+    undo: "撤销",
+    undoFailed: "没能恢复。请在“查看已归档主题”里找到它。",
+    archiveFailed: "没能归档这个主题，请再试一次。",
     openMindMap: "思维导图",
 
     searchPlaceholder: "筛选节点",
@@ -8895,7 +8911,11 @@ const zhHant = {
     "supportedFiles": "支援的檔案：PDF、Markdown 與 TXT。",
     "noMatches": "沒有符合的來源",
     "noMatchesBody": "試試其他搜尋詞，或顯示所有來源類型。",
-    "clearFilters": "清除搜尋與篩選"
+    "clearFilters": "清除搜尋與篩選",
+    "remove": "移除",
+    "actionsFor": "{{name}} 的更多操作",
+    "removeLinkConfirm": "要移除 {{name}} 嗎？文瀾會刪掉這個連結儲存的副本，無法復原。連結本身不受影響。",
+    "removeLinkFailed": "沒能移除這個連結，請再試一次。"
   },
   common: {
     close: "關閉",
@@ -11710,6 +11730,10 @@ const zhHant = {
     filterConnections: "篩選關聯",
     moreConnections: "顯示更多",
     openDetails: "開啟詳情",
+    topicArchived: "已歸檔「{{name}}」",
+    undo: "復原",
+    undoFailed: "沒能復原。請在「查看已歸檔主題」裡找到它。",
+    archiveFailed: "沒能歸檔這個主題，請再試一次。",
     openMindMap: "心智圖",
 
     searchPlaceholder: "篩選節點",

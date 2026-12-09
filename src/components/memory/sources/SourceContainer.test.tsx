@@ -77,7 +77,7 @@ describe("Sources containers", () => {
   it("switches a synced source to import-once from its Info panel", async () => {
     vi.mocked(setSourceFollowChanges).mockResolvedValue({ ...source, status: "Paused" });
     renderLibrary();
-    fireEvent.click(await screen.findByRole("button", { name: /Vault|vault-1/i }));
+    fireEvent.click(await screen.findByRole("button", { name: /^(?!More for).*(Vault|vault-1)/i }));
     const toggle = await screen.findByRole("button", { name: "Keep in sync" });
     expect(toggle).toHaveAttribute("aria-pressed", "true");
     expect(screen.getByText(/Checked for changes about every 30 seconds/)).toBeInTheDocument();
@@ -88,7 +88,7 @@ describe("Sources containers", () => {
   it("shows an import-once source as imported once with Refresh still available", async () => {
     vi.mocked(listRegisteredSources).mockResolvedValue([{ ...source, status: "Paused" }]);
     renderLibrary();
-    fireEvent.click(await screen.findByRole("button", { name: /Vault|vault-1/i }));
+    fireEvent.click(await screen.findByRole("button", { name: /^(?!More for).*(Vault|vault-1)/i }));
     expect(await screen.findByRole("button", { name: "Keep in sync" })).toHaveAttribute("aria-pressed", "false");
     expect(screen.getByText("Imported once")).toBeInTheDocument();
     expect(screen.getByText(/Later changes wait until you Refresh/)).toBeInTheDocument();
@@ -103,7 +103,7 @@ describe("Sources containers", () => {
       : [{ name: "Nested", isDirectory: true }]);
     renderLibrary();
 
-    fireEvent.click(await screen.findByRole("button", { name: /Vault|vault-1/i }));
+    fireEvent.click(await screen.findByRole("button", { name: /^(?!More for).*(Vault|vault-1)/i }));
     expect(await screen.findByText("Projects")).toBeInTheDocument();
     const info = await screen.findByText(/Wenlan changes your notes only when you accept/);
     expect(info).toBeInTheDocument();
@@ -130,7 +130,7 @@ describe("Sources containers", () => {
     vi.mocked(readSourceDir).mockRejectedValueOnce(new Error("unreadable")).mockResolvedValue([{ name: "Recovered", isDirectory: true }]);
     vi.mocked(readSourceText).mockRejectedValue(new Error("is a directory"));
     renderLibrary();
-    fireEvent.click(await screen.findByRole("button", { name: /Vault|vault-1/i }));
+    fireEvent.click(await screen.findByRole("button", { name: /^(?!More for).*(Vault|vault-1)/i }));
 
     expect(await screen.findByRole("alert")).toHaveTextContent(/Could not read this folder|sourceContainer\.folderReadError/);
     fireEvent.click(screen.getByRole("button", { name: /Try again|retryFolder/ }));
@@ -245,7 +245,7 @@ describe("Sources containers", () => {
     ]);
     renderLibrary();
 
-    fireEvent.click(await screen.findByRole("button", { name: /Vault|vault-1/i }));
+    fireEvent.click(await screen.findByRole("button", { name: /^(?!More for).*(Vault|vault-1)/i }));
     fireEvent.click(await screen.findByRole("button", { name: /notes\.md/ }));
     expect(await screen.findByText("Entire local file, including later paragraphs.")).toBeInTheDocument();
     expect(readSourceText).toHaveBeenCalledWith("/notes/Vault/notes.md");
@@ -259,7 +259,7 @@ describe("Sources containers", () => {
     vi.mocked(listUnreadableFiles).mockResolvedValue(["/notes/Vault/scan.pdf", "/notes/Vault/blank.txt"]);
     renderLibrary();
 
-    fireEvent.click(await screen.findByRole("button", { name: /Vault|vault-1/i }));
+    fireEvent.click(await screen.findByRole("button", { name: /^(?!More for).*(Vault|vault-1)/i }));
     expect(await screen.findByRole("button", { name: /scan\.pdf/ })).toHaveTextContent("Couldn’t read this file");
     expect(listUnreadableFiles).toHaveBeenCalledWith("vault-1");
 

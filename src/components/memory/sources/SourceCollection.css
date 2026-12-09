@@ -9,3 +9,16 @@
 .source-collection-breadcrumbs button:hover { background: var(--mem-hover); color: var(--mem-text); }
 .source-collection-breadcrumbs [aria-current="page"] { color: var(--mem-text); font-weight: 500; }
 .source-collection-breadcrumbs button:focus-visible { outline: 2px solid var(--mem-accent-indigo); outline-offset: 2px; }
+
+/* A row's ⋯ menu sits at the row's right edge, beside the row button. */
+.source-collection-item { position: relative; min-width: 0; }
+.source-collection-item--menu .source-library-row { padding-right: 48px; }
+.source-library-list[data-lens="cards"] .source-collection-item--menu .source-library-row { padding-right: 16px; }
+.source-collection-item--menu .source-collection-chevron { margin-right: 4px; }
+.source-row-menu-anchor { position: absolute; top: 10px; right: 8px; }
+.source-library-list[data-lens="cards"] .source-row-menu-anchor { top: 8px; right: 8px; }
+.source-row-menu-trigger { width: 28px; height: 28px; border: 0; background: transparent; color: var(--mem-text-secondary); cursor: pointer; }
+.source-row-menu { position: absolute; top: 32px; right: 0; z-index: 20; min-width: 132px; padding: 4px; display: grid; }
+.source-row-menu button { border: 0; border-radius: var(--mem-r-6, 6px); background: transparent; color: var(--mem-text); cursor: pointer; font: 400 var(--mem-text-control, 13px)/1.2 var(--mem-font-body); padding: 8px 10px; text-align: left; }
+.source-row-menu button:hover, .source-row-menu button:focus-visible { background: var(--mem-hover); outline: none; }
+.source-row-menu .source-row-menu-danger { color: var(--mem-status-warning-text); }

@@ -724,6 +724,32 @@ impl WenlanClient {
             .await
     }
 
+    /// DELETE /api/spaces/{name} — remove the Space. Its pages and memories stay, unfiled.
+    pub async fn delete_space(&self, name: &str) -> Result<()> {
+        self.delete_segments(&["api", "spaces", name]).await
+    }
+
+    /// DELETE /api/sources/{id} — stop reading a source. What it already
+    /// brought in stays.
+    pub async fn remove_source(&self, id: &str) -> Result<()> {
+        self.delete_segments(&["api", "sources", id]).await
+    }
+
+    /// DELETE the URL made of `segments` (each one escaped), treating any 2xx as success.
+    async fn delete_segments(&self, segments: &[&str]) -> Result<()> {
+        let mut url = reqwest::Url::parse(&self.base_url).context("parsing the daemon URL")?;
+        url.path_segments_mut()
+            .map_err(|_| anyhow::anyhow!("the daemon URL cannot take a path"))?
+            .pop_if_empty()
+            .extend(segments.iter().copied());
+        let url = String::from(url);
+        let resp = self
+            .send(self.http.delete(&url), &format!("DELETE {url} failed"))
+            .await?;
+        ensure_ok(resp, &url).await?;
+        Ok(())
+    }
+
     /// POST /api/spaces/{from}/move-to/{to} — bulk reassign memories from one space to another.
     pub async fn move_space(&self, from: &str, to: &str) -> Result<usize> {
         let url = format!("{}/api/spaces/{}/move-to/{}", self.base_url, from, to);
