@@ -1374,7 +1374,7 @@ fn removal_plan(
             .flatten()
     });
     let tool_name = if shared {
-        "Codex shared folders"
+        "the shared skills folder"
     } else {
         named.map_or("your AI tool", |target| target.tool.display_name())
     };
@@ -2798,7 +2798,7 @@ mod tests {
         assert_eq!(
             plan.lines,
             [
-                "Deletes the folder forget from Codex shared folders.",
+                "Deletes the folder forget from the shared skills folder.",
                 "/home/me/.agents/skills/forget",
                 "/home/me/.codex/skills/forget"
             ]

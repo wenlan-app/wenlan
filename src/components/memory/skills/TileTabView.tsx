@@ -113,9 +113,7 @@ function RemoveSkill({ name, tool, getPlan, onRemoved }: {
       }
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      setPreviewError(message.includes("cannot yet list every tool folder")
-        ? t("rulesSetup.skillList.removePreviewSavedSourceFailed")
-        : t("rulesSetup.skillList.removePreviewFailed", { message }));
+      setPreviewError(t("rulesSetup.skillList.removePreviewFailed", { message }));
     } finally {
       setChecking(false);
     }

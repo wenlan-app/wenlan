@@ -236,6 +236,10 @@ struct Records {
     /// Removals an earlier Wenlan copied into the record (format 1).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     copied: Vec<CopiedRemoval<B64>>,
+    /// Malformed individual entries are retained verbatim so one bad record
+    /// cannot block valid removals or cause an unowned recovery area to sweep.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    invalid: Vec<serde_json::Value>,
 }
 
 impl Records {
@@ -250,7 +254,7 @@ impl Records {
     }
 
     fn is_empty(&self) -> bool {
-        self.removed.is_empty() && self.copied.is_empty()
+        self.removed.is_empty() && self.copied.is_empty() && self.invalid.is_empty()
     }
 }
 
@@ -282,27 +286,53 @@ fn removal_has_terminal_layout(
     }
     let mut all_set_aside = true;
     let mut all_returned = true;
+    let mut all_absent = true;
     for copy in &removed.copies {
         let source = home.read(&copy.folder, true);
         let aside = root.read(&copy.aside, true);
         match (source, aside) {
-            (Ok(Snapshot::Absent), Ok(Snapshot::Directory { .. })) => all_returned = false,
-            (Ok(Snapshot::Directory { .. }), Ok(Snapshot::Absent)) => all_set_aside = false,
+            (Ok(Snapshot::Absent), Ok(Snapshot::Directory { .. })) => {
+                all_returned = false;
+                all_absent = false;
+            }
+            (Ok(Snapshot::Directory { .. }), Ok(Snapshot::Absent)) => {
+                all_set_aside = false;
+                all_absent = false;
+            }
+            (Ok(Snapshot::Absent), Ok(Snapshot::Absent)) => {
+                all_set_aside = false;
+                all_returned = false;
+                if has_partial_recovery_quarantine(home, copy).unwrap_or(true) {
+                    all_absent = false;
+                }
+                let displaced = partial_recovery_path(copy);
+                let recovery_live = displaced.with_extension("recovery-live");
+                if !matches!(home.read(&displaced, true), Ok(Snapshot::Absent))
+                    || !matches!(home.read(&recovery_live, true), Ok(Snapshot::Absent))
+                {
+                    all_absent = false;
+                }
+            }
             _ => return false,
         }
     }
     (all_set_aside && removed.complete != Some(false))
         || (all_returned && matches!(removed.held, Held::Local { .. }))
+        || (all_absent && held_bytes_absent(root, &area, &removed.held))
 }
 
-#[derive(Deserialize)]
-struct RecordFormat {
-    format: u32,
-}
-
-#[derive(Deserialize)]
-struct CopiedRecords {
-    removed: Vec<CopiedRemoval<B64>>,
+fn held_bytes_absent(root: &FileRoot, area: &Path, held: &Held<Hash>) -> bool {
+    if !matches!(held, Held::Adopted { .. }) {
+        return true;
+    }
+    let held = area.join(HELD);
+    match root.read(&held, true) {
+        Ok(Snapshot::Absent) => true,
+        Ok(Snapshot::Directory { .. }) => root
+            .children(&held)
+            .is_ok_and(|children| children.is_empty()),
+        _ => false,
+    }
 }
 
 fn map_snapshot<From, To>(
@@ -496,8 +526,11 @@ fn check_expected_folders(
     if has_shared && !include_shared {
         return refuse("Confirm the shared skills folder before removing it.".into());
     }
-    let expected = expected
-        .ok_or_else(|| RemoveRefused("Check the skill folders before removing it.".into()))?;
+    let expected = expected.ok_or_else(|| {
+        RemoveRefused(
+            "Open the skill to check its folders, then rerun `wenlan skills remove <name>`.".into(),
+        )
+    })?;
     let actual = candidate_folders(paths.iter().cloned());
     let mut expected = expected.to_vec();
     expected.sort();
@@ -554,14 +587,7 @@ pub(crate) fn is_skill_name(name: &str) -> bool {
     matches!(parts.next(), Some(Component::Normal(part)) if part == name) && parts.next().is_none()
 }
 
-fn validate_stored_copy(
-    id: &str,
-    name: &str,
-    tool: &str,
-    folder: &Path,
-    location: &Path,
-    home: &Path,
-) -> Result<()> {
+fn validate_stored_copy(id: &str, name: &str, tool: &str, folder: &Path) -> Result<()> {
     area(id)?;
     ensure!(is_skill_name(name), "{RECORD} names a skill wrongly");
     let target = personal_target(tool).context("{RECORD} names an unknown tool")?;
@@ -571,28 +597,17 @@ fn validate_stored_copy(
             .any(|root| folder == Path::new(root).join(name)),
         "{RECORD} names a tool folder wrongly"
     );
-    ensure!(
-        location == home.join(folder),
-        "{RECORD} names a tool location wrongly"
-    );
     Ok(())
 }
 
-fn validate_set_aside(removed: &SetAsideRemoval, home: &Path) -> Result<()> {
+fn validate_set_aside(removed: &SetAsideRemoval) -> Result<()> {
     let root = area(&removed.id)?;
     ensure!(
         is_skill_name(&removed.name),
         "{RECORD} names a skill wrongly"
     );
     for (index, copy) in removed.copies.iter().enumerate() {
-        validate_stored_copy(
-            &removed.id,
-            &removed.name,
-            &copy.tool,
-            &copy.folder,
-            &copy.location,
-            home,
-        )?;
+        validate_stored_copy(&removed.id, &removed.name, &copy.tool, &copy.folder)?;
         ensure!(
             copy.aside == root.join(index.to_string()),
             "{RECORD} names a recovery folder wrongly"
@@ -601,21 +616,14 @@ fn validate_set_aside(removed: &SetAsideRemoval, home: &Path) -> Result<()> {
     Ok(())
 }
 
-fn validate_copied<Content>(removed: &CopiedRemoval<Content>, home: &Path) -> Result<()> {
+fn validate_copied<Content>(removed: &CopiedRemoval<Content>) -> Result<()> {
     area(&removed.id)?;
     ensure!(
         is_skill_name(&removed.name),
         "{RECORD} names a skill wrongly"
     );
     for copy in &removed.copies {
-        validate_stored_copy(
-            &removed.id,
-            &removed.name,
-            &copy.tool,
-            &copy.folder,
-            &copy.location,
-            home,
-        )?;
+        validate_stored_copy(&removed.id, &removed.name, &copy.tool, &copy.folder)?;
         ensure!(
             matches!(
                 copy.entries.get(&copy.folder),
@@ -1313,37 +1321,128 @@ impl Setup {
     }
 
     fn read_removed(&self, root: &FileRoot) -> Result<(Snapshot, Records)> {
-        let seen = root.read(Path::new(RECORD), false)?;
-        let records = match &seen {
-            Snapshot::Absent => Records {
-                format: RECORD_FORMAT,
-                ..Records::default()
-            },
-            Snapshot::File { bytes, .. } => {
-                let unreadable = || format!("Cannot read {RECORD}");
-                let format: RecordFormat =
-                    serde_json::from_slice(bytes).with_context(unreadable)?;
-                match format.format {
-                    RECORD_FORMAT => serde_json::from_slice(bytes).with_context(unreadable)?,
-                    COPIED_FORMAT => {
-                        let copied: CopiedRecords =
-                            serde_json::from_slice(bytes).with_context(unreadable)?;
-                        Records {
-                            format: RECORD_FORMAT,
-                            removed: Vec::new(),
-                            copied: copied.removed,
+        let seen = root.read(Path::new(RECORD), false).map_err(|_| {
+            RemoveRefused(
+                "Wenlan cannot read its skill-removal recovery list. Leave it in place and try again.".into(),
+            )
+        })?;
+        let mut records = Records {
+            format: RECORD_FORMAT,
+            ..Records::default()
+        };
+        let Snapshot::File { bytes, .. } = &seen else {
+            ensure!(
+                seen == Snapshot::Absent,
+                "Wenlan cannot read its skill-removal recovery list. Leave it in place and try again."
+            );
+            return Ok((seen, records));
+        };
+        let document: serde_json::Value = serde_json::from_slice(bytes).map_err(|_| {
+            RemoveRefused(
+                "Wenlan cannot read its skill-removal recovery list. Leave it in place and try again.".into(),
+            )
+        })?;
+        let format = document
+            .get("format")
+            .and_then(serde_json::Value::as_u64)
+            .ok_or_else(|| {
+                RemoveRefused(
+                    "Wenlan cannot read its skill-removal recovery list. Leave it in place and try again.".into(),
+                )
+            })?;
+        ensure!(
+            format == u64::from(RECORD_FORMAT) || format == u64::from(COPIED_FORMAT),
+            "This skill-removal recovery list needs a newer version of Wenlan. Update Wenlan and try again."
+        );
+        let format = u32::try_from(format).map_err(|_| {
+            RemoveRefused(
+                "Wenlan cannot read its skill-removal recovery list. Leave it in place and try again.".into(),
+            )
+        })?;
+        if let Some(invalid) = document.get("invalid") {
+            if let Some(invalid) = invalid.as_array() {
+                if !invalid.is_empty() {
+                    tracing::warn!(
+                        count = invalid.len(),
+                        "Malformed skill-removal recovery entries remain isolated and preserved"
+                    );
+                }
+                records.invalid.extend(invalid.iter().cloned());
+            } else {
+                tracing::warn!(
+                    "Malformed skill-removal recovery entries remain isolated and preserved"
+                );
+                records.invalid.push(invalid.clone());
+            }
+        }
+        let entries = document
+            .get("removed")
+            .and_then(serde_json::Value::as_array);
+        if let Some(entries) = entries {
+            if format == COPIED_FORMAT {
+                for entry in entries {
+                    match serde_json::from_value::<CopiedRemoval<B64>>(entry.clone()) {
+                        Ok(mut removed) if validate_copied(&removed).is_ok() => {
+                            for copy in &mut removed.copies {
+                                copy.location = self.home.join(&copy.folder);
+                            }
+                            records.copied.push(removed);
+                        }
+                        _ => {
+                            tracing::warn!(
+                                "Ignoring one malformed skill-removal recovery entry; its data is preserved"
+                            );
+                            records.invalid.push(entry.clone());
                         }
                     }
-                    _ => bail!("{RECORD} was written by a newer Wenlan"),
+                }
+            } else {
+                for entry in entries {
+                    match serde_json::from_value::<SetAsideRemoval>(entry.clone()) {
+                        Ok(mut removed) if validate_set_aside(&removed).is_ok() => {
+                            for copy in &mut removed.copies {
+                                copy.location = self.home.join(&copy.folder);
+                            }
+                            records.removed.push(removed);
+                        }
+                        _ => {
+                            tracing::warn!(
+                                "Ignoring one malformed skill-removal recovery entry; its data is preserved"
+                            );
+                            records.invalid.push(entry.clone());
+                        }
+                    }
                 }
             }
-            _ => bail!("{RECORD} is not a file"),
-        };
-        for removed in &records.removed {
-            validate_set_aside(removed, &self.home)?;
+        } else if let Some(raw) = document.get("removed") {
+            records.invalid.push(raw.clone());
+        } else {
+            tracing::warn!(
+                "Skill-removal recovery list has no entries array; preserving it unchanged"
+            );
+            records.invalid.push(document.clone());
         }
-        for removed in &records.copied {
-            validate_copied(removed, &self.home)?;
+        if format == RECORD_FORMAT {
+            if let Some(entries) = document.get("copied").and_then(serde_json::Value::as_array) {
+                for entry in entries {
+                    match serde_json::from_value::<CopiedRemoval<B64>>(entry.clone()) {
+                        Ok(mut removed) if validate_copied(&removed).is_ok() => {
+                            for copy in &mut removed.copies {
+                                copy.location = self.home.join(&copy.folder);
+                            }
+                            records.copied.push(removed);
+                        }
+                        _ => {
+                            tracing::warn!(
+                                "Ignoring one malformed skill-removal recovery entry; its data is preserved"
+                            );
+                            records.invalid.push(entry.clone());
+                        }
+                    }
+                }
+            } else if let Some(raw) = document.get("copied") {
+                records.invalid.push(raw.clone());
+            }
         }
         Ok((seen, records))
     }
@@ -2227,6 +2326,13 @@ impl Setup {
 /// Deletes every set-aside folder no record points to: a removal past its
 /// time, undone, or refused. One that won't go is tried again next time.
 fn sweep(root: &FileRoot, records: &Records) {
+    if !records.invalid.is_empty() {
+        tracing::warn!(
+            count = records.invalid.len(),
+            "Malformed removed skill records are preserved; recovery folders are not swept"
+        );
+        return;
+    }
     let live: BTreeSet<PathBuf> = records
         .removed
         .iter()
@@ -2312,6 +2418,52 @@ mod tests {
             shared,
             Some(&folders),
         )
+    }
+
+    #[test]
+    fn ux_skill_42_missing_expected_folders_tells_the_person_how_to_retry() {
+        let f = Fixture::plain();
+        skill(&f, MUSE);
+        let before = f.entries("");
+        let words = refused(f.setup.remove_local_skill(
+            &f.setup.data.join("registry"),
+            "forget",
+            None,
+            false,
+            None,
+        ));
+        assert!(
+            words.contains("Open the skill to check its folders"),
+            "{words}"
+        );
+        assert!(words.contains("wenlan skills remove <name>"), "{words}");
+        assert_eq!(f.entries(""), before);
+        assert!(f.setup.removed_lines().unwrap().is_empty());
+    }
+
+    #[test]
+    fn ux_skill_42_recorded_location_is_display_only() {
+        let f = Fixture::plain();
+        skill(&f, MUSE);
+        let removed = remove(&f, None).unwrap().unwrap();
+        let id = removed.undo_id.unwrap();
+        let outside = f.setup.data.parent().unwrap().join("outside");
+        let record_path = f.setup.data.join(RECORD);
+        let mut record: serde_json::Value =
+            serde_json::from_slice(&fs::read(&record_path).unwrap()).unwrap();
+        record["removed"][0]["copies"][0]["location"] =
+            outside.join("SKILL.md").display().to_string().into();
+        fs::write(&record_path, serde_json::to_vec(&record).unwrap()).unwrap();
+
+        let lines = f.setup.removed_lines().unwrap();
+        assert_eq!(lines.len(), 1);
+        assert_eq!(
+            lines[0].folders,
+            vec![f.setup.home.join(MUSE).display().to_string()]
+        );
+        f.setup.undo_removed_skill(&id).unwrap();
+        assert!(f.setup.home.join(MUSE).is_dir());
+        assert!(!outside.exists());
     }
 
     #[test]
@@ -2480,7 +2632,7 @@ mod tests {
     }
 
     #[test]
-    fn ux_skill_42_expired_records_with_tampered_paths_are_refused_unchanged() {
+    fn ux_skill_42_tampered_record_is_isolated_from_valid_removals() {
         for (field, value) in [
             ("folder", "../outside"),
             ("folder", "../../outside"),
@@ -2491,7 +2643,13 @@ mod tests {
         ] {
             let f = Fixture::plain();
             skill(&f, MUSE);
-            let removed = remove(&f, None).unwrap().unwrap();
+            skill(&f, ".codex/skills/forget");
+            let invalid_id = remove(&f, Some("codexcli"))
+                .unwrap()
+                .unwrap()
+                .undo_id
+                .unwrap();
+            let valid_id = remove(&f, None).unwrap().unwrap().undo_id.unwrap();
             let record_path = f.setup.data.join(RECORD);
             let mut record: serde_json::Value =
                 serde_json::from_slice(&fs::read(&record_path).unwrap()).unwrap();
@@ -2499,22 +2657,30 @@ mod tests {
                 record["removed"][0][field] = value.into();
             } else {
                 record["removed"][0]["copies"][0][field] = value.into();
-                record["removed"][0]["at"] = 1.into();
             }
+            let invalid_entry = record["removed"][0].clone();
             fs::write(&record_path, serde_json::to_vec(&record).unwrap()).unwrap();
-            let record_bytes = fs::read(&record_path).unwrap();
-            let aside = f.setup.data.join(AREA).join(
-                area(removed.undo_id.as_deref().unwrap())
-                    .unwrap()
-                    .file_name()
-                    .unwrap(),
+            let aside = f
+                .setup
+                .data
+                .join(AREA)
+                .join(area(&invalid_id).unwrap().file_name().unwrap());
+            let lines = f.setup.removed_lines().unwrap();
+            assert_eq!(lines.len(), 1, "{field}={value}");
+            assert_eq!(lines[0].id, valid_id);
+
+            f.setup.undo_removed_skill(&valid_id).unwrap();
+            skill(&f, ".claude/skills/forget");
+            let next = remove(&f, Some("claudecode")).unwrap().unwrap();
+            assert!(next.undo_id.is_some(), "valid removal blocked by {field}");
+
+            let rewritten: serde_json::Value =
+                serde_json::from_slice(&fs::read(&record_path).unwrap()).unwrap();
+            assert_eq!(rewritten["invalid"], serde_json::json!([invalid_entry]));
+            assert!(
+                aside.is_dir(),
+                "invalid recovery area was swept: {field}={value}"
             );
-            let folder_before = f.entries(MUSE);
-            let area_before = fs::read_dir(&aside).unwrap().count();
-            assert!(f.setup.removed_lines().is_err(), "{field}={value}");
-            assert_eq!(fs::read(&record_path).unwrap(), record_bytes);
-            assert_eq!(fs::read_dir(&aside).unwrap().count(), area_before);
-            assert_eq!(f.entries(MUSE), folder_before);
         }
     }
 
@@ -3143,13 +3309,12 @@ mod tests {
     }
 
     #[test]
-    fn ux_skill_42_an_expired_removal_with_a_missing_setaside_copy_stays_recoverable() {
+    fn ux_skill_42_an_expired_removal_with_a_missing_setaside_copy_expires() {
         let f = Fixture::plain();
         skill(&f, MUSE);
         skill(&f, ".config/muse/skills/other");
-        let first_id = remove(&f, None).unwrap().expect("removed").undo_id.unwrap();
-        let second_id = f
-            .setup
+        remove(&f, None).unwrap().expect("removed");
+        f.setup
             .remove_local_skill(
                 &f.setup.data.join("registry"),
                 "other",
@@ -3163,20 +3328,10 @@ mod tests {
                 ),
             )
             .unwrap()
-            .expect("removed")
-            .undo_id
-            .unwrap();
+            .expect("removed");
         let areas = set_aside(&f);
         assert_eq!(areas.len(), 2);
         // One set-aside folder is already gone: the other still goes.
-        let ids = [first_id, second_id];
-        let missing_id = ids
-            .iter()
-            .find(|id| f.setup.data.join(area(id).unwrap()) == areas[1])
-            .expect("the damaged area belongs to a recorded removal");
-        let missing_id = missing_id.clone();
-        let removed_later_id = ids.iter().find(|id| *id != &missing_id).unwrap();
-        let removed_later_id = removed_later_id.clone();
         fs::remove_dir_all(areas[1].join("0")).unwrap();
 
         age(&f, 13);
@@ -3187,13 +3342,9 @@ mod tests {
             "both recovery areas remain before expiry"
         );
         age(&f, 15);
-        let remaining = f.setup.removed_lines().unwrap();
-        assert_eq!(remaining.len(), 1);
-        assert_eq!(remaining[0].id, missing_id);
-        assert!(remaining[0].recovery_pending);
-        assert_ne!(remaining[0].id, removed_later_id);
-        assert_eq!(set_aside(&f), vec![areas[1].clone()]);
-        assert!(f.setup.data.join(RECORD).is_file());
+        assert!(f.setup.removed_lines().unwrap().is_empty());
+        assert!(set_aside(&f).is_empty());
+        assert!(!f.setup.data.join(RECORD).exists());
     }
 
     #[test]
@@ -3231,7 +3382,7 @@ mod tests {
     }
 
     #[test]
-    fn ux_skill_42_an_expired_record_stays_when_both_skill_copies_are_missing() {
+    fn ux_skill_42_an_expired_record_expires_when_both_skill_copies_are_missing() {
         let f = Fixture::plain();
         skill(&f, MUSE);
         let removed = remove(&f, None).unwrap().expect("removed");
@@ -3243,11 +3394,59 @@ mod tests {
         fs::remove_dir_all(recovery.join("0")).unwrap();
         age(&f, 15);
 
+        assert!(f.setup.removed_lines().unwrap().is_empty());
+        assert!(!f.setup.data.join(RECORD).exists());
+        assert!(!recovery_path.exists());
+    }
+
+    #[test]
+    fn ux_skill_42_absent_copies_with_a_recovery_quarantine_stay_recoverable() {
+        let f = Fixture::plain();
+        skill(&f, MUSE);
+        let removed = remove(&f, None).unwrap().expect("removed");
+        let id = removed.undo_id.unwrap();
+        let record: serde_json::Value =
+            serde_json::from_slice(&fs::read(f.setup.data.join(RECORD)).unwrap()).unwrap();
+        let copy: SetAside =
+            serde_json::from_value(record["removed"][0]["copies"][0].clone()).unwrap();
+        let recovery = f.setup.data.join(area(&id).unwrap());
+        fs::remove_dir_all(recovery.join("0")).unwrap();
+        let quarantine = partial_recovery_quarantine(&copy);
+        fs::create_dir_all(f.setup.home.join(&quarantine)).unwrap();
+        fs::write(f.setup.home.join(&quarantine).join("held.txt"), "keep\n").unwrap();
+        age(&f, 15);
+
         let lines = f.setup.removed_lines().unwrap();
         assert_eq!(lines.len(), 1);
         assert!(lines[0].recovery_pending);
         assert!(f.setup.data.join(RECORD).is_file());
-        assert!(recovery_path.is_dir());
+        assert!(recovery.is_dir());
+        assert!(f.setup.home.join(quarantine).is_dir());
+    }
+
+    #[test]
+    fn ux_skill_42_absent_tool_copies_do_not_expire_while_held_bytes_remain() {
+        let f = adopted();
+        let removed = remove_adopted(&f, "forget").unwrap().expect("removed");
+        let id = removed.undo_id.unwrap();
+        let recovery = f.setup.data.join(area(&id).unwrap());
+        let record: serde_json::Value =
+            serde_json::from_slice(&fs::read(f.setup.data.join(RECORD)).unwrap()).unwrap();
+        let copies: Vec<SetAside> =
+            serde_json::from_value(record["removed"][0]["copies"].clone()).unwrap();
+        assert!(!copies.is_empty());
+        for copy in copies {
+            fs::remove_dir_all(f.setup.data.join(copy.aside)).unwrap();
+        }
+        let held = recovery.join(HELD);
+        assert!(fs::read_dir(&held).unwrap().next().is_some());
+        age(&f, 15);
+
+        let lines = f.setup.removed_lines().unwrap();
+        assert_eq!(lines.len(), 1);
+        assert!(lines[0].recovery_pending);
+        assert!(recovery.is_dir());
+        assert!(fs::read_dir(&held).unwrap().next().is_some());
     }
 
     #[test]

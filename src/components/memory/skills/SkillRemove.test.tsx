@@ -186,20 +186,6 @@ describe("UX-SKILL-42: Remove asks first, in the words of the skill's kind", () 
     await waitFor(() => expect(removedLine("last30days")).toHaveTextContent("Folders: ~/.agents/skills/last30days, ~/.codex/skills/last30days"));
   });
 
-  it("UX-SKILL-42: an uncertain skill preview states the limitation and does not ask or remove", async () => {
-    const owner = createOwnerRulesFixture();
-    mountTab("last30days", async (command, args, clear) => {
-      if (command === "skills_remove_preview") throw new Error("Wenlan cannot yet list every tool folder this saved skill would remove. Review its destinations in wenlan rules status --sync before removing it.");
-      if (command === "skills_scan_local") return [{ name: "last30days", path: "~/.claude/skills/last30days", tool: "claudecode", description: "Skill" }];
-      return owner(command, args, clear);
-    });
-    await userEvent.click(await screen.findByRole("button", { name: "Remove" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("Wenlan can't verify every folder this skill would affect, so it wasn't removed.");
-    expect(screen.getByRole("alert")).not.toHaveTextContent("wenlan rules status --sync");
-    expect(ask).not.toHaveBeenCalled();
-    expect(calls("skills_remove")).toEqual([]);
-  });
-
   it("UX-SKILL-42: an installed copy takes precedence over a same-name personal skill and skips preflight", async () => {
     const owner = createOwnerRulesFixture();
     const answer: Answer = async (command, args, clear) => {
@@ -545,7 +531,7 @@ describe("UX-SKILL-42: after Remove the list says what went, with Undo", () => {
       return owner(command, args, clear);
     };
     mountList(answer, client);
-    expect(await screen.findByRole("alert")).toHaveTextContent("Wenlan couldn't finish removing last30days. Use Undo");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Wenlan couldn't finish removing last30days. Use Undo to restore what it can.");
     expect(screen.getByRole("button", { name: "Undo removing last30days" })).toBeInTheDocument();
   });
 
@@ -561,7 +547,9 @@ describe("UX-SKILL-42: after Remove the list says what went, with Undo", () => {
       return answer(command, args, clear);
     }, client);
     await userEvent.click(await screen.findByRole("button", { name: "Undo removing last30days" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("Undo can't restore last30days: This removal can no longer be undone.");
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Undo can't restore last30days: This removal can no longer be undone.");
+    expect(alert).not.toHaveTextContent("outside Undo");
     expect(removedLine("last30days")).not.toBeNull();
     expect(screen.queryByRole("button", { name: "Undo removing last30days" })).toBeNull();
   });
