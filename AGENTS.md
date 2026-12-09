@@ -69,28 +69,32 @@ selected explicitly with `-p wenlan-app`.
 
 ## Before a person sees it
 
-The maintainer found each of these himself on a change that had passed tests and
-review. Before reporting a change a person sees, the lead walks its screens on the
-real-setup copy and answers every line; the independent reviewer of the screenshots
-answers them again. A "no" is fixed first or stated in the report's first line.
+During the walk above, the lead answers each question for every changed screen, CLI
+output and AI-tool (MCP) reply, and the independent reviewer answers them again. A
+"no" is fixed first, or stated in the report right after the preview link. Where a
+rule in `docs/ux/spec.md` says otherwise, the spec wins.
 
-- Remove: can a person remove, undo or hide every item the screen shows, from where
-  it is shown? An outdated tile, card or row that cannot be removed is a bug.
-- Duplicates: is each thing shown and asked once? Check on the real-setup copy, where
-  the same skill or rule lives in several tools.
-- Numbers: does every cap, count and default ("show 4", "at most 3") come from the
-  maintainer's words or a measurement the PR cites? Otherwise show everything, or ask.
-  Do not add a limit, default or setting nobody asked for.
+- Remove: can a person remove, undo or hide each item they or an AI tool added, from
+  where it is shown? An outdated tile, card or row that cannot be removed is a bug.
+- Duplicates: is each thing shown and asked once? Check on the real-setup copy
+  (`scripts/real-data-copy.sh`), where the same skill or rule lives in several tools.
+- Numbers: does every cap and count ("show 4", "at most 3") come from the
+  maintainer's words or a measurement the PR cites? Otherwise show everything, or
+  ask. Is the change free of caps and settings nobody asked for?
 - Long lists: does a list that can outgrow one screen have search or a filter?
-- Navigation: is there one way back, and no two controls that do the same thing?
-- Cause: does each message name what actually happened and the right actor? Do not
-  say a tool was deleted when one file is missing.
-- Look: quiet borders and contrast, tiles or cards instead of row after row, nothing
-  on screen the person does not need.
-- Words: no internal ids, paths or jargon; no hardcoded tool name; no "Untitled";
-  English fits without wrapping or an ellipsis at 1280 and 2000 px wide.
-- Boards agents keep for him (the Director desk) match reality: every open PR and
-  preview is on it before the report is sent.
+- Navigation: is there one way back, and no two controls on one screen that do the
+  same thing?
+- Cause: does each message name what actually happened and the right actor? A tool
+  is not "deleted" when one file is missing.
+- Next step: does every error, refusal and empty result, in the terminal and in an
+  AI tool too, say what to do next without needing the app?
+- Look: are borders and contrast as quiet as the screens around it, and is everything
+  on screen something the person needs there?
+- Words: is the text free of internal ids, paths and jargon, of one tool's name in
+  copy meant for any tool, and of "Untitled"? Does English fit at the maintainer's
+  window widths, 1280 and 2000 px, as the spec's wrap rules allow?
+- Desk: is every open PR and preview of this work on the Director desk (the
+  maintainer's pinned status page, kept by leads) before the report is sent?
 
 ## Helper sessions
 
