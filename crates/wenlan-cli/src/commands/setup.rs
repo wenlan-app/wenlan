@@ -321,7 +321,7 @@ fn folder_answer(answer: &str, home: Option<&std::path::Path>) -> Option<std::pa
 fn print_browser_address() {
     println!(
         "Open Wenlan in your browser: {}",
-        super::web::browser_url(&origin_host_from_env())
+        wenlan_core::browser_open::browser_url(&origin_host_from_env(), None)
     );
     println!("Or run `wenlan open`.");
 }

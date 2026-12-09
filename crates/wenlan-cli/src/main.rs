@@ -51,7 +51,11 @@ enum Commands {
     /// Check whether Wenlan is running, and which Space this folder uses.
     Status,
     /// Open Wenlan in your browser.
-    Open,
+    Open {
+        /// Open a specific page, review, search, or capture.
+        #[arg(long, value_name = "TARGET")]
+        target: Option<wenlan_core::browser_open::OpenTarget>,
+    },
     /// Set Wenlan up and connect the AI tools on this computer; optionally a local model or an Anthropic key.
     Setup {
         /// Set up without a model or API key.
@@ -614,7 +618,7 @@ async fn dispatch(cli: Cli) -> anyhow::Result<ExitCode> {
         Commands::Status
             | Commands::Start
             | Commands::Stop
-            | Commands::Open
+            | Commands::Open { .. }
             | Commands::Background { .. }
             | Commands::Icon { .. }
             | Commands::Restart
@@ -867,7 +871,7 @@ async fn dispatch(cli: Cli) -> anyhow::Result<ExitCode> {
     let format = cli.format.resolve();
     match cli.command {
         Commands::Status => commands::status::run(&client, format, cli.quiet).await?,
-        Commands::Open => commands::web::run(&client).await?,
+        Commands::Open { target } => commands::web::run(&client, target.as_ref()).await?,
         Commands::Setup {
             basic,
             model,
@@ -1064,6 +1068,24 @@ mod catalog_tests {
     use super::Cli;
     use clap::CommandFactory;
     use std::collections::BTreeSet;
+
+    #[test]
+    fn open_target_is_validated_by_clap() {
+        use crate::Commands;
+        use clap::Parser;
+        use wenlan_core::browser_open::OpenTarget;
+        let cli = Cli::try_parse_from(["wenlan", "open", "--target", "page/abc-1"]).unwrap();
+        assert!(
+            matches!(cli.command, Commands::Open { target: Some(OpenTarget::Page(ref id)) } if id == "abc-1")
+        );
+        for invalid in ["page/", "page/a/b", "unknown"] {
+            assert!(Cli::try_parse_from(["wenlan", "open", "--target", invalid]).is_err());
+        }
+        assert!(matches!(
+            Cli::try_parse_from(["wenlan", "open"]).unwrap().command,
+            Commands::Open { target: None }
+        ));
+    }
 
     #[test]
     fn windows_uninstaller_cleanup_arguments_match_the_real_cli() {

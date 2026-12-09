@@ -95,6 +95,8 @@ import { createSpaceDetailCopy, createSpacesOverviewLabels } from "./navigation/
 import { activeNavigationForView, navigationForSection, type View } from "./navigation/viewState";
 import { ReviewEnvironmentBadge } from "./navigation/ReviewEnvironmentBadge";
 import QuickCaptureScrim from "./QuickCaptureScrim";
+import QuickCapture from "../QuickCapture";
+import { parseOpenTarget } from "../../web/openTarget";
 import { useResponsiveSidebar } from "./navigation/useResponsiveSidebar";
 import { SidebarResizeHandle } from "./navigation/SidebarResizeHandle";
 import { useAutoCompactSidebar } from "./navigation/useAutoCompactSidebar";
@@ -445,6 +447,7 @@ export default function Main({
   const reportPageDirty = useCallback((value: boolean) => { pageEditDirtyRef.current = value; setPageEditDirty(value); }, []);
   const reportPageSaving = useCallback((value: boolean) => { pageSavePendingRef.current = value; setPageSavePending(value); }, []);
   const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
+  const [webCaptureOpen, setWebCaptureOpen] = useState(false);
   const searchDialogOpenRef = useRef(mobileSearchOpen);
   searchDialogOpenRef.current = mobileSearchOpen;
   const [recentSearchItems, setRecentSearchItems] = useState<RecentSearchItem[]>([]);
@@ -1383,7 +1386,7 @@ export default function Main({
 
   // Cmd/Ctrl+K is delivered by App.tsx and opens the shared search dialog.
   useEffect(() => {
-    const unlisten = listen("focus-search", () => {
+    const focusSearch = () => {
       if (pageSavePending || isInputCompositionActive()) return;
       if (searchDialogOpenRef.current) {
         searchInputRef.current?.focus();
@@ -1392,9 +1395,20 @@ export default function Main({
       }
       selectSearchOnOpenRef.current = true;
       openSearchRef.current();
-    });
+    };
+    const unlisten = listen("focus-search", focusSearch);
+    if (web) {
+      const target = parseOpenTarget(window.location.hash);
+      if (target) {
+        window.history.replaceState(window.history.state, "", window.location.pathname + window.location.search);
+        if (target.kind === "page") navigateToRef.current({ kind: "page", pageId: target.pageId });
+        else if (target.kind === "review") navigateToRef.current({ kind: "distill-review" });
+        else if (target.kind === "search") focusSearch();
+        else setWebCaptureOpen(true);
+      }
+    }
     return () => { unlisten.then((f) => f()); };
-  }, [pageSavePending]);
+  }, [pageSavePending, web]);
 
   useEffect(() => {
     if (!mobileSearchOpen || !selectSearchOnOpenRef.current) return;
@@ -2115,6 +2129,7 @@ export default function Main({
       {!web && <PairingApprovalDialog currentSpace={contextSpace?.spaceName} />}
       {!web && <RemoteAccessNotifier />}
       {!web && <QuickCaptureScrim />}
+      {web && <QuickCapture isOpen={webCaptureOpen} onClose={() => setWebCaptureOpen(false)} />}
       <SearchModal
         open={mobileSearchOpen}
         query={displayedSearchQuery}

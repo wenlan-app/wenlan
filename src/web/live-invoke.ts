@@ -2058,7 +2058,7 @@ const PREVIEW_ONLY_HANDLERS = new Set([
 const NATIVE_ONLY_COMMANDS = new Set([
   "acknowledge_guarded_quit_request", "cancel_guarded_quit_request", "daemon_version_status",
   "dismiss_quick_capture", "get_startup_preflight_status", "is_run_at_login_enabled",
-  "local_setup_completed", "open_quick_capture", "position_quick_capture", "quick_capture",
+  "local_setup_completed", "open_quick_capture", "position_quick_capture",
   "quit_wenlan_full", "restart_daemon", "restart_daemon_to_move_pages", "set_editor_composing",
   "set_run_at_login", "set_traffic_lights_visible", "start_daemon_sidecar", "take_open_link",
   "take_remote_pairing_link", "tray_panel_daemon_state", "tray_panel_hide", "tray_panel_open_main",
@@ -2094,6 +2094,22 @@ const NATIVE_ONLY_COMMANDS = new Set([
  */
 const optional = (value: unknown) => (value === undefined ? null : value);
 export const WEB_HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
+  quick_capture: async (a) => {
+    const req = a.req as { content: string; title?: string; tags?: string[]; domain?: string; memory_type?: string };
+    const firstLine = req.content.split(/\r?\n/).map((line) => line.trim()).find(Boolean) ?? "Untitled";
+    const chars = Array.from(firstLine);
+    const title = req.title ?? (chars.length > 60 ? `${chars.slice(0, 60).join("")}...` : firstLine);
+    const metadata: Record<string, string> = { capture_source: "manual" };
+    if (req.tags) metadata.tags = req.tags.join(",");
+    if (req.domain) metadata.domain = req.domain;
+    if (req.memory_type) metadata.memory_type = req.memory_type;
+    const response: { chunks_created?: unknown } = await post("/api/ingest/memory", {
+      source: "memory", source_id: `manual_${crypto.randomUUID()}`, title,
+      content: req.content, tags: req.tags, metadata,
+    });
+    if (typeof response.chunks_created !== "number") throw new Error("Invalid capture response");
+    return response.chunks_created;
+  },
   // app/src/search.rs `update_profile`: the profile id is not sent.
   update_profile: (a) =>
     put("/api/profile", {

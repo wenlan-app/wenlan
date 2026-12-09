@@ -1,0 +1,223 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Shared browser addresses and private one-time-pass launcher.
+use std::time::Duration;
+#[cfg(unix)]
+use std::time::Instant;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum OpenTarget {
+    Page(String),
+    Review,
+    Search,
+    Capture,
+}
+
+impl std::str::FromStr for OpenTarget {
+    type Err = String;
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value {
+            "review" => Ok(Self::Review),
+            "search" => Ok(Self::Search),
+            "capture" => Ok(Self::Capture),
+            _ => match value.strip_prefix("page/") {
+                Some(id) if (1..=128).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-')) => Ok(Self::Page(id.to_owned())),
+                _ => Err("expected page/<id>, review, search, or capture; page IDs use 1–128 ASCII letters, numbers, '.', '_' or '-'".into()),
+            },
+        }
+    }
+}
+impl OpenTarget {
+    fn fragment(&self) -> String {
+        match self {
+            Self::Page(id) => format!("#/page/{id}"),
+            Self::Review => "#/review".into(),
+            Self::Search => "#/search".into(),
+            Self::Capture => "#/capture".into(),
+        }
+    }
+}
+pub fn browser_url(base_url: &str, target: Option<&OpenTarget>) -> String {
+    format!(
+        "{}/{}",
+        base_url.trim_end_matches('/'),
+        target.map(OpenTarget::fragment).unwrap_or_default()
+    )
+}
+pub fn browser_url_with_pass(base_url: &str, pass: &str, target: Option<&OpenTarget>) -> String {
+    format!(
+        "{}/?pass={pass}{}",
+        base_url.trim_end_matches('/'),
+        target.map(OpenTarget::fragment).unwrap_or_default()
+    )
+}
+const BROWSER_WAIT: Duration = Duration::from_secs(60);
+
+/// Unix: the address with the pass never goes on a command line, which
+/// other accounts on this computer can read (`/proc/*/cmdline`). It goes in
+/// a launcher file only this account can read, the browser opens the file,
+/// and the file is removed once the browser read it (at the latest when the
+/// pass runs out).
+#[cfg(unix)]
+pub fn open_with_pass(
+    url: &str,
+    open: impl FnOnce(&std::path::Path) -> std::io::Result<()>,
+) -> std::io::Result<bool> {
+    let launcher = Launcher::write(url)?;
+    open(launcher.path())?;
+    Ok(launcher.remove_once_read(BROWSER_WAIT))
+}
+
+/// Windows: the address goes to the browser directly. Another account
+/// without administrator rights cannot read this account's process command
+/// lines there, so the pass stays with this account.
+#[cfg(not(unix))]
+pub fn open_with_pass(
+    url: &str,
+    open: impl FnOnce(&std::path::Path) -> std::io::Result<()>,
+) -> std::io::Result<bool> {
+    open(std::path::Path::new(url))?;
+    Ok(true)
+}
+
+/// A small page, in a folder only this account can open (`0700`) and a file
+/// only it can read (`0600`), that moves the browser on to the address with
+/// the pass. Removed with its folder when dropped.
+#[cfg(unix)]
+struct Launcher {
+    folder: tempfile::TempDir,
+    file: std::path::PathBuf,
+}
+
+#[cfg(unix)]
+impl Launcher {
+    fn write(url: &str) -> std::io::Result<Self> {
+        use std::io::Write;
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        let folder = tempfile::Builder::new().prefix("wenlan-open-").tempdir()?;
+        std::fs::set_permissions(folder.path(), std::fs::Permissions::from_mode(0o700))?;
+        let file = folder.path().join("open-wenlan.html");
+        let mut out = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&file)?;
+        // The address is the daemon's own (a loopback host and port) and a
+        // hex pass: nothing in it needs escaping.
+        write!(
+            out,
+            "<!doctype html><meta charset=\"utf-8\"><meta name=\"referrer\" content=\"no-referrer\">\
+             <meta http-equiv=\"refresh\" content=\"0;url={url}\"><title>Wenlan</title>\
+             <p>Opening Wenlan\u{2026}</p>"
+        )?;
+        out.sync_all()?;
+        Ok(Self { folder, file })
+    }
+
+    fn path(&self) -> &std::path::Path {
+        &self.file
+    }
+
+    /// Wait until the browser read the file (its access time moves past the
+    /// time it was written), or `limit` passes, then remove it.
+    fn remove_once_read(self, limit: Duration) -> bool {
+        let started = Instant::now();
+        let mut was_read = false;
+        while started.elapsed() < limit {
+            let read = std::fs::metadata(&self.file)
+                .and_then(|meta| Ok(meta.accessed()? > meta.modified()?))
+                .unwrap_or(true);
+            if read {
+                // A moment for the browser to finish with it.
+                std::thread::sleep(Duration::from_millis(500));
+                was_read = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        drop(self.folder);
+        was_read
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    /// UX-SKILL-13: the launcher that carries the pass is readable only by
+    /// this account, says nothing but where to go, and is gone afterwards.
+    #[cfg(unix)]
+    #[test]
+    fn ux_skill_13_launcher_file_is_owner_only_and_removed() {
+        use std::os::unix::fs::PermissionsExt;
+        let url = super::browser_url_with_pass("http://127.0.0.1:7878", &"ab".repeat(32), None);
+        let launcher = super::Launcher::write(&url).unwrap();
+        let file = launcher.path().to_path_buf();
+        let folder = file.parent().unwrap().to_path_buf();
+        let mode =
+            |path: &std::path::Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&file), 0o600);
+        assert_eq!(mode(&folder), 0o700);
+        let page = std::fs::read_to_string(&file).unwrap();
+        assert!(page.contains(&format!("url={url}")), "{page}");
+        let started = std::time::Instant::now();
+        // This test read the file above, as a browser would.
+        assert!(launcher.remove_once_read(std::time::Duration::from_secs(5)));
+        assert!(started.elapsed() < std::time::Duration::from_secs(6));
+        assert!(!file.exists());
+        assert!(!folder.exists());
+    }
+
+    #[test]
+    fn ux_skill_13_browser_pass_address_opens_the_root_page() {
+        assert_eq!(
+            super::browser_url_with_pass("http://127.0.0.1:7878/", "ab", None),
+            "http://127.0.0.1:7878/?pass=ab"
+        );
+    }
+
+    /// No browser reads the launcher: `wenlan open` gives up at the limit,
+    /// says so, and leaves no folder behind.
+    #[cfg(unix)]
+    #[test]
+    fn a_launcher_nobody_reads_is_removed_when_the_wait_ends() {
+        let url = super::browser_url_with_pass("http://127.0.0.1:7878", "ab", None);
+        let launcher = super::Launcher::write(&url).unwrap();
+        let folder = launcher.path().parent().unwrap().to_path_buf();
+        let started = std::time::Instant::now();
+        assert!(!launcher.remove_once_read(std::time::Duration::from_secs(1)));
+        assert!(started.elapsed() < std::time::Duration::from_secs(3));
+        assert!(!folder.exists());
+    }
+
+    #[test]
+    fn target_parsing_and_url_fragments() {
+        use super::*;
+        for (input, fragment) in [
+            ("page/abc-1_.", "#/page/abc-1_."),
+            ("review", "#/review"),
+            ("search", "#/search"),
+            ("capture", "#/capture"),
+        ] {
+            let target: OpenTarget = input.parse().unwrap();
+            assert_eq!(
+                browser_url("http://localhost/", Some(&target)),
+                format!("http://localhost/{fragment}")
+            );
+            assert_eq!(
+                browser_url_with_pass("http://localhost", "abc", Some(&target)),
+                format!("http://localhost/?pass=abc{fragment}")
+            );
+        }
+        for invalid in [
+            "page/",
+            "page/a/b",
+            "page/a?b",
+            "page/é",
+            "other",
+            &format!("page/{}", "a".repeat(129)),
+        ] {
+            assert!(invalid.parse::<OpenTarget>().is_err(), "{invalid}");
+        }
+        assert!(format!("page/{}", "a".repeat(128))
+            .parse::<OpenTarget>()
+            .is_ok());
+    }
+}

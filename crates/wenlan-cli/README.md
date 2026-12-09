@@ -384,6 +384,10 @@ Open Wenlan in your browser.
 wenlan open [OPTIONS]
 ```
 
+Options:
+
+- `--target <TARGET>`: Open a specific page, review, search, or capture.
+
 ### `wenlan status`
 
 Check whether Wenlan is running, and which Space this folder uses.
@@ -1389,6 +1393,18 @@ Turn the menu bar or system tray icon on or off.
 ```text
 wenlan icon [OPTIONS] <COMMAND>
 ```
+
+#### `wenlan icon open-in`
+
+Choose where links from the icon open: the app, web, or the automatic default.
+
+```text
+wenlan icon open-in [OPTIONS] [TARGET]
+```
+
+Arguments:
+
+- `[TARGET]`: Omit to show the current destination. Possible values: `app`, `web`, `auto`.
 
 #### `wenlan icon on`
 

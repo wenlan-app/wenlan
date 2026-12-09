@@ -767,7 +767,16 @@ fn install_tray_icon(app: &tauri::AppHandle) -> tauri::Result<()> {
         let _ = tray.set_menu(Some(tray_menu));
         let handle_for_menu = app.clone();
         tray.on_menu_event(move |_tray, event| match event.id().as_ref() {
-            id if id == tray_menu_ids::SHOW => reveal_main_window(&handle_for_menu),
+            id if id == tray_menu_ids::SHOW => {
+                let app = handle_for_menu.clone();
+                tauri::async_runtime::spawn(async move {
+                    if let Err(e) =
+                        tray_panel::open_main(app, tray_panel::TrayPanelTarget::Home).await
+                    {
+                        log::warn!("[tray] could not show Wenlan: {e}");
+                    }
+                });
+            }
             id if id == tray_menu_ids::QUIT => quit_from_tray(&handle_for_menu),
             _ => {}
         });

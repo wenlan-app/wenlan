@@ -235,12 +235,21 @@ pub async fn tray_panel_set_height(app: AppHandle, height: f64) -> Result<(), St
     place(&app, &win)
 }
 
-/// Hide the panel, bring the main window forward and send it to `target`.
-#[tauri::command]
-pub async fn tray_panel_open_main(app: AppHandle, target: TrayPanelTarget) -> Result<(), String> {
-    if let Some(win) = app.get_webview_window(LABEL) {
-        hide(&win);
+fn browser_target(
+    target: &TrayPanelTarget,
+) -> Result<Option<wenlan_core::browser_open::OpenTarget>, String> {
+    use wenlan_core::browser_open::OpenTarget;
+    match target {
+        TrayPanelTarget::Home => Ok(None),
+        TrayPanelTarget::Page { page_id } => format!("page/{page_id}").parse().map(Some),
+        TrayPanelTarget::Review => Ok(Some(OpenTarget::Review)),
+        TrayPanelTarget::Search => Ok(Some(OpenTarget::Search)),
     }
+}
+
+/// Open the requested destination using the configured preference. Failures fall
+/// back to the main window so the tray always provides a way into Wenlan.
+pub async fn open_main(app: AppHandle, target: TrayPanelTarget) -> Result<(), String> {
     let state: tauri::State<'_, std::sync::Arc<tokio::sync::RwLock<crate::state::AppState>>> =
         app.state();
     let client = { state.read().await.client.clone() };
@@ -252,20 +261,41 @@ pub async fn tray_panel_open_main(app: AppHandle, target: TrayPanelTarget) -> Re
         .as_deref()
         == Some("web")
     {
-        let base = format!("{}/", client.base_url().trim_end_matches('/'));
-        if let Ok(pass) = client.browser_pass().await {
-            let url = format!("{base}?pass={}", pass.pass);
-            return tokio::task::spawn_blocking(move || open_private_browser(&url))
+        let browser_target = browser_target(&target)?;
+        let browser_result = match client.browser_pass().await {
+            Ok(pass) => {
+                let url = wenlan_core::browser_open::browser_url_with_pass(
+                    client.base_url(),
+                    &pass.pass,
+                    browser_target.as_ref(),
+                );
+                tokio::task::spawn_blocking(move || {
+                    wenlan_core::browser_open::open_with_pass(&url, |path| {
+                        open::that_detached(path)
+                    })
+                })
                 .await
-                .map_err(|e| e.to_string())?;
+                .map_err(|e| e.to_string())
+                .and_then(|r| r.map_err(|e| e.to_string()))
+                .and_then(|read| {
+                    if read {
+                        Ok(())
+                    } else {
+                        Err("browser did not open the launcher".into())
+                    }
+                })
+            }
+            Err(e) => Err(e.to_string()),
+        };
+        match browser_result {
+            Ok(()) => return Ok(()),
+            Err(e) => log::warn!("[tray-panel] could not open browser; showing the app: {e}"),
         }
-        return open::that_detached(base).map_err(|e| e.to_string());
     }
     let for_main = app.clone();
     app.run_on_main_thread(move || {
         crate::reveal_main_window(&for_main);
         let result = match &target {
-            // Main's ⌘K listener opens the search dialog.
             TrayPanelTarget::Search => for_main.emit_to("main", "focus-search", ()),
             _ => for_main.emit_to("main", NAVIGATE_EVENT, &target),
         };
@@ -276,43 +306,13 @@ pub async fn tray_panel_open_main(app: AppHandle, target: TrayPanelTarget) -> Re
     .map_err(|e| e.to_string())
 }
 
-#[cfg(unix)]
-fn open_private_browser(url: &str) -> Result<(), String> {
-    use std::io::Write;
-    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
-    let folder = tempfile::Builder::new()
-        .prefix("wenlan-open-")
-        .tempdir()
-        .map_err(|e| e.to_string())?;
-    std::fs::set_permissions(folder.path(), std::fs::Permissions::from_mode(0o700))
-        .map_err(|e| e.to_string())?;
-    let path = folder.path().join("open-wenlan.html");
-    let mut file = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(&path)
-        .map_err(|e| e.to_string())?;
-    write!(file, "<!doctype html><meta charset=\"utf-8\"><meta name=\"referrer\" content=\"no-referrer\"><meta http-equiv=\"refresh\" content=\"0;url={url}\"><title>Wenlan</title>").map_err(|e| e.to_string())?;
-    file.sync_all().map_err(|e| e.to_string())?;
-    open::that_detached(&path).map_err(|e| e.to_string())?;
-    let start = Instant::now();
-    while start.elapsed() < Duration::from_secs(60) {
-        if std::fs::metadata(&path)
-            .and_then(|m| Ok(m.accessed()? > m.modified()?))
-            .unwrap_or(true)
-        {
-            std::thread::sleep(Duration::from_millis(500));
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(100));
+/// Hide the panel and open the selected destination.
+#[tauri::command]
+pub async fn tray_panel_open_main(app: AppHandle, target: TrayPanelTarget) -> Result<(), String> {
+    if let Some(win) = app.get_webview_window(LABEL) {
+        hide(&win);
     }
-    Ok(())
-}
-
-#[cfg(not(unix))]
-fn open_private_browser(url: &str) -> Result<(), String> {
-    open::that_detached(url).map_err(|e| e.to_string())
+    open_main(app, target).await
 }
 
 #[tauri::command]
@@ -379,6 +379,21 @@ mod tests {
         };
         let (_, y) = panel_origin(icon, area, 320.0, 360.0, 6.0, 8.0);
         assert_eq!(y, 1040.0 - 360.0 - 8.0);
+    }
+
+    #[test]
+    fn browser_target_rejects_untrusted_page_ids() {
+        use wenlan_core::browser_open::OpenTarget;
+        let page = |page_id: &str| TrayPanelTarget::Page {
+            page_id: page_id.into(),
+        };
+        assert_eq!(
+            browser_target(&page("valid-1")),
+            Ok(Some(OpenTarget::Page("valid-1".into())))
+        );
+        for id in ["", "a/b", "x\"><script>alert(1)</script>"] {
+            assert!(browser_target(&page(id)).is_err(), "{id}");
+        }
     }
 
     #[test]
