@@ -17,8 +17,9 @@ Cy's AI tool     ──┘   /team/v1, /mcp  └── team-spaces/<Space>/
   see those pages in their app right after joining; they do not wait for a sync
   loop or keep a writable copy locally. The library is read-only for pages.
   A member who may read a team Rules page can offer a change to it; the owner
-  accepts it or says not now (see *Team rules*, below). Offering from the
-  member's CLI, app and AI tools comes in a later step.
+  accepts it or says not now (see *Team rules*, below). A member offers from
+  their terminal (`wenlan team rules offer`) or their AI tool
+  (`offer_team_rule_change`); offering from the app comes in a later step.
 - **AI-tool-only members** (no Wenlan installed) open their invite link in a
   browser. It shows the server address and setup for Claude Code, Codex and
   Cursor. What their AI tool changes is recorded as theirs ("Cy's AI tool").
@@ -55,7 +56,10 @@ A member can only see the Spaces given to them and can read the published pages
 the team library opens to them. Page uploads through the legacy versions route
 are refused once the team library is on; Rules proposals for a hosted Space
 still go through. Team-library members offer Rules changes through
-`/team/v1/library/rules/offers` instead.
+`/team/v1/library/rules/offers` instead. A member key may change nothing in
+the team library except sending those offers and taking one back; every
+other team-library change needs a person's signed-in browser session, and an
+AI tool's own key reaches no team-library route.
 The daemon's own routes (settings, other Spaces, memories, shutdown) are never
 served on the team listener.
 
@@ -299,9 +303,25 @@ counts), when a line looks like a password or key, when the change is larger
 than a team Rules page may be (make it shorter), or when part of the page is
 not on the team server yet (try again in a minute). Offering the same text again answers the same offer; a newer offer by
 the same member on the same page replaces their earlier one still waiting.
-For now an offer needs the member's signed-in browser session on the
-team's web page (see *Sign in with Google or GitHub*); a member key and an
-AI tool's key are refused, as for every other change to the team library.
+A member's own key may send an offer and take one back, and so may their
+signed-in browser session on the team's web page (see *Sign in with Google
+or GitHub*), which always counts as the person. A member key may send
+nothing else to the team library. An offer sent with the member key may say
+the member's AI tool wrote it (`by_ai_tool`); the owner then sees "Amy's AI
+tool offers a change". That label is the member's own word, not a proof, and
+the offer still changes nothing until the owner accepts it. An AI tool's own
+key (one made with `wenlan team keys`) is refused.
+
+On the member's computer, `wenlan team rules offer --space NAME [--team
+NAME] FILE` sends the whole new text of a page (`everyone` for the team-wide
+page; `-` reads it from standard input), on the version that computer last
+received, and `wenlan team rules offer --withdraw ID` takes one back. The
+person's AI tool sends the same with the MCP tool `offer_team_rule_change`;
+it goes as their AI tool. When the page changed since, the computer reads
+the team's Rules once more and the refusal carries the text now, to redraft
+on. `wenlan team rules received` lists the member's own offers and where
+each stands. On the computer that hosts the team, change its Rules with
+`wenlan team rules propose` instead.
 The member takes back an offer still waiting with
 `POST /team/v1/library/rules/offers/{id}/withdraw`, and sees where each of
 their offers stands (waiting, accepted, not now, or out of date) in

@@ -1850,6 +1850,32 @@ and wait for evidence that people need them.
   and the terminal command (`wenlan team rules proposals decide <id> --accept`
   or `--not-now`). Tests `UX-RULE-SHARE-4` in `RulesPageOwnerShape.test.tsx`
   and `live-invoke.web.test.ts`.
+- **UX-RULE-SHARE-5** `shipped` On a teammate's computer, the person or their
+  AI tool offers the team's owner a change to one of the team's Rules pages,
+  as the page's whole new text: `wenlan team rules offer --space NAME [--team
+  NAME|ADDRESS] FILE|-` in the terminal (`everyone` is the team-wide page that
+  reads Everywhere), or the MCP tool `offer_team_rule_change` (`space`,
+  `markdown`, optional `team`), whose description says the team's current text
+  is in the tool's own rules file under "Team rules for <team>". An AI tool is
+  not refused: its offer goes as the person's AI tool (the owner sees "Amy's AI
+  tool offers a change"), and the person's own goes as the person. The offer
+  names the version this computer last received; it changes nothing until the
+  owner accepts it as a person (UX-RULE-SHARE-4). Sent, the terminal says
+  "Sent. Acme's owner decides; once accepted it reaches your tools with the
+  team's rules." and how to take it back (`wenlan team rules offer --withdraw
+  ID`); the tool says it was sent as the person's AI tool and only the owner
+  can accept it. An offer made on rules that changed since is refused, this
+  computer reads the team's rules once more, and the answer carries the text
+  now: the tool says to redraft on it, the terminal ends with `wenlan team
+  rules received`. Every other refusal ends with its next command or step,
+  and on the computer that hosts the team the answer is to use `wenlan team
+  rules propose`. `wenlan team rules received` lists the person's own offers:
+  waiting, accepted, not now, or out of date – offer again. On the team
+  server a member's own key may send only these offers and take one back; an
+  AI tool's own key may not, and every other team-library change still needs
+  the person's signed-in browser. Tests `UX-RULE-SHARE-5` in
+  `team_library_rules_test.rs`, `team_offer_test.rs`, `team_rules.rs`,
+  `team_cli.rs` and `team_rule_offer_tool_tests.rs`.
 - **UX-SKILL-10** `shipped` A rule the person writes themselves counts at
   once, with no model and no accept. On a page in a folder named Rules (規則,
   规则; any depth, any app language), each top-level bullet the person wrote is

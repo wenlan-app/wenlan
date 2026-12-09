@@ -1358,6 +1358,24 @@ Options:
 - `--accept`: Make this text the Space's Rules.
 - `--not-now`: Keep the current Rules and set the change aside.
 
+##### `wenlan team rules offer`
+
+Offer a change to one of a team's Rules pages: the team's owner decides. Or take back your offer while it waits, with --withdraw.
+
+```text
+wenlan team rules offer [OPTIONS] <FILE|--withdraw <ID>>
+```
+
+Arguments:
+
+- `[FILE]`: A Markdown file with the whole new Rules text, or `-` to read it from standard input.
+
+Options:
+
+- `--space <NAME>`: The Space whose Rules change, or `everyone` for the team-wide (Everywhere) Rules.
+- `--team <NAME>`: The team's name or address; needed when you are on more than one team.
+- `--withdraw <ID>`: Take back your offer with this ID while it waits (see the IDs with `wenlan team rules received`).
+
 ##### `wenlan team rules propose`
 
 Propose new text for a Rules page this team host keeps.

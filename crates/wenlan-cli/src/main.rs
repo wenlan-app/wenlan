@@ -718,8 +718,8 @@ async fn dispatch(cli: Cli) -> anyhow::Result<ExitCode> {
         cmd: commands::team::TeamCmd::Rules { command },
     } = &cli.command
     {
-        // `propose --space` names the Rules page itself; no other team
-        // Rules command reads or writes one Space.
+        // `propose`, `share`, `unshare` and `offer --space` name the Rules
+        // page itself; no other team Rules command reads or writes one Space.
         if cli.all_spaces || (cli.space.is_some() && !command.names_a_space()) {
             anyhow::bail!("--space/--all-spaces are not supported by this command");
         }
@@ -731,7 +731,15 @@ async fn dispatch(cli: Cli) -> anyhow::Result<ExitCode> {
             );
         }
         command.require_person(agent_name.is_some() || session.is_some())?;
-        client::WenlanClient::for_local_rules()?
+        if command.open_to_ai_tools() {
+            // An AI tool's offer goes as their AI tool, never as the person.
+            client::WenlanClient::for_local_rules_with_identity(
+                agent_name.as_deref(),
+                session.as_ref(),
+            )?
+        } else {
+            client::WenlanClient::for_local_rules()?
+        }
     } else {
         client::WenlanClient::from_env_with_context(agent_name.as_deref(), None)?
             .with_session(session.clone())?
