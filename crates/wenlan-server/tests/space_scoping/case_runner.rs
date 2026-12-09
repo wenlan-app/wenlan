@@ -449,7 +449,6 @@ pub fn assert_wave_4_knowledge_catalog_contract() {
     // the daemon-owned Remote Link status and control routes add two more;
     // the team owner's shared Rules read, share and take back add three more;
     // the team Rules a teammate's computer received adds one more.
-    // the changes Wenlan made by itself and Undo of one (UX-SKILL-51) add two more.
     assert_eq!(rows.len(), 216);
     assert_eq!(
         rows.iter()
