@@ -61,6 +61,17 @@ export async function readSnapshot(store: PairingStore, grant: QueryGrant, now: 
   return saved && saved.expiresAt > now && saved.initialize !== undefined && saved.tools !== undefined ? saved : null;
 }
 
+/** What a stored or replayed `initialize` carries in place of the connection's
+ * own instructions, which may hold the person's private text and are never kept. */
+export const OFFLINE_INSTRUCTIONS_TEXT =
+  "The person's computer is offline, so this connection's instructions and tools are not available right now; try again when it is back.";
+
+/** The copy of an `initialize` result that is safe to keep or replay. */
+function withoutInstructions(result: unknown): unknown {
+  if (!result || typeof result !== 'object' || !('instructions' in result)) return result;
+  return { ...result, instructions: OFFLINE_INSTRUCTIONS_TEXT };
+}
+
 async function saveSnapshotPart(
   store: PairingStore, grant: QueryGrant, part: 'initialize' | 'tools', result: unknown, now: number, requested?: string,
 ) {
@@ -69,6 +80,7 @@ async function saveSnapshotPart(
     const { nextCursor: _ignored, ...first } = result as Record<string, unknown>;
     result = first;
   }
+  if (part === 'initialize') result = withoutInstructions(result);
   if (new TextEncoder().encode(JSON.stringify(result)).byteLength > MAX_PART_BYTES) return;
   const key = await snapshotKey(grant);
   await store.transaction(async tx => {
@@ -133,7 +145,7 @@ const json = (body: unknown, headers: Record<string, string> = {}) => Response.j
   { status: 200, headers: { 'cache-control': 'no-store', ...headers } });
 
 export const offlineInitialize = (id: string | number, snapshot: OfflineSnapshot, session: string) =>
-  json({ jsonrpc: '2.0', id, result: snapshot.initialize }, { 'mcp-session-id': session });
+  json({ jsonrpc: '2.0', id, result: withoutInstructions(snapshot.initialize) }, { 'mcp-session-id': session });
 
 /** A remembered handshake only stands in for a client asking the same version. */
 export const snapshotFits = (snapshot: OfflineSnapshot, rpc: Rpc) => rpc.protocolVersion !== undefined

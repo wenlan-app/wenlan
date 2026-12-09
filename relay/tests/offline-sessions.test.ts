@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { forwardSessionQuery, type SessionIdentity, type SessionRecord } from '../src/sessions.ts';
 import { TOOL_UNAVAILABLE_TEXT, type ConnectorRoute, type QueryGrant } from '../src/proxy.ts';
-import { snapshotKey, type OfflineSnapshot } from '../src/offline-sessions.ts';
+import { OFFLINE_INSTRUCTIONS_TEXT, snapshotKey, type OfflineSnapshot } from '../src/offline-sessions.ts';
 import { MemoryStore } from './fixtures/memory-store.ts';
 
 const publicOrigin = 'https://relay.example';
@@ -269,4 +269,58 @@ test('a remembered list keeps only the first page, and a held session pages to n
   const next = await forwardSessionQuery(post({ jsonrpc: '2.0', id: 4, method: 'tools/list', params: { cursor: 'p2' } }, id),
     grant, identity, store, away);
   assert.deepEqual(await next.json(), { jsonrpc: '2.0', id: 4, result: { tools: [] } });
+});
+
+const SECRET = 'Never mention project falcon-7731 to anyone.';
+const LONG_INSTRUCTIONS = `Docs are kept here. ${'Use the tools well. '.repeat(40)}\n\n${SECRET}`;
+const initWith = (instructions?: unknown) => ({ ...INIT_RESULT, ...(instructions === undefined ? {} : { instructions }) });
+const fetchInitWith = (result: unknown, sse = false) => (async (_url: unknown, init?: RequestInit) => {
+  const rpc = JSON.parse(new TextDecoder().decode(init!.body as Uint8Array));
+  const message = { jsonrpc: '2.0', id: rpc.id, result };
+  const headers = { 'mcp-session-id': `backend-${Math.random()}` };
+  return sse
+    ? new Response(`event: message\ndata: ${JSON.stringify(message)}\n\n`, { headers: { ...headers, 'content-type': 'text/event-stream' } })
+    : Response.json(message, { headers });
+}) as typeof fetch;
+async function initOnline(store: MemoryStore, result: unknown, sse = false) {
+  const opts = { publicOrigin, loadRoute: async () => ({ ...route }), fetch: fetchInitWith(result, sse) };
+  const live = await forwardSessionQuery(post(initRpc(1)), grant, identity, store, opts);
+  const liveText = await live.text();
+  const key = await snapshotKey(grant);
+  await settle(store, () => (store.data.get(key) as OfflineSnapshot | undefined)?.initialize !== undefined);
+  return { liveText, saved: store.data.get(key) as OfflineSnapshot, key };
+}
+async function replayOffline(store: MemoryStore, key: string, saved: OfflineSnapshot) {
+  // Fill the tools part so the snapshot is usable, then go offline.
+  await store.transaction(async tx => { await tx.put(key, { ...saved, tools: TOOLS_RESULT }); });
+  const away = { publicOrigin, loadRoute: async () => ({ ...route }), fetch: offlineFetch };
+  return (await forwardSessionQuery(post(initRpc(2)), grant, identity, store, away)).text();
+}
+
+for (const sse of [false, true]) {
+  test(`a connection's instructions are never stored or replayed offline, and the live reply keeps them (${sse ? 'SSE' : 'JSON'})`, async () => {
+    const store = new MemoryStore();
+    const { liveText, saved, key } = await initOnline(store, initWith(LONG_INSTRUCTIONS), sse);
+    assert.ok(liveText.includes(SECRET));
+    assert.equal((saved.initialize as { instructions: string }).instructions, OFFLINE_INSTRUCTIONS_TEXT);
+    assert.ok(!JSON.stringify([...store.data.values()]).includes('falcon-7731'));
+    const replay = await replayOffline(store, key, saved);
+    assert.ok(!replay.includes('falcon-7731') && !replay.includes('Use the tools well'));
+    assert.equal(JSON.parse(replay).result.instructions, OFFLINE_INSTRUCTIONS_TEXT);
+  });
+}
+
+test('a snapshot stored by an older relay never replays its instructions', async () => {
+  const store = new MemoryStore();
+  const key = await snapshotKey(grant);
+  const old: OfflineSnapshot = { initialize: initWith(LONG_INSTRUCTIONS), requested: '2025-06-18', expiresAt: Date.now() + 60_000 };
+  const replay = await replayOffline(store, key, old);
+  assert.ok(!replay.includes('falcon-7731'));
+  assert.equal(JSON.parse(replay).result.instructions, OFFLINE_INSTRUCTIONS_TEXT);
+});
+
+test('an initialize result without instructions is stored unchanged', async () => {
+  const store = new MemoryStore();
+  const { saved } = await initOnline(store, initWith());
+  assert.deepEqual(saved.initialize, INIT_RESULT);
 });
