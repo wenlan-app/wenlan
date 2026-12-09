@@ -1033,7 +1033,10 @@ pub struct Reader {
 }
 
 impl Reader {
-    fn can_read(&self, space_id: Option<&str>) -> bool {
+    /// Whether this member may read the team library as a whole (`None`:
+    /// the team-wide Rules page goes with it; Space-only members may not)
+    /// or the team Space `space_id`.
+    pub fn can_read(&self, space_id: Option<&str>) -> bool {
         (self.pin.is_none() || self.pin.as_deref() == space_id)
             && self
                 .data

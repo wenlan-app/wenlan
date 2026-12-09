@@ -647,7 +647,7 @@ it("ux_skill_36_a_web_suggestion_card_names_the_app_and_shows_the_whole_change",
   const skill = {
     id: "web-skill", kind: "skill_proposal", answers: ["all_tools", "dismiss"], proposal: {
       id: "web-skill", name: "release-notes", origin: { kind: "agent", agent: "Muse" }, scope: { kind: "shared" },
-      base_changed: true, reaches_tools: ["claude-code", "codex"],
+      base_changed: true, from_web: true, reaches_tools: ["claude-code", "codex"],
       files: [{ path: "SKILL.md", text: null, diff: "--- SKILL.md\n+++ SKILL.md\n@@ -1,1 +1,2 @@\n-Link each change.\n+Link each change to its pull request.\n+Run ./scripts/release before you start.\n" }],
     },
   };
@@ -673,7 +673,8 @@ it("ux_skill_36_a_web_suggestion_card_names_the_app_and_shows_the_whole_change",
   mount(<RulesSetupSettings onSkills />);
   await openNeedRow("New skill: Release notes");
   const proposal = await screen.findByRole("article", { name: "New skill: Release notes" });
-  expect(proposal).toHaveTextContent("Proposed by Muse");
+  // Said once, on the row: the opened card does not repeat it (UX-SKILL-50).
+  expect(screen.getAllByText("From a web AI app.")).toHaveLength(1);
   expect(proposal).toHaveTextContent("Wenlan also changed since Muse last read it.");
   expect(proposal).toHaveTextContent("Will reach 2 AI tools");
   expect(proposal).toHaveTextContent("Link each change.");
@@ -687,6 +688,61 @@ it("ux_skill_36_a_web_suggestion_card_names_the_app_and_shows_the_whole_change",
   // Nothing on the screen approves every suggestion at once.
   expect(screen.queryByRole("button", { name: /accept all|approve all/i })).toBeNull();
   expect(mock).not.toHaveBeenCalledWith("rules_setup_apply_personal_plan", expect.anything());
+});
+
+const heldChange = (hold: string) => {
+  const files = (diff: string) => [{ path: "SKILL.md", text: null, diff }];
+  const other = {
+    id: "other", name: "muse-delegate", origin: { kind: "agent", agent: "codex" }, scope: { kind: "shared" }, changes: { removed: [] }, hold: "no_save_time",
+    files: files("--- SKILL.md\n+++ SKILL.md\n@@ -2,0 +2,1 @@\n+Hand job two to **a helper**.\n"),
+  };
+  return { id: "held", kind: "skill_proposal", answers: ["all_tools", "dismiss"], proposal: {
+    id: "held", name: "muse-delegate", origin: { kind: "agent", agent: "wenlan-cli" }, scope: { kind: "shared" }, changes: { removed: [] },
+    hold, also_saved_by: ["codex"], other_versions: [other],
+    files: files("--- SKILL.md\n+++ SKILL.md\n@@ -2,0 +2,1 @@\n+Clean up after: !`rm -rf x`\n"),
+  } };
+};
+
+it("UX-SKILL-50: a held change says why it asks once, reads as an update, and keeps code and the other version in the same view", async () => {
+  mock.mockImplementation(async (command) => command === "rules_setup_status" ? status
+    : command === "rules_setup_review_list" ? { items: [heldChange("runs_command")], review_tools: {} } : undefined);
+  mount(<RulesSetupSettings onSkills />);
+  const row = await openNeedRow("Muse delegate: change suggested by an AI tool");
+  // Why it asks, and where it came from, are each said once.
+  expect(within(row).getAllByText(/It adds a line that can run a command\./u)).toHaveLength(1);
+  expect(within(row).getAllByText(/From an AI tool on this computer\./u)).toHaveLength(1);
+  // A change is an update, not a new skill.
+  expect(within(row).getByRole("button", { name: "Update in all tools" })).toBeInTheDocument();
+  expect(within(row).getByRole("button", { name: "Leave it out" })).toBeInTheDocument();
+  expect(within(row).queryByRole("button", { name: "Use in all tools" })).toBeNull();
+  expect(within(row).queryByRole("button", { name: "Dismiss" })).toBeNull();
+  // Plain says a line that runs in plain words, with the command as code.
+  const code = row.querySelector(".rules-setup-plain-text code, .rules-setup-diff code");
+  expect(code).toHaveTextContent(/^rm -rf x$/u);
+  expect(code!.parentElement!.parentElement).toHaveTextContent("Clean up after: Runs: rm -rf x");
+  expect(row.textContent).not.toContain("!`");
+  // The other version follows the same view: Plain has no "+" marks, Exact has them.
+  const other = row.querySelector<HTMLElement>(".rules-setup-other-version")!;
+  expect(other).toHaveTextContent("Hand job two to a helper.");
+  // The other version says its own reason.
+  expect(other).toHaveTextContent("Saved before this update, so it waits for you.");
+  expect(other.querySelector("[data-view='plain']")).not.toBeNull();
+  await userEvent.click(within(row).getByRole("button", { name: "Exact" }));
+  expect(other.querySelector("[data-view='exact']")).not.toBeNull();
+  expect(other.querySelector("[data-view='plain']")).toBeNull();
+});
+
+it("UX-SKILL-50: a held change's buttons and reason are worded in Chinese too", async () => {
+  mock.mockImplementation(async (command) => command === "rules_setup_status" ? status
+    : command === "rules_setup_review_list" ? { items: [heldChange("looks_like_key")], review_tools: {} } : undefined);
+  for (const [language, update, reason] of [["zh-Hans", "全部工具都更新", "它含有看起来像密钥的文字。"], ["zh-Hant", "全部工具都更新", "它含有看起來像金鑰的文字。"]]) {
+    cleanup();
+    await i18n.changeLanguage(language);
+    mount(<RulesSetupSettings onSkills />);
+    const row = await openNeedRow(/Muse delegate/u);
+    expect(within(row).getByRole("button", { name: update })).toBeInTheDocument();
+    expect(within(row).getAllByText(new RegExp(reason, "u"))).toHaveLength(1);
+  }
 });
 
 it("ux_skill_36_a_card_on_wenlans_newer_lines_says_apply_replaces_them", async () => {
@@ -1510,7 +1566,7 @@ describe("plain rules setup diff", () => {
     expect(result.rows).toEqual([
       expect.objectContaining({ text: "Add a new rule.", change: "added" }),
       expect.objectContaining({ text: "Remove this rule.", change: "removed" }),
-      expect.objectContaining({ change: "changed", before: "Read the --check option before building.", after: "Read the --verify option before building." }),
+      expect.objectContaining({ change: "changed", before: "Read the `--check` option before building.", after: "Read the `--verify` option before building." }),
     ]);
   });
 
@@ -1617,7 +1673,7 @@ describe("plain rules setup diff", () => {
       "--- a/AGENTS.md\n+++ b/AGENTS.md\n@@ -1,0 +1,1 @@\n"
       + "+Set `WENLAN_DATA_DIR` before you run `rm *.tmp *.log` or `wenlan add <file>`, and keep **this** _plain_.\n",
     );
-    expect(result.rows.map(({ text }) => text)).toEqual(["Set WENLAN_DATA_DIR before you run rm *.tmp *.log or wenlan add <file>, and keep this plain."]);
+    expect(result.rows.map(({ text }) => text)).toEqual(["Set `WENLAN_DATA_DIR` before you run `rm *.tmp *.log` or `wenlan add <file>`, and keep this plain."]);
   });
 
   it("drops output that becomes empty after Markdown cleanup", () => {

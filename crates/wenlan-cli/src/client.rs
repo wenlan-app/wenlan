@@ -1401,6 +1401,42 @@ impl WenlanClient {
             .with_context(|| format!("parsing {path} response"))
     }
 
+    /// PUT `path` with a JSON `body` as the person, on the local daemon
+    /// only, as [`Self::get_local_as_person`] reads.
+    async fn put_local_as_person<B: Serialize, R: DeserializeOwned>(
+        &self,
+        path: &str,
+        body: &B,
+    ) -> Result<R> {
+        anyhow::ensure!(
+            self.is_local() && !self.names_an_agent() && self.session().is_none(),
+            "Only you can change this on this computer."
+        );
+        let key = self.person_key().await.context(
+            "Wenlan could not read the person key. Run this from your own account with the local daemon running.",
+        )?;
+        let url = format!("{}{path}", self.base_url);
+        let http = reqwest::Client::builder()
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .context("building Wenlan HTTP client")?;
+        let request = http
+            .put(&url)
+            .header(
+                wenlan_types::requests::CALLER_HEADER,
+                wenlan_types::requests::PERSON_CALLER_VALUE,
+            )
+            .header(wenlan_types::requests::PERSON_KEY_HEADER, key)
+            .json(body);
+        let response = self.send(request, &format!("PUT {url} failed")).await?;
+        ensure_ok(response, &url)
+            .await?
+            .json()
+            .await
+            .with_context(|| format!("parsing {path} response"))
+    }
+
     pub(crate) async fn review_saved_skill(
         &self,
         request: &wenlan_types::rulesync_skill::SkillReviewRequest,
@@ -2032,6 +2068,24 @@ impl WenlanClient {
 
     pub(crate) async fn team_rules_shared(&self) -> Result<wenlan_types::team::TeamRulesShared> {
         self.get_local_as_person("/api/team/rules/shared").await
+    }
+
+    pub(crate) async fn team_rules_received(
+        &self,
+    ) -> Result<wenlan_types::team::TeamRulesReceived> {
+        self.get_local_as_person("/api/team/rules/received").await
+    }
+
+    pub(crate) async fn team_rules_everywhere(
+        &self,
+        team: Option<String>,
+        on: bool,
+    ) -> Result<wenlan_types::team::TeamRulesEverywhereAnswer> {
+        self.put_local_as_person(
+            "/api/team/rules/everywhere",
+            &wenlan_types::team::TeamRulesEverywhereRequest { team, on },
+        )
+        .await
     }
 
     pub(crate) async fn team_rules_share(

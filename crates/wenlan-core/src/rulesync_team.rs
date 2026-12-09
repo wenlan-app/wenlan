@@ -6,8 +6,9 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use wenlan_types::team::{
-    TeamAccess, TeamFileList, TeamInfo, TeamProjectSkill, TeamRole, TeamRulesHostDecision,
-    TeamRulesHostProposal, TeamRulesManifest, TeamRulesProject, TeamRulesProposal,
+    TeamAccess, TeamFileList, TeamInfo, TeamMemberRules, TeamMemberRulesScope, TeamProjectSkill,
+    TeamRole, TeamRulesHostDecision, TeamRulesHostProposal, TeamRulesManifest, TeamRulesProject,
+    TeamRulesProposal,
 };
 
 use crate::error::WenlanError;
@@ -115,8 +116,18 @@ fn load_scope_layers(
     projects: bool,
 ) -> Result<Vec<TeamRuleLayer>, WenlanError> {
     let mut layers = std::collections::BTreeMap::<String, TeamRuleLayer>::new();
+    // The pages received from each team's server (one project's rules
+    // only: the team-wide page goes into the person's own tool files), and
+    // those pulled through a Space linked to it; the newest of the same
+    // page wins.
+    let received = if projects {
+        shared_space::received_project_layers(settings_path)?
+    } else {
+        Vec::new()
+    };
     for layer in shared_space::cached_team_rule_layers(settings_path)?
         .into_iter()
+        .chain(received)
         .filter(|layer| layer.project.is_some() == projects)
     {
         check_markdown(&layer.markdown)?;
@@ -176,6 +187,16 @@ pub(crate) fn hosted_owner(settings_path: &Path) -> Result<Option<String>, Wenla
         .into_iter()
         .find(|member| member.role == TeamRole::Owner && member.is_active())
         .map(|member| member.id))
+}
+
+/// A layer's id: the team's own for the team-wide page, else one made from
+/// the team and the Space.
+pub(crate) fn layer_id(team_id: &str, project: Option<&TeamRulesProject>) -> String {
+    if project.is_some() {
+        page_id(team_id, project)
+    } else {
+        team_id.to_string()
+    }
 }
 
 fn page_id(team_id: &str, project: Option<&TeamRulesProject>) -> String {
@@ -255,7 +276,7 @@ fn validation(message: impl Into<String>) -> WenlanError {
     WenlanError::Validation(message.into())
 }
 
-fn check_markdown(markdown: &str) -> Result<(), WenlanError> {
+pub(crate) fn check_markdown(markdown: &str) -> Result<(), WenlanError> {
     reject_secret_lines(markdown).map_err(|error| validation(error.to_string()))
 }
 
@@ -786,11 +807,7 @@ fn layer(
     let name = info.name.as_deref().unwrap_or("Team");
     check_markdown(name)?;
     Ok(TeamRuleLayer {
-        id: if project.is_some() {
-            page_id(&info.id, project.as_ref())
-        } else {
-            info.id.clone()
-        },
+        id: layer_id(&info.id, project.as_ref()),
         name: name.to_string(),
         markdown: rules.page.body.clone(),
         revision: rules.sha.clone(),
@@ -1414,7 +1431,6 @@ pub fn host_proposals(settings_path: &Path) -> Result<Vec<TeamRulesHostProposal>
 pub const UNBOUND_SPACE_NOTE: &str =
     "accepted; not in any repository's tool files yet — bind a repository to this Space";
 pub const NO_ORIGIN_NOTE: &str = "accepted; the repository bound to this Space has no git origin remote, so team Rules cannot be written there yet — add a remote, then run `wenlan repo rules-checkout`";
-pub const UNBOUND_TEAM_NOTE: &str = "accepted; not in any repository's tool files yet — the team-wide Rules reach a repository together with a Space bound to it";
 
 /// Call only after authenticating the person on the team host's loopback daemon.
 /// Decides the pending change `proposal`, wherever on this host it waits.
@@ -1428,7 +1444,6 @@ pub fn host_decide(
     let file = team::read_team(&team_path)?;
     let owner = host_owner(&file)?;
     let mut target = None;
-    let mut spaces = Vec::new();
     for space in host_scope_names(&file, settings_path)? {
         let Some(hosted) = scope_rules_in(&file, settings_path, &space)? else {
             continue;
@@ -1440,15 +1455,13 @@ pub fn host_decide(
             .is_some_and(|versions| versions.iter().any(|version| version.sha == proposal));
         if holds && target.is_none() {
             target = Some((space, hosted));
-        } else if space != SPACE {
-            spaces.push(hosted);
         }
     }
     let (space, hosted) =
         target.ok_or_else(|| WenlanError::NotFound("team Rules proposal".into()))?;
     decide(&hosted, &owner.id, proposal, accept)?;
     let note = if accept {
-        accepted_note(settings_path, &space, &hosted, &spaces)
+        accepted_note(settings_path, &space, &hosted)
     } else {
         None
     };
@@ -1459,42 +1472,28 @@ pub fn host_decide(
     })
 }
 
-/// What an accept on `hosted` says when its Rules reach no repository's
-/// tool files; `None` when they do. `others` are the host's other Space
-/// pages: the team-wide page renders only beside a Space's own Rules, so it
-/// is delivered when some bound Space has more than its empty seed.
-fn accepted_note(
-    settings_path: &Path,
-    space: &str,
-    hosted: &HostedRules,
-    others: &[HostedRules],
-) -> Option<String> {
-    let delivered = if hosted.project.is_some() {
-        renders_in_a_checkout(hosted)
-    } else {
-        others.iter().try_fold(false, |found, other| {
-            Ok(found || renders_in_a_checkout(other)?)
-        })
-    }
-    .unwrap_or_else(|error: WenlanError| {
+/// What an accept on a Space's `hosted` page says when its Rules reach no
+/// repository's tool files; `None` when they do, and for the team-wide
+/// page.
+fn accepted_note(settings_path: &Path, space: &str, hosted: &HostedRules) -> Option<String> {
+    // The team-wide Rules reach each teammate's own tool files
+    // (UX-RULE-SHARE-3), not a repository: nothing to say about them.
+    let project = hosted.project.as_ref()?;
+    let delivered = renders_in_a_checkout(hosted).unwrap_or_else(|error: WenlanError| {
         // The decision is recorded; only the note about it is unknown.
         log::warn!("[rulesync-team] could not tell where accepted Rules go: {error}");
         true
     });
     (!delivered).then(|| {
-        if let Some(project) = &hosted.project {
-            let bound_without_origin = project.repo_id.is_none()
-                && repo_wiki::binding_at(&settings_path.with_file_name("repo-wiki.json"), space)
-                    .ok()
-                    .flatten()
-                    .is_some_and(|binding| binding.remote_url.as_deref().is_none_or(str::is_empty));
-            if bound_without_origin {
-                NO_ORIGIN_NOTE
-            } else {
-                UNBOUND_SPACE_NOTE
-            }
+        let bound_without_origin = project.repo_id.is_none()
+            && repo_wiki::binding_at(&settings_path.with_file_name("repo-wiki.json"), space)
+                .ok()
+                .flatten()
+                .is_some_and(|binding| binding.remote_url.as_deref().is_none_or(str::is_empty));
+        if bound_without_origin {
+            NO_ORIGIN_NOTE
         } else {
-            UNBOUND_TEAM_NOTE
+            UNBOUND_SPACE_NOTE
         }
         .to_string()
     })
@@ -2069,6 +2068,91 @@ pub fn host_shared_rules(settings_path: &Path) -> Result<HostSharedRules, Review
     })
 }
 
+/// Call only for a member the team listener authenticated, with their
+/// team-library `reader`. The team's approved Rules pages that member may
+/// read: the team-wide page when they may read the team library as a whole
+/// (a Space-only member may not), and the page of each team Space they may
+/// read. Read access is enough. Changes waiting for a decision are never
+/// read; a page with no rules (its empty first version, or one every rule
+/// was taken off) is left out, and so is a page that cannot be read safely.
+pub fn member_rules(
+    settings_path: &Path,
+    reader: &team_library::Reader,
+) -> Result<TeamMemberRules, WenlanError> {
+    let path = team_path(settings_path);
+    let _authority = authority_lock(&path)?;
+    let file = team::read_team(&path)?;
+    let Some(info) = file.info() else {
+        return Ok(member_rules_answer(String::new(), Vec::new()));
+    };
+    let mut scopes = Vec::new();
+    for space in readable_scope_names(&file, settings_path)? {
+        let hosted = match scope_rules_in(&file, settings_path, &space) {
+            Ok(Some(hosted)) => hosted,
+            Ok(None) => continue,
+            Err(error) => {
+                log::warn!("[rulesync-team] a team Rules page is not sent to members: {error}");
+                continue;
+            }
+        };
+        let space_id = hosted.project.as_ref().map(|project| &project.space_id);
+        if !reader.can_read(space_id.map(String::as_str)) {
+            continue;
+        }
+        let rules = match hosted.head() {
+            Ok(Some(rules)) => rules,
+            Ok(None) => continue,
+            Err(error) => {
+                log::warn!("[rulesync-team] a team Rules page is not sent to members: {error}");
+                continue;
+            }
+        };
+        if is_empty_seed(&hosted, &rules) || rules.page.body.trim().is_empty() {
+            continue;
+        }
+        scopes.push(TeamMemberRulesScope {
+            space,
+            space_id: space_id.cloned(),
+            repo_id: hosted
+                .project
+                .as_ref()
+                .and_then(|project| project.repo_id.clone()),
+            markdown: rules.page.body,
+            revision: rules.sha,
+            approved_at: Some(rules.meta.ts).filter(|ts| !ts.is_empty()),
+        });
+    }
+    Ok(member_rules_answer(info.name.unwrap_or_default(), scopes))
+}
+
+/// [`TeamMemberRules`] with the team-wide page first, then by Space name,
+/// and its ETag: a digest of the team's name and each page's place and
+/// approved version, so a rename or a newly linked repository is news too.
+fn member_rules_answer(team: String, mut scopes: Vec<TeamMemberRulesScope>) -> TeamMemberRules {
+    scopes.sort_by(|a, b| {
+        (a.space != SPACE, &a.space, &a.space_id).cmp(&(b.space != SPACE, &b.space, &b.space_id))
+    });
+    let mut lines: Vec<String> = scopes
+        .iter()
+        .map(|scope| {
+            format!(
+                "{}\t{}\t{}\t{}",
+                scope.space_id.as_deref().unwrap_or(SPACE),
+                scope.space,
+                scope.repo_id.as_deref().unwrap_or_default(),
+                scope.revision
+            )
+        })
+        .collect();
+    lines.sort();
+    lines.insert(0, team.clone());
+    TeamMemberRules {
+        team,
+        etag: version::sha256_hex(lines.join("\n").as_bytes()),
+        scopes,
+    }
+}
+
 /// Call only after authenticating the person on the team host's loopback
 /// daemon. Shares the group under `heading` in the person's own shared
 /// rules (`personal`, read under their rules lock) with the team: on the
@@ -2332,26 +2416,7 @@ fn change_group(
         &now(),
     )?;
     decide_locked(&hosted, &owner.id, &proposal, true)?;
-    // The change is approved: from here a failure only leaves out the note.
-    let others = || -> Result<Vec<HostedRules>, WenlanError> {
-        let file = team::read_team(&path)?;
-        let mut others = Vec::new();
-        for name in host_scope_names(&file, settings_path)? {
-            if name != space && name != SPACE {
-                if let Some(other) = scope_rules_in(&file, settings_path, &name)? {
-                    others.push(other);
-                }
-            }
-        }
-        Ok(others)
-    };
-    let note = match others() {
-        Ok(others) => accepted_note(settings_path, space, &hosted, &others),
-        Err(error) => {
-            log::warn!("[rulesync-team] could not tell where the shared Rules go: {error}");
-            None
-        }
-    };
+    let note = accepted_note(settings_path, space, &hosted);
     Ok(TeamRulesHostDecision {
         space: space.to_string(),
         accepted: true,
@@ -2662,5 +2727,170 @@ mod share_group_tests {
                 .sentence("api-key: w79wxza928af410e9c4f36xdpycb01h6", SPACE),
             "That rule is not in your rules."
         );
+    }
+}
+
+#[cfg(test)]
+mod member_rules_tests {
+    use super::*;
+    use crate::team_library::Library;
+    use wenlan_types::team::TeamSpaceAccess;
+
+    const PERSONAL: &str = "## Writing\n- Keep it short.\n\n## Review\n- Read the diff twice.\n";
+
+    struct Team {
+        _dir: tempfile::TempDir,
+        settings: PathBuf,
+        library: Library,
+        owner: Member,
+    }
+
+    fn team() -> Team {
+        let dir = tempfile::tempdir().unwrap();
+        let settings = dir.path().join(shared_space::SETTINGS_FILE);
+        let path = team_path(&settings);
+        let owner = team::ensure_owner(&path, "Owner").unwrap();
+        let library = Library::new(path, false);
+        Team {
+            _dir: dir,
+            settings,
+            library,
+            owner,
+        }
+    }
+
+    impl Team {
+        fn space(&self, name: &str, restricted: bool) {
+            self.library
+                .create_group(&self.owner.id, name, restricted)
+                .unwrap();
+            ensure_library_masters(&self.settings, name).unwrap();
+        }
+
+        /// The owner shares the group `heading` of [`PERSONAL`] onto `space`.
+        fn share(&self, space: &str, heading: &str) {
+            let seen = host_shared_rules(&self.settings)
+                .unwrap()
+                .scopes
+                .into_iter()
+                .find(|scope| scope.space == space)
+                .and_then(|scope| scope.head);
+            let text = rule_groups(PERSONAL)
+                .into_iter()
+                .find(|group| group.heading.as_deref() == Some(heading))
+                .unwrap()
+                .body;
+            share_rule_group(
+                &self.settings,
+                space,
+                heading,
+                PERSONAL,
+                seen.as_deref(),
+                &text,
+            )
+            .unwrap();
+        }
+
+        fn read_as(&self, member: &Member) -> TeamMemberRules {
+            let reader = self.library.reader(&member.id, None).unwrap();
+            member_rules(&self.settings, &reader).unwrap()
+        }
+
+        fn reader(&self) -> Member {
+            team::add_member(&team_path(&self.settings), "Reader", &[])
+                .unwrap()
+                .0
+        }
+    }
+
+    fn spaces(rules: &TeamMemberRules) -> Vec<&str> {
+        rules
+            .scopes
+            .iter()
+            .map(|scope| scope.space.as_str())
+            .collect()
+    }
+
+    /// A member who may only read gets the team-wide page and each team
+    /// Space's page: approved text, version and place.
+    #[test]
+    fn a_read_only_member_gets_the_team_wide_and_space_pages() {
+        let t = team();
+        t.space("Roadmap", false);
+        t.share(SPACE, "Writing");
+        t.share("Roadmap", "Review");
+        let member = t.reader();
+        let rules = t.read_as(&member);
+        assert_eq!(spaces(&rules), [SPACE, "Roadmap"], "{rules:?}");
+        let everywhere = &rules.scopes[0];
+        assert_eq!(everywhere.space_id, None);
+        assert!(everywhere.markdown.contains("Keep it short."));
+        assert!(!everywhere.markdown.contains("Read the diff"));
+        let project = &rules.scopes[1];
+        assert!(project.space_id.is_some());
+        assert!(project.markdown.contains("Read the diff twice."));
+        assert_eq!(project.repo_id, None, "no repository is linked here");
+        assert!(rules
+            .scopes
+            .iter()
+            .all(|scope| is_sha(&scope.revision) && scope.approved_at.is_some()));
+
+        // The same pages give the same ETag; a new version gives another.
+        assert_eq!(t.read_as(&member).etag, rules.etag);
+        t.share("Roadmap", "Writing");
+        assert_ne!(t.read_as(&member).etag, rules.etag);
+    }
+
+    /// A team Space the member may not read is not sent, and a Space-only
+    /// member gets only their Spaces' pages, never the team-wide page.
+    #[test]
+    fn a_space_the_member_cannot_read_is_not_sent() {
+        let t = team();
+        t.space("Roadmap", false);
+        t.space("Hidden", true);
+        t.share(SPACE, "Writing");
+        t.share("Roadmap", "Writing");
+        t.share("Hidden", "Review");
+        assert_eq!(spaces(&t.read_as(&t.reader())), [SPACE, "Roadmap"]);
+
+        let guest = team::invite_with_key(
+            &team_path(&t.settings),
+            "Guest",
+            &[TeamSpaceAccess {
+                space: "Roadmap".into(),
+                access: TeamAccess::Read,
+                id: None,
+            }],
+        )
+        .unwrap()
+        .0;
+        assert!(guest.space_only);
+        assert_eq!(spaces(&t.read_as(&guest)), ["Roadmap"]);
+
+        // The owner reads every page.
+        assert_eq!(spaces(&t.read_as(&t.owner)), [SPACE, "Hidden", "Roadmap"]);
+    }
+
+    /// A page that is still its empty first version is not sent, and
+    /// neither is one every rule was taken off.
+    #[test]
+    fn an_empty_page_is_not_sent() {
+        let t = team();
+        t.space("Roadmap", false);
+        t.space("Later", false);
+        let member = t.reader();
+        assert!(t.read_as(&member).scopes.is_empty());
+
+        t.share("Roadmap", "Writing");
+        assert_eq!(spaces(&t.read_as(&member)), ["Roadmap"]);
+
+        let seen = host_shared_rules(&t.settings)
+            .unwrap()
+            .scopes
+            .into_iter()
+            .find(|scope| scope.space == "Roadmap")
+            .and_then(|scope| scope.head);
+        unshare_rule_group(&t.settings, "Roadmap", "Writing", seen.as_deref()).unwrap();
+        assert!(t.read_as(&member).scopes.is_empty());
     }
 }

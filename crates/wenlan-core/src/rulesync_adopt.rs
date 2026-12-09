@@ -25,6 +25,7 @@ use crate::skill_locations::AGENT_SKILLS_DIR;
 
 #[path = "rulesync_pointed_files.rs"]
 mod pointed_files;
+pub use pointed_files::{dead_pointers, DeadPointer};
 #[path = "rulesync_skill_origin.rs"]
 mod skill_origin;
 pub(crate) use skill_origin::checkout_update;

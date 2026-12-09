@@ -2,14 +2,17 @@
 //! Bring in a rule line that points to a Markdown file as a read-when-needed
 //! item (UX-SKILL-28/29), instead of copying the pointer as dead text.
 //!
-//! A pointing line reads "<when>: read <path>", for example
-//! "Before opening a pull request: read `rules/pr-proof.md`". It sits beside
+//! A pointing sentence reads "<when>: read <path>", for example
+//! "Before opening a pull request: read `rules/pr-proof.md`", or the same
+//! with a comma after a "when" word ("Before a merge, read …"); one line can
+//! hold several. It sits beside
 //! the `@path` imports that UX-SKILL-22 already names, scanned with the same
 //! fence-aware line reader and resolved with the same import path rules and
 //! the same capability-confined home reader. Only depth 1 is followed: the
 //! pointed file's own pointers stay as text.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Range;
 use std::path::{Component, Path, PathBuf};
 
 use wenlan_types::rulesync::RulesSetupCode as Code;
@@ -142,11 +145,11 @@ const EXISTS: Refusal = Refusal(
 );
 const WHEN_CONTROL: Refusal = Refusal(
     Code::PointedFileWhenControl,
-    "the text before the colon holds a tab or another control character",
+    "the text saying when to read it holds a tab or another control character",
 );
 const WHEN_TOO_LONG: Refusal = Refusal(
     Code::PointedFileWhenTooLong,
-    "the text before the colon is longer than 200 characters",
+    "the text saying when to read it is longer than 200 characters",
 );
 
 /// A home-relative path in one spelling for comparison, `/` between parts.
@@ -203,24 +206,48 @@ impl<'a> PointedFiles<'a> {
         let mut kept = String::with_capacity(text.len());
         let mut copied_to = 0;
         for (range, line) in crate::skill_grow::lines_outside_code_fences(text) {
-            let Some((when, target)) = pointer_line(line) else {
+            let found: Vec<_> = pointers(line)
+                .into_iter()
+                .filter(|pointer| pointer.ends_sentence)
+                .collect();
+            if found.is_empty() {
                 continue;
-            };
+            }
             // A relative pointer in text whose file is not known stays text.
             let Some(source) = origin.file_of(line) else {
                 continue;
             };
-            if !matches!(self.take(source, when, target, tool), Outcome::Followed) {
+            // Each followed sentence leaves the line; any other sentence on
+            // it stays where the person wrote it.
+            let mut rest = String::with_capacity(line.len());
+            let mut rest_from = 0;
+            for pointer in found {
+                if !matches!(
+                    self.take(source, pointer.when, pointer.target, tool),
+                    Outcome::Followed
+                ) {
+                    continue;
+                }
+                rest.push_str(&line[rest_from..pointer.sentence.start]);
+                rest_from = pointer.sentence.end;
+            }
+            if rest_from == 0 {
                 continue;
             }
+            rest.push_str(&line[rest_from..]);
             kept.push_str(&text[copied_to..range.start]);
-            let rest = &text[range.end..];
-            copied_to = range.end
-                + if rest.starts_with("\r\n") {
-                    2
-                } else {
-                    usize::from(rest.starts_with('\n'))
-                };
+            if rest[list_item_start(&rest)..].trim().is_empty() {
+                let after = &text[range.end..];
+                copied_to = range.end
+                    + if after.starts_with("\r\n") {
+                        2
+                    } else {
+                        usize::from(after.starts_with('\n'))
+                    };
+            } else {
+                kept.push_str(rest.trim_end());
+                copied_to = range.end;
+            }
         }
         kept.push_str(&text[copied_to..]);
         kept
@@ -403,44 +430,226 @@ enum Resolved {
     Path(PathBuf),
 }
 
-/// "<when>: read <path>" or "<when>: see <path>", optionally as a list item,
-/// with the path bare, in backticks or as a Markdown link, and any words
-/// after it. An `@path` is a Claude import and a URL is a link; neither is a
-/// pointer.
-fn pointer_line(line: &str) -> Option<(&str, &str)> {
-    let line = line.trim();
-    let line = ["- ", "* ", "+ "]
+/// One pointer sentence in a rule line.
+struct Pointer<'l> {
+    /// The bytes of the line the sentence takes, with the spaces after it.
+    sentence: Range<usize>,
+    when: &'l str,
+    target: &'l str,
+    /// No other clause or path follows the path in its sentence. Only such a
+    /// pointer is followed; the others stay text but can still lead nowhere.
+    ends_sentence: bool,
+}
+
+/// Words a "when" before a comma starts with: "Before a merge, read
+/// `rules/merge.md`." Any other sentence with a comma before "read" is
+/// ordinary text ("The guide says, read …").
+const COMMA_WHEN_WORDS: [&str; 11] = [
+    "before", "after", "when", "whenever", "while", "during", "if", "once", "for", "to", "on",
+];
+
+/// Where the words of a line start, after its indent and list marker.
+fn list_item_start(line: &str) -> usize {
+    let body = line.trim_start();
+    let numbered = body
+        .trim_start_matches(|c: char| c.is_ascii_digit())
+        .strip_prefix(['.', ')'])
+        .filter(|rest| body.starts_with(|c: char| c.is_ascii_digit()) && rest.starts_with(' '));
+    let item = ["- ", "* ", "+ "]
         .iter()
-        .find_map(|marker| line.strip_prefix(marker))
-        .unwrap_or(line)
+        .find_map(|marker| body.strip_prefix(marker))
+        .or(numbered)
+        .unwrap_or(body)
         .trim_start();
-    let (colon, rest) = line.match_indices(':').find_map(|(at, _)| {
-        let rest = line[at + 1..].trim_start();
-        ["read ", "see "].iter().find_map(|verb| {
-            rest.get(..verb.len())
-                .filter(|start| start.eq_ignore_ascii_case(verb))
-                .map(|_| (at, rest[verb.len()..].trim_start()))
+    line.len() - item.len()
+}
+
+/// The sentences of a line from `start`, each with the spaces after it. A
+/// sentence ends at `.`, `!` or `?` outside backticks, followed by a space
+/// and a capital letter, so a path ("rules/a.md") does not end one, and
+/// not after an abbreviation ("e.g. Vercel").
+fn sentences(line: &str, start: usize) -> Vec<Range<usize>> {
+    let mut spans = Vec::new();
+    let mut begin = start;
+    let mut code = false;
+    for (at, character) in line[start..].char_indices() {
+        let at = start + at;
+        if character == '`' {
+            code = !code;
+        }
+        if code || !matches!(character, '.' | '!' | '?') {
+            continue;
+        }
+        let after = &line[at + 1..];
+        let next = after.trim_start();
+        if next.len() == after.len()
+            || !next.starts_with(char::is_uppercase)
+            || (character == '.' && abbreviation(&line[begin..at]))
+        {
+            continue;
+        }
+        let end = line.len() - next.len();
+        spans.push(begin..end);
+        begin = end;
+    }
+    if begin < line.len() {
+        spans.push(begin..line.len());
+    }
+    spans
+}
+
+/// Whether the last word of `text` is an abbreviation when a period follows
+/// it: "e.g", "i.e", a single letter, or a common short form.
+fn abbreviation(text: &str) -> bool {
+    let word = text
+        .rsplit(char::is_whitespace)
+        .next()
+        .unwrap_or_default()
+        .trim_start_matches(|c: char| !c.is_alphanumeric());
+    if !word.chars().all(|c| c.is_alphabetic() || c == '.')
+        || word.to_ascii_lowercase().ends_with(".md")
+    {
+        return false;
+    }
+    let single_letter = word.chars().count() == 1;
+    word.contains('.')
+        || single_letter
+        || [
+            "etc", "vs", "cf", "mr", "mrs", "ms", "dr", "st", "no", "approx", "incl", "fig",
+        ]
+        .iter()
+        .any(|short| word.eq_ignore_ascii_case(short))
+}
+
+/// Every pointer sentence in a rule line, optionally a list item: "<when>:
+/// read <path>" or "<when>: see <path>", or the same with a comma when the
+/// "when" starts with one of [`COMMA_WHEN_WORDS`]; the path bare, in
+/// backticks or as a Markdown link, and words after it in its sentence that
+/// only qualify it ("first"); with another clause or path after it the
+/// pointer is not [`Pointer::ends_sentence`]. An `@path` is a Claude import and a URL is a link; neither is a pointer.
+fn pointers(line: &str) -> Vec<Pointer<'_>> {
+    sentences(line, list_item_start(line))
+        .into_iter()
+        .filter_map(|sentence| {
+            let (when, (target, ends_sentence)) =
+                pointer_sentence(line[sentence.clone()].trim_end())?;
+            Some(Pointer {
+                sentence,
+                when,
+                target,
+                ends_sentence,
+            })
         })
+        .collect()
+}
+
+fn pointer_sentence(sentence: &str) -> Option<(&str, (&str, bool))> {
+    let after = |separator: char| {
+        sentence.match_indices(separator).find_map(|(at, _)| {
+            let when = sentence[..at].trim();
+            let target = verb_target(sentence[at + 1..].trim_start())?;
+            (!when.is_empty()).then_some((when, target))
+        })
+    };
+    after(':').or_else(|| {
+        let first = sentence.split_whitespace().next()?;
+        COMMA_WHEN_WORDS
+            .iter()
+            .any(|word| first.eq_ignore_ascii_case(word))
+            .then(|| after(','))
+            .flatten()
+    })
+}
+
+/// The Markdown path right after "read " or "see " at the start of `rest`,
+/// and whether nothing but words qualifying it follow it.
+fn verb_target(rest: &str) -> Option<(&str, bool)> {
+    let rest = ["read ", "see "].iter().find_map(|verb| {
+        rest.get(..verb.len())
+            .filter(|start| start.eq_ignore_ascii_case(verb))
+            .map(|_| rest[verb.len()..].trim_start())
     })?;
-    let when = line[..colon].trim();
-    let target = if let Some(link) = rest.strip_prefix('[') {
+    let (target, tail) = if let Some(link) = rest.strip_prefix('[') {
         let (_, after) = link.split_once("](")?;
-        after.split_once(')')?.0
+        after.split_once(')')?
     } else if let Some(code) = rest.strip_prefix('`') {
-        code.split_once('`')?.0
+        code.split_once('`')?
     } else {
         let word = rest.split_whitespace().next()?;
-        word.trim_end_matches(['.', ',', ';', ':', '!', '?'])
+        let target = word.trim_end_matches(['.', ',', ';', ':', '!', '?']);
+        (target, &rest[target.len()..])
     };
+    // Words after the path may only qualify it ("first", "and follow it"):
+    // another clause or another path there would be lost with the line.
+    let tail = tail
+        .trim()
+        .trim_end_matches(['.', ',', ';', ':', '!', '?'])
+        .trim();
+    let ends_sentence = !tail.contains([',', ';', ':', '`', '(', '['])
+        && !tail.to_ascii_lowercase().contains(".md");
     let markdown = Path::new(target)
         .extension()
         .is_some_and(|extension| extension.eq_ignore_ascii_case("md"));
-    (!when.is_empty()
-        && markdown
+    (markdown
         && !target.starts_with('@')
         && !target.contains("://")
         && !target.contains(char::is_whitespace))
-    .then_some((when, target))
+    .then_some((target, ends_sentence))
+}
+
+/// A pointer in saved rules that leads nowhere for some tools: Bring in
+/// before pointed files were followed left such lines as text, and a
+/// relative path stops resolving once the line reaches another tool's folder.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeadPointer {
+    /// The path as the line writes it.
+    pub target: String,
+    /// The name a read-when-needed item for this file would have.
+    pub name: Option<String>,
+    /// The tools whose rule file the path does not resolve from.
+    pub tools: BTreeSet<String>,
+}
+
+/// Every pointer in `texts` whose file is not there for a tool the text
+/// reaches. Each text comes with the tools it reaches and the home-relative
+/// folder of each tool's rule file, which a relative path starts at.
+pub fn dead_pointers<'t>(
+    home: &Path,
+    texts: impl IntoIterator<Item = (&'t str, Vec<(&'t str, &'t Path)>)>,
+) -> Vec<DeadPointer> {
+    let mut dead: BTreeMap<String, DeadPointer> = BTreeMap::new();
+    for (text, tools) in texts {
+        for (_, line) in crate::skill_grow::lines_outside_code_fences(text) {
+            for pointer in pointers(line) {
+                let target = Path::new(pointer.target);
+                for (tool, folder) in &tools {
+                    let path = if let Some(rest) = pointer
+                        .target
+                        .strip_prefix("~/")
+                        .or_else(|| pointer.target.strip_prefix("~\\"))
+                    {
+                        home.join(rest)
+                    } else if target.is_absolute() {
+                        target.to_path_buf()
+                    } else {
+                        home.join(folder).join(target)
+                    };
+                    if std::fs::metadata(&path).is_ok_and(|metadata| metadata.is_file()) {
+                        continue;
+                    }
+                    dead.entry(pointer.target.to_owned())
+                        .or_insert_with(|| DeadPointer {
+                            target: pointer.target.to_owned(),
+                            name: item_name(target),
+                            tools: BTreeSet::new(),
+                        })
+                        .tools
+                        .insert((*tool).to_owned());
+                }
+            }
+        }
+    }
+    dead.into_values().collect()
 }
 
 /// The item name is the file stem as a lowercase slug.
@@ -604,6 +813,14 @@ fn scrub_paths(text: &str, homes: &[&str]) -> String {
 mod tests {
     use super::*;
 
+    fn found(line: &str) -> Vec<(&str, &str, &str)> {
+        pointers(line)
+            .into_iter()
+            .filter(|pointer| pointer.ends_sentence)
+            .map(|pointer| (pointer.when, pointer.target, &line[pointer.sentence]))
+            .collect()
+    }
+
     #[test]
     fn rulesync_pointer_lines_name_a_when_and_a_markdown_file() {
         for (text, when, target) in [
@@ -632,8 +849,45 @@ mod tests {
                 "Before a merge",
                 "rules/merge.md",
             ),
+            (
+                "- Before a merge, read `rules/merge.md`.",
+                "Before a merge",
+                "rules/merge.md",
+            ),
+            (
+                "Before multi-step work, unattended work, or a check, read rules/loop.md.",
+                "Before multi-step work, unattended work, or a check",
+                "rules/loop.md",
+            ),
+            (
+                "if a test flakes, See `rules/flake.md`",
+                "if a test flakes",
+                "rules/flake.md",
+            ),
+            (
+                "- Before deploying (e.g. Vercel): read `rules/deploy.md`.",
+                "Before deploying (e.g. Vercel)",
+                "rules/deploy.md",
+            ),
+            (
+                "1. Before a merge, read `rules/merge.md`.",
+                "Before a merge",
+                "rules/merge.md",
+            ),
+            (
+                "2) Before a PR: read rules/pr.md and follow it.",
+                "Before a PR",
+                "rules/pr.md",
+            ),
+            (
+                "Before a release (e.g. a tag), read `rules/release.md`.",
+                "Before a release (e.g. a tag)",
+                "rules/release.md",
+            ),
         ] {
-            assert_eq!(pointer_line(text), Some((when, target)), "{text}");
+            let found = found(text);
+            assert_eq!(found.len(), 1, "{text}: {found:?}");
+            assert_eq!((found[0].0, found[0].1), (when, target), "{text}");
         }
         for text in [
             "@rules/pr-proof.md",
@@ -641,13 +895,63 @@ mod tests {
             "Read `rules/pr-proof.md` before a PR",
             "Before a PR: read rules/pr-proof.txt",
             "Before a PR: read the proof notes in rules/pr-proof.md",
+            "Before a PR, read the proof notes in rules/pr-proof.md",
             "Before a PR: read https://example.com/guide.md",
             "Before a PR: read [guide](https://example.com/guide.md)",
             "Before a PR: read `file:///tmp/guide.md`",
             ": read rules/pr-proof.md",
+            "The guide says, read `rules/pr-proof.md`.",
+            "Yes, read rules/pr-proof.md",
+            "Invoke it only when asked; then read `rules/pr-proof.md`.",
+            "Before using Muse, read `rules/muse.md`; use the current host's tools.",
+            "Before a PR: read rules/pr-proof.md, then the checklist.",
+            "Before a PR: read `rules/a.md` and `rules/b.md`.",
+            "Before a PR: read rules/a.md and rules/b.md.",
         ] {
-            assert_eq!(pointer_line(text), None, "{text}");
+            assert!(found(text).is_empty(), "{text}");
         }
+    }
+
+    #[test]
+    fn rulesync_dead_pointers_include_lines_left_as_text() {
+        let home = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(home.path().join(".codex/rules")).unwrap();
+        std::fs::write(home.path().join(".codex/rules/muse.md"), "Use Muse.\n").unwrap();
+        // Words after the path keep this line as text in Bring in, but status
+        // still names it where the file is not there.
+        let text = "- Before using Muse, read `rules/muse.md`; use the current host's tools.\n";
+        assert!(found(text.trim_end()).is_empty());
+        let dead = dead_pointers(
+            home.path(),
+            [(
+                text,
+                vec![
+                    ("Claude Code", Path::new(".claude")),
+                    ("Codex", Path::new(".codex")),
+                ],
+            )],
+        );
+        assert_eq!(dead.len(), 1, "{dead:?}");
+        assert_eq!(dead[0].target, "rules/muse.md");
+        assert_eq!(dead[0].tools, BTreeSet::from(["Claude Code".to_string()]));
+    }
+
+    #[test]
+    fn rulesync_pointer_lines_split_into_sentences() {
+        let line = "- Before A, read `a.md`. Before B: read `b.v2.md`. Plain text stays! Before C, see c.md.";
+        assert_eq!(
+            found(line),
+            [
+                ("Before A", "a.md", "Before A, read `a.md`. "),
+                ("Before B", "b.v2.md", "Before B: read `b.v2.md`. "),
+                ("Before C", "c.md", "Before C, see c.md."),
+            ]
+        );
+        // A sentence ends only before a capital letter, outside backticks,
+        // and not after an abbreviation or a single letter.
+        assert_eq!(sentences("A `x. Y` bb. cc. D", 0), [0..17, 17..18]);
+        assert_eq!(sentences("e.g. Vercel. Next", 0), [0..13, 13..17]);
+        assert_eq!(sentences("Plan A. Then B", 0).len(), 1);
     }
 
     #[test]

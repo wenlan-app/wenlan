@@ -8502,3 +8502,88 @@ fn ux_chat_18_a_rule_change_names_each_tool_its_delivery_reached() {
     // Still there after the removal: not named.
     assert!(tools_reached(&status, &holding(&["claude.md"]), &held, true).is_empty());
 }
+
+/// UX-SKILL-50 through the real route: an AI tool's save of a skill nobody
+/// holds is a question, a second tool's different version is kept on the
+/// same card, and a save during an interrupted review is refused.
+#[tokio::test]
+async fn ux_skill_50_the_save_route_keeps_one_card_and_refuses_during_a_hold() {
+    let _lock = crate::TEST_DATA_DIR_LOCK
+        .get_or_init(|| tokio::sync::Mutex::new(()))
+        .lock()
+        .await;
+    let scratch = Scratch::new(false).await;
+    let _env = isolate_page_rule_store(&scratch);
+    let _rulesync = EnvGuard::set(&[("WENLAN_RULESYNC", Path::new("1"))]);
+    let save = |agent: &'static str, body: &'static str| {
+        let scratch = &scratch;
+        async move {
+            page_rule_api(
+                scratch,
+                "POST",
+                "/api/skills/registry/save",
+                serde_json::json!({
+                    "name": "muse-delegate",
+                    "description": "Hand work to a helper.",
+                    "body": body,
+                    "scope": {"kind": "shared"},
+                }),
+                Some(agent),
+            )
+            .await
+        }
+    };
+    let (status, first) = save("codex", "Hand job one to a helper.\n").await;
+    assert_eq!(status, axum::http::StatusCode::OK, "{first}");
+    assert_eq!(first["status"], "proposed", "{first}");
+    let (status, second) = save("claude-code", "Hand job two to a helper.\n").await;
+    assert_eq!(status, axum::http::StatusCode::OK, "{second}");
+    assert_eq!(second["status"], "proposed", "{second}");
+    // The question shows the other tool's version beside it.
+    assert_eq!(
+        second["proposal"]["also_saved_by"],
+        serde_json::json!(["codex"])
+    );
+    assert_eq!(
+        second["proposal"]["other_versions"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    // Why it asks is for the person's list, not for the AI tool that saved.
+    assert!(
+        second["proposal"]
+            .get("hold")
+            .is_none_or(|hold| hold.is_null()),
+        "{second}"
+    );
+    assert!(
+        second["proposal"]["other_versions"][0]
+            .get("hold")
+            .is_none_or(|hold| hold.is_null()),
+        "{second}"
+    );
+    let setup = crate::rulesync_routes::Setup::system().unwrap();
+    let enrolled = setup.enrolled_target_ids().unwrap();
+    let waiting = crate::rulesync_registry::pending_skill_reviews(&setup, &enrolled).unwrap();
+    assert_eq!(waiting.len(), 1);
+    assert_eq!(
+        waiting[0].hold,
+        Some(wenlan_types::rulesync_skill::SkillHold::OtherVersion)
+    );
+
+    // An interrupted review of the skill: a new save is refused, and the
+    // held card stays.
+    let card = waiting[0].id.clone();
+    crate::rulesync_registry::hold_for_test(&setup, &card).unwrap();
+    let (status, refused) = save("codex", "Hand job three to a helper.\n").await;
+    assert_eq!(status, axum::http::StatusCode::CONFLICT, "{refused}");
+    assert!(
+        refused.to_string().contains("middle of reviewing"),
+        "{refused}"
+    );
+    let waiting = crate::rulesync_registry::pending_skill_reviews(&setup, &enrolled).unwrap();
+    assert_eq!(waiting.len(), 1);
+    assert_eq!(waiting[0].id, card);
+}

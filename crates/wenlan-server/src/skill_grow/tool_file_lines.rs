@@ -1,6 +1,8 @@
 //! What Wenlan itself writes into a tool's own rule file, besides the rules
 //! the person keeps in shared rules: the general tool rules until the page
-//! rules move, and the part of rules for one project (UX-SKILL-38) always.
+//! rules move, the part of rules for one project (UX-SKILL-38) always, and
+//! last the team part: the Everywhere rules of each team this person is on
+//! and keeps on here (UX-RULE-SHARE-3).
 //!
 //! Every writer of a tool file and every plan or signature over one takes a
 //! [`ToolFileLines`]. Its lines are private and only built here from the
@@ -54,7 +56,13 @@ impl ToolFileLines {
                 .collect()
         };
         let (space_part, _) = space_part_now(db, page_root).await?;
-        Ok(Self::from_parts(merged, &general, space_part.as_deref()))
+        let team_part = crate::rulesync_layers::team_part_now().await;
+        Ok(Self::from_parts(
+            merged,
+            &general,
+            space_part.as_deref(),
+            team_part.as_deref(),
+        ))
     }
 
     /// The lines from parts already read: `general` is ignored once the page
@@ -63,6 +71,7 @@ impl ToolFileLines {
         merged: bool,
         general: &[SkillLine],
         space_part: Option<&str>,
+        team_part: Option<&str>,
     ) -> Self {
         let mut lines = if merged {
             Vec::new()
@@ -70,6 +79,7 @@ impl ToolFileLines {
             skill_grow::tool_rules(general)
         };
         lines.extend(space_part.map(skill_grow::space_part_entry));
+        lines.extend(team_part.map(skill_grow::team_part_entry));
         Self(lines)
     }
 
@@ -81,10 +91,17 @@ impl ToolFileLines {
     }
 
     /// The lines a tool file still gets once the page rules have moved:
-    /// only the part of rules for one project, which is no page rule.
+    /// only the part of rules for one project and the team part, which are
+    /// no page rules.
     pub(crate) fn after_move(&self) -> Self {
         let (_, part) = skill_grow::split_space_part(&self.0);
-        Self(part.map(skill_grow::space_part_entry).into_iter().collect())
+        let team = skill_grow::team_part(&self.0);
+        Self(
+            part.map(skill_grow::space_part_entry)
+                .into_iter()
+                .chain(team.map(skill_grow::team_part_entry))
+                .collect(),
+        )
     }
 
     /// True when no general tool rule is generated: there may still be the

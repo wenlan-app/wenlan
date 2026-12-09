@@ -258,8 +258,59 @@ approved Rules (never a waiting change), `wenlan team rules share --rule
 "Writing"` shares the group headed `## Writing` everywhere, and `wenlan team
 rules unshare --rule "Writing"` takes it back; add `--space Roadmap` for one
 team Space. Both ask once at a terminal and refuse AI tools. A shared rule
-becomes part of the team's approved Rules, as an accepted change does; this
-step sends nothing to teammates' computers by itself.
+becomes part of the team's approved Rules, as an accepted change does.
+
+A teammate's Wenlan asks the team server for the team's approved Rules on
+each sync pass (about every 30 seconds), with their member key
+(`GET /team/v1/library/rules`); read access is enough. It gets the
+team-wide Rules and the Rules of each team Space they can read; a member
+who was given only some Spaces gets only those Spaces' Rules, not the
+team-wide ones. Changes still waiting for a decision, and empty Rules
+pages, are never sent. The last Rules received stay on the teammate's
+computer while the server cannot be reached, in a file per team under the
+data folder (`team-rules-received/`), and are dropped when their key is
+removed or they leave the team. A page with a line that looks like a
+password or key, or larger than one stored page version (8 MB), is not
+kept; one answer is read up to that same 8 MB.
+`wenlan team rules received` shows, for each team, when its Rules last
+arrived, whether the server answered last time, and each page with where
+it applies: everywhere, or one project and whether this computer has that
+project's repository. On the computer that hosts the team it says so and
+points to `wenlan team rules shared`, since the host receives nothing from
+its own team.
+
+Where the received Rules go on a teammate's computer:
+
+- **Everywhere** (the team-wide Rules): into the person's own rule file of
+  each AI tool their Wenlan keeps in sync, at the end, one section per team
+  ("Team rules for" and the team's name). The section says the person's own
+  rules above it win when the two disagree. Wenlan rewrites it on each sync
+  and finds it by the exact text it wrote; every other line is the person's
+  own and is kept (a line written after the section moves above it). If an
+  AI tool changed part of the section, Wenlan leaves that file alone and says
+  to put the team rules back or remove them all. The team's text is never
+  kept as the person's own rule: a tool's own version never holds the
+  section, and a file brought in from another computer drops every section
+  Wenlan wrote, of any version, before the current one is added. Restore
+  gives the tool files back as they were before Wenlan. A team this
+  computer reaches only through a Space linked to its server gets its
+  team-wide Rules here too, and `received` lists it.
+- **One project** (a team Space's Rules): into the local rule files Wenlan
+  keeps for a copy of the repository the team linked to that Space
+  (`wenlan repo rules-checkout`), not into the tool files of every project.
+  Checkouts no longer get the team-wide Rules; those are in the tool files
+  already.
+
+`wenlan team rules everywhere off --team "Our team"` keeps that team's
+Everywhere rules out of this computer's AI tools (they are still received
+and listed); `on` puts them back. With one team, `--team` may be left out.
+The next sync adds or removes the section. Only the person can switch it,
+from a terminal or the local daemon; AI tools cannot. Nothing reaches the
+tool files while tool sync is off (`wenlan rules on` turns it on; Wenlan
+never does by itself), and `received` says so. A member given only some
+Spaces gets no team-wide Rules, and the computer that hosts the team keeps
+none of its own team's received Rules, so its owner's shared rules are not
+written twice.
 
 `wenlan team update Amy --access Product` changes what someone can use,
 `wenlan team remove Amy` removes them, and `wenlan team new-key Amy` replaces

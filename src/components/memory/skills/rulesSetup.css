@@ -104,6 +104,7 @@
 .rules-setup-exact-skill { display: grid; gap: 8px; min-width: 0; }
 .rules-setup-skill-prose { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .rules-setup-skill-code { max-width: 100%; margin: 0; padding: 8px 12px; overflow-x: auto; white-space: pre; overflow-wrap: normal; border-radius: var(--mem-radius-md); background: var(--mem-detail-surface-raised); font: 12.5px/1.55 var(--mem-font-mono, monospace); }
+.rules-setup-inline-code { padding: 1px 5px; border-radius: var(--mem-r-4); background: var(--mem-detail-surface, rgba(127,127,127,.16)); font: 12.5px/1.4 var(--mem-font-mono, monospace); white-space: pre-wrap; overflow-wrap: anywhere; }
 
 .rules-setup-diff > div {
   padding: 2px 12px;

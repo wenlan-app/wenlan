@@ -15,6 +15,7 @@ import { ReviewToggle, Row } from "./NeedRow";
 import type { ReviewNote } from "./RulesSetupReviews";
 import { RulesSetupDiff, RulesSetupDiffArea, RulesSetupFileLabel } from "./RulesSetupDiff";
 import { dropAnswered, isRulesBusy, refreshRulesSetup } from "./useRulesSetup";
+import { humanName } from "./rulesSetupText";
 
 export type SkillUpdateItem = RulesReviewItem & { kind: "skill_update" };
 
@@ -289,7 +290,7 @@ function UpdateFiles({ plan }: { readonly plan: SkillUpdatePlan }) {
 /** The skill versions Wenlan took by itself (UX-SKILL-43): one plain line
  *  each with Undo. They need nothing from the person, so they sit under the
  *  rows that do and are never counted with them. */
-export type DoneLine = { readonly id: string; readonly name: string; readonly at: number; readonly tool?: string };
+export type DoneLine = { readonly id: string; readonly name: string; readonly at: number; readonly tool?: string; readonly from_ai_tool?: boolean };
 
 function daysSince(at: number): number {
   const now = new Date();
@@ -305,15 +306,17 @@ export function UpdatedLines({ lines, sent = [] }: { readonly lines: readonly Sk
   return count ? <p className="find-skills-muted">{t("rulesSetup.skillList.updatedSummary", { count })}</p> : null;
 }
 
-export function TileUpdate({ line, onNote }: { readonly line: DoneLine; readonly onNote: (note: ReviewNote) => void }) {
+export function TileUpdate({ line: raw, onNote }: { readonly line: DoneLine; readonly onNote: (note: ReviewNote) => void }) {
   const { t } = useTranslation();
+  // An AI tool's save is named as its card names it ("Muse delegate"), never by its slug.
+  const line = raw.from_ai_tool ? { ...raw, name: humanName(raw.name) } : raw;
   const client = useQueryClient();
   const [busy, setBusy] = useState(false);
   async function undo() {
     setBusy(true);
     try {
       await undoRulesSkillUpdate(line.id);
-      onNote({ failed: false, message: line.tool ? t("rulesSetup.need.undoneSent", { name: line.name, tool: line.tool }) : t("rulesSetup.need.undoneUpdate", { name: line.name }) });
+      onNote({ failed: false, message: line.from_ai_tool ? t("rulesSetup.need.undoneAiSave", { name: line.name }) : line.tool ? t("rulesSetup.need.undoneSent", { name: line.name, tool: line.tool }) : t("rulesSetup.need.undoneUpdate", { name: line.name }) });
       await refreshRulesSetup(client, true);
     } catch (error) {
       onNote({ failed: true, message: t("rulesSetup.need.undoUpdateFailed", { name: line.name, message: isRulesBusy(error) ? t("rulesSetup.busyNothingChanged") : daemonErrorMessage(error) ?? t("rulesSetup.changeFailed") }) });
@@ -322,8 +325,8 @@ export function TileUpdate({ line, onNote }: { readonly line: DoneLine; readonly
     }
   }
   const days = daysSince(line.at);
-  return <div className="skills-tile-state" data-updated={line.name}>
-      <span>{days === 0 ? t("rulesSetup.skillList.updatedToday") : t("rulesSetup.skillList.updatedDays", { count: days })} · </span>
-      <button type="button" className="rules-need-link" disabled={busy} aria-label={t(line.tool ? "rulesSetup.need.undoSentNamed" : "rulesSetup.need.undoUpdateNamed", { name: line.name })} onClick={() => void undo()}>{t("rulesSetup.need.undoUpdate")}</button>
+  return <div className="skills-tile-state" data-updated={raw.name}>
+      <span>{line.from_ai_tool ? t("rulesSetup.skillList.aiUpdated", { name: line.name }) : days === 0 ? t("rulesSetup.skillList.updatedToday") : t("rulesSetup.skillList.updatedDays", { count: days })} · </span>
+      <button type="button" className="rules-need-link" disabled={busy} aria-label={t(line.from_ai_tool ? "rulesSetup.need.undoAiSaveNamed" : line.tool ? "rulesSetup.need.undoSentNamed" : "rulesSetup.need.undoUpdateNamed", { name: line.name })} onClick={() => void undo()}>{t("rulesSetup.need.undoUpdate")}</button>
     </div>;
 }

@@ -90,7 +90,15 @@ pub mod library;
 mod member_import;
 mod memories;
 pub mod merge;
+mod received_rules;
 pub mod remote;
+#[cfg(any(test, feature = "scratch-config"))]
+pub use received_rules::keep_received_for_test;
+pub(crate) use received_rules::project_layers as received_project_layers;
+pub use received_rules::{
+    everywhere_layers, everywhere_on, received_rules_at, set_everywhere, EverywhereSwitch,
+    EVERYWHERE_OFF,
+};
 
 pub const OUTDATED_HOST_EDIT_MESSAGE: &str =
     "The team's Wenlan couldn't take this edit; it may need updating.";
@@ -320,12 +328,18 @@ pub fn remember_membership(
     };
     change_settings(path, |store| {
         let mut changed = false;
+        let mut received = Ok(());
         if store
             .memberships
             .get(url)
             .is_some_and(|before| before.member_id != membership.member_id)
         {
             changed |= store.team_rules.remove(url).is_some();
+            // What was received as the member before is not this member's.
+            match received_rules::forget(path, url) {
+                Ok(forgot) => changed |= forgot,
+                Err(error) => received = Err(error),
+            }
         }
         for share in store
             .spaces
@@ -368,8 +382,8 @@ pub fn remember_membership(
                 store.team_rules.remove(url);
             }
         }
-        (changed, ())
-    })
+        (changed, received)
+    })?
 }
 
 /// Forgets the team at `url` (this person left it).
@@ -377,8 +391,9 @@ pub fn forget_membership(path: &Path, url: &str) -> Result<(), WenlanError> {
     change_settings(path, |store| {
         let membership = store.memberships.remove(url).is_some();
         let rules = store.team_rules.remove(url).is_some();
-        (membership || rules, ())
-    })
+        let received = received_rules::forget(path, url);
+        (membership || rules, received.map(|_| ()))
+    })?
 }
 
 pub(crate) fn cached_team_rule_layers(path: &Path) -> Result<Vec<TeamRuleLayer>, WenlanError> {
@@ -389,6 +404,27 @@ pub(crate) fn cached_team_rule_layers(path: &Path) -> Result<Vec<TeamRuleLayer>,
         .filter_map(|share| share.host.as_ref())
         .filter(|host| rule_grant_matches(&store, host))
         .filter_map(|host| store.team_rules.get(&host.url)?.get(&host.space).cloned())
+        .collect())
+}
+
+/// The team-wide layer of each team reached through a Space linked to its
+/// server, with that server's address.
+pub(crate) fn linked_team_wide_layers(
+    path: &Path,
+) -> Result<Vec<(String, TeamRuleLayer)>, WenlanError> {
+    let store = read_settings(path)?;
+    Ok(store
+        .spaces
+        .values()
+        .filter_map(|share| share.host.as_ref())
+        .filter(|host| rule_grant_matches(&store, host))
+        .filter_map(|host| {
+            let layer = store.team_rules.get(&host.url)?.get(&host.space)?;
+            layer
+                .project
+                .is_none()
+                .then(|| (host.url.clone(), layer.clone()))
+        })
         .collect())
 }
 
@@ -473,11 +509,15 @@ fn clear_team_rule_layer(
             }),
         };
         if !current_key {
-            return (false, ());
+            return (false, Ok(()));
         }
+        let mut received = Ok(());
         let mut changed = match space {
             Some(space) => remove_cached_rule_scope(store, url, space),
-            None => store.team_rules.remove(url).is_some(),
+            None => {
+                received = received_rules::forget(path, url).map(|_| ());
+                store.team_rules.remove(url).is_some()
+            }
         };
         if let Some(membership) = store.memberships.get_mut(url) {
             changed |= membership.rule_grants.is_none();
@@ -490,8 +530,8 @@ fn clear_team_rule_layer(
                 }
             }
         }
-        (changed, ())
-    })
+        (changed, received)
+    })?
 }
 
 /// Manual sync checks the member's grant before it requests a Space file

@@ -2781,7 +2781,13 @@ async fn sync_rules_files(
     let (space_part, _) = space_rules_part(&layers, &space_facts_now().await?);
     let tool_files = if wenlan_core::rulesync_personal::enabled() {
         // After the move every line reaches tools from shared rules.
-        let rules = ToolFileLines::from_parts(projected.is_some(), &general, space_part.as_deref());
+        let team_part = crate::rulesync_layers::team_part_now().await;
+        let rules = ToolFileLines::from_parts(
+            projected.is_some(),
+            &general,
+            space_part.as_deref(),
+            team_part.as_deref(),
+        );
         let empty = rules.page_lines_empty()
             && crate::rulesync_routes::personal_rules::page_rules_unanswered()?
             && !page_rules::all(db, page_root).await?.has_candidates();

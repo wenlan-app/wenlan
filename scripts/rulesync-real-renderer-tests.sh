@@ -25,7 +25,7 @@ CORE_TESTS=(
   rulesync_renderer::tests::renders_rules_with_local_pinned_binary
 )
 SERVER_TESTS=(
-  rulesync_checkout::tests::rulesync_checkout_claude_and_codex_roots_follow_team_personal_project_order
+  rulesync_checkout::tests::rulesync_checkout_claude_and_codex_roots_follow_personal_project_order
   rulesync_routes::tests::rulesync_home_sync_with_team_layers_and_the_pinned_renderer_writes_no_team_block
   rulesync_routes::tests::rulesync_more_personal_targets_round_trip_with_pinned_binary
   rulesync_routes::tests::rulesync_personal_files_use_pinned_rendering_and_byte_copies
