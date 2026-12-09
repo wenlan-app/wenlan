@@ -214,11 +214,11 @@ export function RulesStoreList({ showStore, spacePages, pages, toolIds = [], wai
       const groups = ruleGroups(tool.text);
       if (!groups.length) continue;
       const waitingReviewKey = waitingReviewKeys.get(targetAgentId(tool.tool));
-      entries.push({ key: `tool-${tool.tool}`, title: name, body: groups.map((group) => group.heading ? `### ${group.heading}\n\n${group.body}` : group.body).join("\n\n"), where: null, tag: t("rulesSetup.store.tileOnly", { name }), tools: [name], rules: groups.reduce((sum, group) => sum + group.rules, 0), waitingReviewKey });
+      entries.push({ key: `tool-${tool.tool}`, title: name, body: groups.map((group) => group.heading ? `### ${group.heading}\n\n${group.body}` : group.body).join("\n\n"), where: undefined, tag: t("rulesSetup.store.tileOnly", { name }), tools: [name], rules: groups.reduce((sum, group) => sum + group.rules, 0), waitingReviewKey });
     }
     for (const item of data.read_when_needed ?? []) {
       const names = item.only.map(targetDisplayName);
-      entries.push({ key: `read-${item.name}`, title: item.when, body: item.body, where: null, tag: names.length ? `${t("rulesSetup.store.readWhenNeeded")} · ${toolList(i18n.resolvedLanguage, names)}` : t("rulesSetup.store.readWhenNeeded"), tools: names.length ? names : null, rules: 1 });
+      entries.push({ key: `read-${item.name}`, title: item.when, body: item.body, where: names.length ? undefined : null, tag: names.length ? `${t("rulesSetup.store.readWhenNeeded")} · ${toolList(i18n.resolvedLanguage, names)}` : t("rulesSetup.store.readWhenNeeded"), tools: names.length ? names : null, rules: 1 });
     }
   }
   for (const { page, label, space } of spacePages) {
@@ -230,6 +230,8 @@ export function RulesStoreList({ showStore, spacePages, pages, toolIds = [], wai
   const matches = (entry: RuleTile, name: string) => entry.tools === null || entry.tools.includes(name);
   // Chips count rules, as the title and the sidebar do; a rules page counts as one.
   const ruleTotal = (list: readonly RuleTile[]) => list.reduce((sum, entry) => sum + (entry.rules ?? 1), 0);
+  // Only in some tools: a tool's own rules, or a read-when-needed item for some tools.
+  const isSome = (entry: RuleTile) => entry.tools !== null && entry.tools.length > 0;
   // The search reads a tile's title, its tag and every rule in it.
   const spaceNames = [...new Set(entries.flatMap((entry) => typeof entry.where === "string" ? [entry.where] : []))].sort((a, b) => a.localeCompare(b));
   // A chosen Space that no longer has anything falls back to All, so the page is never left blank with no chip pressed.
@@ -237,8 +239,8 @@ export function RulesStoreList({ showStore, spacePages, pages, toolIds = [], wai
   // The same for a chosen tool that no longer has a chip.
   const shownFilter = filter !== null && tools.has(filter) ? filter : null;
   const visible = (shownFilter ? entries.filter((entry) => matches(entry, shownFilter)) : entries)
-    .filter((entry) => inPlace(shownPlace, entry.where))
-    .filter((entry) => matchesQuery(query, entry.title, entry.where ?? t("rulesSetup.where.everywhere"), entry.tag, entry.body));
+    .filter((entry) => inPlace(shownPlace, entry.where, isSome(entry)))
+    .filter((entry) => matchesQuery(query, entry.title, entry.where === null ? t("rulesSetup.where.everywhere") : entry.where, entry.tag, entry.body));
   const status = showStore && health === "ok" && overview.data === undefined && !overview.isError
     ? <p className="section-list-state" role="status">{t("rulesSetup.loadingRules")}</p>
     : showStore && (health !== "ok" || overview.data === undefined)
@@ -248,7 +250,7 @@ export function RulesStoreList({ showStore, spacePages, pages, toolIds = [], wai
     {entries.length > 0 && <section className="skills-list rules-tiles" aria-label={t("sidebar.rules")}>
       <TileSearch value={query} onChange={(value) => { setQuery(value); setOpen(null); }} label={t("rulesSetup.store.search")} />
       <ToolFilterChips all={ruleTotal(entries)} active={shownFilter} onChange={(value) => { setFilter(value); setOpen(null); }} label={t("rulesSetup.where.placeLabel")} toolsLabel={t("rulesSetup.store.filterLabel")}
-        everywhere={ruleTotal(entries.filter((entry) => entry.where === null))} place={shownPlace} onPlace={(value) => { setPlace(value); setOpen(null); }}
+        everywhere={ruleTotal(entries.filter((entry) => entry.where === null))} some={ruleTotal(entries.filter(isSome))} place={shownPlace} onPlace={(value) => { setPlace(value); setOpen(null); }}
         spaces={spaceNames.map((name) => ({ name, count: ruleTotal(entries.filter((entry) => entry.where === name)) }))}
         tools={[...tools].sort(([a], [b]) => a.localeCompare(b)).map(([name, id]) => ({ name, id, count: ruleTotal(entries.filter((entry) => matches(entry, name))) }))} />
       <ul className="skills-list-tiles">

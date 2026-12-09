@@ -31,12 +31,12 @@ import "./findSkills.css";
  *  says so, otherwise where it is kept. */
 const placed = (skill: HeldSkill) => skill.placed ?? skill.scope;
 /** Where a held skill applies, as its chip says: a Space's name, null for
- *  Everywhere, or undefined when no tool's folder has it (no chip). */
+ *  Shared (every tool), or undefined for a skill in some tools only (its tag says which). */
 export function skillWhere(skill: HeldSkill): string | null | undefined {
   const where = placed(skill);
   if (skill.scope.kind === "space") return skill.scope.name;
   if (where.kind === "space") return where.name;
-  return where.kind === "every" || toolNames(skill).length > 0 ? null : undefined;
+  return where.kind === "every" ? null : undefined;
 }
 /** The distinct tool names a skill is listed in. */
 const toolNames = (skill: HeldSkill) => {
@@ -107,13 +107,15 @@ export function SkillsList({ held, local = [], shareable = [], canUse = true, to
   // The search reads a skill's name and what it says it does.
   // The same answer the tile's chip gives: null for Everywhere, a Space, or undefined for no chip.
   const whereOf = (entry: typeof entries[number]) => entry.kind === "held" ? skillWhere(entry.skill) : undefined;
+  // Only in some tools: a held skill in at least one tool but not all, or a local skill that names its tool.
+  const someOf = (entry: typeof entries[number]) => entry.kind === "held" ? toolNames(entry.skill).length > 0 : !!entry.skill.tool;
   const spaceNames = [...new Set(entries.flatMap((entry) => { const where = whereOf(entry); return typeof where === "string" ? [where] : []; }))].sort((a, b) => a.localeCompare(b));
   // A chosen Space that no longer has anything falls back to All, so the page is never left blank with no chip pressed.
   const shownPlace = place.kind === "space" && !spaceNames.includes(place.name) ? ALL_PLACES : place;
   // The same for a chosen tool that no longer has a chip.
   const shownFilter = filter !== null && tools.some(([name]) => name === filter) ? filter : null;
   const visible = (shownFilter ? entries.filter(has(shownFilter)) : entries)
-    .filter((entry) => inPlace(shownPlace, whereOf(entry)))
+    .filter((entry) => inPlace(shownPlace, whereOf(entry), someOf(entry)))
     .filter((entry) => matchesQuery(query, entry.skill.name, entry.skill.description));
   const usedNotes = used.flatMap((name) => {
     const skill = held.find((item) => item.name === name);
@@ -160,10 +162,10 @@ export function SkillsList({ held, local = [], shareable = [], canUse = true, to
       {note && <p className="rules-setup-note" role={note.failed ? "alert" : "status"}>{note.message}</p>}
       <TileSearch value={query} onChange={(value) => { setQuery(value); setOpen(null); }} label={t("rulesSetup.skillList.search")} />
       <ToolFilterChips all={entries.length} active={shownFilter} onChange={setFilter} label={t("rulesSetup.where.placeLabel")} toolsLabel={t("rulesSetup.skillList.filterLabel")}
-        everywhere={entries.filter((entry) => whereOf(entry) === null).length} place={shownPlace} onPlace={setPlace}
+        everywhere={entries.filter((entry) => whereOf(entry) === null).length} some={entries.filter(someOf).length} place={shownPlace} onPlace={setPlace}
         spaces={spaceNames.map((name) => ({ name, count: entries.filter((entry) => whereOf(entry) === name).length }))}
         tools={tools.map(([name, id]) => ({ name, id, count: entries.filter(has(name)).length }))} />
-      <ul className="skills-list-tiles">
+      <ul className="skills-list-tiles" data-place={shownPlace.kind}>
         {visible.map((entry) => entry.kind === "held"
           ? <SkillItem key={`held-${entry.skill.name}`} skill={entry.skill} open={open === entry.skill.name} onToggle={() => toggle(entry.skill.name)} waiting={waiting(entry.skill.name)} updated={updated(entry.skill.name)} onNote={setNote}
             source={canUse ? shareable.find((skill) => skill.name === entry.skill.name && !skill.tooLarge) : undefined} onUsed={() => setUsed((names) => [...names, entry.skill.name])} />

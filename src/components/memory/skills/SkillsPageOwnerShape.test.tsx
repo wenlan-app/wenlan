@@ -78,7 +78,7 @@ describe("UX-SKILL-42: the Skills page", () => {
     expect(skillTiles().getAllByRole("listitem")).toHaveLength(39);
     expect(skillTiles().queryByRole("heading", { name: /Every AI tool|Only in one tool|In some tools/ })).toBeNull();
     // The tags reflect where the skills reached on disk.
-    expect(openSkill("acpx").querySelector(".skills-tile-where")).toHaveTextContent(/^Everywhere$/);
+    expect(openSkill("acpx").querySelector(".skills-tile-where")).toHaveTextContent(/^Shared$/);
     expect(openSkill("acpx").querySelector(".skills-tile-tag")).toBeNull();
     expect(openSkill("harness-retro")).toHaveTextContent("Only in Claude Code");
     expect(openSkill("orca-cli")).toHaveTextContent("Claude Code and Codex");
@@ -115,8 +115,8 @@ describe("UX-SKILL-42: the Skills page", () => {
     await userEvent.click(allTools);
     expect(allTools).toHaveAttribute("aria-pressed", "true");
     expect(skillTiles().getAllByRole("listitem")).toHaveLength(39);
-    // Everywhere leaves out what Wenlan does not hold yet and what no tool's folder has.
-    const everywhere = skillTiles().getByRole("button", { name: /^Everywhere · \d+$/ });
+    // Shared leaves out what Wenlan does not hold yet, what no tool's folder has and what only some tools have.
+    const everywhere = skillTiles().getByRole("button", { name: /^Shared · \d+$/ });
     await userEvent.click(everywhere);
     expect(everywhere).toHaveAttribute("aria-pressed", "true");
     expect(all).toHaveAttribute("aria-pressed", "false");
@@ -124,6 +124,19 @@ describe("UX-SKILL-42: the Skills page", () => {
     expect(shown).toHaveLength(Number(/(\d+)$/.exec(everywhere.textContent ?? "")![1]));
     expect(shown.every((tile) => tile.querySelector('.skills-tile-where[data-where="everywhere"]'))).toBe(true);
     expect(skillTiles().queryByText("last30days")).toBeNull();
+    // Only some tools shows the tiles with no Shared chip that carry a tool tag, a local skill among them.
+    const some = skillTiles().getByRole("button", { name: /^Only some tools · \d+$/ });
+    await userEvent.click(some);
+    expect(some).toHaveAttribute("aria-pressed", "true");
+    const limited = skillTiles().getAllByRole("listitem");
+    const count = (chip: HTMLElement) => Number(/(\d+)$/.exec(chip.textContent ?? "")![1]);
+    expect(limited).toHaveLength(count(some));
+    expect(limited.every((tile) => !tile.querySelector(".skills-tile-where") && !!tile.querySelector(".skills-tile-tag"))).toBe(true);
+    expect(skillTiles().getByText("last30days")).toBeVisible();
+    // The chips together never count more than All.
+    const spaces = within(skillTiles().getByRole("group", { name: "Filter by where it applies" })).getAllByRole("button")
+      .filter((chip) => !/^(All|Shared|Only some tools|Tools)\b/.test(chip.textContent ?? "")).reduce((sum, chip) => sum + count(chip), 0);
+    expect(count(everywhere) + count(some) + spaces).toBeLessThanOrEqual(39);
     await userEvent.click(all);
     expect(skillTiles().getAllByRole("listitem")).toHaveLength(39);
   });

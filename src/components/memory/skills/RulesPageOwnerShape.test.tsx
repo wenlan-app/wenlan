@@ -348,7 +348,7 @@ describe("UX-SKILL-19, UX-SKILL-25: the Rules page on a real-shape setup", () =>
     // a short excerpt and where the rules go; pressing it opens and closes them.
     const working = within(store).getByRole("button", { name: /^Working together/ });
     expect(working).toHaveTextContent("6 rules");
-    expect(working.querySelector(".skills-tile-where")).toHaveTextContent(/^Everywhere$/);
+    expect(working.querySelector(".skills-tile-where")).toHaveTextContent(/^Shared$/);
     expect(working.querySelector(".skills-tile-tag")).toBeNull();
     expect(working).toHaveTextContent("Working together: rule 1.");
     await userEvent.click(working);
@@ -368,8 +368,20 @@ describe("UX-SKILL-19, UX-SKILL-25: the Rules page on a real-shape setup", () =>
     expect(within(store).queryByRole("button", { name: /^Codex\d+ rules/ })).toBeNull();
     await userEvent.click(within(store).getByRole("button", { name: "All tools" }));
     expect(tileRuleSum(store)).toBe(allCount);
-    // The first row filters by where the rules apply: Everywhere, or one Space.
-    await userEvent.click(within(store).getByRole("button", { name: /^Everywhere · \d+$/ }));
+    // The first row filters by where the rules apply: Shared, only some tools, or one Space.
+    const shared = within(store).getByRole("button", { name: /^Shared · \d+$/ });
+    const some = within(store).getByRole("button", { name: /^Only some tools · \d+$/ });
+    const count = (chip: HTMLElement) => Number(/(\d+)$/.exec(chip.textContent ?? "")![1]);
+    const spaceChips = within(store).getAllByRole("button", { name: /^research · \d+$/ });
+    expect(count(shared) + count(some) + spaceChips.reduce((sum, chip) => sum + count(chip), 0)).toBeLessThanOrEqual(allCount);
+    await userEvent.click(some);
+    const limited = [...store.querySelectorAll(".skills-list-tiles > .skills-list-tile")];
+    expect(limited.length).toBeGreaterThan(0);
+    expect(limited.every((tile) => !tile.querySelector(".skills-tile-where") && !!tile.querySelector(".skills-tile-tag"))).toBe(true);
+    expect(within(store).getByRole("button", { name: /^Claude Code\d+ rules/ })).toBeVisible();
+    await userEvent.click(shared);
+    expect(store.querySelectorAll(".skills-list-tiles > .skills-list-tile")).not.toHaveLength(0);
+    expect([...store.querySelectorAll(".skills-list-tiles > .skills-list-tile")].every((tile) => tile.querySelector('.skills-tile-where[data-where="everywhere"]'))).toBe(true);
     expect(store.querySelectorAll('.skills-tile-where[data-where="space"]')).toHaveLength(0);
     expect(store.querySelector('[data-page-id="owner-how-research"]')).toBeNull();
     await userEvent.click(within(store).getByRole("button", { name: /^research · \d+$/ }));

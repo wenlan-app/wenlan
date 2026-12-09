@@ -2179,11 +2179,14 @@ and wait for evidence that people need them.
   shows shared rule groups in file order, then each tool's own rules,
   read-when-needed items, Space rules pages and other rules pages. Tiles show
   a plain-text preview, rule count when nonzero, and a chip saying where the
-  rules apply: "Everywhere", or the Space's name for a rules page of one
+  rules apply: "Shared" (every tool, every Space; hover says "In every tool
+  and every Space"), or the Space's name for a rules page of one
   Space (the Space the page list reads from the page). A rules page with no
   Space carries the tag Page and no chip. A tile whose rules not every tool
-  gets also carries one tag: Only in a tool, or Read when needed (choice card "All, then build", 2026-12-09).
-  Filter chips show All, which the page opens on, Everywhere, and each Space
+  gets carries no Shared chip, only one tag: Only in a tool, or Read when needed (choice card "All, then build", 2026-12-09).
+  Filter chips show "All", which the page opens on, "Shared", "Only some
+  tools" (the tool tiles and the read-when-needed items for some tools; shown
+  when there is one) and each Space
   that has a rules page, with rule counts; a "Tools" chip opens a second row
   with All tools and each managed tool with tile counts, and the chips behave
   as on the Skills page (UX-SKILL-42), including the line shown when they
@@ -2228,6 +2231,7 @@ and wait for evidence that people need them.
   answered. An answer that meets busy says "Wenlan is busy, so nothing
   changed. Try again in a minute." and leaves its row in place.
   Qi-Xuan chose Build it on the revised Rules page sketch, 2026-12-02 06:08Z.
+  The owner on tool-specific rules: "my goal is to not having tool specific skill/rule/plugin as much as possible. Make tool-specific only if needed and sufficiently justified" (2026-12-09).
 - **UX-SKILL-20** `shipped` A rule-line scope card says once that the edit already
   applies in its tool. It offers Use in all tools first and Keep in that tool
   only second; Use in all tools is left out when it would share the tool's
@@ -3016,6 +3020,8 @@ and wait for evidence that people need them.
   Skip only.
   Tests named `ux_skill_41_*`.
 - **UX-SKILL-42** `shipped` The Skills page is built like the Rules page.
+  Rules, skills and plugins are shared across every tool by default; one is
+  tool-specific only when needed and with a stated reason.
   Its header reads "Skills · 37" (the count the sidebar shows) with New and
   "⋯" (Bring in, Restore). Under it the same status line: the tools' logos,
   "Used by 8 tools" and a pill "N need you" that counts exactly the rows of
@@ -3078,16 +3084,18 @@ and wait for evidence that people need them.
   ("last30days is too large for Wenlan, so it stays only in this tool.") and
   is not offered again. Under the list is one grid of tiles sorted by name,
   each with its name, a description of up to two lines, and a chip saying
-  where it applies: "Everywhere", or the Space's name for a skill kept for
-  one Space. A skill Wenlan does not hold yet, and one no tool's folder
-  has, carry no such chip. A skill that not every tool has also carries one tag saying
+  where it applies: "Shared" (every tool, every Space), or the Space's name
+  for a skill kept for one Space. A skill limited to some tools, a skill
+  Wenlan does not hold yet, and one no tool's folder has, carry no such chip. A skill that not every tool has also carries one tag saying
   which: "Only in Claude Code", the tool names for several tools, or "Not in
   any tool's folder"; a skill every tool has carries no tag (choice card
   "All, then build", 2026-12-09, on the brief "Where each rule applies").
   Filter chips above
-  it say where: "All · N", which the page opens on, "Everywhere · N", and one
+  it say where: "All · N", which the page opens on, "Shared · N", "Only some tools · N"
+  (held skills in some tools, and every skill a tool has that Wenlan does not
+  hold; shown when there is one), and one
   chip for each Space that has a skill; a tile with no chip shows only under
-  All. A last chip, "Tools", opens a second row with "All tools" and one chip
+  All. Under "Only some tools" the "Use in all tools" press on a tile is always showing, not only on hover. A last chip, "Tools", opens a second row with "All tools" and one chip
   with its logo for each tool that has skills; while a tool is chosen that
   chip shows the tool's name and the row stays, and pressing it clears the
   tool and closes the row. When the chosen chips together leave no tile, the
@@ -3114,6 +3122,7 @@ and wait for evidence that people need them.
   after the window narrows: a line too long for one line takes its shorter
   wording or wraps, and is never cut mid-word without "…".
   Qi-Xuan approved the Skills page sketch, 2026-12-02.
+  The owner on tool-specific skills: "my goal is to not having tool specific skill/rule/plugin as much as possible. Make tool-specific only if needed and sufficiently justified" (2026-12-09).
   Tests named `UX-SKILL-42: …`.
 - **UX-SKILL-43** `shipped` A new version of an adopted skill is taken
   without a question. When Wenlan can download the version itself

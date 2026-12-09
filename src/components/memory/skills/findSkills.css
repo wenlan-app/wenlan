@@ -122,6 +122,7 @@ button.skills-tile-state { cursor: pointer; }
 .skills-list-tile:has(> .skills-list-use) > .skills-tile-button:hover { background: transparent; }
 .skills-list-tile .skills-list-use { opacity: 0; }
 .skills-list-tile:hover .skills-list-use, .skills-list-tile:focus-within .skills-list-use, .skills-list-use:disabled { opacity: 1; }
+.skills-list-tiles[data-place="some"] .skills-list-use { opacity: 1; }
 @media (hover: none) { .skills-list-tile .skills-list-use { opacity: 1; } }
 @container (max-width: 520px) { .skills-list-tiles { grid-template-columns: 1fr; } .skills-list-tile .skills-list-use { opacity: 1; } }
 /* On a phone the tool chips are one row that scrolls sideways, so the tiles start near the top. */

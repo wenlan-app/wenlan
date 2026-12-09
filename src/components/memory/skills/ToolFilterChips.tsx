@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // The filter chips above the Skills and Rules tiles. The first row says where
-// things apply: "All · N", "Everywhere · N" and one chip per Space. A last
+// things apply: "All · N", "Shared · N", "Only some tools · N" and one chip per Space. A last
 // chip, "Tools", opens a second row with one chip per tool, with its logo and
 // count. One chip per row is active; the page keeps which, and nothing
 // remembers it.
@@ -18,24 +18,28 @@ export interface ToolChip {
   readonly count: number;
 }
 
-/** What the first row filters by: everything, what applies everywhere, or one Space. */
-export type WhereFilter = { readonly kind: "all" } | { readonly kind: "everywhere" } | { readonly kind: "space"; readonly name: string };
+/** What the first row filters by: everything, what is shared (every Space, every tool),
+ *  what is only in some tools, or one Space. */
+export type WhereFilter = { readonly kind: "all" } | { readonly kind: "everywhere" } | { readonly kind: "some" } | { readonly kind: "space"; readonly name: string };
 export const ALL_PLACES: WhereFilter = { kind: "all" };
 
 /** Whether a tile shows under the chosen place. `where` is the tile's chip:
- *  null for Everywhere, a Space's name, or undefined for a tile with no chip,
- *  which shows only under All. */
-export function inPlace(filter: WhereFilter, where: string | null | undefined): boolean {
+ *  null for Shared, a Space's name, or undefined for a tile with no chip,
+ *  which shows only under All. `some` is whether the tile is in some tools only. */
+export function inPlace(filter: WhereFilter, where: string | null | undefined, some: boolean): boolean {
   if (filter.kind === "all") return true;
   if (filter.kind === "everywhere") return where === null;
+  if (filter.kind === "some") return some;
   return where === filter.name;
 }
 
-export function ToolFilterChips({ all, everywhere, spaces, place, onPlace, tools, active, onChange, label, toolsLabel }: {
+export function ToolFilterChips({ all, everywhere, some, spaces, place, onPlace, tools, active, onChange, label, toolsLabel }: {
   /** How many "All" shows. */
   readonly all: number;
-  /** How many apply everywhere. */
+  /** How many are shared: every Space, every tool. */
   readonly everywhere: number;
+  /** How many are only in some tools. */
+  readonly some: number;
   /** Each Space that has something, with how many. */
   readonly spaces: readonly { readonly name: string; readonly count: number }[];
   readonly place: WhereFilter;
@@ -60,6 +64,8 @@ export function ToolFilterChips({ all, everywhere, spaces, place, onPlace, tools
         <button type="button" aria-pressed={place.kind === "all"} onClick={() => onPlace(ALL_PLACES)}>{t("rulesSetup.skillList.all", { count: all })}</button>
         {everywhere > 0 && <button type="button" aria-pressed={place.kind === "everywhere"} onClick={() => onPlace({ kind: "everywhere" })}>
           {t("rulesSetup.skillList.toolChip", { name: t("rulesSetup.where.everywhere"), count: everywhere })}</button>}
+        {some > 0 && <button type="button" aria-pressed={place.kind === "some"} onClick={() => onPlace({ kind: "some" })}>
+          {t("rulesSetup.skillList.toolChip", { name: t("rulesSetup.where.some"), count: some })}</button>}
         {spaces.map((space) => <button key={space.name} type="button" aria-pressed={place.kind === "space" && place.name === space.name} onClick={() => onPlace({ kind: "space", name: space.name })}>
           {t("rulesSetup.skillList.toolChip", { name: space.name, count: space.count })}</button>)}
         {tools.length > 0 && <button type="button" className="skills-list-tools-toggle" aria-expanded={showTools}

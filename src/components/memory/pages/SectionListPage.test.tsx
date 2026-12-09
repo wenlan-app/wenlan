@@ -342,7 +342,8 @@ describe("personal rules setup in the section lists", () => {
     expect(tiles.getByRole("button", { name: "Open three-tools" })).toHaveTextContent("In 3 tools");
     expect(tiles.getByText("In 3 tools")).toHaveAttribute("title", "Claude Code, Codex, and Cursor");
     expect(tiles.getByRole("button", { name: "Open draft-guide" }).querySelector(".skills-tile-where")).toHaveTextContent(/^Writing$/);
-    expect(tiles.getByRole("button", { name: "Open three-tools" }).querySelector(".skills-tile-where")).toHaveTextContent(/^Everywhere$/);
+    // A skill in three tools is not Shared: no chip, only its tag.
+    expect(tiles.getByRole("button", { name: "Open three-tools" }).querySelector(".skills-tile-where")).toBeNull();
     // A Space with a skill has its own chip, and choosing it shows only that Space's skills.
     await userEvent.click(tiles.getByRole("button", { name: "Writing · 1" }));
     expect(tiles.getAllByRole("listitem")).toHaveLength(1);
@@ -675,7 +676,7 @@ describe("rules every tool gets on the Rules page", () => {
     expect(all).toHaveTextContent(`All · ${tileRuleSum(store)}`);
     const working = within(store).getByRole("button", { name: /^Working together/ });
     expect(working).toHaveTextContent("2 rules");
-    expect(working.querySelector(".skills-tile-where")).toHaveTextContent(/^Everywhere$/);
+    expect(working.querySelector(".skills-tile-where")).toHaveTextContent(/^Shared$/);
     expect(working.querySelector(".skills-tile-tag")).toBeNull();
     expect(working).toHaveTextContent("Act on a clear request.");
     expect(store).not.toHaveTextContent(/Generated|AGENTS\.md|Cursor|https:\/\/example\.com/);
