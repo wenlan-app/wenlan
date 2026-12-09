@@ -62,6 +62,8 @@ export interface SectionListPageProps {
   readonly onOpenRule?: (key: string, title: string) => void;
   /** Opens the archived pages. Docs holds the way back to them (UX-HOME-8). */
   readonly onBrowseArchived?: () => void;
+  /** Docs only: opens the Add source flow, the first step of an empty library. */
+  readonly onAddSource?: () => void;
 }
 
 type RowMenu = { readonly pageId: string; readonly x: number; readonly y: number; readonly invoker: HTMLElement };
@@ -91,6 +93,7 @@ export function SectionListPage({
   onOpenSkill,
   onOpenRule,
   onBrowseArchived,
+  onAddSource,
 }: SectionListPageProps) {
   const { t, i18n } = useTranslation();
   const locale = i18n.resolvedLanguage ?? i18n.language;
@@ -511,6 +514,12 @@ export function SectionListPage({
           )}
           {teamDocs && <JoinedTeamPages variant="docs" onOpenPage={onOpenTeamPage} />}
           {empty && <p className="section-list-state section-list-empty">{t(folder !== null ? "pages.folders.empty" : `sections.empty.${section}`)}</p>}
+          {empty && section === "docs" && folder === null && onAddSource && (
+            <p className="section-list-state section-list-first-step">
+              {t("sections.firstStep")}
+              <button type="button" onClick={onAddSource}>{t("sections.firstStepAction")}</button>
+            </p>
+          )}
           {folderUnavailable && section === "docs" && <p className="section-list-state" role="status">{t("pages.folders.unavailable")}</p>}
           {/* No count beside it, as before on home (UX-HOME-2). */}
           {hasArchived && (

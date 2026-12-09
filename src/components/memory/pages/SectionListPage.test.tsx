@@ -129,6 +129,20 @@ describe("personal rules setup in the section lists", () => {
     expect(screen.queryByText(/0 skills|0 commands|0 subagents|0 MCP/)).toBeNull();
   });
 
+  it("an empty library says what to do first, in every language, with one button to Add source", async () => {
+    active.mockResolvedValue([]);
+    vi.mocked(knowledgeFoldersList).mockResolvedValue({ folders: [], truncated: false });
+    const onAddSource = vi.fn();
+    setup({ onAddSource });
+    expect(await screen.findByText("No pages yet")).toBeInTheDocument();
+    expect(screen.getByText(/Start by adding files or past AI chats/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Add files or chats" }));
+    expect(onAddSource).toHaveBeenCalledTimes(1);
+    for (const [lng, line] of [["zh-Hans", "先添加文件"], ["zh-Hant", "先新增檔案"]] as const) {
+      expect(i18n.getFixedT(lng)("sections.firstStep")).toContain(line);
+    }
+  });
+
   it("never says every tool is up to date while shared rules wait for a sync", async () => {
     const counts = { rules: 2, skills: 0, commands: 0, subagents: 0, mcp: 0 };
     vi.mocked(invoke).mockImplementation(async (command) => {
