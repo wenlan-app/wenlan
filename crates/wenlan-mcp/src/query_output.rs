@@ -9,24 +9,54 @@ use wenlan_types::{
     SearchResult, SpaceRulesResponse,
 };
 
-/// What one reply may weigh, in characters. Assumption, not a measurement of
-/// every client: an AI tool reads a tool result whole only up to a limit (Claude
-/// Code saves a result over about 25k tokens to a file and the model then
-/// greps it). A reply of this many characters stays under that for any text,
-/// and `steep new` already budgets to the same figure. Measured problem: a
-/// `brief` over 100,000 characters and `recall` replies of 70,000 to 160,000
-/// on a copy of a real library, because every work item and whole page bodies
-/// were sent.
-pub(crate) const REPLY_BUDGET_CHARS: usize = 25_000;
+/// What one reply may weigh, in estimated tokens. An estimate, not a count:
+/// the client's tokenizer is not available here, so each non-ASCII character
+/// (Chinese, Japanese, Korean and the like, often a token or more each) counts
+/// as one token and ASCII counts about four characters to a token. A character
+/// budget would let a Chinese reply carry several times the tokens of an
+/// English one. An AI tool reads a tool result whole only up to a limit:
+/// Claude Code warns at 10,000 tokens and saves a result over its default
+/// MAX_MCP_OUTPUT_TOKENS of 25,000 to a file the model then has to grep. 8,000
+/// stays under both. Measured problem: a `brief` over 100,000 characters and
+/// `recall` replies of 70,000 to 160,000 on a copy of a real library, because
+/// every work item and whole page bodies were sent.
+pub(crate) const REPLY_BUDGET_TOKENS: usize = 8_000;
+
+/// Estimated tokens of `text` (see [`REPLY_BUDGET_TOKENS`]).
+pub(crate) fn estimate_tokens(text: &str) -> usize {
+    let non_ascii = text.chars().filter(|c| !c.is_ascii()).count();
+    let ascii = text.chars().count() - non_ascii;
+    non_ascii + ascii.div_ceil(4)
+}
 
 /// Longest excerpt of a memory or page one hit shows. Chosen so a default
 /// recall (10 memories plus the pages that come with them) is about half of
-/// [`REPLY_BUDGET_CHARS`]; `read_page` reads the whole page.
-/// Work items newest first (stable for equal times).
-pub(crate) fn newest_first(items: &[wenlan_types::BriefItem]) -> Vec<&wenlan_types::BriefItem> {
-    let mut sorted: Vec<&wenlan_types::BriefItem> = items.iter().collect();
-    sorted.sort_by_key(|item| std::cmp::Reverse(item.added_at));
+/// [`REPLY_BUDGET_TOKENS`]; `read_page` reads the whole page.
+/// Work items by last change, newest first (stable for equal times). An item
+/// from before `updated_at` existed falls back to when it was added.
+pub(crate) fn newest_first<'a>(
+    items: &'a [wenlan_types::BriefItem],
+    except: Option<&str>,
+) -> Vec<&'a wenlan_types::BriefItem> {
+    let mut sorted: Vec<&wenlan_types::BriefItem> = items
+        .iter()
+        .filter(|item| except != Some(item.id.as_str()))
+        .collect();
+    sorted.sort_by_key(|item| std::cmp::Reverse(item.updated_at.max(item.added_at)));
     sorted
+}
+
+/// The item the caller asked for by id, from either list.
+pub(crate) fn asked_item<'a>(
+    brief: &'a wenlan_types::brief::Brief,
+    id: Option<&str>,
+) -> Option<&'a wenlan_types::BriefItem> {
+    let id = id?;
+    brief
+        .active
+        .iter()
+        .chain(&brief.backlog)
+        .find(|item| item.id == id)
 }
 
 /// Brief limits, shared with the full profile in tools.rs.
@@ -246,6 +276,7 @@ impl From<&wenlan_types::GettingStarted> for QueryGettingStarted {
 pub fn project_brief(
     response: &BriefReadResponse,
     offset: usize,
+    asked: Option<&str>,
 ) -> Result<QueryBriefOutput, &'static str> {
     let brief = match response.state {
         BriefReadState::SpaceNotResolved | BriefReadState::BriefNotCreated => None,
@@ -254,26 +285,36 @@ pub fn project_brief(
                 .brief
                 .as_ref()
                 .ok_or("ready Brief response omitted brief")?;
+            let pinned = asked_item(brief, asked);
             let mut kept = 0usize;
             let mut used = 0usize;
             let mut seen = 0usize;
             let mut full = false;
             let mut select = |items: &[wenlan_types::BriefItem]| {
                 let mut out = Vec::new();
-                for item in newest_first(items) {
+                // The asked-for item leads its list, whole, outside the
+                // offset and the budget.
+                if let Some(item) = pinned.filter(|p| items.iter().any(|i| i.id == p.id)) {
+                    out.push(QueryBriefItem {
+                        text: item.text.trim().to_string(),
+                        details: item.details.clone(),
+                        gate: item.gate.clone(),
+                    });
+                }
+                for item in newest_first(items, pinned.map(|p| p.id.as_str())) {
                     seen += 1;
                     if seen <= offset || full {
                         continue;
                     }
                     let (text, _) = clip_chars(&item.text, BRIEF_ITEM_CHARS);
-                    let len = text.chars().count()
-                        + item.details.as_deref().map_or(0, |d| d.chars().count())
-                        + item.gate.as_deref().map_or(0, |g| g.chars().count());
-                    if kept > 0 && used + len > REPLY_BUDGET_CHARS / 2 {
+                    let cost = estimate_tokens(&text)
+                        + item.details.as_deref().map_or(0, estimate_tokens)
+                        + item.gate.as_deref().map_or(0, estimate_tokens);
+                    if kept > 0 && used + cost > REPLY_BUDGET_TOKENS / 2 {
                         full = true;
                         continue;
                     }
-                    used += len;
+                    used += cost;
                     kept += 1;
                     out.push(QueryBriefItem {
                         text,
@@ -285,7 +326,7 @@ pub fn project_brief(
             };
             let active = select(&brief.active);
             let backlog = select(&brief.backlog);
-            let total = brief.active.len() + brief.backlog.len();
+            let total = brief.active.len() + brief.backlog.len() - usize::from(pinned.is_some());
             let not_shown = total.saturating_sub(offset + kept);
             Some(QueryBrief {
                 last_session_summary: clip_chars(&brief.last_session_summary, BRIEF_SUMMARY_CHARS)

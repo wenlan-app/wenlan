@@ -60,6 +60,7 @@ fn ready_response(topic: Option<&str>) -> BriefReadResponse {
                 version: 3,
                 confirmed: true,
                 filled_by_wenlan: false,
+                updated_at: 0,
             }],
             backlog: Vec::new(),
         }),
