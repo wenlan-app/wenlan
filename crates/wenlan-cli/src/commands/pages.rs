@@ -260,6 +260,12 @@ fn is_connect_failure(error: &anyhow::Error) -> bool {
     })
 }
 
+/// `wenlan pages list` lists pages, as people type it. A page titled "list"
+/// is still reached with `--print` or `--resolve-id`, which name one page.
+fn query_or_list(query: Option<String>, resolve_id: bool, print: bool) -> Option<String> {
+    query.filter(|q| resolve_id || print || !q.trim().eq_ignore_ascii_case("list"))
+}
+
 pub async fn run(
     client: &WenlanClient,
     format: ResolvedFormat,
@@ -271,6 +277,7 @@ pub async fn run(
 ) -> Result<()> {
     // An empty/whitespace query (e.g. a skill passing "" for no-arg) means "list".
     let query = query.filter(|q| !q.trim().is_empty());
+    let query = query_or_list(query, resolve_id, print);
     let dir = match client.knowledge_path().await {
         Ok(response) => PathBuf::from(response.path),
         // The default daemon keeps its pages where the local config says, so
@@ -510,6 +517,25 @@ fn print_list(shown: &[(String, usize)], total_titles: usize, total_pages: usize
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn pages_list_lists_and_a_page_titled_list_stays_reachable() {
+        use super::query_or_list;
+        assert_eq!(query_or_list(Some("list".into()), false, false), None);
+        assert_eq!(query_or_list(Some("List".into()), false, false), None);
+        assert_eq!(
+            query_or_list(Some("list".into()), false, true),
+            Some("list".into())
+        );
+        assert_eq!(
+            query_or_list(Some("list".into()), true, false),
+            Some("list".into())
+        );
+        assert_eq!(
+            query_or_list(Some("daemon".into()), false, false),
+            Some("daemon".into())
+        );
+    }
+
     use super::*;
     use std::time::{Duration, UNIX_EPOCH};
 
