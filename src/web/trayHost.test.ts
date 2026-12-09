@@ -63,6 +63,15 @@ describe("browser tray host", () => {
     await expect(TRAY_HOST_HANDLERS.tray_panel_daemon_state()).resolves.toBe("down");
   });
 
+  it("never treats inherited object keys as host commands", async () => {
+    vi.stubGlobal("__WENLAN_WEB__", true);
+    vi.stubGlobal("fetch", vi.fn(async () => { throw new Error("offline"); }));
+    for (const command of ["toString", "constructor", "hasOwnProperty"]) {
+      const outcome = await liveInvoke(command).catch((error: unknown) => error);
+      expect(String(outcome)).not.toContain("available only in the Wenlan desktop app");
+    }
+  });
+
   it("rejects host commands with the desktop-only error when IPC is absent", async () => {
     vi.stubGlobal("__WENLAN_WEB__", true);
     await expect(liveInvoke("tray_panel_open_main", { target: { kind: "home" } }))
