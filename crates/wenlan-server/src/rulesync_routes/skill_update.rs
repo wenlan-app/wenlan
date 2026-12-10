@@ -791,6 +791,9 @@ pub(super) async fn undo(
         if super::tool_change::is_sent(&request.id) {
             return Setup::system()?.undo_sent_change(&request.id);
         }
+        if super::skill_remove::is_removed(&request.id) {
+            return Setup::system()?.undo_removed_skill(&request.id);
+        }
         with_system(|setup, render| setup.undo_skill_update(&request.id, render))
     })
     .await?;

@@ -1568,7 +1568,11 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
   },
   skills_remove: (a) => {
     requireSourcePreview();
-    return daemonSentence(() => post("/api/skills/registry/remove", { name: a.name }, AS_PERSON)).then(() => undefined);
+    return daemonSentence(() => post("/api/skills/registry/remove", { name: a.name, ...(a.tool ? { tool: a.tool } : {}), shared: a.shared === true, ...(Array.isArray(a.expectedFolders) ? { expectedFolders: a.expectedFolders } : {}) }, AS_PERSON));
+  },
+  skills_remove_preview: (a) => {
+    requireSourcePreview();
+    return daemonSentence(() => post("/api/skills/registry/remove/preview", { name: a.name, ...(a.tool ? { tool: a.tool } : {}) }, AS_PERSON));
   },
   create_space: (a) => { requireSourcePreview(); return post("/api/spaces", { name: a.name, description: a.description }); },
   delete_space: (a) => del(`/api/spaces/${encodeURIComponent(a.name)}`).then(() => undefined),

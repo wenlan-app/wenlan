@@ -313,7 +313,7 @@ fn skill_paths(skill: &AdoptedSkill) -> BTreeSet<PathBuf> {
     paths
 }
 
-fn remove_skill_paths(manifest: &mut Manifest, paths: &BTreeSet<PathBuf>) {
+pub(super) fn remove_skill_paths(manifest: &mut Manifest, paths: &BTreeSet<PathBuf>) {
     let belongs = |path: &Path| paths.iter().any(|folder| path.starts_with(folder));
     manifest.backup.retain(|path, _| !belongs(path));
     manifest.delivered.retain(|path, record| {

@@ -787,7 +787,8 @@ load-bearing: the shape gate holds even when this one is bypassed.
 | `GET` | `/api/skills/registry/local` | main | no | not_applicable | `none` | — | LocalSkillsResponse: names, folders and descriptions of skills in AI tool folders; no Page prose |
 | `POST` | `/api/skills/registry/import` | main | no | not_applicable | `none` | — | SkillImportResult: skill names, the names of the tools that hold them and refusal reasons only |
 | `POST` | `/api/skills/registry/install` | main | no | not_applicable | `none` | — | SkillInstallResult: the installed skill's record and the folders it was copied to |
-| `POST` | `/api/skills/registry/remove` | main | no | not_applicable | `none` | — | SkillRemoveResponse: the removed skill's name only |
+| `POST` | `/api/skills/registry/remove` | main | no | not_applicable | `none` | — | SkillRemoveResponse: removed skill name, exact folders moved out of tool homes and undo id when available; no library text |
+| `POST` | `/api/skills/registry/remove/preview` | main | no | not_applicable | `none` | `handle_registry_remove_preview` | SkillRemovePreview: exact tool folders for taken-in or tool-only removal; person only, no library text |
 | `POST` | `/api/person/browser-pass` | main | no | not_applicable | `none` | — | BrowserPassResponse: a one-time pass for wenlan open; never the person key, no page text |
 | `GET` | `/api/person/here` | main | no | not_applicable | `none` | — | PersonHereResponse: whether the asking tab counts as the person; a yes or no, no page text |
 | `GET` | `/api/fs/folder-check` | main | no | not_applicable | `none` | — | FolderCheckResponse: whether a typed path is there and is a folder, and its full path; person only, no page text |

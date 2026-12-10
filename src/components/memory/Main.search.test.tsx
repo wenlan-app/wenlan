@@ -751,6 +751,12 @@ describe("Main search", () => {
     expect(screen.getByRole("button", { name: i18n.t("main.forward") })).toBeDisabled();
   });
 
+  it("UX-HOME-8: a link to a page wins over the screen a refresh would reopen", () => {
+    sessionStorage.setItem("wenlan:current-view:v1", JSON.stringify({ kind: "pages", section: "rules" }));
+    renderMain({ initialPageId: "page-1" });
+    expect(screen.getByTestId("page-detail")).toHaveAttribute("data-page-id", "page-1");
+  });
+
   it("keeps the search overlay on a same-Page intent until its pending save ends", async () => {
     const user = userEvent.setup();
     renderMain({ initialPageId: "page-1" });
@@ -934,6 +940,8 @@ describe("Main search", () => {
     await user.click(screen.getByRole("button", { name: "Open settings" }));
     expect(screen.getByRole("button", { name: "Back to home" })).toBeVisible();
     first.unmount();
+    // A new window, not a refresh: it does not reopen the Settings this one showed.
+    sessionStorage.removeItem("wenlan:current-view:v1");
 
     // When the library has no home any more, the same arrow leads to Docs and says so
     homeRetiredState.retired = true;

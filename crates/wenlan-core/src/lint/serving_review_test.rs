@@ -147,6 +147,7 @@ fn route_catalog_freezes_exact_global_and_scoped_keys() {
         (Method::Post, "/api/skills/registry/review"),
         (Method::Get, "/api/skills/registry/ai-tool/waiting"),
         (Method::Post, "/api/skills/registry/ai-tool/answer"),
+        (Method::Post, "/api/skills/registry/remove/preview"),
         (Method::Get, "/api/skills/suggestions"),
         (Method::Post, "/api/skills/suggestions/{id}/apply"),
         (Method::Post, "/api/skills/suggestions/{id}/dismiss"),

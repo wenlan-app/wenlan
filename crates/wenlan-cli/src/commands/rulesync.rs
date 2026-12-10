@@ -521,7 +521,10 @@ fn shared_edit_answer(
     output: &mut dyn io::Write,
     layer_name: &str,
 ) -> Result<Option<bool>> {
-    write!(output, "Send this edit to {layer_name} for review? Type yes to send, no to discard it (the next sync puts the approved lines back), or press Enter to decide later: ")?;
+    write!(
+        output,
+        "Send this edit to {layer_name} for review? Type yes to send, no to discard it (the next sync puts the approved lines back), or press Enter to decide later: "
+    )?;
     output.flush()?;
     let mut answer = String::new();
     input.read_line(&mut answer)?;
@@ -997,7 +1000,10 @@ async fn run_inner(
 ) -> Result<()> {
     let session = wenlan_types::session_context::resolve_session_from_env(explicit_session);
     if matches!(command, RulesSetupCmd::On | RulesSetupCmd::Off) {
-        ensure!(agent_name.is_none() && session.session.is_none(), "Only you can change your personal tool setup. Run this from your own terminal outside an AI session.");
+        ensure!(
+            agent_name.is_none() && session.session.is_none(),
+            "Only you can change your personal tool setup. Run this from your own terminal outside an AI session."
+        );
         let on = matches!(command, RulesSetupCmd::On);
         rulesync_personal::set_enabled(on)?;
         println!("Tool sync is {}.", if on { "on" } else { "off" });
@@ -1079,15 +1085,23 @@ async fn run_inner(
     if matches!(command, RulesSetupCmd::Adopt { confirm: None, .. })
         && (agent_name.is_some() || session.session.is_some())
     {
-        bail!("Only you can change your personal tool setup. Run this from your own terminal outside an AI session. From an AI tool: show the person `wenlan rules adopt --dry-run`, and after they say yes run `wenlan rules adopt --confirm <plan id>`.");
+        bail!(
+            "Only you can change your personal tool setup. Run this from your own terminal outside an AI session. From an AI tool: show the person `wenlan rules adopt --dry-run`, and after they say yes run `wenlan rules adopt --confirm <plan id>`."
+        );
     }
     if matches!(command, RulesSetupCmd::Share { confirm: None, .. })
         && (agent_name.is_some() || session.session.is_some())
     {
-        bail!("Only you can change your personal tool setup. Run this from your own terminal outside an AI session. From an AI tool: show the person `wenlan rules share --dry-run`, and after they say yes run `wenlan rules share --confirm <plan id>`.");
+        bail!(
+            "Only you can change your personal tool setup. Run this from your own terminal outside an AI session. From an AI tool: show the person `wenlan rules share --dry-run`, and after they say yes run `wenlan rules share --confirm <plan id>`."
+        );
     }
     ensure!(
-        confirmed_adopt || matches!(command, RulesSetupCmd::Status { .. } | RulesSetupCmd::Review { id: None, .. })
+        confirmed_adopt
+            || matches!(
+                command,
+                RulesSetupCmd::Status { .. } | RulesSetupCmd::Review { id: None, .. }
+            )
             || (agent_name.is_none() && session.session.is_none()),
         "Only you can change your personal tool setup. Run this from your own terminal outside an AI session."
     );
@@ -1118,7 +1132,10 @@ async fn run_inner(
             };
             let plan = client.preview_adoption_as_person(&expected).await?;
             if let Some(id) = confirmed {
-                ensure!(plan.plan_id == *id && !id.is_empty(), "The setup changed since that preview. Run `wenlan rules adopt --dry-run` again and show the person the new list.");
+                ensure!(
+                    plan.plan_id == *id && !id.is_empty(),
+                    "The setup changed since that preview. Run `wenlan rules adopt --dry-run` again and show the person the new list."
+                );
             } else {
                 // The person must see the same plan even with --quiet or --format json.
                 println!("{}", plan_for_a_person(&plan));
@@ -1303,6 +1320,20 @@ async fn run_inner(
                 }
                 let undone = client.undo_rules_applied(&line.id).await?;
                 return show(format, quiet, &undone, undone_message);
+            }
+            if let Some(line) = removed_line(&review, id).filter(|_| answer.is_none()) {
+                let tools = removed_from(&line.tools);
+                if !confirm(&format!("Put {} back in {tools}?", one_line(&line.name)))? {
+                    return Ok(());
+                }
+                let undone = client.undo_rules_skill_update(&line.id).await?;
+                return show(format, quiet, &undone, |undone| {
+                    format!(
+                        "Put {} back in {}.\n",
+                        one_line(&undone.name),
+                        removed_from(&undone.tools)
+                    )
+                });
             }
             let tools = review.review_tools;
             let item = review_item(review.items, id)?;
@@ -1634,8 +1665,21 @@ fn sent_line<'a>(
     (line.id == id || found.next().is_none()).then_some(line)
 }
 
+/// The skill removal a person named, as [`updated_line`] finds an update.
+fn removed_line<'a>(
+    review: &'a RulesReviewList,
+    id: &str,
+) -> Option<&'a wenlan_types::rulesync::SkillRemovedLine> {
+    if id.is_empty() || review.items.iter().any(|item| item.id.starts_with(id)) {
+        return None;
+    }
+    let mut found = review.removed.iter().filter(|line| line.id.starts_with(id));
+    let line = found.next()?;
+    (line.id == id || found.next().is_none()).then_some(line)
+}
+
 /// `Codex`, `Codex and Cursor`, `Codex, Cursor and OpenCode`.
-fn tool_names(tools: &[String]) -> String {
+pub(super) fn tool_names(tools: &[String]) -> String {
     match tools {
         [] => "no tool".into(),
         [only] => one_line(only),
@@ -2068,7 +2112,10 @@ async fn share_with_person(
     let expected = share_request(keep_rule)?;
     let plan = client.preview_share_as_person(&expected).await?;
     let include_keys = if let Some(id) = confirmed {
-        ensure!(plan.plan_id == id && !id.is_empty(), "The setup changed after the preview. Run `wenlan rules share --dry-run` again and show the person the new list.");
+        ensure!(
+            plan.plan_id == id && !id.is_empty(),
+            "The setup changed after the preview. Run `wenlan rules share --dry-run` again and show the person the new list."
+        );
         false
     } else {
         // The person must see the plan even with --quiet or --format json.
@@ -3023,6 +3070,50 @@ fn with_spaces_item(
     }
 }
 
+/// The skills the person removed lately: nothing to answer, each can be
+/// undone.
+fn removed_skills_for_a_person(review: &RulesReviewList) -> String {
+    let mut out = String::new();
+    if review.removed.is_empty() {
+        return out;
+    }
+    out.push_str("\nRemoved by you\n");
+    for line in &review.removed {
+        if line.recovery_pending {
+            writeln!(
+                out,
+                "  {} removal needs recovery; your files are preserved.  Retry Undo: {TO_REVIEW_COMMAND} {}",
+                one_line(&line.name),
+                one_line(&line.id)
+            )
+            .unwrap();
+        } else {
+            writeln!(
+                out,
+                "  {} removed from {}.  Undo: {TO_REVIEW_COMMAND} {}",
+                one_line(&line.name),
+                removed_from(&line.tools),
+                one_line(&line.id)
+            )
+            .unwrap();
+        }
+        for folder in &line.folders {
+            writeln!(out, "    {}", one_line(folder)).unwrap();
+        }
+    }
+    out
+}
+
+/// The tools a removal took a copy from; a skill with no tool copy left
+/// only Wenlan.
+fn removed_from(tools: &[String]) -> String {
+    if tools.is_empty() {
+        "Wenlan".into()
+    } else {
+        tool_names(tools)
+    }
+}
+
 fn review_for_a_person(review: &RulesReviewList) -> String {
     review_list_for_a_person(review, None)
 }
@@ -3032,6 +3123,7 @@ fn review_list_for_a_person(review: &RulesReviewList, size: Option<ReviewListSiz
     out.push_str(&updated_for_a_person(review));
     out.push_str(&sent_for_a_person(review));
     out.push_str(&applied_section(&review.applied));
+    out.push_str(&removed_skills_for_a_person(review));
     out
 }
 
@@ -4025,7 +4117,10 @@ mod tests {
     #[test]
     fn ux_cli_11_a_short_review_list_is_unchanged() {
         let text = super::review_for_a_person(&bounded_review("Removed".into(), "- old\n".into()));
-        assert_eq!(text, "To review\n\nc1  Removed\n- old\n  keep-removed | put-back\n\nAnswer with `wenlan rules review <id> <answer>`.\n");
+        assert_eq!(
+            text,
+            "To review\n\nc1  Removed\n- old\n  keep-removed | put-back\n\nAnswer with `wenlan rules review <id> <answer>`.\n"
+        );
     }
 
     /// UX-SKILL-39: a reason that opens with the tool's rule file is printed
@@ -4214,8 +4309,18 @@ mod tests {
 
     #[test]
     fn personal_rule_apply_refuses_ai_identity_and_piped_input_or_output() {
-        assert_eq!(require_personal_rule_confirmation(true, true, true).unwrap_err().to_string(), "Only you can confirm personal rule changes. Run this from your own terminal outside an AI session.");
-        assert_eq!(require_personal_rule_confirmation(false, false, true).unwrap_err().to_string(), "Only you can confirm personal rule changes: run this in a terminal and type yes yourself. There is no flag or piped approval.");
+        assert_eq!(
+            require_personal_rule_confirmation(true, true, true)
+                .unwrap_err()
+                .to_string(),
+            "Only you can confirm personal rule changes. Run this from your own terminal outside an AI session."
+        );
+        assert_eq!(
+            require_personal_rule_confirmation(false, false, true)
+                .unwrap_err()
+                .to_string(),
+            "Only you can confirm personal rule changes: run this in a terminal and type yes yourself. There is no flag or piped approval."
+        );
         assert!(require_personal_rule_confirmation(true, true, true).is_err());
         assert!(require_personal_rule_confirmation(false, false, true).is_err());
         assert!(require_personal_rule_confirmation(false, true, false).is_err());
@@ -4415,7 +4520,10 @@ mod tests {
                 file: None,
             };
             let mut output = Vec::new();
-            assert!(review_confirmation(&mut &b"y\n"[..], &mut output, &decision, &target, "plan").unwrap());
+            assert!(
+                review_confirmation(&mut &b"y\n"[..], &mut output, &decision, &target, "plan")
+                    .unwrap()
+            );
             let output = String::from_utf8(output).unwrap();
             assert!(output.contains(question), "{output}");
         }
@@ -4641,14 +4749,27 @@ mod tests {
                 shared_edit_answer(&mut typed.as_bytes(), &mut output, "Design").unwrap(),
                 expected
             );
-            assert_eq!(String::from_utf8(output).unwrap(), "Send this edit to Design for review? Type yes to send, no to discard it (the next sync puts the approved lines back), or press Enter to decide later: ");
+            assert_eq!(
+                String::from_utf8(output).unwrap(),
+                "Send this edit to Design for review? Type yes to send, no to discard it (the next sync puts the approved lines back), or press Enter to decide later: "
+            );
         }
     }
 
     #[test]
     fn rulesync_shared_edits_refuses_ai_or_pipes_before_request() {
-        assert_eq!(require_shared_edit_confirmation(true, true, true).unwrap_err().to_string(), "Only you can confirm team or project rule edits. Run this from your own terminal outside an AI session.");
-        assert_eq!(require_shared_edit_confirmation(false, false, true).unwrap_err().to_string(), "Only you can confirm team or project rule edits: run this in a terminal and type yes yourself. There is no flag or piped approval.");
+        assert_eq!(
+            require_shared_edit_confirmation(true, true, true)
+                .unwrap_err()
+                .to_string(),
+            "Only you can confirm team or project rule edits. Run this from your own terminal outside an AI session."
+        );
+        assert_eq!(
+            require_shared_edit_confirmation(false, false, true)
+                .unwrap_err()
+                .to_string(),
+            "Only you can confirm team or project rule edits: run this in a terminal and type yes yourself. There is no flag or piped approval."
+        );
         for (ai, stdin, stdout) in [
             (true, true, true),
             (false, false, true),
@@ -5165,7 +5286,9 @@ mod tests {
         );
         assert_eq!(
             review_item(items(), "zz").unwrap_err().to_string(),
-            format!("Nothing waiting for review has the ID zz. Run `{TO_REVIEW_COMMAND}` to see what is waiting.")
+            format!(
+                "Nothing waiting for review has the ID zz. Run `{TO_REVIEW_COMMAND}` to see what is waiting."
+            )
         );
         assert!(review_item(items(), "").is_err());
     }
@@ -5190,7 +5313,9 @@ mod tests {
         };
         let text = status_for_a_person(&status, &[cursor]);
         assert!(
-            text.contains("Cursor — on request — no file is written; it gets your rules when it asks Wenlan\n"),
+            text.contains(
+                "Cursor — on request — no file is written; it gets your rules when it asks Wenlan\n"
+            ),
             "{text}"
         );
     }
@@ -5309,6 +5434,53 @@ mod tests {
         assert!(sent_line(&review, "").is_none());
         assert!(updated_line(&review, "sent:a").is_none());
         assert_eq!(tool_names(&["Codex".into()]), "Codex");
+    }
+
+    /// UX-SKILL-42: a skill the person removed is a line with its undo, and
+    /// its ID finds it.
+    #[test]
+    fn ux_skill_42_a_removed_skill_is_listed_with_its_undo() {
+        let line = |id: &str, tools: &[&str], recovery_pending: bool| {
+            wenlan_types::rulesync::SkillRemovedLine {
+                id: id.into(),
+                name: "forget".into(),
+                tools: tools.iter().map(|tool| tool.to_string()).collect(),
+                folders: Vec::new(),
+                at: 0,
+                recovery_pending,
+            }
+        };
+        let mut first = line("removed:skill:2-b", &["Muse Code"], false);
+        first.folders = vec![
+            "/home/me/.agents/skills/forget".into(),
+            "/home/me/.codex/skills/forget".into(),
+        ];
+        let mut recovery = line("removed:skill:3-c", &["Codex"], true);
+        recovery.folders = vec!["/home/me/.agents/skills/forget".into()];
+        let review = RulesReviewList {
+            removed: vec![first, line("removed:skill:1-a", &[], false), recovery],
+            ..RulesReviewList::default()
+        };
+        assert_eq!(
+            review_for_a_person(&review),
+            "Nothing to review.\n\nRemoved by you\n\
+             \x20 forget removed from Muse Code.  Undo: wenlan rules review removed:skill:2-b\n\
+             \x20\x20\x20\x20/home/me/.agents/skills/forget\n\
+             \x20\x20\x20\x20/home/me/.codex/skills/forget\n\
+             \x20 forget removed from Wenlan.  Undo: wenlan rules review removed:skill:1-a\n\
+             \x20 forget removal needs recovery; your files are preserved.  Retry Undo: wenlan rules review removed:skill:3-c\n\
+             \x20\x20\x20\x20/home/me/.agents/skills/forget\n"
+        );
+        assert_eq!(
+            removed_line(&review, "removed:skill:2").unwrap().id,
+            "removed:skill:2-b"
+        );
+        assert!(
+            removed_line(&review, "removed:skill:").is_none(),
+            "two share the start"
+        );
+        assert!(removed_line(&review, "").is_none());
+        assert!(sent_line(&review, "removed:skill:2").is_none());
     }
 
     /// UX-SKILL-41: one question, and the files as a short list.

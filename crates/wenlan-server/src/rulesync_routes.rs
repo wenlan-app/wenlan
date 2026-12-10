@@ -79,8 +79,12 @@ mod share_rules;
 mod skill_ai_tool_tests;
 #[cfg(test)]
 mod skill_flow_tests;
+mod skill_remove;
 #[cfg(test)]
 mod skill_twin_tests;
+pub(crate) use skill_remove::is_skill_name;
+pub(crate) use skill_remove::validate_expected_skill_folders;
+pub(crate) use skill_remove::RemoveRefused;
 mod skill_update;
 mod storage;
 mod tool_change;
@@ -9863,6 +9867,35 @@ mod tests {
 
         pub(super) fn write(&self, path: &str, text: &str) {
             fs::write(self.setup.home.join(path), text).unwrap();
+        }
+
+        /// Every entry under `path` in the home, relative to it, links read
+        /// as links: what it is, its bytes or link target, and permissions.
+        #[cfg(unix)]
+        pub(super) fn entries(&self, path: &str) -> BTreeMap<PathBuf, (char, Vec<u8>, u32)> {
+            use std::os::unix::{ffi::OsStrExt as _, fs::PermissionsExt as _};
+            fn walk(top: &Path, at: &Path, out: &mut BTreeMap<PathBuf, (char, Vec<u8>, u32)>) {
+                let Ok(meta) = fs::symlink_metadata(at) else {
+                    return;
+                };
+                let mode = meta.permissions().mode() & 0o7777;
+                let key = at.strip_prefix(top).unwrap().to_path_buf();
+                if meta.file_type().is_symlink() {
+                    let target = fs::read_link(at).unwrap();
+                    out.insert(key, ('l', target.as_os_str().as_bytes().to_vec(), 0));
+                } else if meta.is_dir() {
+                    out.insert(key, ('d', Vec::new(), mode));
+                    for entry in fs::read_dir(at).unwrap() {
+                        walk(top, &entry.unwrap().path(), out);
+                    }
+                } else {
+                    out.insert(key, ('f', fs::read(at).unwrap(), mode));
+                }
+            }
+            let top = self.setup.home.join(path);
+            let mut out = BTreeMap::new();
+            walk(&top, &top, &mut out);
+            out
         }
     }
 

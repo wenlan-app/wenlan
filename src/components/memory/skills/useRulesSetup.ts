@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { useEffect, useState } from "react";
-import { useQuery, type QueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { getRulesSetupStatus, getRulesSetupReview, getRulesSkillUpdates, type RulesReviewItem, type RulesReviewList, type RulesSetupStatus } from "../../../lib/tauri";
 import { useExampleWikiActive } from "../../../lib/exampleWiki/mode";
 import { useScope } from "../team/scope";
 import { HELD_SKILLS_KEY, LOCAL_SKILLS_KEY } from "./FindSkillsView";
 
 const STATUS = ["rules-setup-status"] as const;
-const REVIEW = ["rules-setup-review"] as const;
+export const RULES_REVIEW_QUERY_KEY = ["rules-setup-review"] as const;
+const REVIEW = RULES_REVIEW_QUERY_KEY;
 const SKILL_UPDATES = ["rules-setup-skill-updates"] as const;
 export const RULES_DELIVERY_QUERY_KEY = ["rules-delivery"] as const;
 export const RULES_OVERVIEW_QUERY_KEY = ["rules-setup", "personal-overview"] as const;
@@ -117,10 +118,23 @@ export async function dropAnswered(client: QueryClient, answered: (item: RulesRe
   client.setQueryData<RulesReviewList>(REVIEW, (list) => list && { ...list, items: list.items.filter((item) => !answered(item, list)) });
 }
 
+// A response may only reconcile notes that existed before its request began.
+async function readReview(client: QueryClient) {
+  const key = ["skills", "removed-note"] as const;
+  const before = client.getQueryData<readonly { undoId?: string; createdAt?: number }[]>(key) ?? [];
+  const started = Date.now();
+  const list = await getRulesSetupReview();
+  const present = new Set((list.removed ?? []).map((line) => line.id));
+  client.setQueryData<typeof before>(key, (notes) => notes?.filter((note) =>
+    !note.undoId || !before.includes(note) || (note.createdAt ?? Infinity) > started || present.has(note.undoId)));
+  return list;
+}
+
 export function useRulesSetupReview(enabled: boolean) {
+  const client = useQueryClient();
   return useQuery({
     queryKey: REVIEW,
-    queryFn: () => getRulesSetupReview(),
+    queryFn: () => readReview(client),
     enabled,
     staleTime: 15_000,
     refetchInterval: enabled ? 15_000 : false,
@@ -164,15 +178,32 @@ export function useRulesSkillUpdates(enabled: boolean): ReadonlySet<string> | un
   return enabled && updates.isSuccess ? updates.data : undefined;
 }
 
-export async function refreshRulesSetup(client: QueryClient, refreshSkills = false) {
+export async function refreshRulesSetup(client: QueryClient, refreshSkills = false, forceReview = false) {
+  const refreshCached = async (queryKey: readonly unknown[]) => {
+    await client.invalidateQueries({ queryKey, refetchType: "none" });
+    const defaultQueryFn = client.getDefaultOptions().queries?.queryFn;
+    await client.refetchQueries({
+      queryKey,
+      type: "all",
+      predicate: (query) => typeof query.options.queryFn === "function" || typeof defaultQueryFn === "function",
+    });
+  };
   await Promise.all([
     client.invalidateQueries({ queryKey: STATUS }),
-    client.invalidateQueries({ queryKey: REVIEW }),
+    forceReview ? (async () => {
+      await client.cancelQueries({ queryKey: REVIEW });
+      await client.invalidateQueries({ queryKey: REVIEW, refetchType: "none" });
+      try {
+        await client.fetchQuery({ queryKey: REVIEW, queryFn: () => readReview(client), staleTime: 0, ...BUSY_RETRY });
+      } catch {
+        // Keep the local lines if the daemon could not confirm the list.
+      }
+    })() : refreshCached(REVIEW),
     client.invalidateQueries({ queryKey: RULES_DELIVERY_QUERY_KEY }),
     client.invalidateQueries({ queryKey: RULES_OVERVIEW_QUERY_KEY }),
     // Adopting, restoring or reviewing a saved skill changes what Wenlan holds.
-    client.invalidateQueries({ queryKey: HELD_SKILLS_KEY }),
-    client.invalidateQueries({ queryKey: LOCAL_SKILLS_KEY }),
+    refreshCached(HELD_SKILLS_KEY),
+    refreshCached(LOCAL_SKILLS_KEY),
     // Another answer can change what a waiting skill's answers would write.
     client.invalidateQueries({ queryKey: SKILL_PREVIEW_KEY }),
     ...(refreshSkills ? [client.invalidateQueries({ queryKey: SKILL_UPDATES })] : []),

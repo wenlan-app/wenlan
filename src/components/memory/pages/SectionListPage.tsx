@@ -16,6 +16,7 @@ import { RulesSetupSettings } from "../skills/RulesSetupSettings";
 import { isSkillItem, SpaceRulesWaiting, useSpaceRulesWaiting } from "../skills/RulesNeedYou";
 import { HELD_SKILLS_KEY, LOCAL_SKILLS_KEY } from "../skills/FindSkillsView";
 import { useTileListState } from "../skills/tileListMemory";
+import { useRemovedNote } from "../skills/SkillsNeedYou";
 import { SkillsList } from "../skills/SkillsList";
 import { overviewHasRules, RulesStoreList, rulesStoreReadable, storeRuleCount, teamHasRules, useHostTeamRules, useRulesOverview } from "../skills/RulesStoreList";
 import { reviewItemTools } from "../skills/RulesSetupReviews";
@@ -348,7 +349,12 @@ export function SectionListPage({
   // A skill with a page is listed once as a tile; other pages keep their rows.
   const skillNames = new Set([...heldNames, ...localLeft.map((skill) => skill.name)]);
   const shownPageRows = section === "skills" ? pageRows.filter((page) => !(page.status === "active" && skillNames.has(page.title))) : pageRows;
-  const updateNames = readHealth(waitingReview) === "failed" ? [] : [...waitingReview.data?.updated ?? [], ...waitingReview.data?.sent ?? []].map((line) => line.name);
+  // A removal can still be undone from the list, so its line keeps the list on screen.
+  const removedNote = useRemovedNote();
+  const updateNames = [
+    ...readHealth(waitingReview) === "failed" ? [] : [...waitingReview.data?.updated ?? [], ...waitingReview.data?.sent ?? [], ...waitingReview.data?.removed ?? []].map((line) => line.name),
+    ...removedNote.map((note) => note.name),
+  ];
   const extraUpdates = new Set(updateNames.filter((name) => !skillNames.has(name)));
   // One search for the Skills page: the list's box narrows its tiles and, while
   // the box is on screen, the cards that need the person above them.
