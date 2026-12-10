@@ -1524,9 +1524,9 @@ async fn stop() -> Result<()> {
     // item runs this command and waits for it to finish.
     icon::request_tray_stop(&wenlan_core::config::data_root())?;
     if shutdown_requested {
-        println!("Wenlan is stopped. It stays off until `wenlan start`.");
+        println!("Wenlan is stopped. It stays off until `wenlan open`.");
     } else {
-        println!("Wenlan was already stopped. It stays off until `wenlan start`.");
+        println!("Wenlan was already stopped. It stays off until `wenlan open`.");
     }
     println!("{}", icon::stop_line(&wenlan_core::config::data_root()));
     Ok(())
