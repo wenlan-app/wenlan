@@ -677,5 +677,24 @@ mod held_tests {
             &BTreeMap::new(),
         );
         assert_eq!(received.teams[0].skills[3].held, None);
+
+        // UX-SKILL-SHARE-3: the web tile and tab read these from the wire;
+        // the repository id never leaves the daemon.
+        received.teams[0].skills[1].description = Some("A step".into());
+        received.teams[0].skills[1].text = Some("---\nname: review\n---\nRead it.\n".into());
+        received.teams[0].skills[1].approved_at = Some("2026-12-01T09:00:00Z".into());
+        let wire = serde_json::to_value(&received).unwrap();
+        let sent = &wire["teams"][0]["skills"][1];
+        assert_eq!(sent["description"], "A step");
+        assert_eq!(sent["text"], "---\nname: review\n---\nRead it.\n");
+        assert_eq!(sent["approved_at"], "2026-12-01T09:00:00Z");
+        assert!(sent.get("repo_id").is_none(), "{sent}");
+        let bare = &wire["teams"][0]["skills"][0];
+        assert!(
+            ["description", "text", "approved_at"]
+                .iter()
+                .all(|field| bare.get(field).is_none()),
+            "{bare}"
+        );
     }
 }

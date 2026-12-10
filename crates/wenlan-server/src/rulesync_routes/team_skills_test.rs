@@ -354,3 +354,57 @@ fn team_skills_a_linked_path_holds_back_only_its_skill_and_one_name_from_two_tea
         );
     }
 }
+
+/// UX-SKILL-SHARE-3: the scan of skills the AI tools have leaves out only the
+/// folders Wenlan placed for a team, by path, so the web and `wenlan skills
+/// scan` agree. The person's own tool skill of a team skill's name is listed
+/// before the first sync that receives it and after it.
+#[test]
+fn ux_skill_share_3_the_tool_scan_leaves_out_only_folders_placed_for_a_team() {
+    let fixture = Fixture::new();
+    let home = fixture.setup.home.clone();
+    let adopted = fixture.adopt_from_plan();
+    assert!(adopted.blocked.is_empty(), "{adopted:?}");
+    fixture.sync_generated(&[]);
+    let registry = tempfile::tempdir().unwrap();
+    let scan = || {
+        let folders = fixture
+            .setup
+            .load()
+            .unwrap()
+            .map(|manifest| super::team_skill_folders_in(&manifest))
+            .unwrap_or_default();
+        crate::rulesync_registry::scan_sources(registry.path(), &home, &folders)
+            .into_iter()
+            .map(|skill| skill.name)
+            .collect::<Vec<_>>()
+    };
+    shapes::put(
+        &home,
+        ".codex/skills/notes/SKILL.md",
+        &shapes::skill_md("notes", "Mine", "My notes.\n"),
+    );
+    // Received, not synced yet: nothing placed, the person's own is listed.
+    receive(
+        &fixture,
+        vec![skill("ship", SHIP), skill("notes", "The team's notes.\n")],
+        Vec::new(),
+    );
+    assert!(scan().contains(&"notes".to_string()), "{:?}", scan());
+    let synced = fixture.sync_generated(&[]);
+    assert!(synced.blocked.is_empty(), "{synced:?}");
+    assert_eq!(placed(&fixture).len(), 2);
+    let found = scan();
+    assert!(found.contains(&"notes".to_string()), "{found:?}");
+    assert!(!found.contains(&"ship".to_string()), "{found:?}");
+    // Without the manifest's list the same folders would be listed.
+    let unfiltered: Vec<_> = crate::rulesync_registry::scan_sources(
+        registry.path(),
+        &home,
+        &std::collections::BTreeSet::new(),
+    )
+    .into_iter()
+    .map(|skill| skill.name)
+    .collect();
+    assert!(unfiltered.contains(&"ship".to_string()), "{unfiltered:?}");
+}

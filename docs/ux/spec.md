@@ -2018,12 +2018,11 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   and `received_lists_the_team_skills_and_where_they_apply`.
 - **UX-SKILL-SHARE-3** `shipped` The web Skills page shows team skills as
   the Rules page shows team rules. On the computer that hosts a team, a
-  skill's tab holds "Share with team": the same dialog as a rule's
-  (Everywhere, or One project with one team Space), in the skill's own
-  words. A skill is shared in one place at a time, so while it is shared
-  the other places are off ("Stop sharing it first to move it"); its own
-  place reads "Already shared", or, once the owner's copy changed outside
-  Wenlan, "Replaces the team's version" with the button "Replace". The
+  skill's tab holds "Share with team" while it is not shared: the same
+  dialog as a rule's (Everywhere, or One project with one team Space), in
+  the skill's own words. A skill is shared in one place at a time, so once
+  it is shared its tab offers only "Stop sharing" and, when it changed,
+  "Update the team's copy", never Share again. The
   shared skill's tile carries the chip "Team: " and the team's name with
   "Everywhere" or the Space's name and "only", and "Changed since shared"
   when it changed; its tab says so in a line with one press, "Update the
@@ -2045,11 +2044,16 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   it), shows the skill's text and, for an Everywhere skill, holds the
   team's one switch, "Use these on this computer", which turns the team's
   Everywhere rules and skills on or off together. The tool-sync-off and
-  server-not-reached lines show over the team tiles as on Rules, and a
-  skill the computer did not keep is said once per team with its reason,
-  never by name. A team skill Wenlan placed in an AI tool's folder is not
-  listed again as one the tool has. Tests `UX-SKILL-SHARE-3` in
-  `TeamSkills.test.tsx` and `live-invoke.web.test.ts`.
+  server-not-reached lines show over the tiles as on Rules, in words about
+  skills, and a skill the computer did not keep is said once per team with
+  its reason, never by name. A team skill Wenlan placed in an AI tool's
+  folder is not listed again as one the tool has: the daemon's scan of the
+  tools' skills leaves out exactly the folders its last sync placed for a
+  team, so the page and `wenlan skills scan` agree, and a person's own
+  skill of the same name is still listed. Tests `UX-SKILL-SHARE-3` in
+  `TeamSkills.test.tsx` and `live-invoke.web.test.ts`,
+  `ux_skill_share_3_the_tool_scan_leaves_out_only_folders_placed_for_a_team`
+  and `received_marks_a_held_project_skill_only_for_its_repository`.
 - **UX-SKILL-10** `shipped` A rule the person writes themselves counts at
   once, with no model and no accept. On a page in a folder named Rules (規則,
   规则; any depth, any app language), each top-level bullet the person wrote is

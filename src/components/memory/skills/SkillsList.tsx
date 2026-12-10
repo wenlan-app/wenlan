@@ -195,6 +195,8 @@ export function SkillsList({ onOpen, held, local = [], shareable = [], canUse = 
         everywhere={entries.filter((entry) => whereOf(entry) === null).length} some={entries.filter(someOf).length} place={shownPlace} onPlace={setPlace}
         spaces={spaceNames.map((name) => ({ name, count: entries.filter((entry) => whereOf(entry) === name).length }))}
         tools={tools.map(([name, id]) => ({ name, id, count: entries.filter(has(name)).length }))} />}
+      {/* Over the tiles, as on Rules: what holds the team's skills back here. */}
+      {team?.received && shownTeams.size > 0 && <ReceivedStateLines received={team.received} teams={shownTeams} kind="skills" />}
       <ul className="skills-list-tiles" data-place={shownPlace.kind}>
         {visible.map((entry) => entry.kind === "held"
           ? <SkillItem key={`held-${entry.skill.name}`} skill={entry.skill} teamChip={sharedRow(entry.skill.name) ? teamSkillChip(t, team?.name, sharedRow(entry.skill.name)!.space) : undefined}
@@ -203,7 +205,6 @@ export function SkillsList({ onOpen, held, local = [], shareable = [], canUse = 
           : <LocalSkillItem key={`local-${entry.skill.name}-${entry.skill.tool ?? ""}`} skill={entry.skill} onOpen={() => openTile(entry.skill.name)} waiting={waiting(entry.skill.name)} canUse={canUse} onUsed={() => setUsed((names) => [...names, entry.skill.name])} />)}
         {teamTiles.map((entry) => <TeamSkillTile key={entry.key} entry={entry} onOpen={() => openTile(entry.key)} />)}
       </ul>
-      {team?.received && shownTeams.size > 0 && <div className="skills-team-lines"><ReceivedStateLines received={team.received} teams={shownTeams} /></div>}
       {team?.received && !shownFilter && shownPlace.kind === "all" && !query.trim() && <RefusedSkillLines received={team.received} />}
       {visible.length === 0 && teamTiles.length === 0 && entries.length > 0 && !cardMatches && <p className="skills-list-none" role="status">{query.trim() ? t("rulesSetup.skillList.searchNone", { query: query.trim() }) : t("rulesSetup.where.none")}{query.trim() && <> <button type="button" className="rules-need-link" onClick={() => setQuery("")}>{t("rulesSetup.where.clearSearch")}</button></>}</p>}
       {after}

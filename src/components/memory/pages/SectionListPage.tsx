@@ -19,7 +19,7 @@ import { HELD_SKILLS_KEY, LOCAL_SKILLS_KEY } from "../skills/FindSkillsView";
 import { useTileListState } from "../skills/tileListMemory";
 import { useRemovedNote } from "../skills/SkillsNeedYou";
 import { SkillsList } from "../skills/SkillsList";
-import { deliveredTeamSkillNames, notHeldSkillEntries, receivedSkillEntries, useHostTeamSkills } from "../skills/TeamSkills";
+import { notHeldSkillEntries, receivedSkillEntries, useHostTeamSkills } from "../skills/TeamSkills";
 import { overviewHasRules, receivedHasRules, RulesStoreList, rulesStoreReadable, rulesTotal, teamHasRules, useHostTeamRules, useReceivedTeamRules, useRulesOverview } from "../skills/RulesStoreList";
 import { reviewItemTools } from "../skills/RulesSetupReviews";
 import { targetAgentId } from "../skills/RulesToolsHeader";
@@ -352,15 +352,13 @@ export function SectionListPage({
   const hostSkills = useHostTeamSkills(ownSkills);
   const { received: receivedSkills } = useReceivedTeamRules(ownSkills);
   const teamSkillTiles = ownSkills ? [...receivedSkillEntries(receivedSkills, t), ...notHeldSkillEntries(hostSkills.rows, hostSkills.team, t)] : [];
-  // A team's skill Wenlan put in the AI tools is the team's tile, not one of the person's own a tool has.
-  const deliveredTeamSkills = deliveredTeamSkillNames(ownSkills ? receivedSkills : undefined);
   const heldRows = ownSkills ? heldSkills.data ?? [] : [];
   const heldNames = new Set(heldRows.map((skill) => skill.name));
-  // The skills the AI tools have that Wenlan doesn't hold yet.
-  const localLeft = useMemo(() => (ownSkills && heldSkills.isSuccess ? localSkills.data ?? [] : [])
-    .filter((skill) => !heldNames.has(skill.name) && !deliveredTeamSkills.has(skill.name.toLowerCase())),
-    // `heldNames` follows `heldSkills.data`; the delivered names follow the received list.
-    [ownSkills, heldSkills.isSuccess, heldSkills.data, localSkills.data, [...deliveredTeamSkills].join("\n")]); // eslint-disable-line react-hooks/exhaustive-deps
+  // The skills the AI tools have that Wenlan doesn't hold yet. The daemon's
+  // scan already leaves out the folders it placed for a team (UX-SKILL-SHARE-3).
+  const localLeft = useMemo(() => (ownSkills && heldSkills.isSuccess ? localSkills.data ?? [] : []).filter((skill) => !heldNames.has(skill.name)),
+    // `heldNames` follows `heldSkills.data`.
+    [ownSkills, heldSkills.isSuccess, heldSkills.data, localSkills.data]);
   // Held skills whose own folder a tool still has: one tool's skill can be given to the rest.
   const localHeld = useMemo(() => (ownSkills && heldSkills.isSuccess ? localSkills.data ?? [] : []).filter((skill) => heldNames.has(skill.name)),
     [ownSkills, heldSkills.isSuccess, heldSkills.data, localSkills.data]);

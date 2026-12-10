@@ -1793,6 +1793,28 @@ pub(crate) fn team_skills_held() -> BTreeMap<String, wenlan_types::team::TeamSki
         .unwrap_or_default()
 }
 
+/// The skill folders Wenlan placed in the AI tools for a team, by path under
+/// the tool home (UX-SKILL-SHARE-3). They are the team's, so the scan of the
+/// person's own tool skills leaves them out. Before the first sync that
+/// places one, or with no setup, nothing. Only reads.
+pub(crate) fn team_skill_folders() -> BTreeSet<PathBuf> {
+    Setup::system_read_only()
+        .ok()
+        .and_then(|setup| setup.load_if_present().ok().flatten())
+        .map(|manifest| team_skill_folders_in(&manifest))
+        .unwrap_or_default()
+}
+
+fn team_skill_folders_in(manifest: &Manifest) -> BTreeSet<PathBuf> {
+    manifest
+        .active_deliveries()
+        .filter(|(_, record)| {
+            matches!(record.kind, Kind::TeamSkill { .. }) && record.delivered.is_directory()
+        })
+        .map(|(path, _)| path.clone())
+        .collect()
+}
+
 /// The managed AI tools whose folder holds each named skill now, by the name
 /// a person knows the tool by. Only reads; a name that is not one plain
 /// folder name, or a setup that cannot be read, gives nothing.

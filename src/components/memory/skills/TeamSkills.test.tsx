@@ -82,12 +82,15 @@ describe("UX-SKILL-SHARE-3: a teammate's computer shows the team's skills as til
     expect(screen.getByRole("region", { name: "Skills" }).querySelector("[data-team]")).toBeNull();
   });
 
-  it("UX-SKILL-SHARE-3: a team skill Wenlan put in a tool is not listed again as the person's own", async () => {
+  it("UX-SKILL-SHARE-3: the web lists every skill the daemon's scan returns, even one named like a team skill", async () => {
+    // The daemon leaves out the folders it placed for a team; a tool skill it
+    // still returns is the person's own (before the first sync, or with tool
+    // sync off), so the page keeps it, beside the team's tile.
     mount("teammateskills", (command, _args, next) => command === "skills_scan_local"
-      ? [...next() as unknown[], { name: "release-checklist", path: "~/.claude/skills/release-checklist", tool: "claudecode", description: "Walks through the steps." }] : undefined);
+      ? [...next() as unknown[], { name: "release-checklist", path: "~/.claude/skills/release-checklist", tool: "claudecode", description: "My own steps." }] : undefined);
     await skillTiles().findByRole("button", { name: /^Open release-checklist, Team/ });
-    expect(skillTiles().getAllByRole("button", { name: /^Open release-checklist/ })).toHaveLength(1);
-    expect(screen.getByRole("heading", { level: 1, name: "Skills · 39" })).toBeInTheDocument();
+    expect(skillTiles().getAllByRole("button", { name: /^Open release-checklist/ })).toHaveLength(2);
+    expect(screen.getByRole("heading", { level: 1, name: "Skills · 40" })).toBeInTheDocument();
   });
 
   it("UX-SKILL-SHARE-3: a team skill's tab is read only, says why it is held back, and holds the team's switch", async () => {
@@ -135,10 +138,34 @@ describe("UX-SKILL-SHARE-3: a teammate's computer shows the team's skills as til
     expect(within(tab).queryByRole("checkbox")).toBeNull();
   });
 
-  it("UX-SKILL-SHARE-3: with tool sync off a plain line says so over the team tiles", async () => {
+  it("UX-SKILL-SHARE-3: with tool sync off a plain line about skills says so over the team tiles", async () => {
     mount("teammateskillssyncoff");
     await skillTiles().findByRole("button", { name: /^Open release-checklist, Team/ });
-    expect(screen.getByRole("region", { name: "Skills" })).toHaveTextContent("Tool sync is off, so team rules you received don’t reach your AI tools yet. To turn it on, run wenlan rules on in a terminal.");
+    const region = screen.getByRole("region", { name: "Skills" });
+    const line = [...region.querySelectorAll(".rules-received-line")].find((node) => node.textContent?.startsWith("Tool sync is off"));
+    expect(line).toHaveTextContent("Tool sync is off, so team skills you received don’t reach your AI tools yet. To turn it on, run wenlan rules on in a terminal.");
+    expect(region).not.toHaveTextContent("team rules you received");
+    // Over the tiles, as on Rules.
+    expect(line!.compareDocumentPosition(region.querySelector(".skills-list-tiles")!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("UX-SKILL-SHARE-3: a team server not reached is said in skill words over the tiles, in every language", async () => {
+    const unreachable = (command: string, _args: unknown, next: () => unknown) => {
+      if (command !== "team_rules_received") return undefined;
+      const answer = next() as { teams: { reachable: boolean; fetched_at?: string | null }[] };
+      return { ...answer, teams: answer.teams.map((team) => ({ ...team, reachable: false, fetched_at: null })) };
+    };
+    const lines = {
+      en: "Couldn’t reach Harbor’s server. Showing the skills received before.",
+      "zh-Hans": "连不上 Harbor 的服务器。这里显示的是之前收到的技能。",
+      "zh-Hant": "連不上 Harbor 的伺服器。這裡顯示的是之前收到的技能。",
+    };
+    for (const [language, line] of Object.entries(lines)) {
+      await i18n.changeLanguage(language);
+      mount("teammateskills", unreachable);
+      expect(await screen.findByText(line)).toHaveClass("rules-received-line");
+      cleanup();
+    }
   });
 });
 
@@ -164,19 +191,18 @@ describe("UX-SKILL-SHARE-3: the owner shares skills from the Skills page", () =>
     await waitFor(() => expect(within(tab).queryByText(/^Changed since shared:/)).toBeNull());
   });
 
-  it("UX-SKILL-SHARE-3: sharing again where it is shared replaces the team's copy, and other places wait", async () => {
+  it("UX-SKILL-SHARE-3: a shared skill's tab offers Update and Stop sharing, never Share with team again", async () => {
     mount("ownerteamskills");
-    const tab = await openTab("Open changelog");
-    await userEvent.click(await within(tab).findByRole("button", { name: "Share with team" }));
-    const dialog = screen.getByRole("dialog", { name: "Share the skill “changelog” with Harbor" });
-    expect(within(dialog).getByText("Replaces the team’s version")).toBeInTheDocument();
-    expect(within(dialog).getByRole("radio", { name: /^One project/ })).toBeDisabled();
-    expect(within(dialog).getByText("Stop sharing it first to move it")).toBeInTheDocument();
-    expect(within(dialog).getByText("The team has an earlier copy of “changelog” everywhere. Replace it with your copy now?")).toBeInTheDocument();
-    await userEvent.click(within(dialog).getByRole("button", { name: "Replace" }));
-    expect(calls("team_skills_share")).toEqual([{ name: "changelog", space: "everyone" }]);
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    expect(await within(tab).findByText("Updated the team’s copy of “changelog” everywhere.")).toBeInTheDocument();
+    let tab = await openTab("Open changelog");
+    await within(tab).findByRole("button", { name: "Update the team’s copy" });
+    expect(within(tab).getByRole("button", { name: "Stop sharing" })).toBeInTheDocument();
+    expect(within(tab).queryByRole("button", { name: "Share with team" })).toBeNull();
+    cleanup();
+    // Shared and unchanged: Stop sharing only.
+    mount("ownerteamskills");
+    tab = await openTab("Open code-review");
+    await within(tab).findByRole("button", { name: "Stop sharing" });
+    expect(within(tab).queryByRole("button", { name: /Share with team|Update the team’s copy/ })).toBeNull();
   });
 
   it("UX-SKILL-SHARE-3: a new share goes to one team Space and can be undone", async () => {

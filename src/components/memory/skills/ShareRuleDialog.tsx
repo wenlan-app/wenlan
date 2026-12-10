@@ -42,7 +42,7 @@ export function staleShareRefusal(error: unknown): boolean {
  * Undo, and the button reads "Replace" (the terminal asks "Replace the
  * team's …?").
  */
-export function ShareRuleDialog({ heading, team, spaces, sharedIn, notHere = new Set(), differsIn = new Set(), onShare, onClose, kind = "rule", lockedTo, refusalText }: {
+export function ShareRuleDialog({ heading, team, spaces, sharedIn, notHere = new Set(), differsIn = new Set(), onShare, onClose, kind = "rule", refusalText }: {
   readonly heading: string;
   /** The team's name; empty when the host has not named it. */
   readonly team: string;
@@ -60,9 +60,6 @@ export function ShareRuleDialog({ heading, team, spaces, sharedIn, notHere = new
   readonly onClose: () => void;
   /** A skill (UX-SKILL-SHARE-3) asks the same question in its own words. */
   readonly kind?: "rule" | "skill";
-  /** A skill is shared in one place at a time: while it is shared there,
-   *  every other place waits until it is no longer shared. */
-  readonly lockedTo?: string;
   /** A refusal in words; the rule's own wording when left out. */
   readonly refusalText?: (error: unknown, space: string) => string;
 }) {
@@ -73,8 +70,7 @@ export function ShareRuleDialog({ heading, team, spaces, sharedIn, notHere = new
   const panel = useRef<HTMLDivElement>(null);
   const close = useRef(onClose);
   close.current = onClose;
-  const elsewhere = (space: string) => lockedTo !== undefined && space !== lockedTo;
-  const taken = (space: string) => sharedIn.has(space) || notHere.has(space) || elsewhere(space);
+  const taken = (space: string) => sharedIn.has(space) || notHere.has(space);
   const words = kind === "skill" ? "rulesSetup.store.teamSkill" : "rulesSetup.store.teamShare";
   const everywhereFree = !taken(TEAM_RULES_EVERYONE);
   const freeSpaces = spaces.filter((space) => !taken(space));
@@ -90,7 +86,7 @@ export function ShareRuleDialog({ heading, team, spaces, sharedIn, notHere = new
   const replaces = differsIn.has(destination);
   const projectReason = spaces.length === 0
     ? t("rulesSetup.store.teamShare.noProject")
-    : freeSpaces.length === 0 ? t(lockedTo !== undefined ? "rulesSetup.store.teamSkill.onePlace" : spaces.every((name) => sharedIn.has(name)) ? "rulesSetup.store.teamShare.noFreeProject" : "rulesSetup.store.teamShare.notHereYet") : null;
+    : freeSpaces.length === 0 ? t(spaces.every((name) => sharedIn.has(name)) ? "rulesSetup.store.teamShare.noFreeProject" : "rulesSetup.store.teamShare.notHereYet") : null;
 
   useEffect(() => {
     const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -149,7 +145,7 @@ export function ShareRuleDialog({ heading, team, spaces, sharedIn, notHere = new
               <input type="radio" name={`${titleId}-where`} checked={mode === "everyone"} disabled={!everywhereFree}
                 onChange={() => { setMode("everyone"); if (!stale) setRefusal(null); }} />
               <span>{t("rulesSetup.store.teamShare.everywhere")}</span>
-              {!everywhereFree && <span className="find-skills-muted">{t(sharedIn.has(TEAM_RULES_EVERYONE) ? "rulesSetup.store.teamShare.alreadyShared" : elsewhere(TEAM_RULES_EVERYONE) ? "rulesSetup.store.teamSkill.onePlace" : "rulesSetup.store.teamShare.notHereYet")}</span>}
+              {!everywhereFree && <span className="find-skills-muted">{t(sharedIn.has(TEAM_RULES_EVERYONE) ? "rulesSetup.store.teamShare.alreadyShared" : "rulesSetup.store.teamShare.notHereYet")}</span>}
               {everywhereFree && differsIn.has(TEAM_RULES_EVERYONE) && <span className="find-skills-muted">{t("rulesSetup.store.teamShare.replacesTag")}</span>}
             </label>
             <label className="share-rule-choice">
@@ -165,7 +161,6 @@ export function ShareRuleDialog({ heading, team, spaces, sharedIn, notHere = new
                   {spaces.map((name) => (
                     <option key={name} value={name} disabled={taken(name)}>
                       {sharedIn.has(name) ? t("rulesSetup.store.teamShare.alreadyIn", { space: name })
-                        : elsewhere(name) ? t("rulesSetup.store.teamSkill.onePlaceIn", { space: name })
                         : notHere.has(name) ? t("rulesSetup.store.teamShare.notHereIn", { space: name })
                         : differsIn.has(name) ? t("rulesSetup.store.teamShare.replacesIn", { space: name }) : name}
                     </option>
@@ -174,7 +169,7 @@ export function ShareRuleDialog({ heading, team, spaces, sharedIn, notHere = new
               </label>
             )}
           </fieldset>
-          {replaces && canShare && <p className="find-skills-note">{t(`${words}.replaceExplain`, { name: heading, place: teamPlace(t, destination) })}</p>}
+          {replaces && canShare && <p className="find-skills-note">{t("rulesSetup.store.teamShare.replaceExplain", { name: heading, place: teamPlace(t, destination) })}</p>}
           {refusal && <p role="alert" className="find-skills-note">{refusal}</p>}
         </div>
         <div className="confirm-dialog-actions">

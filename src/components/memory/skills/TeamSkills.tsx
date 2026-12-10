@@ -114,17 +114,6 @@ export function notHeldSkillEntries(rows: readonly TeamSkillsSharedRow[] | undef
     chip: teamSkillChip(t, team, row.space), tag: t("rulesSetup.store.teamSkill.notHeldTag"), shared: row }));
 }
 
-/** The skills a team placed in this computer's AI tools by itself: the tool
- *  scan finds their folders, but they are the team's, not the person's. */
-export function deliveredTeamSkillNames(received: TeamRulesReceived | undefined): ReadonlySet<string> {
-  const names = new Set<string>();
-  for (const team of received?.teams ?? []) {
-    if (team.everywhere_off) continue;
-    for (const skill of team.skills ?? []) if (skill.place.kind === "everywhere" && !skill.held) names.add(skill.name.toLowerCase());
-  }
-  return names;
-}
-
 export const teamSkillMatches = (query: string, entry: TeamSkillEntry) => matchesQuery(query, entry.name, entry.description, entry.chip);
 
 /** Shared skills a team sent that this computer kept out: never named. */
@@ -223,12 +212,12 @@ export function useTeamSkillShare(name: string, held: boolean) {
     : row && !held ? <p className="rules-received-line" role="note">{t("rulesSetup.store.teamSkill.notHeldLine")}</p> : null;
   const actions: ReactNode = <>
     {changed && <button type="button" className="find-skills-link-button" disabled={busy} onClick={() => void update(row.space)}>{t("rulesSetup.store.teamSkill.update")}</button>}
-    {held && <button type="button" className="find-skills-link-button" disabled={busy} onClick={() => { setNotice(null); setDialog(true); }}>{t("rulesSetup.store.teamShare.action")}</button>}
+    {/* Once shared, Update and Stop cover every case: Share would send the same copy to the same place. */}
+    {held && !row && <button type="button" className="find-skills-link-button" disabled={busy} onClick={() => { setNotice(null); setDialog(true); }}>{t("rulesSetup.store.teamShare.action")}</button>}
     {row && <button type="button" className="find-skills-link-button" disabled={busy} onClick={() => void stop(row.space)}>{t("rulesSetup.store.teamShare.stop")}</button>}
   </>;
-  const shareDialog: ReactNode = dialog ? <ShareRuleDialog kind="skill" heading={name} team={host.team ?? ""} spaces={host.spaces}
-    sharedIn={row && !row.changed_since_shared ? new Set([row.space]) : new Set()}
-    differsIn={row?.changed_since_shared ? new Set([row.space]) : new Set()} lockedTo={row?.space}
+  // Opened only while the skill is not shared, so every place is free.
+  const shareDialog: ReactNode = dialog && !row ? <ShareRuleDialog kind="skill" heading={name} team={host.team ?? ""} spaces={host.spaces} sharedIn={new Set()}
     refusalText={(error, space) => teamSkillRefusal(t, error, name, space)}
     onClose={() => setDialog(false)}
     onShare={async (space) => {
@@ -287,7 +276,7 @@ export function TeamSkillTabView({ tileKey, onBackToList, onTitle, frame }: {
     const updated = receivedUpdated(t, i18n.resolvedLanguage, skill.approved_at ?? team.fetched_at);
     return <>{frame({ title: entry.name, description: entry.description,
       chips: <>{chips}{updated && <span className="skills-tile-tag">{updated}</span>}</>,
-      notes: <>{read.received && <ReceivedStateLines received={read.received} teams={new Set([team.url])} />}<HeldLine skill={skill} team={teamName} /></>,
+      notes: <>{read.received && <ReceivedStateLines received={read.received} teams={new Set([team.url])} kind="skills" />}<HeldLine skill={skill} team={teamName} /></>,
       actions: everywhere ? <ReceivedEverywhereSwitch team={team} received={read.received} /> : undefined,
       children: skill.text ? <TileMarkdown text={skillBodyText(skill.text)} name={entry.name} /> : null })}</>;
   }
