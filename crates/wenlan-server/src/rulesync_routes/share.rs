@@ -138,7 +138,10 @@ fn plain_folder_name(name: &str) -> bool {
 }
 
 /// The regular files under a folder, or None when it holds anything else.
-fn disk_tree(root: &FileRoot, folder: &Path) -> Result<Option<BTreeMap<PathBuf, Vec<u8>>>> {
+pub(super) fn disk_tree(
+    root: &FileRoot,
+    folder: &Path,
+) -> Result<Option<BTreeMap<PathBuf, Vec<u8>>>> {
     let mut files = BTreeMap::new();
     let mut folders = vec![folder.to_owned()];
     while let Some(next) = folders.pop() {
@@ -508,13 +511,7 @@ impl Setup {
             return Ok(false);
         }
         let root = self.home_files()?;
-        let enrolled: Vec<&'static PersonalTarget> = PERSONAL_TARGETS
-            .iter()
-            .filter(|target| {
-                manifest.master.overlays.contains_key(target.id)
-                    && self.home.join(target.folder()).is_dir()
-            })
-            .collect();
+        let enrolled = self.share_targets(&manifest);
         let mut listing = Listing::default();
         let mut operations = Vec::new();
         let skills = self.plan_skill_shares(
@@ -589,6 +586,18 @@ impl Setup {
         Ok(true)
     }
 
+    /// The tools `wenlan rules share` and Use in all tools give skills to:
+    /// each the setup holds rules for whose folder is on this computer.
+    pub(super) fn share_targets(&self, manifest: &Manifest) -> Vec<&'static PersonalTarget> {
+        PERSONAL_TARGETS
+            .iter()
+            .filter(|target| {
+                manifest.master.overlays.contains_key(target.id)
+                    && self.home.join(target.folder()).is_dir()
+            })
+            .collect()
+    }
+
     fn plan_share(
         &self,
         root: &FileRoot,
@@ -596,13 +605,7 @@ impl Setup {
         keep_rule: Option<&[usize]>,
         render_skills: &impl Fn(&str, &SkillPackages) -> Result<SkillFiles>,
     ) -> Result<Share> {
-        let enrolled: Vec<&'static PersonalTarget> = PERSONAL_TARGETS
-            .iter()
-            .filter(|target| {
-                manifest.master.overlays.contains_key(target.id)
-                    && self.home.join(target.folder()).is_dir()
-            })
-            .collect();
+        let enrolled = self.share_targets(manifest);
         let mut listing = Listing::default();
         let (rules, rule_additions) = match keep_rule {
             Some(keep_rule) => share_rules::plan(root, manifest, &enrolled, keep_rule)?,
@@ -1449,6 +1452,215 @@ mod tests {
         assert!(!f.setup.home.join(".agents/skills/glossary").exists());
         assert!(!f.setup.home.join(".cursor/skills/glossary").exists());
         assert_eq!(f.text(".claude/skills/glossary/SKILL.md"), body);
+    }
+
+    /// UX-SKILL-SHARE-1: a skill taken in from one tool's own folder is
+    /// refused for the team, with a step that works without the app, while
+    /// the person's other tools lack it; after `wenlan rules share` gave it
+    /// to each of them, the team owner shares it. A skill each tool already
+    /// had alike shares too.
+    #[test]
+    fn a_skill_from_a_tool_folder_shares_with_the_team_once_every_tool_has_it() {
+        use wenlan_core::rulesync_team::skills::{share_skill, SkillRefusal, SkillShareError};
+        use wenlan_types::held_skills::HeldSkillScope;
+        let body = "---\nname: glossary\ndescription: A fixture skill\n---\nUse the glossary.\n";
+        let team = tempfile::tempdir().unwrap();
+        let settings = team.path().join(wenlan_core::shared_space::SETTINGS_FILE);
+        wenlan_core::team::ensure_owner(
+            &settings.with_file_name(wenlan_core::team::TEAM_FILE),
+            "Owner",
+        )
+        .unwrap();
+        let registry = team.path().join("registry");
+        let held = |f: &Fixture| super::held_skills::held_for_team_in(&f.setup, &registry).unwrap();
+
+        let f = Fixture::plain();
+        write(
+            &f,
+            &[
+                (CLAUDE_RULES, CLAUDE_RULE),
+                (CODEX_RULES, "Read local notes.\n"),
+                (GEMINI_RULES, "Prefer short edits.\n"),
+                (".claude/skills/glossary/SKILL.md", body),
+            ],
+        );
+        adopt(&f);
+        let before = held(&f).skills["glossary"].clone();
+        assert_eq!(
+            before.scope,
+            HeldSkillScope::Tools {
+                tools: vec!["claudecode".into()]
+            }
+        );
+        let Err(SkillShareError::Refused { refusal, message }) =
+            share_skill(&settings, "everyone", "glossary", Some(&before))
+        else {
+            panic!("a one-tool skill is refused");
+        };
+        assert_eq!(
+            refusal,
+            SkillRefusal::OneTool {
+                tools: vec!["Claude Code".into()],
+                saved: false
+            }
+        );
+        assert!(message.contains("`wenlan rules share`"), "{message}");
+
+        let share = f.setup.preview_share_using(fixture_skill_renderer).unwrap();
+        let shared = f
+            .setup
+            .share_using(&share.token, fixture_skill_renderer)
+            .unwrap();
+        assert!(shared.blocked.is_empty(), "{shared:?}");
+        let manifest = f.setup.load().unwrap().unwrap();
+        let record = manifest
+            .master
+            .skills
+            .iter()
+            .find(|skill| skill.name == "glossary")
+            .unwrap();
+        assert!(!record.shared, "it sits in no one shared folder");
+        let after = held(&f).skills["glossary"].clone();
+        assert_eq!(after.scope, HeldSkillScope::Every);
+        let done = share_skill(&settings, "everyone", "glossary", Some(&after)).unwrap();
+        assert_eq!(done.outcome, "shared");
+
+        // Each tool had its own copy, alike, when the setup was taken in.
+        let both = "---\nname: both\ndescription: In both tools\n---\nSame here.\n";
+        let f = Fixture::plain();
+        write(
+            &f,
+            &[
+                (CLAUDE_RULES, CLAUDE_RULE),
+                (GEMINI_RULES, "Prefer short edits.\n"),
+                (".claude/skills/both/SKILL.md", both),
+                (".gemini/skills/both/SKILL.md", both),
+                (
+                    ".claude/skills/mine/SKILL.md",
+                    &body.replace("glossary", "mine"),
+                ),
+                (
+                    ".claude/skills/late/SKILL.md",
+                    &body.replace("glossary", "late"),
+                ),
+            ],
+        );
+        adopt(&f);
+        let skills = held(&f).skills;
+        assert_eq!(skills["both"].scope, HeldSkillScope::Every);
+        // One kept for Claude Code alone while Gemini CLI is used stays out.
+        assert_eq!(
+            skills["mine"].scope,
+            HeldSkillScope::Tools {
+                tools: vec!["claudecode".into()]
+            }
+        );
+        let done = share_skill(&settings, "everyone", "both", Some(&skills["both"])).unwrap();
+        assert_eq!(done.outcome, "shared");
+        // Saved again through Wenlan, the saved copy is the one the tools
+        // get, so it is the one the team share reads.
+        let edited = both.replace("Same here.", "Edited here.");
+        crate::rulesync_registry::keep_for_test(
+            &f.setup,
+            "both",
+            wenlan_types::rulesync_skill::SavedSkillScope::Shared,
+            BTreeMap::from([(PathBuf::from("SKILL.md"), edited.clone().into_bytes())]),
+        )
+        .unwrap();
+        assert_eq!(
+            held(&f).skills["both"].files["SKILL.md"],
+            edited.into_bytes()
+        );
+        // With a saved copy too, `wenlan rules share` passes it over, so the
+        // refusal names saving it for all tools instead.
+        crate::rulesync_registry::keep_for_test(
+            &f.setup,
+            "mine",
+            wenlan_types::rulesync_skill::SavedSkillScope::Tool {
+                tool: wenlan_types::rulesync_skill::SavedSkillTool::ClaudeCode,
+            },
+            BTreeMap::from([(
+                PathBuf::from("SKILL.md"),
+                body.replace("glossary", "mine").into_bytes(),
+            )]),
+        )
+        .unwrap();
+        let mine = held(&f).skills["mine"].clone();
+        assert!(mine.saved);
+        let Err(SkillShareError::Refused { message, .. }) =
+            share_skill(&settings, "everyone", "mine", Some(&mine))
+        else {
+            panic!("a one-tool skill is refused");
+        };
+        assert!(message.contains("`wenlan skills save mine "), "{message}");
+        // Saved for all tools, as the refusal says, it shares.
+        crate::rulesync_registry::keep_for_test(
+            &f.setup,
+            "mine",
+            wenlan_types::rulesync_skill::SavedSkillScope::Shared,
+            BTreeMap::from([(
+                PathBuf::from("SKILL.md"),
+                body.replace("glossary", "mine").into_bytes(),
+            )]),
+        )
+        .unwrap();
+        let mine = held(&f).skills["mine"].clone();
+        assert_eq!(mine.scope, HeldSkillScope::Every);
+        let done = share_skill(&settings, "everyone", "mine", Some(&mine)).unwrap();
+        assert_eq!(done.outcome, "shared");
+
+        // A copy put in Gemini CLI's folder by hand after the setup was
+        // taken in, with its own blank line after the front matter, counts:
+        // `wenlan rules share` finds it already there.
+        let late = body.replace("glossary", "late");
+        assert!(matches!(
+            held(&f).skills["late"].scope,
+            HeldSkillScope::Tools { .. }
+        ));
+        write(
+            &f,
+            &[(
+                ".gemini/skills/late/SKILL.md",
+                &late.replace("---\nUse", "---\n\nUse"),
+            )],
+        );
+        assert_eq!(held(&f).skills["late"].scope, HeldSkillScope::Every);
+        // As one with its front matter written another way, as copying it
+        // to a tool may write it.
+        write(
+            &f,
+            &[(
+                ".gemini/skills/late/SKILL.md",
+                &late.replace("A fixture skill", "\"A fixture skill\""),
+            )],
+        );
+        assert_eq!(held(&f).skills["late"].scope, HeldSkillScope::Every);
+        // A different text is not the same skill.
+        write(
+            &f,
+            &[(
+                ".gemini/skills/late/SKILL.md",
+                &late.replace("Use the late", "Use another"),
+            )],
+        );
+        assert!(matches!(
+            held(&f).skills["late"].scope,
+            HeldSkillScope::Tools { .. }
+        ));
+
+        // A new user with only Claude Code uses it in all their tools.
+        let f = Fixture::plain();
+        write(
+            &f,
+            &[(
+                ".claude/skills/solo/SKILL.md",
+                &body.replace("glossary", "solo"),
+            )],
+        );
+        adopt(&f);
+        let solo = held(&f).skills["solo"].clone();
+        assert_eq!(solo.scope, HeldSkillScope::Every);
+        assert!(!solo.saved);
     }
 
     #[test]

@@ -39,6 +39,9 @@ pub const SHARED_BOOK: &str = "team-skills-shared.json";
 #[derive(Debug, Clone)]
 pub struct HeldSkill {
     pub scope: HeldSkillScope,
+    /// Whether Wenlan keeps a saved copy of it (`wenlan skills save`), for
+    /// the step a refusal names: `wenlan rules share` passes those over.
+    pub saved: bool,
     /// Every file, by its path in the skill's folder.
     pub files: BTreeMap<String, Vec<u8>>,
 }
@@ -67,8 +70,9 @@ pub fn held_digest(files: &BTreeMap<String, Vec<u8>>) -> String {
 pub enum SkillRefusal {
     /// The person holds no skill of that name.
     NotYours,
-    /// The person keeps the skill for some AI tools only.
-    OneTool(Vec<String>),
+    /// The person keeps the skill for some AI tools only. `saved` is a
+    /// skill with a saved copy in Wenlan; otherwise one an AI tool had.
+    OneTool { tools: Vec<String>, saved: bool },
     /// The person keeps the skill for one Space only.
     OneSpace,
     /// The skill is not one a team may receive.
@@ -125,7 +129,7 @@ impl SkillRefusal {
     pub fn code(&self) -> &'static str {
         match self {
             Self::NotYours => "not_your_skill",
-            Self::OneTool(_) => "one_tool_only",
+            Self::OneTool { .. } => "one_tool_only",
             Self::OneSpace => "one_space_only",
             Self::NotShareable(reason) => match reason {
                 NotShareableReason::BadName => "bad_name",
@@ -178,10 +182,19 @@ impl SkillRefusal {
             Self::NotYours => format!(
                 "{skill} is not one of your skills. See your skills with `wenlan skills list`."
             ),
-            Self::OneTool(tools) => format!(
-                "{skill} is kept for {} only, so it is not shared. Use it in all AI tools first, then share it.",
-                if tools.is_empty() { "one AI tool".to_string() } else { tools.join(" and ") }
-            ),
+            Self::OneTool { tools, saved } => {
+                let tools = if tools.is_empty() { "one AI tool".to_string() } else { tools.join(" and ") };
+                if *saved {
+                    let named = if name_looks_secret(name) { "<name>" } else { name };
+                    format!(
+                        "{skill} is kept for {tools} only, so it is not shared. Save it for all your AI tools with `wenlan skills save {named} --description <text> --body <file>` (SKILL.md without its front matter), adding `--extra <file>` for each other file and no `--tool`; `wenlan skills show {named}` shows its files. Then share it."
+                    )
+                } else {
+                    format!(
+                        "{skill} is kept for {tools} only, so it is not shared. Run `wenlan rules share` to give it to all your AI tools (it shows what it copies and asks first), then share it."
+                    )
+                }
+            }
             Self::OneSpace => format!(
                 "{skill} is kept for one Space only, so it is not shared. Use it in every Space first, then share it."
             ),
@@ -633,7 +646,10 @@ fn share_in(
                         .to_string()
                 })
                 .collect();
-            return Err(fail(SkillRefusal::OneTool(tools)));
+            return Err(fail(SkillRefusal::OneTool {
+                tools,
+                saved: held.saved,
+            }));
         }
         HeldSkillScope::Space { .. } => return Err(fail(SkillRefusal::OneSpace)),
     }

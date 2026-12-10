@@ -653,3 +653,42 @@ fn held_skills_in_a_large_library_list_every_name_once() {
     assert_eq!(description.chars().count(), 301);
     assert!(description.ends_with('…'), "{description}");
 }
+
+/// For a team share, the copy every tool holds wins over another copy of
+/// the same name listed first, and its files are the ones shared.
+#[test]
+fn held_for_a_team_share_prefers_the_copy_every_tool_holds() {
+    let other = adopted("glossary", false, &["codexcli"], "Old text.\n");
+    let claude = adopted("glossary", false, &["claudecode"], "Current text.\n");
+    let gemini = adopted("glossary", false, &["geminicli"], "Current text.\n");
+    let personal = [other, claude, gemini];
+    let team = ForTeam {
+        every: PERSONAL_TARGETS
+            .iter()
+            .filter(|target| ["claudecode", "geminicli"].contains(&target.id))
+            .collect(),
+        on_disk: &|_| None,
+    };
+    let (held, _) = held_and_key_like(
+        &personal,
+        Vec::new(),
+        HeldRegistrySkills::default(),
+        &BTreeMap::new(),
+        Some(&team),
+    );
+    assert_eq!(held[0].summary.scope, HeldSkillScope::Every);
+    assert_eq!(held[0].bytes["SKILL.md"], b"Current text.\n");
+    // A person's own list keeps naming the tools of the first copy.
+    let listed = held_skills(
+        &personal,
+        Vec::new(),
+        HeldRegistrySkills::default(),
+        &BTreeMap::new(),
+    );
+    assert_eq!(
+        listed[0].summary.scope,
+        HeldSkillScope::Tools {
+            tools: vec!["codexcli".into()]
+        }
+    );
+}
