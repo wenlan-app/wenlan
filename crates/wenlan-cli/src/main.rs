@@ -235,7 +235,7 @@ enum Commands {
         #[command(subcommand)]
         cmd: commands::agents::AgentsCmd,
     },
-    /// Manage Spaces, the separate sets of pages Wenlan keeps (list, add, default, show, remove).
+    /// Manage Spaces, the separate sets of pages Wenlan keeps (list, add, default, show, delete).
     Spaces {
         #[command(subcommand)]
         cmd: commands::space::SpaceCmd,

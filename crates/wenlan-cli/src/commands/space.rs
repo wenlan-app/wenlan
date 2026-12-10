@@ -32,6 +32,7 @@ pub enum SpaceCmd {
     },
     /// Delete a Space. The pages in it stay.
     /// Asks first.
+    #[command(alias = "remove")]
     Delete {
         /// Space name, as `wenlan spaces list` prints it.
         name: String,

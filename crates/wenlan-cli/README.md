@@ -1767,7 +1767,7 @@ Arguments:
 
 ### `wenlan spaces`
 
-Manage Spaces, the separate sets of pages Wenlan keeps (list, add, default, show, remove).
+Manage Spaces, the separate sets of pages Wenlan keeps (list, add, default, show, delete).
 
 ```text
 wenlan spaces [OPTIONS] <COMMAND>

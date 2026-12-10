@@ -31,6 +31,8 @@ fn spaces_subcommands_help_exits_zero() {
         &["spaces", "show", "--help"][..],
         &["spaces", "share-sync", "--help"][..],
         &["spaces", "delete", "--help"][..],
+        // The old name still reaches Delete.
+        &["spaces", "remove", "--help"][..],
     ] {
         cli().args(args).assert().success();
     }
