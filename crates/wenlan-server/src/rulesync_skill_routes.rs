@@ -1576,14 +1576,7 @@ impl SkillState<Vec<u8>> {
             else {
                 continue;
             };
-            // A copy that runs something keeps its own card, the way a twin
-            // does, so what it lets run is shown for that tool.
-            let runs = snapshot.modes().files.values().any(|mode| mode.can_run())
-                || snapshot.files().iter().any(|(path, bytes)| {
-                    skill_registry::is_runnable(&path.to_string_lossy(), bytes)
-                });
-            if runs
-                || draft.twin.is_some()
+            if draft.twin.is_some()
                 || self.quiet.contains(id)
                 || self.review_holds.contains_key(&draft.name)
                 || !(changes.is_some()
@@ -1593,12 +1586,28 @@ impl SkillState<Vec<u8>> {
                 continue;
             }
             let files = snapshot.files();
-            // The same change: the same bytes from the same bytes. File
-            // modes are left out; one tool's folder often has its own.
+            // The same change: the same bytes from the same bytes, and the
+            // same files allowed to run before and after. Other file modes
+            // are left out; one tool's folder often has its own.
+            let runs_now: BTreeSet<PathBuf> = snapshot
+                .modes()
+                .files
+                .into_iter()
+                .filter(|(_, mode)| mode.can_run())
+                .map(|(path, _)| path)
+                .collect();
+            let ran_before: BTreeSet<&PathBuf> = changes
+                .iter()
+                .flat_map(|changes| &changes.previous_modes)
+                .filter(|(_, mode)| mode.can_run())
+                .map(|(path, _)| path)
+                .collect();
             let key = fingerprint(&(
                 &draft.name,
                 &draft.base,
                 &files,
+                &runs_now,
+                &ran_before,
                 changes.as_ref().map(|changes| {
                     changes
                         .previous

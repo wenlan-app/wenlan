@@ -322,8 +322,8 @@ fn ux_skill_53_cards_stored_before_the_fold_are_one_card_on_read() {
     assert!(pending(&f).is_empty(), "{:#?}", pending(&f));
 }
 
-/// A copy that lets a file run keeps its own card, so what it lets run is
-/// shown for that tool.
+/// A copy that lets a file run where the other does not keeps its own card,
+/// so what it lets run is shown for that tool.
 #[cfg(unix)]
 #[test]
 fn ux_skill_53_the_same_edit_that_lets_a_file_run_in_one_tool_is_not_folded() {
@@ -336,8 +336,18 @@ fn ux_skill_53_the_same_edit_that_lets_a_file_run_in_one_tool_is_not_folded() {
     fs::set_permissions(&notes, fs::Permissions::from_mode(0o755)).unwrap();
     f.sync_with("");
     let cards = pending(&f);
+    assert_eq!(cards.len(), 2, "{cards:#?}");
     assert!(
         cards.iter().all(|card| card.same_in.is_empty()),
         "{cards:#?}"
     );
+    // The same file allowed to run in both is the same change again.
+    fs::set_permissions(
+        f.setup.home.join(".claude/skills/eli5/notes.txt"),
+        fs::Permissions::from_mode(0o755),
+    )
+    .unwrap();
+    f.sync_with("");
+    let [card] = pending(&f).try_into().unwrap();
+    assert_eq!(card.same_in, [SavedSkillTool::Codex], "{card:#?}");
 }
