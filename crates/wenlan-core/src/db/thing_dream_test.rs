@@ -1931,9 +1931,9 @@ async fn weekly_retro_leaves_out_what_a_tidy_made_of_something_undone() {
     );
 }
 
-/// UX-SKILL-54: only what a night kept from the person's conversations is
-/// read, and nothing that lives in a Space: an AI's own saved preference, or
-/// a lesson of a shared Space, is never turned into a rule.
+/// UX-SKILL-54: an AI's own saved preference is never read, while its lesson
+/// counts once a night sees it again; nothing that lives in a Space (a lesson
+/// of a shared Space) is turned into a rule.
 #[tokio::test]
 async fn weekly_retro_reads_only_what_the_night_kept_outside_spaces() {
     let (db, _dir) = test_db().await;

@@ -3799,7 +3799,7 @@ and wait for evidence that people need them.
   A kept preference the person typed (never one an assistant typed for them,
   and none that lives in a Space) that
   shows up in two or more separate conversations goes into their shared rules.
-  A kept tool problem or lesson an AI found that shows up in two or more goes
+  A kept tool problem or lesson an AI found or saved that shows up in two or more goes
   into one rule the AI reads only when needed, "lessons-from-past-work", not
   into the shared rules every tool reads at the start (not one from a Space);
   one event stays only a lesson. Separate conversations are counted as in UX-SKILL-51: a chat imported

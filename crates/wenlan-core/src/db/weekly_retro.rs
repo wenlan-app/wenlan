@@ -21,9 +21,10 @@ impl MemoryDB {
     /// live in a Space (that Space's, not the person's). A preference must be
     /// one a night kept from the person's own words (`source_agent =
     /// 'wenlan'`), never one an AI saved itself; a tool problem or lesson an
-    /// AI saved counts once nights see it again in the person's conversations. `undone` holds the `preference:<id>`
-    /// and `lesson:<id>` entries the person took back; an item a night
-    /// tidied out of one of those into a new memory stays out too.
+    /// AI saved counts once nights see it again in the person's
+    /// conversations. `undone` holds the `preference:<id>` and `lesson:<id>`
+    /// entries the person took back; an item a night tidied out of one of
+    /// those into a new memory stays out too.
     pub async fn weekly_retro_memories(
         &self,
         undone: &BTreeSet<String>,
