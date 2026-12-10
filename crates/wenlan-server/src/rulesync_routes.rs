@@ -79,6 +79,8 @@ mod share_rules;
 #[cfg(test)]
 mod skill_ai_tool_tests;
 #[cfg(test)]
+mod skill_asks_tests;
+#[cfg(test)]
 mod skill_flow_tests;
 mod skill_remove;
 #[cfg(test)]
@@ -5456,9 +5458,8 @@ impl Setup {
             &unmanaged,
             &enrolled,
             // A stored skill that fails its checks is reported by delivery;
-            // here it means no folder is recognised as already taken in,
-            // and a new one asks.
-            rulesync_registry::installed_sources().ok().as_ref(),
+            // here only its name counts, so no skill in a tool turns "new".
+            rulesync_registry::held_for_review().as_ref(),
         )?;
         let Pullback {
             drafts,
@@ -5606,14 +5607,16 @@ impl Setup {
     /// Whether the skill of this name came from an author: one the person
     /// installed, or one brought in from a tool that follows a source.
     pub(crate) fn skill_from_an_author(&self, name: &str) -> Result<bool> {
-        Ok(rulesync_registry::installed_sources()?.contains_key(name)
-            || self.load()?.is_some_and(|manifest| {
-                manifest
-                    .master
-                    .skills
-                    .iter()
-                    .any(|skill| skill.name == name && skill.upstream.is_some())
-            }))
+        Ok(
+            rulesync_registry::held_for_review().is_some_and(|held| held.contains_key(name))
+                || self.load()?.is_some_and(|manifest| {
+                    manifest
+                        .master
+                        .skills
+                        .iter()
+                        .any(|skill| skill.name == name && skill.upstream.is_some())
+                }),
+        )
     }
 
     pub(crate) fn plan_skill_review(

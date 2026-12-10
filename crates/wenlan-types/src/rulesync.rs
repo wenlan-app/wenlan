@@ -737,7 +737,7 @@ pub struct SkillRemovedLine {
 pub enum AppliedChangeKind {
     /// `N rules added from your pages`.
     Added,
-    /// `N rules taken out of your tools: no evidence`.
+    /// `Wenlan stopped sending N rules an AI wrote without your say-so`.
     TakenOut,
 }
 

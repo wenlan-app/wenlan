@@ -48,6 +48,26 @@ pub(crate) fn installed_sources() -> Result<BTreeMap<String, BTreeMap<PathBuf, V
     with_sources_lock(|| registry::personal_sources(&registry::default_wenlan_root()))?
 }
 
+/// What Wenlan holds, by name, for telling a new skill from a copy of a held
+/// one. One stored skill failing its checks must not make every skill in
+/// every tool look new, so then the names alone are used: a folder with such
+/// a name is never equal to what is held, and never new. `None` when the
+/// store cannot be listed at all.
+pub(crate) fn held_for_review() -> Option<BTreeMap<String, BTreeMap<PathBuf, Vec<u8>>>> {
+    installed_sources().ok().or_else(|| {
+        let names =
+            with_sources_lock(|| registry::stored_skill_names(&registry::default_wenlan_root()))
+                .ok()?
+                .ok()?;
+        Some(
+            names
+                .into_iter()
+                .map(|name| (name, BTreeMap::new()))
+                .collect(),
+        )
+    })
+}
+
 /// A person can also take skills in from each of the delivery folders.
 pub(crate) fn scan_sources(root: &Path, home: &Path) -> Vec<LocalSkill> {
     let dirs: Vec<_> = rulesync_personal::PERSONAL_TARGETS

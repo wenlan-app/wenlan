@@ -16,7 +16,7 @@ import { FitText } from "./FitText";
 import { HOW_I_WORK_QUERY_KEYS } from "./howIWorkModel";
 import {
   AlsoDoesLines, PersonalRuleDetails, RulesSetupReviews, planAlsoTools, putsBackFile, planAnswers, planParts, planReachTools, reviewItemTitle, reviewItemTitles, reviewItemTools,
-  reviewItemWhy, sharedChangeCount, skillProposalTitle, skillSavedLines, usePlanAnswer, type ReviewNote,
+  reviewItemWhy, savedToolName, sharedChangeCount, skillProposalTitle, skillSavedLines, usePlanAnswer, type ReviewNote,
 } from "./RulesSetupReviews";
 import { ReviewToggle, Row } from "./NeedRow";
 import { RulesReadState } from "./RulesReadState";
@@ -458,13 +458,6 @@ function RemovedRow({ rowKey, item, review, onNote, skipped }: {
   );
 }
 
-/** Saved-skill tool ids (a skill's own versions) as people read them. */
-const SAVED_SKILL_TOOLS: Readonly<Record<string, string>> = {
-  claude_code: "claude-code", codex: "codex", gemini_cli: "gemini-cli", antigravity: "antigravity", copilot_cli: "copilot-cli",
-  cursor: "cursor", open_code: "opencode", muse_code: "muse-code",
-};
-const savedToolName = (id: string) => toolDisplayName(SAVED_SKILL_TOOLS[id] ?? id);
-
 /** A new skill's text as it reads: its front matter (name and description,
  *  already on the row) left out, every line kept and wrapped, never cut. */
 export const skillBodyText = (text: string) => text.replace(/\r\n?/gu, "\n").replace(/^\uFEFF?---\n[\s\S]*?\n---\n?/u, "").replace(/^\n+/u, "").trimEnd();
@@ -512,12 +505,15 @@ function SkillDeliveryFiles({ files }: { readonly files: SkillPreview["delivery"
 
 /** Why Use in all tools is off when the preview holds blocked destinations,
  *  naming the tools whose skills folder Wenlan can't write. */
-function skillBlockedLines(t: TFunction, language: string | undefined, blocked: readonly string[]): string[] {
-  const tools = [...new Set(blocked.flatMap((path) => {
+function skillBlockedLines(t: TFunction, language: string | undefined, blocked: readonly string[], ownCopy: readonly string[] = [], name = "", canKeep = false): string[] {
+  const toolsOf = (paths: readonly string[]) => [...new Set(paths.flatMap((path) => {
     const tool = skillPathTool(path);
     return tool ? [toolDisplayName(tool)] : [];
   }))];
+  const tools = toolsOf(blocked);
   if (!tools.length) return [t("rulesSetup.need.skillBlockedUnknown")];
+  // When every blocked tool already keeps its own, different copy, that is the reason; never a permission problem.
+  if (blocked.every((path) => ownCopy.includes(path))) return [`${t("rulesSetup.need.skillBlockedOwn", { count: tools.length, tools: toolList(language, tools), name })}${t("rulesSetup.need.sentenceGap")}${t(canKeep ? "rulesSetup.need.skillBlockedOwnKeep" : "rulesSetup.need.skillBlockedOwnLeave")}`];
   const list = toolList(language, tools);
   return [t("rulesSetup.need.skillBlocked", { count: tools.length, tools: list }), t("rulesSetup.need.skillBlockedShort", { count: tools.length, tools: list })];
 }
@@ -614,7 +610,7 @@ function SkillRow({ rowKey, item, review, open, onToggle, onNote }: {
   const sharedFailed = readHealth(shared) === "failed";
   const data = shared.data;
   const loaded = isSkillPreview(data) && !sharedFailed ? data : undefined;
-  const blocked = loaded?.delivery.blocked.length ? skillBlockedLines(t, i18n.resolvedLanguage, loaded.delivery.blocked) : undefined;
+  const blocked = loaded?.delivery.blocked.length ? skillBlockedLines(t, i18n.resolvedLanguage, loaded.delivery.blocked, loaded.delivery.blocked_own_copy, name, item.answers.includes("tool_only") && !!origin) : undefined;
   const preview: SkillPreview | undefined = loaded && !blocked ? loaded : undefined;
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);

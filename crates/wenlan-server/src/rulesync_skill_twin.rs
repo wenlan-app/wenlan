@@ -239,12 +239,9 @@ pub(super) fn show(setup_home: &Path, draft: &Draft, proposal: &mut SkillProposa
     };
     proposal.twin = Some(SkillTwin {
         newer: tool,
-        older: twin
-            .copies
-            .iter()
-            .filter(|copy| copy.differs)
-            .map(|copy| copy.tool)
-            .collect(),
+        // Every other tool that holds the skill, copies that read the same
+        // as the newer one included: the card is about all of them.
+        older: twin.copies.iter().map(|copy| copy.tool).collect(),
     });
     // What the newer copy changes against the next different one, when that
     // copy is still as it was read.

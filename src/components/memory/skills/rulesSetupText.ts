@@ -75,7 +75,10 @@ const pathToken = /"[^"\r\n]*[\\/][^"\r\n]*"|'[^'\r\n]*[\\/][^'\r\n]*'|\S*[\\/]\
 /** The one path a preview shows whole: a rule read when needed, which Wenlan
  *  keeps in its own folder under home and names with lowercase letters, digits and dashes. */
 const readWhenNeededPath = /^~\/\.wenlan\/rules\/[a-z0-9-]{1,64}\.md$/u;
-const isPath = (token: string) => token !== "/" && token !== "\\" && !readWhenNeededPath.test(token);
+/** A slash word such as "/eli5," names a command the person types; it holds one segment, so
+ *  it is text to read, not a place on disk, and is shown as written. */
+const slashWord = /^[("'`[]*\/[A-Za-z][\w-]*[)"'`\].,;:!?]*$/u;
+const isPath = (token: string) => token !== "/" && token !== "\\" && !readWhenNeededPath.test(token) && !slashWord.test(token);
 /** In the Bring in preview, a path to a Markdown file shows its file name
  *  alone, after "…", so a changed pointer line still says which file it reads. Quotes, backticks
  *  and a Markdown link's text and brackets around it stay; none holds a slash. */

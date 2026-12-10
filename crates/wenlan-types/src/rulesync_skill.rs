@@ -54,6 +54,17 @@ pub enum SavedSkillTool {
 }
 
 impl SavedSkillTool {
+    pub const ALL: [Self; 8] = [
+        Self::ClaudeCode,
+        Self::Codex,
+        Self::GeminiCli,
+        Self::Antigravity,
+        Self::CopilotCli,
+        Self::Cursor,
+        Self::OpenCode,
+        Self::MuseCode,
+    ];
+
     pub fn display_name(self) -> &'static str {
         match self {
             Self::ClaudeCode => "Claude Code",
@@ -125,12 +136,38 @@ pub struct SkillProposal {
     pub twin: Option<SkillTwin>,
 }
 
+/// Who made a version of a skill that waits beside a card.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VersionMaker {
+    /// A tool's own copy in its skills folder, or an AI tool it names.
+    Tool(SavedSkillTool),
+    /// An AI tool on this computer that did not say which.
+    AiTool,
+    /// A web AI app.
+    WebApp,
+}
+
+impl SkillProposal {
+    pub fn made_by(&self) -> VersionMaker {
+        match &self.origin {
+            SkillProposalOrigin::Tool { tool } => VersionMaker::Tool(*tool),
+            SkillProposalOrigin::Agent { agent } if !self.from_web => SavedSkillTool::ALL
+                .iter()
+                .find(|tool| tool.agent_id() == agent)
+                .map_or(VersionMaker::AiTool, |tool| VersionMaker::Tool(*tool)),
+            _ if self.from_web => VersionMaker::WebApp,
+            _ => VersionMaker::AiTool,
+        }
+    }
+}
+
 /// The tools that each keep their own, different copy of one skill.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SkillTwin {
     /// The tool whose copy was changed last.
     pub newer: SavedSkillTool,
-    /// The tools whose copy differs from it, newest first.
+    /// The other tools that hold the skill, newest first; a copy that reads
+    /// the same as the newer one is named too.
     pub older: Vec<SavedSkillTool>,
 }
 
@@ -146,7 +183,7 @@ pub enum SkillHold {
     HiddenText,
     /// The save adds or removes a file.
     FileAddedOrRemoved,
-    /// Another AI tool saved a different version.
+    /// Another version of the skill waits: a tool's own copy or an AI tool's save.
     OtherVersion,
     /// The person undid or left out this text before.
     UndoneBefore,
@@ -174,7 +211,7 @@ impl SkillHold {
             Self::LooksLikeKey => "It holds text that looks like a key.",
             Self::HiddenText => "It holds text you could not see.",
             Self::FileAddedOrRemoved => "It adds or removes a file.",
-            Self::OtherVersion => "Another AI tool saved a different version.",
+            Self::OtherVersion => "Another version of this skill is waiting.",
             Self::UndoneBefore => "You undid this text before.",
             Self::LeftOutOther => "You left out another version of this skill.",
             Self::NoSaveTime => "Saved before this update, so it waits for you.",
@@ -222,6 +259,10 @@ pub struct SkillDeliveryPreview {
     pub token: String,
     pub files: Vec<SkillDeliveryChange>,
     pub blocked: Vec<String>,
+    /// The blocked paths where the tool already keeps its own copy of this
+    /// skill, which Wenlan does not write over from here.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub blocked_own_copy: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub cleared_overrides: Vec<SavedSkillTool>,
 }

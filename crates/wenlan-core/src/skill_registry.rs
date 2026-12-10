@@ -924,6 +924,33 @@ pub fn personal_sources(
     Ok(sources)
 }
 
+/// The names Wenlan holds in its skill store, read without checking any of
+/// them. `personal_sources` refuses the whole snapshot when one stored skill
+/// fails a check; a copy of a held skill in a tool is still not a new skill.
+pub fn stored_skill_names(root: &Path) -> anyhow::Result<std::collections::BTreeSet<String>> {
+    let mut names = std::collections::BTreeSet::new();
+    let Some(root) = optional_dir(Dir::open_ambient_dir(root, cap_std::ambient_authority()))?
+    else {
+        return Ok(names);
+    };
+    let Some(skills) = optional_dir(root.open_dir_nofollow("skills"))? else {
+        return Ok(names);
+    };
+    for entry in skills.entries()? {
+        let entry = entry?;
+        let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
+            continue;
+        };
+        if name.starts_with('.') || !entry.file_type()?.is_dir() {
+            continue;
+        }
+        if optional_dir(skills.open_dir_nofollow(&name)?.open_dir_nofollow(META_DIR))?.is_some() {
+            names.insert(name);
+        }
+    }
+    Ok(names)
+}
+
 /// Registry skills an AI tool may read through `read_skill`.
 #[derive(Debug, Default)]
 pub struct HeldRegistrySkills {

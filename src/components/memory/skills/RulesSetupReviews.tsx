@@ -622,16 +622,38 @@ export function deletedFromOnlyTool(card: Pick<PullbackCard, "files" | "removed"
   return removesFile(card) && card.files.every((file) => only.includes(file));
 }
 
+/** Saved-skill tool ids (a skill's own versions) as people read them. */
+export const SAVED_SKILL_TOOLS: Readonly<Record<string, string>> = {
+  claude_code: "claude-code", codex: "codex", gemini_cli: "gemini-cli", antigravity: "antigravity", copilot_cli: "copilot-cli",
+  cursor: "cursor", open_code: "opencode", muse_code: "muse-code",
+};
+export const savedToolName = (id: string) => toolDisplayName(SAVED_SKILL_TOOLS[id] ?? id);
+
 /** A waiting skill's title: a change to a skill Wenlan holds reads as an update of that skill (UX-SKILL-50). */
-export function skillProposalTitle(t: TFunction, proposal: RulesSkillProposal, toolName: (id: string) => string = (id) => id): string {
+export function skillProposalTitle(t: TFunction, proposal: RulesSkillProposal, toolName: (id: string) => string = savedToolName): string {
   const name = humanName(proposal.name);
   if (proposal.twin) {
     const { newer, older } = proposal.twin;
     const other = older.length === 1 ? toolName(older[0]) : t("rulesSetup.need.skillTwinOthers", { count: older.length });
     return t("rulesSetup.need.skillTwinTitle", { name, newer: toolName(newer), other });
   }
+  // A tool's own copy of a skill Wenlan holds is a copy that differs, not a new skill.
+  if (proposal.origin.kind === "tool" && proposal.changes) return t("rulesSetup.need.skillToolChange", { name, tool: toolName(proposal.origin.tool) });
   return t(proposal.origin.kind === "agent" && proposal.changes ? "rulesSetup.need.skillChange" : "rulesSetup.need.skillProposal", { name });
 }
+
+/** Who made a version that waits beside a card, in plain words: a tool's own copy, an AI tool it
+ *  names, an AI tool on this computer, or a web AI app. */
+export function skillVersionMaker(t: TFunction, version: RulesSkillProposal, toolName: (id: string) => string = savedToolName): string {
+  const { origin } = version;
+  if (origin.kind === "tool") return t("rulesSetup.need.versionOwnCopy", { tool: toolName(origin.tool) });
+  if (origin.kind === "agent" && !version.from_web) {
+    const known = SAVED_TOOL_AGENTS.includes(origin.agent);
+    return known ? t("rulesSetup.need.versionSavedBy", { tool: toolDisplayName(origin.agent) }) : t("rulesSetup.need.versionSavedByAi");
+  }
+  return t(version.from_web ? "rulesSetup.need.versionSavedByWeb" : "rulesSetup.need.versionSavedByAi");
+}
+const SAVED_TOOL_AGENTS = ["claude-code", "codex", "gemini-cli", "antigravity", "copilot-cli", "cursor", "opencode", "muse-code"];
 
 /** Where an AI tool's waiting skill came from, in plain words with no tool ids; more when two tools saved different versions. */
 export function skillSavedLines(t: TFunction, proposal: RulesSkillProposal): string[] {
@@ -807,7 +829,8 @@ function OtherReviewCard({ item, toolName, toolIds, busy, onChoice, labelledBy }
         // A reason is said once: a version repeats no reason the one before it gave.
         const others = proposal.other_versions?.map((other, index, all) => (
           <div key={other.id} className="rules-setup-other-version">
-            <p className="rules-setup-files">{t("rulesSetup.need.otherVersion")}</p>
+            {index === 0 && <h3 className="rules-setup-files">{t("rulesSetup.need.otherVersions")}</h3>}
+            <p className="rules-setup-files">{skillVersionMaker(t, other)}</p>
             {other.hold && other.hold !== "other_version" && other.hold !== (index === 0 ? proposal.hold : all[index - 1]?.hold) && <p className="rules-setup-files">{t(`rulesSetup.need.hold.${other.hold}`)}</p>}
             {shown(other.files, true)}
           </div>
