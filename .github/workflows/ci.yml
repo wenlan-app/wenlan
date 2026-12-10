@@ -1364,6 +1364,7 @@ jobs:
           bash scripts/release_preflight_matrix.test.sh
           python3 scripts/release_archive.test.py
           python3 scripts/package-release-artifacts.test.py
+          python3 scripts/stage-validated-sidecars.test.py
           python3 scripts/smoke-release-archive.test.py
           python3 scripts/release-candidate-manifest.test.py
           python3 scripts/validate-release-candidate.test.py

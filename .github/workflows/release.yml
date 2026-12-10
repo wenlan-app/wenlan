@@ -441,8 +441,8 @@ jobs:
     needs: [resolve-promotion, bind-release-tag]
     runs-on: macos-15
     # The notary wait is the long pole and it is not the only one: this job
-    # compiles the whole workspace from scratch first (no Cargo cache here,
-    # only pnpm's), then waits up to 90 minutes on Apple's queue, then staples,
+    # compiles the app from scratch first (no Cargo cache here, only pnpm's;
+    # the sidecars are the tested release binaries, not compiled here), then waits up to 90 minutes on Apple's queue, then staples,
     # repacks the updater archive, verifies and stages. Those have to fit end
     # to end. At 120 a slow compile could eat the notary step's own budget and
     # GitHub would hard-kill the job -- no message, no submission id printed,
@@ -450,6 +450,8 @@ jobs:
     # accumulated unsettled ones. Raise this and `--timeout` together.
     timeout-minutes: 210
     permissions:
+      # actions: read downloads the validated release archives.
+      actions: read
       contents: read
     outputs:
       dmg_filename: ${{ steps.stage.outputs.dmg_filename }}
@@ -617,9 +619,46 @@ jobs:
           fi
           echo "Apple notary account accepts requests."
 
+      # The app ships the receipt-validated binaries the release candidate
+      # already built and tested (the same bytes as the CLI archives) instead
+      # of compiling them again here. Scripts come from this run's control
+      # checkout, like promote-assets, so a recovery run of an older release
+      # SHA uses today's staging. download-assets checks each archive's size
+      # and SHA-256 against the closed receipt; prepare-sidecars.sh then refuses
+      # to compile when WENLAN_SIDECARS_PREBUILT=1 and a binary is missing.
+      - name: Check out release control scripts
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          path: .release-control
+          fetch-depth: 1
+          sparse-checkout: scripts
+          persist-credentials: false
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          name: release-promotion-plan-${{ github.run_id }}
+          path: ${{ runner.temp }}/promotion-plan
+      - name: Stage the tested release binaries as sidecars
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if command -v python3 >/dev/null 2>&1; then py=python3; else py=python; fi
+          "$py" .release-control/scripts/release-promotion.py download-assets \
+            --repository "$GITHUB_REPOSITORY" \
+            --plan "$RUNNER_TEMP/promotion-plan/release-promotion-plan.json" \
+            --output-dir "$RUNNER_TEMP/validated-assets"
+          "$py" .release-control/scripts/stage-validated-sidecars.py \
+            --target aarch64-apple-darwin \
+            --assets-dir "$RUNNER_TEMP/validated-assets" \
+            --dest "target/aarch64-apple-darwin/release"
+          rm -rf .release-control "$RUNNER_TEMP/validated-assets"
+
       - name: Build macOS desktop app bundle
         shell: bash
         env:
+          WENLAN_SIDECARS_PREBUILT: "1"
           # Match Tauri's explicit --target so the hook and app share Cargo
           # dependencies instead of compiling host and explicit-target copies.
           TARGET_TRIPLE: aarch64-apple-darwin
@@ -1211,12 +1250,49 @@ jobs:
       - name: Install frontend dependencies
         run: pnpm install --frozen-lockfile
 
+      # The app ships the receipt-validated binaries the release candidate
+      # already built and tested (the same bytes as the CLI archives) instead
+      # of compiling them again here. Scripts come from this run's control
+      # checkout, like promote-assets, so a recovery run of an older release
+      # SHA uses today's staging. download-assets checks each archive's size
+      # and SHA-256 against the closed receipt; prepare-sidecars.sh then refuses
+      # to compile when WENLAN_SIDECARS_PREBUILT=1 and a binary is missing.
+      - name: Check out release control scripts
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          path: .release-control
+          fetch-depth: 1
+          sparse-checkout: scripts
+          persist-credentials: false
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          name: release-promotion-plan-${{ github.run_id }}
+          path: ${{ runner.temp }}/promotion-plan
+      - name: Stage the tested release binaries as sidecars
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if command -v python3 >/dev/null 2>&1; then py=python3; else py=python; fi
+          "$py" .release-control/scripts/release-promotion.py download-assets \
+            --repository "$GITHUB_REPOSITORY" \
+            --plan "$RUNNER_TEMP/promotion-plan/release-promotion-plan.json" \
+            --output-dir "$RUNNER_TEMP/validated-assets"
+          "$py" .release-control/scripts/stage-validated-sidecars.py \
+            --target x86_64-pc-windows-msvc \
+            --assets-dir "$RUNNER_TEMP/validated-assets" \
+            --dest "target/x86_64-pc-windows-msvc/release"
+          rm -rf .release-control "$RUNNER_TEMP/validated-assets"
+
       # The hook builds sidecars in the same explicit target directory as the
       # app. TAURI_ENV_TARGET_TRIPLE alone selects the host directory for a
       # native build, which otherwise compiles shared dependencies twice.
       - name: Build Windows desktop app bundle
         shell: bash
         env:
+          WENLAN_SIDECARS_PREBUILT: "1"
           TARGET_TRIPLE: x86_64-pc-windows-msvc
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
@@ -1544,18 +1620,21 @@ jobs:
   # it was linked against, so the runner sets the floor: 24.04's glibc 2.39.
   # It cannot go lower while the daemon links the prebuilt static ONNX
   # Runtime, which references glibc 2.38 symbols (a 22.04 link fails); the
-  # Linux CLI tarballs carry the same floor. The daemon sidecars are compiled
-  # here by the Tauri build hook; the CLI tarballs keep their own
-  # receipt-bound bytes.
+  # Linux CLI tarballs carry the same floor. The daemon sidecars are the
+  # receipt-bound binaries of the Linux CLI tarball, staged before the build,
+  # so they are not compiled here.
   app-bundle-linux:
     name: Build Linux desktop app bundle
     needs: [resolve-promotion, bind-release-tag]
     runs-on: ubuntu-24.04
-    # About 25 minutes cold on a 4-core machine (sidecars, then the app, both
-    # packages and the launch smoke); this leaves room for a slow
-    # runner without letting a hung smoke sit for GitHub's six-hour default.
+    # About 28 minutes cold on a 4-core machine when the sidecars were compiled
+    # here too (0.23.1); now the app, both packages and the launch smoke. This
+    # leaves room for a slow runner without letting a hung smoke sit for
+    # GitHub's six-hour default.
     timeout-minutes: 90
     permissions:
+      # actions: read downloads the validated release archives.
+      actions: read
       contents: read
     outputs:
       appimage_filename: ${{ steps.stage.outputs.appimage_filename }}
@@ -1618,9 +1697,46 @@ jobs:
       - name: Install frontend dependencies
         run: pnpm install --frozen-lockfile
 
+      # The app ships the receipt-validated binaries the release candidate
+      # already built and tested (the same bytes as the CLI archives) instead
+      # of compiling them again here. Scripts come from this run's control
+      # checkout, like promote-assets, so a recovery run of an older release
+      # SHA uses today's staging. download-assets checks each archive's size
+      # and SHA-256 against the closed receipt; prepare-sidecars.sh then refuses
+      # to compile when WENLAN_SIDECARS_PREBUILT=1 and a binary is missing.
+      - name: Check out release control scripts
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          path: .release-control
+          fetch-depth: 1
+          sparse-checkout: scripts
+          persist-credentials: false
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          name: release-promotion-plan-${{ github.run_id }}
+          path: ${{ runner.temp }}/promotion-plan
+      - name: Stage the tested release binaries as sidecars
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if command -v python3 >/dev/null 2>&1; then py=python3; else py=python; fi
+          "$py" .release-control/scripts/release-promotion.py download-assets \
+            --repository "$GITHUB_REPOSITORY" \
+            --plan "$RUNNER_TEMP/promotion-plan/release-promotion-plan.json" \
+            --output-dir "$RUNNER_TEMP/validated-assets"
+          "$py" .release-control/scripts/stage-validated-sidecars.py \
+            --target x86_64-unknown-linux-gnu \
+            --assets-dir "$RUNNER_TEMP/validated-assets" \
+            --dest "target/x86_64-unknown-linux-gnu/release"
+          rm -rf .release-control "$RUNNER_TEMP/validated-assets"
+
       - name: Build Linux desktop app bundle
         shell: bash
         env:
+          WENLAN_SIDECARS_PREBUILT: "1"
           # Match Tauri's explicit --target so the hook and app share Cargo
           # dependencies instead of compiling host and explicit-target copies.
           TARGET_TRIPLE: x86_64-unknown-linux-gnu
