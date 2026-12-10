@@ -4182,5 +4182,6 @@ and wait for evidence that people need them.
   for a tool's file review shows Undo too` and
   `ux_skill_52_review_lists_waiting_space_rules_as_one_item`,
   `accept_all_is_the_persons_yes_for_every_space_shown` and
-  `ux_skill_55_a_per_space_answer_is_for_that_space_only`.
+  `ux_skill_55_a_per_space_answer_is_for_that_space_only` and
+  `ux_skill_55_an_answer_in_the_terminal_covers_the_same_suggestion_made_twice`.
   The maintainer, 2026-12-09: "the Rules and Skills pages ask me almost nothing".
