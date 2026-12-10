@@ -285,6 +285,21 @@ describe("person key (UX-SKILL-13)", () => {
     for (const [, init] of calls) expect(init.headers).toMatchObject({ "x-wenlan-caller": "person" });
   });
 
+  it("UX-SKILL-SHARE-4: the owner's answer to a skill offer goes out as the person", async () => {
+    const { liveInvoke } = await import("./live-invoke");
+    vi.stubGlobal("__WENLAN_WEB__", true);
+    const fetch = vi.fn(async () => new Response("{}"));
+    vi.stubGlobal("fetch", fetch);
+    await liveInvoke("team_skills_decide", { id: "a/b", accept: true });
+    await liveInvoke("team_skills_decide", { id: "c", accept: false });
+    const calls = fetch.mock.calls as unknown as [string, RequestInit][];
+    expect(calls.map(([url, init]) => [url, init.method, init.body ? JSON.parse(String(init.body)) : undefined])).toEqual([
+      ["/api/team/skills/offers/a%2Fb/decision", "POST", { accept: true }],
+      ["/api/team/skills/offers/c/decision", "POST", { accept: false }],
+    ]);
+    for (const [, init] of calls) expect(init.headers).toMatchObject({ "x-wenlan-caller": "person" });
+  });
+
   it("ux_skill_13 without a key the gesture goes out with the marker only", async () => {
     const { liveInvoke, PERSON_KEY_HEADER } = await import("./live-invoke");
     vi.stubGlobal("__WENLAN_WEB__", true);

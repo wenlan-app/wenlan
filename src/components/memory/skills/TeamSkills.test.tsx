@@ -255,6 +255,54 @@ describe("UX-SKILL-SHARE-3: the owner shares skills from the Skills page", () =>
   });
 });
 
+describe("UX-SKILL-SHARE-4: the owner answers a change offered to a shared skill", () => {
+  it("UX-SKILL-SHARE-4: an offered change is a team tile first among them, saying who offers it", async () => {
+    mount("ownerteamskills");
+    const offer = await skillTiles().findByRole("button", { name: "Open Change to changelog, Team: Harbor · Everywhere" });
+    expect(tagsOf(offer)).toEqual(["Team: Harbor · Everywhere", "Offered by Amy’s AI tool"]);
+    expect(tagsOf(skillTiles().getByRole("button", { name: "Open Change to code-review, Team: Harbor · Roadmap only" }))).toEqual(["Team: Harbor · Roadmap only", "Offered by Amy"]);
+    const tiles = [...screen.getByRole("region", { name: "Skills" }).querySelectorAll(".skills-list-tile[data-team]")];
+    expect(tiles.map((tile) => tile.getAttribute("data-skill"))).toEqual(["Change to changelog", "Change to code-review", "old-standup"]);
+    // The person's own skills count as before.
+    expect(screen.getByRole("heading", { level: 1, name: "Skills · 39" })).toBeInTheDocument();
+  });
+
+  it("UX-SKILL-SHARE-4: its tab shows each file now and after, and Accept makes it the team's copy", async () => {
+    mount("ownerteamskills");
+    const tab = await openTab("Open Change to changelog, Team: Harbor · Everywhere");
+    const files = within(tab).getAllByRole("heading", { level: 2 }).map((heading) => heading.textContent);
+    expect(files).toEqual(["SKILL.md", "examples.md"]);
+    expect(within(tab).getByText(/List each change, newest first\./)).toBeInTheDocument();
+    expect(within(tab).getByText("New")).toBeInTheDocument();
+    await userEvent.click(within(tab).getByRole("button", { name: "Accept" }));
+    expect(calls("team_skills_decide")).toEqual([{ id: "skill-offer-amy-changelog", accept: true }]);
+    expect(await screen.findByText("Accepted. The team’s copy of “changelog” is now the offered one; teammates get it at their next sync.")).toHaveAttribute("role", "status");
+    expect(await screen.findByRole("button", { name: "Back to Skills" })).toBeInTheDocument();
+  });
+
+  it("UX-SKILL-SHARE-4: an offer on a copy that changed since can only be set aside", async () => {
+    mount("ownerteamskills");
+    const tab = await openTab("Open Change to code-review, Team: Harbor · Roadmap only");
+    expect(within(tab).getByText("The team’s copy changed after this was offered. Choose Not now and ask Amy to offer again.")).toBeInTheDocument();
+    expect(within(tab).queryByRole("button", { name: "Accept" })).toBeNull();
+    await userEvent.click(within(tab).getByRole("button", { name: "Not now" }));
+    expect(calls("team_skills_decide")).toEqual([{ id: "skill-offer-amy-review", accept: false }]);
+    expect(await screen.findByText("Set aside. The team’s copy of “code-review” stays as it was.")).toBeInTheDocument();
+  });
+
+  it("UX-SKILL-SHARE-4: a refused answer says why and gives the terminal command", async () => {
+    mount("ownerteamskills", (command) => {
+      if (command === "team_skills_decide") throw new Error("The team's copy changed after this was offered.");
+      return undefined;
+    });
+    const tab = await openTab("Open Change to changelog, Team: Harbor · Everywhere");
+    await userEvent.click(within(tab).getByRole("button", { name: "Accept" }));
+    const alert = await within(tab).findByRole("alert");
+    expect(alert).toHaveTextContent("Couldn’t answer this: The team's copy changed after this was offered.");
+    expect(alert).toHaveTextContent("wenlan team skills decide skill-offer-amy-changelog --accept");
+  });
+});
+
 describe("UX-SKILL-SHARE-3: refusal sentences", () => {
   it("UX-SKILL-SHARE-3: each refusal code reads as its fixed sentence in every language, and an unknown one as the daemon's", async () => {
     const t = i18n.t.bind(i18n);

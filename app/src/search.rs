@@ -4155,6 +4155,20 @@ pub async fn team_skills_shared(
     daemon_client(&state).await.team_skills_shared().await
 }
 
+/// Accepts or sets aside a teammate's offered change to a shared skill, as
+/// the person (UX-SKILL-SHARE-4).
+#[tauri::command]
+pub async fn team_skills_decide(
+    state: tauri::State<'_, State>,
+    id: String,
+    accept: bool,
+) -> Result<wenlan_types::team::TeamSkillOfferDecision, String> {
+    daemon_client(&state)
+        .await
+        .team_skills_decide(&id, accept)
+        .await
+}
+
 /// Shares one of the person's skills with the team, Everywhere or in one
 /// team Space; again, it sends their current copy.
 #[tauri::command]

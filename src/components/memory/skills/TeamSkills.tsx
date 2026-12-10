@@ -5,15 +5,19 @@
 // Space), stops sharing it, and updates the team's copy after it changed
 // outside Wenlan; the tile carries the team chip. On a teammate's computer
 // each skill a team shared is a read-only tile after the person's own, with
-// the same chip and per-team switch as the team's received rules.
+// the same chip and per-team switch as the team's received rules. On the
+// host, a change a teammate (or their AI tool) offers to a shared skill is
+// a tile too (UX-SKILL-SHARE-4): its tab shows each file now and after, with
+// Accept and Not now.
 import { useEffect, useState, type ReactNode } from "react";
 import { X } from "@phosphor-icons/react";
+import { Button } from "../settings/primitives";
 import type { TFunction } from "i18next";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import {
-  TEAM_RULES_EVERYONE, TeamRulesShareError, teamSkillsShare, teamSkillsShared, teamSkillsUnshare,
-  type TeamRulesReceived, type TeamRulesReceivedSkill, type TeamRulesReceivedTeam, type TeamSkillsSharedRow,
+  TEAM_RULES_EVERYONE, TeamRulesShareError, teamSkillsDecide, teamSkillsShare, teamSkillsShared, teamSkillsUnshare,
+  type TeamRulesReceived, type TeamRulesReceivedSkill, type TeamRulesReceivedTeam, type TeamSkillFileChange, type TeamSkillHostOffer, type TeamSkillsSharedRow,
 } from "../../../lib/tauri";
 import { confirmAction } from "../../../lib/confirmAction";
 import { CommandText } from "../../../web/CommandText";
@@ -21,7 +25,7 @@ import { DetailReadingFrame } from "../DetailLayout";
 import { useTeamStatus } from "../sharing/team";
 import { ReceivedEverywhereSwitch } from "./ReceivedEverywhereSwitch";
 import { skillBodyText } from "./RulesNeedYou";
-import { ReceivedStateLines, receivedUpdated, useReceivedTeamRules } from "./RulesStoreList";
+import { offeredBy, ReceivedStateLines, receivedUpdated, useReceivedTeamRules } from "./RulesStoreList";
 import { ShareRuleDialog, teamPlace } from "./ShareRuleDialog";
 import { TileMarkdown } from "./TileMarkdown";
 import { matchesQuery } from "./TileSearch";
@@ -59,7 +63,7 @@ export function teamSkillRefusal(t: TFunction, error: unknown, name: string, spa
 
 /** The team this computer hosts and the skills its owner shares with it.
  *  A team managed on a server elsewhere shares from there: none here. */
-export function useHostTeamSkills(enabled: boolean): { hosting: boolean; team: string | undefined; rows: TeamSkillsSharedRow[] | undefined; spaces: string[]; failed: boolean } {
+export function useHostTeamSkills(enabled: boolean): { hosting: boolean; team: string | undefined; rows: TeamSkillsSharedRow[] | undefined; offers: TeamSkillHostOffer[] | undefined; spaces: string[]; failed: boolean } {
   const host = useTeamStatus({ enabled });
   const hosting = enabled && Boolean(host.data?.team) && !host.data?.remote;
   const shared = useQuery({ queryKey: TEAM_SKILLS_SHARED_QUERY_KEY, queryFn: teamSkillsShared, enabled: hosting, retry: false });
@@ -67,6 +71,7 @@ export function useHostTeamSkills(enabled: boolean): { hosting: boolean; team: s
     hosting,
     team: hosting ? shared.data?.team?.trim() || host.data?.team?.name?.trim() || undefined : undefined,
     rows: hosting ? shared.data?.skills : undefined,
+    offers: hosting ? shared.data ? shared.data.offers ?? [] : undefined : undefined,
     spaces: hosting ? [...host.data?.spaces ?? []].sort((a, b) => a.localeCompare(b)) : [],
     failed: hosting && shared.isError && shared.data === undefined,
   };
@@ -81,6 +86,8 @@ export type TeamSkillEntry = {
   readonly tag?: string;
   readonly received?: { readonly team: TeamRulesReceivedTeam; readonly skill: TeamRulesReceivedSkill; readonly everywhere: boolean };
   readonly shared?: TeamSkillsSharedRow;
+  /** A change offered to a shared skill, waiting for the owner. */
+  readonly offer?: TeamSkillHostOffer;
 };
 
 const placeOf = (skill: TeamRulesReceivedSkill) => skill.place.kind === "everywhere" ? TEAM_RULES_EVERYONE : skill.place.space;
@@ -112,6 +119,13 @@ export function receivedSkillEntries(received: TeamRulesReceived | undefined, t:
 export function notHeldSkillEntries(rows: readonly TeamSkillsSharedRow[] | undefined, team: string | undefined, t: TFunction): TeamSkillEntry[] {
   return (rows ?? []).filter((row) => row.not_held).map((row) => ({ key: `${TEAM_SKILL_TILE}shared:${row.name}`, name: row.name,
     chip: teamSkillChip(t, team, row.space), tag: t("rulesSetup.store.teamSkill.notHeldTag"), shared: row }));
+}
+
+/** The tiles for changes offered to the skills the owner shares, before the
+ *  other team tiles: each waits for the owner's answer. */
+export function offerSkillEntries(offers: readonly TeamSkillHostOffer[] | undefined, team: string | undefined, t: TFunction): TeamSkillEntry[] {
+  return (offers ?? []).map((offer) => ({ key: `${TEAM_SKILL_TILE}offer:${offer.id}`, name: t("rulesSetup.store.teamSkill.offer.title", { name: offer.name }),
+    chip: teamSkillChip(t, team, offer.space), tag: offeredBy(t, offer), offer }));
 }
 
 export const teamSkillMatches = (query: string, entry: TeamSkillEntry) => matchesQuery(query, entry.name, entry.description, entry.chip);
@@ -233,6 +247,69 @@ export function useTeamSkillShare(name: string, held: boolean) {
   return { row, chip, notes, actions, dialog: shareDialog, notice: noticeView(), team: host.team };
 }
 
+/** The terminal command that gives the same answer to a skill offer. */
+export function decideSkillCommand(id: string, accept: boolean): string {
+  return `wenlan team skills decide ${id} ${accept ? "--accept" : "--not-now"}`;
+}
+
+/** One file an offer changes: its path, then its text now and after; a file
+ *  the offer adds shows only after, one it takes away only now. The text is
+ *  shown as written, front matter included, so every change can be seen. */
+function SkillOfferChange({ change }: { readonly change: TeamSkillFileChange }) {
+  const { t } = useTranslation();
+  const side = (label: string, text: string, kind: "before" | "after") => <div className="rules-offer-side" data-side={kind}>
+    <p className="rules-offer-label">{label}</p>
+    <pre className="rules-offer-text">{text}</pre>
+  </div>;
+  return <section className="rules-offer-change">
+    <h2 className="rules-offer-heading">{change.path}</h2>
+    {change.before && side(change.after ? t("rulesSetup.store.teamOffer.now") : t("rulesSetup.store.teamOffer.takenOut"), change.before, "before")}
+    {change.after && side(change.before ? t("rulesSetup.store.teamOffer.after") : t("rulesSetup.store.teamOffer.added"), change.after, "after")}
+  </section>;
+}
+
+/** The parts of a skill offer's tab: the stale reason, Accept and Not now
+ *  (sent as the person) and each changed file. `onDecided` gets the
+ *  sentence that says what happened; the offer leaves the list when the
+ *  owner's shared skills are read again. */
+export function useSkillOfferDecision(offer: TeamSkillHostOffer | undefined, onDecided: (text: string) => void): { notes: ReactNode; actions: ReactNode; body: ReactNode } | null {
+  const { t } = useTranslation();
+  const client = useQueryClient();
+  const [busy, setBusy] = useState(false);
+  const [refusal, setRefusal] = useState<{ message: string; accept: boolean } | null>(null);
+  if (!offer) return null;
+  const who = offer.author_name?.trim();
+  const decide = async (accept: boolean) => {
+    setBusy(true);
+    setRefusal(null);
+    try {
+      await teamSkillsDecide(offer.id, accept);
+    } catch (error) {
+      setRefusal({ message: error instanceof Error ? error.message : String(error), accept });
+      setBusy(false);
+      // An offer that went stale meanwhile shows as such once read again.
+      void client.invalidateQueries({ queryKey: TEAM_SKILLS_SHARED_QUERY_KEY });
+      return;
+    }
+    onDecided(t(accept ? "rulesSetup.store.teamSkill.offer.accepted" : "rulesSetup.store.teamSkill.offer.setAside", { name: offer.name }));
+    setBusy(false);
+    void client.invalidateQueries({ queryKey: TEAM_SKILLS_SHARED_QUERY_KEY });
+  };
+  const stale = offer.stale === true;
+  const staleText = offer.by_owner === true ? t("rulesSetup.store.teamSkill.offer.staleOwner")
+    : who ? t("rulesSetup.store.teamSkill.offer.stale", { name: who }) : t("rulesSetup.store.teamSkill.offer.staleNoName");
+  const notes: ReactNode = stale ? <p className="rules-received-line" role="note">{staleText}</p> : null;
+  const actions = <>
+    {!stale && <Button type="button" variant="primary" size="sm" disabled={busy} onClick={() => void decide(true)}>{t("rulesSetup.store.teamOffer.accept")}</Button>}
+    <Button type="button" size="sm" disabled={busy} onClick={() => void decide(false)}>{t("rulesSetup.store.teamOffer.notNow")}</Button>
+    {refusal && <div className="find-skills-note" role="alert">
+      <p>{t("rulesSetup.store.teamOffer.refused", { message: refusal.message })}</p>
+      <CommandText i18nKey="rulesSetup.store.teamReceived.refusedCommand" command={decideSkillCommand(offer.id, refusal.accept)} />
+    </div>}
+  </>;
+  return { notes, actions, body: <>{offer.changes.map((change) => <SkillOfferChange key={change.path} change={change} />)}</> };
+}
+
 /** Why a received team skill is not in use here, in plain words. */
 function HeldLine({ skill, team }: { readonly skill: TeamRulesReceivedSkill; readonly team: string }) {
   const { t } = useTranslation();
@@ -251,18 +328,27 @@ export function TeamSkillTabView({ tileKey, onBackToList, onTitle, frame }: {
 }) {
   const { t, i18n } = useTranslation();
   const receivedTile = tileKey.startsWith(`${TEAM_SKILL_TILE}received:`);
-  const sharedName = receivedTile ? "" : tileKey.slice(`${TEAM_SKILL_TILE}shared:`.length);
+  const offerTile = tileKey.startsWith(`${TEAM_SKILL_TILE}offer:`);
+  const sharedName = receivedTile || offerTile ? "" : tileKey.slice(`${TEAM_SKILL_TILE}shared:`.length);
   const read = useReceivedTeamRules(receivedTile);
   const host = useHostTeamSkills(!receivedTile);
   const share = useTeamSkillShare(sharedName, false);
+  // What the owner's answer to an offer did: said in the tab, also once the offer has left the list.
+  const [decided, setDecided] = useState<string | null>(null);
   const entry = receivedTile
     ? receivedSkillEntries(read.received, t).find((item) => item.key === tileKey)
+    : offerTile
+    ? offerSkillEntries(host.offers, host.team, t).find((item) => item.key === tileKey)
     : notHeldSkillEntries(host.rows, host.team, t).find((item) => item.key === tileKey);
+  const offer = useSkillOfferDecision(entry?.offer, setDecided);
   const settled = receivedTile ? read.settled && !read.failed : host.rows !== undefined || (!host.hosting && !host.failed);
   const failed = receivedTile ? read.failed : host.failed;
   const liveName = entry?.name;
   useEffect(() => { if (liveName) onTitle?.(liveName); }, [liveName]); // eslint-disable-line react-hooks/exhaustive-deps
   const back = <button type="button" className="find-skills-link-button tile-tab-back" onClick={onBackToList}>{t("rulesSetup.tile.backToSkills")}</button>;
+  if (!entry && decided) return <div className="page-detail tile-tab"><DetailReadingFrame className="page-detail-document">
+    <p className="find-skills-muted" role="status">{decided}</p>{back}
+  </DetailReadingFrame></div>;
   if (!entry) return <div className="page-detail tile-tab"><DetailReadingFrame className="page-detail-document">
     {share.notice}
     {failed ? <p className="find-skills-note" role="alert">{t("rulesSetup.skillList.readFailed")}</p>
@@ -279,6 +365,11 @@ export function TeamSkillTabView({ tileKey, onBackToList, onTitle, frame }: {
       notes: <>{read.received && <ReceivedStateLines received={read.received} teams={new Set([team.url])} kind="skills" />}<HeldLine skill={skill} team={teamName} /></>,
       actions: everywhere ? <ReceivedEverywhereSwitch team={team} received={read.received} /> : undefined,
       children: skill.text ? <TileMarkdown text={skillBodyText(skill.text)} name={entry.name} /> : null })}</>;
+  }
+  if (entry.offer && offer) {
+    return <>{frame({ title: entry.name, chips, notes: offer.notes,
+      actions: <>{offer.actions}{decided && <div className="rules-share-notice"><p role="status">{decided}</p></div>}</>,
+      children: offer.body })}</>;
   }
   return <>{frame({ title: entry.name, chips, notes: share.notes, actions: <>{share.actions}{share.notice}</>, children: null })}{share.dialog}</>;
 }

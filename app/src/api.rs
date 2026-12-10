@@ -1226,6 +1226,21 @@ impl WenlanClient {
         self.get_json_as_person("/api/team/skills/shared").await
     }
 
+    pub async fn team_skills_decide(
+        &self,
+        id: &str,
+        accept: bool,
+    ) -> Result<wenlan_types::team::TeamSkillOfferDecision, String> {
+        self.post_json_as_person(
+            &format!(
+                "/api/team/skills/offers/{}/decision",
+                percent_encode_path_segment(id)
+            ),
+            &wenlan_types::team::TeamRulesDecisionRequest { accept },
+        )
+        .await
+    }
+
     pub async fn team_skills_share(
         &self,
         action: &str,

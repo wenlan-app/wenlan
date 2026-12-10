@@ -2166,7 +2166,37 @@ export async function teamRulesDecide(id: string, accept: boolean): Promise<Team
 
 /** `GET /api/team/skills/shared` on the computer that hosts a team: the
  *  skills its owner shares with the team, and where (UX-SKILL-SHARE-1). */
-export interface TeamSkillsShared { team: string; skills: TeamSkillsSharedRow[] }
+export interface TeamSkillsShared {
+  team: string;
+  skills: TeamSkillsSharedRow[];
+  /** Changes teammates (or the owner) offer to a shared skill, waiting for
+   *  the owner's answer (UX-SKILL-SHARE-4). */
+  offers?: TeamSkillHostOffer[];
+}
+/** One file a skill offer changes (`wenlan_types::team::TeamSkillFileChange`):
+ *  `""` before for a file it adds, `""` after for one it takes away. */
+export interface TeamSkillFileChange { path: string; before: string; after: string }
+/** A change waiting on a skill this team host shares
+ *  (`wenlan_types::team::TeamSkillHostOffer`). */
+export interface TeamSkillHostOffer {
+  id: string;
+  name: string;
+  /** `everyone` (Everywhere) or the team Space's name. */
+  space: string;
+  author_name?: string | null;
+  /** The member's AI tool sent it (the member says so). */
+  by_ai_tool?: boolean;
+  /** The owner's own change, still the owner's to accept. */
+  by_owner?: boolean;
+  /** The team's copy changed after it was offered: it can only be set aside. */
+  stale?: boolean;
+  offered_at: string;
+  changes: TeamSkillFileChange[];
+}
+/** What the owner's answer to a skill offer did. */
+export interface TeamSkillOfferDecision { name: string; space: string; accepted: boolean }
+/** Accepts (`accept`) or sets aside one offered skill change, as the person. */
+export async function teamSkillsDecide(id: string, accept: boolean): Promise<TeamSkillOfferDecision> { return teamRulesCall("team_skills_decide", { id, accept }); }
 export interface TeamSkillsSharedRow {
   name: string;
   /** `everyone` (Everywhere) or the team Space's name. */
