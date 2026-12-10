@@ -4,7 +4,7 @@
 //! each teammate's change the owner accepted there that it would drop
 //! (UX-RULE-SHARE-1). The terminal and the web read the same answer.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
 use wenlan_types::team::{TeamRuleGroupChange, TeamRuleReplace, TeamRuleUndone};
 
@@ -39,12 +39,11 @@ pub(super) fn accepted_changes(
         .get(page)
         .map(Vec::as_slice)
         .unwrap_or_default();
-    let body_of = |sha: &str| {
-        versions
-            .iter()
-            .find(|version| version.sha == sha)
-            .map(|version| version.page.body.as_str())
-    };
+    let bodies: HashMap<&str, &str> = versions
+        .iter()
+        .map(|version| (version.sha.as_str(), version.page.body.as_str()))
+        .collect();
+    let body_of = |sha: &str| bodies.get(sha).copied();
     let mut accepted: Vec<AcceptedChange> = versions
         .iter()
         .filter(|version| check_approved(version, page).is_ok())
@@ -152,11 +151,17 @@ fn said(text: &str) -> BTreeSet<&str> {
 }
 
 /// Whether putting `text` in place of the team's copy `copy` drops what
-/// the accepted `change` did there: a line it added that the copy still
-/// has and `text` has not, or a line it took out that the copy still
-/// lacks and `text` brings back.
+/// the accepted `change` did there: the copy holds a line the change
+/// added that `text` has not, or lacks a line the change took out that
+/// `text` brings back; for a change that only moved lines, the copy still
+/// reads as it left it and `text` reads otherwise.
 fn drops(change: &TeamRuleGroupChange, copy: &str, text: &str) -> bool {
     let (before, after) = (said(&change.before), said(&change.after));
+    // A change that only moved lines (the same lines before and after) is
+    // dropped when the copy still reads as it left it and `text` does not.
+    if before == after && !after.is_empty() {
+        return change.after.trim() == copy.trim() && copy.trim() != text.trim();
+    }
     let (copy, text) = (said(copy), said(text));
     after
         .difference(&before)

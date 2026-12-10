@@ -78,6 +78,14 @@ fn replace_shows_the_change_and_the_accepted_change_it_drops() {
         .len(),
         1
     );
+    // A change that only moved lines, still as it left the copy, is named.
+    let moved = [amy("Writing", "- B\n- A", "- A\n- B")];
+    assert_eq!(
+        replace("Writing", "- A\n- B", "- B\n- A", &moved)
+            .undoes
+            .len(),
+        1
+    );
     // A change to another rule, or one the team's copy no longer holds,
     // is not undone.
     assert!(replace("Review", copy, "- x", &accepted).undoes.is_empty());

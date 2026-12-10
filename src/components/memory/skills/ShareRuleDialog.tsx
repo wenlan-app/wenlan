@@ -60,7 +60,7 @@ export function staleShareRefusal(error: unknown): boolean {
  * person's text would drop; with no such read for the place, Replace stays
  * off and the dialog says to share again.
  */
-export function ShareRuleDialog({ heading, team, spaces, sharedIn, notHere = new Set(), differsIn = new Set(), repeatedIn = new Set(), replacing = new Map(), onShare, onClose, kind = "rule", refusalText }: {
+export function ShareRuleDialog({ heading, team, spaces, sharedIn, notHere = new Set(), differsIn = new Set(), repeatedIn = new Set(), replacing = new Map(), reading = false, onShare, onClose, kind = "rule", refusalText }: {
   readonly heading: string;
   /** The team's name; empty when the host has not named it. */
   readonly team: string;
@@ -79,6 +79,8 @@ export function ShareRuleDialog({ heading, team, spaces, sharedIn, notHere = new
   /** Places whose page has this rule's heading more than once: the share
    *  there is refused with its own reason, so no change is read for it. */
   readonly repeatedIn?: ReadonlySet<string>;
+  /** The read of what a replace changes is still on its way: Replace waits. */
+  readonly reading?: boolean;
   /** Shares it; a refusal rejects and is shown in the dialog. */
   readonly onShare: (space: string) => Promise<void>;
   readonly onClose: () => void;
@@ -111,7 +113,7 @@ export function ShareRuleDialog({ heading, team, spaces, sharedIn, notHere = new
   const open = !busy && !stale && (mode === "everyone" ? everywhereFree : freeSpaces.includes(space));
   // A replace is asked only with what it replaces in view.
   const unread = replaces && preview === undefined && !repeatedIn.has(destination);
-  const canShare = open && !unread;
+  const canShare = open && !unread && !(replaces && reading);
   const projectReason = spaces.length === 0
     ? t("rulesSetup.store.teamShare.noProject")
     : freeSpaces.length === 0 ? t(spaces.every((name) => sharedIn.has(name)) ? "rulesSetup.store.teamShare.noFreeProject" : "rulesSetup.store.teamShare.notHereYet") : null;
@@ -198,12 +200,12 @@ export function ShareRuleDialog({ heading, team, spaces, sharedIn, notHere = new
             )}
           </fieldset>
           {replaces && canShare && <p className="find-skills-note">{t("rulesSetup.store.teamShare.replaceExplain", { name: heading, place: teamPlace(t, destination) })}</p>}
-          {replaces && preview && <>
+          {replaces && preview && (open || busy) && <>
             {(preview.undoes ?? []).map((undone, index) => <p key={index} className="find-skills-note">{undoneLine(t, i18n.language, undone)}</p>)}
             <p className="find-skills-muted">{t("rulesSetup.store.teamShare.replaceChanges")}</p>
             <RulesSetupDiffArea><RulesSetupDiff diff={preview.diff} exact /></RulesSetupDiffArea>
           </>}
-          {unread && open && <p role="alert" className="find-skills-note">{t("rulesSetup.store.teamShare.replaceUnread")}</p>}
+          {unread && open && !reading && <p role="alert" className="find-skills-note">{t("rulesSetup.store.teamShare.replaceUnread")}</p>}
           {refusal && <p role="alert" className="find-skills-note">{refusal}</p>}
         </div>
         <div className="confirm-dialog-actions">

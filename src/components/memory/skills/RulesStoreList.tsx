@@ -712,7 +712,8 @@ export function useTeamRuleShare(showStore: boolean) {
   // The dialog keeps the read it opened on: what it offers, the page
   // versions the share names, and the rule's text as its tile showed it, so
   // a page or a rule changed since is refused.
-  const [sharing, setSharing] = useState<{ from: string; heading: string; text: string; sharedIn: ReadonlySet<string>; team: TeamRulesShared } | null>(null);
+  // `reading`: the fresh read the dialog asked for on opening is not back yet.
+  const [sharing, setSharing] = useState<{ from: string; heading: string; text: string; sharedIn: ReadonlySet<string>; team: TeamRulesShared; reading?: boolean } | null>(null);
   // A notice belongs to the team's Rules shown here: once they are not
   // (a joined team's view, or no team), it goes, and a late answer is dropped.
   const live = useRef(false);
@@ -829,15 +830,16 @@ export function useTeamRuleShare(showStore: boolean) {
     const actions: TileAction[] = [{ label: t("rulesSetup.store.teamShare.action"), disabled: busy, run: () => {
       if (!team) return;
       setNotice(null);
-      // The dialog opens on a fresh read of the team's Rules: what a replace
-      // there would change is read with the person's rules as they are now.
-      // The person's rules are read again too, so a tile behind them is
-      // current when the person closes this and shares again.
-      void exclusive(async () => {
-        void client.invalidateQueries({ queryKey: RULES_OVERVIEW_QUERY_KEY });
-        const fresh = await reread().catch(() => undefined) ?? team;
-        setSharing({ from: entry.key, heading, text: entry.body, sharedIn: teamSharedPlaces(fresh, { heading, body: entry.body }), team: fresh });
-      });
+      // The dialog opens at once and reads the team's Rules again: what a
+      // replace there would change is read with the person's rules as they
+      // are now. The person's rules are read again too, so a tile behind
+      // them is current when the person closes this and shares again.
+      const opened = { from: entry.key, heading, text: entry.body };
+      setSharing({ ...opened, sharedIn: entry.sharedIn ?? new Set(), team, reading: true });
+      void client.invalidateQueries({ queryKey: RULES_OVERVIEW_QUERY_KEY });
+      void reread().catch(() => undefined).then((fresh) => setSharing((now) =>
+        now && now.from === opened.from && now.heading === opened.heading && now.text === opened.text
+          ? { ...now, reading: false, ...(fresh ? { team: fresh, sharedIn: teamSharedPlaces(fresh, { heading, body: entry.body }) } : {}) } : now));
     } }];
     for (const space of sortedPlaces(entry.sharedIn)) {
       actions.push({ label: t("rulesSetup.store.teamShare.stopAt", { place: teamPlace(t, space) }), disabled: busy,
@@ -857,7 +859,7 @@ export function useTeamRuleShare(showStore: boolean) {
   </div> : null;
   const dialog: ReactNode = sharing && team ? <ShareRuleDialog heading={sharing.heading} team={sharing.team.team}
     spaces={sharing.team.scopes.map((scope) => scope.space).filter((space) => space !== TEAM_RULES_EVERYONE)}
-    sharedIn={sharing.sharedIn} onClose={() => setSharing(null)}
+    sharedIn={sharing.sharedIn} reading={sharing.reading} onClose={() => setSharing(null)}
     notHere={new Set(sharing.team.scopes.filter((scope) => scope.unreadable).map((scope) => scope.space))}
     differsIn={new Set(sharing.team.scopes.map((scope) => scope.space)
       .filter((space) => !sharing.sharedIn.has(space) && groupsThere(sharing.team, space, sharing.heading) > 0))}
