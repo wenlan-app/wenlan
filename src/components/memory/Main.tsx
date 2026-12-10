@@ -30,7 +30,7 @@ import { reloadWindow } from "../../lib/reloadWindow";
 import { useExperiment } from "../../lib/experiments";
 import { setPendingPairingCode } from "../../lib/pairingLink";
 import { confirmAction } from "../../lib/confirmAction";
-import { MAIN_HEADER_HEIGHT, topBarLeftInset } from "../../lib/windowChrome";
+import { MAIN_HEADER_HEIGHT, mainHeaderLeftInset } from "../../lib/windowChrome";
 import ActivityFeed from "./ActivityFeed";
 import { useSearch } from "../../hooks/useSearch";
 import EntityDetail from "./EntityDetail";
@@ -1217,6 +1217,8 @@ export default function Main({
       ? "zero"
       : effectiveSidebar.mode;
   const headerSidebarBackdropClass = `is-sidebar-backdrop-${sidebarLayout}`;
+  // The toggle lines up with the sidebar icons under it (or, hidden, with where they return).
+  const headerLeftInset = mainHeaderLeftInset(sidebarLayout === "overlay" ? "labels" : effectiveSidebar.mode);
   // The left side never lists pages: a section opens its list in the main
   // area (UX-FIND-4), so no directory sits in the sidebar or beside it.
   const spacesOverviewLabels = createSpacesOverviewLabels(t);
@@ -1638,14 +1640,14 @@ export default function Main({
       data-sidebar-auto-transition={autoSidebar.transitioning || undefined}
       data-note-workspace={isWikiWorkspaceView || undefined}
       inert={mobileSearchOpen || movingNote}
-      style={{ backgroundColor: "var(--mem-bg)", color: "var(--mem-text)", "--workspace-labels-width": `${effectiveSidebar.width ?? 240}px`, "--workspace-header-tools-end": `${topBarLeftInset() + HEADER_TOOLS_WIDTH}px` } as CSSProperties}
+      style={{ backgroundColor: "var(--mem-bg)", color: "var(--mem-text)", "--workspace-labels-width": `${effectiveSidebar.width ?? 240}px`, "--workspace-header-tools-end": `${headerLeftInset + HEADER_TOOLS_WIDTH}px` } as CSSProperties}
     >
       {/* Header follows the width of the primary workspace. */}
       <header
         className="memory-workspace-header workspace-header-container relative flex items-center gap-3 shrink-0"
         style={{
           height: MAIN_HEADER_HEIGHT,
-          paddingLeft: topBarLeftInset(),
+          paddingLeft: headerLeftInset,
           paddingRight: "var(--workspace-header-right-padding, 20px)",
           background: "transparent",
         }}

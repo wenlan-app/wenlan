@@ -159,3 +159,25 @@ export function primaryShortcutModifier(ua?: string): string {
       return "Ctrl/⌘";
   }
 }
+
+/**
+ * Where the sidebar's glyphs sit when the header shares no row with window
+ * controls (the browser build, Windows, Linux): the centre of the first rail
+ * glyph, measured from the window's left edge. Icons: the 44px rail button
+ * starts at 10px, so its 22px glyph centres at 32px. Labels: the link starts
+ * at 5px with 12px of padding, so its glyph centres at 28px.
+ */
+const SIDEBAR_GLYPH_CENTER = { icons: 32, labels: 28 } as const;
+/** Half the header's 32px icon button. */
+const HEADER_ICON_HALF = 16;
+
+/**
+ * Left padding for the main header, so the sidebar toggle stands in the same
+ * column as the sidebar's own icons below it. On macOS the traffic lights own
+ * that corner, so the toggle stays after them.
+ */
+export function mainHeaderLeftInset(mode: "icons" | "labels", ua?: string): number {
+  const inset = topBarLeftInset(ua);
+  if (inset !== NATIVE_TITLE_BAR_INSET) return inset;
+  return SIDEBAR_GLYPH_CENTER[mode] - HEADER_ICON_HALF;
+}
