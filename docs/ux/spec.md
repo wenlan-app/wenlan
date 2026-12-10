@@ -1997,12 +1997,23 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   takes out only the folders it placed and only when unchanged; a folder
   the person changed stays theirs and the sync says so; one changed while
   still shared is left as it is with the step to get the team's copy back.
-  Restore takes them out like every other delivery. `wenlan team rules
-  received` lists each skill with where it applies and whether it is in
-  use here. Tests
+  Restore takes them out like every other delivery. Two teams (or two
+  team Spaces for one repository) sharing one name: neither is put there.
+  A linked or unreadable skills folder, or a placed file that became a
+  link, holds back only the skills it touches, reported as a read problem,
+  never as the person's own skill, and the rest of the sync goes on.
+  Bring in never takes a team's skill as the person's own. `wenlan team
+  rules received` lists each skill with where it applies and whether it is
+  in use here, or skipped and why (yours is used, the same name from
+  another team or Space, a folder that could not be read), for a project
+  skill by the repository it goes to. Tests
   `received_skills_follow_the_switch_and_key_like_ones_are_kept_out`,
   `team_skills_reach_each_tool_own_names_win_and_go_when_unshared_or_off`,
+  `team_skills_a_linked_path_holds_back_only_its_skill_and_one_name_from_two_teams_is_skipped`,
   `rulesync_checkout_project_team_skills_are_placed_hidden_from_git_and_taken_out`,
+  `rulesync_checkout_team_skills_same_name_and_a_linked_folder_are_held_and_made_folders_go`,
+  `received_marks_a_held_project_skill_only_for_its_repository`,
+  `bring_in_leaves_out_a_team_skill_wenlan_placed`,
   and `received_lists_the_team_skills_and_where_they_apply`.
 - **UX-SKILL-10** `shipped` A rule the person writes themselves counts at
   once, with no model and no accept. On a page in a folder named Rules (規則,

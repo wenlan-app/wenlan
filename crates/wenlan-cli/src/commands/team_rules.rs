@@ -17,7 +17,7 @@ use wenlan_core::skill_registry::printable;
 use wenlan_types::team::{
     TeamRulesEverywhereAnswer, TeamRulesHostProposal, TeamRulesOfferAnswer, TeamRulesOfferCode,
     TeamRulesOfferOutcome, TeamRulesOfferState, TeamRulesOwnOffer, TeamRulesPlace,
-    TeamRulesReceived, TeamRulesReceivedTeam, TeamRulesRefusal, TeamRulesRepository,
+    TeamRulesReceived, TeamRulesReceivedTeam, TeamRulesRefusal, TeamRulesRepository, TeamSkillHeld,
     TeamSkillRefusal,
 };
 
@@ -751,10 +751,28 @@ fn describe_received_skills(team: &TeamRulesReceivedTeam, tool_sync_off: bool) -
     }
     let mut out = String::from("\n  Skills the team shares:\n");
     for skill in &team.skills {
-        let state = match &skill.place {
-            _ if skill.yours_used => {
-                "yours is used here: you have your own skill of that name".to_string()
+        let held = match (&skill.held, &skill.place) {
+            (Some(TeamSkillHeld::YoursUsed), TeamRulesPlace::Everywhere) => {
+                Some("yours is used here: you have your own skill of that name".to_string())
             }
+            (Some(TeamSkillHeld::YoursUsed), TeamRulesPlace::Project { space, .. }) => Some(format!(
+                "in the project \"{}\": not put in your copy of its repository, which already has a skill of that name",
+                one_line(space)
+            )),
+            (Some(TeamSkillHeld::SameName), TeamRulesPlace::Everywhere) => Some(
+                "skipped: another team shares a skill of the same name, so neither is in your AI tools. Ask the team owners to rename one".to_string(),
+            ),
+            (Some(TeamSkillHeld::SameName), TeamRulesPlace::Project { space, .. }) => Some(format!(
+                "in the project \"{}\": skipped, because another team Space shares a skill of the same name for that repository. Ask the team owners to rename one",
+                one_line(space)
+            )),
+            (Some(TeamSkillHeld::FolderUnreadable), _) => Some(
+                "skipped: Wenlan could not read a skills folder where it goes (a linked or unreadable folder). Run wenlan rules sync to see which".to_string(),
+            ),
+            (None, _) => None,
+        };
+        let state = match &skill.place {
+            _ if held.is_some() => held.unwrap_or_default(),
             TeamRulesPlace::Everywhere if team.everywhere_off => {
                 "off on this computer, like the team's Everywhere rules".to_string()
             }
@@ -789,7 +807,7 @@ fn describe_received_skills(team: &TeamRulesReceivedTeam, tool_sync_off: bool) -
             TeamSkillRefusal::KeyLike => "a line looks like a password or key",
             TeamSkillRefusal::NotText => "it is not plain text in the shared skill format",
             TeamSkillRefusal::PlaceFull => {
-                "the place already holds as many skills as one place may share"
+                "the team shares more skills, or more text, there than Wenlan takes for one project or for Everywhere"
             }
         };
         let which = match &refused.place {
@@ -803,7 +821,7 @@ fn describe_received_skills(team: &TeamRulesReceivedTeam, tool_sync_off: bool) -
         ));
     }
     if team.skills.iter().any(|skill| {
-        skill.place == TeamRulesPlace::Everywhere && !skill.yours_used && !team.everywhere_off
+        skill.place == TeamRulesPlace::Everywhere && skill.held.is_none() && !team.everywhere_off
     }) {
         out.push_str(&format!(
             "  The team's Everywhere skills follow the same switch as its Everywhere rules: wenlan team rules everywhere off --team {}\n",
@@ -1307,8 +1325,11 @@ mod share_command_tests {
              "fetched_at": "2026-12-09T10:00:00Z", "reachable": true, "scopes": [],
              "skills": [
                 {"name": "ship", "place": {"kind": "everywhere"}},
-                {"name": "review", "place": {"kind": "everywhere"}, "yours_used": true},
-                {"name": "draft", "place": {"kind": "project", "space": "Roadmap", "repository": "here"}}
+                {"name": "review", "place": {"kind": "everywhere"}, "held": "yours_used"},
+                {"name": "lint", "place": {"kind": "everywhere"}, "held": "same_name"},
+                {"name": "notes", "place": {"kind": "everywhere"}, "held": "folder_unreadable"},
+                {"name": "draft", "place": {"kind": "project", "space": "Roadmap", "repository": "here"}},
+                {"name": "plan", "place": {"kind": "project", "space": "Roadmap", "repository": "here"}, "held": "yours_used"}
              ],
              "refused_skills": [{"place": {"kind": "everywhere"}, "reason": "key_like"}]}
         ]}))
@@ -1319,6 +1340,9 @@ mod share_command_tests {
             "    ship  Everywhere  in your AI tools' own skills folders\n",
             "    review  Everywhere  yours is used here: you have your own skill of that name\n",
             "    draft  One project  in the project \"Roadmap\": in your copy of its repository, hidden from Git\n",
+            "    lint  Everywhere  skipped: another team shares a skill of the same name",
+            "    notes  Everywhere  skipped: Wenlan could not read a skills folder where it goes",
+            "    plan  One project  in the project \"Roadmap\": not put in your copy of its repository, which already has a skill of that name\n",
             "Not kept: a skill shared Everywhere, because a line looks like a password or key.",
             "follow the same switch as its Everywhere rules: wenlan team rules everywhere off --team \"Fixture team\"",
         ] {

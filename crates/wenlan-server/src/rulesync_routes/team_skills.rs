@@ -10,15 +10,18 @@
 //! Only what Wenlan placed, unchanged, is ever removed.
 //!
 //! The person's own skill of the same name always wins: the team's is not
-//! put in any tool (or is taken back out, when unchanged) and the name is
-//! kept in [`Manifest::team_skills_yours`] so the received list can say so.
+//! put in any tool (or is taken back out, when unchanged). Each skill held
+//! back, and why, is kept in [`Manifest::team_skills_held`] so the received
+//! list says what really happened. Names are compared ignoring ASCII case,
+//! as macOS and Windows keep "Review" and "review" in one folder.
 
 use super::*;
 use wenlan_core::shared_space::ReceivedSkill;
+use wenlan_types::team::TeamSkillHeld as Held;
 
 /// A team skill folder Wenlan placed was changed in the tool. Nothing is
 /// written over it.
-const CHANGED_HERE: &str = "This team skill was changed in the tool, so Wenlan left it as it is. To get the team's copy back, remove the folder and sync again.";
+const CHANGED_HERE: &str = "was changed there, so Wenlan left it as it is. To get the team's copy back, remove that skill's folder and sync again.";
 
 impl Setup {
     /// The sharing settings beside this setup's data folder, where the team
@@ -52,6 +55,18 @@ impl Setup {
                 return Ok(());
             }
         };
+        let installed = match rulesync_registry::installed_sources() {
+            Ok(installed) => installed,
+            Err(error) => {
+                // Unknown installed names could be covered: add or take out
+                // nothing this time.
+                result.block(
+                    Code::ReadFailed,
+                    format!("The skills installed on this computer could not be read, so the team's skills were left as they are: {error:#}"),
+                );
+                return Ok(());
+            }
+        };
         let ours: BTreeMap<PathBuf, Delivery> = manifest
             .active_deliveries()
             .filter(|(_, record)| matches!(record.kind, Kind::TeamSkill { .. }))
@@ -60,33 +75,62 @@ impl Setup {
         let mut by_name: BTreeMap<String, Vec<ReceivedSkill>> = BTreeMap::new();
         for skill in received {
             by_name
-                .entry(skill.skill.name.clone())
+                .entry(skill.skill.name.to_ascii_lowercase())
                 .or_default()
                 .push(skill);
         }
         // Two teams sharing one name: neither has a clear source.
+        let mut held: BTreeMap<String, Held> = BTreeMap::new();
         let mut wanted = BTreeMap::new();
-        for (name, mut skills) in by_name {
+        for (_, mut skills) in by_name {
             if skills.len() > 1 {
-                result.message.push_str(&format!(
-                    "\nMore than one team shares a skill named {name}, so neither is in your AI tools."
-                ));
+                held.extend(
+                    skills
+                        .iter()
+                        .map(|skill| (skill.skill.name.clone(), Held::SameName)),
+                );
                 continue;
             }
-            wanted.insert(name, skills.remove(0));
+            let skill = skills.remove(0);
+            wanted.insert(skill.skill.name.clone(), skill);
         }
-        let own = self.own_skill_names(root, manifest, saved, &ours, wanted.keys())?;
-        let yours: BTreeSet<String> = wanted
-            .keys()
-            .filter(|name| own.contains(*name))
-            .cloned()
-            .collect();
-        for name in yours.difference(&manifest.team_skills_yours) {
+        let (own, unreadable) =
+            self.own_skill_names(root, manifest, saved, &installed, &ours, wanted.keys());
+        held.extend(own.into_iter().map(|name| (name, Held::YoursUsed)));
+        for (skills_root, (error, names)) in &unreadable {
+            let names: Vec<&String> = names
+                .iter()
+                .filter(|name| !held.contains_key(*name))
+                .collect();
+            if names.is_empty() {
+                continue;
+            }
             result.message.push_str(&format!(
-                "\nYour own skill {name} is used, so the team's skill of that name is not in your AI tools."
+                "\nWenlan could not read the skills folder {} ({error}), so it puts no team skill in your AI tools that could meet one there: {}. A linked folder is never written through; once it is a plain folder Wenlan can read, sync again.",
+                skills_root.display(),
+                names.iter().map(|name| name.as_str()).collect::<Vec<_>>().join(", ")
             ));
+            held.extend(
+                names
+                    .into_iter()
+                    .map(|name| (name.clone(), Held::FolderUnreadable)),
+            );
         }
-        wanted.retain(|name, _| !yours.contains(name));
+        for (name, why) in &held {
+            if manifest.team_skills_held.get(name) == Some(why) {
+                continue;
+            }
+            match why {
+                Held::YoursUsed => result.message.push_str(&format!(
+                    "\nYour own skill {name} is used, so the team's skill of that name is not in your AI tools."
+                )),
+                Held::SameName => result.message.push_str(&format!(
+                    "\nMore than one team shares a skill named {name}, so none of them is in your AI tools."
+                )),
+                Held::FolderUnreadable => {}
+            }
+        }
+        wanted.retain(|name, _| !held.contains_key(name));
 
         let destinations: Vec<&PersonalTarget> = PERSONAL_TARGETS
             .iter()
@@ -116,19 +160,37 @@ impl Setup {
         let mut desired_paths: BTreeSet<PathBuf> = BTreeSet::new();
         for (folder, skill) in &folders {
             let placed = placed_under(&ours, folder);
-            if !placed.is_empty()
-                && changed_here(root, &ours, &placed)?
-                && !all_gone(root, &placed)?
-            {
-                block_path(
-                    result,
-                    folder,
-                    Code::ChangedSinceDelivery,
-                    format!("{}: {CHANGED_HERE}", folder.display()),
-                );
-                kept_folders.insert(folder.clone());
-                desired_paths.extend(placed);
-                continue;
+            let changed = if placed.is_empty() {
+                Ok(false)
+            } else {
+                changed_here(root, &ours, &placed)
+                    .and_then(|changed| Ok(changed && !all_gone(root, &placed)?))
+            };
+            match changed {
+                Ok(false) => {}
+                Ok(true) => {
+                    block_path(
+                        result,
+                        folder,
+                        Code::ChangedSinceDelivery,
+                        format!("{} {CHANGED_HERE}", where_placed(folder)),
+                    );
+                    kept_folders.insert(folder.clone());
+                    desired_paths.extend(placed);
+                    continue;
+                }
+                // A linked or unreadable path: only this skill waits.
+                Err(error) => {
+                    block_path(
+                        result,
+                        folder,
+                        Code::ReadFailed,
+                        format!("{} could not be read ({error:#}), so Wenlan left it as it is. A linked file or folder is never written through.", where_placed(folder)),
+                    );
+                    kept_folders.insert(folder.clone());
+                    desired_paths.extend(placed);
+                    continue;
+                }
             }
             match plan_folder(root, folder, skill, &ours) {
                 Ok(Some((ops, paths))) => {
@@ -148,7 +210,10 @@ impl Setup {
                         result,
                         folder,
                         Code::ReadFailed,
-                        format!("{}: {error:#}", folder.display()),
+                        format!(
+                            "{} could not be put in place: {error:#}",
+                            where_placed(folder)
+                        ),
                     )
                 }
             }
@@ -174,27 +239,41 @@ impl Setup {
         let mut released = Vec::new();
         for (folder, mut paths) in gone {
             paths.sort_by_key(|path| std::cmp::Reverse(path.components().count()));
-            let planned = paths
-                .iter()
-                .map(|path| {
-                    let record = &ours[path];
-                    let current = root.read(path, false)?;
-                    Ok((path.clone(), current, record.delivered.clone()))
-                })
-                .collect::<Result<Vec<_>>>()?;
-            let removing: BTreeSet<PathBuf> = paths.iter().cloned().collect();
-            let mut unchanged = true;
-            for (path, current, delivered) in &planned {
-                if *current == Snapshot::Absent {
+            let checked = (|| -> Result<_> {
+                let planned = paths
+                    .iter()
+                    .map(|path| {
+                        let current = root.read(path, false)?;
+                        Ok((path.clone(), current, ours[path].delivered.clone()))
+                    })
+                    .collect::<Result<Vec<_>>>()?;
+                let removing: BTreeSet<PathBuf> = paths.iter().cloned().collect();
+                let mut unchanged = true;
+                for (path, current, delivered) in &planned {
+                    if *current == Snapshot::Absent {
+                        continue;
+                    }
+                    unchanged &= if current.is_directory() {
+                        delivered.is_directory() && root.children(path)?.is_subset(&removing)
+                    } else {
+                        current == delivered
+                    };
+                }
+                Ok((planned, unchanged))
+            })();
+            let (planned, unchanged) = match checked {
+                Ok(checked) => checked,
+                // Kept on record, and tried again next time.
+                Err(error) => {
+                    block_path(
+                        result,
+                        &folder,
+                        Code::ReadFailed,
+                        format!("{} is no longer sent here, but it could not be read ({error:#}), so Wenlan left it as it is.", where_placed(&folder)),
+                    );
                     continue;
                 }
-                let same = if current.is_directory() {
-                    delivered.is_directory() && root.children(path)?.is_subset(&removing)
-                } else {
-                    current == delivered
-                };
-                unchanged &= same;
-            }
+            };
             if unchanged {
                 for (path, current, _) in planned {
                     if current == Snapshot::Absent {
@@ -212,15 +291,15 @@ impl Setup {
             } else {
                 // Changed by the person: it is theirs now, and stays.
                 result.message.push_str(&format!(
-                    "\n{}: the team no longer sends this skill here, and it was changed in the tool, so Wenlan left it as yours.",
-                    folder.display()
+                    "\n{}: the team no longer sends this skill here, and it was changed there, so Wenlan left it as yours.",
+                    where_placed(&folder)
                 ));
                 released.extend(planned.into_iter().map(|(path, ..)| path));
             }
         }
 
-        let mut changed = manifest.team_skills_yours != yours;
-        manifest.team_skills_yours = yours;
+        let mut changed = manifest.team_skills_held != held;
+        manifest.team_skills_held = held;
         for path in released {
             changed |= manifest.delivered.remove(&path).is_some();
         }
@@ -254,28 +333,35 @@ impl Setup {
     /// The names of `wanted` the person has a skill of their own by: one
     /// they brought in, saved in Wenlan or installed, or a folder of that
     /// name in any tool's skills folder that Wenlan did not place for a
-    /// team.
+    /// team. Then, by skills folder, the names that folder could not be
+    /// checked for (a linked or unreadable folder), with the error: those
+    /// are never written either, but they are not the person's own.
+    #[allow(clippy::type_complexity)]
     fn own_skill_names<'a>(
         &self,
         root: &FileRoot,
         manifest: &Manifest,
         saved: &SavedSkillDeliveries,
+        installed: &BTreeMap<String, impl Sized>,
         ours: &BTreeMap<PathBuf, Delivery>,
         wanted: impl Iterator<Item = &'a String>,
-    ) -> Result<BTreeSet<String>> {
-        let mut named: BTreeSet<String> = manifest
+    ) -> (
+        BTreeSet<String>,
+        BTreeMap<PathBuf, (String, BTreeSet<String>)>,
+    ) {
+        let named: BTreeSet<String> = manifest
             .master
             .skills
             .iter()
-            .map(|skill| skill.name.clone())
+            .map(|skill| &skill.name)
+            .chain(saved.names.values().flatten())
+            .chain(installed.keys())
+            .map(|name| name.to_ascii_lowercase())
             .collect();
-        named.extend(saved.names.values().flatten().cloned());
-        if let Ok(installed) = rulesync_registry::installed_sources() {
-            named.extend(installed.into_keys());
-        }
         let mut own = BTreeSet::new();
+        let mut unreadable: BTreeMap<PathBuf, (String, BTreeSet<String>)> = BTreeMap::new();
         for name in wanted {
-            if named.contains(name) {
+            if named.contains(&name.to_ascii_lowercase()) {
                 own.insert(name.clone());
                 continue;
             }
@@ -287,15 +373,40 @@ impl Setup {
                     }
                     match root.read(&folder, false) {
                         Ok(Snapshot::Absent) => {}
-                        // Unreadable counts as theirs: never cover it.
-                        _ => {
+                        Ok(_) => {
                             own.insert(name.clone());
+                        }
+                        Err(error) => {
+                            unreadable
+                                .entry(PathBuf::from(skills_root))
+                                .or_insert_with(|| (error.to_string(), BTreeSet::new()))
+                                .1
+                                .insert(name.clone());
                         }
                     }
                 }
             }
         }
-        Ok(own)
+        (own, unreadable)
+    }
+}
+
+/// The skill and the AI tools whose skills folder holds `folder`, as a
+/// person knows them.
+fn where_placed(folder: &Path) -> String {
+    let name = folder
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let tools: Vec<&str> = PERSONAL_TARGETS
+        .iter()
+        .filter(|target| folder.parent() == Some(Path::new(target.skills.destination)))
+        .map(|target| target.tool.display_name())
+        .collect();
+    if tools.is_empty() {
+        format!("The team's skill {name}")
+    } else {
+        format!("The team's skill {name} in {}", tools.join(", "))
     }
 }
 

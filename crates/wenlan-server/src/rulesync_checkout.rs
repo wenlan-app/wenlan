@@ -568,26 +568,39 @@ pub(crate) fn repos_here() -> BTreeSet<String> {
         .collect()
 }
 
-/// The team skills a copy of a repository here kept out because the
-/// repository already has a skill of that name (UX-SKILL-SHARE-2).
-pub(crate) fn team_skills_yours_here() -> BTreeSet<String> {
-    let Ok(setup) = Setup::system() else {
-        return BTreeSet::new();
+/// The team skills each copy of a repository here held back, and why, by
+/// repository (by [`rulesync_team::repo_identity`] of its origin)
+/// (UX-SKILL-SHARE-2). Only reads.
+pub(crate) fn team_skills_held_here(
+) -> BTreeMap<String, BTreeMap<String, wenlan_types::team::TeamSkillHeld>> {
+    let mut held: BTreeMap<String, BTreeMap<String, _>> = BTreeMap::new();
+    let Ok(setup) = Setup::system_read_only() else {
+        return held;
     };
     let Ok(entries) = std::fs::read_dir(setup.data.join("checkouts")) else {
-        return BTreeSet::new();
+        return held;
     };
     let Ok(root) = setup.data_files() else {
-        return BTreeSet::new();
+        return held;
     };
-    entries
+    for checkout in entries
         .filter_map(|entry| receipt_path(&entry.ok()?).ok().flatten())
         .filter_map(|(_, state_path)| match root.read(&state_path, false) {
             Ok(Snapshot::File { bytes, .. }) => read_checkout(&bytes).ok(),
             _ => None,
         })
-        .flat_map(|checkout| checkout.team_skills.yours)
-        .collect()
+    {
+        let Some(repo) = repo_wiki::origin_url(&checkout.repo)
+            .as_deref()
+            .and_then(rulesync_team::repo_identity)
+        else {
+            continue;
+        };
+        held.entry(repo)
+            .or_default()
+            .extend(checkout.team_skills.held);
+    }
+    held
 }
 
 /// Whether the approved Rules of the team Space `space` (the team-wide page

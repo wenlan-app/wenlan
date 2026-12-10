@@ -346,6 +346,10 @@ them, with no review (UX-SKILL-SHARE-2):
   (`.git/info/exclude`, between `# Wenlan team skills` lines).
 - The person's own skill of the same name always wins: the team's is not
   put beside it, and `wenlan team rules received` says "yours is used here".
+  Two teams (or two Spaces for one repository) sharing one name: neither is
+  put there, and the list says why. A linked or unreadable skills folder
+  holds back only the skills it touches, as a read problem; Bring in never
+  takes a team's skill as the person's own.
 - When the owner stops sharing a skill, the switch goes off or the person
   leaves the team, Wenlan takes out only what it placed and only when it is
   unchanged. A copy the person changed stays as theirs; one changed while

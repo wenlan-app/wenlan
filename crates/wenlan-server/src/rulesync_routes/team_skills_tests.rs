@@ -4,11 +4,12 @@
 //! in each AI tool's own skills folder, on the made-up homes of
 //! [`super::real_setup_home`].
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use wenlan_types::team::{
     TeamInfo, TeamMe, TeamMemberRules, TeamMemberRulesScope, TeamMemberSkillScope,
-    TeamProjectSkillFile, TeamRole, TeamSharedSkill,
+    TeamProjectSkillFile, TeamRole, TeamSharedSkill, TeamSkillHeld as Held,
 };
 
 use super::real_setup_home as shapes;
@@ -34,6 +35,17 @@ fn skill(name: &str, body: &str) -> TeamSharedSkill {
 /// computer keeps it: `everywhere` skills shared Everywhere and `project`
 /// ones shared in the Space "Roadmap".
 fn receive(fixture: &Fixture, everywhere: Vec<TeamSharedSkill>, project: Vec<TeamSharedSkill>) {
+    receive_from(fixture, URL, "team-1", everywhere, project);
+}
+
+/// As [`receive`], from the team at `url`.
+fn receive_from(
+    fixture: &Fixture,
+    url: &str,
+    team_id: &str,
+    everywhere: Vec<TeamSharedSkill>,
+    project: Vec<TeamSharedSkill>,
+) {
     let settings = fixture.setup.team_settings();
     let me = TeamMe {
         member_id: "m1".into(),
@@ -44,14 +56,14 @@ fn receive(fixture: &Fixture, everywhere: Vec<TeamSharedSkill>, project: Vec<Tea
         app_read_only: None,
         has_write_grant: None,
         team: Some(TeamInfo {
-            id: "team-1".into(),
-            name: Some("Fixture team".into()),
+            id: team_id.into(),
+            name: Some(format!("Fixture {team_id}")),
         }),
         role: TeamRole::Member,
         signed_in_with: None,
         accounts: Vec::new(),
     };
-    wenlan_core::shared_space::remember_membership(&settings, URL, "fixture-key", &me).unwrap();
+    wenlan_core::shared_space::remember_membership(&settings, url, "fixture-key", &me).unwrap();
     let mut skill_scopes = Vec::new();
     if !everywhere.is_empty() {
         skill_scopes.push(TeamMemberSkillScope {
@@ -71,7 +83,7 @@ fn receive(fixture: &Fixture, everywhere: Vec<TeamSharedSkill>, project: Vec<Tea
     }
     wenlan_core::shared_space::keep_received_for_test(
         &settings,
-        URL,
+        url,
         "fixture-key",
         "m1",
         TeamMemberRules {
@@ -164,8 +176,11 @@ fn team_skills_reach_each_tool_own_names_win_and_go_when_unshared_or_off() {
     }
     let manifest = fixture.setup.load().unwrap().unwrap();
     assert_eq!(
-        manifest.team_skills_yours.iter().collect::<Vec<_>>(),
-        ["notes", "review"]
+        manifest.team_skills_held,
+        BTreeMap::from([
+            ("notes".to_string(), Held::YoursUsed),
+            ("review".to_string(), Held::YoursUsed)
+        ])
     );
     assert!(synced.message.contains("Your own skill review is used"));
     // A second pass writes nothing.
@@ -237,4 +252,100 @@ fn team_skills_reach_each_tool_own_names_win_and_go_when_unshared_or_off() {
     for folder in [".claude/skills/ship", ".agents/skills/ship"] {
         assert!(!home.join(folder).join("SKILL.md").exists(), "{folder}");
     }
+}
+
+/// A path Wenlan placed that became a link, or a tool skills folder that is
+/// a link, holds back only the team skills it touches, says so plainly, and
+/// is never counted as the person's own skill; two teams sharing one name
+/// are both skipped, with that reason.
+#[test]
+fn team_skills_a_linked_path_holds_back_only_its_skill_and_one_name_from_two_teams_is_skipped() {
+    let fixture = Fixture::new();
+    let home = fixture.setup.home.clone();
+    assert!(fixture.adopt_from_plan().blocked.is_empty());
+    receive(
+        &fixture,
+        vec![skill("ship", SHIP), skill("lint", "Lint A.\n")],
+        Vec::new(),
+    );
+    receive_from(
+        &fixture,
+        "http://other.test:7879",
+        "team-2",
+        vec![skill("lint", "Lint B.\n")],
+        Vec::new(),
+    );
+    let synced = fixture.sync_generated(&[]);
+    assert!(synced.blocked.is_empty(), "{synced:?}");
+    assert_eq!(placed(&fixture).len(), 2, "{synced:?}");
+    for tool in [".claude/skills", ".agents/skills"] {
+        assert!(!home.join(tool).join("lint").exists(), "{tool}");
+    }
+    assert!(
+        synced
+            .message
+            .contains("More than one team shares a skill named lint"),
+        "{synced:?}"
+    );
+    let manifest = fixture.setup.load().unwrap().unwrap();
+    assert_eq!(manifest.team_skills_held.get("lint"), Some(&Held::SameName));
+
+    // A placed file replaced by a link: that skill in that tool waits; the
+    // rest of the sync goes on, a newly shared skill included.
+    let linked = home.join(".claude/skills/ship/SKILL.md");
+    std::fs::remove_file(&linked).unwrap();
+    std::fs::write(home.join("elsewhere.md"), "Elsewhere.\n").unwrap();
+    std::os::unix::fs::symlink(home.join("elsewhere.md"), &linked).unwrap();
+    receive(
+        &fixture,
+        vec![skill("ship", SHIP), skill("draft", "Draft it.\n")],
+        Vec::new(),
+    );
+    let synced = fixture.sync_generated(&[]);
+    assert_eq!(synced.blocked.len(), 1, "{synced:?}");
+    assert!(
+        synced.blocked[0].starts_with("The team's skill ship in Claude Code could not be read"),
+        "{synced:?}"
+    );
+    assert!(
+        home.join(".claude/skills/draft/SKILL.md").is_file(),
+        "{synced:?}"
+    );
+    assert!(
+        home.join(".agents/skills/draft/SKILL.md").is_file(),
+        "{synced:?}"
+    );
+    // No longer shared while linked: kept on record, the link left alone.
+    receive(&fixture, vec![skill("draft", "Draft it.\n")], Vec::new());
+    let synced = fixture.sync_generated(&[]);
+    assert_eq!(synced.blocked.len(), 1, "{synced:?}");
+    assert!(std::fs::symlink_metadata(&linked).unwrap().is_symlink());
+    assert!(!home.join(".agents/skills/ship").exists(), "{synced:?}");
+    std::fs::remove_file(&linked).unwrap();
+    let synced = fixture.sync_generated(&[]);
+    assert!(synced.blocked.is_empty(), "{synced:?}");
+    assert!(!home.join(".claude/skills/ship").exists(), "{synced:?}");
+
+    // A tool's skills folder that is a link: the team's skills are held
+    // back as a read problem naming the folder, not as the person's own.
+    std::fs::remove_dir_all(home.join(".claude/skills")).unwrap();
+    std::os::unix::fs::symlink(home.join(".agents/skills"), home.join(".claude/skills")).unwrap();
+    receive(&fixture, vec![skill("plan", "Plan it.\n")], Vec::new());
+    let synced = fixture.sync_generated(&[]);
+    assert!(
+        synced
+            .message
+            .contains("could not read the skills folder .claude/skills"),
+        "{synced:?}"
+    );
+    assert!(
+        !synced.message.contains("Your own skill plan"),
+        "{synced:?}"
+    );
+    assert!(!home.join(".agents/skills/plan").exists(), "{synced:?}");
+    let manifest = fixture.setup.load().unwrap().unwrap();
+    assert_eq!(
+        manifest.team_skills_held.get("plan"),
+        Some(&Held::FolderUnreadable)
+    );
 }

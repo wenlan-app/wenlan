@@ -1118,10 +1118,29 @@ pub struct TeamRulesReceivedTeam {
 pub struct TeamRulesReceivedSkill {
     pub name: String,
     pub place: TeamRulesPlace,
-    /// The person has their own skill of this name, so theirs is used and
-    /// the team's is not put in their AI tools (or that project).
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub yours_used: bool,
+    /// Why the team's skill is not put where it applies on this computer,
+    /// when it is not; `None` when nothing holds it back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub held: Option<TeamSkillHeld>,
+    /// The repository a team Space's skill goes to. Not sent: the daemon
+    /// uses it to match what each copy of that repository here did.
+    #[serde(skip)]
+    pub repo_id: Option<String>,
+}
+
+/// Why a received team skill is not put where it applies.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TeamSkillHeld {
+    /// The person (or, for a project, the repository) already has a skill
+    /// of that name, and theirs is used.
+    YoursUsed,
+    /// Another team, or another team Space for the same repository, shares
+    /// a skill of the same name, so neither is put there.
+    SameName,
+    /// A skills folder where it would go could not be read (a linked or
+    /// unreadable folder), so Wenlan put nothing there.
+    FolderUnreadable,
 }
 
 /// A shared skill this computer kept out, without its name or files.

@@ -8,7 +8,9 @@
 //! placed. Only those, unchanged, are ever taken out again: when the owner
 //! stops sharing the skill, the Space is no longer linked here, or this
 //! computer leaves the team. A skill of the same name the repository or the
-//! person already has wins; the team's is not put beside it.
+//! person already has wins; the team's is not put beside it. Names are
+//! compared ignoring ASCII case, as macOS and Windows keep "Review" and
+//! "review" in one folder.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
@@ -16,6 +18,7 @@ use std::path::{Component, Path, PathBuf};
 use anyhow::{bail, ensure, Context, Result};
 use wenlan_core::shared_space::ReceivedSkill;
 use wenlan_types::rulesync::{RulesSetupCode as Code, RulesSyncReport};
+use wenlan_types::team::TeamSkillHeld as Held;
 
 use crate::rulesync_apply::{ApplyOutcome, FileRoot, Snapshot};
 use crate::rulesync_routes::{text, with_bytes};
@@ -33,15 +36,33 @@ pub(crate) struct Placed {
     /// Each path under the repository Wenlan placed, as placed.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(crate) paths: BTreeMap<PathBuf, Snapshot>,
-    /// Team skills not placed because one of that name is already here.
+    /// Team skills not placed, and why.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(crate) held: BTreeMap<String, Held>,
+    /// Skills folders (and their parents) Wenlan made because the
+    /// repository had none: taken out again once empty.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-    pub(crate) yours: BTreeSet<String>,
+    pub(crate) made: BTreeSet<PathBuf>,
 }
 
 impl Placed {
     pub(crate) fn is_empty(&self) -> bool {
-        self.paths.is_empty() && self.yours.is_empty()
+        self.paths.is_empty() && self.held.is_empty() && self.made.is_empty()
     }
+}
+
+/// The skill and the AI tool whose project skills folder holds `folder`.
+fn where_placed(folder: &Path) -> String {
+    let name = folder
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let tool = if folder.starts_with(ROOTS[0]) {
+        "Claude Code"
+    } else {
+        "Codex"
+    };
+    format!("The team's skill {name} in this repository's {tool} skills folder")
 }
 
 /// Puts `skills` (this repository's, already chosen) in `repo`, takes out
@@ -54,36 +75,67 @@ pub(crate) fn sync(
     result: &mut RulesSyncReport,
 ) -> Result<()> {
     let root = FileRoot::open(repo)?;
-    let mut by_name: BTreeMap<&str, Vec<&ReceivedSkill>> = BTreeMap::new();
+    let mut by_name: BTreeMap<String, Vec<&ReceivedSkill>> = BTreeMap::new();
     for skill in skills {
-        by_name.entry(&skill.skill.name).or_default().push(skill);
+        by_name
+            .entry(skill.skill.name.to_ascii_lowercase())
+            .or_default()
+            .push(skill);
     }
     let mut wanted = BTreeMap::new();
-    let mut yours = BTreeSet::new();
-    for (name, skills) in by_name {
+    let mut held = BTreeMap::new();
+    for (_, skills) in by_name {
         if skills.len() > 1 {
-            result.message.push_str(&format!(
-                "\nMore than one team Space shares a skill named {name} for this repository, so neither is put in it."
-            ));
+            held.extend(
+                skills
+                    .iter()
+                    .map(|skill| (skill.skill.name.clone(), Held::SameName)),
+            );
             continue;
         }
-        let own = ROOTS.iter().any(|skills_root| {
+        let name = &skills[0].skill.name;
+        let mut why = None;
+        for skills_root in ROOTS {
             let folder = Path::new(skills_root).join(name);
-            !placed.paths.contains_key(&folder)
-                && !matches!(root.read(&folder, false), Ok(Snapshot::Absent))
-        });
-        if own {
-            yours.insert(name.to_string());
-        } else {
-            wanted.insert(name.to_string(), skills[0]);
+            if placed.paths.contains_key(&folder) {
+                continue;
+            }
+            match root.read(&folder, false) {
+                Ok(Snapshot::Absent) => {}
+                Ok(_) => why = Some(Held::YoursUsed),
+                Err(error) => {
+                    // Never written through, and not the repository's own.
+                    why = why.or(Some(Held::FolderUnreadable));
+                    result.message.push_str(&format!(
+                        "\nWenlan could not read {skills_root} in this repository ({error}), so the team's skill {name} is not put in it. A linked folder is never written through; once it is a plain folder Wenlan can read, sync again."
+                    ));
+                }
+            }
+        }
+        match why {
+            Some(why) => {
+                held.insert(name.clone(), why);
+            }
+            None => {
+                wanted.insert(name.clone(), skills[0]);
+            }
         }
     }
-    for name in yours.difference(&placed.yours) {
-        result.message.push_str(&format!(
-            "\nThis repository already has a skill named {name}, so the team's skill of that name is not put in it."
-        ));
+    for (name, why) in &held {
+        if placed.held.get(name) == Some(why) {
+            continue;
+        }
+        match why {
+            Held::YoursUsed => result.message.push_str(&format!(
+                "\nA skill folder named {name} is already in this repository, so the team's skill of that name is not put beside it."
+            )),
+            Held::SameName => result.message.push_str(&format!(
+                "\nMore than one team Space shares a skill named {name} for this repository, so none of them is put in it."
+            )),
+            Held::FolderUnreadable => {}
+        }
     }
-    placed.yours = yours;
+    placed.held = held;
 
     // Every folder that may hold a team skill after this pass is kept out
     // of Git before anything is written.
@@ -105,17 +157,57 @@ pub(crate) fn sync(
             if let Err(error) = place(&root, &folder, skill, placed, result) {
                 result.block(
                     Code::CheckoutNeedsReview,
-                    format!("{}: {error:#}", folder.display()),
+                    format!(
+                        "{} could not be put in place, so Wenlan left it as it is: {error:#}",
+                        where_placed(&folder)
+                    ),
                 );
             }
         }
     }
     for folder in placed_folders(placed) {
         if !kept.contains(&folder) {
-            take_out(&root, &folder, placed, result)?;
+            // Kept on record, and tried again next time.
+            if let Err(error) = take_out(&root, &folder, placed, result) {
+                result.block(
+                    Code::CheckoutNeedsReview,
+                    format!(
+                        "{} is no longer sent here, but it could not be read, so Wenlan left it as it is: {error:#}",
+                        where_placed(&folder)
+                    ),
+                );
+            }
         }
     }
+    take_out_made(&root, placed);
     update_exclude(repo, &placed_folders(placed))
+}
+
+/// Takes out each skills folder Wenlan made that is empty again; one that
+/// holds anything else is the repository's now, and Wenlan forgets it.
+fn take_out_made(root: &FileRoot, placed: &mut Placed) {
+    let mut made: Vec<PathBuf> = placed.made.iter().cloned().collect();
+    made.sort_by_key(|path| std::cmp::Reverse(path.components().count()));
+    for folder in made {
+        if placed.paths.keys().any(|path| path.starts_with(&folder)) {
+            continue;
+        }
+        let empty = match root.read(&folder, false) {
+            Ok(seen @ Snapshot::Directory { .. }) => match root.children(&folder) {
+                Ok(children) if children.is_empty() => Some(seen),
+                Ok(_) => None,
+                Err(_) => continue,
+            },
+            Ok(_) => None,
+            Err(_) => continue,
+        };
+        if let Some(seen) = empty {
+            if apply(root, &folder, &seen, &Snapshot::Absent).is_err() {
+                continue;
+            }
+        }
+        placed.made.remove(&folder);
+    }
 }
 
 /// The skill folders Wenlan placed: each placed path's folder right under
@@ -182,7 +274,7 @@ fn place(
     if !before.is_empty() && !gone && !unchanged(root, folder, placed)? {
         result.block(
             Code::CheckoutNeedsReview,
-            format!("{}: This team skill was changed in the repository, so Wenlan left it as it is. To get the team's copy back, remove the folder and sync again.", folder.display()),
+            format!("{} was changed there, so Wenlan left it as it is. To get the team's copy back, remove that skill's folder and sync again.", where_placed(folder)),
         );
         return Ok(());
     }
@@ -221,6 +313,7 @@ fn place(
                         &Snapshot::Absent,
                         &Snapshot::private_directory(),
                     )?;
+                    placed.made.insert(ancestor.to_owned());
                 }
                 _ => bail!("{} is not a folder", ancestor.display()),
             }
@@ -287,8 +380,8 @@ fn take_out(
         }
     } else {
         result.message.push_str(&format!(
-            "\n{}: the team no longer sends this skill here, and it was changed in the repository, so Wenlan left it as yours.",
-            folder.display()
+            "\n{}: the team no longer sends this skill here, and it was changed there, so Wenlan left it as yours.",
+            where_placed(folder)
         ));
     }
     for path in paths {
@@ -445,9 +538,14 @@ mod tests {
             own
         );
         assert!(!repo.join(".agents/skills/review").exists());
-        assert_eq!(placed.yours, BTreeSet::from(["review".to_string()]));
+        assert_eq!(
+            placed.held,
+            BTreeMap::from([("review".to_string(), Held::YoursUsed)])
+        );
         assert!(
-            result.message.contains("already has a skill named review"),
+            result
+                .message
+                .contains("A skill folder named review is already in this repository"),
             "{result:?}"
         );
         assert!(result.blocked.is_empty(), "{result:?}");
@@ -478,12 +576,86 @@ mod tests {
         assert!(!repo.join(".claude/skills/ship").exists());
         assert_eq!(fs::read_to_string(&edited).unwrap(), "Mine now.\n");
         assert!(result.message.contains("left it as yours"), "{result:?}");
-        assert!(placed.is_empty(), "{placed:?}");
+        assert!(
+            placed.paths.is_empty() && placed.held.is_empty(),
+            "{placed:?}"
+        );
         let exclude = fs::read_to_string(repo.join(".git/info/exclude")).unwrap();
         assert!(!exclude.contains(EXCLUDE_START), "{exclude}");
         assert!(
             git(&repo, &["status", "--porcelain", "--untracked-files=all"])
                 .contains("?? .agents/skills/ship/")
         );
+    }
+
+    /// Two team Spaces sharing one name for this repository (whatever its
+    /// case) are both skipped with that reason; a linked skills folder holds
+    /// back what would go there as a read problem, not as the repository's
+    /// own; and the skills folders Wenlan made go once they are empty.
+    #[test]
+    fn rulesync_checkout_team_skills_same_name_and_a_linked_folder_are_held_and_made_folders_go() {
+        let scratch = tempfile::tempdir().unwrap();
+        let repo = scratch.path().join("checkout");
+        fs::create_dir(&repo).unwrap();
+        git(&repo, &["init", "--quiet"]);
+
+        let mut placed = Placed::default();
+        let mut result = crate::rulesync_routes::report("checkout");
+        let mut other = shared("Lint", "B.\n");
+        other.space = "Other".into();
+        sync(
+            &repo,
+            &[shared("ship", "Tag it.\n"), shared("lint", "A.\n"), other],
+            &mut placed,
+            &mut result,
+        )
+        .unwrap();
+        assert!(result.blocked.is_empty(), "{result:?}");
+        assert_eq!(placed.held.get("lint"), Some(&Held::SameName));
+        assert_eq!(placed.held.get("Lint"), Some(&Held::SameName));
+        assert!(
+            result
+                .message
+                .contains("More than one team Space shares a skill named lint"),
+            "{result:?}"
+        );
+        for skills_root in ROOTS {
+            assert!(repo.join(skills_root).join("ship/SKILL.md").is_file());
+            assert!(!repo.join(skills_root).join("lint").exists());
+        }
+
+        // No longer shared: what Wenlan placed goes, and so do the skills
+        // folders it made.
+        let mut result = crate::rulesync_routes::report("checkout");
+        sync(&repo, &[], &mut placed, &mut result).unwrap();
+        assert!(result.blocked.is_empty(), "{result:?}");
+        assert!(placed.is_empty(), "{placed:?}");
+        assert!(!repo.join(".claude").exists());
+        assert!(!repo.join(".agents").exists());
+
+        // A linked skills folder: nothing is written through it, and the
+        // reason is a read problem, not "already in this repository".
+        fs::create_dir_all(repo.join("elsewhere")).unwrap();
+        fs::create_dir_all(repo.join(".claude")).unwrap();
+        std::os::unix::fs::symlink(repo.join("elsewhere"), repo.join(".claude/skills")).unwrap();
+        let mut result = crate::rulesync_routes::report("checkout");
+        sync(
+            &repo,
+            &[shared("ship", "Tag it.\n")],
+            &mut placed,
+            &mut result,
+        )
+        .unwrap();
+        assert_eq!(placed.held.get("ship"), Some(&Held::FolderUnreadable));
+        assert!(
+            result.message.contains("could not read .claude/skills"),
+            "{result:?}"
+        );
+        assert!(
+            !result.message.contains("already in this repository"),
+            "{result:?}"
+        );
+        assert!(!repo.join("elsewhere/ship").exists());
+        assert!(!repo.join(".agents/skills/ship").exists());
     }
 }

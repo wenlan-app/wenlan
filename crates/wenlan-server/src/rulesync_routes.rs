@@ -1779,13 +1779,13 @@ pub(crate) fn sync_registry_now() -> Result<RulesSyncReport> {
     Ok(result)
 }
 
-/// The team skills kept out of the AI tools because the person has their
-/// own skill of the same name (UX-SKILL-SHARE-2). Only reads.
-pub(crate) fn team_skills_yours() -> BTreeSet<String> {
+/// The team skills the last sync held back from the AI tools, and why
+/// (UX-SKILL-SHARE-2). Only reads.
+pub(crate) fn team_skills_held() -> BTreeMap<String, wenlan_types::team::TeamSkillHeld> {
     Setup::system_read_only()
         .ok()
         .and_then(|setup| setup.load_if_present().ok().flatten())
-        .map(|manifest| manifest.team_skills_yours)
+        .map(|manifest| manifest.team_skills_held)
         .unwrap_or_default()
 }
 
@@ -2279,10 +2279,9 @@ struct Manifest<Content = Vec<u8>> {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     personal_settings: personal_settings::Source,
     registry_skipped: BTreeMap<String, BTreeSet<PathBuf>>,
-    /// Team skills not put in the tools because the person has their own
-    /// skill of the same name (UX-SKILL-SHARE-2).
-    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-    team_skills_yours: BTreeSet<String>,
+    /// Team skills not put in the tools, and why (UX-SKILL-SHARE-2).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    team_skills_held: BTreeMap<String, wenlan_types::team::TeamSkillHeld>,
     unmanaged_skills: BTreeSet<PathBuf>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     unmanaged_personal_files: BTreeMap<PathBuf, String>,
@@ -2397,7 +2396,7 @@ impl Manifest {
             settings_batch: None,
             personal_settings: BTreeMap::new(),
             registry_skipped: BTreeMap::new(),
-            team_skills_yours: BTreeSet::new(),
+            team_skills_held: BTreeMap::new(),
             unmanaged_skills: BTreeSet::new(),
             unmanaged_personal_files: BTreeMap::new(),
             worktree_writes: BTreeMap::new(),
@@ -2703,7 +2702,7 @@ pub(crate) struct Setup {
 }
 
 impl Setup {
-    fn system_read_only() -> Result<Self> {
+    pub(crate) fn system_read_only() -> Result<Self> {
         Ok(Self::new(
             Self::tool_home()?,
             wenlan_core::config::data_root().join("rulesync"),
@@ -2901,6 +2900,11 @@ impl Setup {
                 &personal_files::known_paths(manifest),
                 &manifest.restored_tool_file_fingerprints,
                 &manifest.imported_rule_paths,
+                &manifest
+                    .active_deliveries()
+                    .filter(|(_, record)| matches!(record.kind, Kind::TeamSkill { .. }))
+                    .map(|(path, _)| path.clone())
+                    .collect(),
             )?
         } else {
             discover_adoption(&self.home)?

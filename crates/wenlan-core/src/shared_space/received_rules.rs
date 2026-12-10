@@ -912,7 +912,8 @@ pub fn received_rules_at(
                         .map(move |skill| TeamRulesReceivedSkill {
                             name: skill.name.clone(),
                             place: place.clone(),
-                            yours_used: false,
+                            held: None,
+                            repo_id: scope.repo_id.clone(),
                         })
                 })
                 .collect(),
