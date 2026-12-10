@@ -384,7 +384,7 @@ fn ux_skill_share_3_the_tool_scan_leaves_out_only_folders_placed_for_a_team() {
     shapes::put(
         &home,
         ".codex/skills/notes/SKILL.md",
-        &shapes::skill_md("notes", "Mine", "My notes.\n"),
+        shapes::skill_md("notes", "Mine", "My notes.\n"),
     );
     // Received, not synced yet: nothing placed, the person's own is listed.
     receive(
@@ -461,7 +461,7 @@ fn ux_skill_share_3_the_tool_scan_lists_own_skill_put_at_a_placed_path() {
     shapes::put(
         &home,
         ".claude/skills/ship/SKILL.md",
-        &shapes::skill_md("ship", "Mine", "My own release steps.\n"),
+        shapes::skill_md("ship", "Mine", "My own release steps.\n"),
     );
     assert!(scan().contains(&"ship".to_string()), "{:?}", scan());
 }
