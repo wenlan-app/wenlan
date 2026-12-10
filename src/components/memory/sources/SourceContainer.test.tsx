@@ -160,7 +160,7 @@ describe("Sources containers", () => {
     vi.mocked(readSourceDir).mockRejectedValue(new Error("native only"));
     vi.mocked(readSourceText).mockRejectedValue(new Error("is a directory"));
     renderLibrary();
-    fireEvent.click(await screen.findByRole("button", { name: /notes\.v2/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /^(?!More for).*notes\.v2/ }));
     expect(await screen.findByRole("alert")).toHaveTextContent(/Could not read this folder|folderReadError/);
     expect(screen.getByRole("button", { name: /Try again|retryFolder/ })).toBeInTheDocument();
   });
@@ -170,7 +170,7 @@ describe("Sources containers", () => {
     vi.mocked(readSourceDir).mockRejectedValue(new Error("not a directory"));
     vi.mocked(listIndexedFiles).mockReturnValue(new Promise(() => {}));
     renderLibrary();
-    fireEvent.click(await screen.findByRole("button", { name: /Plan/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /^(?!More for).*Plan/ }));
     expect(await screen.findByRole("status")).toBeInTheDocument();
     await waitFor(() => expect(readSourceDir).toHaveBeenCalled());
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
@@ -197,7 +197,7 @@ describe("Sources containers", () => {
     vi.mocked(readSourceDir).mockRejectedValue(new Error("not a directory"));
     vi.mocked(readSourceText).mockResolvedValue("# New\n\nFresh body.");
     renderLibrary();
-    fireEvent.click(await screen.findByRole("button", { name: /New\.md/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /^(?!More for).*New\.md/ }));
     expect(await screen.findByText("Fresh body.")).toBeInTheDocument();
     expect(screen.queryByText(/Could not read this folder|folderReadError/)).not.toBeInTheDocument();
   });
@@ -208,7 +208,7 @@ describe("Sources containers", () => {
     vi.mocked(readSourceDir).mockRejectedValue(new Error("temporarily unavailable"));
     vi.mocked(readSourceText).mockResolvedValue("not a folder?");
     renderLibrary();
-    fireEvent.click(await screen.findByRole("button", { name: /Research/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /^(?!More for).*Research/ }));
     expect(await screen.findByRole("alert")).toHaveTextContent(/Could not read this folder|folderReadError/);
     expect(readSourceText).not.toHaveBeenCalled();
   });
@@ -218,7 +218,7 @@ describe("Sources containers", () => {
     vi.mocked(listRegisteredSources).mockResolvedValue([{ ...source, id: "file-2", source_type: "directory", path: "/docs/New.md" }]);
     vi.mocked(readSourceDir).mockRejectedValue(new Error("not a directory"));
     renderLibrary();
-    fireEvent.click(await screen.findByRole("button", { name: /New\.md/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /^(?!More for).*New\.md/ }));
     expect(await screen.findByRole("alert")).toHaveTextContent(/Could not read this folder|folderReadError/);
     expect(readSourceText).not.toHaveBeenCalled();
     vi.mocked(isWebBuild).mockReturnValue(false);
@@ -228,7 +228,7 @@ describe("Sources containers", () => {
     vi.mocked(readSourceDir).mockResolvedValue([{ name: "notes.md", isDirectory: false }]);
     vi.mocked(readSourceText).mockResolvedValue("Body text");
     renderLibrary();
-    fireEvent.click(await screen.findByRole("button", { name: /Vault|vault-1/i }));
+    fireEvent.click(await screen.findByRole("button", { name: /^(?!More for)(?:.*Vault|.*vault-1)/i }));
     await screen.findByRole("button", { name: /notes\.md/ });
     expect(screen.getByRole("button", { name: "Remove" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /notes\.md/ }));
