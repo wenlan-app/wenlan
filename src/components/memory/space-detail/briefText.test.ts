@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { describe, expect, it } from "vitest";
-import { readableBriefText as r } from "./briefText";
+import fixtures from "./briefText.fixtures.json";
+import { readableBriefText as r, withoutMetadataLines } from "./briefText";
 
 describe("readableBriefText", () => {
   it.each([
@@ -39,7 +40,7 @@ describe("readableBriefText", () => {
     const c = r("in progress: rename sweep across crates, worktree ~/Repos/wenlan-rename-sweep-1209 holds the WIP", true);
     expect(c).toMatch(/^in progress: rename sweep across crates/);
     expect(c).not.toMatch(/1209|worktree|~/);
-    expect(r("Merged abc1234 and head deadbeef1, see #1444.")).toBe("Merged and, see.");
+    expect(r("Merged abc1234 and head deadbeef1, see #1444.")).toBe("Merged.");
     expect(r("A defaced page, issue 7")).toBe("A defaced page, issue 7");
   });
 
@@ -84,5 +85,27 @@ describe("readableBriefText", () => {
     expect(r("Tiles opened: at, done")).toBe("Tiles, done");
     expect(r("It was pushed at a1b2c3d4 on main")).toBe("It was pushed on main");
     expect(r("Released at \u2014, then rolled back.")).toBe("then rolled back.");
+  });
+});
+
+describe("clause level cleaning", () => {
+  it("reads every shared fixture line the same as the Rust copy", () => {
+    const cases = fixtures as Array<[string, string]>;
+    const wrong = cases.filter(([raw, want]) => r(raw) !== want).map(([raw, want]) => `${raw} -> ${r(raw)} (want ${want})`);
+    expect(wrong).toEqual([]);
+  });
+
+  it("drops a clause that is only a reference and never ends on a dangling word", () => {
+    for (const [raw] of fixtures as Array<[string, string]>) {
+      const out = r(raw);
+      if (out === raw) continue;
+      expect(out).not.toMatch(/\bPR\b|#\d|\(\s*\)|,\s*,|\(\s|\s\)/);
+      expect(out).not.toMatch(/\b(?:is|was|on|in|at|to|not|which|and|of)[.,;:]*$/i);
+    }
+  });
+
+  it("drops a Session metadata line from a suggestion body", () => {
+    expect(withoutMetadataLines("Fixed the sync.\nSession: codex:01a15c34-0000-4000-8000-123456789abc\nMore.")).toBe("Fixed the sync.\nMore.");
+    expect(withoutMetadataLines("Session: planning\nNext.")).toBe("Session: planning\nNext.");
   });
 });

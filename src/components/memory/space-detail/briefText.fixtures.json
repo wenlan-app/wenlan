@@ -1,0 +1,21 @@
+[
+  ["PR B (#1588): Rules page as tiles is pushed at 1a2b3c4, built on top of claude/skills-tiles.", "Rules page as tiles is pushed."],
+  ["Rules/Skills review PR D pushed, no PR, (PR C), which is (PR B).", "Rules/Skills review pushed."],
+  ["Rules/Skills PR C pushed, not.", "Rules/Skills pushed."],
+  ["Skills page as tiles with tool filters (PR A): pushed on main; PR not opened", "Skills page as tiles with tool filters, pushed on main"],
+  ["PR 1590 merged to main, tests pass on every platform.", "tests pass on every platform."],
+  ["Closed issue #77 and PR #12.", "Closed."],
+  ["Merged abc1234 and head deadbeef1, see #1444.", "Merged."],
+  ["PR #1569 (7xuanlu/low-disk-stop, head 16e25880), 2026-12-09.", "2026-12-09."],
+  ["PR #1444 (branch claude/import-only, worktree ~/Repos/wt-import-only): import flow split", "import flow split"],
+  ["Tiles done, built on claude/tile-states.", "Tiles done."],
+  ["Tiles (built on claude/rules-tiles /) done", "Tiles done"],
+  ["Work on branch fix/space-page is done.", "Work is done."],
+  ["PR #517 merged to wenlan main, 2026-08-09): fixed the two sources.", "2026-08-09: fixed the two sources."],
+  ["Check which branch this was based on.", "Check which branch this was based on."],
+  ["The folder it was created in, then more", "The folder it was created in, then more"],
+  ["Look at on-call rotation first", "Look at on-call rotation first"],
+  ["Works on (macOS/Windows) now, read/write and/or more.", "Works on (macOS/Windows) now, read/write and/or more."],
+  ["在 wenlan 里修好了。下一步合并。", "在 wenlan 里修好了。下一步合并。"],
+  ["Check session #3 notes, talked in session 2 about it.", "Check session #3 notes, talked in session 2 about it."]
+]

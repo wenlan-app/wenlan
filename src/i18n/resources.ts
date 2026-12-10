@@ -3664,7 +3664,7 @@ const en = {
     mergeVerdictMoves_other:
       "{{count}} unique sources move to the kept page; everything else is already shared.",
     mergeVerdictUnknown:
-      "Couldn't compare source lists. Showing the daemon's summary: {{count}} shared sources, {{percent}}% overlap.",
+      "Couldn't compare source lists. Showing Wenlan's summary: {{count}} shared sources, {{percent}}% overlap.",
     mergeVerdictUnknownPlain: "Couldn't compare source lists.",
     mergeSourcesLabel: "Source memories",
     mergeShared: "Shared",
@@ -8060,7 +8060,7 @@ const zhHans = {
     mergeVerdictMoves_one: "{{count}} 个独有来源将转移到保留页面；其余的都已共享。",
     mergeVerdictMoves_other: "{{count}} 个独有来源将转移到保留页面；其余的都已共享。",
     mergeVerdictUnknown:
-      "无法比较来源列表，显示守护进程的摘要：共享 {{count}} 个来源，重叠 {{percent}}%。",
+      "无法比较来源列表，显示 Wenlan 的摘要：共享 {{count}} 个来源，重叠 {{percent}}%。",
     mergeVerdictUnknownPlain: "无法比较来源列表。",
     mergeSourcesLabel: "来源记忆",
     mergeShared: "共享",
@@ -12443,7 +12443,7 @@ const zhHant = {
     mergeVerdictMoves_one: "{{count}} 個獨有來源將轉移到保留頁面；其餘的都已共享。",
     mergeVerdictMoves_other: "{{count}} 個獨有來源將轉移到保留頁面；其餘的都已共享。",
     mergeVerdictUnknown:
-      "無法比較來源清單，顯示守護程序的摘要：共享 {{count}} 個來源，重疊 {{percent}}%。",
+      "無法比較來源清單，顯示 Wenlan 的摘要：共享 {{count}} 個來源，重疊 {{percent}}%。",
     mergeVerdictUnknownPlain: "無法比較來源清單。",
     mergeSourcesLabel: "來源記憶",
     mergeShared: "共享",
