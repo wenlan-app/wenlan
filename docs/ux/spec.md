@@ -1658,13 +1658,32 @@ and wait for evidence that people need them.
   before. From the terminal: `wenlan team rules shared|share|unshare`, which
   ask once at a terminal. A shared rule reaches teammates' computers as the
   team's approved Rules do (UX-RULE-SHARE-3), and no AI tool can share or
-  take back (the routes are person-only).
+  take back (the routes are person-only). Sharing again a rule whose
+  heading the team's page there already has once, with other text, puts
+  the owner's text in its place with the same one yes (the terminal asks
+  "Replace the team's …"; the web dialog marks that place "Replaces the
+  team's version", says so before the click, and its button reads
+  "Replace"); it says "Updated" and offers no Undo. A change the owner
+  makes to their own shared rule, once they said yes to it in Wenlan itself
+  (a terminal or the web app), reaches each team copy that still reads as
+  their earlier text; a copy that reads otherwise is left as it is, and the
+  answer (terminal and web) says so and that sharing again replaces it. A
+  yes given in an AI tool never changes the team's Rules: the AI tool's
+  reply says the team's copy was not changed and to share the rule again in
+  Wenlan.
   Tests `UX-RULE-SHARE-1` in `RulesPageOwnerShape.test.tsx` and
   `SectionListPage.test.tsx`, `rule_groups_read_like_the_rules_tiles` (with `ruleGroups.test.ts`, on the
   same fixture), `share_onto_an_empty_page_is_what_the_tile_shows`,
   `share_a_cjk_heading_after_the_rules_already_there`,
   `unshare_leaves_the_neighbours_as_they_were`,
   `share_then_unshare_then_share_again`,
+  `share_again_puts_the_new_text_in_place`,
+  `team_rules_share_again_updates_the_team_copy`,
+  `owner_edits_follow_to_the_team_copy_unless_the_team_changed_it`,
+  `owner_edits_apply_step_follows_only_a_yes_in_wenlan`,
+  `ux_rule_share_1_only_a_yes_in_wenlan_changes_the_team_copy`,
+  `ux_rule_share_1_a_yes_in_the_ai_tool_says_the_team_copy_was_left`,
+  `share_again_asks_to_replace_and_a_tool_only_rule_names_the_tool`,
   `team_rules_share_onto_an_empty_team_page`,
   `team_rules_share_on_a_space_page_and_the_team_wide_page`,
   `team_rules_share_cjk_heading_and_take_back_between_neighbours`,
@@ -1675,11 +1694,13 @@ and wait for evidence that people need them.
   `team_rules_share_needs_a_terminal`, and
   `team_rules_shared_reads_the_host_route`.
 - **UX-RULE-SHARE-2** `shipped` A share that cannot be done is refused with
-  a plain reason and changes nothing: the rule is not in your rules, appears
+  a plain reason and changes nothing: the rule is not in your rules (or is
+  only in some tools' own rules: it names them and says to run `wenlan
+  rules share` first), appears
   more than once in your rules, looks like a password or key, changed since
   the person saw it, has a code block that is not closed or does not read as
   one rule on its own (said of the person's own rule), is already
-  shared there, is not shared there, appears more than once there, the team's
+  shared there with the same text, is not shared there, appears more than once there, the team's
   rules there end inside a code block, the team's rules there changed since
   the person opened them, part of them is not on this computer yet, sync to
   the tools is off, a change there is waiting ("decide the
@@ -1689,8 +1710,7 @@ and wait for evidence that people need them.
   an unknown case shows the daemon's own sentence. After a rule or a team
   page changed since the dialog opened, the dialog keeps the reason and
   turns Share off, and the page reads both again, so the old text is never
-  sent twice. A heading already taken there says to rename the rule's
-  heading or share it in another place. A personal tile whose
+  sent twice. A personal tile whose
   heading is already shared says where, and the dialog offers that place as
   "Already shared" (only where the same heading has the same text); a place
   with a version not on this computer yet is offered as "Not on this
@@ -1699,7 +1719,8 @@ and wait for evidence that people need them.
   Taking back a rule from a place with no Rules page yet says it is not
   shared there and makes no page.
   Tests `UX-RULE-SHARE-2` in `RulesPageOwnerShape.test.tsx`,
-  `share_refuses_a_heading_the_page_already_has`,
+  `share_again_puts_the_new_text_in_place`,
+  `team_rules_share_names_the_tool_a_rule_is_only_in`,
   `share_refuses_what_the_tile_would_not_show`,
   `share_refuses_a_rule_that_looks_like_a_key`,
   `unshare_refuses_a_heading_not_there_once`,
@@ -1726,7 +1747,9 @@ and wait for evidence that people need them.
   from the team's approved rules, when they were last approved, and "My own
   rules above win when they disagree with these." That sentence is the one
   place that says which rules win. A heading inside a team's rules is
-  written below the section's own heading. Wenlan rewrites the section on
+  written one level below the section's own heading (`###` for a shared
+  rule and for a page title; lines inside a code block are left as they
+  are). Wenlan rewrites the section on
   each sync and finds it by the exact text it last wrote, never by a heading
   alone. Every other line of the file is the person's own and is never
   lost: a line written after the section is moved above it and goes through

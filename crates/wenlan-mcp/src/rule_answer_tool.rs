@@ -19,8 +19,8 @@ use rmcp::service::{ElicitationMode, RoleServer};
 use rmcp::{ErrorData as McpError, Peer};
 use serde::Deserialize;
 use wenlan_types::personal_rules::{
-    AiToolAnswerRequest, AiToolAnswerSource, AiToolPlanKind, AiToolWaitingPlan,
-    PersonalRuleVersionSummary, ShownRuleLine,
+    AiToolAnswerReply, AiToolAnswerRequest, AiToolAnswerSource, AiToolPlanKind, AiToolWaitingPlan,
+    ShownRuleLine,
 };
 use wenlan_types::rulesync_skill::{AiToolSkillAnswerRequest, AiToolWaitingSkill, SaveSkillResult};
 
@@ -83,6 +83,17 @@ const NOT_TURNED_ON: &str =
      Wenlan app, or in a terminal with `wenlan rules review`.";
 const NOT_REACHED: &str = "Wenlan could not be reached, so nothing changed.";
 pub(crate) const CHANGE_APPLIED: &str = "Changed. Your AI tools get the new rules.";
+/// [`CHANGE_APPLIED`] or [`TURNED_ON`] on a team's host when the
+/// change rewrote a rule the team has a copy of: a yes in an AI tool never
+/// changes the team's Rules (UX-RULE-SHARE-1), and the way to change it.
+pub(crate) const CHANGE_APPLIED_TEAM_LEFT: &str =
+    "Changed. Your AI tools get the new rules. The team's copy of that rule was not changed: a \
+     yes in an AI tool never changes the team's Rules. To change it too, share the rule again \
+     in the Wenlan app, or in a terminal with `wenlan team rules share`.";
+pub(crate) const TURNED_ON_TEAM_LEFT: &str =
+    "Turned on. Your rules now go to your tools and stay in sync. The team's copy of that rule \
+     was not changed: a yes in an AI tool never changes the team's Rules. To change it too, \
+     share the rule again in the Wenlan app, or in a terminal with `wenlan team rules share`.";
 pub(crate) const CHANGE_LEFT_WAITING: &str =
     "Left waiting. Nothing changed, and you can answer it on the Rules screen in the Wenlan \
      app, or in a terminal with `wenlan rules review`.";
@@ -292,7 +303,7 @@ impl WenlanMcpServer {
         source: AnswerSource,
         plan_id: String,
         fingerprint: String,
-    ) -> Result<(), &'static str> {
+    ) -> Result<bool, &'static str> {
         tracing::debug!(
             ?source,
             "Relaying the person's answer to a waiting rule change"
@@ -307,7 +318,7 @@ impl WenlanMcpServer {
         };
         match self
             .client
-            .post_with_header::<_, PersonalRuleVersionSummary>(
+            .post_with_header::<_, AiToolAnswerReply>(
                 ANSWER_PATH,
                 &request,
                 AI_TOOL_MARKER.0,
@@ -315,7 +326,7 @@ impl WenlanMcpServer {
             )
             .await
         {
-            Ok(_) => Ok(()),
+            Ok(reply) => Ok(reply.team_copy_left),
             Err(WenlanError::Api {
                 status: 404 | 422, ..
             }) => Err(GONE),
@@ -351,7 +362,13 @@ impl WenlanMcpServer {
                 Ok(source) => self
                     .relay_answer(source, plan.id, plan.fingerprint)
                     .await
-                    .map(|()| CHANGE_APPLIED)
+                    .map(|team_copy_left| {
+                        if team_copy_left {
+                            CHANGE_APPLIED_TEAM_LEFT
+                        } else {
+                            CHANGE_APPLIED
+                        }
+                    })
                     .map_err(|refused| {
                         if refused == NOT_TURNED_ON {
                             NOT_CHANGED
@@ -518,7 +535,8 @@ impl WenlanMcpServer {
         fingerprint: String,
     ) -> CallToolResult {
         match self.relay_answer(source, plan_id, fingerprint).await {
-            Ok(()) => text(TURNED_ON),
+            Ok(false) => text(TURNED_ON),
+            Ok(true) => text(TURNED_ON_TEAM_LEFT),
             Err(refused) => refusal(refused),
         }
     }

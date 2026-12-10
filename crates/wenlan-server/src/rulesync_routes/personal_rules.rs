@@ -115,6 +115,16 @@ struct Answer {
     via: Option<AnsweredVia>,
 }
 
+impl Answer {
+    /// Only the person's yes in Wenlan itself (the CLI at a terminal or the
+    /// web app) changes the team's copies of their shared rules. A yes
+    /// relayed by an AI tool never does (UX-RULE-SHARE-1): the question it
+    /// answered named only the person's own rules.
+    fn changes_team(&self) -> bool {
+        self.via.is_none()
+    }
+}
+
 /// The data-root files are private, and AI callers may only read or propose
 /// through a local daemon. A hosted team caller never sees personal rules.
 pub(super) fn require_local_reader(headers: &HeaderMap) -> Result<(), ServerError> {
@@ -1471,7 +1481,9 @@ pub(super) async fn apply(
 
 /// The one way a waiting plan takes effect: the person's yes in Wenlan
 /// ([`apply`]) or their yes in the AI tool ([`ai_tool::answer`]), which
-/// records `answered_via`.
+/// records `answered_via`. Only a yes in Wenlan itself changes the team's
+/// copies of the person's shared rules; after a yes in an AI tool,
+/// `version.team` names each copy left as it is.
 async fn apply_waiting(
     state: &SharedState,
     plan_id: String,
@@ -1504,10 +1516,11 @@ async fn apply_waiting(
         None => None,
     };
     let generated = tool_lines_within(state, LIBRARY_WAIT).await?;
-    tokio::task::spawn_blocking(move || {
+    let (mut version, before, after) = tokio::task::spawn_blocking(move || {
         let setup = rendering_setup()?;
         let session = RenderSession::new(&setup.binary);
-        apply_and_settle_answered(
+        let before = shared_now(&setup);
+        let version = apply_and_settle_answered(
             &setup,
             &plan_id,
             expected.as_ref(),
@@ -1515,11 +1528,74 @@ async fn apply_waiting(
             merge,
             answer,
             &|tool, text| setup.render_member_rule(&session, tool, text),
-        )
+        )?;
+        anyhow::Ok((version, before, shared_now(&setup)))
     })
     .await
     .map_err(|error| ServerError::Internal(error.to_string()))?
-    .map_err(server_error)
+    .map_err(server_error)?;
+    // The team step syncs tool files, which takes the skills lock itself.
+    drop(_pages_lock);
+    let settings = wenlan_core::shared_space::settings_path();
+    version.team = follow_to_team(state, settings, before, after, answer.changes_team()).await;
+    Ok(version)
+}
+
+/// Said on a team's host when the person's shared rules could not be read
+/// around an applied change, so no team copy followed it.
+pub(crate) const TEAM_NOT_CHECKED: &str = "Wenlan could not check the team's copies of your shared rules just now, so none was changed. If you changed a shared rule, share it again to update the team's copy.";
+
+/// The person's shared rules as they are now; `None` when they cannot be
+/// read at once (another rules step holds the lock), and the answer says
+/// no team copy was changed.
+fn shared_now(setup: &Setup) -> Option<String> {
+    let _lock = setup.lock_quick().ok()?;
+    setup.load_if_present().ok().map(|manifest| {
+        manifest
+            .map(|manifest| manifest.master.shared)
+            .unwrap_or_default()
+    })
+}
+
+/// On a team's host: the person's change to their own shared rules,
+/// accepted in Wenlan itself (`follow`), reaches the team's copies that
+/// still read as their earlier text (UX-RULE-SHARE-1), and a team project's
+/// copy reaches this computer's checkouts at once. A change accepted in an
+/// AI tool changes no team copy. One sentence per team page touched or
+/// left.
+pub(crate) async fn follow_to_team(
+    state: &SharedState,
+    settings: std::path::PathBuf,
+    before: Option<String>,
+    after: Option<String>,
+    follow: bool,
+) -> Vec<String> {
+    let followed = tokio::task::spawn_blocking(move || match (before, after) {
+        (Some(before), Some(after)) if before == after => Ok(Vec::new()),
+        (Some(before), Some(after)) => Ok(wenlan_core::rulesync_team::follow_owner_edit(
+            &settings, &before, &after, follow,
+        )),
+        // Not read: nothing followed, which is said on a team's host.
+        _ => Err(wenlan_core::rulesync_team::hosts_a_team(&settings)),
+    })
+    .await
+    .unwrap_or(Ok(Vec::new()));
+    let followed = match followed {
+        Ok(followed) => followed,
+        Err(true) => return vec![TEAM_NOT_CHECKED.to_string()],
+        Err(false) => return Vec::new(),
+    };
+    let projects = followed
+        .iter()
+        .any(|follow| follow.updated && follow.space != wenlan_core::rulesync_team::SPACE);
+    if projects {
+        let db = state.read().await.db.clone();
+        let root = crate::repo_wiki_routes::page_root_of(state).await;
+        if let Some(db) = db {
+            crate::skill_grow::sync_rules_files_reporting(&db, root.as_deref()).await;
+        }
+    }
+    followed.into_iter().map(|follow| follow.sentence).collect()
 }
 
 /// Apply the person's plan, then record the answer for a web app's
@@ -2728,7 +2804,11 @@ fn snapshot_version(
             &PersonalRuleLayer::ReadWhenNeeded { name: name.clone() },
         )?);
     }
-    Ok(PersonalRuleVersion { summary, rules })
+    Ok(PersonalRuleVersion {
+        summary,
+        rules,
+        team: Vec::new(),
+    })
 }
 
 fn snapshot_baseline(manifest: &Manifest, home: &Path, id: String) -> Result<PersonalRuleVersion> {

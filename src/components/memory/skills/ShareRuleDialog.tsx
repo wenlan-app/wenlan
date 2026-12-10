@@ -37,9 +37,12 @@ export function staleShareRefusal(error: unknown): boolean {
  * once with no review step, so this one question is the person's yes. A
  * place that already has this rule (same heading, same text) is offered
  * disabled as "Already shared"; one whose rule of that name says something
- * else is left to the daemon, which refuses it.
+ * else stays open, marked "Replaces the team’s version": the dialog says
+ * that sharing there puts the person's text in place of the team's, with no
+ * Undo, and the button reads "Replace" (the terminal asks "Replace the
+ * team's …?").
  */
-export function ShareRuleDialog({ heading, team, spaces, sharedIn, notHere = new Set(), onShare, onClose }: {
+export function ShareRuleDialog({ heading, team, spaces, sharedIn, notHere = new Set(), differsIn = new Set(), onShare, onClose }: {
   readonly heading: string;
   /** The team's name; empty when the host has not named it. */
   readonly team: string;
@@ -49,6 +52,9 @@ export function ShareRuleDialog({ heading, team, spaces, sharedIn, notHere = new
   readonly sharedIn: ReadonlySet<string>;
   /** Places with a version not on this computer yet; a share there waits. */
   readonly notHere?: ReadonlySet<string>;
+  /** Places whose team rule of this name says something else: sharing
+   *  there replaces the team's version. */
+  readonly differsIn?: ReadonlySet<string>;
   /** Shares it; a refusal rejects and is shown in the dialog. */
   readonly onShare: (space: string) => Promise<void>;
   readonly onClose: () => void;
@@ -72,6 +78,7 @@ export function ShareRuleDialog({ heading, team, spaces, sharedIn, notHere = new
   const [stale, setStale] = useState(false);
   const destination = mode === "everyone" ? TEAM_RULES_EVERYONE : space;
   const canShare = !busy && !stale && (mode === "everyone" ? everywhereFree : freeSpaces.includes(space));
+  const replaces = differsIn.has(destination);
   const projectReason = spaces.length === 0
     ? t("rulesSetup.store.teamShare.noProject")
     : freeSpaces.length === 0 ? t(spaces.every((name) => sharedIn.has(name)) ? "rulesSetup.store.teamShare.noFreeProject" : "rulesSetup.store.teamShare.notHereYet") : null;
@@ -134,6 +141,7 @@ export function ShareRuleDialog({ heading, team, spaces, sharedIn, notHere = new
                 onChange={() => { setMode("everyone"); if (!stale) setRefusal(null); }} />
               <span>{t("rulesSetup.store.teamShare.everywhere")}</span>
               {!everywhereFree && <span className="find-skills-muted">{t(sharedIn.has(TEAM_RULES_EVERYONE) ? "rulesSetup.store.teamShare.alreadyShared" : "rulesSetup.store.teamShare.notHereYet")}</span>}
+              {everywhereFree && differsIn.has(TEAM_RULES_EVERYONE) && <span className="find-skills-muted">{t("rulesSetup.store.teamShare.replacesTag")}</span>}
             </label>
             <label className="share-rule-choice">
               <input type="radio" name={`${titleId}-where`} checked={mode === "space"} disabled={projectReason !== null}
@@ -148,18 +156,20 @@ export function ShareRuleDialog({ heading, team, spaces, sharedIn, notHere = new
                   {spaces.map((name) => (
                     <option key={name} value={name} disabled={taken(name)}>
                       {sharedIn.has(name) ? t("rulesSetup.store.teamShare.alreadyIn", { space: name })
-                        : notHere.has(name) ? t("rulesSetup.store.teamShare.notHereIn", { space: name }) : name}
+                        : notHere.has(name) ? t("rulesSetup.store.teamShare.notHereIn", { space: name })
+                        : differsIn.has(name) ? t("rulesSetup.store.teamShare.replacesIn", { space: name }) : name}
                     </option>
                   ))}
                 </Select>
               </label>
             )}
           </fieldset>
+          {replaces && canShare && <p className="find-skills-note">{t("rulesSetup.store.teamShare.replaceExplain", { name: heading, place: teamPlace(t, destination) })}</p>}
           {refusal && <p role="alert" className="find-skills-note">{refusal}</p>}
         </div>
         <div className="confirm-dialog-actions">
           <Button variant="ghost" disabled={busy} onClick={onClose}>{t("common.cancel")}</Button>
-          <Button variant="primary" loading={busy} disabled={!canShare} onClick={() => void share()}>{t("rulesSetup.store.teamShare.share")}</Button>
+          <Button variant="primary" loading={busy} disabled={!canShare} onClick={() => void share()}>{t(replaces ? "rulesSetup.store.teamShare.replace" : "rulesSetup.store.teamShare.share")}</Button>
         </div>
       </div>
     </div>
