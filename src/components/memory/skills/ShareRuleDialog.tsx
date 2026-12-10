@@ -3,7 +3,8 @@ import { useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { Button, Select } from "../settings/primitives";
-import { TEAM_RULES_EVERYONE, TeamRulesShareError } from "../../../lib/tauri";
+import { TEAM_RULES_EVERYONE, TeamRulesShareError, type TeamRuleReplace } from "../../../lib/tauri";
+import { RulesSetupDiff, RulesSetupDiffArea } from "./RulesSetupDiff";
 import "../../confirmDialog.css";
 import "./findSkills.css";
 
@@ -25,6 +26,17 @@ export function teamShareRefusal(t: TFunction, error: unknown, name: string, spa
   return error instanceof Error ? error.message : String(error);
 }
 
+/** "This undoes Amy’s change you accepted on Dec 9." for one teammate's
+ *  accepted change a share again would drop; the year shows only when it is
+ *  not this one. */
+export function undoneLine(t: TFunction, language: string | undefined, undone: { author_name?: string | null; accepted_at: string }, now = new Date()): string {
+  const when = new Date(undone.accepted_at);
+  const date = Number.isNaN(when.getTime()) ? undone.accepted_at
+    : new Intl.DateTimeFormat(language, { month: "short", day: "numeric", ...(when.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }) }).format(when);
+  return undone.author_name ? t("rulesSetup.store.teamShare.replaceUndoes", { who: undone.author_name, date })
+    : t("rulesSetup.store.teamShare.replaceUndoesSomeone", { date });
+}
+
 /** Refusals that say the read the dialog opened on is out of date: sending
  *  the same text and versions again would only be refused again. */
 export function staleShareRefusal(error: unknown): boolean {
@@ -40,9 +52,12 @@ export function staleShareRefusal(error: unknown): boolean {
  * else stays open, marked "Replaces the team’s version": the dialog says
  * that sharing there puts the person's text in place of the team's, with no
  * Undo, and the button reads "Replace" (the terminal asks "Replace the
- * team's …?").
+ * team's …?"). Before that click it shows what goes from the team's copy
+ * and what comes in, and names each teammate whose accepted change the
+ * person's text would drop; with no such read for the place, Replace stays
+ * off and the dialog says to share again.
  */
-export function ShareRuleDialog({ heading, team, spaces, sharedIn, notHere = new Set(), differsIn = new Set(), onShare, onClose, kind = "rule", refusalText }: {
+export function ShareRuleDialog({ heading, team, spaces, sharedIn, notHere = new Set(), differsIn = new Set(), repeatedIn = new Set(), replacing = new Map(), onShare, onClose, kind = "rule", refusalText }: {
   readonly heading: string;
   /** The team's name; empty when the host has not named it. */
   readonly team: string;
@@ -55,6 +70,12 @@ export function ShareRuleDialog({ heading, team, spaces, sharedIn, notHere = new
   /** Places whose team rule of this name says something else: sharing
    *  there replaces the team's version. */
   readonly differsIn?: ReadonlySet<string>;
+  /** By place: what sharing there replaces in the team's copy, read with
+   *  the text this share sends. */
+  readonly replacing?: ReadonlyMap<string, TeamRuleReplace>;
+  /** Places whose page has this rule's heading more than once: the share
+   *  there is refused with its own reason, so no change is read for it. */
+  readonly repeatedIn?: ReadonlySet<string>;
   /** Shares it; a refusal rejects and is shown in the dialog. */
   readonly onShare: (space: string) => Promise<void>;
   readonly onClose: () => void;
@@ -63,7 +84,7 @@ export function ShareRuleDialog({ heading, team, spaces, sharedIn, notHere = new
   /** A refusal in words; the rule's own wording when left out. */
   readonly refusalText?: (error: unknown, space: string) => string;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const titleId = useId();
   const explainId = useId();
   const selectId = useId();
@@ -82,8 +103,12 @@ export function ShareRuleDialog({ heading, team, spaces, sharedIn, notHere = new
   // stays off: the person closes and opens it again on the new text.
   const [stale, setStale] = useState(false);
   const destination = mode === "everyone" ? TEAM_RULES_EVERYONE : space;
-  const canShare = !busy && !stale && (mode === "everyone" ? everywhereFree : freeSpaces.includes(space));
   const replaces = differsIn.has(destination);
+  const preview = replaces ? replacing.get(destination) : undefined;
+  const open = !busy && !stale && (mode === "everyone" ? everywhereFree : freeSpaces.includes(space));
+  // A replace is asked only with what it replaces in view.
+  const unread = replaces && preview === undefined && !repeatedIn.has(destination);
+  const canShare = open && !unread;
   const projectReason = spaces.length === 0
     ? t("rulesSetup.store.teamShare.noProject")
     : freeSpaces.length === 0 ? t(spaces.every((name) => sharedIn.has(name)) ? "rulesSetup.store.teamShare.noFreeProject" : "rulesSetup.store.teamShare.notHereYet") : null;
@@ -169,7 +194,13 @@ export function ShareRuleDialog({ heading, team, spaces, sharedIn, notHere = new
               </label>
             )}
           </fieldset>
-          {replaces && canShare && <p className="find-skills-note">{t("rulesSetup.store.teamShare.replaceExplain", { name: heading, place: teamPlace(t, destination) })}</p>}
+          {replaces && canShare && preview && <>
+            <p className="find-skills-note">{t("rulesSetup.store.teamShare.replaceExplain", { name: heading, place: teamPlace(t, destination) })}</p>
+            {(preview.undoes ?? []).map((undone, index) => <p key={index} className="find-skills-note">{undoneLine(t, i18n.language, undone)}</p>)}
+            <p className="find-skills-muted">{t("rulesSetup.store.teamShare.replaceChanges")}</p>
+            <RulesSetupDiffArea><RulesSetupDiff diff={preview.diff} exact /></RulesSetupDiffArea>
+          </>}
+          {unread && open && <p role="alert" className="find-skills-note">{t("rulesSetup.store.teamShare.replaceUnread")}</p>}
           {refusal && <p role="alert" className="find-skills-note">{refusal}</p>}
         </div>
         <div className="confirm-dialog-actions">

@@ -70,10 +70,16 @@ pub(super) async fn share_person(headers: &HeaderMap) -> Result<(), ServerError>
 /// host keeps, for the share picker and the team tiles.
 pub(super) async fn shared(headers: HeaderMap) -> Result<Json<TeamRulesShared>, ServerError> {
     share_person(&headers).await?;
-    tokio::task::spawn_blocking(|| shared_at(&shared_space::settings_path()))
-        .await
-        .map_err(|error| ServerError::Internal(error.to_string()))?
-        .map(Json)
+    tokio::task::spawn_blocking(|| {
+        // The person's own rules say what a share again would replace; a
+        // share reads them the same way, and fails the same way.
+        let own = crate::rulesync_routes::own_rules()
+            .map_err(|error| ServerError::Internal(format!("{error:#}")))?;
+        shared_at(&shared_space::settings_path(), &own.shared)
+    })
+    .await
+    .map_err(|error| ServerError::Internal(error.to_string()))?
+    .map(Json)
 }
 
 /// The refusal of the received Rules to an AI tool, or any caller but the
@@ -318,7 +324,12 @@ async fn delivery_targets(
     (db, root)
 }
 
-pub(super) fn shared_at(settings: &FilePath) -> Result<TeamRulesShared, ServerError> {
+/// The team's Rules for the share picker, with what sharing each of the
+/// person's own rules (`personal`) again would replace there.
+pub(super) fn shared_at(
+    settings: &FilePath,
+    personal: &str,
+) -> Result<TeamRulesShared, ServerError> {
     let rules = rulesync_team::host_shared_rules(settings)
         .map_err(crate::repo_wiki_routes::team_rule_error)?;
     Ok(TeamRulesShared {
@@ -327,6 +338,7 @@ pub(super) fn shared_at(settings: &FilePath) -> Result<TeamRulesShared, ServerEr
             .scopes
             .into_iter()
             .map(|scope| TeamRulesSharedScope {
+                replacing: rulesync_team::replace::replacing(&scope, personal),
                 space: scope.space,
                 markdown: scope.markdown,
                 head: scope.head,

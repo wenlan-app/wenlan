@@ -2081,7 +2081,13 @@ export const TEAM_RULES_EVERYONE = "everyone";
 
 /** `GET /api/team/rules/shared`: the approved text of each Rules page this
  *  team host keeps, the team-wide page first. Never a change still waiting. */
-export interface TeamRulesShared { team: string; scopes: { space: string; markdown: string; head: string | null; /** A version there is not on this computer yet; a change there is refused. */ unreadable?: boolean }[] }
+/** What sharing one of the person's own rules again would replace in the
+ *  team's copy there (`wenlan_types::team::TeamRuleReplace`): `text` is the
+ *  person's rule as read, `diff` the change from the team's copy to it, and
+ *  `undoes` the teammates' accepted changes it would drop, oldest first. */
+export interface TeamRuleReplace { heading: string; text: string; diff: string; undoes?: { author_name?: string | null; accepted_at: string }[] }
+export interface TeamRulesShared { team: string; scopes: { space: string; markdown: string; head: string | null; /** A version there is not on this computer yet; a change there is refused. */ unreadable?: boolean;
+  /** The person's own rules this page has with other text: what sharing each again replaces. */ replacing?: TeamRuleReplace[] }[] }
 /** `replaced`: a share put the person's text in place of the team's rule of
  *  that name ("Updated"), so taking it back is not its Undo. */
 export interface TeamRulesDecision { space: string; accepted: boolean; note?: string | null; replaced?: boolean }

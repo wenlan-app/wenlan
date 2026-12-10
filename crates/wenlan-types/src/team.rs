@@ -931,6 +931,38 @@ pub struct TeamRulesSharedScope {
     /// refused (`unreadable`).
     #[serde(default)]
     pub unreadable: bool,
+    /// The person's own rules whose heading the page has once with other
+    /// text: what sharing each again would replace.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub replacing: Vec<TeamRuleReplace>,
+}
+
+/// What sharing one of the person's own rules again would do to the team's
+/// copy of it, read before the person's yes ("Replace the team's …?").
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TeamRuleReplace {
+    /// The rule's heading, without `##`.
+    pub heading: String,
+    /// The person's rule as their tile shows it: the text a share sends.
+    pub text: String,
+    /// From the team's copy to `text`, as a line diff (the form the Rules
+    /// review's "See changes" reads).
+    pub diff: String,
+    /// Teammates' changes the owner accepted into the team's copy that
+    /// `text` would drop, oldest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub undoes: Vec<TeamRuleUndone>,
+}
+
+/// A teammate's change in the team's copy of a rule that a share again
+/// would drop.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TeamRuleUndone {
+    /// The teammate who offered it; `None` when no person is recorded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub author_name: Option<String>,
+    /// When the owner accepted it (RFC 3339).
+    pub accepted_at: String,
 }
 
 /// Answer to `GET /team/v1/library/rules` on a team server: the team's

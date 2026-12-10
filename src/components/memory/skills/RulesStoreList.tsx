@@ -853,6 +853,9 @@ export function useTeamRuleShare(showStore: boolean) {
     notHere={new Set(sharing.team.scopes.filter((scope) => scope.unreadable).map((scope) => scope.space))}
     differsIn={new Set(sharing.team.scopes.map((scope) => scope.space)
       .filter((space) => !sharing.sharedIn.has(space) && groupsThere(sharing.team, space, sharing.heading) > 0))}
+    repeatedIn={new Set(sharing.team.scopes.map((scope) => scope.space).filter((space) => groupsThere(sharing.team, space, sharing.heading) > 1))}
+    replacing={new Map(sharing.team.scopes.flatMap((scope) => (scope.replacing ?? [])
+      .filter((entry) => entry.heading === sharing.heading && entry.text === sharing.text).map((entry) => [scope.space, entry] as const)))}
     onShare={(space) => share(sharing.from, sharing.heading, sharing.text, space, sharing.team)} /> : null;
   /** The notice in a rule's tab: only the tab it came from shows it. */
   const noticeIn = (tileKey: string): ReactNode => notice?.from === tileKey ? noticeView : null;
