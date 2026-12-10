@@ -349,8 +349,10 @@ export function SectionListPage({
   // never show on Rules or Docs.
   // The team's skills (UX-SKILL-SHARE-3): the owner's shared ones on the
   // computer that hosts a team, and those a teammate's computer received.
-  const hostSkills = useHostTeamSkills(ownSkills);
-  const { received: receivedSkills } = useReceivedTeamRules(ownSkills);
+  // The Review build has no team commands, as on the Rules page (useRulesStoreShown).
+  const teamSkillsShown = ownSkills && !__WENLAN_REVIEW__;
+  const hostSkills = useHostTeamSkills(teamSkillsShown);
+  const { received: receivedSkills } = useReceivedTeamRules(teamSkillsShown);
   const teamSkillTiles = ownSkills ? [...receivedSkillEntries(receivedSkills, t), ...notHeldSkillEntries(hostSkills.rows, hostSkills.team, t)] : [];
   const heldRows = ownSkills ? heldSkills.data ?? [] : [];
   const heldNames = new Set(heldRows.map((skill) => skill.name));
