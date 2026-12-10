@@ -694,7 +694,10 @@ pub async fn confirm_memory_as_person(
     let Some(memory) = memory else {
         return Ok(not_found());
     };
-    if memory.confirmed {
+    if let Some(reason) = &memory.on_hold {
+        writeln!(output, "On hold: {reason}. To settle it, confirm the point to keep it, save a correction that replaces it, or forget it.")?;
+    }
+    if memory.confirmed && memory.on_hold.is_none() {
         return Ok(PersonConfirm {
             said: format!("Memory {id} is already confirmed."),
             confirmed: true,
@@ -839,14 +842,11 @@ fn page_as_text(answer: &Value) -> String {
                 })
                 .map(str::trim)
                 .find(|name| !name.is_empty())?;
-            Some(
-                name.lines()
-                    .next()
-                    .unwrap_or("")
-                    .chars()
-                    .take(100)
-                    .collect(),
-            )
+            let name: String = name.lines().next().unwrap_or("").chars().take(100).collect();
+            Some(match memory.get("on_hold").and_then(Value::as_str) {
+                Some(reason) => format!("{name}\n    On hold: {reason}. To settle it, confirm the point to keep it, save a correction that replaces it, or forget it."),
+                None => name,
+            })
         })
         .collect();
     if !lines.is_empty() {

@@ -137,6 +137,8 @@ pub const FILE_COLUMNS: &[(&str, &[&str])] = &[
             "space",
             "source_agent",
             "confirmed",
+            "held_reason",
+            "held_at",
             "pinned",
             "supersedes",
             "supersede_mode",

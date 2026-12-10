@@ -663,6 +663,7 @@ fn sample_memory_item(entity_id: Option<String>) -> MemoryItem {
         merged_from: None,
         session_id: None,
         conversation_text: false,
+        on_hold: None,
     }
 }
 

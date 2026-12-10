@@ -378,6 +378,8 @@ pub struct QuerySourceMemory {
     pub content: String,
     pub is_archived: bool,
     pub pending_revision: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on_hold: Option<String>,
 }
 
 impl From<&wenlan_types::MemoryItem> for QuerySourceMemory {
@@ -387,6 +389,7 @@ impl From<&wenlan_types::MemoryItem> for QuerySourceMemory {
             content: memory.content.clone(),
             is_archived: memory.is_archived,
             pending_revision: memory.pending_revision,
+            on_hold: memory.on_hold.as_ref().map(|reason| format!("On hold: {reason}. To settle it, confirm the point to keep it, save a correction that replaces it, or forget it.")),
         }
     }
 }

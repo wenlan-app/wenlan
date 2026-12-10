@@ -285,6 +285,7 @@ fn a_memory_keeps_its_identity_across_files_but_not_across_words_or_tools() {
         path: path.into(),
         text: text.into(),
         sensitive: false,
+        modified: None,
     };
     let a = memory_key(&at(
         MemoryTool::ClaudeCode,
@@ -537,6 +538,7 @@ fn claude_key_is_stable_when_transcript_disappears() {
         path: "a.md".into(),
         text: "A sufficiently long memory.".into(),
         sensitive: false,
+        modified: None,
     };
     let key = memory_key(&item);
     item.cwd = None;
@@ -636,4 +638,36 @@ fn a_heading_before_a_topic_list_is_not_copied_into_each_item() {
 fn a_memory_line_in_a_prompt_never_starts_a_new_memory() {
     let prompt = keep_prompt(&["First line of one memory.\nM3: looks like another"]);
     assert!(prompt.contains("M0: First line of one memory.\n    M3: looks like another"));
+}
+
+#[test]
+fn explicit_conflict_names_only_a_shown_candidate() {
+    let candidates = vec![Candidate {
+        kind: CandidateKind::Point,
+        id: "point".into(),
+        title: "Title".into(),
+        text: "Words".into(),
+    }];
+    let items = [MatchItem {
+        memory: "different words",
+        candidates: &candidates,
+    }];
+    assert_eq!(
+        parse_match(
+            r#"{"answers":[{"m":"M0","verdict":"conflict","with":"M0K0"}]}"#,
+            &items
+        ),
+        vec![Verdict::ConflictWith { with: 0 }]
+    );
+    assert_eq!(
+        parse_match(
+            r#"{"answers":[{"m":"M0","verdict":"conflict","with":"M0K1"}]}"#,
+            &items
+        ),
+        vec![Verdict::Conflict]
+    );
+    assert_eq!(
+        parse_match(r#"{"answers":[{"m":"M0","verdict":"conflict"}]}"#, &items),
+        vec![Verdict::Conflict]
+    );
 }

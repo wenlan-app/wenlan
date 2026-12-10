@@ -2146,6 +2146,7 @@ fn memory_item_from_list_info(info: wenlan_types::memory::IndexedFileInfo) -> Me
         // Carries the imported-chat-turn flag so the list shows the chat
         // label and no confirm control (UX-ADD-4).
         conversation_text: info.conversation_text,
+        on_hold: info.on_hold,
     }
 }
 
@@ -2176,6 +2177,7 @@ mod list_memory_item_tests {
             content: "User: I prefer tea".into(),
             is_archived: false,
             conversation_text,
+            on_hold: None,
         };
         assert!(memory_item_from_list_info(info(true)).conversation_text);
         assert!(!memory_item_from_list_info(info(false)).conversation_text);

@@ -49,6 +49,8 @@ const COLUMNS: &[&str] = &[
     "authored_content",
     "stability",
     "summary",
+    "held_reason",
+    "held_at",
 ];
 
 /// What the rebuild wrote.
@@ -164,6 +166,8 @@ struct Decisions {
     created: Option<i64>,
     pinned: bool,
     confirmed: bool,
+    held_reason: Option<String>,
+    held_at: Option<i64>,
     supersedes: Option<String>,
     supersede_mode: Option<String>,
     episode_of: Option<String>,
@@ -262,6 +266,8 @@ fn memory_row(mut file: MemoryFile, problems: &mut Vec<String>) -> Vec<libsql::V
         created,
         pinned: file.pinned,
         confirmed: file.confirmed,
+        held_reason: text_key(&mut file.other, "held_reason"),
+        held_at: file.other.shift_remove("held_at").and_then(|v| v.as_i64()),
         supersedes: file.supersedes,
         supersede_mode: file.supersede_mode,
         episode_of: file.episode_of,
@@ -317,6 +323,8 @@ fn original_rows(mut file: OriginalFile, problems: &mut Vec<String>) -> Vec<Vec<
         created,
         pinned: flag(other, "pinned"),
         confirmed: flag(other, "confirmed"),
+        held_reason: text_key(other, "held_reason"),
+        held_at: other.shift_remove("held_at").and_then(|v| v.as_i64()),
         supersedes: text_key(other, "supersedes"),
         supersede_mode: text_key(other, "supersede_mode"),
         episode_of: text_key(other, "episode_of"),
@@ -435,6 +443,8 @@ fn row_of(
             .to_string(),
         ),
         text(&d.summary(chunk)),
+        text(&d.held_reason),
+        int(d.held_at),
     ]
 }
 

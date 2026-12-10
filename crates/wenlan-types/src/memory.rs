@@ -147,6 +147,8 @@ pub struct MemoryItem {
     /// or confirm it (UX-ADD-4).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub conversation_text: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on_hold: Option<String>,
 }
 
 fn default_version() -> i64 {
@@ -258,6 +260,8 @@ pub struct IndexedFileInfo {
     /// older daemons.
     #[serde(default)]
     pub conversation_text: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on_hold: Option<String>,
 }
 
 /// Home dashboard statistics.
@@ -534,6 +538,7 @@ mod indexed_file_info_created_at_test {
             content: String::new(),
             is_archived: false,
             conversation_text: false,
+            on_hold: None,
         }
     }
 

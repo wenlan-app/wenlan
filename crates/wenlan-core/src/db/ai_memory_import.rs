@@ -15,7 +15,7 @@ use crate::WenlanError;
 /// Where following is recorded while it is on. Unset, nothing is followed.
 const FOLLOW_KEY: &str = "ai_memory_import_v1";
 /// The ledger's source id in `source_sync_state`.
-const LEDGER: &str = "ai-memory";
+pub(super) const LEDGER: &str = "ai-memory";
 
 fn db_err(context: &str) -> impl Fn(libsql::Error) -> WenlanError + '_ {
     move |e| WenlanError::VectorDb(format!("{context}: {e}"))
@@ -55,8 +55,14 @@ pub enum Decided {
     Same {
         id: String,
     },
+    Echo {
+        id: String,
+    },
     /// Disagreed with what Wenlan holds, or could not be told apart.
-    Conflict,
+    Conflict {
+        #[serde(default)]
+        held: Option<String>,
+    },
     /// Kept, but Wenlan's own checks refused to store it (too short to be
     /// a memory, for one).
     Refused,
@@ -84,7 +90,63 @@ struct Stored {
     g: bool,
 }
 
+pub(super) fn conflict_ledger_value(file: &str, source_id: &str) -> Result<String, WenlanError> {
+    serde_json::to_string(&Stored {
+        f: file.to_string(),
+        d: Decided::Conflict {
+            held: Some(source_id.to_string()),
+        },
+        g: false,
+    })
+    .map_err(|e| WenlanError::Generic(format!("ai memory ledger: {e}")))
+}
+
 impl MemoryDB {
+    pub async fn record_served(
+        &self,
+        ids: &[String],
+        tool: &str,
+        session: Option<&str>,
+        at: i64,
+    ) -> Result<(), WenlanError> {
+        if ids.is_empty() || tool == "unknown" {
+            return Ok(());
+        }
+        let conn = self.conn.lock().await;
+        let tx = conn.transaction().await.map_err(db_err("served begin"))?;
+        tx.execute(
+            "DELETE FROM served_points WHERE at < ?1",
+            libsql::params![at - 90 * 86400 * 1000],
+        )
+        .await
+        .map_err(db_err("served prune"))?;
+        for id in ids {
+            tx.execute(
+                "INSERT INTO served_points (source_id, tool, session, at) VALUES (?1, ?2, ?3, ?4)",
+                libsql::params![id.as_str(), tool, session, at],
+            )
+            .await
+            .map_err(db_err("served insert"))?;
+        }
+        tx.commit().await.map_err(db_err("served commit"))?;
+        Ok(())
+    }
+
+    pub async fn served_before(
+        &self,
+        id: &str,
+        tool: &str,
+        before: i64,
+    ) -> Result<bool, WenlanError> {
+        let conn = self.conn.lock().await;
+        let mut rows = conn.query("SELECT 1 FROM served_points WHERE source_id = ?1 AND tool = ?2 AND at < ?3 LIMIT 1", libsql::params![id, tool, before]).await.map_err(db_err("served lookup"))?;
+        Ok(rows
+            .next()
+            .await
+            .map_err(db_err("served lookup row"))?
+            .is_some())
+    }
+
     /// Following, if the person turned it on.
     pub async fn ai_memory_import(&self) -> Result<Option<AiMemoryImport>, WenlanError> {
         Ok(self
@@ -229,9 +291,13 @@ impl MemoryDB {
         let Some(pass) = self.ai_memory_import().await? else {
             return Ok(None);
         };
-        let points: Vec<(String, String)> = self
-            .ai_memory_ledger()
-            .await?
+        let ledger = self.ai_memory_ledger().await?;
+        for row in &ledger {
+            if let Decided::Conflict { held: Some(id) } = &row.decided {
+                self.release_hold(id).await?;
+            }
+        }
+        let points: Vec<(String, String)> = ledger
             .into_iter()
             .filter_map(|row| match row.decided {
                 Decided::Point { id, hash } => Some((id, hash)),

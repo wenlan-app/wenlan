@@ -1646,6 +1646,14 @@ async fn handle_search_memory_inner(
         }
     }
 
+    // Only a successful response counts as having handed these points out.
+    if headers
+        .get("x-wenlan-recall-probe")
+        .and_then(|v| v.to_str().ok())
+        != Some("1")
+    {
+        record_served_points(&db, &headers, None, &memory_source_ids).await;
+    }
     Ok(Json(SearchMemoryResponse {
         linked_pages,
         results,
@@ -1772,6 +1780,19 @@ pub async fn handle_confirm_memory(
         let s = state.read().await;
         s.db.clone().ok_or(ServerError::DbNotInitialized)?
     };
+    if confirmed && !caller_is_person(&headers) {
+        let held = db
+            .get_memory_detail(&source_id)
+            .await
+            .map_err(ServerError::from)?
+            .is_some_and(|memory| memory.on_hold.is_some());
+        if held {
+            return Err(ServerError::Structured {
+                status: axum::http::StatusCode::FORBIDDEN,
+                body: serde_json::json!({"code": "confirm_needs_person", "error": "Only you can settle this held point. Run `wenlan memories confirm` with its id in your terminal and type yes."}),
+            });
+        }
+    }
     let preference = crate::skill_grow::is_person_preference(&db, &source_id).await;
     let moved = preference && crate::rulesync_routes::personal_rules::page_rules_merged()?;
     if moved && confirmed && !caller_is_person(&headers) {
@@ -1803,6 +1824,11 @@ pub async fn handle_confirm_memory(
         .map_err(ServerError::from)?;
     if !updated {
         return Err(ServerError::NotFound(format!("memory {}", source_id)));
+    }
+    if confirmed && caller_is_person(&headers) {
+        db.release_hold(&source_id)
+            .await
+            .map_err(ServerError::from)?;
     }
     // A preference with no Space follows the personal-rule move. A confirmed
     // preference in a bound Space proposes a project rule independently.
@@ -2338,6 +2364,43 @@ fn on_demand_store_hint(agent: &str) -> String {
         "ask Wenlan to write pages from it when you want them"
     };
     format!("Stored. Recall is available now; steeping is On demand, so {next}.")
+}
+
+pub(crate) async fn record_served_points(
+    db: &wenlan_core::db::MemoryDB,
+    headers: &HeaderMap,
+    body_session: Option<&str>,
+    ids: &[String],
+) {
+    let fallback_agent = extract_agent_name(headers, None);
+    let session = body_session
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .and_then(|s| wenlan_types::SessionRef::parse(s).ok())
+        .or_else(|| crate::session_routes::extract_session_ref(headers));
+    let agent = session
+        .as_ref()
+        .map(|s| s.tool.clone())
+        .unwrap_or(fallback_agent);
+    let normalized = match agent.to_ascii_lowercase().as_str() {
+        "claude" | "claude code" | "claude_code" | "claude-code" => "claude-code",
+        "codex" | "codex-cli" => "codex",
+        _ => agent.as_str(),
+    };
+    let session_name = session
+        .as_ref()
+        .map(|s| format!("{}:{}", s.tool, s.external_id));
+    if let Err(e) = db
+        .record_served(
+            ids,
+            normalized,
+            session_name.as_deref(),
+            chrono::Utc::now().timestamp_millis(),
+        )
+        .await
+    {
+        tracing::warn!("Failed to record served points: {}", e);
+    }
 }
 
 pub(crate) fn extract_agent_name(

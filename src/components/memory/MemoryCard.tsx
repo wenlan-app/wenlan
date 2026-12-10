@@ -330,6 +330,7 @@ export default function MemoryCard({
               })()}
             </p>
 
+            {memory.on_hold && <p role="status">{t("memoryDetail.onHold", { reason: memory.on_hold })}</p>}
             {/* Metadata line */}
             {variant === "insight" ? (
               <div

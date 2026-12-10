@@ -6940,6 +6940,44 @@ async fn test_get_memory_contents_by_ids_excludes_superseded_hide() {
 }
 
 #[tokio::test]
+async fn page_grounding_excludes_held_source_and_row_ids() {
+    let (db, _dir) = test_db().await;
+    db.upsert_documents(vec![make_memory_doc(
+        "grounding_hold",
+        "Hidden source text",
+        "fact",
+        "personal",
+        "claude",
+    )])
+    .await
+    .unwrap();
+    db.hold_memory("grounding_hold", "contradicted", 100)
+        .await
+        .unwrap();
+    let row_id = {
+        let conn = db.conn.lock().await;
+        let mut rows = conn
+            .query(
+                "SELECT id FROM memories WHERE source_id = 'grounding_hold' LIMIT 1",
+                (),
+            )
+            .await
+            .unwrap();
+        rows.next()
+            .await
+            .unwrap()
+            .unwrap()
+            .get::<String>(0)
+            .unwrap()
+    };
+    assert!(db
+        .get_memory_contents_by_ids(&["grounding_hold".into(), row_id])
+        .await
+        .unwrap()
+        .is_empty());
+}
+
+#[tokio::test]
 async fn test_get_memory_contents_by_ids_includes_superseded_archive() {
     let (db, _dir) = test_db().await;
 
@@ -8088,6 +8126,107 @@ async fn delete_memory_marks_every_dependent_page_stale_before_removing_the_sour
             .await
             .unwrap(),
         1
+    );
+}
+
+#[tokio::test]
+async fn conflict_hold_and_ledger_commit_together_and_invalidate_pages() {
+    use crate::db::ai_memory_import::Decided;
+    let (db, _dir) = test_db().await;
+    db.upsert_documents(vec![make_memory_doc(
+        "hold-atomic",
+        "A point to hold",
+        "fact",
+        "work",
+        "agent",
+    )])
+    .await
+    .unwrap();
+    let now = chrono::Utc::now().to_rfc3339();
+    db.insert_page(
+        "hold-page",
+        "Hold page",
+        None,
+        "body",
+        None,
+        None,
+        &[],
+        &now,
+    )
+    .await
+    .unwrap();
+    db.link_page_source("hold-page", "hold-atomic", "test")
+        .await
+        .unwrap();
+    db.clear_page_staleness("hold-page").await.unwrap();
+    let revision = db.get_page_source_revision("hold-page").await.unwrap();
+    for (trigger, table, action) in [
+        ("fail_hold", "memories", "UPDATE"),
+        ("fail_ledger", "source_sync_state", "INSERT"),
+    ] {
+        {
+            let conn = db.conn.lock().await;
+            conn.execute_batch(&format!("CREATE TRIGGER {trigger} BEFORE {action} ON {table} BEGIN SELECT RAISE(ABORT, 'injected failure'); END;")).await.unwrap();
+        }
+        assert!(db
+            .hold_ai_memory_conflict("key", "note.md", "hold-atomic", "different", 100)
+            .await
+            .is_err());
+        assert!(db.ai_memory_ledger().await.unwrap().is_empty());
+        assert!(db
+            .get_memory_detail("hold-atomic")
+            .await
+            .unwrap()
+            .unwrap()
+            .on_hold
+            .is_none());
+        assert_eq!(
+            db.get_page_source_revision("hold-page").await.unwrap(),
+            revision
+        );
+        let conn = db.conn.lock().await;
+        conn.execute_batch(&format!("DROP TRIGGER {trigger}"))
+            .await
+            .unwrap();
+    }
+    db.hold_ai_memory_conflict("key", "note.md", "hold-atomic", "different", 100)
+        .await
+        .unwrap();
+    assert!(
+        matches!(&db.ai_memory_ledger().await.unwrap()[0].decided, Decided::Conflict { held: Some(id) } if id == "hold-atomic")
+    );
+    assert_eq!(
+        db.get_page_source_revision("hold-page").await.unwrap(),
+        revision + 1
+    );
+    assert_eq!(
+        db.get_page("hold-page")
+            .await
+            .unwrap()
+            .unwrap()
+            .stale_reason
+            .as_deref(),
+        Some("source_updated")
+    );
+    // Another import can record the same hold without rewriting the point.
+    db.hold_ai_memory_conflict("second", "other.md", "hold-atomic", "different", 101)
+        .await
+        .unwrap();
+    assert_eq!(db.ai_memory_ledger().await.unwrap().len(), 2);
+    db.clear_page_staleness("hold-page").await.unwrap();
+    db.release_hold("hold-atomic").await.unwrap();
+    assert_eq!(
+        db.get_page_source_revision("hold-page").await.unwrap(),
+        revision + 2
+    );
+    assert_eq!(
+        db.get_page("hold-page")
+            .await
+            .unwrap()
+            .unwrap()
+            .stale_reason
+            .as_deref(),
+        Some("source_updated")
     );
 }
 
@@ -13101,8 +13240,18 @@ async fn test_accept_pending_revision() {
     };
     db.upsert_documents(vec![revision]).await.unwrap();
 
+    db.hold_memory("accept_target", "contradicted", 100)
+        .await
+        .unwrap();
     // Accept the revision
     db.accept_pending_revision("accept_target").await.unwrap();
+    assert!(db
+        .get_memory_detail("accept_target")
+        .await
+        .unwrap()
+        .unwrap()
+        .on_hold
+        .is_none());
 
     // Revision should now be visible and confirmed
     let mems = db.list_memories(None, None, None, None, 100).await.unwrap();
@@ -60470,4 +60619,29 @@ async fn an_unreadable_document_is_finished_with_its_reason_and_listed() {
             .unwrap(),
         0
     );
+}
+
+#[tokio::test]
+async fn held_point_excludes_its_episode_from_search() {
+    let (db, _dir) = test_db().await;
+    db.upsert_documents(vec![RawDocument {
+        source: "memory".into(),
+        source_id: "held_episode_parent".into(),
+        title: "Release".into(),
+        content: "The release uses a queue".into(),
+        last_modified: 1,
+        memory_type: Some("fact".into()),
+        ..Default::default()
+    }])
+    .await
+    .unwrap();
+    {
+        let conn = db.conn.lock().await;
+        conn.execute("INSERT INTO memories (id,content,source,source_id,title,chunk_index,last_modified,chunk_type,episode_of) VALUES ('held-episode-row','quartz release details','episode','held_episode_parent','Release',0,1,'text','held_episode_parent')", ()).await.unwrap();
+    }
+    assert!(!db.search_episodes("quartz", 10).await.unwrap().is_empty());
+    db.hold_memory("held_episode_parent", "A tool disagrees", 100)
+        .await
+        .unwrap();
+    assert!(db.search_episodes("quartz", 10).await.unwrap().is_empty());
 }

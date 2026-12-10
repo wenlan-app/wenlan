@@ -465,15 +465,60 @@ async fn decide_and_write(
                     counts.already += 1;
                     let candidate = &k.candidates[with];
                     match candidate.kind {
-                        CandidateKind::Point => Decided::Same {
-                            id: candidate.id.clone(),
-                        },
-                        CandidateKind::Page => Decided::Already,
+                        CandidateKind::Point => {
+                            let id = candidate.id.clone();
+                            if let Some(modified) = k.fresh.memory.modified {
+                                if db
+                                    .served_before(&id, k.fresh.memory.tool.as_str(), modified)
+                                    .await
+                                    .map_err(|e| e.to_string())?
+                                {
+                                    Decided::Echo { id }
+                                } else {
+                                    Decided::Same { id }
+                                }
+                            } else {
+                                Decided::Same { id }
+                            }
+                        }
+                        CandidateKind::Page | CandidateKind::Document => Decided::Already,
                     }
                 }
                 Verdict::Conflict => {
                     counts.conflicts += 1;
-                    Decided::Conflict
+                    Decided::Conflict { held: None }
+                }
+                Verdict::ConflictWith { with } => {
+                    counts.conflicts += 1;
+                    let candidate = &k.candidates[with];
+                    let held = if candidate.kind == CandidateKind::Point {
+                        let tool = match k.fresh.memory.tool {
+                            MemoryTool::ClaudeCode => "Claude Code",
+                            MemoryTool::Codex => "Codex",
+                        };
+                        let reason = format!(
+                            "{} remembers it differently: {}",
+                            tool,
+                            k.fresh.memory.text.chars().take(200).collect::<String>()
+                        );
+                        match db
+                            .hold_ai_memory_conflict(
+                                &k.fresh.key,
+                                &k.fresh.memory.path.to_string_lossy(),
+                                &candidate.id,
+                                &reason,
+                                chrono::Utc::now().timestamp(),
+                            )
+                            .await
+                        {
+                            Ok(()) => continue,
+                            Err(wenlan_core::WenlanError::NotFound(_)) => None,
+                            Err(e) => return Err(e.to_string()),
+                        }
+                    } else {
+                        None
+                    };
+                    Decided::Conflict { held }
                 }
             };
             note(db, &k.fresh, decided).await?;
@@ -519,7 +564,11 @@ async fn candidates(
     // against it would count the copy as agreeing with an old decision.
     for point in crate::memory_routes::current_only(points) {
         out.push(Candidate {
-            kind: CandidateKind::Point,
+            kind: if point.source == "memory" {
+                CandidateKind::Point
+            } else {
+                CandidateKind::Document
+            },
             id: point.source_id,
             title: point.title,
             text: point.content,

@@ -65,6 +65,9 @@ fn table_text(resp: &ListMemoriesResponse, more: bool) -> String {
         };
         let mtype = m.memory_type.as_deref().unwrap_or("-");
         let _ = writeln!(out, "  {} [{}] {}", m.source_id, mtype, title_disp);
+        if let Some(reason) = &m.on_hold {
+            let _ = writeln!(out, "    On hold: {reason}. To settle it, confirm the point to keep it, save a correction that replaces it, or forget it.");
+        }
     }
     if more {
         out.push_str("There are more. Add --limit <number> to see more of them.\n");
@@ -99,10 +102,11 @@ mod tests {
             "source_id": "mem_1", "title": "Use pnpm", "source": "memory", "url": null,
             "chunk_count": 1, "last_modified": 0, "summary": null, "memory_type": "fact",
             "source_agent": null, "confidence": null, "confirmed": true, "stability": null,
-            "pinned": false
+            "pinned": false, "on_hold": "Codex remembers it differently: use npm"
         }]}))
         .unwrap();
         let text = table_text(&one, true);
+        assert!(text.contains("On hold: Codex remembers it differently: use npm. To settle it, confirm the point to keep it, save a correction that replaces it, or forget it."));
         assert!(
             text.ends_with("There are more. Add --limit <number> to see more of them.\n"),
             "{text}"

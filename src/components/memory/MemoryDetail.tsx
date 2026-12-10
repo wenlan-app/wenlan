@@ -12,6 +12,7 @@ import {
   listAllTags,
   search,
   updateMemory,
+  confirmMemory,
   reclassifyMemory,
   pinMemory,
   unpinMemory,
@@ -249,7 +250,7 @@ export default function MemoryDetail({
   };
 
   const confirmMutation = useMutation({
-    mutationFn: ({ id, confirmed }: { id: string; confirmed: boolean }) => updateMemory(id, undefined, undefined, confirmed),
+    mutationFn: ({ id, confirmed }: { id: string; confirmed: boolean }) => confirmMemory(id, confirmed),
     onSuccess: async (_result, { id }) => {
       await Promise.all([
         ["memoryDetail", id], ["memory-revisions", id], ["memories"], ["knowledge-graph"], ["memoryStats"],
@@ -567,6 +568,7 @@ export default function MemoryDetail({
       <section className="memory-detail-reading reading-surface" aria-label={t("memoryDetail.readingLabel")}>
         <h2 className="sr-only">{title}</h2>
 
+        {memory.on_hold && <p role="status">{t("memoryDetail.onHold")}</p>}
         {memory.memory_type === "recap" ? (
           <div className="memory-detail-body-text"><ContentRenderer content={memory.content} structuredFields={memory.structured_fields} variant="detail" /></div>
         ) : (
@@ -617,12 +619,12 @@ export default function MemoryDetail({
       <PageInfoDrawer docked inspector focusOnOpen={false} returnFocusRef={infoToggleRef} open={infoOpen && fetchedMemory !== null} onClose={() => setInfoOpen(false)} title={t("knowledgeContext.memoryPanel")} closeLabel={t("common.close")}>
         <DetailInfoContent className="memory-detail-context-content">
           {!isConversationText && <InfoAction
-            label={t(isConfirmed ? "infoActions.contentConfirmed" : "infoActions.confirmContent")}
+            label={t(isConfirmed && !memory.on_hold ? "infoActions.contentConfirmed" : "infoActions.confirmContent")}
             description={t(contentBusy ? "infoActions.saveMemoryFirst" : isConfirmed ? "infoActions.contentConfirmedHint" : "infoActions.confirmContentHint")}
             showDescription={!isConfirmed}
             active={isConfirmed}
             pending={confirmMutation.isPending}
-            disabled={isConfirmed || contentBusy || revisionPending || deleteMutation.isPending}
+            disabled={(isConfirmed && !memory.on_hold) || contentBusy || revisionPending || deleteMutation.isPending}
             error={confirmMutation.isError && confirmMutation.variables?.id === sourceId ? t("infoActions.saveError") : undefined}
             onClick={() => { void (contentFlushRef.current?.() ?? Promise.resolve(true)).then(saved => { if (saved) confirmMutation.mutate({ id: sourceId, confirmed: true }); }); }}
           />}

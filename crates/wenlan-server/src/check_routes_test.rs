@@ -292,3 +292,34 @@ async fn ux_chat_6_every_ai_tool_gets_the_same_reminder_from_wenlan() {
     assert_eq!(answers[0].source.memory_id, answers[1].source.memory_id);
     assert_eq!(answers[0].decided_on, answers[1].decided_on);
 }
+
+#[tokio::test]
+async fn held_pinned_decision_remains_listed_but_leaves_context() {
+    let _on = check_setting(true).await;
+    let (state, db, _tmp) = state_with_db().await;
+    store(
+        &db,
+        "held_decision",
+        "decision",
+        "Use libSQL for entity storage.",
+    )
+    .await;
+    db.pin_memory("held_decision").await.unwrap();
+    db.hold_memory("held_decision", "A tool disagrees", 100)
+        .await
+        .unwrap();
+    let pinned = db.list_pinned_memories().await.unwrap();
+    assert!(pinned
+        .iter()
+        .any(|m| m.source_id == "held_decision" && m.on_hold.is_some()));
+    let (status, json) = call(
+        &state,
+        "POST",
+        "/api/check/context",
+        Some(serde_json::json!({"prompt": "Should entity storage use libSQL?"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    let context: ChatContextResponse = serde_json::from_value(json).unwrap();
+    assert!(context.decisions.is_empty());
+}

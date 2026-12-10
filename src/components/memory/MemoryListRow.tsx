@@ -145,6 +145,7 @@ export default function MemoryListRow({
               variant="card"
             />
           </button>
+          {memory.on_hold && <p role="status">{t("memoryDetail.onHold", { reason: memory.on_hold })}</p>}
           {/* Archive-superseded: kept visible but muted, so say why. Opacity
               alone is overloaded here, so the row needs words too. */}
           {(isConversationText || memory.domain || memory.pinned || memory.is_archived) && (

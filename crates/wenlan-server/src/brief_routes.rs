@@ -297,6 +297,16 @@ pub async fn handle_read_brief(
         wenlan_core::db::sessions::session_read_space_of(Some(&space)).into(),
     );
 
+    if let Some(related) = &related_context {
+        let ids = related
+            .results
+            .iter()
+            .filter(|r| r.source == "memory")
+            .map(|r| r.source_id.clone())
+            .collect::<Vec<_>>();
+        crate::memory_routes::record_served_points(&db, &headers, None, &ids).await;
+    }
+
     Ok(PageResponse::Local(BriefReadResponse {
         state: BriefReadState::Ready,
         space: Some(space),
