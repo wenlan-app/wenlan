@@ -1964,8 +1964,7 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   Everywhere ones only with access to the whole team library, a Space's
   only with access to that Space; stopping a share makes it gone for them.
   How they reach teammates' AI tools is UX-SKILL-SHARE-2; the web Skills
-  page is UX-SKILL-SHARE-3; teammates' offers come later (UX-RULE-SHARE-4..5
-  for rules). Tests
+  page is UX-SKILL-SHARE-3; teammates' offers are UX-SKILL-SHARE-4. Tests
   `share_round_trip_reaches_members_and_stops`,
   `space_skills_reach_only_its_readers`,
   `a_skill_a_team_may_not_receive_is_refused`,
@@ -2054,6 +2053,51 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   `TeamSkills.test.tsx` and `live-invoke.web.test.ts`,
   `ux_skill_share_3_the_tool_scan_leaves_out_only_folders_placed_for_a_team`
   and `received_marks_a_held_project_skill_only_for_its_repository`.
+- **UX-SKILL-SHARE-4** `shipped` On a teammate's computer, the person or
+  their AI tool offers the team's owner a change to a skill the team
+  shares, as the skill's whole new copy: `wenlan team skills offer NAME
+  [--from FOLDER] [--team NAME|ADDRESS]` in the terminal, or the MCP tool
+  `offer_team_skill_change` (`name`, optional `files` and `team`). With no
+  files the copy is the person's own skill of that name, else the team's
+  copy they changed in an AI tool's skills folder; none, or several changed
+  copies that differ, is refused with the step to change one or name the
+  folder. An AI tool is not refused: its offer goes as the person's AI tool
+  (the owner sees "Offered by Amy's AI tool"). Shared skills stay text
+  only: the copy is checked as a share is (a file that can run, another
+  kind of file, an unsafe path, hidden characters, extra settings, a line
+  that looks like a password or key, more than the limits), on the
+  member's computer before anything is sent and again on the team server,
+  and each refusal is one fixed sentence that ends with the person's own
+  next step. The offer names the team's copy this computer last received;
+  one on a copy that changed since is refused and carries the team's copy
+  now. A newer offer replaces the same member's open one. Sent, the
+  terminal says "Sent. Acme's owner decides" and how to take it back
+  (`wenlan team skills offer --withdraw ID`); the tool says only the owner
+  can accept it. `wenlan team rules received` lists the person's own skill
+  offers and where each stands. On the team server a member's own key may
+  send only these offers and take one back (as for rules); an AI tool's own
+  key may not. On the computer that hosts the team, an offer is answered to
+  share there instead. The owner answers as a person: `wenlan team skills
+  shared` lists each waiting change with who offers it and each file before
+  and after, and `wenlan team skills decide ID --accept|--not-now` asks
+  once at a terminal; on the web Skills page each is a team tile ("Change
+  to NAME", the team chip and who offers it) before the other team tiles,
+  whose tab shows each file now and after with Accept and Not now, says
+  what the answer did, and on a refusal gives the terminal command. A
+  change offered on a copy that changed since shows only Not now, with the
+  reason. Accept makes the offered copy the team's copy, which teammates
+  get at their next sync; the owner's own skill stays as it is. Tests
+  `UX-SKILL-SHARE-4` in `TeamSkills.test.tsx` and `live-invoke.web.test.ts`,
+  `ux_skill_share_4_offer_replace_and_accept`,
+  `ux_skill_share_4_refusals_write_nothing`,
+  `ux_skill_share_4_not_now_withdraw_and_stale_accept`,
+  `ux_skill_share_4_a_skill_offer_names_the_received_version_and_screens_first`,
+  `ux_skill_share_4_a_stale_skill_offer_carries_the_team_copy_now`,
+  `ux_skill_share_4_a_member_key_offers_a_skill_change_and_the_owner_accepts`,
+  `only_the_offer_paths_open_to_a_member_key`,
+  `ux_skill_share_4_team_skills_offer_goes_as_the_person_or_their_ai_tool`,
+  `ux_skill_share_4_received_lists_own_skill_offers`, and the
+  `ux_skill_share_4` tests in `team_skill_offer_tool_tests.rs`.
 - **UX-SKILL-10** `shipped` A rule the person writes themselves counts at
   once, with no model and no accept. On a page in a folder named Rules (規則,
   规则; any depth, any app language), each top-level bullet the person wrote is

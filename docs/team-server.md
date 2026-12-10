@@ -20,6 +20,8 @@ Cy's AI tool     ──┘   /team/v1, /mcp  └── team-spaces/<Space>/
   accepts it or says not now (see *Team rules*, below). A member offers from
   their terminal (`wenlan team rules offer`) or their AI tool
   (`offer_team_rule_change`); offering from the app comes in a later step.
+  A change to a skill the team shares is offered the same way
+  (`wenlan team skills offer`, `offer_team_skill_change`).
 - **AI-tool-only members** (no Wenlan installed) open their invite link in a
   browser. It shows the server address and setup for Claude Code, Codex and
   Cursor. What their AI tool changes is recorded as theirs ("Cy's AI tool").
@@ -46,6 +48,8 @@ It serves only:
 | `GET /team/v1/library/rules` | the team's approved Rules pages the member can read, and where each of their own offers stands |
 | `POST /team/v1/library/rules/offers` | a member offers new text for one of those Rules pages; it waits for the owner |
 | `POST /team/v1/library/rules/offers/{id}/withdraw` | a member takes back their own offer still waiting |
+| `POST /team/v1/library/skills/offers` | a member offers a new copy of a skill the team shares with them; it waits for the owner |
+| `POST /team/v1/library/skills/offers/{id}/withdraw` | a member takes back their own skill offer still waiting |
 | `PUT /team/v1/spaces/{space}/versions/{page}/{sha}.wlv` | refused for members once the team library is on; Rules proposals for a hosted Space still go through (the older way; team-library members offer changes with the route above) |
 | `/mcp`, `/mcp/{space}` | MCP for AI tools, pinned to that Space |
 | `/app`, `/auth/…`, `/team/v1/account/…` | with sign-in on (see *Sign in with Google or GitHub*): the team's pages in a browser, signing in, a member's own AI tools |
@@ -56,7 +60,8 @@ A member can only see the Spaces given to them and can read the published pages
 the team library opens to them. Page uploads through the legacy versions route
 are refused once the team library is on; Rules proposals for a hosted Space
 still go through. Team-library members offer Rules changes through
-`/team/v1/library/rules/offers` instead. A member key may change nothing in
+`/team/v1/library/rules/offers` instead, and skill changes through
+`/team/v1/library/skills/offers`. A member key may change nothing in
 the team library except sending those offers and taking one back; every
 other team-library change needs a person's signed-in browser session, and an
 AI tool's own key reaches no team-library route.
@@ -354,6 +359,46 @@ them, with no review (UX-SKILL-SHARE-2):
   leaves the team, Wenlan takes out only what it placed and only when it is
   unchanged. A copy the person changed stays as theirs; one changed while
   still shared is left alone with the step to get the team's copy back.
+
+#### A teammate offers a change to a shared skill
+
+A member can offer the owner a new copy of a skill the team shares with
+them (UX-SKILL-SHARE-4): `wenlan team skills offer ship` on their own
+computer sends their own skill of that name, else the team's copy they
+changed in an AI tool's skills folder (several changed copies must be
+alike), and `--from FOLDER` sends the folder they name instead; `--team
+NAME` picks the team when they are on more than one. Their AI tool sends
+the same with the MCP tool `offer_team_skill_change` (the name, and the
+files when it has them); it goes as their AI tool. The offer names the
+team's copy this computer last received
+(`POST /team/v1/library/skills/offers`), and nothing changes until the
+owner accepts it.
+
+The offered copy is checked the way a share is, on the member's computer
+and again on the team server: only text skills, within the same limits,
+with no file that can run, hidden characters, extra settings or a line
+that looks like a password or key. The server refuses, and writes nothing,
+when the team shares no skill of that name the member may read (the same
+"not found" for both), when the team's copy changed since (the answer
+carries the team's copy now, to make the change on), when the copy is the
+team's already, or when the place would hold more than it may. A newer
+offer by the same member on the same skill replaces their earlier one
+still waiting; the same copy again answers the same offer. A member's own
+key may send these offers and take one back
+(`POST /team/v1/library/skills/offers/{id}/withdraw`); an AI tool's own key
+is refused. `wenlan team rules received` lists the member's own skill offers
+and where each stands. The computer that hosts the team changes its skills
+with `wenlan team skills share` instead.
+
+On the host, `wenlan team skills shared` lists each waiting change: who
+offers it, which skill and where, and each file before and after; `wenlan
+team skills decide ID --accept` makes the offered copy the team's copy and
+`--not-now` sets it aside. The web Skills page shows each as a team tile
+with Accept and Not now. A change offered on a copy that changed since can
+only be set aside. Accepting changes the team's copy only, never the
+owner's own skill; after it, an edit the owner saves through Wenlan no
+longer replaces the team's copy by itself, and sharing again sends the
+owner's copy.
 
 A member can offer a change to a team Rules page they can read (read access
 is enough): the team-wide page with access to the whole team library, a
