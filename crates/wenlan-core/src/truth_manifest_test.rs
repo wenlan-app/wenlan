@@ -389,11 +389,11 @@ fn manifest_counts_match_the_spec() {
     // person-key Remote Link status, reload, stop, test and notice routes bring it to 463.
     // The team owner's shared Rules read, share and take back bring it to 466.
     // The team Rules a teammate's computer received bring it to 467, and
-    // its switch for one team's Everywhere rules to 468. Two personal skill
-    // share/Undo receipts and one Bring in rule Undo bring it to 471.
+    // its switch for one team's Everywhere rules to 468. Three personal skill
+    // share/Undo/dismiss receipts and one Bring in rule Undo bring it to 472.
     assert_eq!(
         HTTP_READERS.len(),
-        471,
+        472,
         "registered (method, path, handler) triples"
     );
     // 61 tools with the read-only `list_skills` and `search_skills`; 63
@@ -409,7 +409,7 @@ fn manifest_counts_match_the_spec() {
     let entries: Vec<_> = runtime_entries().collect();
     assert_eq!(
         entries.len(),
-        483, // Previous 480 plus two personal skill share/Undo routes and one Bring in rule Undo.
+        484, // Previous 480 plus three personal skill share/Undo/dismiss routes and one Bring in rule Undo.
         "(builder, method, path) runtime entries"
     );
     assert_eq!(
@@ -417,7 +417,7 @@ fn manifest_counts_match_the_spec() {
             .iter()
             .filter(|(b, _, _)| *b == Builder::Main)
             .count(),
-        466, // Previous 463 plus two personal skill share/Undo routes and one Bring in rule Undo.
+        467, // Previous 463 plus three personal skill share/Undo/dismiss routes and one Bring in rule Undo.
         "main builder entries"
     );
     assert_eq!(
@@ -631,7 +631,7 @@ fn marker_shape_allowlist_is_fail_closed() {
             .iter()
             .filter(|r| r.marker_shape == MarkerShape::None)
             .count(),
-        461 // Previous 458 plus two personal skill share/Undo receipts and one Bring in rule Undo. No page markers.
+        462 // Previous 458 plus three personal skill share/Undo/dismiss receipts and one Bring in rule Undo. No page markers.
     );
 }
 

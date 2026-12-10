@@ -1113,7 +1113,7 @@ impl std::fmt::Display for UnsupportedRulesyncState {
 
 impl std::error::Error for UnsupportedRulesyncState {}
 
-#[derive(Default)]
+#[derive(Debug, Default)]
 struct BroughtInRuleNotes {
     moved_tools: Vec<String>,
     stayed_local_tools: Vec<String>,
@@ -1209,23 +1209,76 @@ fn apply_brought_in_rule_defaults(
                     .any(|when| read_when_needed_pointer_matches(line, when))
             })
             .collect::<String>();
-        // Core has already parsed read-when-needed directives when this
-        // source was chosen. Keep that parsed text. Only add the canonical
-        // source when another referenced file won source selection instead.
-        let canonical_selected = canonical.lines().any(|line| {
-            !line.trim().is_empty()
-                && adoption
-                    .shared
+        let canonical_lines = canonical
+            .lines()
+            .filter(|line| !line.trim().is_empty())
+            .collect::<Vec<_>>();
+        let current_lines = adoption
+            .shared
+            .lines()
+            .map(str::trim)
+            .collect::<BTreeSet<_>>();
+        let current_ordered = adoption
+            .shared
+            .lines()
+            .filter(|line| !line.trim().is_empty())
+            .map(str::trim)
+            .collect::<Vec<_>>();
+        let canonical_ordered = canonical_lines
+            .iter()
+            .map(|line| line.trim())
+            .collect::<Vec<_>>();
+        let already_shared = canonical_ordered.is_empty()
+            || current_ordered
+                .windows(canonical_ordered.len())
+                .any(|window| window == canonical_ordered);
+        if !already_shared {
+            // Core can replace a followed pointer with a read-when-needed
+            // item. Only treat the selected source as parsed when *every*
+            // missing canonical line is such a pointer, backed by its item.
+            // An unrelated pointer cannot hide a distinct canonical rule.
+            let mut ordered_current = current_ordered.iter();
+            let parsed_source = canonical_lines.iter().all(|line| {
+                if !current_lines.contains(line.trim())
+                    && pointer_line_backed_by_items(
+                        line,
+                        &adoption.read_when_needed,
+                        &adoption.shared,
+                    )
+                {
+                    true
+                } else {
+                    ordered_current.any(|current| *current == line.trim())
+                }
+            });
+            if !parsed_source {
+                // A read-when-needed item can belong to any imported source, so
+                // its presence cannot prove the canonical source was selected.
+                // Merge plain lines. Refuse a structured overlap whose boundaries
+                // cannot be reconstructed without changing the person's Markdown.
+                let overlaps = canonical_lines
+                    .iter()
+                    .any(|line| current_lines.contains(line.trim()));
+                let structured = canonical
                     .lines()
-                    .any(|shared| shared.trim() == line.trim())
-        }) || (!adoption.read_when_needed.is_empty()
-            && adoption.shared.trim().is_empty());
-        if !canonical_selected {
-            adoption.shared =
-                wenlan_core::rulesync_personal::join_text(&canonical, &adoption.shared);
+                    .chain(adoption.shared.lines())
+                    .any(|line| {
+                        let line = line.trim_start();
+                        line.starts_with(['#', '-', '*', '+', '>'])
+                            || line.starts_with("```")
+                            || line.starts_with("~~~")
+                    });
+                ensure!(
+                !overlaps || !structured,
+                "Imported shared rules overlap as Markdown. Reconcile those files before Bring in."
+            );
+                let other =
+                    wenlan_core::rulesync_adopt::without_shared(&canonical, &adoption.shared);
+                adoption.shared = wenlan_core::rulesync_personal::join_text(&canonical, &other);
+            }
         }
         for overlay in adoption.overlays.values_mut() {
-            *overlay = wenlan_core::rulesync_adopt::without_shared(&canonical, overlay);
+            *overlay = without_exact_imported_shared_block(&canonical, overlay);
         }
     }
 
@@ -1382,6 +1435,7 @@ fn apply_brought_in_rule_defaults(
             continue;
         };
         let mut protected = BTreeSet::new();
+        let mut occurrences = BTreeMap::<String, usize>::new();
         let imported_remaining = RefCell::new(
             imported_lines_by_tool
                 .get(&target)
@@ -1421,14 +1475,46 @@ fn apply_brought_in_rule_defaults(
                 }
             })
         {
+            let raw = line.trim_end_matches(['\r', '\n']).to_owned();
+            let ordinal = occurrences.entry(raw).or_default();
+            *ordinal += 1;
             if reason.is_some() {
-                protected.extend(rulesync_layers::repeated_shared_rule_keys(line, &shared));
+                if let Some(key) =
+                    rulesync_layers::repeated_shared_rule_key_at(line, &shared, *ordinal)
+                {
+                    protected.insert(key);
+                }
             }
         }
         let cleaned = rulesync_layers::remove_repeated_shared_lines(&overlay, &shared, &protected)?;
         adoption.overlays.insert(target, cleaned);
     }
     Ok(notes)
+}
+
+fn without_exact_imported_shared_block(shared: &str, tool: &str) -> String {
+    if shared.is_empty() {
+        return tool.to_owned();
+    }
+    let eligible = rulesync_layers::standalone_rule_lines(tool);
+    for (at, _) in tool.match_indices(shared) {
+        if at != 0 && tool.as_bytes()[at - 1] != b'\n' {
+            continue;
+        }
+        let end = at + shared.len();
+        if end < tool.len() && !shared.ends_with('\n') && tool.as_bytes()[end] != b'\n' {
+            continue;
+        }
+        let first = tool[..at].bytes().filter(|byte| *byte == b'\n').count();
+        let count = shared.lines().count();
+        if eligible
+            .get(first..first + count)
+            .is_some_and(|lines| lines.iter().all(|line| *line))
+        {
+            return format!("{}{}", &tool[..at], &tool[end..]);
+        }
+    }
+    tool.to_owned()
 }
 
 fn is_read_when_needed_pointer_line(line: &str) -> bool {
@@ -1441,6 +1527,36 @@ fn read_when_needed_pointer_matches(line: &str, when: &str) -> bool {
         && line.split_once(':').is_some_and(|(actual, _)| {
             actual.trim().trim_start_matches(['-', '*', '+']).trim() == when
         })
+}
+
+fn pointer_line_backed_by_items(
+    line: &str,
+    items: &BTreeMap<String, wenlan_core::rulesync_personal::ReadWhenNeeded>,
+    parsed_shared: &str,
+) -> bool {
+    let lower = line.to_ascii_lowercase();
+    if items.is_empty() || !(lower.contains("read ") || lower.contains("see ")) {
+        return false;
+    }
+    let mut paths = line.match_indices(".md").peekable();
+    if paths.peek().is_none() {
+        return false;
+    }
+    let mut last_end = 0;
+    for (at, _) in paths {
+        let stem = line[..at]
+            .rsplit(|ch: char| !ch.is_ascii_alphanumeric() && ch != '-' && ch != '_')
+            .next()
+            .unwrap_or_default();
+        if !items.contains_key(stem) {
+            return false;
+        }
+        last_end = at + 3;
+    }
+    let trailing = line[last_end..].trim_matches(|ch: char| {
+        ch.is_whitespace() || matches!(ch, '.' | ',' | ';' | ':' | '`' | ')' | ']')
+    });
+    trailing.is_empty() || parsed_shared.contains(trailing)
 }
 
 /// Keep the stale `# Shared` Markdown section from another tool local when
@@ -1469,7 +1585,7 @@ fn reproject_brought_in_rule_files(adoption: &mut Adoption, home: &Path) -> Resu
         let Some(file) = adoption.files.get_mut(path) else {
             continue;
         };
-        let text = master.rule_text(target.id, &[], home)?;
+        let text = master.rule_text(target.id, crate::skill_grow::AUTHORED_ONLY, home)?;
         file.after = if matches!(file.before, AdoptionEntry::Missing) && text.trim().is_empty() {
             AdoptionEntry::Missing
         } else {

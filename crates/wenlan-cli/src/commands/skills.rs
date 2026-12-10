@@ -175,6 +175,10 @@ pub async fn run_skills(
             })
         }
         SkillsCmd::UndoShare { name } => {
+            require_undo_share_terminal(
+                std::io::stdin().is_terminal(),
+                std::io::stdout().is_terminal(),
+            )?;
             let undone = personal_skill_client(client)?
                 .undo_skill_share(&name)
                 .await
@@ -257,6 +261,14 @@ fn personal_skill_client(client: &WenlanClient) -> Result<WenlanClient> {
         "WENLAN_SPACE limits this terminal to one Space. Run personal skill commands without WENLAN_SPACE."
     );
     WenlanClient::for_local_rules()
+}
+
+fn require_undo_share_terminal(stdin_is_terminal: bool, stdout_is_terminal: bool) -> Result<()> {
+    ensure!(
+        stdin_is_terminal && stdout_is_terminal,
+        "Only you can undo a skill share. Run this command in your own terminal, or use the Wenlan app."
+    );
+    Ok(())
 }
 
 fn skill_save_request(args: SaveSkillArgs) -> Result<SaveSkillRequest> {
@@ -1697,6 +1709,9 @@ mod tests {
 
         let parsed = SkillsInput::try_parse_from(["skills", "undo-share", "example"]).unwrap();
         assert!(matches!(parsed.command, SkillsCmd::UndoShare { name } if name == "example"));
+        assert!(require_undo_share_terminal(false, true).is_err());
+        assert!(require_undo_share_terminal(true, false).is_err());
+        assert!(require_undo_share_terminal(true, true).is_ok());
         let held = HeldSkillsList {
             skills: vec![HeldSkillSummary {
                 name: "example".into(),

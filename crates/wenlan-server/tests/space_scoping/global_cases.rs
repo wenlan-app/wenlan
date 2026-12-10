@@ -392,6 +392,7 @@ pub async fn global_routes_enforce_scope_contracts() {
         (Method::Post, "/api/skills/registry/save"),
         (Method::Post, "/api/skills/registry/share"),
         (Method::Post, "/api/skills/registry/share/undo"),
+        (Method::Post, "/api/skills/registry/share/dismiss"),
         (Method::Get, "/api/skills/registry/proposals"),
         (Method::Post, "/api/skills/registry/review"),
         (Method::Post, "/api/rules/web/suggest"),
@@ -406,6 +407,9 @@ pub async fn global_routes_enforce_scope_contracts() {
                 Some(serde_json::json!({"action":"withdraw","item_id":"fixture"}))
             }
             "/api/rules/personal/apply" => Some(serde_json::json!({"plan_id":"fixture"})),
+            "/api/skills/registry/share"
+            | "/api/skills/registry/share/undo"
+            | "/api/skills/registry/share/dismiss" => Some(serde_json::json!({"name":"fixture"})),
             // No verified app name: refused before any Space or rules read.
             "/api/rules/web/suggest" => {
                 Some(serde_json::json!({"kind":"rules","block":"- fixture","base_version":""}))
@@ -429,6 +433,12 @@ pub async fn global_routes_enforce_scope_contracts() {
             "personal setup route ran without the person's key: {uri} -> {}",
             baseline.0
         );
+        if uri.starts_with("/api/skills/registry/share") {
+            assert!(
+                String::from_utf8_lossy(&baseline.1).contains("skills_need_the_person"),
+                "share route did not enforce the person gate: {uri}"
+            );
+        }
         let selected = response_parts(
             fixture
                 .send(http_method, uri, body, Some("missing-space"))

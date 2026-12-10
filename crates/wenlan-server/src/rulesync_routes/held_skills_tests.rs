@@ -893,6 +893,7 @@ fn ux_skill_42_kimi_code_and_desktop_bundle_copies_share_the_owned_skill_rows() 
             let folder = root.join(&copy);
             std::fs::create_dir_all(&folder).unwrap();
             std::fs::write(folder.join("SKILL.md"), skill_md(&copy, "Wenlan skill")).unwrap();
+            std::fs::write(folder.join(".wenlan-managed"), "test-version").unwrap();
         }
     }
 
@@ -919,6 +920,33 @@ fn ux_skill_42_kimi_code_and_desktop_bundle_copies_share_the_owned_skill_rows() 
             delivered.iter().map(String::as_str).collect::<Vec<_>>() == managed
         })
     }));
+}
+
+#[test]
+fn ux_skill_42_kimi_unmarked_copy_does_not_count_as_delivered() {
+    let home = tempfile::tempdir().unwrap();
+    let root = home.path().join(".agents/skills");
+    for (name, copy) in [("wenlan", "wenlan"), ("brief", "wenlan-brief")] {
+        let folder = root.join(copy);
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("SKILL.md"), skill_md(name, "Wenlan skill")).unwrap();
+        std::fs::write(folder.join(".wenlan-managed"), "test-version").unwrap();
+    }
+    let managed = managed_targets(home.path(), None, std::iter::empty());
+    assert_eq!(managed, ["kimi_code"]);
+    let mut held = Vec::new();
+    add_observed_wenlan_skills(home.path(), None, None, &managed, &mut held);
+    let mut summaries: Vec<_> = held.iter().map(|skill| skill.summary.clone()).collect();
+    std::fs::remove_file(root.join("wenlan-brief/.wenlan-managed")).unwrap();
+    place_on_disk_at(home.path(), None, None, &managed, &[], &mut summaries);
+    let brief = summaries
+        .iter()
+        .find(|skill| skill.name == "brief")
+        .unwrap();
+    assert!(!brief.shared, "an unmarked copy is not Wenlan delivery");
+    let mut fresh = Vec::new();
+    add_observed_wenlan_skills(home.path(), None, None, &managed, &mut fresh);
+    assert!(fresh.iter().all(|skill| skill.summary.name != "brief"));
 }
 
 #[test]

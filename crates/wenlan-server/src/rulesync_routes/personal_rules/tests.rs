@@ -6651,6 +6651,36 @@ fn ux_skill_51_bring_in_keeps_local_bullet_duplicates_and_undo_available() {
 }
 
 #[test]
+fn ux_skill_51_bring_in_keeps_two_protected_identical_occurrences() {
+    let fixture = Fixture::new();
+    fixture.write(SHARED_RULES, "- Use Claude Code's plan mode.\n");
+    fixture.write(
+        CLAUDE,
+        "@~/.agents/AGENTS.md\n* Use Claude Code's plan mode.\n* Use Claude Code's plan mode.\n",
+    );
+    let preview = fixture
+        .setup
+        .preview_adoption_using(fixture_rule_renderer, fixture_skill_renderer)
+        .unwrap();
+    fixture
+        .setup
+        .adopt_using(
+            &preview.token,
+            fixture_rule_renderer,
+            fixture_skill_renderer,
+        )
+        .unwrap();
+    fixture.sync_generated(&[]);
+    let manifest = fixture.setup.load().unwrap().unwrap();
+    assert_eq!(
+        manifest.master.overlays[CLAUDE_RULES]
+            .matches("* Use Claude Code's plan mode.")
+            .count(),
+        2
+    );
+}
+
+#[test]
 fn ux_skill_51_overlapping_import_sources_keep_canonical_unique_rules_once() {
     let fixture = Fixture::new();
     fixture.write(SHARED_RULES, "Shared line.\nCanonical unique line.\n");
@@ -6687,6 +6717,30 @@ fn ux_skill_51_overlapping_import_sources_keep_canonical_unique_rules_once() {
 }
 
 #[test]
+fn ux_skill_51_unrelated_pointer_does_not_hide_canonical_import_lines() {
+    let fixture = Fixture::new();
+    fixture.write(SHARED_RULES, "Shared line.\nCanonical unique line.\n");
+    fixture.write(".agents/other.md", "Shared line.\nOther unique line.\n");
+    fixture.write(CLAUDE, "@~/.agents/AGENTS.md\n@~/.agents/other.md\n");
+    let mut adoption = fixture.setup.discover_for_adoption(None).unwrap();
+    adoption.shared = "Shared line.\nOther unique line.\n".into();
+    adoption.read_when_needed.insert(
+        "unrelated".into(),
+        wenlan_core::rulesync_personal::ReadWhenNeeded {
+            when: "Open the unrelated page".into(),
+            body: "Unrelated body.\n".into(),
+            only: BTreeSet::new(),
+        },
+    );
+    apply_brought_in_rule_defaults(&mut adoption, None, &fixture.setup.home).unwrap();
+    assert!(
+        adoption.shared.contains("Canonical unique line."),
+        "{:?}",
+        adoption.shared
+    );
+}
+
+#[test]
 fn ux_skill_51_overlapping_structured_imports_are_refused_without_changing_files() {
     let fixture = Fixture::new();
     let canonical = "# Shared\nShared line.\nCanonical unique line.\n";
@@ -6701,4 +6755,30 @@ fn ux_skill_51_overlapping_structured_imports_are_refused_without_changing_files
     assert!(error.to_string().contains("Reconcile"), "{error}");
     assert_eq!(fixture.text(SHARED_RULES), canonical);
     assert_eq!(fixture.text(".agents/other.md"), other);
+}
+
+#[test]
+fn ux_skill_51_bring_in_keeps_matching_text_inside_a_code_fence() {
+    let fixture = Fixture::new();
+    fixture.write(SHARED_RULES, "echo hello\n");
+    let mut adoption = fixture.setup.discover_for_adoption(None).unwrap();
+    adoption
+        .overlays
+        .insert("codexcli".into(), "```sh\necho hello\n```\n".into());
+    apply_brought_in_rule_defaults(&mut adoption, None, &fixture.setup.home).unwrap();
+    assert!(adoption.overlays["codexcli"].contains("```sh\necho hello\n```"));
+}
+
+#[test]
+fn ux_skill_51_bring_in_preserves_canonical_line_order_and_repeats() {
+    let fixture = Fixture::new();
+    fixture.write(SHARED_RULES, "First.\nFirst.\nSecond.\n");
+    let mut adoption = fixture.setup.discover_for_adoption(None).unwrap();
+    adoption.shared = "Second.\nFirst.\n".into();
+    apply_brought_in_rule_defaults(&mut adoption, None, &fixture.setup.home).unwrap();
+    assert!(
+        adoption.shared.starts_with("First.\nFirst.\nSecond.\n"),
+        "{}",
+        adoption.shared
+    );
 }

@@ -256,6 +256,7 @@ pub(crate) fn remove_repeated_shared_lines(
     let ranges: Vec<_> = blocks.values().map(|block| block.range.clone()).collect();
     let mut output = String::with_capacity(text.len());
     let eligible = standalone_rule_lines(text);
+    let mut occurrences = BTreeMap::<String, usize>::new();
     let mut start = 0;
     for (index, line) in text.split_inclusive('\n').enumerate() {
         let end = start + line.len();
@@ -263,10 +264,17 @@ pub(crate) fn remove_repeated_shared_lines(
             .iter()
             .any(|range| range.start < end && start < range.end);
         let (key, bullet) = rule_line(line);
+        let raw = line.trim_end_matches(['\r', '\n']).to_owned();
+        let ordinal = occurrences.entry(raw.clone()).or_default();
+        *ordinal += 1;
         let matches = shared
             .get(&key)
             .is_some_and(|shared_bullet| bullet || *shared_bullet);
-        if managed || !eligible[index] || !matches || kept.contains(&rule_line_digest(&key)) {
+        if managed
+            || !eligible[index]
+            || !matches
+            || kept.contains(&rule_line_digest(&raw, *ordinal))
+        {
             output.push_str(line);
         }
         start = end;
@@ -276,19 +284,35 @@ pub(crate) fn remove_repeated_shared_lines(
 
 pub(crate) fn repeated_shared_rule_keys(text: &str, shared: &str) -> BTreeSet<String> {
     let shared = shared_rule_lines(shared);
-    markdown_rule_lines(text)
-        .into_iter()
-        .filter_map(|(key, bullet)| {
+    let mut occurrences = BTreeMap::<String, usize>::new();
+    text.split_inclusive('\n')
+        .filter_map(|line| {
+            let (key, bullet) = rule_line(line);
+            let raw = line.trim_end_matches(['\r', '\n']).to_owned();
+            let ordinal = occurrences.entry(raw.clone()).or_default();
+            *ordinal += 1;
             shared
                 .get(&key)
                 .is_some_and(|shared_bullet| bullet || *shared_bullet)
-                .then(|| rule_line_digest(&key))
+                .then(|| rule_line_digest(&raw, *ordinal))
         })
         .collect()
 }
 
-fn rule_line_digest(key: &str) -> String {
-    hex::encode(Sha256::digest(key.as_bytes()))
+pub(crate) fn repeated_shared_rule_key_at(
+    line: &str,
+    shared: &str,
+    ordinal: usize,
+) -> Option<String> {
+    let (key, bullet) = rule_line(line);
+    shared_rule_lines(shared)
+        .get(&key)
+        .is_some_and(|shared_bullet| bullet || *shared_bullet)
+        .then(|| rule_line_digest(line.trim_end_matches(['\r', '\n']), ordinal))
+}
+
+fn rule_line_digest(raw: &str, ordinal: usize) -> String {
+    hex::encode(Sha256::digest(format!("{raw}\0{ordinal}").as_bytes()))
 }
 
 fn shared_rule_lines(text: &str) -> BTreeMap<String, bool> {
@@ -304,7 +328,7 @@ fn shared_rule_lines(text: &str) -> BTreeMap<String, bool> {
 
 // Only single, top-level lines can be removed without changing a larger
 // Markdown item or code block. Keep the original bytes for every other line.
-fn standalone_rule_lines(text: &str) -> Vec<bool> {
+pub(crate) fn standalone_rule_lines(text: &str) -> Vec<bool> {
     let lines: Vec<_> = text.lines().collect();
     let mut fence: Option<(char, usize)> = None;
     let mut eligible = Vec::with_capacity(lines.len());
@@ -329,6 +353,12 @@ fn standalone_rule_lines(text: &str) -> Vec<bool> {
             let next = next.trim_end();
             if next.is_empty() {
                 return false;
+            }
+            let underline = next.trim();
+            if (underline.len() >= 3 && underline.chars().all(|c| c == '-'))
+                || (!underline.is_empty() && underline.chars().all(|c| c == '='))
+            {
+                return true;
             }
             if next.starts_with(char::is_whitespace) {
                 return true;
@@ -792,6 +822,28 @@ pub(crate) mod tests {
             remove_repeated_shared_lines(personal, "- One rule.\n", &BTreeSet::new()).unwrap(),
             personal
         );
+    }
+
+    #[test]
+    fn ux_skill_51_cleanup_preserves_setext_headings() {
+        for underline in ["---", "==="] {
+            let personal = format!("One rule.\n{underline}\n");
+            assert_eq!(
+                remove_repeated_shared_lines(&personal, "- One rule.\n", &BTreeSet::new()).unwrap(),
+                personal
+            );
+        }
+    }
+
+    #[test]
+    fn ux_skill_51_cleanup_preserves_a_setext_underline_even_when_shared_repeats_it() {
+        for underline in ["----", "===="] {
+            let personal = format!("One rule.\n{underline}\n");
+            assert_eq!(
+                remove_repeated_shared_lines(&personal, &personal, &BTreeSet::new()).unwrap(),
+                personal
+            );
+        }
     }
 
     #[test]

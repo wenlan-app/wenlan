@@ -18,7 +18,7 @@ fn cli(base: &str) -> Command {
     cmd
 }
 
-fn held() -> String {
+fn installed() -> String {
     json!({"skills": [{
         "name": "meeting-notes", "source": "o/r", "skillId": "meeting-notes",
         "repoPath": "skills/meeting-notes", "commit": "c", "hash": "h", "verdict": "pass",
@@ -28,36 +28,50 @@ fn held() -> String {
     .to_string()
 }
 
+fn held() -> String {
+    json!({"skills": [{
+        "name": "meeting-notes", "description": "Turn transcripts into decisions.",
+        "store": "registry", "scope": {"kind": "every"}, "files": [],
+        "shared": true
+    }], "tools": ["claude_code", "codexcli"], "sharedCount": 1})
+    .to_string()
+}
+
 /// UX-SKILL-12: `wenlan skills` and `wenlan skills list` read the same list
 /// an AI tool gets from `list_skills`; piped, every field is kept.
 #[test]
 fn ux_skill_12_skills_list_reads_the_held_skills() {
     for args in [vec!["skills"], vec!["skills", "list"]] {
-        let (base, received) = spawn_stub(vec![("GET /api/skills/registry/installed", held())]);
+        let (base, received) = spawn_stub(vec![
+            ("GET /api/rules/personal/skills", held()),
+            ("GET /api/skills/registry/installed", installed()),
+        ]);
         cli(&base)
             .args(["--format", "table"])
             .args(&args)
             .assert()
             .success()
             .stdout(
-                "Your skills\n\n\
-                 - meeting-notes  All Spaces, from o/r, safety checks passed\n  \
+                "Your skills\n\n1 shared across all tools\n\n\
+                 - meeting-notes  All tools, from o/r\n  \
                  Turn transcripts into decisions.\n  with your additions\n",
             );
+        assert_eq!(
+            received.try_recv().unwrap().0,
+            "GET /api/rules/personal/skills"
+        );
         assert_eq!(
             received.try_recv().unwrap().0,
             "GET /api/skills/registry/installed"
         );
     }
-    let (base, _received) = spawn_stub(vec![("GET /api/skills/registry/installed", held())]);
+    let (base, _received) = spawn_stub(vec![("GET /api/rules/personal/skills", held())]);
     cli(&base)
         .args(["skills", "list"])
         .assert()
         .success()
-        .stdout(predicate::str::contains("\"skillId\": \"meeting-notes\""))
-        .stdout(predicate::str::contains(
-            "\"additions\": \"Use our template.\"",
-        ));
+        .stdout(predicate::str::contains("\"name\": \"meeting-notes\""))
+        .stdout(predicate::str::contains("\"sharedCount\": 1"));
 }
 
 /// UX-SKILL-12: `wenlan skills search` (and its other name, `find`) asks

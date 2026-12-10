@@ -183,7 +183,11 @@ fn add_observed_wenlan_skills(
             let kimi_copy = wenlan_bundle_copy_name(name).is_some_and(|copy| {
                 kimi_skill_roots(home, config_dir, target_id)
                     .iter()
-                    .any(|root| root.join(&copy).join("SKILL.md").is_file())
+                    .any(|root| {
+                        let folder = root.join(&copy);
+                        folder.join("SKILL.md").is_file()
+                            && folder.join(".wenlan-managed").is_file()
+                    })
             });
             plugin_enabled_at(home, codex_home.unwrap_or(&default_codex_home), target_id)
                 || regular_copy
@@ -526,7 +530,11 @@ fn place_on_disk_at(
                 let kimi_delivers = wenlan_bundle_copy_name(&skill.name).is_some_and(|copy| {
                     kimi_skill_roots(home, config_dir, target_id)
                         .iter()
-                        .any(|root| root.join(&copy).join("SKILL.md").is_file())
+                        .any(|root| {
+                            let folder = root.join(&copy);
+                            folder.join("SKILL.md").is_file()
+                                && folder.join(".wenlan-managed").is_file()
+                        })
                 });
                 plugin_delivers
                     || bundle_delivers
