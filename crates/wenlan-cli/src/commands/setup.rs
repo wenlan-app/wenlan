@@ -148,6 +148,10 @@ impl RerankerModeArg {
 }
 
 pub async fn run_setup(client: &WenlanClient, args: SetupArgs) -> anyhow::Result<()> {
+    // An upgrade from 0.23.x: its login item for the menu bar icon is not
+    // needed now that the daemon runs the icon. Removing it also asks the
+    // helper it started to quit.
+    super::icon::clear_leftover_icon(&wenlan_core::config::data_root(), true);
     if args.finish {
         return finish(client, &args).await;
     }

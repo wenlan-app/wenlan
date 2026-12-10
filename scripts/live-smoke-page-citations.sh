@@ -55,6 +55,7 @@ fail() {
 
 start_daemon() {
     (cd "$ROOT" && WENLAN_PORT="$PORT" WENLAN_DATA_DIR="$DATA_DIR" \
+        WENLAN_NO_AUTOSTART=1 \
         HF_HUB_OFFLINE=1 \
         RUST_LOG=warn,wenlan_server=info,wenlan_core::citations=info,wenlan_core::synthesis=info \
         exec "$BIN/wenlan-server" >>"$DATA_DIR/daemon.log" 2>&1) &

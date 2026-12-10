@@ -22,12 +22,9 @@ pub(super) mod windows_task;
 mod service_binding;
 use service_binding::OwnershipRefusal;
 
-use super::icon::{
-    clear_tray_stop, find_icon_executable, icon_off, register_icon, request_tray_stop, start_icon,
-    tray_host_from_env, unregister_icon, wait_for_icon_exit,
-};
+use super::icon;
 use crate::client::origin_host_from_env;
-use crate::client::recovery::poll_health;
+use crate::client::recovery::{is_local_daemon_url, poll_health};
 
 pub const SERVICE_LABEL: &str = "com.wenlan.server";
 const DEFAULT_LOCAL_BIND_ADDR: &str = "127.0.0.1:7878";
@@ -104,33 +101,140 @@ pub enum BackgroundCommand {
 
 pub async fn run_background(command: BackgroundCommand) -> Result<()> {
     match command {
-        BackgroundCommand::On => {
-            install().await?;
-            wait_for_icon_exit(&wenlan_core::config::data_root())?;
-            clear_tray_stop(&wenlan_core::config::data_root())?;
-            if !icon_off(&wenlan_core::config::data_root()) {
-                let host = tray_host_from_env()?;
-                match find_icon_executable() {
-                    Ok(_) => register_icon(&host)
-                        .context("Wenlan started, but icon login registration failed")?,
-                    Err(error)
-                        if error
-                            .downcast_ref::<std::io::Error>()
-                            .is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound) =>
-                    {
-                        eprintln!("Wenlan started; icon helper not found.");
-                        return Ok(());
-                    }
-                    Err(error) => return Err(error.context("finding icon helper")),
-                }
-                if let Err(error) = start_icon(&wenlan_core::config::data_root(), &host) {
-                    eprintln!("Wenlan started, but the icon could not start: {error:#}");
-                }
-            }
-            Ok(())
-        }
+        BackgroundCommand::On => start(false).await,
         BackgroundCommand::Off => stop().await,
     }
+}
+
+/// What a start found once it had waited for the daemon.
+pub(crate) enum Started {
+    /// The daemon answered at this address.
+    Running { base_url: String },
+    /// Registered and started; a routable `WENLAN_BIND_ADDR` has no local
+    /// address to check.
+    Registered,
+    /// No answer yet, and no failure either. Carries the hint to read.
+    Pending { note: String },
+}
+
+/// `wenlan start`: keep Wenlan running, and show the menu bar icon unless
+/// `--no-menubar` hides it until the next plain start.
+pub async fn start(no_menubar: bool) -> Result<()> {
+    let root = wenlan_core::config::data_root();
+    // The choice is saved first so the icon the daemon starts follows it.
+    // A start refused before it touched the service changes nothing, so the
+    // earlier choice is put back; after a later failure the daemon may
+    // already have read it, so it stays.
+    let was_enabled = !icon::icon_off(&root);
+    icon::set_icon_enabled(&root, !no_menubar)?;
+    let started = match start_background().await {
+        Ok(started) => started,
+        Err(error) => {
+            if error.downcast_ref::<OwnershipRefusal>().is_some() {
+                if let Err(restore) = icon::set_icon_enabled(&root, was_enabled) {
+                    eprintln!("Could not put the menu bar icon choice back: {restore:#}");
+                }
+            }
+            return Err(error);
+        }
+    };
+    match &started {
+        Started::Running { base_url } => println!("Wenlan is running at {base_url}"),
+        Started::Registered => println!("Wenlan was started."),
+        Started::Pending { note } => {
+            println!("Wenlan is still starting.");
+            println!("{note}");
+        }
+    }
+    if no_menubar {
+        // The icon helper quits by itself once `icon.off` is there; the start
+        // above is not undone because it was slow to go.
+        match icon::wait_for_icon_exit(&root, std::time::Duration::from_secs(10)) {
+            Ok(()) => println!("{}", icon::hidden_line(&root)),
+            Err(error) => eprintln!(
+                "Wenlan could not confirm the {} closed: {error:#}",
+                wenlan_core::menubar::icon_noun(false)
+            ),
+        }
+    } else if matches!(started, Started::Running { .. }) {
+        if let Some(line) = icon::start_line(&root).await {
+            println!("{line}");
+        }
+    }
+    Ok(())
+}
+
+/// The start every caller shares (`start`, `background on`, `open`), which
+/// only report. The daemon runs the icon itself, so beyond the daemon this
+/// only takes down what older versions left behind. A registered daemon that
+/// already answers for this data root is left as it is: nothing is restarted,
+/// and the icon the daemon shows is not touched.
+pub(crate) async fn start_background() -> Result<Started> {
+    let answering = if is_installed() {
+        answering_daemon().await?
+    } else {
+        None
+    };
+    icon::clear_leftover_icon(&wenlan_core::config::data_root(), answering.is_some());
+    if let Some(base_url) = answering {
+        remove_autostart_off_marker()?;
+        return Ok(Started::Running { base_url });
+    }
+    // `stop` leaves the macOS job loaded and not running, and `install` refuses
+    // to replace a loaded job. That registration is started as it is.
+    #[cfg(target_os = "macos")]
+    if is_installed() && loaded_launchd_job()?.is_some() {
+        return start_loaded_job().await;
+    }
+    install().await
+}
+
+/// The address of the daemon this machine's service runs, when it answers
+/// for this data root. One that does not say which root it serves is not
+/// taken for this one; one that answers for another root is refused here, the
+/// same refusal installing would give. No answer at all is not an error.
+async fn answering_daemon() -> Result<Option<String>> {
+    let Ok(base_url) = local_daemon_base_url() else {
+        return Ok(None);
+    };
+    let Ok(client) = lifecycle_http_client(std::time::Duration::from_secs(2)) else {
+        return Ok(None);
+    };
+    match daemon_data_root_identity(&client, &base_url, &wenlan_core::config::data_root()).await {
+        Ok(Some(_)) => Ok(Some(base_url.trim_end_matches('/').to_owned())),
+        Ok(None) => Ok(None),
+        Err(error) if error.downcast_ref::<OwnershipRefusal>().is_some() => Err(error),
+        Err(_) => Ok(None),
+    }
+}
+
+/// Start a registered macOS job that is loaded but not running, the way
+/// `restart` does: never replaced, never forced.
+#[cfg(target_os = "macos")]
+async fn start_loaded_job() -> Result<Started> {
+    verify_registered_root()?;
+    wait_for_registered_stopped().await?;
+    let log_marks = DaemonLogMarks::capture();
+    start_registered(true)?;
+    wait_for_first_health(SERVICE_LABEL, &log_marks).await
+}
+
+/// Whether `base_url` is the address of the daemon this machine's service
+/// starts, as opposed to another daemon `WENLAN_HOST` points at.
+pub(crate) fn is_service_url(base_url: &str) -> bool {
+    local_daemon_base_url().is_ok_and(|service| same_origin(&service, base_url))
+}
+
+/// Same scheme and port, and the same host or two names for this computer
+/// (`localhost` and `127.0.0.1` reach one service).
+fn same_origin(a: &str, b: &str) -> bool {
+    let (Ok(a), Ok(b)) = (reqwest::Url::parse(a), reqwest::Url::parse(b)) else {
+        return false;
+    };
+    a.scheme() == b.scheme()
+        && a.port_or_known_default() == b.port_or_known_default()
+        && (a.host_str() == b.host_str()
+            || (is_local_daemon_url(a.as_str()) && is_local_daemon_url(b.as_str())))
 }
 
 fn label() -> Result<ServiceLabel> {
@@ -645,7 +749,7 @@ fn merge_launchd_plist(
     String::from_utf8(rendered).context("rendered plist is not UTF-8")
 }
 
-pub async fn install() -> Result<()> {
+async fn install() -> Result<Started> {
     if is_installed() {
         verify_registered_root()?;
     }
@@ -916,12 +1020,11 @@ impl DaemonLogMarks {
 /// answer before claiming it started; when it does not, tell a first start
 /// that is still downloading the embedding model apart from a daemon that
 /// failed during this start.
-async fn wait_for_first_health(installed: &str, marks: &DaemonLogMarks) -> Result<()> {
+async fn wait_for_first_health(installed: &str, marks: &DaemonLogMarks) -> Result<Started> {
     // A routable `WENLAN_BIND_ADDR` has no local URL to poll; the install
     // itself succeeded, so there is nothing more to report.
     let Ok(base_url) = local_daemon_base_url() else {
-        println!("Installed and started {installed}.");
-        return Ok(());
+        return Ok(Started::Registered);
     };
     let health_url = format!("{base_url}/api/health");
     if poll_health(&health_url, FIRST_HEALTH_WAIT).await.is_ok() {
@@ -931,8 +1034,9 @@ async fn wait_for_first_health(installed: &str, marks: &DaemonLogMarks) -> Resul
             &wenlan_core::config::data_root(),
         )
         .await?;
-        println!("Installed and started {installed}; daemon healthy at {base_url}.");
-        return Ok(());
+        return Ok(Started::Running {
+            base_url: base_url.trim_end_matches('/').to_owned(),
+        });
     }
     #[cfg(target_os = "macos")]
     if let Some((log_path, line)) = marks.error_since() {
@@ -942,10 +1046,10 @@ async fn wait_for_first_health(installed: &str, marks: &DaemonLogMarks) -> Resul
         );
     }
     #[cfg(not(target_os = "macos"))]
-    let _ = marks;
-    println!("Installed {installed}; the daemon is still starting.");
-    println!("{}", first_health_pending_note(&health_url));
-    Ok(())
+    let _ = (installed, marks);
+    Ok(Started::Pending {
+        note: first_health_pending_note(&health_url),
+    })
 }
 
 /// The message for a daemon that has not answered yet but has not failed
@@ -1400,7 +1504,37 @@ async fn stop() -> Result<()> {
     if registration_present {
         verify_registered_root()?;
     }
-    let shutdown_requested = match request_daemon_shutdown().await? {
+    // Written before the shutdown is asked for. The icon's Quit item runs this
+    // command, and on Linux that puts it in the daemon's own systemd group,
+    // which systemd may end as soon as the daemon exits.
+    let marker_was_there = autostart_off_marker_exists();
+    write_autostart_off_marker()?;
+    let shutdown_requested = match shut_down_daemon(registration_present).await {
+        Ok(requested) => requested,
+        Err(error) => {
+            // A stop that was refused or not proven changed nothing.
+            if !marker_was_there {
+                let _ = remove_autostart_off_marker();
+            }
+            return Err(error);
+        }
+    };
+    // The daemon's shutdown stopped its own icon; this asks a helper an older
+    // version left running to quit. It does not wait for it: the icon's Quit
+    // item runs this command and waits for it to finish.
+    icon::request_tray_stop(&wenlan_core::config::data_root())?;
+    if shutdown_requested {
+        println!("Wenlan is stopped. It stays off until `wenlan start`.");
+    } else {
+        println!("Wenlan was already stopped. It stays off until `wenlan start`.");
+    }
+    println!("{}", icon::stop_line(&wenlan_core::config::data_root()));
+    Ok(())
+}
+
+/// Ask the daemon to shut down and prove it did. False when none was running.
+async fn shut_down_daemon(registration_present: bool) -> Result<bool> {
+    let requested = match request_daemon_shutdown().await? {
         DaemonShutdownRequest::Requested(process) => {
             verify_local_daemon_shutdown(process).await?;
             true
@@ -1410,28 +1544,7 @@ async fn stop() -> Result<()> {
     if registration_present {
         verify_registered_stopped()?;
     }
-    let marker = write_autostart_off_marker()?;
-    request_tray_stop(&wenlan_core::config::data_root())?;
-    unregister_icon()?;
-    if registration_present {
-        println!(
-            "Stopped {}. Background registration kept. Autostart disabled via {}.",
-            SERVICE_LABEL,
-            marker.display()
-        );
-    } else if shutdown_requested {
-        println!(
-            "Stopped {}. No background registration found. Autostart disabled via {}.",
-            SERVICE_LABEL,
-            marker.display()
-        );
-    } else {
-        println!(
-            "Wenlan background process is already stopped; no registration found. Autostart disabled via {}.",
-            marker.display()
-        );
-    }
-    Ok(())
+    Ok(requested)
 }
 
 /// Restart the Wenlan daemon: gracefully stop the running process, wait for
@@ -1472,18 +1585,6 @@ pub async fn restart() -> Result<()> {
     )
     .await?;
     remove_autostart_off_marker()?;
-    let root = wenlan_core::config::data_root();
-    if !icon_off(&root) {
-        let _ = request_tray_stop(&root);
-        wait_for_icon_exit(&root)?;
-        clear_tray_stop(&root)?;
-        let host = tray_host_from_env()?;
-        if let Err(error) = register_icon(&host)
-            .and_then(|()| start_icon(&wenlan_core::config::data_root(), &host).map(|_| ()))
-        {
-            eprintln!("Wenlan restarted, but the icon could not refresh: {error:#}");
-        }
-    }
     println!(
         "Restarted {}; daemon healthy at {}.",
         SERVICE_LABEL, base_url
@@ -1568,12 +1669,32 @@ pub async fn print_status() -> Result<()> {
             println!("Health: not reachable ({})", e);
         }
     }
+    println!("{}", icon::status_line(&wenlan_core::config::data_root()));
 
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_service_url_is_the_one_address_open_may_start() {
+        use super::same_origin;
+        let service = "http://127.0.0.1:7878";
+        assert!(same_origin(service, "http://127.0.0.1:7878"));
+        assert!(same_origin(service, "http://127.0.0.1:7878/"));
+        assert!(same_origin(service, "http://localhost:7878"));
+        assert!(same_origin(service, "http://[::1]:7878"));
+        // Another port, another scheme or another computer is another daemon.
+        assert!(!same_origin(service, "http://127.0.0.1:7979"));
+        assert!(!same_origin(service, "https://127.0.0.1:7878"));
+        assert!(!same_origin(service, "http://wenlan.example:7878"));
+        assert!(!same_origin(
+            "http://wenlan.example:7878",
+            "http://other.example:7878"
+        ));
+        assert!(!same_origin(service, "not a url"));
+    }
+
     use super::*;
 
     #[test]

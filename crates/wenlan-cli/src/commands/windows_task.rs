@@ -152,6 +152,8 @@ pub(super) fn task_xml(
     )
 }
 
+/// The login task 0.23.x registered for the icon; only tests write one now.
+#[cfg(test)]
 pub(crate) fn tray_task_xml_with_token(
     program: &str,
     root: &str,

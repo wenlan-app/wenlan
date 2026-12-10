@@ -227,7 +227,7 @@ wenlan setup --anthropic-api-key-env ANTHROPIC_API_KEY
 
 **`wenlan background <on|off>` and `wenlan restart`**
 
-Start or stop the per-user background runtime. `wenlan stop` stops the current daemon while preserving its login registration and writes `<data root>/autostart.off`, so recovery will not start it again. Run `wenlan start` to remove the marker and start it again; it waits up to 10 s for the daemon to answer before saying "started" and, on macOS, reports an error the daemon logged during this start (never one left over from an earlier run). Most users run `wenlan start` once after setup and `wenlan restart` after upgrades installed outside `wenlan setup`.
+Start or stop the per-user background runtime. `wenlan open` is the everyday command: it starts Wenlan if it is off, then opens it. `wenlan start` keeps Wenlan running without opening anything (servers, login) and prints `Wenlan is running at <address>`; it waits up to 10 s for the daemon to answer before saying so and, on macOS, reports an error the daemon logged during this start (never one left over from an earlier run). `wenlan stop` stops the current daemon and its menu bar icon while preserving its login registration, and writes `<data root>/autostart.off`, so recovery will not start it again. Run `wenlan start` to remove the marker and start it again. The daemon runs the icon (a menu bar icon on macOS, a tray icon elsewhere) as its own child, so `wenlan start` shows it and `wenlan stop` ends it. `wenlan start --no-menubar` starts without the icon and keeps it hidden until a plain `wenlan start`. Most users run `wenlan start` once after setup and `wenlan restart` after upgrades installed outside `wenlan setup`.
 
 ```bash
 wenlan start
@@ -348,37 +348,11 @@ This section is generated from the same definitions that produce `wenlan --help`
 - `--space <SPACE>`: Use one registered Space for scope-aware reads and writes.
 - `--all-spaces`: Read across every Space. Invalid for writes and strict WENLAN_SPACE pins.
 
-**Start**
-
-### `wenlan setup`
-
-Set Wenlan up and connect the AI tools on this computer; optionally a local model or an Anthropic key.
-
-```text
-wenlan setup [OPTIONS]
-```
-
-Options:
-
-- `--basic`: Set up without a model or API key.
-- `--model <MODEL_ID>`: Download and select a local model, for example qwen3.5-4b.
-- `--anthropic-api-key-env <ENV_VAR>`: Read an Anthropic key from this environment variable.
-- `-y, --yes`: Skip confirmation prompts where possible.
-- `--details`: Show the full Codex hooks preview and share details.
-- `--keep-rule <N[,N]>`: Keep numbered rule lines in their own tools during sharing.
-- `--config-only`: Write the settings only: connect no AI tool and ask nothing.
-
-### `wenlan init`
-
-Set this repository up: a Space named after it, tied to it, and your AI tools connected.
-
-```text
-wenlan init [OPTIONS]
-```
+**Daily**
 
 ### `wenlan open`
 
-Open Wenlan in your browser.
+Start Wenlan if it is off, then open it.
 
 ```text
 wenlan open [OPTIONS]
@@ -387,16 +361,7 @@ wenlan open [OPTIONS]
 Options:
 
 - `--target <TARGET>`: Open a specific page, review, search, or capture.
-
-### `wenlan status`
-
-Check whether Wenlan is running, and which Space this folder uses.
-
-```text
-wenlan status [OPTIONS]
-```
-
-**Daily**
+- `--default <WHERE>`: Choose where the menu bar icon opens Wenlan: auto, app or web. Possible values: `app`, `web`, `auto`.
 
 ### `wenlan capture`
 
@@ -993,6 +958,42 @@ Arguments:
 
 - `<PAGE>`: The page's title, part of it, or its id.
 
+**Start**
+
+### `wenlan setup`
+
+Set Wenlan up and connect the AI tools on this computer; optionally a local model or an Anthropic key.
+
+```text
+wenlan setup [OPTIONS]
+```
+
+Options:
+
+- `--basic`: Set up without a model or API key.
+- `--model <MODEL_ID>`: Download and select a local model, for example qwen3.5-4b.
+- `--anthropic-api-key-env <ENV_VAR>`: Read an Anthropic key from this environment variable.
+- `-y, --yes`: Skip confirmation prompts where possible.
+- `--details`: Show the full Codex hooks preview and share details.
+- `--keep-rule <N[,N]>`: Keep numbered rule lines in their own tools during sharing.
+- `--config-only`: Write the settings only: connect no AI tool and ask nothing.
+
+### `wenlan init`
+
+Set this repository up: a Space named after it, tied to it, and your AI tools connected.
+
+```text
+wenlan init [OPTIONS]
+```
+
+### `wenlan status`
+
+Check whether Wenlan is running, and which Space this folder uses.
+
+```text
+wenlan status [OPTIONS]
+```
+
 **Team**
 
 ### `wenlan team`
@@ -1420,17 +1421,23 @@ Options:
 
 - `--repair`: Point older ~/.wenlan/bin copies at the app bundle. The previous file is renamed aside, not deleted.
 
+**Background**
+
 ### `wenlan start`
 
-Start Wenlan now and keep it running in the background after login.
+Keep Wenlan running without opening anything (servers, login).
 
 ```text
 wenlan start [OPTIONS]
 ```
 
+Options:
+
+- `--no-menubar`: Start without the menu bar icon. It stays hidden until a plain `wenlan start`.
+
 ### `wenlan stop`
 
-Stop Wenlan. It stays off until `wenlan start`.
+Stop Wenlan and its menu bar icon.
 
 ```text
 wenlan stop [OPTIONS]
@@ -1443,62 +1450,6 @@ Restart the Wenlan background process. Required after an update.
 ```text
 wenlan restart [OPTIONS]
 ```
-
-### `wenlan icon`
-
-Turn the menu bar or system tray icon on or off.
-
-```text
-wenlan icon [OPTIONS] <COMMAND>
-```
-
-#### `wenlan icon open-in`
-
-Choose where links from the icon open: the app, web, or the automatic default.
-
-```text
-wenlan icon open-in [OPTIONS] [TARGET]
-```
-
-Arguments:
-
-- `[TARGET]`: Omit to show the current destination. Possible values: `app`, `web`, `auto`.
-
-#### `wenlan icon on`
-
-Show the icon.
-
-```text
-wenlan icon on [OPTIONS]
-```
-
-#### `wenlan icon off`
-
-Hide the icon.
-
-```text
-wenlan icon off [OPTIONS]
-```
-
-#### `wenlan icon status`
-
-Show whether the icon is enabled.
-
-```text
-wenlan icon status [OPTIONS]
-```
-
-#### `wenlan icon cleanup`
-
-Remove this executable's Windows login task without changing icon preference.
-
-```text
-wenlan icon cleanup [OPTIONS] <EXECUTABLE>
-```
-
-Arguments:
-
-- `<EXECUTABLE>`
 
 **More**
 

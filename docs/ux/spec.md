@@ -3855,6 +3855,35 @@ and wait for evidence that people need them.
   `missing_default_pages_root_with_active_pages_stays_incomplete`,
   `missing_default_pages_root_through_symlink_stays_incomplete` and
   `explicit_page_root_clears_default_flag`.
+- **UX-CLI-14** `planned` `wenlan open` is the one everyday command. It
+  starts Wenlan if it is off (with its menu bar icon), then opens the page,
+  one line per step: `Starting Wenlan…` only when it had to start it, then
+  `Wenlan is running at <address>`, then `Opened it in your browser.` If
+  Wenlan cannot start, one line names the next command (`wenlan start`,
+  `wenlan doctor`) and nothing opens. `wenlan open --default auto|app|web`
+  saves where the menu bar icon opens Wenlan and opens nothing. In
+  `wenlan --help`, `open` comes first; `start` and `stop` sit in a lower
+  group for servers and login.
+  原文：「wenlan open isn't saying opening website or the daemon, daemon come
+  first than website」（2026-12-09，經協調者轉述）；選擇卡「Yes: `wenlan open`
+  is the one」（2026-12-09 17:57Z）。
+- **UX-CLI-15** `planned` The menu bar icon belongs to Wenlan itself. Wenlan's
+  background service shows it in a desktop session and removes it when it
+  stops; there is no separate icon command. `wenlan start` and `wenlan stop`
+  start and stop both and print one line for each. `wenlan start
+  --no-menubar` hides the icon until a plain `wenlan start`, and
+  `wenlan status` says whether it is on, shown by the app, hidden, off or
+  not installed. With the desktop app open there is still one icon. No
+  terminal window appears.
+  原文：「icon on is a confusing name tbh」「isn't menu bar tied to the
+  daemon?」「We should not see the terminal at all」「Why they're not the same
+  daemon program, confusing?」（2026-12-09，經協調者轉述）。
+- **UX-CLI-16** `planned` An icon that is still coming up is never reported as
+  a failure. `wenlan start` waits up to 10 seconds and then says
+  `Menu bar icon is starting.` and exits successfully. The background
+  service keeps trying to show the icon; Wenlan itself keeps running.
+  原文：「the icon could not start: timed out after 5 seconds」誤報（2026-12-09，
+  經協調者轉述）。
 
 ## Adding to Wenlan
 

@@ -29,6 +29,7 @@ pub mod error;
 pub mod files_mirror;
 pub mod folder_check_routes;
 mod host_activity;
+pub mod icon_supervisor;
 pub mod import_routes;
 pub mod indexed_files_routes;
 pub mod ingest_batcher;

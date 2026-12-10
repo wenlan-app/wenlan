@@ -540,10 +540,16 @@ jobs:
               # Tray registration and lifecycle code has platform-specific branches.
               - 'crates/wenlan-cli/src/commands/icon.rs'
               - 'crates/wenlan-tray/**'
+              # The daemon runs the icon helper in its own process group and asks launchctl for the desktop session (`cfg(unix)`, `cfg(target_os)`).
+              - 'crates/wenlan-server/src/icon_supervisor.rs'
+              # The icon rules choose the desktop-session check and helper lock handling per platform (`cfg(target_os)`).
+              - 'crates/wenlan-core/src/menubar.rs'
               - 'crates/wenlan-cli/src/commands/service.rs'
               - 'crates/wenlan-cli/src/commands/service_binding.rs'
               - 'crates/wenlan-cli/src/commands/setup.rs'
               - 'crates/wenlan-cli/tests/cli_integration.rs'
+              # The saved-default test names the icon per platform (`cfg!(target_os)`).
+              - 'crates/wenlan-cli/tests/open_default_cli.rs'
               # The refresh test drives a shell-script stand-in AI tool, so it is `cfg(unix)`.
               - 'crates/wenlan-cli/tests/wiki_refresh_cli.rs'
               # The tool tests drive a shell-script stand-in `wenlan-mcp`, so they are `cfg(unix)`.
@@ -732,6 +738,10 @@ jobs:
               # Tray registration and lifecycle code has platform-specific branches.
               - 'crates/wenlan-cli/src/commands/icon.rs'
               - 'crates/wenlan-tray/**'
+              # The daemon starts the icon helper detached from the console on Windows (`cfg(windows)`).
+              - 'crates/wenlan-server/src/icon_supervisor.rs'
+              # The icon rules choose the desktop-session check and helper lock handling per platform (`cfg(target_os)`).
+              - 'crates/wenlan-core/src/menubar.rs'
               - 'crates/wenlan-cli/src/commands/windows_task.rs'
               - 'scripts/resolve-backend-dir.test.ps1'
               # The CLI runs on an 8 MiB thread because the Windows main thread is 1 MiB.
@@ -739,6 +749,8 @@ jobs:
               - 'crates/wenlan-cli/src/commands/service.rs'
               - 'crates/wenlan-cli/src/commands/service_binding.rs'
               - 'crates/wenlan-cli/tests/cli_integration.rs'
+              # The saved-default test names the icon per platform (`cfg!(target_os)`).
+              - 'crates/wenlan-cli/tests/open_default_cli.rs'
               # The refresh test drives a shell-script stand-in AI tool, so it is `cfg(unix)`.
               - 'crates/wenlan-cli/tests/wiki_refresh_cli.rs'
               # The tool tests drive a shell-script stand-in `wenlan-mcp`, so they are `cfg(unix)`.
