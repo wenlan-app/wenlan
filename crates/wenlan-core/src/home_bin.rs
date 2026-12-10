@@ -1206,17 +1206,43 @@ fn is_runnable_meta(metadata: &fs::Metadata) -> bool {
     }
 }
 
+/// Linux and macOS report "text file busy" (ETXTBSY) for 26.
+const TEXT_FILE_BUSY: i32 = 26;
+
+/// Spawn a binary that may have just been written. Another thread of this
+/// process can fork while the file is still open for writing; that child holds
+/// the write handle until it execs, and running the file meanwhile fails with
+/// "text file busy". It clears within milliseconds, so retry only that error
+/// until a short deadline (same race as the rulesync renderer's spawn). This
+/// file is also compiled standalone by scripts/platform-contracts, so the
+/// retry lives here rather than in a shared module.
+fn spawn_when_not_busy(command: &mut Command) -> std::io::Result<std::process::Child> {
+    let deadline = std::time::Instant::now() + Duration::from_secs(2);
+    loop {
+        match command.spawn() {
+            Err(error)
+                if cfg!(unix)
+                    && error.raw_os_error() == Some(TEXT_FILE_BUSY)
+                    && std::time::Instant::now() < deadline =>
+            {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            result => return result,
+        }
+    }
+}
+
 /// Run `path --version` and parse it. The child is killed if it does not
 /// answer within `timeout`, so a binary that ignores the flag cannot stall
 /// `wenlan doctor`.
 pub fn read_binary_version_with_timeout(path: &Path, timeout: Duration) -> Result<Version, String> {
-    let mut child = Command::new(path)
+    let mut command = Command::new(path);
+    command
         .arg("--version")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|error| error.to_string())?;
+        .stderr(Stdio::null());
+    let mut child = spawn_when_not_busy(&mut command).map_err(|error| error.to_string())?;
     let started = std::time::Instant::now();
     let stdout = child
         .stdout
@@ -1986,7 +2012,8 @@ mod tests {
             start.elapsed() < Duration::from_secs(1),
             "probe exceeded its deadline"
         );
-        assert!(result.unwrap_err().contains("timed out"));
+        let error = result.unwrap_err();
+        assert!(error.contains("timed out"), "{error}");
     }
 
     #[cfg(unix)]
