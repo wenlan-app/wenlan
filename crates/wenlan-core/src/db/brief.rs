@@ -259,7 +259,7 @@ async fn stale_summary_warning(
         .is_some()
     {
         return Ok(Some(
-            "brief_summary_replaced: This summary matches an older one that a newer summary already replaced, so it was not saved. Your other changes were saved. Read the Brief, then hand off a summary of this session's work only."
+            "This summary matches an older one that a newer summary already replaced, so it was not saved. Read the Brief, then hand off a summary of this session's work only."
                 .to_string(),
         ));
     }

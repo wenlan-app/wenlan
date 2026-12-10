@@ -1460,7 +1460,7 @@ async fn handoff_records_stale_replaced_summary_as_conflict_keeps_item_changes_a
         receipt
             .warnings
             .iter()
-            .any(|warning| warning.starts_with("brief_summary_replaced: ")),
+            .any(|warning| warning.contains("matches an older one")),
         "{receipt:?}"
     );
     assert!(
