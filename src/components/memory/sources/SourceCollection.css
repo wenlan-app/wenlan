@@ -19,6 +19,6 @@
 .source-library-list[data-lens="cards"] .source-row-menu-anchor { top: 8px; right: 8px; }
 .source-row-menu-trigger { width: 28px; height: 28px; border: 0; background: transparent; color: var(--mem-text-secondary); cursor: pointer; }
 .source-row-menu { position: absolute; top: 32px; right: 0; z-index: 20; min-width: 132px; padding: 4px; display: grid; }
-.source-row-menu button { border: 0; border-radius: var(--mem-r-6, 6px); background: transparent; color: var(--mem-text); cursor: pointer; font: 400 var(--mem-text-control, 13px)/1.2 var(--mem-font-body); padding: 8px 10px; text-align: left; }
+.source-row-menu button { border: 0; border-radius: var(--mem-r-6); background: transparent; color: var(--mem-text); cursor: pointer; font: 400 var(--mem-text-control, 13px)/1.2 var(--mem-font-body); padding: 8px 10px; text-align: left; }
 .source-row-menu button:hover, .source-row-menu button:focus-visible { background: var(--mem-hover); outline: none; }
 .source-row-menu .source-row-menu-danger { color: var(--mem-status-warning-text); }
