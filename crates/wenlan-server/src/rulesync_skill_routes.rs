@@ -1228,9 +1228,10 @@ impl<Content> Default for SkillState<Content> {
 }
 
 /// What makes two tools' copies the same change (UX-SKILL-53): the same
-/// bytes from the same bytes, and the same files allowed to run before and
-/// after, so a card never covers a run permission it does not show. Other
-/// file modes are left out; one tool's folder often has its own.
+/// files added, changed and removed, from the same bytes to the same bytes,
+/// and the same files allowed to run before and after, so a card never
+/// covers a change or a run permission it does not show. Other file modes
+/// are left out; one tool's folder often has its own.
 fn same_change_key(
     name: &str,
     base: &str,
@@ -1239,36 +1240,27 @@ fn same_change_key(
 ) -> Result<String> {
     let files = snapshot.files();
     let modes = snapshot.modes().files;
-    let runs_now: BTreeSet<&PathBuf> = modes
-        .iter()
-        .filter(|(_, mode)| mode.can_run())
-        .map(|(path, _)| path)
-        .collect();
-    // Before: each file's mode then, which is its mode now unless it changed;
-    // a removed file counts by its mode then. Unknown without a baseline.
-    let ran_before: Option<BTreeSet<&PathBuf>> = changes.map(|changes| {
-        modes
-            .iter()
-            .map(|(path, mode)| (path, *changes.previous_modes.get(path).unwrap_or(mode)))
-            .chain(
-                changes
-                    .previous_modes
-                    .iter()
-                    .filter(|(path, _)| !modes.contains_key(*path))
-                    .map(|(path, mode)| (path, *mode)),
-            )
-            .filter(|(_, mode)| mode.can_run())
-            .map(|(path, _)| path)
-            .collect()
+    let can_run = |path: &PathBuf| modes.get(path).is_some_and(|mode| mode.can_run());
+    let runs_now: BTreeSet<&PathBuf> = modes.keys().filter(|path| can_run(path)).collect();
+    // What each copy changed: for every changed file whose bytes or run
+    // permission differ, what it was before (no bytes: it is new) and whether
+    // it could run then; and what it removed. A file only one tool changed,
+    // or added, keeps the copies apart.
+    let changed = changes.map(|changes| {
+        let mut changed: BTreeMap<&PathBuf, (Option<&Vec<u8>>, bool)> = BTreeMap::new();
+        for path in &changes.changed_paths {
+            let before = changes.previous.get(path);
+            let ran = changes
+                .previous_modes
+                .get(path)
+                .map_or_else(|| before.is_some() && can_run(path), |mode| mode.can_run());
+            if before != files.get(path) || ran != can_run(path) {
+                changed.insert(path, (before, ran));
+            }
+        }
+        (changed, &changes.removed_paths)
     });
-    let changed_from: Option<BTreeMap<&PathBuf, &Vec<u8>>> = changes.map(|changes| {
-        changes
-            .previous
-            .iter()
-            .filter(|(path, bytes)| files.get(*path) != Some(*bytes))
-            .collect()
-    });
-    fingerprint(&(name, base, &files, &runs_now, &ran_before, &changed_from))
+    fingerprint(&(name, base, &files, &runs_now, &changed))
 }
 
 impl SkillState<Vec<u8>> {
@@ -3421,6 +3413,16 @@ mod tests {
             assert_ne!(claude, key(SavedSkillTool::Codex, 0o600, 0o644, 0o755));
             assert_ne!(claude, key(SavedSkillTool::Codex, 0o600, 0o755, 0o644));
         }
+        // A file one tool adds is not the same change as one the other
+        // tool already had.
+        let mut before = skill(SavedSkillTool::Codex, "old", 0o600, 0o755);
+        before.files.remove(Path::new("run.sh"));
+        let after = skill(SavedSkillTool::Codex, "new", 0o600, 0o755);
+        let added = ToolSkillChanges::between(&before, &after);
+        assert_ne!(
+            claude,
+            same_change_key("eli5", "base", &after, added.as_ref()).unwrap()
+        );
     }
 
     fn write(home: &Path, path: &str, text: &str) -> PathBuf {
