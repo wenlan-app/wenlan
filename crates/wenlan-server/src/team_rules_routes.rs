@@ -632,6 +632,9 @@ mod held_tests {
                 },
             },
             held: None,
+            description: None,
+            text: None,
+            approved_at: None,
             repo_id: repo.map(str::to_string),
         };
         let mut received: TeamRulesReceived = serde_json::from_value(serde_json::json!({

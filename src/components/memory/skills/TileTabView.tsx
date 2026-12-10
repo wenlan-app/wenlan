@@ -22,6 +22,7 @@ import { targetDisplayName } from "./RulesToolsHeader";
 import { REMOVED_NOTE_KEY, type RemovedNote } from "./SkillsNeedYou";
 import { RULES_REVIEW_QUERY_KEY, useRulesSetup, useRulesSetupRead, useRulesSetupReview, readHealth, refreshRulesSetup } from "./useRulesSetup";
 import { TileMarkdown } from "./TileMarkdown";
+import { isTeamSkillTile, TeamSkillTabView, useTeamSkillShare } from "./TeamSkills";
 import { WhereChip } from "./WhereChip";
 import "./findSkills.css";
 import "./rulesSetup.css";
@@ -131,7 +132,14 @@ function RemoveSkill({ name, tool, getPlan, onRemoved }: {
 /** A skill, opened as a tab: what it says it does, where it came from, Use in
  *  all tools, the person's additions and Remove, then its text. A skill only
  *  one tool has shows what the scan knows of it, with Use in all tools and Remove. */
-export function SkillTabView({ name, onBackToList, onTitle }: { readonly name: string; readonly onBackToList: () => void; readonly onTitle?: (title: string) => void }) {
+export function SkillTabView(props: { readonly name: string; readonly onBackToList: () => void; readonly onTitle?: (title: string) => void }) {
+  // A team's skill (UX-SKILL-SHARE-3): read only, or one the owner no longer holds.
+  if (isTeamSkillTile(props.name)) return <TeamSkillTabView tileKey={props.name} onBackToList={props.onBackToList} onTitle={props.onTitle}
+    frame={({ title, chips, description, notes, actions, children }) => <TileFrame title={title} chips={chips} description={description} notes={notes} actions={actions}>{children}</TileFrame>} />;
+  return <OwnSkillTabView {...props} />;
+}
+
+function OwnSkillTabView({ name, onBackToList, onTitle }: { readonly name: string; readonly onBackToList: () => void; readonly onTitle?: (title: string) => void }) {
   const { t, i18n } = useTranslation();
   const held = useQuery({ queryKey: HELD_SKILLS_KEY, queryFn: listHeldSkills, retry: false });
   const skill: HeldSkill | undefined = held.data?.find((item) => item.name === name);
@@ -151,6 +159,8 @@ export function SkillTabView({ name, onBackToList, onTitle }: { readonly name: s
   const installed = installedList.data?.find((item) => item.name === name);
   const [used, setUsed] = useState(false);
   const use = useInAllTools(name, () => setUsed(true));
+  // On the computer that hosts a team: share it with the team, update the team's copy, or stop (UX-SKILL-SHARE-3).
+  const team = useTeamSkillShare(name, true);
   useEffect(() => { if (skill) recordRecentPlace({ kind: "skill", id: name, title: name }); }, [skill !== undefined, name]); // eslint-disable-line react-hooks/exhaustive-deps
   const liveName = skill?.name;
   useEffect(() => { if (liveName) onTitle?.(liveName); }, [liveName]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -187,7 +197,7 @@ export function SkillTabView({ name, onBackToList, onTitle }: { readonly name: s
   const personal = skill.store === "personal";
   const taken = personal && !installed;
   const removeKnown = taken || skill.store === "saved" || installedList.isSuccess || installedList.isError;
-  const actions = canShare || use.isError || installed || removeKnown ? <>
+  const actions = canShare || use.isError || installed || removeKnown || team.actions ? <>
     {canShare && <button type="button" className="find-skills-link-button skills-list-use" disabled={use.isPending}
       aria-label={t("rulesSetup.skillList.useInAllToolsNamed", { name })} onClick={() => use.mutate()}>
       {t(use.isPending ? "rulesSetup.skillList.usingInAllTools" : "rulesSetup.skillList.useInAllTools")}</button>}
@@ -214,16 +224,20 @@ export function SkillTabView({ name, onBackToList, onTitle }: { readonly name: s
         ...(personalOnly ? { preview: await previewSkillRemoval(name) } : {}),
       };
     }} />}
+    {team.actions}
+    {team.notice}
   </> : undefined;
-  return (
-    <TileFrame title={name} chips={<SkillTags skill={skill} />} description={description ?? undefined} origin={skillOrigin(t, skill, installed)} actions={actions}>
+  return (<>
+    <TileFrame title={name} chips={<><SkillTags skill={skill} />{team.chip && <span className="skills-tile-tag" data-team>{team.chip}</span>}</>}
+      description={description ?? undefined} origin={skillOrigin(t, skill, installed)} notes={team.notes} actions={actions}>
       {used && <p className="find-skills-muted" role="status">{usedNoteText(t, i18n.resolvedLanguage, skill)}</p>}
       {read.isPending && <p className="find-skills-muted" role="status">{t("findSkills.opening")}</p>}
       {read.isError && <p className="find-skills-note" role="alert">{t("rulesSetup.skillList.readFailed")}</p>}
       {read.data && <TileMarkdown text={skillBodyText(read.data.text)} name={name} />}
       {more > 0 && <p className="find-skills-muted">{t("rulesSetup.skillList.moreFiles", { count: more })}</p>}
     </TileFrame>
-  );
+    {team.dialog}
+  </>);
 }
 
 /** A Rules tile that is not a page (shared rules, one tool's own rules,

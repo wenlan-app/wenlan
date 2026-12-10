@@ -1963,8 +1963,9 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   Teammates' computers receive the shared skills with the team's Rules:
   Everywhere ones only with access to the whole team library, a Space's
   only with access to that Space; stopping a share makes it gone for them.
-  How they reach teammates' AI tools is UX-SKILL-SHARE-2; the web tiles
-  and teammates' offers come later (UX-RULE-SHARE-3..5 for rules). Tests
+  How they reach teammates' AI tools is UX-SKILL-SHARE-2; the web Skills
+  page is UX-SKILL-SHARE-3; teammates' offers come later (UX-RULE-SHARE-4..5
+  for rules). Tests
   `share_round_trip_reaches_members_and_stops`,
   `space_skills_reach_only_its_readers`,
   `a_skill_a_team_may_not_receive_is_refused`,
@@ -2015,6 +2016,40 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   `received_marks_a_held_project_skill_only_for_its_repository`,
   `bring_in_leaves_out_a_team_skill_wenlan_placed`,
   and `received_lists_the_team_skills_and_where_they_apply`.
+- **UX-SKILL-SHARE-3** `shipped` The web Skills page shows team skills as
+  the Rules page shows team rules. On the computer that hosts a team, a
+  skill's tab holds "Share with team": the same dialog as a rule's
+  (Everywhere, or One project with one team Space), in the skill's own
+  words. A skill is shared in one place at a time, so while it is shared
+  the other places are off ("Stop sharing it first to move it"); its own
+  place reads "Already shared", or, once the owner's copy changed outside
+  Wenlan, "Replaces the team's version" with the button "Replace". The
+  shared skill's tile carries the chip "Team: " and the team's name with
+  "Everywhere" or the Space's name and "only", and "Changed since shared"
+  when it changed; its tab says so in a line with one press, "Update the
+  team's copy", which sends the owner's copy there now. "Stop sharing" asks
+  once. After a share or a stop the tab says what happened, with Undo
+  (a share is taken back; a stop shares the owner's current copy there
+  again); an update says "Updated" with no Undo. A skill the owner still
+  shares but no longer holds is a team tile after their own ("Not in your
+  skills") whose tab offers only Stop sharing. A refusal shows its fixed
+  plain sentence in the app's language, by the daemon's code, and an
+  unknown code shows the daemon's sentence. The routes are person-only, so
+  no AI tool can share, update or stop. On a teammate's computer each skill
+  a team shared is a read-only tile after the person's own skills, under
+  All only and outside the counts, with the same chip and at most one more
+  tag, only where true: why it is held back ("Yours is used here", "Same
+  name from two teams", "Couldn't be read"), else "Off on this computer"
+  or "No copy of this repository here". Its tab says the reason in a plain
+  sentence (an unreadable folder gives the terminal command that names
+  it), shows the skill's text and, for an Everywhere skill, holds the
+  team's one switch, "Use these on this computer", which turns the team's
+  Everywhere rules and skills on or off together. The tool-sync-off and
+  server-not-reached lines show over the team tiles as on Rules, and a
+  skill the computer did not keep is said once per team with its reason,
+  never by name. A team skill Wenlan placed in an AI tool's folder is not
+  listed again as one the tool has. Tests `UX-SKILL-SHARE-3` in
+  `TeamSkills.test.tsx` and `live-invoke.web.test.ts`.
 - **UX-SKILL-10** `shipped` A rule the person writes themselves counts at
   once, with no model and no accept. On a page in a folder named Rules (規則,
   规则; any depth, any app language), each top-level bullet the person wrote is

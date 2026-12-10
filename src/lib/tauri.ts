@@ -2141,6 +2141,30 @@ export async function teamRulesProposals(): Promise<TeamRulesHostProposal[]> { r
  *  change did not reach the tool files it goes to. */
 export async function teamRulesDecide(id: string, accept: boolean): Promise<TeamRulesDecision> { return teamRulesCall("team_rules_decide", { id, accept }); }
 
+/** `GET /api/team/skills/shared` on the computer that hosts a team: the
+ *  skills its owner shares with the team, and where (UX-SKILL-SHARE-1). */
+export interface TeamSkillsShared { team: string; skills: TeamSkillsSharedRow[] }
+export interface TeamSkillsSharedRow {
+  name: string;
+  /** `everyone` (Everywhere) or the team Space's name. */
+  space: string;
+  revision: string;
+  approved_at?: string | null;
+  /** The owner's own copy changed outside Wenlan since it was shared. */
+  changed_since_shared?: boolean;
+  /** The owner no longer holds a skill of this name. */
+  not_held?: boolean;
+}
+/** What a skill share or stop did: `shared`, `updated`, `unchanged` or `stopped`. */
+export interface TeamSkillShareAnswer { name: string; space: string; outcome: string }
+/** Person only; a refusal is a `TeamRulesShareError` with its code. */
+export async function teamSkillsShared(): Promise<TeamSkillsShared> { return teamRulesCall("team_skills_shared"); }
+/** Shares one of the person's own skills with the team, Everywhere
+ *  (`everyone`) or in one team Space; again, it sends their current copy. */
+export async function teamSkillsShare(name: string, space: string): Promise<TeamSkillShareAnswer> { return teamRulesCall("team_skills_share", { name, space }); }
+/** Stops sharing one skill with the team. */
+export async function teamSkillsUnshare(name: string): Promise<TeamSkillShareAnswer> { return teamRulesCall("team_skills_unshare", { name }); }
+
 /** Where a team's received Rules page applies (`wenlan_types::team::TeamRulesPlace`). */
 export type TeamRulesPlace =
   | { kind: "everywhere" }
@@ -2166,6 +2190,27 @@ export interface TeamRulesReceivedTeam {
   refused?: { place: TeamRulesPlace; reason: "key_like" | "too_large" }[];
   /** The person switched this team's Everywhere rules off on this computer. */
   everywhere_off?: boolean;
+  /** The skills the team's owner shared (UX-SKILL-SHARE-2). */
+  skills?: TeamRulesReceivedSkill[];
+  /** Shared skills this computer did not keep, never by name. */
+  refused_skills?: { place: TeamRulesPlace; reason: TeamSkillRefusal }[];
+}
+/** Why a received team skill is not put where it applies
+ *  (`wenlan_types::team::TeamSkillHeld`). */
+export type TeamSkillHeld = "yours_used" | "same_name" | "folder_unreadable";
+/** Why a received team skill was not kept (`wenlan_types::team::TeamSkillRefusal`). */
+export type TeamSkillRefusal = "key_like" | "not_text" | "place_full";
+/** One skill a team's owner shared that this computer received
+ *  (`wenlan_types::team::TeamRulesReceivedSkill`). */
+export interface TeamRulesReceivedSkill {
+  name: string;
+  place: TeamRulesPlace;
+  /** Absent when nothing holds it back. */
+  held?: TeamSkillHeld | null;
+  description?: string | null;
+  /** Its SKILL.md text. */
+  text?: string | null;
+  approved_at?: string | null;
 }
 /** What `PUT /api/team/rules/everywhere` changed. */
 export interface TeamRulesEverywhereAnswer { team?: string | null; url: string; on: boolean; tool_sync_off?: boolean }

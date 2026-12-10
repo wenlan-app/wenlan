@@ -1887,10 +1887,10 @@ describe("UX-RULE-SHARE-3: on a teammate's computer the team rules it received s
     const use = within(tab).getByRole("checkbox", { name: "Use these on this computer" });
     expect(use).not.toBeChecked();
     expect(tagsOf(tab)).toEqual(["Team: Fixture team · Everywhere", "Off on this computer", "Last updated 5d ago"]);
-    expect(within(tab).getByText("This turns all of Fixture team’s rules for every project on or off on this computer.")).toBeInTheDocument();
+    expect(within(tab).getByText("This turns all of Fixture team’s rules and skills for every project on or off on this computer.")).toBeInTheDocument();
     await userEvent.click(use);
     await waitFor(() => expect(mock).toHaveBeenCalledWith("team_rules_everywhere", { team: "https://fixture.example.test", on: true }));
-    expect(await within(tab).findByText("Turned on. Your AI tools here get Fixture team’s Everywhere rules at the next sync.")).toHaveAttribute("role", "status");
+    expect(await within(tab).findByText("Turned on. Your AI tools here get Fixture team’s Everywhere rules and skills at the next sync.")).toHaveAttribute("role", "status");
     await waitFor(() => expect(within(tab).getByRole("checkbox", { name: "Use these on this computer" })).toBeChecked());
     expect(within(tab).queryByText("Off on this computer")).toBeNull();
     // Sync now is the page's own sync, from here.

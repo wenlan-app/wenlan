@@ -906,15 +906,25 @@ pub fn received_rules_at(
                 .iter()
                 .flat_map(|scope| {
                     let place = place(&scope.space, scope.repo_id.as_deref());
-                    scope
-                        .skills
-                        .iter()
-                        .map(move |skill| TeamRulesReceivedSkill {
+                    scope.skills.iter().map(move |skill| {
+                        let text = skill
+                            .files
+                            .iter()
+                            .find(|file| file.path == "SKILL.md")
+                            .map(|file| file.text.clone());
+                        TeamRulesReceivedSkill {
                             name: skill.name.clone(),
                             place: place.clone(),
                             held: None,
+                            description: text.as_deref().and_then(|text| {
+                                crate::skill_registry::front_matter_field(text, "description")
+                                    .filter(|description| !description.is_empty())
+                            }),
+                            text,
+                            approved_at: skill.approved_at.clone(),
                             repo_id: scope.repo_id.clone(),
-                        })
+                        }
+                    })
                 })
                 .collect(),
             refused_skills: kept

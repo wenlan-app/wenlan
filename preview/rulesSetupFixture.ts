@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import type {
   AdoptedSkillUpdate, PullbackCard, PullbackDecision, RulesAdoptionPlan,
-  RulesReviewItem, RulesSetupStatus, RulesSyncReport, TeamRulesHostProposal, TeamRulesReceived, TeamRulesShared, ToolRulesDelivery,
+  RulesReviewItem, RulesSetupStatus, RulesSyncReport, TeamRulesHostProposal, TeamRulesReceived, TeamRulesShared, TeamSkillsShared, ToolRulesDelivery,
 } from "../src/lib/tauri";
-import { createOwnerRulesFixture, HOSTED_TEAM_STATUS, hostedTeamRules, ownerOffers, ownerOwnChange, teammateReceivedRules } from "./rulesOwnerFixture";
+import { createOwnerRulesFixture, HOSTED_SKILLS_TEAM_STATUS, HOSTED_TEAM_STATUS, hostedTeamRules, hostedTeamSkills, ownerOffers, ownerOwnChange, teammateReceivedRules, teammateReceivedSkills } from "./rulesOwnerFixture";
 
 export const rulesSetupStates = [
   { id: "synced", label: "In sync" },
@@ -15,6 +15,9 @@ export const rulesSetupStates = [
   { id: "teammate", label: "Teammate · team rules received" },
   { id: "teammatesyncoff", label: "Teammate · team rules received, tool sync off" },
   { id: "teammateunreachable", label: "Teammate · a team server not reached" },
+  { id: "ownerteamskills", label: "Team owner · skills shared with the team" },
+  { id: "teammateskills", label: "Teammate · team skills received" },
+  { id: "teammateskillssyncoff", label: "Teammate · team skills received, tool sync off" },
   { id: "scope", label: "Rule-line review" },
   { id: "conflict", label: "Conflict review" },
   { id: "moves", label: "Tool-only line moves" },
@@ -162,6 +165,7 @@ export function createRulesSetupFixture() {
   let received: TeamRulesReceived | undefined;
   let offers: TeamRulesHostProposal[] | undefined;
   let hosted: TeamRulesShared | undefined;
+  let hostedSkills: TeamSkillsShared | undefined;
   return (command: string, args: Record<string, unknown> | undefined, state: string | null): unknown => {
     if (state === "owner" || state === "ownerclear" || state === "ownerskills") return owner(command, args, state === "ownerclear");
     if (state === "ownerwait") return ownerWait(command, args, false);
@@ -180,6 +184,35 @@ export function createRulesSetupFixture() {
           hosted = { ...team, scopes: team.scopes.map((scope) => scope.space === offer.space ? { ...scope, markdown: offer.markdown, head: `head-${offer.id}` } : scope) };
         }
         return { space: offer.space, accepted: !!args?.accept };
+      }
+      return owner(command, args, true);
+    }
+    if (state === "ownerteamskills") {
+      // The team owner's Skills page (UX-SKILL-SHARE-3): a share or stop changes only this page's copy.
+      const team = () => hostedSkills ??= hostedTeamSkills();
+      if (command === "team_status") return HOSTED_SKILLS_TEAM_STATUS;
+      if (command === "team_skills_shared") return team();
+      if (command === "team_skills_share") {
+        const name = String(args?.name);
+        const space = String(args?.space);
+        const row = team().skills.find((item) => item.name === name);
+        if (name === "verify-agent-handoffs") throw new Error(`HTTP POST /api/team/skills/share returned 422: ${JSON.stringify({ error: "kept for one tool", code: "one_tool_only" })}`);
+        hostedSkills = { ...team(), skills: [...team().skills.filter((item) => item.name !== name), { name, space, revision: "r9" }] };
+        return { name, space, outcome: row ? "updated" : "shared" };
+      }
+      if (command === "team_skills_unshare") {
+        hostedSkills = { ...team(), skills: team().skills.filter((item) => item.name !== args?.name) };
+        return { name: args?.name, space: "everyone", outcome: "stopped" };
+      }
+      return owner(command, args, true);
+    }
+    if (state === "teammateskills" || state === "teammateskillssyncoff") {
+      const first = () => teammateReceivedSkills({ toolSyncOff: state === "teammateskillssyncoff" });
+      if (command === "team_rules_received") return received ??= first();
+      if (command === "team_rules_everywhere") {
+        const current: TeamRulesReceived = received ??= first();
+        received = { ...current, teams: current.teams.map((team) => team.url === args?.team ? { ...team, everywhere_off: !args?.on } : team) };
+        return { team: received.teams.find((team) => team.url === args?.team)?.team ?? null, url: args?.team, on: !!args?.on };
       }
       return owner(command, args, true);
     }
