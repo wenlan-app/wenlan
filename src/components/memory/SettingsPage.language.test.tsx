@@ -158,7 +158,7 @@ describe("SettingsPage language selector", () => {
     expect(note.querySelector("code")?.textContent).toBe("wenlan setup");
     expect(screen.queryByText("Open the Wenlan app for this.")).not.toBeInTheDocument();
     expect(await screen.findByText("Web access")).toBeInTheDocument();
-    expect(await screen.findByRole("button", { name: "Stop access" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Stop for now" })).toBeInTheDocument();
   });
 
   it("opens any section on the owner's web build", () => {
