@@ -1,0 +1,265 @@
+// SPDX-License-Identifier: Apache-2.0
+//! `wenlan sources ai-memory`: following what Claude Code and Codex remember
+//! on this computer, without the app. Status for anyone; turning it on or
+//! off, Undo for one tool and following a tool again are the person's own
+//! (the daemon refuses them to an AI tool).
+
+use anyhow::Result;
+use wenlan_types::ai_memory_import::{AiMemoryImportStatus, AiMemoryImportSummary};
+
+use crate::client::WenlanClient;
+use crate::output::{print_json, ResolvedFormat};
+
+/// One of the AI tools whose memory Wenlan follows.
+#[derive(clap::ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tool {
+    ClaudeCode,
+    Codex,
+}
+
+impl Tool {
+    fn id(self) -> &'static str {
+        match self {
+            Tool::ClaudeCode => "claude-code",
+            Tool::Codex => "codex",
+        }
+    }
+}
+
+#[derive(clap::Subcommand, Debug)]
+pub enum AiMemoryAction {
+    /// Start following (or, when it is on, read the tools now).
+    Start,
+    /// Stop following: what it brought in and you did not edit is taken back. Asks first.
+    Stop {
+        /// Do not ask.
+        #[arg(short = 'y', long)]
+        yes: bool,
+    },
+    /// Take back what following brought in from one tool, and stop following
+    /// that tool; the others are still followed. Asks first.
+    Undo {
+        tool: Tool,
+        /// Do not ask.
+        #[arg(short = 'y', long)]
+        yes: bool,
+    },
+    /// Follow a tool you stopped following again.
+    Follow { tool: Tool },
+}
+
+/// How a tool is named to the person.
+fn tool_name(id: &str) -> &str {
+    match id {
+        "claude-code" => "Claude Code",
+        "codex" => "Codex",
+        other => other,
+    }
+}
+
+fn memories(n: usize) -> String {
+    format!("{n} memor{}", if n == 1 { "y" } else { "ies" })
+}
+
+pub async fn run(
+    client: &WenlanClient,
+    format: ResolvedFormat,
+    quiet: bool,
+    action: Option<AiMemoryAction>,
+) -> Result<()> {
+    match action {
+        None => {
+            let status = client.ai_memory_status().await?;
+            if quiet {
+                return Ok(());
+            }
+            match format {
+                ResolvedFormat::Json => print_json(&status)?,
+                ResolvedFormat::Table => print!("{}", status_text(&status)),
+            }
+        }
+        Some(AiMemoryAction::Start) => {
+            let summary = client.ai_memory_start().await?;
+            show(format, quiet, &summary, "Following what your AI tools remember. They are read now, in the background; `wenlan sources ai-memory` shows what came in.")?;
+        }
+        Some(AiMemoryAction::Stop { yes }) => {
+            let question = "Stop following your AI tools' memory? What it brought in and you did not edit is taken back.";
+            if !super::page_tools::confirm(question, yes, "stop")? {
+                if !quiet {
+                    println!("Nothing changed.");
+                }
+                return Ok(());
+            }
+            let undone = client.ai_memory_stop().await?;
+            if quiet {
+                return Ok(());
+            }
+            match format {
+                ResolvedFormat::Json => print_json(&undone)?,
+                ResolvedFormat::Table => println!(
+                    "{}",
+                    if undone.undone.is_some() {
+                        "Stopped following. What it brought in is taken back; `wenlan sources ai-memory start` follows again."
+                    } else {
+                        "Following was already off."
+                    }
+                ),
+            }
+        }
+        Some(AiMemoryAction::Undo { tool, yes }) => {
+            let name = tool_name(tool.id());
+            let question = format!(
+                "Take back what following brought in from {name}, and stop following {name}? Memories you edited stay, and your other AI tools are still followed."
+            );
+            if !super::page_tools::confirm(&question, yes, "undo")? {
+                if !quiet {
+                    println!("Nothing changed.");
+                }
+                return Ok(());
+            }
+            let undone = client.ai_memory_undo_tool(tool.id()).await?;
+            if quiet {
+                return Ok(());
+            }
+            match format {
+                ResolvedFormat::Json => print_json(&undone)?,
+                ResolvedFormat::Table => println!(
+                    "Took back {} from {name}, and stopped following it. `wenlan sources ai-memory follow {}` follows it again.",
+                    memories(undone.taken_back),
+                    tool.id()
+                ),
+            }
+        }
+        Some(AiMemoryAction::Follow { tool }) => {
+            let summary = client.ai_memory_follow_tool(tool.id()).await?;
+            let said = format!(
+                "Following {} again. It is read now, in the background.",
+                tool_name(tool.id())
+            );
+            show(format, quiet, &summary, &said)?;
+        }
+    }
+    Ok(())
+}
+
+fn show(
+    format: ResolvedFormat,
+    quiet: bool,
+    summary: &AiMemoryImportSummary,
+    said: &str,
+) -> Result<()> {
+    if quiet {
+        return Ok(());
+    }
+    match format {
+        ResolvedFormat::Json => print_json(summary),
+        ResolvedFormat::Table => {
+            println!("{said}");
+            Ok(())
+        }
+    }
+}
+
+/// What `wenlan sources ai-memory` prints: what each tool keeps, whether it
+/// is followed, and what came in from each tool with how to take it back.
+fn status_text(status: &AiMemoryImportStatus) -> String {
+    use std::fmt::Write;
+    let mut out = String::new();
+    if status.found.is_empty() {
+        out.push_str("No AI tool keeps memories on this computer.\n");
+    } else {
+        let kept: Vec<String> = status
+            .found
+            .iter()
+            .map(|f| format!("{}: {}", tool_name(&f.tool), memories(f.memories)))
+            .collect();
+        let _ = writeln!(out, "On this computer: {}.", kept.join(", "));
+    }
+    let Some(import) = &status.import else {
+        if status.ready {
+            out.push_str("Following is off. `wenlan sources ai-memory start` starts it.\n");
+        } else {
+            out.push_str("Following is off, and no AI is set up to read them yet. `wenlan steep status` shows what is missing; `wenlan steep configure` sets one up.\n");
+        }
+        return out;
+    };
+    out.push_str("Following what your AI tools remember.\n");
+    for tool in &import.brought_in {
+        if tool.memories == 0 || import.stopped.contains(&tool.tool) {
+            continue;
+        }
+        let _ = writeln!(
+            out,
+            "{} brought in from {}. Undo: `wenlan sources ai-memory undo {}`",
+            memories(tool.memories),
+            tool_name(&tool.tool),
+            tool.tool
+        );
+    }
+    for tool in &import.stopped {
+        let _ = writeln!(
+            out,
+            "{}: not followed. `wenlan sources ai-memory follow {tool}` follows it again.",
+            tool_name(tool)
+        );
+    }
+    if let Some(problem) = &status.problem {
+        let _ = writeln!(out, "{problem}");
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::status_text;
+    use wenlan_types::ai_memory_import::{
+        AiMemoryImportStatus, AiMemoryImportSummary, AiMemoryToolCount,
+    };
+
+    fn count(tool: &str, memories: usize) -> AiMemoryToolCount {
+        AiMemoryToolCount {
+            tool: tool.into(),
+            memories,
+        }
+    }
+
+    /// Told after (UX-MEM-9): what came in from each tool, and the command
+    /// that takes it back; a stopped tool says how to follow it again.
+    #[test]
+    fn ux_mem_9_status_says_what_came_in_from_each_tool_and_how_to_undo_it() {
+        let status = AiMemoryImportStatus {
+            found: vec![count("claude-code", 120), count("codex", 1)],
+            ready: true,
+            import: Some(AiMemoryImportSummary {
+                brought_in: vec![count("claude-code", 12), count("codex", 3)],
+                stopped: vec!["codex".into()],
+                ..Default::default()
+            }),
+            problem: None,
+        };
+        let text = status_text(&status);
+        assert!(
+            text.contains("On this computer: Claude Code: 120 memories, Codex: 1 memory."),
+            "{text}"
+        );
+        assert!(text.contains("12 memories brought in from Claude Code. Undo: `wenlan sources ai-memory undo claude-code`"), "{text}");
+        assert!(!text.contains("brought in from Codex"), "{text}");
+        assert!(
+            text.contains(
+                "Codex: not followed. `wenlan sources ai-memory follow codex` follows it again."
+            ),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn off_says_how_to_start_or_what_to_set_up_first() {
+        let mut status = AiMemoryImportStatus {
+            ready: true,
+            ..Default::default()
+        };
+        assert!(status_text(&status).contains("`wenlan sources ai-memory start` starts it"));
+        status.ready = false;
+        assert!(status_text(&status).contains("`wenlan steep configure` sets one up"));
+    }
+}

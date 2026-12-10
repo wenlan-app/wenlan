@@ -125,6 +125,7 @@ async fn captured_body(mock: &MockServer) -> serde_json::Value {
 
 fn sample_search_result() -> SearchResult {
     SearchResult {
+        on_hold: None,
         matched_section: None,
         basis: Vec::new(),
         code_basis: Vec::new(),

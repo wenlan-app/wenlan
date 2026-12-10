@@ -49,6 +49,89 @@ fn db_err(context: &str) -> impl Fn(libsql::Error) -> WenlanError + '_ {
 }
 
 impl MemoryDB {
+    /// The memories on hold whose words match `query`, best match first, each
+    /// with why it is held (UX-MEM-7). For the person's own search only: no
+    /// AI tool is given a held memory, so no reader an AI tool reaches calls
+    /// this. A keyword match, never a nearest neighbour, so a held memory
+    /// only shows up when it says what was searched for. Scores run from 1
+    /// down by rank, as a normalised hybrid search's do.
+    pub async fn search_held_memories(
+        &self,
+        query: &str,
+        limit: usize,
+        scope: &super::ReadScope,
+    ) -> Result<Vec<wenlan_types::SearchResult>, WenlanError> {
+        use crate::retrieval::fts_query::{build_relaxed_or, sanitize_fts_query, stopwords};
+        if limit == 0 || query.trim().is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut conditions = Vec::new();
+        let mut values = Vec::new();
+        super::push_read_scope_filter_folded(scope, "c.space", &mut conditions, &mut values);
+        let scope_sql: String = conditions
+            .iter()
+            .enumerate()
+            .map(|(i, c)| format!(" AND {}", c.replacen('?', &format!("?{}", i + 3), 1)))
+            .collect();
+        let sql = format!(
+            "SELECT c.id, c.content, c.source, c.source_id, c.title, c.summary, c.url,
+                    c.chunk_index, c.last_modified, c.chunk_type, c.language, c.byte_start,
+                    c.byte_end, c.semantic_unit, c.memory_type, c.space, c.source_agent,
+                    c.confidence, c.confirmed, c.stability, c.supersedes,
+                    c.entity_id, c.quality, c.is_recap, c.supersede_mode,
+                    c.structured_fields, c.retrieval_cue, c.source_text,
+                    c.version, c.pending_revision,
+                    fts.rank,
+                    c.importance, c.event_date, c.content_hash, c.held_reason
+             FROM memories_fts fts
+             JOIN memories c ON fts.rowid = c.rowid
+             WHERE memories_fts MATCH ?1 AND c.source = 'memory'
+               AND c.held_reason IS NOT NULL AND c.pending_revision = 0
+               AND {} AND {}{scope_sql}
+             ORDER BY fts.rank
+             LIMIT ?2",
+            super::not_self_archived("c"),
+            super::not_hidden_by_superseder(scope, "c"),
+        );
+        let mut queries = vec![sanitize_fts_query(query)];
+        if let Some(or) = build_relaxed_or(query, stopwords()) {
+            queries.push(or);
+        }
+        let conn = self.conn.lock().await;
+        let mut out: Vec<wenlan_types::SearchResult> = Vec::new();
+        for fts in queries.into_iter().filter(|q| !q.trim().is_empty()) {
+            let mut params = vec![
+                libsql::Value::Text(fts),
+                libsql::Value::Integer((limit * 3) as i64),
+            ];
+            params.extend(values.clone());
+            let mut rows = match conn.query(&sql, params).await {
+                Ok(rows) => rows,
+                Err(error) => {
+                    log::warn!("[memory_db] held search failed: {error}");
+                    continue;
+                }
+            };
+            while let Some(row) = rows.next().await.map_err(db_err("held search row"))? {
+                let mut hit = Self::row_to_search_result(&row, 0.0)?;
+                if out.iter().any(|h| h.source_id == hit.source_id) {
+                    continue;
+                }
+                hit.on_hold = row.get::<Option<String>>(34).unwrap_or(None);
+                out.push(hit);
+            }
+            if !out.is_empty() {
+                break;
+            }
+        }
+        out.truncate(limit);
+        for (rank, hit) in out.iter_mut().enumerate() {
+            hit.score = 1.0 / (rank as f32 + 1.0);
+            hit.raw_score = hit.score;
+        }
+        Ok(out)
+    }
+
     pub async fn hold_memory(
         &self,
         source_id: &str,

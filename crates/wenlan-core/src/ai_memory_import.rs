@@ -73,6 +73,15 @@ impl MemoryTool {
             Self::Codex => "codex",
         }
     }
+
+    /// The tool `as_str` names.
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "claude-code" => Some(Self::ClaudeCode),
+            "codex" => Some(Self::Codex),
+            _ => None,
+        }
+    }
 }
 
 /// One memory found in a tool's memory files.
@@ -630,11 +639,7 @@ pub fn text_hash(text: &str) -> String {
 
 /// The tool a [`memory_key`] belongs to.
 pub fn key_tool(key: &str) -> Option<MemoryTool> {
-    match key.split('\t').next()? {
-        "claude-code" => Some(MemoryTool::ClaudeCode),
-        "codex" => Some(MemoryTool::Codex),
-        _ => None,
-    }
+    MemoryTool::from_name(key.split('\t').next()?)
 }
 
 /// The tools whose memory folder is on this computer now. A tool whose

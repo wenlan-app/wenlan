@@ -18951,6 +18951,7 @@ async fn test_augment_with_graph_merges_observations() {
 /// Minimal base SearchResult for graph-stream tests (source="memory").
 fn mk_result(source_id: &str, content: &str, score: f32) -> SearchResult {
     SearchResult {
+        on_hold: None,
         matched_section: None,
         basis: Vec::new(),
         code_basis: Vec::new(),

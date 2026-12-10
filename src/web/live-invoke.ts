@@ -1358,8 +1358,9 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
   get_memory_stats_cmd: () => get("/api/memory/stats").then((r) => r.stats),
   get_memory_revisions: (a) => get(`/api/memory/${enc(a.sourceId)}/revisions`),
   get_version_chain_cmd: (a) => get(`/api/memory/${enc(a.sourceId)}/versions`),
+  // As the person: their own search also finds memories on hold (UX-MEM-7).
   search: (a) =>
-    post("/api/search", { query: a.query, limit: a?.limit ?? 20 }).then((r) => r.results ?? []),
+    post("/api/search", { query: a.query, limit: a?.limit ?? 20 }, AS_PERSON).then((r) => r.results ?? []),
 
   // --- entities / knowledge ---
   list_entities_cmd: (a) =>
@@ -1634,6 +1635,8 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
   get_ai_memory_import: () => get("/api/import/ai-memory"),
   start_ai_memory_import: () => post("/api/import/ai-memory", {}, AS_PERSON),
   stop_ai_memory_import: () => post("/api/import/ai-memory/undo", {}, AS_PERSON),
+  undo_ai_memory_tool: (a) => post("/api/import/ai-memory/undo-tool", { tool: a.tool }, AS_PERSON),
+  follow_ai_memory_tool: (a) => post("/api/import/ai-memory/follow-tool", { tool: a.tool }, AS_PERSON),
   answer_thing_map_proposal: (a) => post(`/api/things/${enc(String(a?.id ?? ""))}/map/ops`, {
     expected_revision: Number(a?.revision ?? 0),
     ops: [{ op: a?.accept ? "accept" : "reject", proposal_id: String(a?.proposalId ?? "") }],

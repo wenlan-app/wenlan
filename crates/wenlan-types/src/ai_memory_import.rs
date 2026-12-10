@@ -53,6 +53,15 @@ pub struct AiMemoryImportSummary {
     /// What that last pass did.
     pub counts: ImportCounts,
     pub by_tool: Vec<AiMemoryToolCount>,
+    /// For each tool, the memories following brought in that are still in
+    /// Wenlan as written: what Undo for that tool takes back. A tool with
+    /// none is left out.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub brought_in: Vec<AiMemoryToolCount>,
+    /// Tools the person stopped following (Undo for one tool); the others
+    /// are still followed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub stopped: Vec<String>,
 }
 
 /// `GET /api/import/ai-memory`: what is on this computer to follow, and
@@ -73,4 +82,22 @@ pub struct AiMemoryImportStatus {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AiMemoryImportUndo {
     pub undone: Option<AiMemoryImportSummary>,
+}
+
+/// `POST /api/import/ai-memory/undo-tool` and `/api/import/ai-memory/follow-tool`:
+/// the one tool the person names (`claude-code` or `codex`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AiMemoryToolRequest {
+    pub tool: String,
+}
+
+/// `POST /api/import/ai-memory/undo-tool`: what following brought in from
+/// one tool taken back, and that tool no longer followed.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AiMemoryToolUndo {
+    pub tool: String,
+    /// Memories taken back. One the person edited since is theirs and stays.
+    pub taken_back: usize,
+    /// Following as it stands now.
+    pub import: Option<AiMemoryImportSummary>,
 }

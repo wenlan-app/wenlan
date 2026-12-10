@@ -308,6 +308,7 @@ async fn handle_search_inner(
             .await
             .map_err(|e| ServerError::SearchFailed(e.to_string()))?
     };
+    let results = with_held_for_person(&db, &headers, &req, &scope, results).await?;
 
     // Mark the caller seen (throttled, off the response path, never writes
     // trust or memory counts), so the Connections list shows a tool that only
@@ -388,6 +389,34 @@ async fn handle_search_inner(
         took_ms,
         supplemental_pages,
     }))
+}
+
+/// The person's own search also finds memories on hold, each marked with
+/// why (UX-MEM-7), so they can find and decide them; every other caller,
+/// AI tools included, never gets a held memory. Held matches take the last
+/// places of the page, so the answer keeps its length.
+async fn with_held_for_person(
+    db: &wenlan_core::db::MemoryDB,
+    headers: &HeaderMap,
+    req: &SearchRequest,
+    scope: &wenlan_core::read_scope::ReadScope,
+    mut results: Vec<wenlan_types::memory::SearchResult>,
+) -> Result<Vec<wenlan_types::memory::SearchResult>, ServerError> {
+    let memories_asked = matches!(req.source_filter.as_deref(), None | Some("memory"));
+    if !memories_asked || !crate::memory_routes::caller_is_person(headers) {
+        return Ok(results);
+    }
+    let held = db
+        .search_held_memories(&req.query, req.limit, scope)
+        .await
+        .map_err(|e| ServerError::SearchFailed(e.to_string()))?;
+    let held: Vec<_> = held
+        .into_iter()
+        .filter(|h| !results.iter().any(|r| r.source_id == h.source_id))
+        .collect();
+    results.truncate(req.limit.saturating_sub(held.len()));
+    results.extend(held);
+    Ok(results)
 }
 
 // ===== Context Endpoints =====

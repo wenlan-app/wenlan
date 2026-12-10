@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! `wenlan memories [--limit N] [--type X] [--pending]` — POST /api/memory/list.
+//! `wenlan memories [--limit N] [--type X] [--pending] [--held]` — POST /api/memory/list.
 
 use anyhow::Result;
 use wenlan_types::responses::ListMemoriesResponse;
@@ -14,6 +14,7 @@ pub async fn run(
     limit: usize,
     memory_type: Option<String>,
     pending: bool,
+    held: bool,
 ) -> Result<()> {
     anyhow::ensure!(
         limit > 0,
@@ -25,6 +26,7 @@ pub async fn run(
             Some(limit.saturating_add(1)),
             memory_type,
             pending.then_some(false),
+            held,
         )
         .await?;
     let more = resp.memories.len() > limit;
@@ -34,6 +36,9 @@ pub async fn run(
     }
     match format {
         ResolvedFormat::Json => print_json(&resp)?,
+        ResolvedFormat::Table if held && resp.memories.is_empty() => {
+            println!("No memories are on hold: Wenlan gives every memory to your AI tools.")
+        }
         ResolvedFormat::Table => print!("{}", table_text(&resp, more)),
     }
     Ok(())
@@ -93,6 +98,7 @@ mod tests {
             false,
             0,
             None,
+            false,
             false,
         )
         .await

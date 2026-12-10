@@ -97,6 +97,7 @@ export function MemoryInventoryPanel({
                       >
                         <span className="notes-memory-preview">{preview}</span>
                         {content && title && title !== content && <span className="notes-memory-title">{title}</span>}
+                        {memory.on_hold && <span className="notes-memory-title" title={t("memoryDetail.onHold", { reason: memory.on_hold.replace(/[.。]\s*$/, "") })}>{t("memoryList.onHold")}</span>}
                       </button>
                     </li>
                   );

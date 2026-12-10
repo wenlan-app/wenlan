@@ -140,6 +140,13 @@ async fn ensure_compatible(db: &MemoryDB, record: &AiMemoryImport) -> Result<(),
 /// removals are made; new and edited memories wait. Every decision is noted
 /// as it is made, so a pass that fails partway leaves nothing half done and
 /// the next one carries on.
+///
+/// New memories come in in batches, one tool and project after another
+/// (UX-MEM-9): a batch is the memories one sorting call reads, taken all the
+/// way to Wenlan before the next one starts, so a pass stopped partway keeps
+/// every finished batch. After each batch what the pass did so far is
+/// recorded, so the person sees it as it comes in; following turned off, or
+/// a tool stopped, is noticed there too.
 pub async fn follow(
     db: &MemoryDB,
     model: Option<&dyn LlmProvider>,
@@ -150,6 +157,41 @@ pub async fn follow(
         .await
         .map_err(|e| e.to_string())?;
     follow_with_facts(db, model, writer, seen, &facts).await
+}
+
+/// A memory the sorting call kept, waiting for its match call.
+struct Sorted {
+    fresh: Fresh,
+    personal: bool,
+    space: Option<String>,
+}
+
+/// Where a pass is, between batches.
+enum Between {
+    /// Go on, leaving out the tools stopped since the pass began.
+    Go(Vec<MemoryTool>),
+    /// Following was turned off: stop here.
+    Off,
+}
+
+/// What changed since the pass began: following turned off, or tools the
+/// person stopped following. What a stopped tool brought in during the last
+/// batch is taken back, as Undo for it took back the rest.
+async fn between_batches(db: &MemoryDB, stopped: &[MemoryTool]) -> Result<Between, String> {
+    let err = |e: wenlan_core::WenlanError| e.to_string();
+    let Some(record) = db.ai_memory_import().await.map_err(err)? else {
+        db.clear_ai_memory_leftovers().await.map_err(err)?;
+        return Ok(Between::Off);
+    };
+    let now: Vec<MemoryTool> = record
+        .stopped
+        .iter()
+        .filter_map(|t| MemoryTool::from_name(t))
+        .collect();
+    for tool in now.iter().filter(|t| !stopped.contains(t)) {
+        db.undo_ai_memory_tool(*tool).await.map_err(err)?;
+    }
+    Ok(Between::Go(now))
 }
 
 async fn follow_with_facts(
@@ -183,6 +225,19 @@ async fn follow_with_facts(
     // A scan cut short at the cap is not a list of what the tools hold: what
     // it missed must not read as deleted.
     let complete = seen.found.len() < gates::MAX_MEMORIES;
+    // A tool the person stopped following is left as it is: not read, and
+    // nothing it no longer has is marked gone.
+    let mut stopped: Vec<MemoryTool> = record
+        .stopped
+        .iter()
+        .filter_map(|t| MemoryTool::from_name(t))
+        .collect();
+    let present: Vec<MemoryTool> = seen
+        .present
+        .iter()
+        .copied()
+        .filter(|t| !stopped.contains(t))
+        .collect();
 
     let ledger = db.ai_memory_ledger().await.map_err(err)?;
     if record.version > LEDGER_VERSION {
@@ -199,12 +254,21 @@ async fn follow_with_facts(
     let mut found_keys = HashSet::new();
     let mut fresh = Vec::new();
     for memory in seen.found {
+        if stopped.contains(&memory.tool) {
+            continue;
+        }
         let key = gates::memory_key(&memory);
         found_keys.insert(key.clone());
         if !known.contains(key.as_str()) {
             fresh.push(Fresh { key, memory });
         }
     }
+    // One tool, then one project after another: each batch is about one
+    // place, and a pass stopped partway has finished whole projects first.
+    fresh.sort_by(|a, b| {
+        (a.memory.tool.as_str(), project_of(&a.memory))
+            .cmp(&(b.memory.tool.as_str(), project_of(&b.memory)))
+    });
     // Back in the tool's copy after it was gone: the same memory, known.
     for row in ledger
         .iter()
@@ -216,7 +280,7 @@ async fn follow_with_facts(
         .iter()
         .filter(|r| !r.gone)
         .filter(|r| complete && !found_keys.contains(&r.key))
-        .filter(|r| gates::key_tool(&r.key).is_some_and(|t| seen.present.contains(&t)))
+        .filter(|r| gates::key_tool(&r.key).is_some_and(|t| present.contains(&t)))
         .cloned()
         .collect();
 
@@ -239,73 +303,148 @@ async fn follow_with_facts(
 
     let Some(model) = model else {
         counts.waiting = clean.len();
-        return finish(db, &mut record, counts, by_tool).await;
+        return finish(db, counts, by_tool).await;
     };
 
-    // 2. The questions: knowledge only, the person's own life filed apart.
-    let mut knowledge = Vec::new();
+    // Each batch: 2. the questions, knowledge only, the person's own life
+    // filed apart; 3. each one kept is compared with what Wenlan already
+    // holds in its Space and written. A match call takes memories from more
+    // than one batch, so no call goes out half empty: what waits for it at a
+    // stop is read again by the next pass.
+    let mut spaces: HashMap<std::path::PathBuf, Option<String>> = HashMap::new();
+    let known_folders = facts.known_folders();
+    let mut waiting: Vec<Sorted> = Vec::new();
+    let mut written = HashMap::new();
     for batch in chunked(clean, gates::KEEP_BATCH) {
-        let texts: Vec<&str> = batch.iter().map(|f| f.memory.text.as_str()).collect();
-        let Some(answer) = ask(model, gates::keep_prompt(&texts), "ai_memory_keep").await else {
-            counts.undecided += batch.len();
+        match between_batches(db, &stopped).await? {
+            Between::Off => return Ok(record),
+            Between::Go(now) => stopped = now,
+        }
+        waiting.retain(|w| !stopped.contains(&w.fresh.memory.tool));
+        let batch: Vec<Fresh> = batch
+            .into_iter()
+            .filter(|f| !stopped.contains(&f.memory.tool))
+            .collect();
+        if batch.is_empty() {
             continue;
-        };
-        let keeps = gates::parse_keep(&answer, batch.len());
-        for (f, keep) in batch.into_iter().zip(keeps) {
-            match keep {
-                gates::Keep::Work => knowledge.push((f, false)),
-                gates::Keep::Personal => knowledge.push((f, true)),
-                gates::Keep::Drop => {
-                    counts.not_knowledge += 1;
-                    settle(db, &f, Decided::NotKnowledge, &mut counts).await?;
-                }
+        }
+        let texts: Vec<&str> = batch.iter().map(|f| f.memory.text.as_str()).collect();
+        if let Some(answer) = ask(model, gates::keep_prompt(&texts), "ai_memory_keep").await {
+            let keeps = gates::parse_keep(&answer, batch.len());
+            for (f, keep) in batch.into_iter().zip(keeps) {
+                let personal = match keep {
+                    gates::Keep::Work => false,
+                    gates::Keep::Personal => true,
+                    gates::Keep::Drop => {
+                        counts.not_knowledge += 1;
+                        settle(db, &f, Decided::NotKnowledge, &mut counts).await?;
+                        continue;
+                    }
+                };
+                let space = space_of(db, facts, &known_folders, &mut spaces, &f, personal).await;
+                waiting.push(Sorted {
+                    fresh: f,
+                    personal,
+                    space,
+                });
             }
+        } else {
+            counts.undecided += batch.len();
+        }
+        while waiting.len() >= gates::MATCH_BATCH {
+            let next: Vec<Sorted> = waiting.drain(..gates::MATCH_BATCH).collect();
+            match_and_write(db, model, writer, next, &mut counts, &mut written).await?;
+        }
+        progress(db, &counts, &by_tool).await?;
+    }
+    if !waiting.is_empty() {
+        match between_batches(db, &stopped).await? {
+            Between::Off => return Ok(record),
+            Between::Go(now) => stopped = now,
+        }
+        waiting.retain(|w| !stopped.contains(&w.fresh.memory.tool));
+        while !waiting.is_empty() {
+            let take = waiting.len().min(gates::MATCH_BATCH);
+            let next: Vec<Sorted> = waiting.drain(..take).collect();
+            match_and_write(db, model, writer, next, &mut counts, &mut written).await?;
         }
     }
+    if let Between::Off = between_batches(db, &stopped).await? {
+        return Ok(record);
+    }
+    finish(db, counts, by_tool).await
+}
 
-    // 3. Each one is compared with what Wenlan already holds in its Space.
-    // An edit in the tool is read the same way: the copy changing its words
-    // is no new source, so a text that disagrees with Wenlan is a conflict to
-    // tell that tool about, not a replacement of Wenlan's point.
-    let mut spaces: HashMap<std::path::PathBuf, Option<String>> = HashMap::new();
-    let known = facts.known_folders();
+/// The project folder a memory belongs to, as its ledger key names it.
+fn project_of(memory: &FoundMemory) -> String {
+    match memory.tool {
+        MemoryTool::ClaudeCode => memory.project_dir.as_deref(),
+        MemoryTool::Codex => memory.cwd.as_deref(),
+    }
+    .map(|p| p.to_string_lossy().into_owned())
+    .unwrap_or_default()
+}
+
+/// The Space a kept memory goes in: its project's, or none (unsorted) for
+/// the person's own life or a project not tied to one.
+async fn space_of(
+    db: &MemoryDB,
+    facts: &wenlan_core::db::derived_space::SpaceFacts,
+    known: &[std::path::PathBuf],
+    spaces: &mut HashMap<std::path::PathBuf, Option<String>>,
+    f: &Fresh,
+    personal: bool,
+) -> Option<String> {
+    if personal {
+        return None;
+    }
+    // Known folders stand in only when no conversation names one: when two
+    // folders are named, guessing could put a fact in the wrong Space.
+    let cwd = f.memory.cwd.clone().or_else(|| {
+        (f.memory.tool == MemoryTool::ClaudeCode && !f.memory.cwd_unclear)
+            .then_some(f.memory.project_dir.as_deref())
+            .flatten()
+            .and_then(|project| gates::claude_cwd_from_known(project, known))
+    });
+    let dir = cwd?;
+    if let Some(space) = spaces.get(&dir) {
+        return space.clone();
+    }
+    let space = db.derived_folder_space(facts, &dir).await;
+    spaces.insert(dir, space.clone());
+    space
+}
+
+/// Compare kept memories with what Wenlan holds now, in their Space, and
+/// write each. An edit in the tool is read the same way: the copy changing
+/// its words is no new source, so a text that disagrees with Wenlan is a
+/// conflict to tell that tool about, not a replacement of Wenlan's point.
+/// Candidates are looked up here, not when the memory was sorted, so they
+/// include what earlier batches of this pass wrote.
+async fn match_and_write(
+    db: &MemoryDB,
+    model: &dyn LlmProvider,
+    writer: &dyn PointWriter,
+    sorted: Vec<Sorted>,
+    counts: &mut ImportCounts,
+    written: &mut HashMap<(Option<String>, String), String>,
+) -> Result<(), String> {
     let mut kept = Vec::new();
-    for (f, personal) in knowledge {
-        // Known folders stand in only when no conversation names one: when
-        // two folders are named, guessing could put a fact in the wrong Space.
-        let cwd = f.memory.cwd.clone().or_else(|| {
-            (f.memory.tool == MemoryTool::ClaudeCode && !f.memory.cwd_unclear)
-                .then_some(f.memory.project_dir.as_deref())
-                .flatten()
-                .and_then(|project| gates::claude_cwd_from_known(project, &known))
-        });
-        let space = match &cwd {
-            _ if personal => None,
-            Some(dir) => match spaces.get(dir) {
-                Some(space) => space.clone(),
-                None => {
-                    let space = db.derived_folder_space(facts, dir).await;
-                    spaces.insert(dir.clone(), space.clone());
-                    space
-                }
-            },
-            None => None,
-        };
-        let scope = match (&space, personal) {
+    for s in sorted {
+        let scope = match (&s.space, s.personal) {
             (_, true) => ReadScope::Uncategorized,
             (Some(space), false) => ReadScope::Space(space.clone()),
             (None, false) => ReadScope::Uncategorized,
         };
-        let candidates = candidates(db, &f.memory.text, &scope).await?;
+        let candidates = candidates(db, &s.fresh.memory.text, &scope).await?;
         kept.push(Kept {
-            fresh: f,
-            personal,
-            space,
+            fresh: s.fresh,
+            personal: s.personal,
+            space: s.space,
             candidates,
         });
     }
-    decide_and_write(db, model, writer, kept, &mut counts).await?;
-    finish(db, &mut record, counts, by_tool).await
+    decide_and_write(db, model, writer, kept, counts, written).await
 }
 
 /// A background pass, when following is on and the last pass is an hour
@@ -338,27 +477,52 @@ fn chunked(items: Vec<Fresh>, size: usize) -> Vec<Vec<Fresh>> {
 
 async fn finish(
     db: &MemoryDB,
-    record: &mut AiMemoryImport,
     counts: ImportCounts,
     by_tool: Vec<(String, usize)>,
 ) -> Result<AiMemoryImport, String> {
-    record.last_at = chrono::Utc::now().timestamp();
+    let record = save_counts(db, counts, by_tool, true).await?;
+    tracing::info!("[ai-memory] pass done: {:?}", record.counts);
+    Ok(record)
+}
+
+/// What the pass did so far, recorded after each batch so the person sees
+/// it as it comes in. The time of the last pass is left as it was until the
+/// pass finishes, so a pass stopped partway is picked up again soon.
+async fn progress(
+    db: &MemoryDB,
+    counts: &ImportCounts,
+    by_tool: &[(String, usize)],
+) -> Result<(), String> {
+    save_counts(db, counts.clone(), by_tool.to_vec(), false)
+        .await
+        .map(|_| ())
+}
+
+async fn save_counts(
+    db: &MemoryDB,
+    counts: ImportCounts,
+    by_tool: Vec<(String, usize)>,
+    done: bool,
+) -> Result<AiMemoryImport, String> {
+    // Read following as it is now: the person may have stopped a tool, or
+    // turned following off, while this pass ran. Off, the pass does not
+    // turn it back on.
+    let Some(mut record) = db.ai_memory_import().await.map_err(|e| e.to_string())? else {
+        return Ok(AiMemoryImport {
+            counts,
+            by_tool,
+            ..Default::default()
+        });
+    };
+    if done {
+        record.last_at = chrono::Utc::now().timestamp();
+    }
     record.counts = counts;
     record.by_tool = by_tool;
-    // Following may have been turned off while this pass ran: then the pass
-    // does not turn it back on.
-    if db
-        .ai_memory_import()
+    db.record_ai_memory_import(&record)
         .await
-        .map_err(|e| e.to_string())?
-        .is_some()
-    {
-        db.record_ai_memory_import(record)
-            .await
-            .map_err(|e| e.to_string())?;
-    }
-    tracing::info!("[ai-memory] pass done: {:?}", record.counts);
-    Ok(record.clone())
+        .map_err(|e| e.to_string())?;
+    Ok(record)
 }
 
 /// Write a point and take its fingerprint. When Wenlan's own checks refuse
@@ -420,10 +584,10 @@ async fn decide_and_write(
     writer: &dyn PointWriter,
     kept: Vec<Kept>,
     counts: &mut ImportCounts,
-) -> Result<(), String> {
-    // Keep IDs written in this pass: the store's duplicate response does not
+    // IDs written in this pass: the store's duplicate response does not
     // carry an ID, and a ranked search cannot reliably recover it.
-    let mut written: HashMap<(Option<String>, String), String> = HashMap::new();
+    written: &mut HashMap<(Option<String>, String), String>,
+) -> Result<(), String> {
     for batch in kept.chunks(gates::MATCH_BATCH) {
         let items: Vec<MatchItem<'_>> = batch
             .iter()
@@ -648,7 +812,29 @@ fn summary(pass: &AiMemoryImport) -> wenlan_types::ai_memory_import::AiMemoryImp
         last_at: pass.last_at,
         counts: pass.counts.clone(),
         by_tool: tool_counts(&pass.by_tool),
+        brought_in: Vec::new(),
+        stopped: pass.stopped.clone(),
     }
+}
+
+/// Following as it stands, with what it brought in from each tool: what the
+/// person is told after a pass, next to Undo for that tool (UX-MEM-9).
+async fn summary_now(
+    db: &MemoryDB,
+    pass: &AiMemoryImport,
+) -> Result<wenlan_types::ai_memory_import::AiMemoryImportSummary, crate::error::ServerError> {
+    let mut out = summary(pass);
+    out.brought_in = tool_counts(&db.ai_memory_brought_in().await?);
+    Ok(out)
+}
+
+/// The tool a request names, or what to send instead.
+fn named_tool(name: &str) -> Result<MemoryTool, crate::error::ServerError> {
+    MemoryTool::from_name(name.trim()).ok_or_else(|| {
+        crate::error::ServerError::ValidationError(format!(
+            "Wenlan follows the memory of claude-code and codex; name one of those, not {name:?}."
+        ))
+    })
 }
 
 fn tool_counts(
@@ -678,7 +864,7 @@ async fn open_db(
 fn require_person(headers: &axum::http::HeaderMap) -> Result<(), crate::error::ServerError> {
     if !crate::memory_routes::caller_is_person(headers) {
         return Err(crate::error::ServerError::ValidationError(
-            "ai_memory_import_needs_the_person: only the person turns following AI tools' memory on or off"
+            "ai_memory_import_needs_the_person: only the person turns following AI tools' memory on or off, or takes back what it brought in; ask them to do it in Wenlan or in their own terminal (`wenlan sources ai-memory`)"
                 .into(),
         ));
     }
@@ -706,11 +892,15 @@ pub async fn handle_status(
         Some(record) => ensure_compatible(&db, record).await.err(),
         None => None,
     };
+    let import = match &record {
+        Some(record) => Some(summary_now(&db, record).await?),
+        None => None,
+    };
     Ok(axum::Json(
         wenlan_types::ai_memory_import::AiMemoryImportStatus {
             found: tool_counts(&count_by_tool(&seen.found)),
             ready,
-            import: record.as_ref().map(summary),
+            import,
             problem,
         },
     ))
@@ -737,6 +927,14 @@ pub async fn handle_run(
     let record = db.ai_memory_import().await?.ok_or_else(|| {
         crate::error::ServerError::ValidationError("following did not start".into())
     })?;
+    let answer = summary_now(&db, &record).await?;
+    pass_in_background(state, db).await;
+    Ok(axum::Json(answer))
+}
+
+/// Read the tools' memory now, in the background: a first pass over many
+/// memories takes a while.
+async fn pass_in_background(state: crate::state::SharedState, db: std::sync::Arc<MemoryDB>) {
     let models = crate::things_intake::models(&state).await;
     tokio::spawn(async move {
         let seen = match scan_now().await {
@@ -752,7 +950,6 @@ pub async fn handle_run(
             tracing::warn!("[ai-memory] pass: {error}");
         }
     });
-    Ok(axum::Json(summary(&record)))
 }
 
 /// POST /api/import/ai-memory/undo
@@ -780,6 +977,76 @@ pub async fn handle_undo(
             undone: db.undo_ai_memory_import().await?.as_ref().map(summary),
         },
     ))
+}
+
+const FOLLOWING_OFF: &str =
+    "Following AI tools' memory is off, so there is nothing to undo or follow. Turn it on first: `wenlan sources ai-memory start`.";
+
+/// POST /api/import/ai-memory/undo-tool
+///
+/// Undo for one tool (UX-MEM-9): what following brought in from it is taken
+/// back, except what the person edited since, and that tool is no longer
+/// followed; the other tools still are. Only the person.
+pub async fn handle_undo_tool(
+    axum::extract::State(state): axum::extract::State<crate::state::SharedState>,
+    headers: axum::http::HeaderMap,
+    axum::Json(req): axum::Json<wenlan_types::ai_memory_import::AiMemoryToolRequest>,
+) -> Result<axum::Json<wenlan_types::ai_memory_import::AiMemoryToolUndo>, crate::error::ServerError>
+{
+    require_person(&headers)?;
+    let tool = named_tool(&req.tool)?;
+    let db = open_db(&state).await?;
+    if let Some(record) = db.ai_memory_import().await? {
+        ensure_compatible(&db, &record)
+            .await
+            .map_err(crate::error::ServerError::ValidationError)?;
+    }
+    let Some(taken_back) = db.undo_ai_memory_tool(tool).await? else {
+        return Err(crate::error::ServerError::ValidationError(
+            FOLLOWING_OFF.into(),
+        ));
+    };
+    let import = match db.ai_memory_import().await? {
+        Some(record) => Some(summary_now(&db, &record).await?),
+        None => None,
+    };
+    Ok(axum::Json(
+        wenlan_types::ai_memory_import::AiMemoryToolUndo {
+            tool: tool.as_str().into(),
+            taken_back,
+            import,
+        },
+    ))
+}
+
+/// POST /api/import/ai-memory/follow-tool
+///
+/// Follow a tool the person stopped following again, and read it now in the
+/// background. Only the person.
+pub async fn handle_follow_tool(
+    axum::extract::State(state): axum::extract::State<crate::state::SharedState>,
+    headers: axum::http::HeaderMap,
+    axum::Json(req): axum::Json<wenlan_types::ai_memory_import::AiMemoryToolRequest>,
+) -> Result<
+    axum::Json<wenlan_types::ai_memory_import::AiMemoryImportSummary>,
+    crate::error::ServerError,
+> {
+    require_person(&headers)?;
+    let tool = named_tool(&req.tool)?;
+    let db = open_db(&state).await?;
+    if let Some(record) = db.ai_memory_import().await? {
+        ensure_compatible(&db, &record)
+            .await
+            .map_err(crate::error::ServerError::ValidationError)?;
+    }
+    let Some(record) = db.follow_ai_memory_tool_again(tool).await? else {
+        return Err(crate::error::ServerError::ValidationError(
+            FOLLOWING_OFF.into(),
+        ));
+    };
+    let answer = summary_now(&db, &record).await?;
+    pass_in_background(state, db).await;
+    Ok(axum::Json(answer))
 }
 
 #[cfg(test)]
