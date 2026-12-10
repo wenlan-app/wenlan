@@ -28,9 +28,13 @@ export function RuleLinesShared({ lines }: { readonly lines: readonly RuleLinesS
     const rule = plain(line);
     setBusy(line.id);
     try {
-      if (undo) await undoRulesSkillUpdate(line.id);
-      else await dismissRulesSkillUpdate(line.id);
-      setNote(undo ? { failed: false, message: t("rulesSetup.need.sharedLineUndone", { rule }) } : null);
+      const taken = undo ? await undoRulesSkillUpdate(line.id) : (await dismissRulesSkillUpdate(line.id), null);
+      // A tool whose rules file has an edit waiting for review was not written.
+      const waiting = taken?.waiting ?? [];
+      const reached = taken ? [taken.to, ...taken.tools].filter((tool) => !waiting.includes(tool)) : [];
+      const message = !waiting.length ? t("rulesSetup.need.sharedLineUndone", { rule })
+        : t(reached.length ? "rulesSetup.need.sharedLineUndoneWaiting" : "rulesSetup.need.sharedLineUndoneNowhere", { rule, tools: names(reached), waiting: names(waiting) });
+      setNote(undo ? { failed: false, message } : null);
       await refreshRulesSetup(client, true);
     } catch (error) {
       setNote({ failed: true, message: t(undo ? "rulesSetup.need.sharedLineUndoFailed" : "rulesSetup.need.sharedLineKeepFailed", { rule, message: failure(error) }) });
@@ -44,7 +48,10 @@ export function RuleLinesShared({ lines }: { readonly lines: readonly RuleLinesS
     const rule = plain(line);
     const quoted = line.lines.map((item) => t("rulesSetup.need.sharedLineQuoted", { text: ruleText(item) })).join(" ");
     return <p key={line.id} className="rules-need-skills" role="status" data-shared-rule={line.id}>
-      <span>{t("rulesSetup.need.sharedLineAdded", { count: line.lines.length, tool: line.tool, rule: quoted, tools: names(line.tools) })}</span>
+      <span>{line.tools.length
+        ? t("rulesSetup.need.sharedLineAdded", { count: line.lines.length, tool: line.tool, rule: quoted, tools: names(line.tools) })
+        : t("rulesSetup.need.sharedLineAddedAlone", { count: line.lines.length, tool: line.tool, rule: quoted })}
+      {line.waiting?.length ? ` ${t("rulesSetup.need.sharedLineWaiting", { tools: names(line.waiting) })}` : ""}</span>
       <button type="button" className="rules-need-link" disabled={busy !== null} aria-label={t("rulesSetup.need.sharedLineUndoNamed", { rule })} onClick={() => void answer(line, true)}>{t("rulesSetup.need.undoUpdate")}</button>
       <button type="button" className="rules-need-link" disabled={busy !== null} aria-label={t("rulesSetup.need.sharedLineKeepNamed", { rule })} onClick={() => void answer(line, false)}>{t("rulesSetup.need.sharedLineKeep")}</button>
     </p>;

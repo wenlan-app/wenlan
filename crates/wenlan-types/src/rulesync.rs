@@ -846,6 +846,10 @@ pub struct RuleLinesSharedLine {
     pub tool: String,
     /// The other tools that got it, by display name.
     pub tools: Vec<String>,
+    /// Tools that did not get it yet: their rules file has an edit waiting
+    /// for review, which Wenlan never writes over.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub waiting: Vec<String>,
     /// The rule lines as written, each a list item.
     pub lines: Vec<String>,
     /// Seconds since 1970.
@@ -974,6 +978,10 @@ pub struct SkillUpdateTaken {
     pub name: String,
     pub to: String,
     pub tools: Vec<String>,
+    /// Tools the undo did not reach: their rules file has an edit waiting
+    /// for review, so the rule line is still there.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub waiting: Vec<String>,
 }
 
 /// The selected action and source as shown to the person before approval.

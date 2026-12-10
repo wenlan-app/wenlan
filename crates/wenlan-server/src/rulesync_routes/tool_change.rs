@@ -344,6 +344,7 @@ impl Setup {
             name: sent.name,
             to: sent.tool,
             tools: sent.tools,
+            waiting: Vec::new(),
         })
     }
 }

@@ -337,7 +337,7 @@ pub(super) async fn list(
                 queue.updated = super::skill_update::updated_lines(&manifest);
                 queue.sent = super::tool_change::sent_lines(&manifest);
                 queue.applied = super::personal_rules::applied::result_lines(&manifest);
-                queue.shared_lines = super::rule_line_share::shared_lines(&manifest);
+                queue.shared_lines = super::rule_line_share::listed(&setup, &manifest);
                 (manifest.master.skills, manifest.dismissed_skill_updates)
             })
             .unwrap_or_default();

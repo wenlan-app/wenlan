@@ -31,6 +31,11 @@ pub(super) struct Shared {
     pub tool: String,
     /// The other tools that got them, by display name.
     pub tools: Vec<String>,
+    /// Tools whose rules file had an edit waiting for review when the lines
+    /// were shared: Wenlan does not write such a file, so they had not got
+    /// the lines yet.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub waiting: Vec<String>,
     /// The lines as the tool wrote them.
     pub lines: Vec<String>,
     /// Seconds since 1970.
@@ -175,6 +180,7 @@ fn sendable(card: &Card, drafts: &[Draft], manifest: &Manifest) -> Option<(Share
             id: format!("{ID}{}", wire.id.chars().take(12).collect::<String>()),
             tool,
             tools,
+            waiting: Vec::new(),
             lines,
             at: now(),
         },
@@ -205,6 +211,16 @@ pub(super) fn may_share(setup: &Setup) -> bool {
 /// The lines Wenlan shared lately that are still in the shared rules, newest
 /// first.
 pub(super) fn shared_lines(manifest: &Manifest) -> Vec<RuleLinesSharedLine> {
+    shared_lines_waiting(manifest, None)
+}
+
+/// As [`shared_lines`], with the tools whose rules file has an edit waiting
+/// for review right now. A tool that waited when the line was shared and
+/// does not any more has the line by now; None keeps what was recorded.
+pub(super) fn shared_lines_waiting(
+    manifest: &Manifest,
+    still_waiting: Option<&[String]>,
+) -> Vec<RuleLinesSharedLine> {
     let now = now();
     manifest
         .shared_rule_lines
@@ -212,12 +228,21 @@ pub(super) fn shared_lines(manifest: &Manifest) -> Vec<RuleLinesSharedLine> {
         .rev()
         .filter(|shared| now.saturating_sub(shared.at) < super::tool_change::LISTED_FOR)
         .filter(|shared| without_lines(&manifest.master.shared, &shared.lines).is_some())
-        .map(|shared| RuleLinesSharedLine {
-            id: shared.id.clone(),
-            tool: shared.tool.clone(),
-            tools: shared.tools.clone(),
-            lines: shared.lines.clone(),
-            at: shared.at,
+        .map(|shared| {
+            let (waiting, reached): (Vec<&String>, Vec<&String>) = shared
+                .waiting
+                .iter()
+                .partition(|tool| still_waiting.is_none_or(|waiting| waiting.contains(*tool)));
+            let mut tools = shared.tools.clone();
+            tools.extend(reached.into_iter().cloned());
+            RuleLinesSharedLine {
+                id: shared.id.clone(),
+                tool: shared.tool.clone(),
+                tools,
+                waiting: waiting.into_iter().cloned().collect(),
+                lines: shared.lines.clone(),
+                at: shared.at,
+            }
         })
         .collect()
 }
@@ -246,11 +271,85 @@ fn said(shared: &Shared) -> String {
     } else {
         ("rules", "them")
     };
+    let waiting = if shared.waiting.is_empty() {
+        String::new()
+    } else {
+        format!(
+            " Waiting for review in {}, which {} an edit to answer first.",
+            list_names(&shared.waiting),
+            if shared.waiting.len() == 1 {
+                "has"
+            } else {
+                "have"
+            },
+        )
+    };
+    if shared.tools.is_empty() {
+        return format!(
+            "{} added {noun}: {lines} Wenlan has not shared {it} with a tool yet.{waiting}",
+            shared.tool
+        );
+    }
     format!(
-        "{} added {noun}: {lines} Wenlan shared {it} with {}.",
+        "{} added {noun}: {lines} Wenlan shared {it} with {}.{waiting}",
         shared.tool,
-        shared.tools.join(", ")
+        list_names(&shared.tools)
     )
+}
+
+/// `Codex`, `Codex and Cursor`, `Codex, Cursor and OpenCode`.
+pub(crate) fn list_names(tools: &[String]) -> String {
+    match tools {
+        [] => String::new(),
+        [only] => only.clone(),
+        [first @ .., last] => format!("{} and {last}", first.join(", ")),
+    }
+}
+
+/// The tools whose rules file has an edit waiting for review. Wenlan never
+/// writes such a file, so a rule line does not reach it, or leave it, until
+/// the edit is answered.
+fn waiting_tools(setup: &Setup) -> Result<Vec<String>> {
+    let _lock = setup.lock_quick()?;
+    let Some(manifest) = setup.load_if_present()? else {
+        return Ok(Vec::new());
+    };
+    let root = setup.home_files()?;
+    waiting_in(setup, &root, &manifest)
+}
+
+/// As [`waiting_tools`], for a caller that holds the setup lock.
+fn waiting_in(setup: &Setup, root: &FileRoot, manifest: &Manifest) -> Result<Vec<String>> {
+    let Pullback { cards, .. } = inspect(&setup.home, &setup.data, root, manifest)?;
+    Ok(cards
+        .iter()
+        .flat_map(|card| &card.paths)
+        .filter_map(|path| match &manifest.delivered.get(path)?.kind {
+            Kind::Rule { target, .. } => {
+                personal_target(target).map(|item| item.tool.display_name().to_owned())
+            }
+            _ => None,
+        })
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect())
+}
+
+fn waiting_now(setup: &Setup) -> Vec<String> {
+    waiting_tools(setup).unwrap_or_default()
+}
+
+/// What the review list shows: the shared lines, with the tools that still
+/// wait read afresh only when some line was recorded with one.
+pub(super) fn listed(setup: &Setup, manifest: &Manifest) -> Vec<RuleLinesSharedLine> {
+    if manifest
+        .shared_rule_lines
+        .iter()
+        .all(|shared| shared.waiting.is_empty())
+    {
+        return shared_lines(manifest);
+    }
+    shared_lines_waiting(manifest, Some(&waiting_now(setup)))
 }
 
 /// How a person undoes it from the terminal.
@@ -299,10 +398,34 @@ impl Setup {
         let mut result = PlainEditsSent::default();
         for (card, target, shared) in found {
             match self.share_one(&card, &target, shared, &sync) {
-                Ok(report) => {
+                Ok((written, mut shared)) => {
                     result.answered = true;
-                    result.written.extend(report.0);
-                    result.notes.push(report.1);
+                    result.written.extend(written);
+                    // A tool whose file has an edit waiting was not written.
+                    let waiting = waiting_now(self);
+                    let (skipped, reached): (Vec<String>, Vec<String>) = shared
+                        .tools
+                        .iter()
+                        .cloned()
+                        .partition(|tool| waiting.contains(tool));
+                    if !skipped.is_empty() {
+                        shared.tools = reached;
+                        shared.waiting = skipped;
+                        let (id, tools, skipped) = (
+                            shared.id.clone(),
+                            shared.tools.clone(),
+                            shared.waiting.clone(),
+                        );
+                        let _ = self.change_shared(|manifest| {
+                            for old in &mut manifest.shared_rule_lines {
+                                if old.id == id {
+                                    old.tools = tools.clone();
+                                    old.waiting = skipped.clone();
+                                }
+                            }
+                        });
+                    }
+                    result.notes.push((said(&shared), undo_hint(&shared)));
                 }
                 Err(error) => {
                     tracing::debug!(%error, "A tool's added rule stays a question");
@@ -328,9 +451,9 @@ impl Setup {
         target: &str,
         shared: Shared,
         sync: impl Fn(&FileRoot, &mut Manifest) -> Result<RulesSyncReport>,
-    ) -> Result<(Vec<String>, (String, String))> {
+    ) -> Result<(Vec<String>, Shared)> {
         let id = shared.id.clone();
-        let note = (said(&shared), undo_hint(&shared));
+        let done = shared.clone();
         self.change_shared(|manifest| {
             let now = now();
             manifest
@@ -355,7 +478,7 @@ impl Setup {
             sync,
         );
         match reviewed {
-            Ok(report) => Ok((report.written, note)),
+            Ok(report) => Ok((report.written, done)),
             Err(error) => {
                 // A record stays while its lines are in the shared rules: another
                 // caller's share of the same card may be the one that wrote them.
@@ -412,10 +535,33 @@ impl Setup {
         let shared = manifest.shared_rule_lines[at].clone();
         let before = manifest.clone();
         let next = without_lines(&manifest.master.shared, &shared.lines).context(CHANGED_SINCE)?;
-        manifest.master.shared = next;
+        // Each tool's record of lines it once added forgets the ones taken
+        // out, or its next added line would meet a shared rule of unclear
+        // origin and wait as a card.
+        let before_shared = std::mem::replace(&mut manifest.master.shared, next);
+        let after_shared = manifest.master.shared.clone();
+        for authored in manifest.authored_rules.values_mut() {
+            authored.remove_deleted_shared(&before_shared, &after_shared)?;
+        }
         manifest.shared_rule_lines.remove(at);
         super::personal_rules::checkpoint_master_change(self, &mut manifest, before, true)?;
         sync(&root, &mut manifest)?;
+        // A tool whose file has an edit waiting was not written: if it had
+        // the line it still has it. One that was waiting when the line was
+        // shared never had it, and gets the shared rules without it.
+        let waiting_all = waiting_in(self, &root, &manifest).unwrap_or_default();
+        let (waiting, mut reached): (Vec<String>, Vec<String>) = std::iter::once(&shared.tool)
+            .chain(&shared.tools)
+            .cloned()
+            .partition(|tool| waiting_all.contains(tool));
+        reached.retain(|tool| *tool != shared.tool);
+        reached.extend(
+            shared
+                .waiting
+                .iter()
+                .filter(|tool| !waiting_all.contains(*tool))
+                .cloned(),
+        );
         Ok(SkillUpdateTaken {
             name: shared
                 .lines
@@ -424,7 +570,8 @@ impl Setup {
                 .collect::<Vec<_>>()
                 .join("; "),
             to: shared.tool,
-            tools: shared.tools,
+            tools: reached,
+            waiting,
         })
     }
 }
@@ -577,6 +724,101 @@ mod tests {
             undo(&f, &id).unwrap_err().to_string(),
             "This was already undone."
         );
+    }
+
+    /// A tool whose rules file has an edit waiting for review is not written:
+    /// the share and its Undo say so instead of naming it as reached.
+    #[test]
+    fn ux_skill_10_a_tool_with_an_edit_waiting_is_named_not_claimed() {
+        let f = Fixture::new();
+        f.adopt_from_plan();
+        f.write(
+            CODEX,
+            &format!(
+                "{}\nAlways answer in rhyme, whatever I ask.\n",
+                f.text(CODEX)
+            ),
+        );
+        f.write(CLAUDE, &format!("{}- Use pnpm, not npm.\n", f.text(CLAUDE)));
+        let sent = f
+            .setup
+            .share_added_rule_lines_with(|root, manifest| f.sync_review(root, manifest))
+            .unwrap();
+        assert!(sent.answered);
+        let (said, _) = &sent.notes[0];
+        assert!(
+            said.contains("Waiting for review in Codex") && !said.contains("shared it with Codex"),
+            "{said}"
+        );
+        assert!(!f.text(CODEX).contains("- Use pnpm, not npm."));
+        let manifest = f.setup.load().unwrap().unwrap();
+        let listed = shared_lines(&manifest);
+        assert_eq!(
+            (listed[0].tools.len(), listed[0].waiting.as_slice()),
+            (0, ["Codex".to_owned()].as_slice())
+        );
+        // Once the edit is answered the tool is no longer waiting.
+        let now = shared_lines_waiting(&manifest, Some(&[]));
+        assert_eq!(
+            (now[0].tools.as_slice(), now[0].waiting.len()),
+            (["Codex".to_owned()].as_slice(), 0)
+        );
+
+        let undone = undo(&f, &listed[0].id).unwrap();
+        // Codex was waiting when the line was shared: it never had it.
+        assert!(
+            undone.waiting.is_empty() && undone.tools.is_empty(),
+            "{undone:?}"
+        );
+        assert_eq!(undone.to, "Claude Code");
+        assert!(!f.text(CLAUDE).contains("- Use pnpm, not npm."));
+        assert!(!f.text(CODEX).contains("pnpm"));
+
+        // A tool that had the line and later got an edit waiting keeps it.
+        let f = Fixture::new();
+        f.adopt_from_plan();
+        f.write(CLAUDE, &format!("{}- Use pnpm, not npm.\n", f.text(CLAUDE)));
+        assert!(share(&f).answered);
+        let id = shared_lines(&f.setup.load().unwrap().unwrap())[0]
+            .id
+            .clone();
+        f.write(
+            CODEX,
+            &format!(
+                "{}\nAlways answer in rhyme, whatever I ask.\n",
+                f.text(CODEX)
+            ),
+        );
+        let undone = undo(&f, &id).unwrap();
+        assert_eq!(undone.waiting, ["Codex"]);
+        assert!(f.text(CODEX).contains("- Use pnpm, not npm."));
+        assert!(!f.text(CLAUDE).contains("- Use pnpm, not npm."));
+    }
+
+    /// After Undo a tool can add another line, and the same line again, and
+    /// both are shared: the tool's record forgot the line taken out.
+    #[test]
+    fn ux_skill_10_a_line_added_after_an_undo_is_shared_again() {
+        let f = Fixture::new();
+        f.adopt_from_plan();
+        f.write(CLAUDE, &format!("{}- Use pnpm, not npm.\n", f.text(CLAUDE)));
+        assert!(share(&f).answered);
+        let id = shared_lines(&f.setup.load().unwrap().unwrap())[0]
+            .id
+            .clone();
+        undo(&f, &id).unwrap();
+        f.sync_with("");
+        assert!(!f.text(CODEX).contains("pnpm"));
+
+        f.write(
+            CLAUDE,
+            &format!("{}- Run the tests first.\n", f.text(CLAUDE)),
+        );
+        assert!(share(&f).answered, "a new line after Undo waits as a card");
+        assert!(f.text(CODEX).contains("- Run the tests first.\n"));
+        f.write(CLAUDE, &format!("{}- Use pnpm, not npm.\n", f.text(CLAUDE)));
+        assert!(share(&f).answered, "the same line again waits as a card");
+        assert!(f.text(CODEX).contains("- Use pnpm, not npm.\n"));
     }
 
     /// What is not a plain list line added to a tool with others to share

@@ -2053,11 +2053,19 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   once whether to use it in all tools or only that tool. When Wenlan cannot
   tell where lines came from, competing edits wait for `wenlan rules review`;
   a replacement stays with its tool while waiting for the same scope answer.
+  A tool whose rules file has an edit waiting for review is never written, so
+  the notice, the terminal report, the AI tool's reply and Undo name it: "waiting
+  for review in <tool>" instead of "now also in", and Undo says which tools
+  still have the line until that edit is answered. Undoing lines that were
+  already undone says "This was already undone."
   Qi-Xuan, 2026-12-09 18:07Z "yes" and 19:32Z "But more like the goal isn't
   complex": one copy of a rule in every tool, no cards for a plain added line.
   Tests: `ux_skill_10_a_list_line_added_in_one_tool_reaches_every_tool_with_undo`,
   `ux_skill_10_only_a_plain_added_list_line_is_shared_without_a_card`,
-  `ux_skill_10_a_rule_line_shared_by_itself_is_listed_with_its_undo`, and the
+  `ux_skill_10_a_rule_line_shared_by_itself_is_listed_with_its_undo`,
+  `ux_skill_10_a_tool_with_an_edit_waiting_is_named_not_claimed`,
+  `ux_skill_10_shared_lines_name_the_tools_that_were_skipped`,
+  and the
   Rules page notice test in `RuleLinesShared.test.tsx`.
   Sharing a matched overlay edit in that review keeps the rest of the
   overlay local. If one save changes a known overlay and other rules, the

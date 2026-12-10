@@ -450,6 +450,7 @@ impl Setup {
             name: plan.name,
             to: plan.to,
             tools: plan.tools,
+            waiting: Vec::new(),
         }))
     }
 }

@@ -1046,5 +1046,6 @@ pub(crate) fn undo_sent_edit(
         name: sent.name,
         to: sent.tool.display_name().to_owned(),
         tools: names(&sent.tools),
+        waiting: Vec::new(),
     })
 }

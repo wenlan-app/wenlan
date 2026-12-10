@@ -1497,6 +1497,8 @@ export interface RuleLinesSharedLine {
   tool: string;
   /** The other tools that got it, by display name. */
   tools: string[];
+  /** Tools that did not get it yet: their rules file has an edit waiting for review. */
+  waiting?: string[];
   /** The rule lines as written, each a list item. */
   lines: string[];
   at: number;
@@ -1637,7 +1639,7 @@ export interface SkillUpdatePlan {
   tools: string[];
   files: { path: string; change: "added" | "changed" | "removed"; runs?: boolean; diff?: string }[];
 }
-export interface SkillUpdateTaken { name: string; to: string; tools: string[] }
+export interface SkillUpdateTaken { name: string; to: string; tools: string[]; waiting?: string[] }
 /** Downloads the new version, so it is asked only when the person presses Update or See changes. */
 export const planRulesSkillUpdate = (id: string) => invoke<SkillUpdatePlan>("rules_setup_update_plan", { id });
 export const takeRulesSkillUpdate = (id: string, token: string) => invoke<SkillUpdateTaken>("rules_setup_take_update", { id, token });

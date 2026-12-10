@@ -1319,13 +1319,7 @@ async fn run_inner(
                     return Ok(());
                 }
                 let undone = client.undo_rules_skill_update(&line.id).await?;
-                return show(format, quiet, &undone, |undone| {
-                    format!(
-                        "Took \u{201c}{}\u{201d} out of the rules of every tool, {} included. Add it again in a tool to share it again.\n",
-                        one_line(&undone.name),
-                        one_line(&undone.to)
-                    )
-                });
+                return show(format, quiet, &undone, shared_undone);
             }
             if let Some(line) = sent_line(&review, id).filter(|_| answer.is_none()) {
                 let tools = tool_names(&line.tools);
@@ -1397,6 +1391,9 @@ async fn run_inner(
                         removed_from(&undone.tools)
                     )
                 });
+            }
+            if answer.is_none() {
+                refuse_undone_shared(&review, id)?;
             }
             let tools = review.review_tools;
             let all_items = review.items.clone();
@@ -1798,10 +1795,67 @@ fn shared_undo_question(line: &wenlan_types::rulesync::RuleLinesSharedLine) -> S
         .map(|line| one_line(line.trim().trim_start_matches(['-', '*', '+']).trim()))
         .collect::<Vec<_>>()
         .join("; ");
+    if !line.waiting.is_empty() {
+        return format!(
+            "Take \u{201c}{rule}\u{201d} out of your tools, {} included? {} still keep{} it until the edit waiting for review there is answered.",
+            one_line(&line.tool),
+            tool_names(&line.waiting),
+            if line.waiting.len() == 1 { "s" } else { "" }
+        );
+    }
     format!(
         "Take \u{201c}{rule}\u{201d} out of every tool, {} included?",
         one_line(&line.tool)
     )
+}
+
+/// What Undo of shared rule lines did. A tool whose rules file has an edit
+/// waiting for review is never written, so it still has the line.
+fn shared_undone(undone: &wenlan_types::rulesync::SkillUpdateTaken) -> String {
+    let rule = one_line(&undone.name);
+    if undone.waiting.is_empty() {
+        return format!(
+            "Took \u{201c}{rule}\u{201d} out of the rules of every tool, {} included. Add it again in a tool to share it again.\n",
+            one_line(&undone.to)
+        );
+    }
+    let reached: Vec<String> = std::iter::once(&undone.to)
+        .chain(&undone.tools)
+        .filter(|tool| !undone.waiting.contains(tool))
+        .cloned()
+        .collect();
+    let waiting = tool_names(&undone.waiting);
+    let has = if undone.waiting.len() == 1 {
+        "has"
+    } else {
+        "have"
+    };
+    let out_of = if reached.is_empty() {
+        "the shared rules".to_owned()
+    } else {
+        tool_names(&reached)
+    };
+    format!(
+        "Took \u{201c}{rule}\u{201d} out of {out_of}. {waiting} {has} an edit waiting for review, so the line is still there until that edit is answered. Run `{TO_REVIEW_COMMAND}` to see it.\n"
+    )
+}
+
+/// Shared rule lines already undone are no longer listed: their ID says so,
+/// where it would otherwise say nothing is waiting.
+fn refuse_undone_shared(review: &RulesReviewList, id: &str) -> Result<()> {
+    if is_full_shared_id(id)
+        && !review.items.iter().any(|item| item.id.starts_with(id))
+        && !review.shared_lines.iter().any(|line| line.id == id)
+    {
+        bail!("This was already undone.");
+    }
+    Ok(())
+}
+
+/// The ID of shared rule lines in full, as the review list gives it.
+fn is_full_shared_id(id: &str) -> bool {
+    id.strip_prefix("sent:rule:")
+        .is_some_and(|hex| hex.len() == 12 && hex.chars().all(|ch| ch.is_ascii_hexdigit()))
 }
 
 /// Refuses a start of an ID that names lines of more than one kind (an
@@ -3346,11 +3400,20 @@ fn shared_for_a_person(review: &RulesReviewList) -> String {
             })
             .collect::<Vec<_>>()
             .join(", ");
+        let reached = if line.tools.is_empty() {
+            String::new()
+        } else {
+            format!(", now also in {}", tool_names(&line.tools))
+        };
+        let waiting = if line.waiting.is_empty() {
+            String::new()
+        } else {
+            format!(". Waiting for review in {}", tool_names(&line.waiting))
+        };
         writeln!(
             out,
-            "  {lines}, added in {}, now also in {}.  Undo: {TO_REVIEW_COMMAND} {}",
+            "  {lines}, added in {}{reached}{waiting}.  Undo: {TO_REVIEW_COMMAND} {}",
             one_line(&line.tool),
-            tool_names(&line.tools),
             one_line(&line.id)
         )
         .unwrap();
@@ -5879,6 +5942,7 @@ mod tests {
                 id: "sent:rule:abc".into(),
                 tool: "Claude Code".into(),
                 tools: vec!["Codex".into(), "Cursor".into()],
+                waiting: Vec::new(),
                 lines: vec!["- Use pnpm, not npm.".into()],
                 at: 0,
             }],
@@ -5901,6 +5965,86 @@ mod tests {
         );
     }
 
+    fn shared_line_named(waiting: &str) -> wenlan_types::rulesync::RuleLinesSharedLine {
+        wenlan_types::rulesync::RuleLinesSharedLine {
+            id: "sent:rule:abc".into(),
+            tool: "Claude Code".into(),
+            tools: vec!["Codex".into()],
+            waiting: vec![waiting.into()],
+            lines: vec!["- Use pnpm.".into()],
+            at: 0,
+        }
+    }
+
+    /// UX-SKILL-10: a tool whose rules file has an edit waiting for review was
+    /// not written, so the list and Undo name it instead of claiming it.
+    #[test]
+    fn ux_skill_10_shared_lines_name_the_tools_that_were_skipped() {
+        let review = RulesReviewList {
+            shared_lines: vec![wenlan_types::rulesync::RuleLinesSharedLine {
+                id: "sent:rule:abc".into(),
+                tool: "Claude Code".into(),
+                tools: vec!["Codex".into()],
+                waiting: vec!["Gemini CLI".into(), "OpenCode".into()],
+                lines: vec!["- Use pnpm, not npm.".into()],
+                at: 0,
+            }],
+            ..RulesReviewList::default()
+        };
+        assert_eq!(
+            review_for_a_person(&review),
+            "Nothing to review.\n\nShared with all your tools\n  \u{201c}Use pnpm, not npm.\u{201d}, added in Claude Code, now also in Codex. Waiting for review in Gemini CLI and OpenCode.  Undo: wenlan rules review sent:rule:abc\n"
+        );
+        let taken = |tools: &[&str], waiting: &[&str]| wenlan_types::rulesync::SkillUpdateTaken {
+            name: "Use pnpm, not npm.".into(),
+            to: "Codex".into(),
+            tools: tools.iter().map(|tool| (*tool).to_owned()).collect(),
+            waiting: waiting.iter().map(|tool| (*tool).to_owned()).collect(),
+        };
+        assert_eq!(
+            shared_undone(&taken(&["Claude Code"], &[])),
+            "Took \u{201c}Use pnpm, not npm.\u{201d} out of the rules of every tool, Codex included. Add it again in a tool to share it again.\n"
+        );
+        assert_eq!(
+            shared_undone(&taken(&["Gemini CLI"], &["Claude Code", "OpenCode"])),
+            format!("Took \u{201c}Use pnpm, not npm.\u{201d} out of Codex and Gemini CLI. Claude Code and OpenCode have an edit waiting for review, so the line is still there until that edit is answered. Run `{TO_REVIEW_COMMAND}` to see it.\n")
+        );
+        assert!(shared_undone(&taken(&[], &["Codex"])).starts_with(
+            "Took \u{201c}Use pnpm, not npm.\u{201d} out of the shared rules. Codex has an edit waiting"
+        ));
+        // Lines already undone are no longer listed; the full ID says so.
+        let mut waiting = shared_line_named("Gemini CLI");
+        assert_eq!(
+            shared_undo_question(&waiting),
+            "Take \u{201c}Use pnpm.\u{201d} out of your tools, Claude Code included? Gemini CLI still keeps it until the edit waiting for review there is answered."
+        );
+        waiting.waiting.clear();
+        assert!(shared_undo_question(&waiting).contains("every tool, Claude Code included?"));
+        assert!(is_full_shared_id("sent:rule:dbd32f235a31"));
+        assert!(!is_full_shared_id("sent:rule:dbd"));
+        assert!(!is_full_shared_id("sent:rule:zzzzzzzzzzzz"));
+        let listed = RulesReviewList {
+            shared_lines: vec![wenlan_types::rulesync::RuleLinesSharedLine {
+                id: "sent:rule:dbd32f235a31".into(),
+                tool: "Codex".into(),
+                tools: vec![],
+                waiting: vec![],
+                lines: vec!["- x".into()],
+                at: 0,
+            }],
+            ..RulesReviewList::default()
+        };
+        assert!(refuse_undone_shared(&listed, "sent:rule:dbd32f235a31").is_ok());
+        assert_eq!(
+            refuse_undone_shared(&RulesReviewList::default(), "sent:rule:dbd32f235a31")
+                .unwrap_err()
+                .to_string(),
+            "This was already undone."
+        );
+        // A typo or a short start keeps the usual message.
+        assert!(refuse_undone_shared(&RulesReviewList::default(), "sent:rule:dbd").is_ok());
+    }
+
     /// A start of an ID that names a sent edit and shared lines is refused,
     /// not guessed.
     #[test]
@@ -5910,6 +6054,7 @@ mod tests {
                 id: "sent:rule:abc".into(),
                 tool: "Claude Code".into(),
                 tools: vec!["Codex".into()],
+                waiting: Vec::new(),
                 lines: vec!["- Use pnpm.".into()],
                 at: 0,
             }],
