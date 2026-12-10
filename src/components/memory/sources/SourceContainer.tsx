@@ -31,7 +31,7 @@ import PageInfoDrawer from "../page/PageInfoDrawer";
 import { useDetailInfoOpen } from "../useDetailInfoOpen";
 import { SourceDocumentLayout } from "./SourceDocumentReader";
 import SourceDocumentContent from "./SourceDocumentContent";
-import { indexedFileKey, normalizeSourcePath } from "./sourceFileKind";
+import { foldNoteSections, indexedFileKey, normalizeSourcePath } from "./sourceFileKind";
 import { isWebBuild } from "../../../web/runtime";
 import { getSourceAppFromUrl, getSourcePresentation, isNoteApp } from "./sourcePresentation";
 import { SourceCollection, SourceCollectionBreadcrumbs, SourceCollectionToolbar, type SourceCollectionItem } from "./SourceCollection";
@@ -182,15 +182,7 @@ export default function SourceContainer({ location, search, filter, lens, onSear
 
   const indexedByPath = useMemo(() => {
     const result = new Map<string, IndexedFileInfo>();
-    for (const file of filesQuery.data ?? []) {
-      const id = (file.source === "obsidian" || isNoteApp(file.source_agent))
-        ? file.source_id.replace(/::\d+$/, "") : file.source_id;
-      const key = normalizeSourcePath(id);
-      const prior = result.get(key);
-      result.set(key, { ...file, source_id: id,
-        chunk_count: file.chunk_count + (prior?.chunk_count ?? 0),
-        last_modified: Math.max(file.last_modified, prior?.last_modified ?? 0) });
-    }
+    for (const file of foldNoteSections(filesQuery.data ?? [])) result.set(normalizeSourcePath(file.source_id), file);
     return result;
   }, [filesQuery.data]);
   const entries = useMemo(() => [...(dirQuery.data ?? [])].sort((a, b) => {

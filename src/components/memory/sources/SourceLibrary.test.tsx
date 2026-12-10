@@ -32,6 +32,20 @@ beforeEach(() => {
 });
 
 describe("SourceLibrary", () => {
+  it("shows a vault note stored in sections as one row without the section label", async () => {
+    const id = "vault-1::/Users/me/vault/2026-03-07-2330-origin.md";
+    const section = (n: number, label: string) => file({
+      source: "memory", source_agent: "obsidian", source_id: `${id}::${n}`,
+      title: `2026-03-07-2330-origin (${label})`, chunk_count: 2,
+    });
+    vi.mocked(listIndexedFiles).mockResolvedValue([
+      section(0, "section_h1"), section(1, "section_h2"), section(2, "section_h2"), section(3, "section_h2"),
+    ]);
+    renderLibrary();
+    expect(await screen.findAllByText("2026-03-07-2330-origin")).toHaveLength(1);
+    expect(document.body.textContent).not.toContain("section_h");
+  });
+
   it("removes a folder from its row menu after asking, and leaves the files already taken in", async () => {
     vi.mocked(listRegisteredSources).mockResolvedValue([folder()]);
     vi.mocked(removeSource).mockResolvedValue(undefined);

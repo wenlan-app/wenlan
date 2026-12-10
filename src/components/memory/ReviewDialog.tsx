@@ -338,17 +338,26 @@ export function useReviewItemSummary(item: ReviewItem | null): {
 } {
   const { t } = useTranslation();
   const { lookup, aId, bId } = reviewLookupRefs(item);
+  // The daemon names the pages in the queue payload; the fetch is the fallback.
+  const payload = item?.kind === "refinement" ? item.payload : null;
+  const payloadA = payload?.action === "page_merge" ? payload.left_title
+    : payload?.action === "page_keep_or_archive" ? payload.page_title : null;
+  const payloadB = payload?.action === "page_merge" ? payload.right_title : null;
+  const namedA = displayTitle(payloadA?.trim() || null);
+  const namedB = displayTitle(payloadB?.trim() || null);
   const a = useQuery({
     queryKey: ["review-summary", lookup, aId],
     queryFn: () => fetchReviewName(lookup as Exclude<ReviewLookup, null>, aId as string),
-    enabled: lookup != null && aId != null,
+    enabled: lookup != null && aId != null && !namedA,
     staleTime: 60_000,
+    retry: 1,
   });
   const b = useQuery({
     queryKey: ["review-summary", lookup, bId],
     queryFn: () => fetchReviewName(lookup as Exclude<ReviewLookup, null>, bId as string),
-    enabled: lookup != null && bId != null,
+    enabled: lookup != null && bId != null && !namedB,
     staleTime: 60_000,
+    retry: 1,
   });
   const delta = useMemo(
     () =>
@@ -363,8 +372,9 @@ export function useReviewItemSummary(item: ReviewItem | null): {
     const trimmed = value?.trim();
     return trimmed ? truncateReviewText(trimmed, max) : null;
   };
-  const aName = short(a.data?.name);
-  const bName = short(b.data?.name);
+  const aName = short(namedA ?? a.data?.name);
+  const bName = short(namedB ?? b.data?.name);
+  const nameLoading = (a.isLoading && !namedA) || (b.isLoading && !namedB);
   let title: string | null = null;
   let reason: string | null = null;
   if (item.kind === "revision") {
@@ -440,7 +450,7 @@ export function useReviewItemSummary(item: ReviewItem | null): {
           title = t("review.dedupTitle", { a: aName, b: bName });
         break;
       case "page_keep_or_archive":
-        title = short(a.data?.name, 96);
+        title = short(namedA ?? a.data?.name, 96);
         if (item.payload?.action === "page_keep_or_archive")
           reason = `${t("review.sources", { count: item.payload.source_count })} · ${confidence}`;
         break;
@@ -462,7 +472,14 @@ export function useReviewItemSummary(item: ReviewItem | null): {
         break;
     }
   }
-  return { title: displayTitle(title) ?? reviewKindLabel(t, item), reason, delta };
+  const waitingForName = title == null && nameLoading &&
+    item.kind === "refinement" &&
+    (item.action === "page_merge" || item.action === "page_keep_or_archive");
+  return {
+    title: displayTitle(title) ?? (waitingForName ? t("review.loadingName") : reviewKindLabel(t, item)),
+    reason,
+    delta,
+  };
 }
 
 // A clear green and red, the same strength in both themes: the sage accent
@@ -1778,9 +1795,8 @@ export default function ReviewDialog({
                   <div style={{ display: "grid", gap: 12 }}>
                     <div>
                       <p style={paneLabelStyle}>
-                        {archivePage.data?.title ??
-                          archivePageId ??
-                          t("review.kindPageArchive")}
+                        {displayTitle(archivePage.data?.title) ??
+                          summary.title}
                       </p>
                       <div style={paneStyle}>
                         {archivePage.isLoading

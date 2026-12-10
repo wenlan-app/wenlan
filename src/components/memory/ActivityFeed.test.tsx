@@ -123,6 +123,15 @@ describe("ActivityFeed i18n", () => {
     expect(await screen.findByText("你的 AI 工具與記憶互動時，會出現在這裡。")).toBeInTheDocument();
   });
 
+  it("shows a note's name without the chunker's section label", async () => {
+    activityMock.mockResolvedValue([
+      activity({ id: 7, action: "store", memory_ids: "memory-1", memory_titles: ["Weekly notes (section_h2_part2)"] }),
+    ]);
+    renderActivityFeed();
+    expect(await screen.findAllByText(/Weekly notes/)).not.toHaveLength(0);
+    expect(document.body.textContent).not.toContain("section_h");
+  });
+
   it("localizes visible activity chrome and event copy", async () => {
     const now = Math.floor(Date.now() / 1000);
     activityMock.mockResolvedValue([
