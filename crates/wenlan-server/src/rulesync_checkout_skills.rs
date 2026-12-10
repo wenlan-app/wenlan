@@ -633,29 +633,34 @@ mod tests {
         assert!(!repo.join(".claude").exists());
         assert!(!repo.join(".agents").exists());
 
-        // A linked skills folder: nothing is written through it, and the
-        // reason is a read problem, not "already in this repository".
-        fs::create_dir_all(repo.join("elsewhere")).unwrap();
-        fs::create_dir_all(repo.join(".claude")).unwrap();
-        std::os::unix::fs::symlink(repo.join("elsewhere"), repo.join(".claude/skills")).unwrap();
-        let mut result = crate::rulesync_routes::report("checkout");
-        sync(
-            &repo,
-            &[shared("ship", "Tag it.\n")],
-            &mut placed,
-            &mut result,
-        )
-        .unwrap();
-        assert_eq!(placed.held.get("ship"), Some(&Held::FolderUnreadable));
-        assert!(
-            result.message.contains("could not read .claude/skills"),
-            "{result:?}"
-        );
-        assert!(
-            !result.message.contains("already in this repository"),
-            "{result:?}"
-        );
-        assert!(!repo.join("elsewhere/ship").exists());
-        assert!(!repo.join(".agents/skills/ship").exists());
+        // Links need Unix here; the checks above run everywhere.
+        #[cfg(unix)]
+        {
+            // A linked skills folder: nothing is written through it, and the
+            // reason is a read problem, not "already in this repository".
+            fs::create_dir_all(repo.join("elsewhere")).unwrap();
+            fs::create_dir_all(repo.join(".claude")).unwrap();
+            std::os::unix::fs::symlink(repo.join("elsewhere"), repo.join(".claude/skills"))
+                .unwrap();
+            let mut result = crate::rulesync_routes::report("checkout");
+            sync(
+                &repo,
+                &[shared("ship", "Tag it.\n")],
+                &mut placed,
+                &mut result,
+            )
+            .unwrap();
+            assert_eq!(placed.held.get("ship"), Some(&Held::FolderUnreadable));
+            assert!(
+                result.message.contains("could not read .claude/skills"),
+                "{result:?}"
+            );
+            assert!(
+                !result.message.contains("already in this repository"),
+                "{result:?}"
+            );
+            assert!(!repo.join("elsewhere/ship").exists());
+            assert!(!repo.join(".agents/skills/ship").exists());
+        }
     }
 }

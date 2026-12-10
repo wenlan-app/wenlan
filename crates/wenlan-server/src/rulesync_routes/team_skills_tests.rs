@@ -290,62 +290,67 @@ fn team_skills_a_linked_path_holds_back_only_its_skill_and_one_name_from_two_tea
     let manifest = fixture.setup.load().unwrap().unwrap();
     assert_eq!(manifest.team_skills_held.get("lint"), Some(&Held::SameName));
 
-    // A placed file replaced by a link: that skill in that tool waits; the
-    // rest of the sync goes on, a newly shared skill included.
-    let linked = home.join(".claude/skills/ship/SKILL.md");
-    std::fs::remove_file(&linked).unwrap();
-    std::fs::write(home.join("elsewhere.md"), "Elsewhere.\n").unwrap();
-    std::os::unix::fs::symlink(home.join("elsewhere.md"), &linked).unwrap();
-    receive(
-        &fixture,
-        vec![skill("ship", SHIP), skill("draft", "Draft it.\n")],
-        Vec::new(),
-    );
-    let synced = fixture.sync_generated(&[]);
-    assert_eq!(synced.blocked.len(), 1, "{synced:?}");
-    assert!(
-        synced.blocked[0].starts_with("The team's skill ship in Claude Code could not be read"),
-        "{synced:?}"
-    );
-    assert!(
-        home.join(".claude/skills/draft/SKILL.md").is_file(),
-        "{synced:?}"
-    );
-    assert!(
-        home.join(".agents/skills/draft/SKILL.md").is_file(),
-        "{synced:?}"
-    );
-    // No longer shared while linked: kept on record, the link left alone.
-    receive(&fixture, vec![skill("draft", "Draft it.\n")], Vec::new());
-    let synced = fixture.sync_generated(&[]);
-    assert_eq!(synced.blocked.len(), 1, "{synced:?}");
-    assert!(std::fs::symlink_metadata(&linked).unwrap().is_symlink());
-    assert!(!home.join(".agents/skills/ship").exists(), "{synced:?}");
-    std::fs::remove_file(&linked).unwrap();
-    let synced = fixture.sync_generated(&[]);
-    assert!(synced.blocked.is_empty(), "{synced:?}");
-    assert!(!home.join(".claude/skills/ship").exists(), "{synced:?}");
+    // Links need Unix here; the checks above run everywhere.
+    #[cfg(unix)]
+    {
+        // A placed file replaced by a link: that skill in that tool waits; the
+        // rest of the sync goes on, a newly shared skill included.
+        let linked = home.join(".claude/skills/ship/SKILL.md");
+        std::fs::remove_file(&linked).unwrap();
+        std::fs::write(home.join("elsewhere.md"), "Elsewhere.\n").unwrap();
+        std::os::unix::fs::symlink(home.join("elsewhere.md"), &linked).unwrap();
+        receive(
+            &fixture,
+            vec![skill("ship", SHIP), skill("draft", "Draft it.\n")],
+            Vec::new(),
+        );
+        let synced = fixture.sync_generated(&[]);
+        assert_eq!(synced.blocked.len(), 1, "{synced:?}");
+        assert!(
+            synced.blocked[0].starts_with("The team's skill ship in Claude Code could not be read"),
+            "{synced:?}"
+        );
+        assert!(
+            home.join(".claude/skills/draft/SKILL.md").is_file(),
+            "{synced:?}"
+        );
+        assert!(
+            home.join(".agents/skills/draft/SKILL.md").is_file(),
+            "{synced:?}"
+        );
+        // No longer shared while linked: kept on record, the link left alone.
+        receive(&fixture, vec![skill("draft", "Draft it.\n")], Vec::new());
+        let synced = fixture.sync_generated(&[]);
+        assert_eq!(synced.blocked.len(), 1, "{synced:?}");
+        assert!(std::fs::symlink_metadata(&linked).unwrap().is_symlink());
+        assert!(!home.join(".agents/skills/ship").exists(), "{synced:?}");
+        std::fs::remove_file(&linked).unwrap();
+        let synced = fixture.sync_generated(&[]);
+        assert!(synced.blocked.is_empty(), "{synced:?}");
+        assert!(!home.join(".claude/skills/ship").exists(), "{synced:?}");
 
-    // A tool's skills folder that is a link: the team's skills are held
-    // back as a read problem naming the folder, not as the person's own.
-    std::fs::remove_dir_all(home.join(".claude/skills")).unwrap();
-    std::os::unix::fs::symlink(home.join(".agents/skills"), home.join(".claude/skills")).unwrap();
-    receive(&fixture, vec![skill("plan", "Plan it.\n")], Vec::new());
-    let synced = fixture.sync_generated(&[]);
-    assert!(
-        synced
-            .message
-            .contains("could not read the skills folder .claude/skills"),
-        "{synced:?}"
-    );
-    assert!(
-        !synced.message.contains("Your own skill plan"),
-        "{synced:?}"
-    );
-    assert!(!home.join(".agents/skills/plan").exists(), "{synced:?}");
-    let manifest = fixture.setup.load().unwrap().unwrap();
-    assert_eq!(
-        manifest.team_skills_held.get("plan"),
-        Some(&Held::FolderUnreadable)
-    );
+        // A tool's skills folder that is a link: the team's skills are held
+        // back as a read problem naming the folder, not as the person's own.
+        std::fs::remove_dir_all(home.join(".claude/skills")).unwrap();
+        std::os::unix::fs::symlink(home.join(".agents/skills"), home.join(".claude/skills"))
+            .unwrap();
+        receive(&fixture, vec![skill("plan", "Plan it.\n")], Vec::new());
+        let synced = fixture.sync_generated(&[]);
+        assert!(
+            synced
+                .message
+                .contains("could not read the skills folder .claude/skills"),
+            "{synced:?}"
+        );
+        assert!(
+            !synced.message.contains("Your own skill plan"),
+            "{synced:?}"
+        );
+        assert!(!home.join(".agents/skills/plan").exists(), "{synced:?}");
+        let manifest = fixture.setup.load().unwrap().unwrap();
+        assert_eq!(
+            manifest.team_skills_held.get("plan"),
+            Some(&Held::FolderUnreadable)
+        );
+    }
 }
