@@ -1070,6 +1070,7 @@ export default function DistillReviewPanel({
         isResolving={queue.isResolving}
         onOpenMemory={onMemoryClick}
         onOpenPage={onPageClick}
+        decidedOnNote={basisPending.entries.length + codeBasisPending.entries.length}
       />
     </div>
   );

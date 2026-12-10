@@ -807,7 +807,7 @@ fn pending_skills_for_a_person(pending: &SkillProposalsResponse) -> String {
         .any(|proposal| !is_held_change(proposal));
     if changes {
         out.push_str(&format!(
-            "\n{}wenlan rules review <id> <update|leave-out>`.\n",
+            "\n{}wenlan skills review <id> accept` or `wenlan skills review <id> dismiss`.\n",
             if new {
                 "For a change: `"
             } else {
@@ -817,7 +817,7 @@ fn pending_skills_for_a_person(pending: &SkillProposalsResponse) -> String {
     }
     if new {
         out.push_str(&format!(
-            "{}wenlan rules review <id> <all-tools|tool-only|dismiss>`.\n",
+            "{}wenlan skills review <id> accept --shared`, `wenlan skills review <id> accept --tool <tool>` or `wenlan skills review <id> dismiss`.\n",
             if changes {
                 "For a new skill: `"
             } else {
@@ -2119,9 +2119,14 @@ mod tests {
             pending_skills_for_a_person(&SkillProposalsResponse { proposals })
         };
         let only_change = listed(vec![change.clone()]);
-        assert!(only_change.contains("<update|leave-out>") && !only_change.contains("tool-only"));
+        assert!(
+            only_change.contains("wenlan skills review <id> accept")
+                && !only_change.contains("--tool")
+        );
+        assert!(!only_change.contains("rules review") && !only_change.contains("leave-out"));
         let only_new = listed(vec![new.clone()]);
-        assert!(only_new.contains("tool-only") && !only_new.contains("leave-out"));
+        assert!(only_new.contains("accept --tool <tool>") && only_new.contains("dismiss"));
+        assert!(!only_new.contains("rules review") && !only_new.contains("tool-only"));
         let both = listed(vec![change, new]);
         assert!(both.contains("For a change:") && both.contains("For a new skill:"));
     }

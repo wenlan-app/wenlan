@@ -28,6 +28,7 @@ import { PageMergeStripOff, usePageMergeEvidence } from "./ReviewPageMerge";
 import { MemoryRevisionChain, PageRevisionChain } from "./ReviewHistory";
 import SourceRepairReview from "./SourceRepairReview";
 import MarkdownDiff from "./MarkdownDiff";
+import { mergeReasonText } from "../../lib/mergeOverlap";
 import { displayTitle } from "../../lib/displayTitle";
 import { useActivity } from "../../lib/useActivity";
 import { SteepNeedsAiToolError } from "../../lib/steepMode";
@@ -428,10 +429,11 @@ export function useReviewItemSummary(item: ReviewItem | null): {
         if (aName && bName)
           title = t("review.pageMergeTitle", { keep: aName, absorb: bName });
         if (item.payload?.action === "page_merge")
-          reason = t("review.mergeReason", {
-            count: item.payload.source_overlap,
-            percent: Math.round(item.payload.source_overlap_ratio * 100),
-          });
+          reason = mergeReasonText(
+            t,
+            item.payload.source_overlap,
+            item.payload.source_overlap_ratio,
+          );
         break;
       case "entity_merge":
         if (aName && bName)
@@ -675,6 +677,8 @@ interface ReviewDialogProps {
   isResolving: boolean;
   onOpenMemory?: (sourceId: string) => void;
   onOpenPage?: (pageId: string) => void;
+  /** Source updates the list's header counts but this dialog does not walk: decided on their note. */
+  decidedOnNote?: number;
 }
 
 export default function ReviewDialog({
@@ -685,6 +689,7 @@ export default function ReviewDialog({
   isResolving,
   onOpenMemory,
   onOpenPage,
+  decidedOnNote = 0,
 }: ReviewDialogProps) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
@@ -1266,6 +1271,19 @@ export default function ReviewDialog({
             ✕
           </button>
         </div>
+        {!done && item && decidedOnNote > 0 && (
+          <p
+            role="note"
+            style={{
+              margin: 0,
+              padding: "8px 20px 0",
+              fontSize: "var(--mem-text-meta)",
+              color: "var(--mem-text-secondary)",
+            }}
+          >
+            {t("review.decidedOnNote", { count: decidedOnNote })}
+          </p>
+        )}
 
         {done ? (
           <div style={{ textAlign: "center", padding: "40px 24px 44px" }}>
@@ -1389,14 +1407,18 @@ export default function ReviewDialog({
                               : item.action === "dedup_merge"
                                 ? t("review.dedupHint")
                                 : item.payload?.action === "page_merge"
-                                  ? `${t("review.mergeReason", {
-                                      count: item.payload.source_overlap,
-                                      percent: Math.round(
-                                        item.payload.source_overlap_ratio * 100,
+                                  ? [
+                                      mergeReasonText(
+                                        t,
+                                        item.payload.source_overlap,
+                                        item.payload.source_overlap_ratio,
                                       ),
-                                    })} · ${t("review.confidence", {
-                                      percent: Math.round(item.confidence * 100),
-                                    })}`
+                                      t("review.confidence", {
+                                        percent: Math.round(item.confidence * 100),
+                                      }),
+                                    ]
+                                      .filter(Boolean)
+                                      .join(" · ")
                                   : t("review.confidence", {
                                       percent: Math.round(item.confidence * 100),
                                     })}

@@ -34,12 +34,26 @@ static PUNCT_AFTER_OPEN: LazyLock<Regex> = LazyLock::new(|| re(r"\(\s*[,;]\s*"))
 static PUNCT_BEFORE_CLOSE: LazyLock<Regex> = LazyLock::new(|| re(r"\s*[,;]\s*\)"));
 static SPACE_BEFORE_PUNCT: LazyLock<Regex> = LazyLock::new(|| re(r"\s+([,.;:)])"));
 static REPEATED_PUNCT: LazyLock<Regex> = LazyLock::new(|| re(r"([,;])(?:\s*[,;])+"));
+static COMMA_BEFORE_STOP: LazyLock<Regex> = LazyLock::new(|| re(r"[,;]+([.!?])"));
 static LEADING_PUNCT: LazyLock<Regex> = LazyLock::new(|| re(r"^[\s,;:.-]+"));
 static TRAILING_PUNCT: LazyLock<Regex> = LazyLock::new(|| re(r"[\s,;:]+$"));
 static HEX: LazyLock<Regex> =
-    LazyLock::new(|| re(r"(?i)\b(?:(?:head|commit)\s+)?[0-9a-f]{7,40}\b"));
+    LazyLock::new(|| re(r"(?i)\b(?:(?:at|in|on|to)\s+)?(?:(?:head|commit)\s+)?[0-9a-f]{7,40}\b"));
 static PR_NUMBER: LazyLock<Regex> =
     LazyLock::new(|| re(r"(?i)\b(?:PRs?|pull\s+requests?|issues?)\s*#\d+|#\d{2,}\b"));
+const VERBS: &str = "built|pushed|shipped|merged|opened|landed|committed|deployed|released|based|rebased|branched|created";
+/// "built on claude/tile-states", with the " /" an earlier cut may leave.
+static VERB_REF: LazyLock<Regex> = LazyLock::new(|| {
+    re(&format!(
+        r"(?i)\s*\b(?:{VERBS})\s+(?:on|in|to|from)\s+([\w.@-]+/[\w./@-]*[\w@-])(?:\s+/)?"
+    ))
+});
+/// "shipped in –," or "opened: at," once the id after the preposition is gone.
+static VERB_DANGLING: LazyLock<Regex> = LazyLock::new(|| {
+    re(&format!(
+        r"(?i)\s*\b(?:{VERBS})(?:\s+(?:at|in|on|to)\s*[\u2013\u2014-]|:\s*(?:(?:at|in|on|to)\b)?)\s*([,;.)])"
+    ))
+});
 static EMPTY_PAREN: LazyLock<Regex> = LazyLock::new(|| re(r"\(\s*[,;:]*\s*\)"));
 
 fn is_hex_id(token: &str) -> bool {
@@ -100,6 +114,16 @@ fn is_id_part(part: &str) -> bool {
 /// The text with the ids a person never needs taken out.
 pub fn clean(text: &str) -> String {
     let mut out = UUID.replace_all(text, "").into_owned();
+    out = VERB_REF
+        .replace_all(&out, |caps: &Captures| {
+            let name = &caps[1];
+            if name.to_ascii_lowercase().starts_with("claude/") || looks_like_slash_ref(name) {
+                String::new()
+            } else {
+                caps[0].to_string()
+            }
+        })
+        .into_owned();
     out = PAREN
         .replace_all(&out, |caps: &Captures| {
             let kept: Vec<&str> = caps[1]
@@ -151,12 +175,14 @@ pub fn clean(text: &str) -> String {
         .into_owned();
     out = PR_NUMBER.replace_all(&out, "").into_owned();
     out = EMPTY_PAREN.replace_all(&out, "").into_owned();
+    out = VERB_DANGLING.replace_all(&out, "$1").into_owned();
     // Punctuation the removals left behind.
     let out = out.split_whitespace().collect::<Vec<_>>().join(" ");
     let out = PUNCT_AFTER_OPEN.replace_all(&out, "(");
     let out = PUNCT_BEFORE_CLOSE.replace_all(&out, ")");
     let out = SPACE_BEFORE_PUNCT.replace_all(&out, "$1");
     let out = REPEATED_PUNCT.replace_all(&out, "$1");
+    let out = COMMA_BEFORE_STOP.replace_all(&out, "$1");
     let out = LEADING_PUNCT.replace_all(&out, "");
     let out = TRAILING_PUNCT.replace_all(&out, "");
     out.into_owned()
@@ -226,6 +252,29 @@ mod tests {
     }
 
     #[test]
+    fn prose_stays_and_real_leftovers_clean() {
+        for keep in [
+            "Check which branch this was based on.",
+            "The folder it was created in, then more",
+            "Look at on-call rotation first",
+        ] {
+            assert_eq!(clean(keep), keep);
+        }
+        assert_eq!(clean("built on claude/tile-states"), "");
+        assert_eq!(
+            clean("Work (built on claude/rules-tiles /) done"),
+            "Work done"
+        );
+        assert_eq!(clean("pushed on claude/rules-tiles"), "");
+        assert_eq!(clean("Tiles shipped in –, done"), "Tiles, done");
+        assert_eq!(clean("Tiles opened: at, done"), "Tiles, done");
+        assert_eq!(
+            clean("It was pushed at a1b2c3d4 on main"),
+            "It was pushed on main"
+        );
+    }
+
+    #[test]
     fn names_with_a_keyword_or_without_go_and_plain_words_stay() {
         assert_eq!(
             clean("Pushed on branch claude/space-x today."),
@@ -242,6 +291,39 @@ mod tests {
         assert_eq!(
             clean("Session 0b1c2d3e-0000-4000-8000-123456789abc ended"),
             "Session ended"
+        );
+    }
+
+    #[test]
+    fn verb_branch_phrases_and_their_gaps_go() {
+        assert_eq!(
+            clean("Tiles done, built on claude/tile-states."),
+            "Tiles done."
+        );
+        assert_eq!(
+            clean("Tiles (built on claude/rules-tiles /) done"),
+            "Tiles done"
+        );
+        assert_eq!(clean("Fix pushed on claude/rules-tiles today"), "Fix today");
+        assert_eq!(
+            clean("Rules shipped in 1a2b3c4d5, tests pass"),
+            "Rules shipped, tests pass"
+        );
+        assert_eq!(
+            clean("Fix pushed at 1a2b3c4d5 on main"),
+            "Fix pushed on main"
+        );
+        assert_eq!(
+            clean("Rules shipped in \u{2013}, tests pass"),
+            "Rules, tests pass"
+        );
+        assert_eq!(
+            clean("Review opened: at 1a2b3c4d5, then closed"),
+            "Review, then closed"
+        );
+        assert_eq!(
+            clean("Works when built on macOS/Windows"),
+            "Works when built on macOS/Windows"
         );
     }
 

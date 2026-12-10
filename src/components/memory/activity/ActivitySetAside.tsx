@@ -102,9 +102,9 @@ export default function ActivitySetAside() {
     || activity.data.synthesis.available;
   const all = (setAside.data?.groups ?? []).filter((group) => group.items.length > 0);
   if (all.length === 0) return null;
-  const legacy = all.filter((group) => !group.name.trim());
+  const legacy = all.filter((group) => group.from_before);
   const reasons = new Map<string, SetAsideGroup[]>();
-  for (const group of all.filter((group) => group.name.trim())) {
+  for (const group of all.filter((group) => !group.from_before)) {
     reasons.set(group.reason, [...(reasons.get(group.reason) ?? []), group]);
   }
   return (

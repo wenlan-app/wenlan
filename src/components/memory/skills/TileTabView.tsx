@@ -115,8 +115,13 @@ function RemoveSkill({ name, tool, getPlan, onRemoved }: {
         remove.mutate({ shared: preview.shared, ...(plan.preview ? { expectedFolders: preview.folders } : {}), preserveHeld: plan.preserveHeld });
       }
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      setPreviewError(t("rulesSetup.skillList.removePreviewFailed", { message }));
+      const message = refusalText(error, t);
+      // A refusal already says what to do next; it is not "couldn't check".
+      setPreviewError(
+        /skills_need_/.test(error instanceof Error ? error.message : String(error))
+          ? message
+          : t("rulesSetup.skillList.removePreviewFailed", { message }),
+      );
     } finally {
       setChecking(false);
     }

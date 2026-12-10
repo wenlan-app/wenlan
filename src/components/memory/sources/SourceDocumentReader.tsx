@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { joinChunks } from "../../../lib/joinChunks";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
@@ -64,7 +65,7 @@ export function SourceDocumentReader({ file, space, onReady, onRegisterFlush, fr
   useEffect(() => { if (!isWebpage && !chunks.isPending) onReady?.(); }, [isWebpage, chunks.isPending, onReady]);
   const originalUrl = isZotero ? null : safeOriginalUrl(file);
   const app = isWebpage ? getSourceAppFromUrl(originalUrl) : null;
-  const content = (chunks.data ?? []).map((chunk) => chunk.content).join("\n\n");
+  const content = joinChunks((chunks.data ?? []).map((chunk) => chunk.content));
 
   return <div className={`source-document-reader${frame ? " reading-document-frame" : ""}`}>
     <SourceLifecycleNotice source={source} sourceId={file.source_id} space={space ?? file.space ?? undefined} />

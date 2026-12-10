@@ -743,7 +743,7 @@ describe("UX-SKILL-42: skills on this computer and a skill opened in place", () 
     });
     const row = await localLine("last30days");
     await userEvent.click(within(row).getByRole("button", { name: "Use last30days in all tools" }));
-    expect(await within(row).findByRole("alert")).toHaveTextContent("Couldn’t add it: Only you, at this computer, can install, take in or remove skills.");
+    expect(await within(row).findByRole("alert")).toHaveTextContent("Couldn’t add it: Only you can install, take in or remove skills. Open Wenlan with wenlan open on this computer, then try again.");
   });
 
   it("UX-SKILL-42: pressing a skill tile asks to open it as a tab; the list opens no panel and no row", async () => {

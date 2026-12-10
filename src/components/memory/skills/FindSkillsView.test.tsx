@@ -198,7 +198,7 @@ describe("FindSkillsView", () => {
     expect(install.disabled).toBe(false);
     fireEvent.click(install);
     const refused = await screen.findByRole("alert");
-    expect(refused.textContent).toContain("Only you, at this computer, can install, take in or remove skills.");
+    expect(refused.textContent).toContain("Only you can install, take in or remove skills. Open Wenlan with wenlan open on this computer, then try again.");
     // Off for real, not only in looks, and it says why to a screen reader.
     expect(install.disabled).toBe(true);
     expect(install.getAttribute("aria-describedby")).toBe(refused.id);

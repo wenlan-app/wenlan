@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { joinChunks } from "../../../lib/joinChunks";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CaretRight, ArrowLeft, ArrowClockwise } from "@phosphor-icons/react";
 import { toast } from "sonner";
@@ -272,7 +273,7 @@ export default function SourceContainer({ location, search, filter, lens, onSear
     queryKey: [web ? "indexedFileText" : "fileText", selectedPath],
     queryFn: web ? async () => {
       const chunks = await Promise.all((indexedIds.get(indexedFileKey(location.sourceId, selectedPath)) ?? []).map((id) => getChunks("memory", id)));
-      return chunks.flat().sort((a, b) => a.chunk_index - b.chunk_index).map((chunk) => chunk.content).join("\n\n");
+      return joinChunks(chunks.flat().sort((a, b) => a.chunk_index - b.chunk_index).map((chunk) => chunk.content));
     } : () => readSourceText(selectedPath),
     enabled: !!openFileEntry && (!web || !!selectedIndexed),
     retry: false,

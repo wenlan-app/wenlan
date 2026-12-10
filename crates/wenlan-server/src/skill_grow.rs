@@ -2398,6 +2398,82 @@ pub(crate) async fn general_tool_rules(state: &SharedState) -> Result<ToolFileLi
     ToolFileLines::now(state).await
 }
 
+/// A name an AI tool's session made up: `codex:01a10ab0-…` is the tool
+/// `codex` in one session, not a tool of its own.
+fn is_session_agent(name: &str) -> bool {
+    let Some((_, tail)) = name.rsplit_once(':') else {
+        return false;
+    };
+    let parts: Vec<&str> = tail.split('-').collect();
+    parts.len() == 5
+        && [8, 4, 4, 4, 12]
+            .iter()
+            .zip(&parts)
+            .all(|(len, part)| part.len() == *len && part.chars().all(|c| c.is_ascii_hexdigit()))
+}
+
+/// A tool as a person reads it: the registry name, else the slug in title
+/// case (`web-ai` is "Web AI"). Never an id or a session.
+fn plain_tool_name(id: &str) -> String {
+    let id = id
+        .rsplit_once(':')
+        .filter(|_| is_session_agent(id))
+        .map_or(id, |(tool, _)| tool);
+    if let Some(known) = wenlan_core::db::known_client_display_name(id) {
+        return known.to_string();
+    }
+    id.split(['-', '_'])
+        .filter(|word| !word.is_empty())
+        .map(|word| match word.to_ascii_lowercase().as_str() {
+            "ai" | "api" | "mcp" | "cli" | "ui" => word.to_ascii_uppercase(),
+            "vscode" => "VS Code".to_string(),
+            lower => {
+                let mut chars = lower.chars();
+                chars.next().map_or_else(String::new, |first| {
+                    first.to_uppercase().chain(chars).collect()
+                })
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// One row per tool: a session's own name (`codex:<session>`) folds into its
+/// tool's row, or becomes that tool's row when none is listed; a helper of a
+/// tool that is already listed (`codex-ulw-loop` beside `codex`) folds in only
+/// when it has nothing to show (not connected, no rules).
+fn fold_tool_rows(tools: Vec<ToolRulesDelivery>) -> Vec<ToolRulesDelivery> {
+    let ids: Vec<String> = tools.iter().map(|tool| tool.id.clone()).collect();
+    let mut out: Vec<ToolRulesDelivery> = Vec::new();
+    for mut tool in tools {
+        if is_session_agent(&tool.id) {
+            let base = tool
+                .id
+                .rsplit_once(':')
+                .map_or(tool.id.as_str(), |(base, _)| base)
+                .to_string();
+            if ids.contains(&base) || out.iter().any(|other| other.id == base) {
+                continue;
+            }
+            tool.display_name = plain_tool_name(&base);
+            tool.id = base;
+        }
+        // A helper (`codex-ulw-loop`) has no rules file of its own: it reads
+        // rules on request like the tool it belongs to, so it folds into that
+        // tool's row. A known tool id is never folded.
+        let helper = tool.path.is_none()
+            && wenlan_core::db::known_client_display_name(&tool.id).is_none()
+            && ids.iter().any(|other| {
+                wenlan_core::db::known_client_display_name(other).is_some()
+                    && tool.id.strip_prefix(&format!("{other}-")).is_some()
+            });
+        if !helper {
+            out.push(tool);
+        }
+    }
+    out
+}
+
 fn rulesync_delivery_row(
     id: String,
     display_name: Option<String>,
@@ -2414,7 +2490,7 @@ fn rulesync_delivery_row(
     ToolRulesDelivery {
         display_name: display_name
             .or_else(|| wenlan_core::db::known_client_display_name(&id).map(str::to_owned))
-            .unwrap_or_else(|| id.clone()),
+            .unwrap_or_else(|| plain_tool_name(&id)),
         id,
         connected,
         method: if file.is_some() {
@@ -2474,7 +2550,9 @@ async fn rules_delivery(
                 rule_count,
             ));
         }
-        return Ok(RulesDeliveryResponse { tools });
+        return Ok(RulesDeliveryResponse {
+            tools: fold_tool_rows(tools),
+        });
     }
     let connected: HashSet<&'static str> = agents
         .iter()
@@ -2506,7 +2584,7 @@ async fn rules_delivery(
             .find(|agent| agent.name == id)
             .and_then(|agent| agent.display_name.clone())
             .or_else(|| wenlan_core::db::known_client_display_name(id).map(str::to_string))
-            .unwrap_or_else(|| id.to_string())
+            .unwrap_or_else(|| plain_tool_name(id))
     };
     let nothing_to_write = || {
         if enabled {
@@ -2615,7 +2693,9 @@ async fn rules_delivery(
             space_rule_count: 0,
         });
     }
-    Ok(RulesDeliveryResponse { tools })
+    Ok(RulesDeliveryResponse {
+        tools: fold_tool_rows(tools),
+    })
 }
 
 /// The refusal for `GET /api/skills/delivery` asked by anyone but the person.
