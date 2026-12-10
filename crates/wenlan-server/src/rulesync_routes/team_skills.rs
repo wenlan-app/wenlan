@@ -478,6 +478,64 @@ pub(super) fn unchanged_team_skill_folders(
         .collect()
 }
 
+/// The copies of the team's skill `name` that Wenlan placed in the AI
+/// tools and the person changed since (UX-SKILL-SHARE-4), each as its files
+/// by path, one per distinct copy. A folder holding a link, or one that
+/// cannot be read whole, is left out: its copy is not known.
+pub(super) fn changed_team_skill_copies(
+    root: &FileRoot,
+    manifest: &Manifest,
+    name: &str,
+) -> Vec<BTreeMap<String, Vec<u8>>> {
+    let ours: BTreeMap<PathBuf, Delivery> = manifest
+        .active_deliveries()
+        .filter(|(_, record)| matches!(&record.kind, Kind::TeamSkill { name: placed, .. } if placed.eq_ignore_ascii_case(name)))
+        .map(|(path, record)| (path.clone(), record.clone()))
+        .collect();
+    let mut copies: Vec<BTreeMap<String, Vec<u8>>> = Vec::new();
+    for (folder, record) in &ours {
+        if !record.delivered.is_directory() || team_folder(folder, &ours) != *folder {
+            continue;
+        }
+        let placed = placed_under(&ours, folder);
+        if !matches!(changed_here(root, &ours, &placed), Ok(true)) {
+            continue;
+        }
+        let Some(files) = read_copy(root, folder) else {
+            continue;
+        };
+        if !files.is_empty() && !copies.contains(&files) {
+            copies.push(files);
+        }
+    }
+    copies
+}
+
+/// Every file under `folder`, by its path inside it; `None` when a link or
+/// an unreadable entry is in it.
+fn read_copy(root: &FileRoot, folder: &Path) -> Option<BTreeMap<String, Vec<u8>>> {
+    let mut files = BTreeMap::new();
+    let mut waiting = vec![folder.to_owned()];
+    while let Some(directory) = waiting.pop() {
+        for child in root.children(&directory).ok()? {
+            match root.read(&child, false).ok()? {
+                Snapshot::File { bytes, .. } => {
+                    let relative = child.strip_prefix(folder).ok()?;
+                    let parts: Vec<&str> = relative
+                        .components()
+                        .map(|part| part.as_os_str().to_str())
+                        .collect::<Option<_>>()?;
+                    files.insert(parts.join("/"), bytes);
+                }
+                Snapshot::Directory { .. } => waiting.push(child),
+                Snapshot::Absent => {}
+                Snapshot::Symlink { .. } => return None,
+            }
+        }
+    }
+    Some(files)
+}
+
 /// Whether every path Wenlan placed is gone: the folder was taken away
 /// whole, and the team's copy is put back.
 fn all_gone(root: &FileRoot, placed: &[PathBuf]) -> Result<bool> {

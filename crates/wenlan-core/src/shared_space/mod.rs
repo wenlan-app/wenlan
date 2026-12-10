@@ -93,6 +93,7 @@ pub mod merge;
 mod received_rules;
 pub mod remote;
 mod team_offer;
+mod team_skill_offer;
 #[cfg(any(test, feature = "scratch-config"))]
 pub use received_rules::keep_received_for_test;
 pub(crate) use received_rules::project_layers as received_project_layers;
@@ -101,6 +102,7 @@ pub use received_rules::{
     set_everywhere, EverywhereSwitch, ReceivedSkill, EVERYWHERE_OFF,
 };
 pub use team_offer::{offer_team_rules, withdraw_team_offer, OFFER_ON_THE_HOST};
+pub use team_skill_offer::{offer_team_skill, withdraw_team_skill_offer};
 
 pub const OUTDATED_HOST_EDIT_MESSAGE: &str =
     "The team's Wenlan couldn't take this edit; it may need updating.";

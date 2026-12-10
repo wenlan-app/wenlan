@@ -2743,6 +2743,45 @@ fn only_the_offer_paths_open_to_a_member_key() {
     let withdraw = "/team/v1/library/rules/offers/abc/withdraw";
     assert!(member_key_may_offer(LegacyKey, &Method::POST, offers));
     assert!(member_key_may_offer(LegacyKey, &Method::POST, withdraw));
+    // UX-SKILL-SHARE-4: the skill offer paths, the same way.
+    let skill_offers = "/team/v1/library/skills/offers";
+    let skill_withdraw = "/team/v1/library/skills/offers/abc/withdraw";
+    assert!(member_key_may_offer(LegacyKey, &Method::POST, skill_offers));
+    assert!(member_key_may_offer(
+        LegacyKey,
+        &Method::POST,
+        skill_withdraw
+    ));
+    for (kind, method, path) in [
+        (ToolKey, Method::POST, skill_offers),
+        (ToolKey, Method::POST, skill_withdraw),
+        (BrowserSession, Method::POST, skill_offers),
+        (LegacyKey, Method::PUT, skill_offers),
+        (LegacyKey, Method::DELETE, skill_withdraw),
+        (LegacyKey, Method::POST, "/team/v1/library/skills/offers/"),
+        (
+            LegacyKey,
+            Method::POST,
+            "/team/v1/library/skills/offers//withdraw",
+        ),
+        (
+            LegacyKey,
+            Method::POST,
+            "/team/v1/library/skills/offers/a/b/withdraw",
+        ),
+        (
+            LegacyKey,
+            Method::POST,
+            "/team/v1/library/skills/offers/abc",
+        ),
+        (LegacyKey, Method::POST, "/team/v1/library/skills"),
+        (LegacyKey, Method::POST, "/team/v1/library/skills/share"),
+    ] {
+        assert!(
+            !member_key_may_offer(kind, &method, path),
+            "{kind:?} {method} {path}"
+        );
+    }
     for (kind, method, path) in [
         (ToolKey, Method::POST, offers),
         (ToolKey, Method::POST, withdraw),

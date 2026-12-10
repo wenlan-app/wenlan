@@ -2106,6 +2106,7 @@ pub fn member_rules(
             Vec::new(),
             Vec::new(),
             Vec::new(),
+            Vec::new(),
         ));
     };
     let mut scopes = Vec::new();
@@ -2162,11 +2163,13 @@ pub fn member_rules(
             approved_at: Some(rules.meta.ts).filter(|ts| !ts.is_empty()),
         });
     }
+    let skill_offers = skills::offers::own_skill_offers(&file, settings_path, reader);
     Ok(member_rules_answer(
         info.name.unwrap_or_default(),
         scopes,
         offers,
         skill_scopes,
+        skill_offers,
     ))
 }
 
@@ -2238,6 +2241,7 @@ fn member_rules_answer(
     mut scopes: Vec<TeamMemberRulesScope>,
     mut offers: Vec<TeamRulesOwnOffer>,
     mut skill_scopes: Vec<TeamMemberSkillScope>,
+    mut skill_offers: Vec<wenlan_types::team::TeamSkillOwnOffer>,
 ) -> TeamMemberRules {
     scopes.sort_by(|a, b| {
         (a.space != SPACE, &a.space, &a.space_id).cmp(&(b.space != SPACE, &b.space, &b.space_id))
@@ -2246,6 +2250,7 @@ fn member_rules_answer(
         (a.space != SPACE, &a.space, &a.space_id).cmp(&(b.space != SPACE, &b.space, &b.space_id))
     });
     offers.sort_by(|a, b| (&a.offered_at, &a.id).cmp(&(&b.offered_at, &b.id)));
+    skill_offers.sort_by(|a, b| (&a.offered_at, &a.id).cmp(&(&b.offered_at, &b.id)));
     let mut lines: Vec<String> = scopes
         .iter()
         .map(|scope| {
@@ -2276,6 +2281,12 @@ fn member_rules_answer(
                 skills.join(",")
             )
         }))
+        .chain(skill_offers.iter().map(|offer| {
+            format!(
+                "skill-offer\t{}\t{}\t{}\t{:?}",
+                offer.id, offer.name, offer.space, offer.state
+            )
+        }))
         .collect();
     lines.sort();
     lines.insert(0, team.clone());
@@ -2285,6 +2296,7 @@ fn member_rules_answer(
         scopes,
         offers,
         skill_scopes,
+        skill_offers,
     }
 }
 

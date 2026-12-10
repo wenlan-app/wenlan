@@ -536,15 +536,17 @@ pub fn share_skill(
         .ok_or(SkillShareError::Review(ReviewError::NotConfigured))
 }
 
-/// [`share_skill`]; with `follow` (the store key the owner's record held),
-/// shares only while that record still says the skill is shared there,
+/// [`share_skill`]; with `follow` (the store key and team version the
+/// owner's record held), shares only while that record still says the
+/// skill is shared there and the team's copy is still that version (an
+/// accepted teammate's offer is not written over by the owner's edit),
 /// checked under the team's lock, and is `Ok(None)` otherwise.
 fn share_in(
     settings_path: &Path,
     space: &str,
     name: &str,
     held: Option<&HeldSkill>,
-    follow: Option<&str>,
+    follow: Option<(&str, &str)>,
 ) -> Result<Option<SkillShared>, SkillShareError> {
     let fail = |refusal| refused(refusal, name, space);
     let held = held.ok_or_else(|| fail(SkillRefusal::NotYours))?;
@@ -579,7 +581,7 @@ fn share_in(
     let root = skills_root(&file, settings_path).ok_or(ReviewError::NotConfigured)?;
     let key =
         place_key(&file, settings_path, space)?.ok_or_else(|| fail(SkillRefusal::NotTeamSpace))?;
-    if let Some(place) = follow {
+    if let Some((place, _)) = follow {
         // Stopped, or moved, while the edit was read: nothing follows.
         let recorded = read_book(settings_path)
             .skills
@@ -602,6 +604,11 @@ fn share_in(
         return Err(fail(SkillRefusal::Unreadable));
     }
     let live = head.as_ref().filter(|head| !head.meta.archived);
+    if let Some((_, revision)) = follow {
+        if live.map(|head| head.sha.as_str()) != Some(revision) {
+            return Ok(None);
+        }
+    }
     let (revision, outcome) = match live {
         Some(head) if head.page.body == body => (head.sha.clone(), "unchanged"),
         _ => {
@@ -726,7 +733,13 @@ pub fn follow_person_edit(
     let Some(space) = space else {
         return Ok(None);
     };
-    share_in(settings_path, &space, name, Some(held), Some(&entry.place))
+    share_in(
+        settings_path,
+        &space,
+        name,
+        Some(held),
+        Some((&entry.place, &entry.revision)),
+    )
 }
 
 /// Whether this computer's record says the owner shares skill `name`.
@@ -830,6 +843,9 @@ pub(crate) const PLACE_LIMITS: (usize, usize) = (
     project_sync::MAX_SHARED_SKILLS,
     project_sync::MAX_SHARED_BYTES,
 );
+
+#[path = "rulesync_team_skill_offers.rs"]
+pub mod offers;
 
 #[cfg(test)]
 #[path = "rulesync_team_skills_test.rs"]

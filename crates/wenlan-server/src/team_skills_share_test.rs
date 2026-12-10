@@ -338,3 +338,121 @@ async fn team_skills_share_reaches_members_by_place() {
     );
     team::remove_member(&h.f.state.team_path, &reader.id).unwrap();
 }
+
+/// `POST /team/v1/library/skills/{path}` as `caller` with a JSON body.
+async fn skill_offer_post(
+    h: &Host,
+    caller: &Caller<'_>,
+    path: &str,
+    body: serde_json::Value,
+) -> (StatusCode, serde_json::Value) {
+    let mut request = Request::builder()
+        .method(Method::POST)
+        .uri(format!("/team/v1/library/skills/{path}"))
+        .header(header::CONTENT_TYPE, "application/json");
+    request = match caller {
+        Caller::Session(token) => request
+            .header(header::COOKIE, format!("__Host-wenlan-session={token}"))
+            .header(header::ORIGIN, ORIGIN),
+        Caller::Key(key) => request.header(header::AUTHORIZATION, format!("Bearer {key}")),
+    };
+    json_reply(
+        team_router(h.f.state.clone())
+            .oneshot(request.body(Body::from(body.to_string())).unwrap())
+            .await
+            .unwrap(),
+    )
+    .await
+}
+
+/// UX-SKILL-SHARE-4: a teammate's own member key offers a change to a
+/// shared skill, as the person or labelled as their AI tool, and takes it
+/// back; a tool key is refused both ways and nothing is written; a copy
+/// with a script is refused with its code; the owner's list shows the offer
+/// with who sent it and what it changes, and Accept makes it the team's copy.
+#[tokio::test]
+async fn ux_skill_share_4_a_member_key_offers_a_skill_change_and_the_owner_accepts() {
+    use wenlan_core::rulesync_team::skills::{self as team_skills, offers};
+    let h = host().await;
+    let held = team_skills::HeldSkill {
+        scope: wenlan_types::held_skills::HeldSkillScope::Every,
+        files: [("SKILL.md".to_string(), SHIP.as_bytes().to_vec())].into(),
+    };
+    team_skills::share_skill(h.settings(), rulesync_team::SPACE, "ship", Some(&held)).unwrap();
+    let amy = h.teammate("Amy", &[]);
+    let rules = read_rules(&h, &amy.key).await;
+    let base = rules.skill_scopes[0].skills[0].revision.clone();
+    let changed = SHIP.replace("then ship", "tag, then ship");
+    let body = |text: &str, ai: bool| {
+        serde_json::json!({
+            "name": "ship", "base": base, "by_ai_tool": ai,
+            "files": [{"path": "SKILL.md", "text": text}],
+        })
+    };
+
+    let (_, tool) = team::issue_tool_key(&h.f.state.team_path, &amy.member.id, "Cursor").unwrap();
+    let (status, _) =
+        skill_offer_post(&h, &Caller::Key(&tool), "offers", body(&changed, false)).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert!(offers::host_skill_offers(h.settings()).unwrap().is_empty());
+
+    let (status, receipt) =
+        skill_offer_post(&h, &Caller::Key(&amy.key), "offers", body(&changed, false)).await;
+    assert_eq!(status, StatusCode::OK, "{receipt}");
+    let listed = offers::host_skill_offers(h.settings()).unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].author_name.as_deref(), Some("Amy"));
+    assert!(!listed[0].by_ai_tool);
+    let id = receipt["id"].as_str().unwrap().to_string();
+    let (status, _) = skill_offer_post(
+        &h,
+        &Caller::Key(&tool),
+        &format!("offers/{id}/withdraw"),
+        serde_json::json!({}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, body_back) = skill_offer_post(
+        &h,
+        &Caller::Key(&amy.key),
+        &format!("offers/{id}/withdraw"),
+        serde_json::json!({}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body_back}");
+    assert!(offers::host_skill_offers(h.settings()).unwrap().is_empty());
+
+    let (status, refusal) = skill_offer_post(
+        &h,
+        &Caller::Key(&amy.key),
+        "offers",
+        serde_json::json!({
+            "name": "ship", "base": base,
+            "files": [{"path": "SKILL.md", "text": changed}, {"path": "run.sh", "text": "echo hi\n"}],
+        }),
+    )
+    .await;
+    assert_eq!(
+        (status, refusal["code"].as_str()),
+        (StatusCode::UNPROCESSABLE_ENTITY, Some("runnable_file")),
+        "{refusal}"
+    );
+
+    let (status, receipt) =
+        skill_offer_post(&h, &Caller::Key(&amy.key), "offers", body(&changed, true)).await;
+    assert_eq!(status, StatusCode::OK, "{receipt}");
+    let listed = offers::host_skill_offers(h.settings()).unwrap();
+    assert!(listed[0].by_ai_tool && listed[0].changes[0].after.contains("tag, then ship"));
+    let rules = read_rules(&h, &amy.key).await;
+    assert_eq!(rules.skill_offers.len(), 1);
+
+    offers::host_decide_skill_offer(h.settings(), receipt["id"].as_str().unwrap(), true).unwrap();
+    let rules = read_rules(&h, &amy.key).await;
+    assert!(rules.skill_scopes[0].skills[0].files[0]
+        .text
+        .contains("tag, then ship"));
+    assert_eq!(
+        rules.skill_offers[0].state,
+        wenlan_types::team::TeamRulesOfferState::Accepted
+    );
+}

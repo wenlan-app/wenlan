@@ -415,3 +415,276 @@ fn a_key_like_held_skill_is_refused_as_such() {
         "{message}"
     );
 }
+
+// ── UX-SKILL-SHARE-4: a teammate offers a change to a shared skill ─────
+
+mod offer_tests {
+    use super::*;
+    use offers::*;
+    use wenlan_types::team::{
+        TeamProjectSkillFile, TeamRulesOfferState, TeamSkillOffer, TeamSkillOfferCode,
+    };
+
+    const CHANGED: &str =
+        "---\nname: ship\ndescription: Ship a change safely\n---\nRun the checks, tag, then ship.\n";
+
+    fn offer(name: &str, base: &str, files: &[(&str, &str)], ai: bool) -> TeamSkillOffer {
+        TeamSkillOffer {
+            name: name.into(),
+            base: Some(base.into()),
+            files: files
+                .iter()
+                .map(|(path, text)| TeamProjectSkillFile {
+                    path: path.to_string(),
+                    text: text.to_string(),
+                })
+                .collect(),
+            by_ai_tool: ai,
+        }
+    }
+
+    fn kind(ai: bool) -> version::AuthorKind {
+        if ai {
+            version::AuthorKind::Ai
+        } else {
+            version::AuthorKind::Person
+        }
+    }
+
+    impl Team {
+        fn offer_as(
+            &self,
+            member: &Member,
+            offer: &TeamSkillOffer,
+        ) -> Result<wenlan_types::team::TeamSkillOfferReceipt, SkillOfferError> {
+            let reader = self.library.reader(&member.id, None).unwrap();
+            member_skill_offer(&self.settings, &reader, offer, kind(offer.by_ai_tool))
+        }
+    }
+
+    fn code(result: Result<impl std::fmt::Debug, SkillOfferError>) -> TeamSkillOfferCode {
+        match result {
+            Err(SkillOfferError::Refused(refusal)) => refusal.code,
+            other => panic!("expected a refusal, got {other:?}"),
+        }
+    }
+
+    /// A reader offers; the owner's list says who and what changes; a newer
+    /// offer (by their AI tool) replaces it; Accept makes it the team's
+    /// copy, which the owner's own later edit does not write over.
+    #[test]
+    fn ux_skill_share_4_offer_replace_and_accept() {
+        let t = team();
+        let amy = t.reader();
+        share_skill(&t.settings, SPACE, "ship", Some(&ship())).unwrap();
+        let base = t.read_as(&amy).skill_scopes[0].skills[0].revision.clone();
+        let notes = ("notes/checks.md", "- Run the tests.\n");
+
+        let first = t
+            .offer_as(
+                &amy,
+                &offer("ship", &base, &[("SKILL.md", CHANGED), notes], false),
+            )
+            .unwrap();
+        assert_eq!((first.name.as_str(), first.space.as_str()), ("ship", SPACE));
+        let again = t
+            .offer_as(
+                &amy,
+                &offer("ship", &base, &[("SKILL.md", CHANGED), notes], false),
+            )
+            .unwrap();
+        assert_eq!(again.id, first.id, "the same offer again is the same one");
+        let listed = host_skill_offers(&t.settings).unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].author_name.as_deref(), Some("Reader"));
+        assert!(!listed[0].by_ai_tool && !listed[0].by_owner && !listed[0].stale);
+        assert_eq!(listed[0].changes.len(), 1);
+        assert_eq!(listed[0].changes[0].path, "SKILL.md");
+        assert!(listed[0].changes[0].after.contains("tag, then ship"));
+        assert_eq!(
+            t.read_as(&amy).skill_offers[0].state,
+            TeamRulesOfferState::Open
+        );
+
+        let newer = t
+            .offer_as(&amy, &offer("ship", &base, &[("SKILL.md", CHANGED)], true))
+            .unwrap();
+        let listed = host_skill_offers(&t.settings).unwrap();
+        assert_eq!(listed.len(), 1, "the newer offer replaces the earlier one");
+        assert_eq!(listed[0].id, newer.id);
+        assert!(listed[0].by_ai_tool);
+        // Taking a file away shows as a change too.
+        assert!(listed[0]
+            .changes
+            .iter()
+            .any(|change| change.path == "notes/checks.md" && change.after.is_empty()));
+
+        let decided = host_decide_skill_offer(&t.settings, &newer.id, true).unwrap();
+        assert!(decided.accepted && decided.name == "ship");
+        let rules = t.read_as(&amy);
+        let skill = &rules.skill_scopes[0].skills[0];
+        assert_ne!(skill.revision, base);
+        assert_eq!(skill.files.len(), 1);
+        assert!(skill.files[0].text.contains("tag, then ship"));
+        assert_eq!(rules.skill_offers[0].state, TeamRulesOfferState::Accepted);
+        assert!(host_skill_offers(&t.settings).unwrap().is_empty());
+        assert!(host_decide_skill_offer(&t.settings, &newer.id, false).is_err());
+
+        // The owner's own edit made from their older copy does not write
+        // over the accepted change.
+        let edited = held(&[("SKILL.md", &SKILL_MD.replace("then ship", "then ship now"))]);
+        assert_eq!(
+            follow_person_edit(&t.settings, "ship", Some(&edited)).unwrap(),
+            None
+        );
+        assert!(t.read_as(&amy).skill_scopes[0].skills[0].files[0]
+            .text
+            .contains("tag, then ship"));
+    }
+
+    /// Stale, same copy, a script, a key-like line, a skill the member may
+    /// not read and an unknown one are refused, and nothing is written.
+    #[test]
+    fn ux_skill_share_4_refusals_write_nothing() {
+        let t = team();
+        t.space("Hidden", true);
+        let amy = t.reader();
+        share_skill(&t.settings, SPACE, "ship", Some(&ship())).unwrap();
+        let inner = held(&[(
+            "SKILL.md",
+            "---\nname: inner\ndescription: Inner circle\n---\nOnly for them.\n",
+        )]);
+        share_skill(&t.settings, "Hidden", "inner", Some(&inner)).unwrap();
+        let base = t.read_as(&amy).skill_scopes[0].skills[0].revision.clone();
+        let notes = ("notes/checks.md", "- Run the tests.\n");
+        let stale = t.offer_as(
+            &amy,
+            &offer("ship", &"0".repeat(64), &[("SKILL.md", CHANGED)], false),
+        );
+        match stale {
+            Err(SkillOfferError::Refused(refusal)) => {
+                assert_eq!(refusal.code, TeamSkillOfferCode::Stale);
+                assert_eq!(refusal.current_revision.as_deref(), Some(base.as_str()));
+            }
+            other => panic!("{other:?}"),
+        }
+        let same = t.read_as(&amy).skill_scopes[0].skills[0].files.clone();
+        let same: Vec<(&str, &str)> = same
+            .iter()
+            .map(|file| (file.path.as_str(), file.text.as_str()))
+            .collect();
+        assert_eq!(
+            code(t.offer_as(&amy, &offer("ship", &base, &same, false))),
+            TeamSkillOfferCode::SameText
+        );
+        assert_eq!(
+            code(t.offer_as(
+                &amy,
+                &offer(
+                    "ship",
+                    &base,
+                    &[("SKILL.md", CHANGED), ("run.sh", "echo hi\n")],
+                    false
+                )
+            )),
+            TeamSkillOfferCode::RunnableFile
+        );
+        assert_eq!(
+            code(t.offer_as(
+                &amy,
+                &offer(
+                    "ship",
+                    &base,
+                    &[
+                        (
+                            "SKILL.md",
+                            &format!("{CHANGED}token = ghp_abcdefghijklmnopqrstuvwxyz0123456789\n")
+                        ),
+                        notes
+                    ],
+                    false
+                )
+            )),
+            TeamSkillOfferCode::LooksLikeKey
+        );
+        assert_eq!(
+            code(t.offer_as(
+                &amy,
+                &offer(
+                    "ship",
+                    &base,
+                    &[(
+                        "SKILL.md",
+                        &CHANGED.replace("description:", "allowed-tools: Bash\ndescription:")
+                    )],
+                    false
+                )
+            )),
+            TeamSkillOfferCode::ExtraSettings
+        );
+        assert_eq!(
+            code(t.offer_as(
+                &amy,
+                &offer("inner", &base, &[("SKILL.md", CHANGED)], false)
+            )),
+            TeamSkillOfferCode::NotFound
+        );
+        assert_eq!(
+            code(t.offer_as(
+                &amy,
+                &offer("nowhere", &base, &[("SKILL.md", CHANGED)], false)
+            )),
+            TeamSkillOfferCode::NotFound
+        );
+        assert!(host_skill_offers(&t.settings).unwrap().is_empty());
+        assert!(t.read_as(&amy).skill_offers.is_empty());
+    }
+
+    /// Not now sets an offer aside; only its maker takes one back; an
+    /// offer on a copy that changed since cannot be accepted.
+    #[test]
+    fn ux_skill_share_4_not_now_withdraw_and_stale_accept() {
+        let t = team();
+        let amy = t.reader();
+        let bo = t.reader();
+        share_skill(&t.settings, SPACE, "ship", Some(&ship())).unwrap();
+        let base = t.read_as(&amy).skill_scopes[0].skills[0].revision.clone();
+        let mine = t
+            .offer_as(&amy, &offer("ship", &base, &[("SKILL.md", CHANGED)], false))
+            .unwrap();
+        host_decide_skill_offer(&t.settings, &mine.id, false).unwrap();
+        assert_eq!(
+            t.read_as(&amy).skill_offers[0].state,
+            TeamRulesOfferState::NotNow
+        );
+        assert!(host_skill_offers(&t.settings).unwrap().is_empty());
+
+        let theirs = t
+            .offer_as(
+                &bo,
+                &offer(
+                    "ship",
+                    &base,
+                    &[("SKILL.md", &CHANGED.replace("tag", "label"))],
+                    false,
+                ),
+            )
+            .unwrap();
+        let amy_reader = t.library.reader(&amy.id, None).unwrap();
+        assert!(matches!(
+            member_withdraw_skill_offer(&t.settings, &amy_reader, &theirs.id),
+            Err(SkillOfferError::Refused(_))
+        ));
+        // The team's copy moves on: the waiting offer is stale and cannot
+        // be accepted.
+        let edited = held(&[("SKILL.md", &SKILL_MD.replace("then ship", "then ship now"))]);
+        share_skill(&t.settings, SPACE, "ship", Some(&edited)).unwrap();
+        let listed = host_skill_offers(&t.settings).unwrap();
+        assert!(listed[0].stale);
+        assert!(host_decide_skill_offer(&t.settings, &theirs.id, true).is_err());
+        let bo_reader = t.library.reader(&bo.id, None).unwrap();
+        let taken = member_withdraw_skill_offer(&t.settings, &bo_reader, &theirs.id).unwrap();
+        assert_eq!(taken.name, "ship");
+        assert!(host_skill_offers(&t.settings).unwrap().is_empty());
+    }
+}
