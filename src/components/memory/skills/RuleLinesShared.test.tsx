@@ -73,9 +73,9 @@ it("UX-SKILL-10: the person can hide a notice and keep the rule", async () => {
 });
 
 it.each([
-  ["en", "Not in Gemini CLI yet: an edit there is waiting for review.", "Took “Use pnpm, not npm.” out of Claude Code and Codex. An edit is waiting for review in Gemini CLI, so the line is still there until that edit is answered."],
-  ["zh-Hans", "尚未同步到 Gemini CLI：那里有一处修改正等待审核。", "已从 Claude Code和Codex 中移除“Use pnpm, not npm.”。Gemini CLI 有一处修改正等待审核"],
-  ["zh-Hant", "尚未同步到 Gemini CLI：那裡有一處修改正等待審核。", "已從 Claude Code和Codex 移除「Use pnpm, not npm.」。Gemini CLI 有一處修改正等待審核"],
+  ["en", "An edit is waiting for review in Gemini CLI, so Wenlan does not change that file until it is answered.", "Took “Use pnpm, not npm.” out of Claude Code and Codex. An edit is waiting for review in Gemini CLI, so the line is still there until that edit is answered."],
+  ["zh-Hans", "Gemini CLI 有一处修改正等待审核，处理完之前 Wenlan 不会改动那个文件。", "已从 Claude Code和Codex 中移除“Use pnpm, not npm.”。Gemini CLI 有一处修改正等待审核"],
+  ["zh-Hant", "Gemini CLI 有一處修改正等待審核，處理完之前 Wenlan 不會改動那個檔案。", "已從 Claude Code和Codex 移除「Use pnpm, not npm.」。Gemini CLI 有一處修改正等待審核"],
 ])("UX-SKILL-10: a tool with an edit waiting is named as waiting, not as reached, in %s", async (locale, waits, undone) => {
   await i18n.changeLanguage(locale);
   undo.mockResolvedValue({ name: "Use pnpm, not npm.", to: "Claude Code", tools: ["Codex"], waiting: ["Gemini CLI"] });
@@ -90,5 +90,5 @@ it.each([
 it("UX-SKILL-10: a line that reached no tool says so", async () => {
   await i18n.changeLanguage("en");
   mount([{ ...line, tools: [], waiting: ["Codex"] }]);
-  expect(screen.getByRole("status")).toHaveTextContent("Claude Code added a rule: “Use pnpm, not npm.” Not in Codex yet: an edit there is waiting for review.");
+  expect(screen.getByRole("status")).toHaveTextContent("Claude Code added a rule: “Use pnpm, not npm.” An edit is waiting for review in Codex, so Wenlan does not change that file until it is answered.");
 });

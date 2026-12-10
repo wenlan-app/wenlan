@@ -6,7 +6,7 @@
 
 use std::collections::BTreeSet;
 
-use anyhow::{Context, Result};
+use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::sync::Mutex;
 use wenlan_core::{rulesync_personal::personal_target, rulesync_team::rule_groups};
@@ -43,7 +43,9 @@ pub(super) struct Shared {
 }
 
 const ID: &str = "sent:rule:";
-const ALREADY_UNDONE: &str = "This was already undone.";
+/// Said when no record of the lines is left. Undo, Keep and the 14 days all
+/// take the record off the list, so this names none of them as the cause.
+const NO_LONGER_LISTED: &str = "This is no longer listed: it was undone or kept, or is older than 14 days. Run `wenlan rules review` to see what is.";
 const CHANGED_SINCE: &str =
     "This rule was changed since it was shared, so it can no longer be undone here. Edit your rules to remove it.";
 /// The longest list line that still counts as one plain rule. Measured on the
@@ -209,17 +211,39 @@ pub(super) fn may_share(setup: &Setup) -> bool {
 }
 
 /// The lines Wenlan shared lately that are still in the shared rules, newest
-/// first.
+/// first, as recorded.
+#[cfg(test)]
 pub(super) fn shared_lines(manifest: &Manifest) -> Vec<RuleLinesSharedLine> {
     shared_lines_waiting(manifest, None)
 }
 
-/// As [`shared_lines`], with the tools whose rules file has an edit waiting
-/// for review right now. A tool that waited when the line was shared and
-/// does not any more has the line by now; None keeps what was recorded.
+/// What the tools hold right now: which have an edit waiting for review, and
+/// the text of each one's rules files.
+pub(super) struct ToolState {
+    waiting: BTreeSet<String>,
+    files: std::collections::BTreeMap<String, Vec<String>>,
+}
+
+impl ToolState {
+    /// Whether `tool`'s rules file has every one of `lines`.
+    fn holds(&self, tool: &str, lines: &[String]) -> bool {
+        self.files.get(tool).is_some_and(|texts| {
+            texts.iter().any(|text| {
+                lines
+                    .iter()
+                    .all(|line| text.lines().any(|have| have.trim_end() == line.trim_end()))
+            })
+        })
+    }
+}
+
+/// As [`shared_lines`], read against what the tools hold now. A tool has the
+/// line when its file does: if it also has an edit waiting, Wenlan does not
+/// write it, so it keeps the line until that edit is answered. A tool that
+/// has no such line is named in neither list.
 pub(super) fn shared_lines_waiting(
     manifest: &Manifest,
-    still_waiting: Option<&[String]>,
+    state: Option<&ToolState>,
 ) -> Vec<RuleLinesSharedLine> {
     let now = now();
     manifest
@@ -229,22 +253,45 @@ pub(super) fn shared_lines_waiting(
         .filter(|shared| now.saturating_sub(shared.at) < super::tool_change::LISTED_FOR)
         .filter(|shared| without_lines(&manifest.master.shared, &shared.lines).is_some())
         .map(|shared| {
-            let (waiting, reached): (Vec<&String>, Vec<&String>) = shared
-                .waiting
-                .iter()
-                .partition(|tool| still_waiting.is_none_or(|waiting| waiting.contains(*tool)));
-            let mut tools = shared.tools.clone();
-            tools.extend(reached.into_iter().cloned());
+            let (tools, waiting) = match state {
+                None => (shared.tools.clone(), shared.waiting.clone()),
+                Some(state) => {
+                    let (waiting, tools) = held_by(shared, state);
+                    (tools, waiting)
+                }
+            };
             RuleLinesSharedLine {
                 id: shared.id.clone(),
                 tool: shared.tool.clone(),
                 tools,
-                waiting: waiting.into_iter().cloned().collect(),
+                waiting,
                 lines: shared.lines.clone(),
                 at: shared.at,
             }
         })
         .collect()
+}
+
+/// The tools among the one that added the lines, the ones they went to and
+/// the ones that waited, that hold them now: (with an edit waiting, without).
+/// The tool that added them is not named in the second list.
+fn held_by(shared: &Shared, state: &ToolState) -> (Vec<String>, Vec<String>) {
+    let mut waiting = Vec::new();
+    let mut reached = Vec::new();
+    for tool in std::iter::once(&shared.tool)
+        .chain(&shared.tools)
+        .chain(&shared.waiting)
+    {
+        if waiting.contains(tool) || reached.contains(tool) || !state.holds(tool, &shared.lines) {
+            continue;
+        }
+        if state.waiting.contains(tool) {
+            waiting.push(tool.clone());
+        } else if *tool != shared.tool {
+            reached.push(tool.clone());
+        }
+    }
+    (waiting, reached)
 }
 
 /// `text` without one occurrence of each line, or None when one is gone.
@@ -315,41 +362,56 @@ fn waiting_tools(setup: &Setup) -> Result<Vec<String>> {
         return Ok(Vec::new());
     };
     let root = setup.home_files()?;
-    waiting_in(setup, &root, &manifest)
-}
-
-/// As [`waiting_tools`], for a caller that holds the setup lock.
-fn waiting_in(setup: &Setup, root: &FileRoot, manifest: &Manifest) -> Result<Vec<String>> {
-    let Pullback { cards, .. } = inspect(&setup.home, &setup.data, root, manifest)?;
-    Ok(cards
-        .iter()
-        .flat_map(|card| &card.paths)
-        .filter_map(|path| match &manifest.delivered.get(path)?.kind {
-            Kind::Rule { target, .. } => {
-                personal_target(target).map(|item| item.tool.display_name().to_owned())
-            }
-            _ => None,
-        })
-        .collect::<BTreeSet<_>>()
+    Ok(tool_state(setup, &root, &manifest)?
+        .waiting
         .into_iter()
         .collect())
+}
+
+/// Who has an edit waiting and what each tool's rules files say, for a
+/// caller that holds the setup lock.
+fn tool_state(setup: &Setup, root: &FileRoot, manifest: &Manifest) -> Result<ToolState> {
+    let Pullback { cards, .. } = inspect(&setup.home, &setup.data, root, manifest)?;
+    let name = |path: &std::path::Path| match &manifest.delivered.get(path)?.kind {
+        Kind::Rule { target, .. } => {
+            personal_target(target).map(|item| item.tool.display_name().to_owned())
+        }
+        _ => None,
+    };
+    let waiting = cards
+        .iter()
+        .flat_map(|card| &card.paths)
+        .filter_map(|path| name(path))
+        .collect::<BTreeSet<_>>();
+    let mut files: std::collections::BTreeMap<String, Vec<String>> = Default::default();
+    for path in manifest.delivered.keys() {
+        let Some(tool) = name(path) else { continue };
+        if let Ok(crate::rulesync_apply::Snapshot::File { bytes, .. }) = root.read(path, false) {
+            files
+                .entry(tool)
+                .or_default()
+                .push(String::from_utf8_lossy(&bytes).into_owned());
+        }
+    }
+    Ok(ToolState { waiting, files })
 }
 
 fn waiting_now(setup: &Setup) -> Vec<String> {
     waiting_tools(setup).unwrap_or_default()
 }
 
-/// What the review list shows: the shared lines, with the tools that still
-/// wait read afresh only when some line was recorded with one.
+/// What the review list shows: the shared lines, with each tool named as
+/// having the line or as keeping it behind an edit waiting for review, read
+/// afresh.
 pub(super) fn listed(setup: &Setup, manifest: &Manifest) -> Vec<RuleLinesSharedLine> {
-    if manifest
-        .shared_rule_lines
-        .iter()
-        .all(|shared| shared.waiting.is_empty())
-    {
-        return shared_lines(manifest);
+    if manifest.shared_rule_lines.is_empty() {
+        return Vec::new();
     }
-    shared_lines_waiting(manifest, Some(&waiting_now(setup)))
+    let state = setup.lock_quick().ok().and_then(|_lock| {
+        let root = setup.home_files().ok()?;
+        tool_state(setup, &root, manifest).ok()
+    });
+    shared_lines_waiting(manifest, state.as_ref())
 }
 
 /// How a person undoes it from the terminal.
@@ -531,10 +593,15 @@ impl Setup {
             .shared_rule_lines
             .iter()
             .position(|shared| shared.id == id)
-            .context(ALREADY_UNDONE)?;
+            .context(NO_LONGER_LISTED)?;
         let shared = manifest.shared_rule_lines[at].clone();
         let before = manifest.clone();
+        let held_before = held_by(&shared, &tool_state(self, &root, &manifest)?);
         let next = without_lines(&manifest.master.shared, &shared.lines).context(CHANGED_SINCE)?;
+        // Past the days it is listed for, Undo is not offered either.
+        if now().saturating_sub(shared.at) >= super::tool_change::LISTED_FOR {
+            bail!(NO_LONGER_LISTED);
+        }
         // Each tool's record of lines it once added forgets the ones taken
         // out, or its next added line would meet a shared rule of unclear
         // origin and wait as a card.
@@ -546,22 +613,10 @@ impl Setup {
         manifest.shared_rule_lines.remove(at);
         super::personal_rules::checkpoint_master_change(self, &mut manifest, before, true)?;
         sync(&root, &mut manifest)?;
-        // A tool whose file has an edit waiting was not written: if it had
-        // the line it still has it. One that was waiting when the line was
-        // shared never had it, and gets the shared rules without it.
-        let waiting_all = waiting_in(self, &root, &manifest).unwrap_or_default();
-        let (waiting, mut reached): (Vec<String>, Vec<String>) = std::iter::once(&shared.tool)
-            .chain(&shared.tools)
-            .cloned()
-            .partition(|tool| waiting_all.contains(tool));
-        reached.retain(|tool| *tool != shared.tool);
-        reached.extend(
-            shared
-                .waiting
-                .iter()
-                .filter(|tool| !waiting_all.contains(*tool))
-                .cloned(),
-        );
+        // A tool whose file has an edit waiting was not written: if its file
+        // had the line it still has it. One that never got it, or no longer
+        // has it, is named in neither list.
+        let (waiting, reached) = held_before;
         Ok(SkillUpdateTaken {
             name: shared
                 .lines
@@ -690,7 +745,7 @@ mod tests {
     }
 
     #[test]
-    fn ux_skill_10_undo_says_already_undone_or_changed_since() {
+    fn ux_skill_10_undo_says_no_longer_listed_or_changed_since() {
         let f = Fixture::new();
         f.adopt_from_plan();
         f.write(CLAUDE, &format!("{}- Use pnpm, not npm.\n", f.text(CLAUDE)));
@@ -720,10 +775,37 @@ mod tests {
             .id
             .clone();
         undo(&f, &id).unwrap();
-        assert_eq!(
-            undo(&f, &id).unwrap_err().to_string(),
-            "This was already undone."
-        );
+        let said = undo(&f, &id).unwrap_err().to_string();
+        assert!(said.starts_with("This is no longer listed"), "{said}");
+        assert!(!said.contains("already undone") && said.contains("wenlan rules review"));
+
+        // Keep deletes the record while the line is in every tool: the same
+        // words, not a claim that it was undone.
+        let f = Fixture::new();
+        f.adopt_from_plan();
+        f.write(CLAUDE, &format!("{}- Use pnpm, not npm.\n", f.text(CLAUDE)));
+        assert!(share(&f).answered);
+        let id = shared_lines(&f.setup.load().unwrap().unwrap())[0]
+            .id
+            .clone();
+        f.setup.dismiss_shared_rule_lines(&id).unwrap();
+        assert!(f.text(CODEX).contains("- Use pnpm, not npm."));
+        assert_eq!(undo(&f, &id).unwrap_err().to_string(), NO_LONGER_LISTED);
+
+        // A line older than the days it is listed for is not undone from a
+        // full ID either, and is not called undone.
+        let f = Fixture::new();
+        f.adopt_from_plan();
+        f.write(CLAUDE, &format!("{}- Use pnpm, not npm.\n", f.text(CLAUDE)));
+        assert!(share(&f).answered);
+        let id = shared_lines(&f.setup.load().unwrap().unwrap())[0]
+            .id
+            .clone();
+        f.setup
+            .change_shared(|manifest| manifest.shared_rule_lines[0].at = 1)
+            .unwrap();
+        assert_eq!(undo(&f, &id).unwrap_err().to_string(), NO_LONGER_LISTED);
+        assert!(f.text(CODEX).contains("- Use pnpm, not npm."));
     }
 
     /// A tool whose rules file has an edit waiting for review is not written:
@@ -758,13 +840,50 @@ mod tests {
             (0, ["Codex".to_owned()].as_slice())
         );
         // Once the edit is answered the tool is no longer waiting.
-        let now = shared_lines_waiting(&manifest, Some(&[]));
+        let answer = pullback_file(&f.sync_with(""), CODEX);
+        review_file(&f, &answer, PullbackAction::Revert, None).unwrap();
+        f.sync_with("");
+        assert!(f.text(CODEX).contains("- Use pnpm, not npm."));
+        let now = super::listed(&f.setup, &f.setup.load().unwrap().unwrap());
         assert_eq!(
             (now[0].tools.as_slice(), now[0].waiting.len()),
             (["Codex".to_owned()].as_slice(), 0)
         );
 
-        let undone = undo(&f, &listed[0].id).unwrap();
+        // It got the line after its edit was answered; a new edit waiting
+        // there is named as keeping it, and Undo does not claim it.
+        f.write(
+            CODEX,
+            &format!("{}\nNever use tabs, ever.\n", f.text(CODEX)),
+        );
+        let now = super::listed(&f.setup, &f.setup.load().unwrap().unwrap());
+        assert_eq!(
+            (now[0].tools.len(), now[0].waiting.as_slice()),
+            (0, ["Codex".to_owned()].as_slice())
+        );
+        let undone = undo(&f, &now[0].id).unwrap();
+        assert_eq!(
+            (undone.tools.len(), undone.waiting.as_slice()),
+            (0, ["Codex".to_owned()].as_slice())
+        );
+        assert!(f.text(CODEX).contains("- Use pnpm, not npm."));
+
+        let f = Fixture::new();
+        f.adopt_from_plan();
+        f.write(
+            CODEX,
+            &format!(
+                "{}\nAlways answer in rhyme, whatever I ask.\n",
+                f.text(CODEX)
+            ),
+        );
+        f.write(CLAUDE, &format!("{}- Use pnpm, not npm.\n", f.text(CLAUDE)));
+        assert!(share(&f).answered);
+        let id = shared_lines(&f.setup.load().unwrap().unwrap())[0]
+            .id
+            .clone();
+
+        let undone = undo(&f, &id).unwrap();
         // Codex was waiting when the line was shared: it never had it.
         assert!(
             undone.waiting.is_empty() && undone.tools.is_empty(),
@@ -793,6 +912,21 @@ mod tests {
         assert_eq!(undone.waiting, ["Codex"]);
         assert!(f.text(CODEX).contains("- Use pnpm, not npm."));
         assert!(!f.text(CLAUDE).contains("- Use pnpm, not npm."));
+
+        // Answering that edit lets the line leave the tool, and it is not
+        // shared again.
+        let card = pullback_file(&f.sync_with(""), CODEX);
+        review_file(&f, &card, PullbackAction::ToolOnly, None).unwrap();
+        f.sync_with("");
+        assert!(
+            !f.text(CODEX).contains("- Use pnpm, not npm."),
+            "{}",
+            f.text(CODEX)
+        );
+        assert!(!share(&f).answered);
+        let manifest = f.setup.load().unwrap().unwrap();
+        assert!(!manifest.master.shared.contains("pnpm"));
+        assert!(!f.text(CLAUDE).contains("pnpm"));
     }
 
     /// After Undo a tool can add another line, and the same line again, and

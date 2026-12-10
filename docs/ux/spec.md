@@ -2056,8 +2056,10 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   A tool whose rules file has an edit waiting for review is never written, so
   the notice, the terminal report, the AI tool's reply and Undo name it: "waiting
   for review in <tool>" instead of "now also in", and Undo says which tools
-  still have the line until that edit is answered. Undoing lines that were
-  already undone says "This was already undone."
+  still have the line until that edit is answered, and a tool is named only when
+  its file has the line. Undoing lines no longer on the list (undone, kept or
+  older than 14 days) says so with `wenlan rules review` as the next step,
+  never "already undone".
   Qi-Xuan, 2026-12-09 18:07Z "yes" and 19:32Z "But more like the goal isn't
   complex": one copy of a rule in every tool, no cards for a plain added line.
   Tests: `ux_skill_10_a_list_line_added_in_one_tool_reaches_every_tool_with_undo`,

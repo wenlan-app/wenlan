@@ -1392,8 +1392,12 @@ async fn run_inner(
                     )
                 });
             }
-            if answer.is_none() {
-                refuse_undone_shared(&review, id)?;
+            if answer.is_none() && unlisted_shared_id(&review, id) {
+                // Not on the list: the daemon knows whether the record is
+                // gone (undone, kept, too old) or its line was changed, and
+                // says so with the next step. Nothing is undone unasked.
+                let undone = client.undo_rules_skill_update(id).await?;
+                return show(format, quiet, &undone, shared_undone);
             }
             let tools = review.review_tools;
             let all_items = review.items.clone();
@@ -1840,16 +1844,12 @@ fn shared_undone(undone: &wenlan_types::rulesync::SkillUpdateTaken) -> String {
     )
 }
 
-/// Shared rule lines already undone are no longer listed: their ID says so,
-/// where it would otherwise say nothing is waiting.
-fn refuse_undone_shared(review: &RulesReviewList, id: &str) -> Result<()> {
-    if is_full_shared_id(id)
+/// A full shared-lines ID that the review list does not show: only the
+/// daemon can say why (undone, kept, older than 14 days, or changed since).
+fn unlisted_shared_id(review: &RulesReviewList, id: &str) -> bool {
+    is_full_shared_id(id)
         && !review.items.iter().any(|item| item.id.starts_with(id))
         && !review.shared_lines.iter().any(|line| line.id == id)
-    {
-        bail!("This was already undone.");
-    }
-    Ok(())
 }
 
 /// The ID of shared rule lines in full, as the review list gives it.
@@ -6012,7 +6012,6 @@ mod tests {
         assert!(shared_undone(&taken(&[], &["Codex"])).starts_with(
             "Took \u{201c}Use pnpm, not npm.\u{201d} out of the shared rules. Codex has an edit waiting"
         ));
-        // Lines already undone are no longer listed; the full ID says so.
         let mut waiting = shared_line_named("Gemini CLI");
         assert_eq!(
             shared_undo_question(&waiting),
@@ -6034,15 +6033,17 @@ mod tests {
             }],
             ..RulesReviewList::default()
         };
-        assert!(refuse_undone_shared(&listed, "sent:rule:dbd32f235a31").is_ok());
-        assert_eq!(
-            refuse_undone_shared(&RulesReviewList::default(), "sent:rule:dbd32f235a31")
-                .unwrap_err()
-                .to_string(),
-            "This was already undone."
-        );
+        assert!(!unlisted_shared_id(&listed, "sent:rule:dbd32f235a31"));
+        // Not listed: the daemon, not the terminal, says why.
+        assert!(unlisted_shared_id(
+            &RulesReviewList::default(),
+            "sent:rule:dbd32f235a31"
+        ));
         // A typo or a short start keeps the usual message.
-        assert!(refuse_undone_shared(&RulesReviewList::default(), "sent:rule:dbd").is_ok());
+        assert!(!unlisted_shared_id(
+            &RulesReviewList::default(),
+            "sent:rule:dbd"
+        ));
     }
 
     /// A start of an ID that names a sent edit and shared lines is refused,
