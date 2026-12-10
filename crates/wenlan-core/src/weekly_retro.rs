@@ -101,12 +101,13 @@ fn line_of(memory: &RetroMemory, text: String, evidence: &Evidence) -> AutoLine 
         line: 0,
         source_text: String::new(),
         rule_id: preference.then(|| format!("preference:{}", memory.id)),
-        // Only a preference is remembered by its memory when undone.
-        memory_ids: if preference {
-            vec![format!("preference:{}", memory.id)]
-        } else {
-            Vec::new()
-        },
+        // Both are remembered by their memory when undone, so a night that
+        // rewords the item into a new memory does not bring it back.
+        memory_ids: vec![format!(
+            "{}:{}",
+            if preference { "preference" } else { "lesson" },
+            memory.id
+        )],
         session_ids: evidence.sessions.iter().cloned().collect(),
     }
 }
@@ -191,8 +192,9 @@ mod tests {
         assert_eq!(out.preferences[0].rule_id.as_deref(), Some("preference:p"));
         assert_eq!(out.preferences[0].session_ids, ["claude-code:a", "codex:b"]);
         assert_eq!(out.lessons.len(), 1);
-        // A lesson is remembered by its words, not by a memory id.
-        assert!(out.lessons[0].memory_ids.is_empty());
+        // A lesson is remembered by its memory too, as `lesson:<id>`.
+        assert_eq!(out.lessons[0].memory_ids, ["lesson:l"]);
+        assert_eq!(out.lessons[0].rule_id, None);
     }
 
     #[test]

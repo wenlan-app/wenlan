@@ -3794,19 +3794,24 @@ and wait for evidence that people need them.
   asks nothing. It looks only at what the nights already kept, after the
   night's own work and while the computer is quiet, and runs at most once in 7
   days (the time of the last run is kept in the library, so a restart does not
-  run it again, and a failure is tried again the next night, quietly). A kept
-  preference the person typed (never one an assistant typed for them) that
+  run it again; a failed or skipped try waits for the next night, quietly, and
+  a lessons rule that is full is skipped while the rest still counts as done).
+  A kept preference the person typed (never one an assistant typed for them,
+  and none that lives in a Space) that
   shows up in two or more separate conversations goes into their shared rules.
   A kept tool problem or lesson an AI found that shows up in two or more goes
   into one rule the AI reads only when needed, "lessons-from-past-work", not
-  into the shared rules every tool reads at the start; one event stays only a
-  lesson. Separate conversations are counted as in UX-SKILL-51: a chat imported
+  into the shared rules every tool reads at the start (not one from a Space);
+  one event stays only a lesson. Separate conversations are counted as in UX-SKILL-51: a chat imported
   twice is one, and a conversation nobody can name counts for nothing. There is
   no limit and no quota: everything that passes the bar goes. A preference the
   person already confirmed is a rule already and adds nothing. A line the
   person wrote, confirmed or edited is never changed, a line one of theirs
   already says adds nothing, and what the person undid is never put back, not
-  by this pass and not by another (its words and its memory are remembered).
+  by this pass and not by another (its words and its memory are remembered,
+  and so is what a night's tidy made of it). Undo of a lesson whose line is
+  already gone or edited is still recorded, and it never removes a rule whose
+  When or Only line the person changed.
   The lines are recorded as done by Wenlan, never as the person's. One quiet
   line per change says it in plain words, with no number, in the app, in
   `wenlan rules status` and `wenlan rules review`, and in `read_personal_rules`:
@@ -3821,6 +3826,13 @@ and wait for evidence that people need them.
   Tests `ux_skill_54_repeats_become_rules_applied_by_wenlan`,
   `ux_skill_54_what_the_person_undid_is_not_added_again`,
   `ux_skill_54_the_persons_own_lines_are_never_changed`,
+  `ux_skill_54_an_undone_lesson_is_remembered_by_its_memory`,
+  `ux_skill_54_undo_of_a_line_that_is_gone_or_edited_is_still_recorded`,
+  `ux_skill_54_undo_keeps_a_lessons_rule_the_person_changed`,
+  `ux_skill_54_a_full_lessons_rule_is_skipped_quietly`,
+  `ux_skill_54_a_failed_pass_waits_for_the_next_night`,
+  `weekly_retro_leaves_out_what_a_tidy_made_of_something_undone`,
+  `weekly_retro_reads_only_what_the_night_kept_outside_spaces`,
   `ux_skill_54_it_runs_when_on_and_a_week_has_passed`,
   `ux_skill_54_one_run_a_week_and_none_while_off`,
   `ux_skill_54_a_failed_pass_is_tried_again_and_asks_for_nothing_it_has_not_earned`,

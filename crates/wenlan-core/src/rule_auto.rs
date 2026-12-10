@@ -107,8 +107,8 @@ pub struct AutoLine {
     pub source_text: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rule_id: Option<String>,
-    /// The confirmed preference it came from, as `preference:<id>`. Plain
-    /// memories behind other lines are not kept here.
+    /// The preference or lesson it came from, as `preference:<id>` or
+    /// `lesson:<id>`. Plain memories behind other lines are not kept here.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub memory_ids: Vec<String>,
     /// The separate conversations behind it.
@@ -150,9 +150,10 @@ impl AutoChange {
             .lines
             .iter()
             .flat_map(|line| line.memory_ids.iter().cloned())
-            // Only a confirmed preference is remembered by its memory: a
-            // plain memory also backs other lines, which must not be blocked.
-            .filter(|memory| memory.starts_with("preference:"))
+            // Only a preference or a lesson the weekly pass wrote is
+            // remembered by its memory: a plain memory also backs other
+            // lines, which must not be blocked.
+            .filter(|memory| memory.starts_with("preference:") || memory.starts_with("lesson:"))
             .collect();
         (texts, memories)
     }

@@ -1410,3 +1410,149 @@ fn ux_skill_54_the_persons_own_lines_are_never_changed() {
     assert_eq!(outcomes, [AutoOutcome::Nothing]);
     assert_eq!(shared(&f).matches("One rule.").count(), 1);
 }
+
+fn undo(f: &Fixture, id: &str) -> anyhow::Result<wenlan_types::rulesync::AppliedChangeUndone> {
+    f.setup.undo_applied_blocking(
+        id,
+        &crate::skill_grow::tfl(&["One rule.".to_string()]),
+        &fixture_rule_renderer,
+    )
+}
+
+fn lesson_change_id(f: &Fixture) -> String {
+    manifest(f)
+        .auto_changes
+        .iter()
+        .find(|change| matches!(change.target, AutoTarget::ReadWhenNeeded { .. }))
+        .expect("a lessons change")
+        .id
+        .clone()
+}
+
+fn lesson(id: &str, text: &str) -> RetroMemory {
+    retro(id, RetroKind::Lesson, text, &["c", "d"])
+}
+
+/// UX-SKILL-54: an undone lesson is remembered by its memory as well as by
+/// its words, so a night that rewords it into a new memory cannot bring it
+/// back through the memory id.
+#[test]
+fn ux_skill_54_an_undone_lesson_is_remembered_by_its_memory() {
+    let f = page_rules_moved_fixture();
+    weekly(
+        &f,
+        &[lesson("mem_l", "The proxy needs the registry setting.")],
+    );
+    undo(&f, &lesson_change_id(&f)).unwrap();
+    let after = manifest(&f);
+    assert!(after.auto_undone.contains("lesson:mem_l"));
+    let listed = applied::changes_of(&after);
+    assert_eq!(listed.undone_memories, ["lesson:mem_l"]);
+    assert!(!listed.undone.iter().any(|text| text.starts_with("lesson:")));
+    // The same memory with other words stays out.
+    let again = weekly(
+        &f,
+        &[lesson("mem_l", "Set the registry before the proxy works.")],
+    );
+    assert_eq!(again, [AutoOutcome::Nothing]);
+}
+
+/// UX-SKILL-54: Undo still records itself when its line is already gone or
+/// was edited, so the lesson does not come back next week.
+#[test]
+fn ux_skill_54_undo_of_a_line_that_is_gone_or_edited_is_still_recorded() {
+    let f = page_rules_moved_fixture();
+    weekly(
+        &f,
+        &[lesson("mem_l", "The proxy needs the registry setting.")],
+    );
+    // The person edited the line in the rule.
+    let mut edited = manifest(&f);
+    let item = edited
+        .master
+        .read_when_needed
+        .get_mut(LESSONS_RULE)
+        .unwrap();
+    item.body = item.body.replace("registry setting", "registry flag");
+    f.setup.save(&edited).unwrap();
+    let done = undo(&f, &lesson_change_id(&f)).expect("undo does not fail");
+    assert_eq!(done.kept, 0);
+    let after = manifest(&f);
+    assert!(after
+        .auto_changes
+        .iter()
+        .all(|change| change.state == AutoState::Undone));
+    assert!(after.auto_undone.contains("lesson:mem_l"));
+    // The person's edited line stays.
+    assert!(item_text(&f).unwrap().contains("registry flag"));
+    // And it is not added again.
+    assert_eq!(
+        weekly(
+            &f,
+            &[lesson("mem_l", "The proxy needs the registry setting.")]
+        ),
+        [AutoOutcome::Nothing]
+    );
+}
+
+/// UX-SKILL-54: undoing the last Wenlan lesson removes the rule it made, but
+/// keeps one whose When line the person changed, and refuses with a reason.
+#[test]
+fn ux_skill_54_undo_keeps_a_lessons_rule_the_person_changed() {
+    let f = page_rules_moved_fixture();
+    weekly(
+        &f,
+        &[lesson("mem_l", "The proxy needs the registry setting.")],
+    );
+    let mut edited = manifest(&f);
+    edited
+        .master
+        .read_when_needed
+        .get_mut(LESSONS_RULE)
+        .unwrap()
+        .when = "Before any deploy.".into();
+    f.setup.save(&edited).unwrap();
+    let error = undo(&f, &lesson_change_id(&f)).unwrap_err().to_string();
+    assert!(error.contains("changed when this rule is read"), "{error}");
+    let after = manifest(&f);
+    assert!(after.master.read_when_needed.contains_key(LESSONS_RULE));
+    assert!(item_text(&f)
+        .unwrap()
+        .contains("The proxy needs the registry setting."));
+}
+
+/// UX-SKILL-54: a lessons rule at its size limit takes no more lines; that
+/// is a quiet nothing, never an error, and the shared preference still goes.
+#[test]
+fn ux_skill_54_a_full_lessons_rule_is_skipped_quietly() {
+    let f = page_rules_moved_fixture();
+    weekly(
+        &f,
+        &[lesson("mem_l", "The proxy needs the registry setting.")],
+    );
+    let mut full = manifest(&f);
+    let item = full.master.read_when_needed.get_mut(LESSONS_RULE).unwrap();
+    while item.body.len() < wenlan_core::rulesync_personal::READ_WHEN_NEEDED_BODY_MAX - 10 {
+        item.body
+            .push_str("- A person's long line of words to fill it up.\n");
+    }
+    f.setup.save(&full).unwrap();
+    let outcomes = weekly(
+        &f,
+        &[
+            lesson("mem_2", "Another lesson that does not fit."),
+            retro(
+                "mem_p",
+                RetroKind::Preference,
+                "Answer in plain words.",
+                &["a", "b"],
+            ),
+        ],
+    );
+    assert_eq!(outcomes.len(), 2);
+    assert!(
+        matches!(outcomes[0], AutoOutcome::Applied { .. }),
+        "{outcomes:?}"
+    );
+    assert_eq!(outcomes[1], AutoOutcome::Nothing);
+}

@@ -1834,7 +1834,10 @@ async fn weekly_retro_reads_repeats_with_their_separate_conversations() {
     db.forget_memory("gone_pref", "person", "forgot preference")
         .await
         .unwrap();
-    let rows = db.weekly_retro_memories().await.unwrap();
+    let rows = db
+        .weekly_retro_memories(&std::collections::BTreeSet::new())
+        .await
+        .unwrap();
     let mut ids: Vec<_> = rows.iter().map(|row| row.id.as_str()).collect();
     ids.sort_unstable();
     // Never seen again: not read at all. Forgotten: gone.
@@ -1849,4 +1852,151 @@ async fn weekly_retro_reads_repeats_with_their_separate_conversations() {
             format!("{}:{}", second.tool, second.external_id)
         ]
     );
+}
+
+/// UX-SKILL-54: a preference or lesson the person took back stays out even
+/// when a night's tidy has put it into a new memory that was seen again.
+#[tokio::test]
+async fn weekly_retro_leaves_out_what_a_tidy_made_of_something_undone() {
+    let (db, _dir) = test_db().await;
+    let now = chrono::Utc::now().timestamp();
+    let (site, notes) = two_things(&db, now).await;
+    let due = db.things_to_dream(now, 10).await.unwrap();
+    let conversation = |thing: &str| {
+        due.iter()
+            .find(|d| d.thing_id == thing)
+            .unwrap()
+            .conversations[0]
+            .clone()
+    };
+    let (first, second) = (conversation(&site), conversation(&notes));
+    for (old, new, kind) in [
+        ("pref_old", "pref_new", "preference"),
+        ("lesson_old", "lesson_new", "lesson"),
+    ] {
+        for id in [old, new] {
+            remember(&db, id, &format!("Text of {id}."), kind, None).await;
+            db.attach_dream_working(id, &first.session_id, None)
+                .await
+                .unwrap();
+        }
+        assert!(db.record_seen_again(new, &second, now).await.unwrap());
+    }
+    db.record_dream_tidied(
+        &site,
+        &[],
+        &[],
+        &Default::default(),
+        &[],
+        &[],
+        &[
+            replace("pref_old", "pref_new"),
+            replace("lesson_old", "lesson_new"),
+        ],
+    )
+    .await
+    .unwrap();
+    let ids = |rows: Vec<crate::weekly_retro::RetroMemory>| {
+        let mut ids: Vec<_> = rows.into_iter().map(|row| row.id).collect();
+        ids.sort();
+        ids
+    };
+    let none = std::collections::BTreeSet::new();
+    assert_eq!(
+        ids(db.weekly_retro_memories(&none).await.unwrap()),
+        ["lesson_new", "pref_new"]
+    );
+    let undone = |entries: &[&str]| entries.iter().map(|e| (*e).to_owned()).collect();
+    assert_eq!(
+        ids(db
+            .weekly_retro_memories(&undone(&["preference:pref_old"]))
+            .await
+            .unwrap()),
+        ["lesson_new"]
+    );
+    assert_eq!(
+        ids(db
+            .weekly_retro_memories(&undone(&["lesson:lesson_old"]))
+            .await
+            .unwrap()),
+        ["pref_new"]
+    );
+    // Not what no one undid: another preference's tidy is untouched.
+    assert_eq!(
+        ids(db
+            .weekly_retro_memories(&undone(&["preference:other"]))
+            .await
+            .unwrap()),
+        ["lesson_new", "pref_new"]
+    );
+}
+
+/// UX-SKILL-54: only what a night kept from the person's conversations is
+/// read, and nothing that lives in a Space: an AI's own saved preference, or
+/// a lesson of a shared Space, is never turned into a rule.
+#[tokio::test]
+async fn weekly_retro_reads_only_what_the_night_kept_outside_spaces() {
+    let (db, _dir) = test_db().await;
+    let now = chrono::Utc::now().timestamp();
+    let (site, notes) = two_things(&db, now).await;
+    let due = db.things_to_dream(now, 10).await.unwrap();
+    let conversation = |thing: &str| {
+        due.iter()
+            .find(|d| d.thing_id == thing)
+            .unwrap()
+            .conversations[0]
+            .clone()
+    };
+    let (first, second) = (conversation(&site), conversation(&notes));
+    for (id, kind) in [
+        ("kept_pref", "preference"),
+        ("mcp_pref", "preference"),
+        ("kept_lesson", "lesson"),
+        ("space_lesson", "lesson"),
+        ("space_gotcha", "gotcha"),
+    ] {
+        remember(&db, id, &format!("Text of {id}."), kind, None).await;
+    }
+    for id in ["kept_pref", "kept_lesson", "space_lesson", "space_gotcha"] {
+        db.attach_dream_working(id, &first.session_id, None)
+            .await
+            .unwrap();
+    }
+    {
+        // An AI saved this one itself, with its own session and name.
+        let conn = db.conn.lock().await;
+        conn.execute(
+            "UPDATE memories SET source_agent = 'claude-code', session_id = ?1
+              WHERE source_id = 'mcp_pref'",
+            libsql::params![first.session_id.as_str()],
+        )
+        .await
+        .unwrap();
+        conn.execute(
+            "UPDATE memories SET space = 'shared-space'
+              WHERE source_id IN ('space_lesson', 'space_gotcha')",
+            (),
+        )
+        .await
+        .unwrap();
+    }
+    for id in [
+        "kept_pref",
+        "mcp_pref",
+        "kept_lesson",
+        "space_lesson",
+        "space_gotcha",
+    ] {
+        assert!(
+            db.record_seen_again(id, &second, now).await.unwrap(),
+            "{id}"
+        );
+    }
+    let rows = db
+        .weekly_retro_memories(&std::collections::BTreeSet::new())
+        .await
+        .unwrap();
+    let mut ids: Vec<_> = rows.iter().map(|row| row.id.as_str()).collect();
+    ids.sort_unstable();
+    assert_eq!(ids, ["kept_lesson", "kept_pref"]);
 }
