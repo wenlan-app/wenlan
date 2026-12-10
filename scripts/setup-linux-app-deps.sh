@@ -46,7 +46,7 @@ until "${sudo_cmd[@]}" timeout -k 30 600 env DEBIAN_FRONTEND=noninteractive apt-
     exit 1
   fi
   # A killed install can leave dpkg half-configured; finish it before retrying.
-  "${sudo_cmd[@]}" env DEBIAN_FRONTEND=noninteractive dpkg --configure -a || true
+  "${sudo_cmd[@]}" timeout -k 30 300 env DEBIAN_FRONTEND=noninteractive dpkg --configure -a || true
   sleep $((15 * attempt))
   attempt=$((attempt + 1))
 done
