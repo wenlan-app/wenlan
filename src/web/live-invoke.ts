@@ -1482,6 +1482,8 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
   get_space: async (a) => (await listPreviewSpaces()).find(space => space.name === a.name) ?? null,
   get_skills_from_library_enabled: () =>
     get("/api/config").then((config) => config?.skills_from_library === true),
+  get_weekly_rules_enabled: () =>
+    get("/api/config").then((config) => config?.weekly_rules_enabled === true),
   list_space_rules_suggestions: () =>
     get("/api/skills/spaces/suggestions", AS_PERSON),
   accept_space_rules: (a) => {
@@ -1892,6 +1894,11 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
     if (typeof a?.on !== "boolean") throw new Error("Invalid how-I-work setting");
     const updated = await put("/api/config", { skills_from_library: a.on });
     if (updated?.skills_from_library !== a.on) throw new Error("The daemon does not support the how-I-work setting yet");
+  },
+  set_weekly_rules: async (a) => {
+    if (typeof a?.on !== "boolean") throw new Error("Invalid weekly rules setting");
+    const updated = await put("/api/config", { weekly_rules_enabled: a.on });
+    if (updated?.weekly_rules_enabled !== a.on) throw new Error("The daemon does not support the weekly rules setting yet");
   },
   set_space_folders: async (a) => {
     if (typeof a?.on !== "boolean") throw new Error("Invalid Space folders setting");

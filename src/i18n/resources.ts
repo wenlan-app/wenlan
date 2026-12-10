@@ -286,7 +286,12 @@ const en = {
     "supportedFiles": "Supported files: PDF, Markdown and TXT.",
     "noMatches": "No matching sources",
     "noMatchesBody": "Try another search or show all source types.",
-    "clearFilters": "Clear search and filters"
+    "clearFilters": "Clear search and filters",
+    "remove": "Remove",
+    "actionsFor": "More for {{name}}",
+    "deleteLinkConfirm": "Delete Wenlan’s saved copy of {{name}}? The link itself is not touched, and the copy can’t be brought back.",
+    "deleteLinkFailed": "Couldn’t delete the saved copy. Try again.",
+    "deleteLink": "Delete"
   },
   common: {
     close: "Close",
@@ -775,6 +780,7 @@ const en = {
       rename: "Rename",
       delete: "Delete",
       deleteQuestion: "Delete “{{name}}”? The pages in it stay.",
+      deleteHostedQuestion: "Delete “{{name}}”? The pages in it stay. Your teammates lose access to the Space.",
       actionsFor: "Actions for {{name}}",
       dragSpace: "Drag to reorder {{name}}",
       card: {
@@ -1275,6 +1281,8 @@ const en = {
       undoUpdateFailed: "{{name}} could not be put back: {{message}}",
       appliedAdded_one: "{{count}} rule added from your pages",
       appliedAdded_other: "{{count}} rules added from your pages",
+      appliedAddedWeekly: "Added to your rules: what you told your tools more than once",
+      appliedAddedWeeklyLessons: "Saved as a rule to read when needed: what went wrong more than once",
       appliedTakenOut_one: "{{count}} rule taken out of your tools: no evidence",
       appliedTakenOut_other: "{{count}} rules taken out of your tools: no evidence",
       appliedWaiting_one: "{{count}} rule waits: a tool's rule file needs your review first",
@@ -1577,6 +1585,13 @@ const en = {
     restoreDone: "Tool setup restored.",
     syncDone: "Tools checked for changes.",
   },
+  weeklyRules: {
+    setting: {
+      title: "Learn from the week",
+      detail: "Once a week, at night, what you ask for again becomes a rule. You can undo it.",
+      failed: "Couldn’t change this. Try again.",
+    },
+  },
   howIWork: {
     from: "from “{{title}}”",
     writtenByYou: "written by you",
@@ -1694,7 +1709,6 @@ const en = {
     cancel: "Cancel",
     confirmDeleteSpace: "Confirm delete space",
     deleteSpace: "Delete space",
-    deleteWarning: "Memories keep their current space tag after this daemon removes the space.",
     descriptionPlaceholder: "Add a description...",
     discard: "Discard",
     editDescription: "Edit description",
@@ -3149,6 +3163,10 @@ const en = {
     filterConnections: "Filter connections",
     moreConnections: "Show more",
     openDetails: "Open details",
+    topicArchived: "{{name}} archived",
+    undo: "Undo",
+    undoFailed: "Couldn’t put it back. Find it under View archived topics.",
+    archiveFailed: "Couldn’t archive this topic. Try again.",
     openMindMap: "Mind map",
 
     searchPlaceholder: "Filter nodes",
@@ -4633,7 +4651,12 @@ const zhHans = {
     "supportedFiles": "支持的文件：PDF、Markdown 和 TXT。",
     "noMatches": "没有匹配的来源",
     "noMatchesBody": "试试其他搜索词，或显示所有来源类型。",
-    "clearFilters": "清除搜索与筛选"
+    "clearFilters": "清除搜索与筛选",
+    "remove": "移除",
+    "actionsFor": "{{name}} 的更多操作",
+    "deleteLinkConfirm": "删除文澜保存的 {{name}} 副本吗？链接本身不受影响，副本无法恢复。",
+    "deleteLinkFailed": "没能删除这个链接的副本，请再试一次。",
+    "deleteLink": "删除"
   },
   common: {
     close: "关闭",
@@ -5106,6 +5129,7 @@ const zhHans = {
       rename: "重命名",
       delete: "删除",
       deleteQuestion: "删除「{{name}}」？里面的页面会留着。",
+      deleteHostedQuestion: "删除「{{name}}」？里面的页面会留着。你的队友将无法再访问这个空间。",
       actionsFor: "{{name}} 的操作",
       dragSpace: "拖动以排序 {{name}}",
       card: {
@@ -5606,6 +5630,8 @@ const zhHans = {
       undoUpdateFailed: "{{name}} 没能换回原来的版本：{{message}}",
       appliedAdded_one: "已从你的页面添加 {{count}} 条规则",
       appliedAdded_other: "已从你的页面添加 {{count}} 条规则",
+      appliedAddedWeekly: "已加入你的规则：你对工具说过不止一次的话",
+      appliedAddedWeeklyLessons: "已存成需要时才读的规则：不止一次出错的事",
       appliedTakenOut_one: "已从你的工具中移除 {{count}} 条规则：没有依据",
       appliedTakenOut_other: "已从你的工具中移除 {{count}} 条规则：没有依据",
       appliedWaiting_one: "{{count}} 条规则在等：有个工具的规则文件要先请你看过",
@@ -5908,6 +5934,13 @@ const zhHans = {
     restoreDone: "工具设置已还原。",
     syncDone: "已检查工具改动。",
   },
+  weeklyRules: {
+    setting: {
+      title: "从这一周里学规则",
+      detail: "每周一次，在夜里，你一再提的要求会变成规则。可以撤销。",
+      failed: "没能改好，请再试一次。",
+    },
+  },
   howIWork: {
     from: "来自《{{title}}》",
     writtenByYou: "你写的",
@@ -6025,7 +6058,6 @@ const zhHans = {
     cancel: "取消",
     confirmDeleteSpace: "确认删除空间",
     deleteSpace: "删除空间",
-    deleteWarning: "删除此空间后，记忆仍保留当前的空间标签。",
     descriptionPlaceholder: "添加描述...",
     discard: "丢弃",
     editDescription: "编辑描述",
@@ -7460,6 +7492,10 @@ const zhHans = {
     filterConnections: "筛选关联",
     moreConnections: "显示更多",
     openDetails: "打开详情",
+    topicArchived: "已归档“{{name}}”",
+    undo: "撤销",
+    undoFailed: "没能恢复。请在“查看已归档主题”里找到它。",
+    archiveFailed: "没能归档这个主题，请再试一次。",
     openMindMap: "思维导图",
 
     searchPlaceholder: "筛选节点",
@@ -8919,7 +8955,12 @@ const zhHant = {
     "supportedFiles": "支援的檔案：PDF、Markdown 與 TXT。",
     "noMatches": "沒有符合的來源",
     "noMatchesBody": "試試其他搜尋詞，或顯示所有來源類型。",
-    "clearFilters": "清除搜尋與篩選"
+    "clearFilters": "清除搜尋與篩選",
+    "remove": "移除",
+    "actionsFor": "{{name}} 的更多操作",
+    "deleteLinkConfirm": "刪除文瀾儲存的 {{name}} 副本嗎？連結本身不受影響，副本無法復原。",
+    "deleteLinkFailed": "沒能刪除這個連結的副本，請再試一次。",
+    "deleteLink": "刪除"
   },
   common: {
     close: "關閉",
@@ -9392,6 +9433,7 @@ const zhHant = {
       rename: "重新命名",
       delete: "刪除",
       deleteQuestion: "刪除「{{name}}」？裡面的頁面會留著。",
+      deleteHostedQuestion: "刪除「{{name}}」？裡面的頁面會留著。你的隊友將無法再存取這個空間。",
       actionsFor: "{{name}} 的操作",
       dragSpace: "拖曳以排序 {{name}}",
       card: {
@@ -9892,6 +9934,8 @@ const zhHant = {
       undoUpdateFailed: "{{name}} 沒能換回原來的版本：{{message}}",
       appliedAdded_one: "已從你的頁面新增 {{count}} 條規則",
       appliedAdded_other: "已從你的頁面新增 {{count}} 條規則",
+      appliedAddedWeekly: "已加入你的規則：你對工具說過不只一次的話",
+      appliedAddedWeeklyLessons: "已存成需要時才讀的規則：不只一次出錯的事",
       appliedTakenOut_one: "已從你的工具中移除 {{count}} 條規則：沒有依據",
       appliedTakenOut_other: "已從你的工具中移除 {{count}} 條規則：沒有依據",
       appliedWaiting_one: "{{count}} 條規則在等：有個工具的規則檔要先請你看過",
@@ -10194,6 +10238,13 @@ const zhHant = {
     restoreDone: "工具設定已還原。",
     syncDone: "已檢查工具改動。",
   },
+  weeklyRules: {
+    setting: {
+      title: "從這一週學規則",
+      detail: "每週一次，在夜裡，你一再提的要求會變成規則。可以復原。",
+      failed: "沒能改好，請再試一次。",
+    },
+  },
   howIWork: {
     from: "來自〈{{title}}〉",
     writtenByYou: "你寫的",
@@ -10311,7 +10362,6 @@ const zhHant = {
     cancel: "取消",
     confirmDeleteSpace: "確認刪除空間",
     deleteSpace: "刪除空間",
-    deleteWarning: "刪除此空間後，記憶仍保留目前的空間標籤。",
     descriptionPlaceholder: "新增描述...",
     discard: "捨棄",
     editDescription: "編輯描述",
@@ -11746,6 +11796,10 @@ const zhHant = {
     filterConnections: "篩選關聯",
     moreConnections: "顯示更多",
     openDetails: "開啟詳情",
+    topicArchived: "已歸檔「{{name}}」",
+    undo: "復原",
+    undoFailed: "沒能復原。請在「查看已歸檔主題」裡找到它。",
+    archiveFailed: "沒能歸檔這個主題，請再試一次。",
     openMindMap: "心智圖",
 
     searchPlaceholder: "篩選節點",

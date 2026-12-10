@@ -741,6 +741,42 @@ pub enum AppliedChangeKind {
     TakenOut,
 }
 
+/// Where a change Wenlan made by itself came from, which words its result
+/// line uses.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AppliedChangeFrom {
+    /// The person's pages.
+    #[default]
+    Pages,
+    /// The weekly pass: what the person told their tools more than once,
+    /// added to their shared rules. Said without a number.
+    WeeklyPreferences,
+    /// The weekly pass: what went wrong more than once, added to a rule
+    /// read when needed. Said without a number.
+    WeeklyLessons,
+}
+
+impl AppliedChangeFrom {
+    pub fn is_pages(&self) -> bool {
+        *self == Self::Pages
+    }
+
+    /// The plain result line of a weekly change; `None` for pages, whose
+    /// line says how many.
+    pub fn weekly_line(&self) -> Option<&'static str> {
+        match self {
+            Self::Pages => None,
+            Self::WeeklyPreferences => {
+                Some("Added to your rules: what you told your tools more than once")
+            }
+            Self::WeeklyLessons => {
+                Some("Saved as a rule to read when needed: what went wrong more than once")
+            }
+        }
+    }
+}
+
 /// One change Wenlan made to the person's rules by itself, for the result
 /// line and its Undo.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -748,6 +784,9 @@ pub struct AppliedChangeLine {
     /// Names this change for Undo.
     pub id: String,
     pub kind: AppliedChangeKind,
+    /// What the change came from. A weekly change has no number in its line.
+    #[serde(default, skip_serializing_if = "AppliedChangeFrom::is_pages")]
+    pub from: AppliedChangeFrom,
     /// How many rules.
     pub count: usize,
     /// Seconds since 1970.

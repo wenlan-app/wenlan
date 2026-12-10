@@ -150,6 +150,12 @@ pub struct Config {
     /// turned off and nothing asks again.
     #[serde(default)]
     pub skills_answered: bool,
+    /// "Learn from the week" (UX-SKILL-54): once a week, at night, Wenlan
+    /// turns what the person told their tools more than once, and tool
+    /// problems and lessons that came back, into rules, and tells them
+    /// after with Undo. Off until the person turns it on.
+    #[serde(default)]
+    pub weekly_rules_enabled: bool,
     /// Each Space's pages in a folder of its own (`space_folders`). `None`:
     /// not asked yet; `Some(false)`: the person said no.
     #[serde(default, skip_serializing_if = "Option::is_none")]

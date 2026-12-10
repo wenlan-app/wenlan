@@ -1839,7 +1839,7 @@ pub struct ReadWhenNeeded {
 
 const READ_WHEN_NEEDED_NAME_MAX: usize = 64;
 const READ_WHEN_NEEDED_WHEN_MAX: usize = 200;
-pub(crate) const READ_WHEN_NEEDED_BODY_MAX: usize = 64 * 1024;
+pub const READ_WHEN_NEEDED_BODY_MAX: usize = 64 * 1024;
 const READ_WHEN_NEEDED_HEADER: &str = "<!-- managed by Wenlan: edit on the Rules page -->";
 
 /// A name becomes a file name, so it follows the staged-rule slug rule, in

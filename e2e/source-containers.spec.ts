@@ -105,7 +105,7 @@ for (const cfg of [
     await expect(root.locator(".source-library-row")).toContainText("Slow reading.md");
     await root.getByRole("searchbox", { name: t.sourceLibrary.search, exact: true }).fill("");
     await root.getByRole("searchbox", { name: t.sourceLibrary.search, exact: true }).fill("Reading Vault");
-    await root.getByRole("button", { name: /Reading Vault/ }).click();
+    await root.getByRole("button", { name: /^(?!More for)(?!.*的更多操作).*Reading Vault/ }).click();
     const container = page.locator(".source-container-workspace").first();
     await expect(container.locator(".source-library-row")).toHaveCount(2);
     await expect(page.locator(".source-folder-tree")).toHaveCount(0);

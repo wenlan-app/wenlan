@@ -1152,6 +1152,15 @@ export async function skillsFromLibraryEnabled(): Promise<boolean> {
   return invoke("get_skills_from_library_enabled");
 }
 
+/** The Settings switch "Learn from the week" (UX-SKILL-54). Off until turned on. */
+export async function setWeeklyRulesEnabled(on: boolean): Promise<void> {
+  return invoke("set_weekly_rules", { on });
+}
+
+export async function weeklyRulesEnabled(): Promise<boolean> {
+  return invoke("get_weekly_rules_enabled");
+}
+
 export async function listSpaceRulesSuggestions(): Promise<SpaceRulesSuggestion[]> {
   return invoke("list_space_rules_suggestions");
 }
@@ -1457,6 +1466,8 @@ export interface AppliedChangeLine {
   /** Names this change for Undo. */
   id: string;
   kind: "added" | "taken_out";
+  /** Where the change came from. The weekly kinds are said without a number (UX-SKILL-54). */
+  from?: "weekly_preferences" | "weekly_lessons";
   count: number;
   /** Seconds since 1970. */
   at: number;

@@ -10,6 +10,14 @@ import { daemonErrorMessage, undoRulesApplied, type AppliedChangeLine } from "..
 import { isRulesBusy, refreshRulesSetup } from "./useRulesSetup";
 import "./findSkills.css";
 
+/** The words of a result line. The weekly pass is said with no number (UX-SKILL-54). */
+function appliedKey(line: AppliedChangeLine) {
+  if (line.waiting) return "rulesSetup.need.appliedWaiting" as const;
+  if (line.from === "weekly_preferences") return "rulesSetup.need.appliedAddedWeekly" as const;
+  if (line.from === "weekly_lessons") return "rulesSetup.need.appliedAddedWeeklyLessons" as const;
+  return line.kind === "added" ? "rulesSetup.need.appliedAdded" as const : "rulesSetup.need.appliedTakenOut" as const;
+}
+
 export function RulesAppliedLine({ lines, onUndone }: { readonly lines: readonly AppliedChangeLine[]; readonly onUndone?: () => void }) {
   const { t } = useTranslation();
   const client = useQueryClient();
@@ -44,7 +52,7 @@ export function RulesAppliedLine({ lines, onUndone }: { readonly lines: readonly
 
   return <div className="rules-applied" data-testid="rules-applied">
     {lines.map((line) => <p key={line.id} className="find-skills-muted rules-applied-line">
-      <span>{t(line.waiting ? "rulesSetup.need.appliedWaiting" : line.kind === "added" ? "rulesSetup.need.appliedAdded" : "rulesSetup.need.appliedTakenOut", { count: line.count })}</span>
+      <span>{t(appliedKey(line), { count: line.count })}</span>
       {/* A change that still waits can be undone too, so nothing is ever sent after a no. */}
       <span aria-hidden="true"> · </span>
       <button type="button" className="rules-need-link" disabled={busy !== null} onClick={() => void undo(line)}>{t("rulesSetup.need.appliedUndo")}</button>

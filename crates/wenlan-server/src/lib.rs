@@ -118,6 +118,7 @@ mod web_fetch;
 pub mod web_fetch_routes;
 mod web_static;
 pub mod websocket;
+pub mod weekly_rules;
 
 #[cfg(test)]
 mod large_library_fixture;

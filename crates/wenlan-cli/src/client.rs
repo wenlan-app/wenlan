@@ -114,6 +114,13 @@ pub struct IconOpenInConfig {
     pub open_in: Option<IconOpenInPreference>,
 }
 
+/// The one `/api/config` field `wenlan rules weekly` reads and writes.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+struct WeeklyRulesConfig {
+    #[serde(default)]
+    weekly_rules_enabled: bool,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum IconOpenInSelection {
@@ -491,6 +498,33 @@ impl WenlanClient {
         self.put_json("/api/config", &Request { open_in }).await
     }
 
+    /// Whether "Learn from the week" (UX-SKILL-54) is on.
+    pub async fn weekly_rules(&self) -> Result<bool> {
+        let config: WeeklyRulesConfig = self.get_json("/api/config", true).await?;
+        Ok(config.weekly_rules_enabled)
+    }
+
+    /// Turn "Learn from the week" on or off, and say what the daemon kept.
+    pub async fn set_weekly_rules(&self, on: bool) -> Result<()> {
+        #[derive(Serialize)]
+        struct Request {
+            weekly_rules_enabled: bool,
+        }
+        let saved: WeeklyRulesConfig = self
+            .put_json(
+                "/api/config",
+                &Request {
+                    weekly_rules_enabled: on,
+                },
+            )
+            .await?;
+        anyhow::ensure!(
+            saved.weekly_rules_enabled == on,
+            "The running Wenlan does not support this yet. Update it first."
+        );
+        Ok(())
+    }
+
     /// POST /api/memory/search — semantic recall for one query.
     pub async fn recall(&self, query: String, limit: usize) -> Result<SearchMemoryResponse> {
         let request = SearchMemoryRequest {
@@ -722,6 +756,47 @@ impl WenlanClient {
     pub async fn create_space(&self, name: &str) -> Result<()> {
         self.post_ok("/api/spaces", &serde_json::json!({"name": name}))
             .await
+    }
+
+    /// DELETE /api/spaces/{name} — remove the Space. Its pages and memories stay, unfiled.
+    pub async fn delete_space(&self, name: &str) -> Result<()> {
+        self.delete_segments(&["api", "spaces", name]).await
+    }
+
+    /// DELETE /api/sources/{id} — stop reading a source. What it already
+    /// brought in stays.
+    pub async fn remove_source(&self, id: &str) -> Result<()> {
+        self.delete_segments(&["api", "sources", id]).await
+    }
+
+    /// GET /api/indexed-files — everything Wenlan has taken in, saved links
+    /// included.
+    pub async fn list_indexed_files(&self) -> Result<Vec<wenlan_types::IndexedFileInfo>> {
+        let response: wenlan_types::responses::IndexedFilesResponse =
+            self.get_json("/api/indexed-files", true).await?;
+        Ok(response.files)
+    }
+
+    /// DELETE /api/documents/{source}/{source_id} — delete Wenlan's saved copy
+    /// of one document (a saved link is `webpage`, keyed by its link).
+    pub async fn delete_document(&self, source: &str, source_id: &str) -> Result<()> {
+        self.delete_segments(&["api", "documents", source, source_id])
+            .await
+    }
+
+    /// DELETE the URL made of `segments` (each one escaped), treating any 2xx as success.
+    async fn delete_segments(&self, segments: &[&str]) -> Result<()> {
+        let mut url = reqwest::Url::parse(&self.base_url).context("parsing the daemon URL")?;
+        url.path_segments_mut()
+            .map_err(|_| anyhow::anyhow!("the daemon URL cannot take a path"))?
+            .pop_if_empty()
+            .extend(segments.iter().copied());
+        let url = String::from(url);
+        let resp = self
+            .send(self.http.delete(&url), &format!("DELETE {url} failed"))
+            .await?;
+        ensure_ok(resp, &url).await?;
+        Ok(())
     }
 
     /// POST /api/spaces/{from}/move-to/{to} — bulk reassign memories from one space to another.

@@ -22,7 +22,7 @@ use wenlan_core::rule_auto::{
 };
 use wenlan_core::rule_evidence::{Evidence, SentenceReads};
 use wenlan_types::rulesync::{
-    AppliedChangeKind, AppliedChangeLine, AppliedChangeUndone, AppliedChanges,
+    AppliedChangeFrom, AppliedChangeKind, AppliedChangeLine, AppliedChangeUndone, AppliedChanges,
 };
 
 use super::pages::{data_only_setup, page_change_settled};
@@ -123,6 +123,9 @@ pub(in crate::rulesync_routes) fn attach(
     save_plans(setup, &plans, &seen)
 }
 
+/// Who proposed a line the weekly pass added to a read-when-needed rule.
+const WEEKLY_PROPOSER: &str = "Wenlan weekly";
+
 fn now() -> i64 {
     chrono::Utc::now().timestamp()
 }
@@ -134,6 +137,9 @@ fn tool_name(id: &str) -> String {
 /// What a caller asks Wenlan to apply.
 pub(crate) struct AutoRequest {
     pub caller: AutoCaller,
+    /// Where the lines go: the shared rules, or one read-when-needed rule
+    /// (an addition only).
+    pub target: AutoTarget,
     pub op: AutoOp,
     pub lines: Vec<AutoLine>,
     /// Retrying a change that waited: the record to finish.
@@ -159,7 +165,7 @@ fn split_persons(
     manifest: &Manifest,
     change: &AutoChange,
 ) -> Result<(BTreeSet<String>, Vec<AutoLine>)> {
-    let current = shared_lines(manifest)?;
+    let current = target_lines(manifest, &change.target)?;
     let mut kept = BTreeSet::new();
     let mut going = Vec::new();
     for line in &change.lines {
@@ -203,6 +209,27 @@ fn shared_lines(manifest: &Manifest) -> Result<Vec<(String, Option<PersonalRuleO
         .collect())
 }
 
+/// The lines of the rules a change went to, each with its record.
+fn target_lines(
+    manifest: &Manifest,
+    target: &AutoTarget,
+) -> Result<Vec<(String, Option<PersonalRuleOrigin>)>> {
+    let AutoTarget::ReadWhenNeeded { name } = target else {
+        return shared_lines(manifest);
+    };
+    let Some(item) = manifest.master.read_when_needed.get(name) else {
+        return Ok(Vec::new());
+    };
+    let layer = PersonalRuleLayer::ReadWhenNeeded { name: name.clone() };
+    let document = item.document();
+    let origins = origin_lines(manifest, &layer, &document)?;
+    Ok(document
+        .split_inclusive('\n')
+        .map(str::to_owned)
+        .zip(origins)
+        .collect())
+}
+
 /// Whether Wenlan should hold a change back now: a write is pending, or a
 /// tool's rule file waits for the person's review.
 fn must_wait(manifest: &Manifest, op_after_move: bool) -> bool {
@@ -213,7 +240,44 @@ fn waits_for_review(error: &anyhow::Error) -> bool {
     error.is::<NeedsReviewFirst>() || error.to_string() == refusal::SETUP_WRITE_PENDING
 }
 
+/// The read-when-needed rule `item` (made when it is not there yet) with
+/// `lines` added as bullets. `None` when the rule would pass its size limit.
+fn with_lessons(
+    item: Option<&ReadWhenNeeded>,
+    name: &str,
+    lines: &[AutoLine],
+) -> Result<Option<ReadWhenNeeded>> {
+    let mut item = match item {
+        Some(item) => item.clone(),
+        None => ReadWhenNeeded {
+            when: wenlan_core::weekly_retro::when_to_read(name)
+                .context("Wenlan does not know when to read this rule.")?
+                .to_owned(),
+            body: String::new(),
+            only: BTreeSet::new(),
+        },
+    };
+    if !item.body.is_empty() && !item.body.ends_with('\n') {
+        item.body.push('\n');
+    }
+    for line in lines {
+        item.body.push_str(&format!("- {}\n", line.text.trim()));
+    }
+    Ok(
+        (item.body.len() <= wenlan_core::rulesync_personal::READ_WHEN_NEEDED_BODY_MAX)
+            .then_some(item),
+    )
+}
+
 impl Setup {
+    /// End a waiting change that has become moot.
+    fn drop_waiting(&self, id: &str) -> Result<()> {
+        let _lock = self.lock()?;
+        let mut manifest = self.load_if_present()?.unwrap_or_else(empty_manifest);
+        manifest.auto_changes.retain(|change| change.id != id);
+        self.save(&manifest)
+    }
+
     /// Keep `auto` at the manifest's next save, under the rules lock the
     /// caller already holds.
     pub(super) fn record_auto(&self, auto: AutoUpdate) -> Result<()> {
@@ -229,12 +293,16 @@ impl Setup {
         request: AutoRequest,
         render: &impl Fn(&str, &str) -> Result<SkillFiles>,
     ) -> Result<AutoOutcome> {
+        if matches!(request.target, AutoTarget::ReadWhenNeeded { .. }) {
+            return self.apply_to_item_blocking(generated, request, render);
+        }
         let AutoRequest {
             caller,
             op,
             lines,
             waiting_id,
             snapshot,
+            ..
         } = request;
         let manifest = {
             let _lock = self.lock()?;
@@ -353,6 +421,217 @@ impl Setup {
         }
     }
 
+    /// Add lines to a read-when-needed rule by Wenlan, or keep them waiting
+    /// (UX-SKILL-54). The same promises as for shared rules: the lines are
+    /// recorded as Wenlan's, a line the person's own line covers adds
+    /// nothing, and what the person undid is not added again. The rule is
+    /// created when it is not there yet; lines the person wrote in it stay.
+    fn apply_to_item_blocking(
+        &self,
+        generated: &crate::skill_grow::ToolFileLines,
+        request: AutoRequest,
+        render: &impl Fn(&str, &str) -> Result<SkillFiles>,
+    ) -> Result<AutoOutcome> {
+        let AutoRequest {
+            caller,
+            target,
+            op,
+            lines,
+            waiting_id,
+            ..
+        } = request;
+        let AutoTarget::ReadWhenNeeded { name } = target.clone() else {
+            bail!("This is not a read-when-needed rule.");
+        };
+        ensure!(
+            op == AutoOp::Add,
+            "Wenlan only adds lines to a read-when-needed rule by itself."
+        );
+        let manifest = {
+            let _lock = self.lock()?;
+            self.load_if_present()?.unwrap_or_else(empty_manifest)
+        };
+        if !manifest.adopted || manifest.settings_only {
+            return Ok(AutoOutcome::Nothing);
+        }
+        let decisions = rule_auto::decide(
+            &lines,
+            &target_lines(&manifest, &target)?,
+            &manifest.auto_undone,
+            op,
+        );
+        let going = rule_auto::going(&decisions);
+        if going.is_empty() {
+            if let Some(id) = waiting_id {
+                self.drop_waiting(&id)?;
+            }
+            return Ok(AutoOutcome::Nothing);
+        }
+        // A full rule takes no more: skipped quietly, so the pass still
+        // counts as done and the preferences are not held up by it.
+        if with_lessons(manifest.master.read_when_needed.get(&name), &name, &going)?.is_none() {
+            tracing::debug!(rule = %name, "[rules] the lessons rule is full; no lesson is added");
+            if let Some(id) = waiting_id {
+                self.drop_waiting(&id)?;
+            }
+            return Ok(AutoOutcome::Nothing);
+        }
+        let id = waiting_id.unwrap_or_else(|| Uuid::new_v4().simple().to_string());
+        let mut change = AutoChange {
+            id: id.clone(),
+            at: now(),
+            caller,
+            op,
+            target: target.clone(),
+            lines: going.clone(),
+            state: AutoState::Applied,
+            skipped_tools: Vec::new(),
+        };
+        if must_wait(&manifest, false) {
+            let mut waiting = change.clone();
+            waiting.state = AutoState::Waiting;
+            let _lock = self.lock()?;
+            self.record_auto(AutoUpdate {
+                by_wenlan: true,
+                record: Some(waiting),
+                undo: None,
+                undo_kept: BTreeSet::new(),
+            })?;
+            return Ok(AutoOutcome::Waiting { id });
+        }
+        // The rule is read again under the rules lock, so a person's edit
+        // since the read above is kept, not overwritten.
+        let rebuild = |manifest: &Manifest| -> Result<Option<PersonalRuleEdit>> {
+            let again = rule_auto::going(&rule_auto::decide(
+                &lines,
+                &target_lines(manifest, &target)?,
+                &manifest.auto_undone,
+                op,
+            ));
+            ensure!(
+                again == going,
+                "Your rules changed while this was being added. It will be tried again."
+            );
+            let Some(item) =
+                with_lessons(manifest.master.read_when_needed.get(&name), &name, &going)?
+            else {
+                bail!("The lessons rule is full now. It will be tried again.");
+            };
+            Ok(Some(PersonalRuleEdit {
+                layer: PersonalRuleLayer::ReadWhenNeeded { name: name.clone() },
+                text: item.document(),
+                remove: false,
+            }))
+        };
+        let outcome = self.change_rule_item_as(
+            generated,
+            rebuild,
+            Extras {
+                auto: Some(AutoUpdate {
+                    by_wenlan: true,
+                    record: Some(change.clone()),
+                    undo: None,
+                    undo_kept: BTreeSet::new(),
+                }),
+                ..Default::default()
+            },
+            render,
+        );
+        match outcome {
+            Ok(outcome) => {
+                change.skipped_tools = outcome
+                    .skipped_tools
+                    .iter()
+                    .map(|skipped| tool_name(&skipped.tool))
+                    .collect();
+                if !change.skipped_tools.is_empty() {
+                    let _lock = self.lock()?;
+                    self.record_auto(AutoUpdate {
+                        by_wenlan: true,
+                        record: Some(change.clone()),
+                        undo: None,
+                        undo_kept: BTreeSet::new(),
+                    })?;
+                }
+                Ok(AutoOutcome::Applied {
+                    id,
+                    count: going.len(),
+                })
+            }
+            Err(error) if waits_for_review(&error) => {
+                change.state = AutoState::Waiting;
+                let _lock = self.lock()?;
+                self.record_auto(AutoUpdate {
+                    by_wenlan: true,
+                    record: Some(change),
+                    undo: None,
+                    undo_kept: BTreeSet::new(),
+                })?;
+                Ok(AutoOutcome::Waiting { id })
+            }
+            Err(error) => Err(error),
+        }
+    }
+
+    /// One edit to a read-when-needed rule, when Wenlan applies it itself or
+    /// the person undoes one of Wenlan's (`extras`). The edit goes through the
+    /// same plan every rule change does, so the history, the records and the
+    /// tool files stay in step. `edit` builds the whole new text from the
+    /// rules as they are under the lock, so a person's edit made since the
+    /// caller's read is never overwritten; `None` means nothing would change,
+    /// and the record is kept without a write.
+    fn change_rule_item_as(
+        &self,
+        generated: &crate::skill_grow::ToolFileLines,
+        edit: impl FnOnce(&Manifest) -> Result<Option<PersonalRuleEdit>>,
+        extras: Extras,
+        render: &impl Fn(&str, &str) -> Result<SkillFiles>,
+    ) -> Result<PageRuleOutcome> {
+        let by_wenlan = extras.auto.as_ref().is_some_and(|auto| auto.by_wenlan);
+        let _lock = self.lock()?;
+        let manifest = self.load_if_present()?.unwrap_or_else(empty_manifest);
+        if let Some(change) = &extras.undo_of_addition {
+            recheck_undo(&manifest, change, extras.auto.as_ref())?;
+        }
+        let Some(edit) = edit(&manifest)? else {
+            if let Some(auto) = extras.auto {
+                self.record_auto(auto)?;
+            }
+            return Ok(PageRuleOutcome::default());
+        };
+        let edits = vec![edit];
+        let prepared = self.prepare_plan(
+            &manifest,
+            PlanEdits {
+                edits: &edits,
+                pages: None,
+                restore: None,
+                skip_also: false,
+                by_wenlan,
+            },
+            generated,
+            by_wenlan.then(|| WEEKLY_PROPOSER.to_owned()),
+            render,
+        )?;
+        if prepared.plan.changes.is_empty() {
+            if let Some(auto) = extras.auto {
+                self.record_auto(auto)?;
+            }
+            return Ok(PageRuleOutcome::default());
+        }
+        let plan = remember_plan(self, prepared, edits, None, None, true)?;
+        if let Some(auto) = extras.auto.clone() {
+            attach(self, &plan.id, auto)?;
+        }
+        let held = find_plan(self, &plan.id, false)?;
+        let result = self.commit_rule_plan(&held, generated, Answer::default(), render);
+        self.settle_plan(&plan.id, false, result)?;
+        Ok(PageRuleOutcome {
+            plan_id: None,
+            skipped_tools: held.response.skipped_after(true),
+        })
+    }
+
     /// The person takes back a change Wenlan made.
     pub(crate) fn undo_applied_blocking(
         &self,
@@ -398,6 +677,74 @@ impl Setup {
             // Undo lifts the hold and nothing else moves.
             let _lock = self.lock()?;
             self.record_auto(undo)?;
+            return Ok(done);
+        }
+        if let AutoTarget::ReadWhenNeeded { name } = change.target.clone() {
+            ensure!(
+                change.op == AutoOp::Add,
+                "Wenlan only adds lines to a read-when-needed rule by itself."
+            );
+            let (kept, going) = split_persons(&manifest, &change)?;
+            done.kept = kept.len();
+            done.count = going.len();
+            undo.undo_kept = kept;
+            if !manifest.master.read_when_needed.contains_key(&name) {
+                // The rule is gone already: nothing to take out, and the
+                // lines must still not come back.
+                let _lock = self.lock()?;
+                self.record_auto(undo)?;
+                return Ok(done);
+            }
+            let leaving: BTreeSet<String> = going
+                .iter()
+                .map(|line| wenlan_core::skill_grow::normalized(&line.text))
+                .collect();
+            // Built under the rules lock from the rule as it is then.
+            let rebuild = |manifest: &Manifest| -> Result<Option<PersonalRuleEdit>> {
+                let Some(item) = manifest.master.read_when_needed.get(&name) else {
+                    return Ok(None);
+                };
+                let body: String = item
+                    .body
+                    .split_inclusive('\n')
+                    .filter(|line| !leaving.contains(&rule_auto::text_of(line)))
+                    .collect();
+                if body == item.body {
+                    // Its line is gone or edited already: nothing to write.
+                    return Ok(None);
+                }
+                let layer = PersonalRuleLayer::ReadWhenNeeded { name: name.clone() };
+                if !body.trim().is_empty() {
+                    return Ok(Some(PersonalRuleEdit {
+                        layer,
+                        text: ReadWhenNeeded {
+                            body,
+                            ..item.clone()
+                        }
+                        .document(),
+                        remove: false,
+                    }));
+                }
+                // No line is left. Its When and Only lines only said when to
+                // read lines that are now gone, so the rule goes, even if the
+                // person changed them: keeping an empty rule is not possible,
+                // and refusing would let the lesson come back next week.
+                Ok(Some(PersonalRuleEdit {
+                    layer,
+                    text: String::new(),
+                    remove: true,
+                }))
+            };
+            self.change_rule_item_as(
+                generated,
+                rebuild,
+                Extras {
+                    auto: Some(undo),
+                    undo_of_addition: Some(change.clone()),
+                    ..Default::default()
+                },
+                render,
+            )?;
             return Ok(done);
         }
         let (snapshot, remove) = match change.op {
@@ -585,10 +932,21 @@ fn kind_of(change: &AutoChange) -> AppliedChangeKind {
     }
 }
 
+fn from_of(change: &AutoChange) -> AppliedChangeFrom {
+    match (change.caller, &change.target) {
+        (AutoCaller::WeeklyRetro, AutoTarget::ReadWhenNeeded { .. }) => {
+            AppliedChangeFrom::WeeklyLessons
+        }
+        (AutoCaller::WeeklyRetro, _) => AppliedChangeFrom::WeeklyPreferences,
+        _ => AppliedChangeFrom::Pages,
+    }
+}
+
 fn line_of(change: &AutoChange) -> AppliedChangeLine {
     AppliedChangeLine {
         id: change.id.clone(),
         kind: kind_of(change),
+        from: from_of(change),
         count: change.lines.len(),
         at: change.at.max(0) as u64,
         waiting: change.state == AutoState::Waiting,
@@ -624,7 +982,7 @@ pub(in crate::rulesync_routes) fn changes_of(manifest: &Manifest) -> AppliedChan
         .auto_undone
         .iter()
         .cloned()
-        .partition(|entry| entry.starts_with("preference:"));
+        .partition(|entry| entry.starts_with("preference:") || entry.starts_with("lesson:"));
     AppliedChanges {
         changes,
         undone: texts,
@@ -714,6 +1072,21 @@ pub(crate) async fn held_back_lines() -> Result<BTreeSet<(String, String)>, Serv
         .await
         .map_err(|error| ServerError::Internal(error.to_string()))?
         .map_err(server_error)
+}
+
+/// The entries the person undid (texts, `preference:<id>`, `lesson:<id>`).
+pub(crate) async fn undone_entries() -> Result<BTreeSet<String>, ServerError> {
+    tokio::task::spawn_blocking(|| {
+        Ok::<_, anyhow::Error>(
+            data_only_setup()
+                .load_if_present()?
+                .map(|manifest| manifest.auto_undone)
+                .unwrap_or_default(),
+        )
+    })
+    .await
+    .map_err(|error| ServerError::Internal(error.to_string()))?
+    .map_err(server_error)
 }
 
 /// One line of a page, with what it rests on, as a change records it.
@@ -924,6 +1297,7 @@ async fn retry_waiting(state: &SharedState) -> Result<(), ServerError> {
             state,
             AutoRequest {
                 caller: change.caller,
+                target: change.target,
                 op: change.op,
                 lines: change.lines,
                 waiting_id: Some(change.id),

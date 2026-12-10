@@ -8074,11 +8074,11 @@ async fn accept_all_is_the_persons_yes_for_every_space_shown() {
     assert!(wenlan_core::config::load_config().skills_answered);
 }
 
-/// UX-SKILL-54: an Accept or Skip on one Space is for that Space only. The
+/// UX-SKILL-55: an Accept or Skip on one Space is for that Space only. The
 /// library's yes is recorded when every Space shown has an answer and at least
 /// one was an Accept, even when the last answer was a Skip.
 #[tokio::test]
-async fn ux_skill_54_a_per_space_answer_is_for_that_space_only() {
+async fn ux_skill_55_a_per_space_answer_is_for_that_space_only() {
     let _lock = crate::TEST_DATA_DIR_LOCK
         .get_or_init(|| tokio::sync::Mutex::new(()))
         .lock()

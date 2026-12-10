@@ -403,7 +403,7 @@ function listItemTexts(body: string): string[] {
 
 /** Every rule the shared store hands out to every tool, as the
  *  daemon compares them. A rule of a Space's page that is already one of these
- *  is shown once, in the store's tile (UX-SKILL-54). */
+ *  is shown once, in the store's tile (UX-SKILL-55). */
 export function storeRuleKeys(overview: PersonalRulesOverview | undefined): ReadonlySet<string> {
   const keys = new Set<string>();
   if (!overview) return keys;

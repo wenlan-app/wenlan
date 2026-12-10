@@ -44,6 +44,17 @@ describe("rules applied line", () => {
     expect(renderLine([]).container.textContent).toBe("");
   });
 
+  it("UX-SKILL-54 says what the weekly pass did in plain words with no number, and still offers Undo", () => {
+    const { container } = renderLine([
+      { id: "w1", kind: "added", from: "weekly_preferences", count: 4, at: 3 },
+      { id: "w2", kind: "added", from: "weekly_lessons", count: 2, at: 4 },
+    ]);
+    expect(screen.getByText("Added to your rules: what you told your tools more than once")).toBeTruthy();
+    expect(screen.getByText("Saved as a rule to read when needed: what went wrong more than once")).toBeTruthy();
+    expect(container.textContent).not.toMatch(/\d/u);
+    expect(screen.getAllByRole("button", { name: "Undo" })).toHaveLength(2);
+  });
+
   it("Undo sends the change's id once and says it will not be done again", async () => {
     renderLine([added]);
     fireEvent.click(screen.getByRole("button", { name: "Undo" }));
@@ -84,7 +95,7 @@ describe("rules applied line", () => {
     expect(second.container.textContent).not.toMatch(/Took/u);
   });
 
-  it("UX-SKILL-54: a change held for a tool's file review shows Undo too", () => {
+  it("UX-SKILL-55: a change held for a tool's file review shows Undo too", () => {
     renderLine([{ ...added, waiting: true }]);
     expect(screen.getByText("3 rules wait: a tool's rule file needs your review first")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Undo" })).toBeTruthy();

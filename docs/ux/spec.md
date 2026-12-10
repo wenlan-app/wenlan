@@ -2472,7 +2472,7 @@ and wait for evidence that people need them.
   whose rule is no longer there says so in one line, with a way back to
   the list, never a blank tab. A Space or page
   tile opens its page. ("no panel at all", 2026-12-09, after "I want not just a dropdown when click in...") The header, the sidebar, the chips and each tile count rules,
-  never tiles, and agree (UX-SKILL-54). A rule is a list item:
+  never tiles, and agree (UX-SKILL-55). A rule is a list item:
   "-", "*" or "+" bullets or numbered lines. Only a group with no text at
   all (an empty General) is left out, so prose with no list item still shows.
   A group whose whole text is one short label with no rule ("PR proof") is no
@@ -2598,7 +2598,7 @@ and wait for evidence that people need them.
   shortens to "Claude Code, Codex and 5 more".
   One row per thing to answer, one open at a time, opening in place: a plan
   an AI tool proposed ("An AI tool suggests 1 change to your shared rules", with no
-  tool brand · Apply · See changes · No, the order of every ask, UX-SKILL-54): closed, one line names the tools it updates ("Updates Claude
+  tool brand · Apply · See changes · No, the order of every ask, UX-SKILL-55): closed, one line names the tools it updates ("Updates Claude
   Code, Codex, …"), short lines say what it changes, such as "Changes 3
   groups of the rules every tool gets", one line per "Also does" step and
   one line per reason for the tools it skips; See changes defaults to readable
@@ -2628,7 +2628,7 @@ and wait for evidence that people need them.
   and its answer is then the one tap. All Spaces with
   rules from pages are one plain card ("New rules from your pages", "Design
   and Reading have 4 new rules. Rules apply only in their own Space unless
-  tagged Every Space." · Accept all · Go through them · No, UX-SKILL-54). Go
+  tagged Every Space." · Accept all · Go through them · No, UX-SKILL-55). Go
   through them opens every Space ("writing · 18 rules") with all its rules
   shown and Accept or Skip only; Accept all runs that Space's Accept for each
   listed Space and is the person's own yes for every Space shown; No leaves
@@ -3638,7 +3638,7 @@ and wait for evidence that people need them.
   list says what happened in plain words: "3 rules added from your pages · Undo"
   or "2 rules taken out of your tools: no evidence · Undo". It is not a row, is
   not counted in the pill, and goes away after Undo or 7 days. A change that
-  still waits for a tool's rule file shows Undo too (UX-SKILL-54). Only the person
+  still waits for a tool's rule file shows Undo too (UX-SKILL-55). Only the person
   can Undo (the app or `wenlan rules review <id> undo`; an AI tool is
   refused). Undo puts everything back at once and sticks: the words and the
   memories of what was undone are remembered, so no later pass adds that line
@@ -3792,6 +3792,59 @@ and wait for evidence that people need them.
   Qi-Xuan chose "changes flow by themselves; ask only when two tools changed
   the same thing differently, and one card for one thing", 2026-12-09.
   Tests named `ux_skill_53_*` and `UX-SKILL-53: …`.
+- **UX-SKILL-54** `planned` Once a week, in the night, Wenlan turns repeats
+  into rules by itself and tells the person after, with Undo (UX-SKILL-51); it
+  asks nothing. It looks only at what the nights already kept, after the
+  night's own work and while the computer is quiet, and runs at most once in 7
+  days (the time of the last run is kept in the library, so a restart does not
+  run it again; a failed or skipped try waits for the next night, quietly, and
+  a lessons rule that is full is skipped while the rest still counts as done).
+  A kept preference the person typed (never one an assistant typed for them,
+  and none that lives in a Space) that
+  shows up in two or more separate conversations goes into their shared rules.
+  A kept tool problem or lesson an AI found or saved that shows up in two or more goes
+  into one rule the AI reads only when needed, "lessons-from-past-work", not
+  into the shared rules every tool reads at the start (not one from a Space);
+  one event stays only a lesson. Separate conversations are counted as in UX-SKILL-51: a chat imported
+  twice is one, and a conversation nobody can name counts for nothing. There is
+  no limit and no quota: everything that passes the bar goes. A preference the
+  person already confirmed is a rule already and adds nothing. A line the
+  person wrote, confirmed or edited is never changed, a line one of theirs
+  already says adds nothing, and what the person undid is never put back, not
+  by this pass and not by another (its words and its memory are remembered,
+  and so is what a night's tidy made of it). Undo of a lesson whose line is
+  already gone or edited is still recorded; undoing the last lesson removes
+  the rule, since a rule with no lines cannot stay.
+  The lines are recorded as done by Wenlan, never as the person's. One quiet
+  line per change says it in plain words, with no number, in the app, in
+  `wenlan rules status` and `wenlan rules review`, and in `read_personal_rules`:
+  "Added to your rules: what you told your tools more than once · Undo", and
+  "Saved as a rule to read when needed: what went wrong more than once · Undo".
+  One switch, "Learn from the week" in Settings beside the one for how-I-work
+  rules, and `wenlan rules weekly [on|off]` in the terminal, which says whether
+  it is on when given no answer; the same in both. The terminal switch refuses
+  an AI session. It is off until the person turns it on; it stays
+  `planned` until it is turned on by default, after a walk on the maintainer's
+  real setup.
+  Tests `ux_skill_54_repeats_become_rules_applied_by_wenlan`,
+  `ux_skill_54_what_the_person_undid_is_not_added_again`,
+  `ux_skill_54_the_persons_own_lines_are_never_changed`,
+  `ux_skill_54_an_undone_lesson_is_remembered_by_its_memory`,
+  `ux_skill_54_undo_of_a_line_that_is_gone_or_edited_is_still_recorded`,
+  `ux_skill_54_undo_of_the_last_lesson_removes_the_rule_and_it_stays_out`,
+  `ux_skill_54_a_full_lessons_rule_is_skipped_quietly`,
+  `ux_skill_54_a_failed_pass_waits_for_the_next_night`,
+  `weekly_retro_leaves_out_what_a_tidy_made_of_something_undone`,
+  `weekly_retro_reads_only_what_the_night_kept_outside_spaces`,
+  `ux_skill_54_it_runs_when_on_and_a_week_has_passed`,
+  `ux_skill_54_one_run_a_week_and_none_while_off`,
+  `ux_skill_54_a_failed_pass_is_tried_again_and_asks_for_nothing_it_has_not_earned`,
+  `ux_skill_54_weekly_result_lines_have_no_number`,
+  `ux_skill_54_weekly_changes_are_said_without_a_number`,
+  `ux_skill_54_weekly_switch_parses_and_speaks_plainly`,
+  `weekly_retro_reads_repeats_with_their_separate_conversations`, the unit tests
+  of `weekly_retro.rs`, `WeeklyRulesSetting.test.tsx` and `RulesAppliedLine.test.tsx`.
+  原文：「Yes on a schedule, so it improves weekly, updating rules/skills/and all that」「weekly retro yes」（2026-12-09 01:31Z/01:46Z）；「some AI lessons are useful though」「Should be based on evidence not guess」（2026-12-09 05:24Z）。此段英文字句待 Qi-Xuan 確認。
 
 ## From the terminal
 
@@ -4101,7 +4154,7 @@ and wait for evidence that people need them.
   named, never treated as fine.
   原文：「我们当时加是因为了要就是确保说它不是用占用整个电脑的资源，让用户的就是整个电脑很烫，然后导致它的体验很糟」（2026-11-04）；選擇卡「写规格并补上缺口」（2026-11-04 18:02）；「如果它的电够的话，跑本地模型也没有问题啊」「读 AI 对话的那部分工作，你打字它也会跑，这很正常啊」（2026-11-04 19:50）；「能不能一些數字不要自己猜，看別人有沒有實測過的基準」（21:02）「那不能看其他開源項目怎麼決定？」（21:34）；選擇卡「拿掉,跟开源项目一样」（22:15）；「memory 要是太多会抢到其他原本正在做的事情…就会变得很卡」（22:16）
 
-- **UX-SKILL-54** `shipped` The Rules page asks little and reads plainly. Every
+- **UX-SKILL-55** `shipped` The Rules page asks little and reads plainly. Every
   count on it counts rules, once each: the header "Rules · N", the sidebar, each
   filter chip (the chips after All add up to All) and each tile's "N rules" are
   the same number, from one count of the shared rules, each tool's own rules, the
@@ -4122,12 +4175,12 @@ and wait for evidence that people need them.
   that waits for a tool's rule file shows Undo like one that went through. On a
   phone the filter chips wrap onto more lines; none is cut off. `wenlan rules
   review` words the Spaces item and a waiting change as the web app does.
-  Tests `UX-SKILL-54: rule counts and de-duplication` (`rulesCount.test.tsx`),
-  `UX-SKILL-54: the same proposal made twice is one row, and No leaves both out`,
-  `UX-SKILL-54: No on the Spaces card leaves every Space's new rules out`,
-  `UX-SKILL-54: on a phone the filter chips wrap`, `UX-SKILL-54: a change held
+  Tests `UX-SKILL-55: rule counts and de-duplication` (`rulesCount.test.tsx`),
+  `UX-SKILL-55: the same proposal made twice is one row, and No leaves both out`,
+  `UX-SKILL-55: No on the Spaces card leaves every Space's new rules out`,
+  `UX-SKILL-55: on a phone the filter chips wrap`, `UX-SKILL-55: a change held
   for a tool's file review shows Undo too` and
   `ux_skill_52_review_lists_waiting_space_rules_as_one_item`,
   `accept_all_is_the_persons_yes_for_every_space_shown` and
-  `ux_skill_54_a_per_space_answer_is_for_that_space_only`.
+  `ux_skill_55_a_per_space_answer_is_for_that_space_only`.
   The maintainer, 2026-12-09: "the Rules and Skills pages ask me almost nothing".

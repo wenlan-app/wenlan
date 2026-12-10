@@ -291,14 +291,15 @@ pub(super) fn title_of(page: &Value) -> &str {
     page.get("title").and_then(Value::as_str).unwrap_or("")
 }
 
-/// Ask before deleting. Without a terminal there is nobody to ask, so the
-/// command refuses and names the flag.
-fn confirm(question: &str, yes: bool) -> Result<bool> {
+/// Ask before deleting or removing (`verb` is the word the command uses).
+/// Without a terminal there is nobody to ask, so the command refuses and
+/// names the flag.
+pub(crate) fn confirm(question: &str, yes: bool, verb: &str) -> Result<bool> {
     if yes {
         return Ok(true);
     }
     if !std::io::stdin().is_terminal() {
-        bail!("{question} Pass --yes to delete without being asked.");
+        bail!("{question} Pass --yes to {verb} without being asked.");
     }
     eprint!("{question} [y/N] ");
     std::io::stderr().flush().ok();
@@ -474,7 +475,11 @@ pub fn run_pages(
         PageToolAction::Delete { page, yes } => {
             let id = resolve_page(&mut session, caller, &page)?;
             let current = read_page(&mut session, &id)?;
-            if !confirm(&format!("Delete the page \"{}\"?", title_of(&current)), yes)? {
+            if !confirm(
+                &format!("Delete the page \"{}\"?", title_of(&current)),
+                yes,
+                "delete",
+            )? {
                 if !quiet {
                     println!("Nothing deleted.");
                 }
@@ -619,7 +624,7 @@ pub fn run_memories(
             session.call_text("confirm_memory", json!({ "memory_id": id }))?
         }
         MemoryAction::Forget { id, yes } => {
-            if !confirm(&format!("Delete the memory {id}?"), yes)? {
+            if !confirm(&format!("Delete the memory {id}?"), yes, "delete")? {
                 if !quiet {
                     println!("Nothing deleted.");
                 }
@@ -1105,12 +1110,19 @@ mod tests {
     fn deleting_without_a_terminal_needs_yes() {
         // Tests run with stdin not attached to a terminal.
         if !std::io::stdin().is_terminal() {
-            let error = confirm("Delete the page \"X\"?", false)
+            let error = confirm("Delete the page \"X\"?", false, "delete")
                 .unwrap_err()
                 .to_string();
             assert!(error.contains("--yes"), "{error}");
         }
-        assert!(confirm("Delete?", true).unwrap());
+        assert!(confirm("Delete?", true, "delete").unwrap());
+        if !std::io::stdin().is_terminal() {
+            let error = confirm("Remove?", false, "remove").unwrap_err().to_string();
+            assert!(
+                error.contains("Pass --yes to remove without being asked."),
+                "{error}"
+            );
+        }
     }
 
     /// UX-CHAT-8: `wenlan memories confirm` is the person's yes only from a

@@ -25,6 +25,8 @@ type ConfirmedSpacesProps = {
   readonly onRename: (space: Space, value: SpaceEditorValue) => Promise<boolean>;
   readonly onReorder: (space: Space, target: Space) => void | boolean | Promise<boolean>;
   readonly onDelete: (space: Space) => void;
+  /** Spaces this computer hosts for a team: their delete question says the team loses access. */
+  readonly hostedSpaces?: ReadonlySet<string>;
 };
 
 export function ConfirmedSpaces(props: ConfirmedSpacesProps) {
@@ -100,7 +102,7 @@ export function ConfirmedSpaces(props: ConfirmedSpacesProps) {
       )}
       {askingDelete ? (
         <ConfirmDialog
-          message={props.labels.deleteQuestion(askingDelete.name)}
+          message={props.hostedSpaces?.has(askingDelete.name) ? props.labels.deleteHostedQuestion(askingDelete.name) : props.labels.deleteQuestion(askingDelete.name)}
           confirmLabel={props.labels.delete}
           cancelLabel={props.labels.cancel}
           onAnswer={(confirmed) => {

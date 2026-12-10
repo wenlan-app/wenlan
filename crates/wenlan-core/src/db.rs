@@ -148,6 +148,7 @@ pub mod thing_map;
 pub mod thing_merge;
 pub mod things;
 pub mod topic_filing;
+mod weekly_retro;
 use topic_filing::ACTIVE_LINK_SQL;
 pub mod trust_scan;
 mod truth_exposure;

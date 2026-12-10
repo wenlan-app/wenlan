@@ -12,6 +12,7 @@ import { detectMcpClients, writeMcpConfig, type McpClient, type RemoteAccessStat
 // actual composed Settings screen, not a component that merely intends to be
 // the sole renderer.
 vi.mock("../../skills/HowIWorkSetting", () => ({ HowIWorkSetting: () => null }));
+vi.mock("../../skills/WeeklyRulesSetting", () => ({ WeeklyRulesSetting: () => null }));
 vi.mock("../../../../lib/tauri", () => ({
   listAgents: vi.fn().mockResolvedValue([]),
   updateAgent: vi.fn().mockResolvedValue(null),

@@ -216,7 +216,7 @@ export function needRows(
     ...items.filter((item) => folded.get(item.id) === plan.id).flatMap((item) => review ? reviewItemTools(item, review) : [])];
   // The removed-file items a plan answers, so a tile pointing at one opens the plan.
   const answers = (planId: string) => items.filter((item) => folded.get(item.id) === planId).map((item) => `item:${item.id}`);
-  // A proposal that comes twice with the same text is one row (UX-SKILL-54).
+  // A proposal that comes twice with the same text is one row (UX-SKILL-55).
   const seen = new Map<string, string[]>();
   const firstOfKind = plans.filter(({ plan }) => {
     const signature = planSignature(plan);
@@ -784,7 +784,7 @@ function SpacesRow({ rowKey, spaces, open, onToggle, onNote }: {
     try {
       // An answer on one Space is for that Space alone. Once every Space shown
       // has an answer and at least one was an Accept, the last call also gives
-      // the library's yes (UX-SKILL-54).
+      // the library's yes (UX-SKILL-55).
       const last = spaces.length === 1;
       if (accept) await acceptSpaceRules(space.space_id, !last);
       else {
@@ -855,7 +855,7 @@ function SpacesRow({ rowKey, spaces, open, onToggle, onNote }: {
     }
   }
   // One plain card: it names the Spaces and how many rules wait, then the same
-  // three answers as every other ask on the page (UX-SKILL-54).
+  // three answers as every other ask on the page (UX-SKILL-55).
   const ruleTotal = spaces.reduce((sum, space) => sum + space.lines.length, 0);
   const language = i18n.resolvedLanguage;
   const names = spaces.map((space) => space.space_name);

@@ -25,7 +25,7 @@ import type { Page } from "../../../lib/tauri";
 import { BUSY_RETRY, readHealth } from "./useRulesSetup";
 import { createOwnerRulesFixture, OWNER_PLAN, OWNER_SKILLS, teammateReceivedRules } from "../../../../preview/rulesOwnerFixture";
 
-/** Rules the visible tiles hold: each tile's own count, pages included (UX-SKILL-54). */
+/** Rules the visible tiles hold: each tile's own count, pages included (UX-SKILL-55). */
 function tileRuleSum(store: HTMLElement): number {
   return [...store.querySelectorAll<HTMLElement>(".skills-list-tiles > .skills-list-tile")].reduce((sum, tile) =>
     sum + Number(/^(\d+)/.exec(tile.querySelector(".rules-tile-count")?.textContent ?? "")?.[1] ?? 0), 0);
@@ -274,7 +274,7 @@ describe("UX-SKILL-19, UX-SKILL-25: the Rules page on a real-shape setup", () =>
     expect(within(plan).queryByRole("button", { name: /without/i })).toBeNull();
   });
 
-  it("UX-SKILL-54: the same proposal made twice is one row, and No leaves both out", async () => {
+  it("UX-SKILL-55: the same proposal made twice is one row, and No leaves both out", async () => {
     const owner = createOwnerRulesFixture();
     const pnpm = (id: string) => ({ id, kind: "personal_plan" as const, answers: [], plan: { id, proposer: "claude-code", blocked_tools: [], skipped_tools: [],
       changes: [{ layer: { kind: "shared" as const }, diff: "--- shared\n+++ shared\n@@ -1,0 +1,1 @@\n+- Use pnpm.\n" }] } });
@@ -296,7 +296,7 @@ describe("UX-SKILL-19, UX-SKILL-25: the Rules page on a real-shape setup", () =>
     expect(mock).toHaveBeenCalledWith("rules_setup_decline_page_merge", { planId: "pnpm-2" });
   });
 
-  it("UX-SKILL-54: No on the Spaces card leaves every Space's new rules out", async () => {
+  it("UX-SKILL-55: No on the Spaces card leaves every Space's new rules out", async () => {
     mount();
     const user = userEvent.setup();
     const spaces = row(await needList(), "New rules from your pages");
@@ -306,7 +306,7 @@ describe("UX-SKILL-19, UX-SKILL-25: the Rules page on a real-shape setup", () =>
     expect(mock.mock.calls.some(([command]) => command === "accept_space_rules")).toBe(false);
   });
 
-  it("UX-SKILL-54: a per-Space answer is for that Space only; the library's yes needs every Space answered and one Accept", async () => {
+  it("UX-SKILL-55: a per-Space answer is for that Space only; the library's yes needs every Space answered and one Accept", async () => {
     mount();
     const user = userEvent.setup();
     const spaces = row(await needList(), "New rules from your pages");
@@ -327,7 +327,7 @@ describe("UX-SKILL-19, UX-SKILL-25: the Rules page on a real-shape setup", () =>
     expect(accepts()[1]).toEqual({ spaceId: "space-writing", thisSpaceOnly: false });
   }, 60_000);
 
-  it("UX-SKILL-54: the same proposal from two tools is one row", async () => {
+  it("UX-SKILL-55: the same proposal from two tools is one row", async () => {
     const owner = createOwnerRulesFixture();
     const pnpm = (id: string, proposer: string) => ({ id, kind: "personal_plan" as const, answers: [], plan: { id, proposer, blocked_tools: [], skipped_tools: [],
       changes: [{ layer: { kind: "shared" as const }, diff: "--- shared\n+++ shared\n@@ -1,0 +1,1 @@\n+- Use pnpm.\n" }] } });
@@ -341,7 +341,7 @@ describe("UX-SKILL-19, UX-SKILL-25: the Rules page on a real-shape setup", () =>
     expect(await within(list).findAllByText("An AI tool suggests 1 change to your shared rules")).toHaveLength(1);
   });
 
-  it("UX-SKILL-54: on a phone the filter chips wrap, so none is cut off without a hint", () => {
+  it("UX-SKILL-55: on a phone the filter chips wrap, so none is cut off without a hint", () => {
     const css = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), "findSkills.css"), "utf8");
     expect(css).not.toMatch(/\.skills-list-filters\s*\{[^}]*nowrap/u);
     expect(css).toMatch(/\.skills-list-filters\s*\{[^}]*flex-wrap:\s*wrap/u);

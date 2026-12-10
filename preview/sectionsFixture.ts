@@ -235,6 +235,8 @@ export function sectionsInvoke(cmd: string, args: Record<string, unknown> | unde
       return { tools: empty ? [] : SECTIONS_DELIVERY };
     case "get_skills_from_library_enabled":
       return true;
+    case "get_weekly_rules_enabled":
+      return false;
     case "list_space_rules_suggestions":
       return empty ? [] : [{ space_id: "project-wenlan", space_name: "Wenlan", lines: [library.pending] }];
     case "list_skill_suggestions":

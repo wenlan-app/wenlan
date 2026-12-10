@@ -3043,6 +3043,18 @@ impl WenlanClient {
         Ok(())
     }
 
+    /// "Learn from the week" (UX-SKILL-54): the weekly pass that turns
+    /// repeats into rules.
+    pub async fn set_weekly_rules(&self, on: bool) -> Result<(), String> {
+        let mut req = empty_update();
+        req.weekly_rules_enabled = Some(on);
+        let updated = self.update_config(req).await?;
+        if updated.weekly_rules_enabled != on {
+            return Err("The daemon does not support the weekly rules setting yet".into());
+        }
+        Ok(())
+    }
+
     /// Each Space's pages in a folder of its own: `None` = not asked yet.
     pub async fn space_folders(&self) -> Result<Option<bool>, String> {
         Ok(self.get_config().await?.space_folders)
@@ -3391,6 +3403,7 @@ fn empty_update() -> wenlan_types::requests::UpdateConfigRequest {
         page_map_auto_suggest: None,
         chat_check_enabled: None,
         skills_from_library: None,
+        weekly_rules_enabled: None,
         space_folders: None,
         only_if_unset: None,
         // Tri-state (Option<Option<_>>): outer None = omit from JSON =

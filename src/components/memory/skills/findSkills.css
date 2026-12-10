@@ -129,7 +129,7 @@ button.skills-tile-state { cursor: pointer; }
 .skills-list-tiles[data-place="some"] .skills-list-use { opacity: 1; }
 @media (hover: none) { .skills-list-tile .skills-list-use { opacity: 1; } }
 @container (max-width: 520px) { .skills-list-tiles { grid-template-columns: 1fr; } .skills-list-tile .skills-list-use { opacity: 1; } }
-/* On a phone the chips wrap onto more lines, so none is cut off without a hint (UX-SKILL-54). */
+/* On a phone the chips wrap onto more lines, so none is cut off without a hint (UX-SKILL-55). */
 /* Share a rule with the team: where it goes. */
 .share-rule-choices { display: grid; gap: 10px; }
 .share-rule-fieldset { display: grid; gap: 8px; margin: 0; padding: 0; border: 0; min-width: 0; }

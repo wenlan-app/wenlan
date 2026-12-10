@@ -228,7 +228,7 @@ export function planTitle(t: TFunction, plan: PersonalRulePlan, row = false): st
   if (plan.removes_heading) return t("rulesSetup.removeHeadingTitle");
   if (single && singleWhen) return t(`rulesSetup.readWhenNeededTitle.${single}`, { when: singleWhen });
   // On its row, a plan an AI tool made says which tool; the card says it under its title.
-  // No tool brand: the tools it reaches are named under the title (UX-SKILL-54).
+  // No tool brand: the tools it reaches are named under the title (UX-SKILL-55).
   if (row && plan.proposer) {
     const changes = sharedChangeCount(plan);
     return changes > 0 ? t("rulesSetup.need.suggestsShared", { count: changes }) : t("rulesSetup.need.suggests");

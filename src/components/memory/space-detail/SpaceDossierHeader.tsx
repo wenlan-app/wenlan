@@ -38,6 +38,8 @@ type SpaceDossierHeaderProps = {
   readonly shared?: boolean;
   /** The line under the description, such as who the Space is shared with. */
   readonly sharedLine?: ReactNode;
+  /** This computer hosts the Space for a team: deleting it ends their access. */
+  readonly hostedForTeam?: boolean;
   readonly onRegisterFlush?: (flush: (() => Promise<boolean>) | null) => void;
 };
 
@@ -49,6 +51,7 @@ export function SpaceDossierHeader({
   leadingAction,
   shared = false,
   sharedLine,
+  hostedForTeam = false,
   onRegisterFlush,
 }: SpaceDossierHeaderProps) {
   const { t } = useTranslation();
@@ -260,7 +263,7 @@ export function SpaceDossierHeader({
 
         {confirmingDelete && (
           <div className="space-dossier-delete-confirmation">
-            <span>{copy.deleteWarning}</span>
+            <span>{t(hostedForTeam ? "spaces.overview.deleteHostedQuestion" : "spaces.overview.deleteQuestion", { name: space.name })}</span>
             <button aria-label={copy.confirmDeleteSpace} onClick={actions.onDelete} type="button">{copy.deleteSpace}</button>
             <button onClick={() => setConfirmingDelete(false)} type="button">{copy.cancel}</button>
           </div>

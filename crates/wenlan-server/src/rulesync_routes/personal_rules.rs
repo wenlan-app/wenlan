@@ -3193,12 +3193,22 @@ fn next_origins(
         });
         return Ok(records);
     }
+    // A line Wenlan applied by itself (UX-SKILL-54) is Wenlan's, never the
+    // person's: the person did not write or confirm it.
+    let by_wenlan = held.auto.as_ref().is_some_and(|auto| auto.by_wenlan);
     for change in &held.response.changes {
         let old = records.iter().find(|record| record.layer == change.layer);
         let confirmed = PersonalRuleOrigin {
-            author: Some("person".into()),
+            author: (!by_wenlan).then(|| "person".into()),
             proposer: held.response.proposer.clone(),
-            confirmer: Some("person".into()),
+            confirmer: Some(
+                if by_wenlan {
+                    wenlan_core::rule_auto::WENLAN
+                } else {
+                    wenlan_core::rule_auto::PERSON
+                }
+                .into(),
+            ),
             layer: change.layer.clone(),
             time: Some(at),
             pages: Vec::new(),

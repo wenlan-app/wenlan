@@ -33,6 +33,8 @@ export const REVIEW_COMMAND_CAPABILITIES = {
     "accept_space_rules",
     "decline_space_rules",
     "set_skills_from_library",
+    "get_weekly_rules_enabled",
+    "set_weekly_rules",
     "refresh_skills",
     "undo_space_rules",
     "list_skill_suggestions",
