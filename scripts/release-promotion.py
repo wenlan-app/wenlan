@@ -303,7 +303,7 @@ def _source_run(
 
 BASE_PROOF_JOB = "release base main CI proof"
 # A lane only the complete matrix runs on a Release PR: present and green means
-# the candidate did not rely on base main CI for its platform tests.
+# the candidate ran its own platform tests instead of omitting them.
 FULL_MATRIX_EVIDENCE_JOB = "macos-nextest archive"
 MAX_JOB_PAGES = 5
 
@@ -344,7 +344,9 @@ def _require_base_proof_or_full_matrix(
 
     "main-ci": the candidate's base proof passed, and base main CI is
     revalidated now. "full-matrix": the candidate was classified untrusted
-    (base main pending or red), skipped the proof and ran every lane itself.
+    (base main pending or red when its CI started), skipped the proof and ran
+    every lane itself; base main CI must still be green by now. Either way the
+    release lands only on a green base.
     """
     jobs = _source_run_jobs(api, repository, source_run)
     proofs = [job for job in jobs if job.get("name") == BASE_PROOF_JOB]
@@ -792,8 +794,8 @@ def verify_queue(
         source_run = _source_run(
             api, repository, repository_id, head_sha, check_suite_id
         )
-        # A candidate that omitted lanes relied on base main CI: revalidate it.
-        # A candidate that ran the complete matrix itself needs no main proof.
+        # Either path lands only on a base whose main CI succeeded; a candidate
+        # that ran the complete matrix just did not have to wait for it.
         _require_base_proof_or_full_matrix(api, repository, source_run, base_sha)
         receipt, artifact = _find_receipt(
             api, repository, repository_id, source_run, number,
