@@ -1,18 +1,28 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `wenlan team skills` — on the computer that hosts a team, its owner
 //! shares their own skills with the team (UX-SKILL-SHARE-1): `shared`
-//! lists them, `share` shares one (or its new version) after one yes, and
-//! `unshare` stops sharing one. Only the person at their own terminal.
+//! lists them (and teammates' offered changes), `share` shares one (or its
+//! new version) after one yes, `unshare` stops sharing one, and `decide`
+//! accepts a teammate's offered change or sets it aside. Only the person at
+//! their own terminal. On a teammate's computer, `offer` sends the team's
+//! owner a change to a shared skill (UX-SKILL-SHARE-4); an AI tool may
+//! offer too, and the owner still decides.
 
+use std::collections::BTreeMap;
 use std::io::{self, IsTerminal};
+use std::path::{Path, PathBuf};
 
-use anyhow::{ensure, Result};
+use anyhow::{bail, ensure, Result};
 use clap::Subcommand;
-use wenlan_types::team::{TeamSkillShareAnswer, TeamSkillsShared};
+use wenlan_types::team::{
+    TeamProjectSkillFile, TeamSkillHostOffer, TeamSkillOfferAnswer, TeamSkillOfferCode,
+    TeamSkillOfferOutcome, TeamSkillOfferRequest, TeamSkillShareAnswer, TeamSkillsShared,
+};
 
 use crate::client::WenlanClient;
 use crate::commands::skills::{one_line, person_says_yes, NEEDS_A_TERMINAL};
 use crate::output::{print_json, ResolvedFormat};
+use wenlan_core::skill_registry::printable;
 
 const EVERYONE: &str = "everyone";
 
@@ -42,11 +52,60 @@ pub enum TeamSkillsCmd {
         #[arg(value_name = "SKILL")]
         skill: String,
     },
+    /// On a teammate's computer: offer the team's owner a change to a skill
+    /// the team shares; the owner decides. Your copy is your own skill of
+    /// that name, else the team's copy you changed in an AI tool's skills
+    /// folder, else the folder you name with --from. Or take back your offer
+    /// while it waits, with --withdraw.
+    #[command(group(
+        clap::ArgGroup::new("offer").required(true).args(["skill", "withdraw"])
+    ))]
+    Offer {
+        /// The team skill's name, as `wenlan team rules received` lists it.
+        #[arg(value_name = "SKILL", conflicts_with = "withdraw")]
+        skill: Option<String>,
+        /// The folder that holds your changed copy (its SKILL.md and other
+        /// files).
+        #[arg(long, value_name = "FOLDER", conflicts_with = "withdraw")]
+        from: Option<PathBuf>,
+        /// The team's name or address; needed when you are on more than one team.
+        #[arg(long, value_name = "NAME")]
+        team: Option<String>,
+        /// Take back your offer with this ID while it waits (see the IDs with
+        /// `wenlan team rules received`).
+        #[arg(long, value_name = "ID")]
+        withdraw: Option<String>,
+    },
+    /// On the computer that hosts the team: show a teammate's offered
+    /// change to a shared skill, then accept it or set it aside (not now)
+    /// after you type yes.
+    #[command(group(
+        clap::ArgGroup::new("answer").required(true).args(["accept", "not_now"])
+    ))]
+    Decide {
+        /// The offer's ID, from `wenlan team skills shared`.
+        id: String,
+        /// Make the offered copy the team's copy.
+        #[arg(long)]
+        accept: bool,
+        /// Keep the team's copy and set the offer aside.
+        #[arg(long = "not-now")]
+        not_now: bool,
+    },
 }
 
 impl TeamSkillsCmd {
+    /// `offer` may come from an AI tool: it changes nothing until the team's
+    /// owner accepts, and the owner sees that the AI tool sent it.
+    pub fn open_to_ai_tools(&self) -> bool {
+        matches!(self, Self::Offer { .. })
+    }
+
     /// Preflight before the CLI contacts the daemon.
     pub fn require_person(&self, is_ai_caller: bool) -> Result<()> {
+        if self.open_to_ai_tools() {
+            return Ok(());
+        }
         ensure!(
             !is_ai_caller,
             "Only you can share skills with the team. Run this from your own terminal outside an AI session."
@@ -111,7 +170,275 @@ pub async fn run(
             let answer = client.team_skills_share(&skill, None).await?;
             finish(format, &answer)
         }
+        TeamSkillsCmd::Offer {
+            withdraw: Some(id),
+            team,
+            ..
+        } => {
+            let answer = client.team_skills_withdraw_offer(&id, team).await?;
+            finish_offer(format, quiet, &answer, None)
+        }
+        TeamSkillsCmd::Offer {
+            skill: Some(skill),
+            from,
+            team,
+            withdraw: None,
+        } => {
+            let files = from.as_deref().map(read_folder).transpose()?;
+            let again = offer_command(&skill, from.as_deref(), team.as_deref());
+            let answer = client
+                .team_skills_offer(TeamSkillOfferRequest {
+                    team,
+                    name: skill,
+                    files,
+                })
+                .await?;
+            finish_offer(format, quiet, &answer, Some(&again))
+        }
+        TeamSkillsCmd::Offer { .. } => {
+            bail!("Name the skill: wenlan team skills offer SKILL")
+        }
+        TeamSkillsCmd::Decide {
+            id,
+            accept,
+            not_now: _,
+        } => {
+            let shared = client.team_skills_shared().await?;
+            let Some(offer) = shared.offers.iter().find(|offer| offer.id == id) else {
+                bail!("No change with that ID is waiting. See the waiting changes with: wenlan team skills shared");
+            };
+            print!("{}", describe_offer_change(offer));
+            if accept && offer.stale {
+                bail!("{}", stale_note(offer));
+            }
+            let question = if accept {
+                format!(
+                    "Make this the team's copy of \"{}\"? Teammates get it at their next sync.",
+                    one_line(&offer.name)
+                )
+            } else {
+                "Set this change aside? The team's copy stays as it is.".to_string()
+            };
+            if !person_says_yes(&mut io::stdin().lock(), &mut io::stdout(), &question)? {
+                println!("Nothing changed.");
+                return Ok(());
+            }
+            let decided = client.team_skills_decide(&id, accept).await?;
+            match format {
+                ResolvedFormat::Json => print_json(&decided)?,
+                ResolvedFormat::Table if decided.accepted => println!(
+                    "Accepted. The team's copy of \"{}\" is the offered one; teammates get it at their next sync.",
+                    one_line(&decided.name)
+                ),
+                ResolvedFormat::Table => {
+                    println!("Set aside. The team's copy stays as it was.")
+                }
+            }
+            Ok(())
+        }
     }
+}
+
+/// Every file in `folder` (by its path inside it, with `/`), as the
+/// person's skills list reads a folder: hidden files and folders are left
+/// out, and a link is refused.
+fn read_folder(folder: &Path) -> Result<Vec<TeamProjectSkillFile>> {
+    let mut files = BTreeMap::new();
+    let mut waiting = vec![folder.to_path_buf()];
+    while let Some(directory) = waiting.pop() {
+        let entries = std::fs::read_dir(&directory)
+            .map_err(|error| anyhow::anyhow!("Cannot read {}: {error}", directory.display()))?;
+        for entry in entries {
+            let entry = entry?;
+            let name = entry.file_name();
+            let Some(name) = name.to_str() else {
+                bail!("A file name in {} is not plain text, so nothing was sent. Rename it, then offer it again.", directory.display());
+            };
+            if name.starts_with('.') {
+                continue;
+            }
+            let path = entry.path();
+            let kind = entry.file_type()?;
+            if kind.is_symlink() {
+                bail!("{} is a link, so nothing was sent. Put the file itself there, then offer it again.", path.display());
+            }
+            if kind.is_dir() {
+                waiting.push(path);
+                continue;
+            }
+            let relative = path
+                .strip_prefix(folder)
+                .ok()
+                .and_then(|relative| {
+                    relative
+                        .components()
+                        .map(|part| part.as_os_str().to_str())
+                        .collect::<Option<Vec<_>>>()
+                })
+                .map(|parts| parts.join("/"))
+                .unwrap_or_default();
+            let Ok(text) = String::from_utf8(std::fs::read(&path)?) else {
+                bail!("{} is not text, so nothing was sent. Only text skills (.md and .txt files) can be offered; take it out, then offer it again.", path.display());
+            };
+            files.insert(
+                relative.clone(),
+                TeamProjectSkillFile {
+                    path: relative,
+                    text,
+                },
+            );
+        }
+    }
+    if files.is_empty() {
+        bail!("{} holds no files, so nothing was sent. Name the folder that holds the skill's SKILL.md.", folder.display());
+    }
+    Ok(files.into_values().collect())
+}
+
+/// The command that offers the same change again.
+fn offer_command(skill: &str, from: Option<&Path>, team: Option<&str>) -> String {
+    let quoted = |text: &str| {
+        let text = one_line(text);
+        if text.is_empty() || text.contains(char::is_whitespace) {
+            format!("\"{}\"", text.replace('"', "\\\""))
+        } else {
+            text
+        }
+    };
+    let mut out = format!("wenlan team skills offer {}", quoted(skill));
+    if let Some(from) = from {
+        out.push_str(&format!(" --from {}", quoted(&from.display().to_string())));
+    }
+    if let Some(team) = team {
+        out.push_str(&format!(" --team {}", quoted(team)));
+    }
+    out
+}
+
+/// Prints what happened to an offer, or fails with the refusal and its
+/// next step.
+fn finish_offer(
+    format: ResolvedFormat,
+    quiet: bool,
+    answer: &TeamSkillOfferAnswer,
+    again: Option<&str>,
+) -> Result<()> {
+    if let TeamSkillOfferOutcome::Refused { .. } = &answer.outcome {
+        if format == ResolvedFormat::Json && !quiet {
+            print_json(answer)?;
+        }
+        bail!("{}", describe_offer(answer, again));
+    }
+    if !quiet {
+        match format {
+            ResolvedFormat::Json => print_json(answer)?,
+            ResolvedFormat::Table => print!("{}", describe_offer(answer, again)),
+        }
+    }
+    Ok(())
+}
+
+/// What a skill offer (or taking one back) did, in plain words, ending
+/// with the person's own next step. `wenlan team rules received` is the
+/// person's own, so an AI tool's next step never needs it.
+fn describe_offer(answer: &TeamSkillOfferAnswer, again: Option<&str>) -> String {
+    let owner = match &answer.team {
+        Some(team) => format!("{}'s owner", one_line(team)),
+        None => "The team's owner".to_string(),
+    };
+    let withdrawing = again.is_none();
+    let again = again.unwrap_or("wenlan team skills offer SKILL");
+    match &answer.outcome {
+        TeamSkillOfferOutcome::Sent { id, .. } => format!(
+            "Sent. {owner} decides; once accepted it reaches your AI tools with the team's skills.\nTake it back while it waits with: wenlan team skills offer --withdraw {}\n",
+            one_line(id)
+        ),
+        TeamSkillOfferOutcome::Withdrawn { .. } => {
+            "Taken back. The team's skill stays as it was.\n".to_string()
+        }
+        TeamSkillOfferOutcome::Refused { code, error, current_files } => match code {
+            TeamSkillOfferCode::NotFound if withdrawing && answer.by_ai_tool => {
+                "No offer with that ID is waiting, so nothing changed. Use the ID printed when the offer was sent.".to_string()
+            }
+            TeamSkillOfferCode::NotFound if withdrawing => {
+                "No skill offer of yours with that ID is waiting, so nothing changed. See your offers with: wenlan team rules received".to_string()
+            }
+            TeamSkillOfferCode::NotFound if answer.by_ai_tool => "The team shares no skill of that name that this person receives, so nothing was sent. Use the name of a skill the team shares.".to_string(),
+            TeamSkillOfferCode::NotFound => "The team shares no skill of that name that you receive, so nothing was sent. See the team's skills you receive with: wenlan team rules received".to_string(),
+            TeamSkillOfferCode::Stale => {
+                let mut out = "The team's copy changed since this computer received it, so nothing was sent. Make your change on the team's copy as it is now, then offer it again.".to_string();
+                match current_files.as_ref().and_then(|files| files.iter().find(|file| file.path == "SKILL.md")) {
+                    Some(file) => out.push_str(&format!(" Its SKILL.md now:\n\n{}", printable(&file.text))),
+                    None if !answer.by_ai_tool => out.push_str(" Read it with: wenlan team rules received"),
+                    None => {}
+                }
+                out
+            }
+            _ if withdrawing => one_line(error),
+            _ => format!("{}\nOffer it again with: {again}", one_line(error)),
+        },
+    }
+}
+
+/// Who offers a change, and where it stands.
+fn who_offers(offer: &TeamSkillHostOffer) -> String {
+    if offer.by_owner {
+        return "Your change".to_string();
+    }
+    match (offer.author_name.as_deref(), offer.by_ai_tool) {
+        (Some(name), true) => format!("{}'s AI tool offers a change", one_line(name)),
+        (Some(name), false) => format!("{} offers a change", one_line(name)),
+        (None, true) => "A teammate's AI tool offers a change".to_string(),
+        (None, false) => "A teammate offers a change".to_string(),
+    }
+}
+
+/// Why a stale offer cannot be accepted, and what to do instead.
+fn stale_note(offer: &TeamSkillHostOffer) -> String {
+    if offer.by_owner {
+        return "The team's copy changed after you made this change: choose Not now and share your copy again.".to_string();
+    }
+    match offer.author_name.as_deref() {
+        Some(name) => format!("The team's copy changed after this was offered: choose Not now and ask {} to offer again.", one_line(name)),
+        None => "The team's copy changed after this was offered: choose Not now and ask the teammate to offer again.".to_string(),
+    }
+}
+
+/// One offered change: who, which skill and where, then each file before
+/// and after.
+fn describe_offer_change(offer: &TeamSkillHostOffer) -> String {
+    let mut out = format!(
+        "{}  {} to \"{}\" · {}  {}\n",
+        one_line(&offer.id),
+        who_offers(offer),
+        one_line(&offer.name),
+        place(&offer.space),
+        one_line(&offer.offered_at)
+    );
+    let indented = |out: &mut String, text: &str| {
+        for line in printable(text).lines() {
+            out.push_str("      ");
+            out.push_str(line);
+            out.push('\n');
+        }
+    };
+    for change in &offer.changes {
+        let what = match (change.before.is_empty(), change.after.is_empty()) {
+            (true, _) => " (new)",
+            (_, true) => " (taken away)",
+            _ => "",
+        };
+        out.push_str(&format!("  {}{what}\n", one_line(&change.path)));
+        if !change.before.is_empty() {
+            out.push_str("    Before:\n");
+            indented(&mut out, &change.before);
+        }
+        if !change.after.is_empty() {
+            out.push_str("    After:\n");
+            indented(&mut out, &change.after);
+        }
+    }
+    out
 }
 
 fn finish(format: ResolvedFormat, answer: &TeamSkillShareAnswer) -> Result<()> {
@@ -152,6 +479,16 @@ fn describe_answer(answer: &TeamSkillShareAnswer) -> String {
 
 fn describe_shared(shared: &TeamSkillsShared) -> String {
     let mut out = format!("Team: {}\n", one_line(&shared.team));
+    if !shared.offers.is_empty() {
+        out.push_str("\nChanges teammates offer:\n");
+        for offer in &shared.offers {
+            out.push_str(&describe_offer_change(offer));
+            if offer.stale {
+                out.push_str(&format!("  {}\n", stale_note(offer)));
+            }
+        }
+        out.push_str("Answer one with: wenlan team skills decide ID --accept (or --not-now)\n");
+    }
     if shared.skills.is_empty() {
         out.push_str(
             "You share no skills with the team. Share one: wenlan team skills share <skill> --everywhere\n",
@@ -236,6 +573,7 @@ mod tests {
         let shared = TeamSkillsShared {
             team: "Acme".into(),
             skills: vec![row("review", "Roadmap", false), row("ship", EVERYONE, true)],
+            offers: Vec::new(),
         };
         assert_eq!(
             describe_shared(&shared),
@@ -244,6 +582,7 @@ mod tests {
         let empty = TeamSkillsShared {
             team: "Acme".into(),
             skills: Vec::new(),
+            offers: Vec::new(),
         };
         assert!(describe_shared(&empty).contains("wenlan team skills share <skill> --everywhere"));
         let answer = |outcome: &str| TeamSkillShareAnswer {
@@ -257,5 +596,146 @@ mod tests {
         );
         assert!(describe_answer(&answer("stopped"))
             .ends_with("wenlan team skills share ship --everywhere"));
+    }
+
+    /// `offer` names a skill or an offer to take back, never both, and is
+    /// the one command an AI tool may run (UX-SKILL-SHARE-4).
+    #[test]
+    fn ux_skill_share_4_offer_parses_and_is_open_to_ai_tools() {
+        let cli = Cli::try_parse_from(["t", "offer", "ship"]).unwrap();
+        assert!(matches!(
+            &cli.command,
+            TeamSkillsCmd::Offer { skill: Some(skill), withdraw: None, from: None, .. } if skill == "ship"
+        ));
+        assert!(cli.command.open_to_ai_tools());
+        assert!(cli.command.require_person(true).is_ok());
+        let cli = Cli::try_parse_from(["t", "offer", "--withdraw", "abc"]).unwrap();
+        assert!(
+            matches!(&cli.command, TeamSkillsCmd::Offer { withdraw: Some(id), .. } if id == "abc")
+        );
+        assert!(Cli::try_parse_from(["t", "offer"]).is_err());
+        assert!(Cli::try_parse_from(["t", "offer", "ship", "--withdraw", "abc"]).is_err());
+        let cli = Cli::try_parse_from(["t", "decide", "abc", "--accept"]).unwrap();
+        assert!(!cli.command.open_to_ai_tools());
+        assert!(cli.command.require_person(true).is_err());
+        assert!(Cli::try_parse_from(["t", "decide", "abc"]).is_err());
+        assert!(Cli::try_parse_from(["t", "decide", "abc", "--accept", "--not-now"]).is_err());
+        assert_eq!(
+            offer_command("ship", Some(Path::new("/tmp/my copy")), Some("Acme")),
+            "wenlan team skills offer ship --from \"/tmp/my copy\" --team Acme"
+        );
+    }
+
+    /// The answer names the person's own next step; an AI tool's never
+    /// points at a command only the person runs.
+    #[test]
+    fn ux_skill_share_4_offer_answers_name_the_next_step() {
+        let answer = |outcome: TeamSkillOfferOutcome, by_ai_tool: bool| TeamSkillOfferAnswer {
+            team: Some("Acme".into()),
+            url: "http://127.0.0.1:1".into(),
+            by_ai_tool,
+            outcome,
+        };
+        let sent = answer(
+            TeamSkillOfferOutcome::Sent {
+                id: "o1".into(),
+                name: "ship".into(),
+                space: EVERYONE.into(),
+            },
+            false,
+        );
+        let said = describe_offer(&sent, Some("wenlan team skills offer ship"));
+        assert!(said.starts_with("Sent. Acme's owner decides"), "{said}");
+        assert!(
+            said.contains("wenlan team skills offer --withdraw o1"),
+            "{said}"
+        );
+        let refused = |code, by_ai_tool| {
+            answer(
+                TeamSkillOfferOutcome::Refused {
+                    code,
+                    error: "Your copy of \"ship\" has a line that looks like a password or key, so nothing was sent. Take that line out, then offer it again.".into(),
+                    current_files: None,
+                },
+                by_ai_tool,
+            )
+        };
+        let said = describe_offer(
+            &refused(TeamSkillOfferCode::LooksLikeKey, false),
+            Some("wenlan team skills offer ship"),
+        );
+        assert!(
+            said.ends_with("Offer it again with: wenlan team skills offer ship"),
+            "{said}"
+        );
+        let said = describe_offer(&refused(TeamSkillOfferCode::NotFound, true), Some("x"));
+        assert!(!said.contains("wenlan team rules received"), "{said}");
+        let said = describe_offer(&refused(TeamSkillOfferCode::NotFound, false), None);
+        assert!(said.ends_with("wenlan team rules received"), "{said}");
+        let stale = answer(
+            TeamSkillOfferOutcome::Refused {
+                code: TeamSkillOfferCode::Stale,
+                error: String::new(),
+                current_files: Some(vec![TeamProjectSkillFile {
+                    path: "SKILL.md".into(),
+                    text: "Now text".into(),
+                }]),
+            },
+            true,
+        );
+        assert!(describe_offer(&stale, Some("x")).ends_with("Its SKILL.md now:\n\nNow text"));
+    }
+
+    /// `shared` lists each waiting change with who offers it and each
+    /// file's before and after; a stale one says why only Not now fits.
+    #[test]
+    fn ux_skill_share_4_shared_lists_offered_changes() {
+        let offer = |by_owner: bool, by_ai_tool: bool, stale: bool| TeamSkillHostOffer {
+            id: "o1".into(),
+            name: "ship".into(),
+            space: EVERYONE.into(),
+            author_name: Some("Amy".into()),
+            by_ai_tool,
+            by_owner,
+            stale,
+            offered_at: "t1".into(),
+            changes: vec![wenlan_types::team::TeamSkillFileChange {
+                path: "SKILL.md".into(),
+                before: "Old step".into(),
+                after: "New step".into(),
+            }],
+        };
+        let shared = TeamSkillsShared {
+            team: "Acme".into(),
+            skills: vec![row("ship", EVERYONE, false)],
+            offers: vec![offer(false, true, false)],
+        };
+        let said = describe_shared(&shared);
+        assert!(
+            said.contains("o1  Amy's AI tool offers a change to \"ship\" · everywhere"),
+            "{said}"
+        );
+        assert!(
+            said.contains("    Before:\n      Old step\n    After:\n      New step\n"),
+            "{said}"
+        );
+        assert!(
+            said.contains("wenlan team skills decide ID --accept"),
+            "{said}"
+        );
+        assert_eq!(who_offers(&offer(true, false, false)), "Your change");
+        assert_eq!(
+            who_offers(&offer(false, false, false)),
+            "Amy offers a change"
+        );
+        let stale = describe_shared(&TeamSkillsShared {
+            team: "Acme".into(),
+            skills: Vec::new(),
+            offers: vec![offer(false, false, true)],
+        });
+        assert!(
+            stale.contains("choose Not now and ask Amy to offer again"),
+            "{stale}"
+        );
     }
 }

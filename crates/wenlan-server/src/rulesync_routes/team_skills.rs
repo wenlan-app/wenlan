@@ -518,6 +518,15 @@ fn read_copy(root: &FileRoot, folder: &Path) -> Option<BTreeMap<String, Vec<u8>>
     let mut waiting = vec![folder.to_owned()];
     while let Some(directory) = waiting.pop() {
         for child in root.children(&directory).ok()? {
+            // As the person's skills list reads a folder: hidden files and
+            // folders (a `.DS_Store`) are not part of the skill.
+            if child
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_none_or(|name| name.starts_with('.'))
+            {
+                continue;
+            }
             match root.read(&child, false).ok()? {
                 Snapshot::File { bytes, .. } => {
                     let relative = child.strip_prefix(folder).ok()?;
