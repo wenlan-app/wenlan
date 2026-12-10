@@ -71,9 +71,11 @@ jobs:
           fi
           exit 1
       # A day back under every limit closes the issue, so an open issue always
-      # means CI is over budget now. The next passed limit reopens a new one.
+      # means CI is over budget now; the next passed limit opens a new one.
+      # A limit that was over and now has too few green runs to measure (main
+      # red for days) is not "back under", so the issue stays open.
       - name: Close the issue once back under budget
-        if: steps.compare.outputs.status == '0'
+        if: steps.compare.outputs.status == '0' && github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
@@ -83,6 +85,17 @@ jobs:
           number="$(gh api --method GET "repos/$GITHUB_REPOSITORY/issues" -f state=open -f per_page=100 \
             --jq "[.[] | select(.title == \"$title\" and (.pull_request | not))][0].number // empty")"
           if [ -z "$number" ]; then exit 0; fi
+          # The latest report on the issue names the limits that were over.
+          gh api "repos/$GITHUB_REPOSITORY/issues/$number" --jq .body > "$RUNNER_TEMP/last.md"
+          gh api "repos/$GITHUB_REPOSITORY/issues/$number/comments?per_page=100" \
+            --jq '[.[] | select(.body | contains("Over the limit:"))] | last | .body // empty' > "$RUNNER_TEMP/comment.md"
+          if [ -s "$RUNNER_TEMP/comment.md" ]; then cp "$RUNNER_TEMP/comment.md" "$RUNNER_TEMP/last.md"; fi
+          while IFS= read -r name; do
+            if grep -qF "| $name | too few runs |" "$RUNNER_TEMP/report.md"; then
+              echo "$name was over and has too few green runs to measure today; leaving #$number open."
+              exit 0
+            fi
+          done < <(sed -n 's/^- \([a-z][a-z0-9 -]*\): .*/\1/p' "$RUNNER_TEMP/last.md")
           { echo "Back under every limit today, so this closes. A new issue opens if a limit is passed again."; \
             echo; cat "$RUNNER_TEMP/report.md"; printf '\n%s\n' "$RUN_URL"; } > "$RUNNER_TEMP/body.md"
           gh api --method POST "repos/$GITHUB_REPOSITORY/issues/$number/comments" -F body=@"$RUNNER_TEMP/body.md" --jq .html_url

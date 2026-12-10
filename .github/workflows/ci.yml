@@ -354,6 +354,9 @@ jobs:
               - 'crates/wenlan-types/**'
               - 'crates/wenlan-core/**'
               - 'crates/wenlan-remote-link/**'
+              # app/src/agent_skills_bundle.rs include_str!s these skill files.
+              - 'plugin-agents/skills/**'
+              - 'scripts/setup-linux-app-deps.sh'
               - 'Cargo.toml'
               - 'Cargo.lock'
               - 'rust-toolchain.toml'
@@ -3648,7 +3651,8 @@ jobs:
   # The macOS app-check runs only on the main push, so until 2026-12-10 a
   # change to a crate the app compiles against could pass the PR and the
   # merge queue and break main for a day (#1563 -> #1597). This compiles the
-  # app and its tests on Linux in every run. On main it also keeps the cache
+  # app and its tests on Linux in every run (Linux code paths only; macOS and
+  # Windows cfg code still compiles only in app-check after merge). On main it also keeps the cache
   # warm that PR and queue runs restore.
   app-linux-compile:
     name: app-linux-compile
