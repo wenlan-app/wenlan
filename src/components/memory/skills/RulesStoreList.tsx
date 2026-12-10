@@ -250,7 +250,7 @@ export function receivedUpdated(t: TFunction, language: string | undefined, at: 
 }
 
 /** "3d ago" from a time the daemon sent; nothing when it cannot be read. */
-function receivedWhen(t: TFunction, language: string | undefined, at: string | null | undefined): string | undefined {
+export function receivedWhen(t: TFunction, language: string | undefined, at: string | null | undefined): string | undefined {
   if (!at) return undefined;
   const ms = Date.parse(at);
   if (!Number.isFinite(ms)) return undefined;

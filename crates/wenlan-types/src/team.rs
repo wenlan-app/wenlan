@@ -1043,6 +1043,26 @@ pub struct TeamSkillsSharedRow {
     /// The owner no longer holds a skill of this name.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub not_held: bool,
+    /// The team's copy is a teammate's change the owner accepted, and the
+    /// owner has not shared their own copy since: it differs from the
+    /// owner's own skill, and sharing again replaces it only after the
+    /// owner says yes (`replace`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub teammate_change: Option<TeamSkillTeammateChange>,
+}
+
+/// Whose accepted change the team's copy of a shared skill holds, and when
+/// the owner accepted it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TeamSkillTeammateChange {
+    /// The member's recorded name, when one is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub author_name: Option<String>,
+    /// The member's AI tool sent the change.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub by_ai_tool: bool,
+    /// When the owner accepted it.
+    pub accepted_at: String,
 }
 
 /// Body of `POST /api/team/skills/share` and `/api/team/skills/unshare`.
@@ -1054,6 +1074,11 @@ pub struct TeamSkillShareRequest {
     /// it out: a skill is shared in one place.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub space: Option<String>,
+    /// The person said yes to replacing a team's copy that holds a
+    /// teammate's accepted change; without it such a share is refused
+    /// (`teammate_change`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub replace: bool,
 }
 
 /// Answer to a skill share or stop.
@@ -1184,6 +1209,10 @@ pub struct TeamSkillHostOffer {
     /// shared): it can only be set aside.
     #[serde(default)]
     pub stale: bool,
+    /// The skill is no longer shared: `changes` is empty, and it can only
+    /// be set aside.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub not_shared: bool,
     pub offered_at: String,
     /// Each file it changes: before and after (`""` for a file it adds or
     /// takes away).

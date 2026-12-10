@@ -1934,11 +1934,14 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   Every other refusal ends with its next command or step, and an offer to
   the team this computer hosts is answered to use `wenlan team rules
   propose`. `wenlan team rules received` lists the person's own offers:
-  waiting, accepted, not now, or out of date – offer again. On the team
+  waiting, accepted, not now, or out of date – offer again. The same text
+  sent again while it waits is the same offer; sent again after the owner
+  chose Not now, it is a new offer the owner sees again. On the team
   server a member's own key may send only these offers and take one back; an
   AI tool's own key may not, and every other team-library change still needs
   the person's signed-in browser. Tests `UX-RULE-SHARE-5` in
   `team_library_rules_test.rs`, `team_offer_test.rs`, `team_rules.rs`,
+  `ux_rule_share_5_resent_after_not_now_waits_again`,
   `team_cli.rs` and `team_rule_offer_tool_tests.rs`.
 - **UX-SKILL-SHARE-1** `shipped` On the computer that hosts a team, the
   owner shares one of their own skills with the team, Everywhere or in one
@@ -2070,7 +2073,9 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   and each refusal is one fixed sentence that ends with the person's own
   next step. The offer names the team's copy this computer last received;
   one on a copy that changed since is refused and carries the team's copy
-  now. A newer offer replaces the same member's open one. Sent, the
+  now. A newer offer replaces the same member's open one; the same copy
+  sent again while it waits is the same offer, and sent again after the
+  owner chose Not now it is a new offer the owner sees again. Sent, the
   terminal says "Sent. Acme's owner decides" and how to take it back
   (`wenlan team skills offer --withdraw ID`); the tool says only the owner
   can accept it. `wenlan team rules received` lists the person's own skill
@@ -2085,12 +2090,27 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   whose tab shows each file now and after with Accept and Not now, says
   what the answer did, and on a refusal gives the terminal command. A
   change offered on a copy that changed since shows only Not now, with the
-  reason. Accept makes the offered copy the team's copy, which teammates
-  get at their next sync; the owner's own skill stays as it is. Tests
+  reason; one on a skill no longer shared says so, lists no files, and
+  shows only Not now. Accept makes the offered copy the team's copy, which
+  teammates get at their next sync; the owner's own skill stays as it is.
+  Until the owner shares their own copy again, the owner's skill says so:
+  on the web its tile is tagged "Team has a teammate's change" and its tab
+  says "The team's copy has Amy's change, accepted 2d ago, so it differs
+  from your own skill", also after the owner's own next edit (which does
+  not reach the team's copy); `wenlan team skills shared` says the same
+  with the day. Sharing the owner's copy again over it asks first: on the
+  web "Update the team's copy" opens a Replace confirm, and `wenlan team
+  skills share` asks "Replace the team's copy of …?" at a terminal (with
+  no terminal, or from an AI tool, it is refused with the step to run it at
+  the person's own terminal). A share that does not say replace is refused
+  (`teammate_change`) and changes nothing. Tests
   `UX-SKILL-SHARE-4` in `TeamSkills.test.tsx` and `live-invoke.web.test.ts`,
   `ux_skill_share_4_offer_replace_and_accept`,
   `ux_skill_share_4_refusals_write_nothing`,
   `ux_skill_share_4_not_now_withdraw_and_stale_accept`,
+  `ux_skill_share_4_accepted_change_is_named_and_replaced_only_on_yes`,
+  `ux_skill_share_4_resent_after_not_now_waits_again`,
+  `ux_skill_share_4_shared_names_an_accepted_teammate_change`,
   `ux_skill_share_4_a_skill_offer_names_the_received_version_and_screens_first`,
   `ux_skill_share_4_a_stale_skill_offer_carries_the_team_copy_now`,
   `ux_skill_share_4_a_member_key_offers_a_skill_change_and_the_owner_accepts`,

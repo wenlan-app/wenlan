@@ -338,7 +338,9 @@ fn team_skills_shared_reads_the_host_route() {
             "GET /api/team/skills/shared",
             json!({"team":"Fixture team","skills":[
                 {"name":"ship","space":"everyone","revision":"a","changed_since_shared":true},
-                {"name":"review","space":"Roadmap","revision":"b"}
+                {"name":"review","space":"Roadmap","revision":"b"},
+                {"name":"notes","space":"everyone","revision":"c","changed_since_shared":true,
+                 "teammate_change":{"author_name":"Amy","accepted_at":"2026-12-10T09:30:00+00:00"}}
             ]})
             .to_string(),
         ),
@@ -349,6 +351,7 @@ fn team_skills_shared_reads_the_host_route() {
     assert!(stdout.contains("Team: Fixture team"), "{stdout}");
     assert!(stdout.contains("ship · everywhere\n  Changed since shared: run wenlan team skills share ship --everywhere to update the team's copy."), "{stdout}");
     assert!(stdout.contains("review · in \"Roadmap\""), "{stdout}");
+    assert!(stdout.contains("notes · everywhere\n  The team's copy has a change from Amy you accepted on 2026-12-10, so it differs from your own skill."), "{stdout}");
     assert!(served(&requests)
         .iter()
         .any(|(line, _)| line == "GET /api/team/skills/shared"));

@@ -275,11 +275,13 @@ describe("person key (UX-SKILL-13)", () => {
     vi.stubGlobal("fetch", fetch);
     await liveInvoke("team_skills_shared");
     await liveInvoke("team_skills_share", { name: "ship", space: "everyone" });
+    await liveInvoke("team_skills_share", { name: "ship", space: "everyone", replace: true });
     await liveInvoke("team_skills_unshare", { name: "ship" });
     const calls = fetch.mock.calls as unknown as [string, RequestInit][];
     expect(calls.map(([url, init]) => [url, init.method ?? "GET", init.body ? JSON.parse(String(init.body)) : undefined])).toEqual([
       ["/api/team/skills/shared", "GET", undefined],
       ["/api/team/skills/share", "POST", { name: "ship", space: "everyone" }],
+      ["/api/team/skills/share", "POST", { name: "ship", space: "everyone", replace: true }],
       ["/api/team/skills/unshare", "POST", { name: "ship" }],
     ]);
     for (const [, init] of calls) expect(init.headers).toMatchObject({ "x-wenlan-caller": "person" });

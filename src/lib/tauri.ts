@@ -2190,6 +2190,8 @@ export interface TeamSkillHostOffer {
   by_owner?: boolean;
   /** The team's copy changed after it was offered: it can only be set aside. */
   stale?: boolean;
+  /** The skill is no longer shared: no files to compare, only Not now. */
+  not_shared?: boolean;
   offered_at: string;
   changes: TeamSkillFileChange[];
 }
@@ -2207,14 +2209,22 @@ export interface TeamSkillsSharedRow {
   changed_since_shared?: boolean;
   /** The owner no longer holds a skill of this name. */
   not_held?: boolean;
+  /** The team's copy is a teammate's change the owner accepted and has not
+   *  replaced since: it differs from the owner's own skill, and sharing
+   *  again replaces it only with `replace`. */
+  teammate_change?: TeamSkillTeammateChange | null;
 }
+/** Whose accepted change the team's copy holds (`wenlan_types::team::TeamSkillTeammateChange`). */
+export interface TeamSkillTeammateChange { author_name?: string | null; by_ai_tool?: boolean; accepted_at: string }
 /** What a skill share or stop did: `shared`, `updated`, `unchanged` or `stopped`. */
 export interface TeamSkillShareAnswer { name: string; space: string; outcome: string }
 /** Person only; a refusal is a `TeamRulesShareError` with its code. */
 export async function teamSkillsShared(): Promise<TeamSkillsShared> { return teamRulesCall("team_skills_shared"); }
 /** Shares one of the person's own skills with the team, Everywhere
- *  (`everyone`) or in one team Space; again, it sends their current copy. */
-export async function teamSkillsShare(name: string, space: string): Promise<TeamSkillShareAnswer> { return teamRulesCall("team_skills_share", { name, space }); }
+ *  (`everyone`) or in one team Space; again, it sends their current copy.
+ *  `replace`: the person said yes to replacing a team's copy that holds a
+ *  teammate's accepted change (refused as `teammate_change` without it). */
+export async function teamSkillsShare(name: string, space: string, replace = false): Promise<TeamSkillShareAnswer> { return teamRulesCall("team_skills_share", replace ? { name, space, replace } : { name, space }); }
 /** Stops sharing one skill with the team. */
 export async function teamSkillsUnshare(name: string): Promise<TeamSkillShareAnswer> { return teamRulesCall("team_skills_unshare", { name }); }
 

@@ -4176,6 +4176,7 @@ pub async fn team_skills_share(
     state: tauri::State<'_, State>,
     name: String,
     space: String,
+    replace: Option<bool>,
 ) -> Result<wenlan_types::team::TeamSkillShareAnswer, String> {
     daemon_client(&state)
         .await
@@ -4184,6 +4185,7 @@ pub async fn team_skills_share(
             &wenlan_types::team::TeamSkillShareRequest {
                 name,
                 space: Some(space),
+                replace: replace.unwrap_or(false),
             },
         )
         .await
@@ -4199,7 +4201,11 @@ pub async fn team_skills_unshare(
         .await
         .team_skills_share(
             "unshare",
-            &wenlan_types::team::TeamSkillShareRequest { name, space: None },
+            &wenlan_types::team::TeamSkillShareRequest {
+                name,
+                space: None,
+                replace: false,
+            },
         )
         .await
 }

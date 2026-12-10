@@ -8,7 +8,8 @@
 // the same chip and per-team switch as the team's received rules. On the
 // host, a change a teammate (or their AI tool) offers to a shared skill is
 // a tile too (UX-SKILL-SHARE-4): its tab shows each file now and after, with
-// Accept and Not now.
+// Accept and Not now. Once accepted, the owner's skill says whose change the
+// team's copy holds, and Update asks before replacing it.
 import { useEffect, useState, type ReactNode } from "react";
 import { X } from "@phosphor-icons/react";
 import { Button } from "../settings/primitives";
@@ -18,6 +19,7 @@ import { useTranslation } from "react-i18next";
 import {
   TEAM_RULES_EVERYONE, TeamRulesShareError, teamSkillsDecide, teamSkillsShare, teamSkillsShared, teamSkillsUnshare,
   type TeamRulesReceived, type TeamRulesReceivedSkill, type TeamRulesReceivedTeam, type TeamSkillFileChange, type TeamSkillHostOffer, type TeamSkillsSharedRow,
+  type TeamSkillTeammateChange,
 } from "../../../lib/tauri";
 import { confirmAction } from "../../../lib/confirmAction";
 import { CommandText } from "../../../web/CommandText";
@@ -25,7 +27,7 @@ import { DetailReadingFrame } from "../DetailLayout";
 import { useTeamStatus } from "../sharing/team";
 import { ReceivedEverywhereSwitch } from "./ReceivedEverywhereSwitch";
 import { skillBodyText } from "./RulesNeedYou";
-import { offeredBy, ReceivedStateLines, receivedUpdated, useReceivedTeamRules } from "./RulesStoreList";
+import { offeredBy, ReceivedStateLines, receivedUpdated, receivedWhen, useReceivedTeamRules } from "./RulesStoreList";
 import { ShareRuleDialog, teamPlace } from "./ShareRuleDialog";
 import { TileMarkdown } from "./TileMarkdown";
 import { matchesQuery } from "./TileSearch";
@@ -75,6 +77,16 @@ export function useHostTeamSkills(enabled: boolean): { hosting: boolean; team: s
     spaces: hosting ? [...host.data?.spaces ?? []].sort((a, b) => a.localeCompare(b)) : [],
     failed: hosting && shared.isError && shared.data === undefined,
   };
+}
+
+/** The line in the owner's skill tab that the team's copy holds a
+ *  teammate's accepted change: who, and when it was accepted. */
+export function teammateChangeLine(t: TFunction, language: string | undefined, change: TeamSkillTeammateChange): string {
+  const when = receivedWhen(t, language, change.accepted_at) ?? t("rulesSetup.store.teamSkill.teammate.earlier");
+  const name = change.author_name?.trim();
+  const ai = change.by_ai_tool === true;
+  return name ? t(ai ? "rulesSetup.store.teamSkill.teammate.lineAi" : "rulesSetup.store.teamSkill.teammate.line", { name, when })
+    : t(ai ? "rulesSetup.store.teamSkill.teammate.lineAiNoName" : "rulesSetup.store.teamSkill.teammate.lineNoName", { when });
 }
 
 /** A tile on the Skills page for a team's skill: one a team shared that
@@ -155,7 +167,7 @@ type Notice = { readonly text: string; readonly refused: boolean; readonly undo?
 /** The owner's share, update and stop for one skill, in its tab. `held`:
  *  the owner holds the skill (one they no longer hold can only be taken back). */
 export function useTeamSkillShare(name: string, held: boolean) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const client = useQueryClient();
   const host = useHostTeamSkills(true);
   const row = host.rows?.find((item) => item.name === name);
@@ -169,8 +181,8 @@ export function useTeamSkillShare(name: string, held: boolean) {
     try { await work(); } finally { setBusy(false); }
   };
   /** Sends the owner's current copy to `space`; what it did, in words. */
-  const shareTo = async (space: string): Promise<Notice> => {
-    const answer = await teamSkillsShare(name, space);
+  const shareTo = async (space: string, replace = false): Promise<Notice> => {
+    const answer = await teamSkillsShare(name, space, replace);
     await reread();
     const place = teamPlace(t, space);
     if (answer.outcome === "updated") return { text: t("rulesSetup.store.teamSkill.updated", { name, place }), refused: false };
@@ -183,9 +195,13 @@ export function useTeamSkillShare(name: string, held: boolean) {
       } catch (error) { setNotice({ text: teamSkillRefusal(t, error, name, space), refused: true }); }
     }) };
   };
-  const update = (space: string) => run(async () => {
+  /** Sends the owner's copy again; over a teammate's accepted change only
+   *  after the owner confirms Replace. */
+  const update = (space: string, replacing: boolean) => run(async () => {
     setNotice(null);
-    try { setNotice(await shareTo(space)); } catch (error) { setNotice({ text: teamSkillRefusal(t, error, name, space), refused: true }); void reread(); }
+    if (replacing && !await confirmAction(t("rulesSetup.store.teamSkill.teammate.replaceConfirm", { name }),
+      { confirm: t("rulesSetup.store.teamShare.replace"), cancel: t("common.cancel"), tone: "neutral" })) return;
+    try { setNotice(await shareTo(space, replacing)); } catch (error) { setNotice({ text: teamSkillRefusal(t, error, name, space), refused: true }); void reread(); }
   });
   const stop = (space: string) => run(async () => {
     setNotice(null);
@@ -221,11 +237,15 @@ export function useTeamSkillShare(name: string, held: boolean) {
   const chip = row ? teamSkillChip(t, host.team, row.space) : undefined;
   // A change made in an AI tool's folder does not reach the team by itself:
   // the line says so, and one press sends the owner's copy now.
-  const changed = !!row && held && row.changed_since_shared === true;
-  const notes: ReactNode = changed ? <p className="rules-received-line" role="note">{t("rulesSetup.store.teamSkill.changedLine")}</p>
+  // A teammate's change the owner accepted: the team's copy is not the
+  // owner's, whether or not the owner changed their own since.
+  const teammate = row && held ? row.teammate_change ?? undefined : undefined;
+  const changed = !!row && held && (row.changed_since_shared === true || !!teammate);
+  const notes: ReactNode = teammate ? <p className="rules-received-line" role="note">{teammateChangeLine(t, i18n.resolvedLanguage, teammate)}</p>
+    : changed ? <p className="rules-received-line" role="note">{t("rulesSetup.store.teamSkill.changedLine")}</p>
     : row && !held ? <p className="rules-received-line" role="note">{t("rulesSetup.store.teamSkill.notHeldLine")}</p> : null;
   const actions: ReactNode = <>
-    {changed && <button type="button" className="find-skills-link-button" disabled={busy} onClick={() => void update(row.space)}>{t("rulesSetup.store.teamSkill.update")}</button>}
+    {changed && <button type="button" className="find-skills-link-button" disabled={busy} onClick={() => void update(row.space, !!teammate)}>{t("rulesSetup.store.teamSkill.update")}</button>}
     {/* Once shared, Update and Stop cover every case: Share would send the same copy to the same place. */}
     {held && !row && <button type="button" className="find-skills-link-button" disabled={busy} onClick={() => { setNotice(null); setDialog(true); }}>{t("rulesSetup.store.teamShare.action")}</button>}
     {row && <button type="button" className="find-skills-link-button" disabled={busy} onClick={() => void stop(row.space)}>{t("rulesSetup.store.teamShare.stop")}</button>}
@@ -296,7 +316,8 @@ export function useSkillOfferDecision(offer: TeamSkillHostOffer | undefined, onD
     void client.invalidateQueries({ queryKey: TEAM_SKILLS_SHARED_QUERY_KEY });
   };
   const stale = offer.stale === true;
-  const staleText = offer.by_owner === true ? t("rulesSetup.store.teamSkill.offer.staleOwner")
+  const staleText = offer.not_shared === true ? t("rulesSetup.store.teamSkill.offer.notShared", { name: offer.name })
+    : offer.by_owner === true ? t("rulesSetup.store.teamSkill.offer.staleOwner")
     : who ? t("rulesSetup.store.teamSkill.offer.stale", { name: who }) : t("rulesSetup.store.teamSkill.offer.staleNoName");
   const notes: ReactNode = stale ? <p className="rules-received-line" role="note">{staleText}</p> : null;
   const actions = <>

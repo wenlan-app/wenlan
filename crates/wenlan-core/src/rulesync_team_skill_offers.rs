@@ -266,7 +266,8 @@ pub fn member_skill_offer(
 }
 
 /// Writes one offer on page `id`; the same copy by the same member on the
-/// same version answers the earlier one's id.
+/// same version, still waiting, answers the earlier one's id. One the
+/// owner already set aside is offered afresh, so the owner sees it again.
 fn write_offer(
     folder: &Path,
     id: &str,
@@ -285,17 +286,13 @@ fn write_offer(
     if check_offer(&offer, id).is_none() {
         return Err(validation("invalid team skill offer"));
     }
-    if let Some(existing) = version::read_page(folder, id)
-        .proposals
-        .get(id)
-        .into_iter()
-        .flatten()
-        .find(|old| {
-            old.meta.author == offer.meta.author
-                && old.meta.parent == offer.meta.parent
-                && old.meta.body_digest == offer.meta.body_digest
-        })
-    {
+    let history = version::read_page(folder, id);
+    if let Some(existing) = history.proposals.get(id).into_iter().flatten().find(|old| {
+        old.meta.author == offer.meta.author
+            && old.meta.parent == offer.meta.parent
+            && old.meta.body_digest == offer.meta.body_digest
+            && !already_decided(&history, id, &old.sha)
+    }) {
         return Ok(existing.sha.clone());
     }
     version::write_file(folder, member, version::PROPOSALS_DIR, id, &text).map(|(sha, _)| sha)
@@ -481,6 +478,8 @@ pub fn host_skill_offers(settings_path: &Path) -> Result<Vec<TeamSkillHostOffer>
                     continue;
                 };
                 let author = &proposal.meta.author;
+                // A skill no longer shared has no copy to compare with.
+                let not_shared = current.is_none();
                 all.push(TeamSkillHostOffer {
                     id: proposal.sha.clone(),
                     name: skill.name.clone(),
@@ -493,16 +492,14 @@ pub fn host_skill_offers(settings_path: &Path) -> Result<Vec<TeamSkillHostOffer>
                     by_ai_tool: author.kind == version::AuthorKind::Ai,
                     by_owner: author.kind == version::AuthorKind::Person
                         && author.member == owner.id,
-                    stale: current.is_none()
+                    stale: not_shared
                         || head.map(|head| head.sha.as_str()) != proposal.meta.parent.as_deref(),
+                    not_shared,
                     offered_at: proposal.meta.ts.clone(),
-                    changes: file_changes(
-                        current
-                            .as_ref()
-                            .map(|current| current.files.as_slice())
-                            .unwrap_or_default(),
-                        &skill.files,
-                    ),
+                    changes: current
+                        .as_ref()
+                        .map(|current| file_changes(&current.files, &skill.files))
+                        .unwrap_or_default(),
                 });
             }
         }

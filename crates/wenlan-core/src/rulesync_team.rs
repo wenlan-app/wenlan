@@ -1055,17 +1055,15 @@ pub(crate) fn write_proposal(
     let name = version::version_file_name(&version::sha256_hex(text.as_bytes()));
     let proposal = version::parse(&name, text.as_bytes())?;
     check_proposal(&proposal, id, member, text.as_bytes())?;
-    if let Some(existing) = version::read_page(folder, id)
-        .proposals
-        .get(id)
-        .into_iter()
-        .flatten()
-        .find(|old| {
-            old.meta.author == proposal.meta.author
-                && old.meta.parent == proposal.meta.parent
-                && old.meta.body_digest == proposal.meta.body_digest
-        })
-    {
+    // A matching offer the owner already decided does not stand in for this
+    // one: sent again after Not now, it waits for the owner afresh.
+    let history = version::read_page(folder, id);
+    if let Some(existing) = history.proposals.get(id).into_iter().flatten().find(|old| {
+        old.meta.author == proposal.meta.author
+            && old.meta.parent == proposal.meta.parent
+            && old.meta.body_digest == proposal.meta.body_digest
+            && !already_decided(&history, id, &old.sha)
+    }) {
         return Ok(existing.sha.clone());
     }
     version::write_file(folder, member, version::PROPOSALS_DIR, id, &text).map(|(sha, _)| sha)
@@ -3752,5 +3750,37 @@ mod member_rules_tests {
         let receipt = offer(None, "- Keep it shorter.\n")
             .unwrap_or_else(|error| panic!("offer refused: {error}"));
         assert_eq!(receipt.space, "Roadmap");
+    }
+
+    /// The same offer sent again while it waits is the same one; sent again
+    /// after the owner chose Not now, it is a fresh offer the owner sees.
+    #[test]
+    fn ux_rule_share_5_resent_after_not_now_waits_again() {
+        let t = team();
+        t.share(SPACE, "Writing");
+        let member = t.reader();
+        let base = t.read_as(&member).scopes[0].revision.clone();
+        let reader = t.library.reader(&member.id, None).unwrap();
+        let offer = TeamRulesOffer {
+            space: SPACE.into(),
+            base: Some(base),
+            markdown: "## Writing\n- Keep it shorter.\n".into(),
+            by_ai_tool: false,
+        };
+        let send =
+            || member_offer(&t.settings, &reader, &offer, version::AuthorKind::Person).unwrap();
+        let first = send();
+        assert_eq!(
+            send().id,
+            first.id,
+            "the same waiting offer again is the same one"
+        );
+        decide_local_proposal(&t.settings, &first.id, false).unwrap();
+        assert!(host_proposals(&t.settings).unwrap().is_empty());
+        let again = send();
+        assert_ne!(again.id, first.id);
+        let waiting = host_proposals(&t.settings).unwrap();
+        assert_eq!(waiting.len(), 1);
+        assert_eq!(waiting[0].proposal.id, again.id);
     }
 }

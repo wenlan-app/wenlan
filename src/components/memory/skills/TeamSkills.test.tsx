@@ -303,11 +303,51 @@ describe("UX-SKILL-SHARE-4: the owner answers a change offered to a shared skill
   });
 });
 
+describe("UX-SKILL-SHARE-4: the owner's skill after a teammate's change was accepted", () => {
+  /** The owner's list, with the team's copy of code-review holding Amy's accepted change. */
+  const withTeammateChange: Answer = (command, _args, next) => command === "team_skills_shared"
+    ? Promise.resolve(next() as Promise<{ skills: { name: string }[] }>).then((shared) => ({ ...shared,
+      skills: shared.skills.map((row) => row.name === "code-review"
+        ? { ...row, teammate_change: { author_name: "Amy", accepted_at: new Date(Date.now() - 2 * 86_400_000).toISOString() } } : row) }))
+    : undefined;
+
+  it("UX-SKILL-SHARE-4: the tile and tab say whose change the team's copy has, and Update asks Replace before sending", async () => {
+    const { confirmAction } = await import("../../../lib/confirmAction");
+    mount("ownerteamskills", withTeammateChange);
+    const tile = await skillTiles().findByRole("button", { name: "Open code-review" });
+    await waitFor(() => expect(tagsOf(tile)).toEqual(["Team: Harbor · Roadmap only", "Team has a teammate’s change"]));
+    const tab = await openTab("Open code-review");
+    expect(await within(tab).findByText(/^The team’s copy has Amy’s change, accepted .+, so it differs from your own skill\. Your own skill stays as it is\.$/)).toBeInTheDocument();
+    expect(within(tab).queryByText(/team still has your earlier copy/)).toBeNull();
+    vi.mocked(confirmAction).mockClear();
+    vi.mocked(confirmAction).mockResolvedValueOnce(false);
+    await userEvent.click(within(tab).getByRole("button", { name: "Update the team’s copy" }));
+    expect(vi.mocked(confirmAction).mock.calls[0]).toEqual([
+      "Replace the team’s copy of “code-review” with your own? The team’s copy has a teammate’s change you accepted, and teammates lose it at their next sync. This can’t be undone.",
+      expect.objectContaining({ confirm: "Replace" })]);
+    expect(calls("team_skills_share")).toEqual([]);
+    await userEvent.click(within(tab).getByRole("button", { name: "Update the team’s copy" }));
+    expect(calls("team_skills_share")).toEqual([{ name: "code-review", space: "Roadmap", replace: true }]);
+  });
+
+  it("UX-SKILL-SHARE-4: an offer on a skill no longer shared says so, lists no files, and can only be set aside", async () => {
+    mount("ownerteamskills", (command, _args, next) => command === "team_skills_shared"
+      ? Promise.resolve(next() as Promise<{ offers: { name: string }[] }>).then((shared) => ({ ...shared,
+        offers: shared.offers.map((offer) => offer.name === "code-review" ? { ...offer, stale: true, not_shared: true, changes: [] } : offer) }))
+      : undefined);
+    const tab = await openTab("Open Change to code-review, Team: Harbor · Roadmap only");
+    expect(within(tab).getByText("“code-review” is no longer shared with the team, so this change can’t be accepted. Choose Not now to clear it.")).toBeInTheDocument();
+    expect(within(tab).queryByRole("heading", { level: 2 })).toBeNull();
+    expect(within(tab).queryByRole("button", { name: "Accept" })).toBeNull();
+    expect(within(tab).getByRole("button", { name: "Not now" })).toBeInTheDocument();
+  });
+});
+
 describe("UX-SKILL-SHARE-3: refusal sentences", () => {
   it("UX-SKILL-SHARE-3: each refusal code reads as its fixed sentence in every language, and an unknown one as the daemon's", async () => {
     const t = i18n.t.bind(i18n);
     const codes = ["not_your_skill", "one_tool_only", "one_space_only", "bad_name", "no_skill_md", "runnable_file", "not_text", "unsafe_path", "hidden_text",
-      "extra_settings", "front_matter", "looks_like_key", "too_large", "not_team_space", "shared_elsewhere", "not_shared", "place_full", "unreadable", "only_person", "no_team"];
+      "extra_settings", "front_matter", "looks_like_key", "too_large", "not_team_space", "shared_elsewhere", "not_shared", "place_full", "unreadable", "teammate_change", "only_person", "no_team"];
     for (const language of ["en", "zh-Hans", "zh-Hant"]) {
       await i18n.changeLanguage(language);
       for (const code of codes) {

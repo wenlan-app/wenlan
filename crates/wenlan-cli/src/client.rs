@@ -2237,10 +2237,13 @@ impl WenlanClient {
     }
 
     /// POST /api/team/skills/share (with `space`) or /unshare (without).
+    /// `replace`: the person said yes to replacing a team's copy that holds
+    /// a teammate's accepted change.
     pub(crate) async fn team_skills_share(
         &self,
         name: &str,
         space: Option<&str>,
+        replace: bool,
     ) -> Result<wenlan_types::team::TeamSkillShareAnswer> {
         let action = if space.is_some() { "share" } else { "unshare" };
         let mut url = reqwest::Url::parse(&self.base_url).context("parsing the daemon URL")?;
@@ -2253,6 +2256,7 @@ impl WenlanClient {
             &wenlan_types::team::TeamSkillShareRequest {
                 name: name.into(),
                 space: space.map(Into::into),
+                replace,
             },
             None,
             true,

@@ -16,7 +16,8 @@ use anyhow::{bail, ensure, Result};
 use clap::Subcommand;
 use wenlan_types::team::{
     TeamProjectSkillFile, TeamSkillHostOffer, TeamSkillOfferAnswer, TeamSkillOfferCode,
-    TeamSkillOfferOutcome, TeamSkillOfferRequest, TeamSkillShareAnswer, TeamSkillsShared,
+    TeamSkillOfferOutcome, TeamSkillOfferRequest, TeamSkillShareAnswer, TeamSkillTeammateChange,
+    TeamSkillsShared,
 };
 
 use crate::client::WenlanClient;
@@ -146,16 +147,23 @@ pub async fn run(
             } else {
                 space.unwrap_or_else(|| EVERYONE.to_string())
             };
-            let question = format!(
-                "Share your skill \"{}\" with the team {}? Teammates get it right away, with no review step. Your own copy stays as it is.",
-                one_line(&skill),
-                place(&space)
-            );
+            // A team's copy that holds a teammate's accepted change is
+            // replaced only after the person says yes to that.
+            let teammate = client.team_skills_shared().await.ok().and_then(|shared| {
+                shared
+                    .skills
+                    .into_iter()
+                    .find(|row| row.name == skill)
+                    .and_then(|row| row.teammate_change)
+            });
+            let question = share_question(&skill, &space, teammate.as_ref());
             if !person_says_yes(&mut io::stdin().lock(), &mut io::stdout(), &question)? {
                 println!("Nothing changed.");
                 return Ok(());
             }
-            let answer = client.team_skills_share(&skill, Some(&space)).await?;
+            let answer = client
+                .team_skills_share(&skill, Some(&space), teammate.is_some())
+                .await?;
             finish(format, &answer)
         }
         TeamSkillsCmd::Unshare { skill } => {
@@ -167,7 +175,7 @@ pub async fn run(
                 println!("Nothing changed.");
                 return Ok(());
             }
-            let answer = client.team_skills_share(&skill, None).await?;
+            let answer = client.team_skills_share(&skill, None, false).await?;
             finish(format, &answer)
         }
         TeamSkillsCmd::Offer {
@@ -227,7 +235,7 @@ pub async fn run(
             match format {
                 ResolvedFormat::Json => print_json(&decided)?,
                 ResolvedFormat::Table if decided.accepted => println!(
-                    "Accepted. The team's copy of \"{}\" is the offered one; teammates get it at their next sync.",
+                    "Accepted. The team's copy of \"{}\" is the offered one; teammates get it at their next sync. Your own skill stays as it is.",
                     one_line(&decided.name)
                 ),
                 ResolvedFormat::Table => {
@@ -395,6 +403,12 @@ fn who_offers(offer: &TeamSkillHostOffer) -> String {
 
 /// Why a stale offer cannot be accepted, and what to do instead.
 fn stale_note(offer: &TeamSkillHostOffer) -> String {
+    if offer.not_shared {
+        return format!(
+            "\"{}\" is no longer shared with the team, so this change can't be accepted: choose Not now to clear it.",
+            one_line(&offer.name)
+        );
+    }
     if offer.by_owner {
         return "The team's copy changed after you made this change: choose Not now and share your copy again.".to_string();
     }
@@ -439,6 +453,48 @@ fn describe_offer_change(offer: &TeamSkillHostOffer) -> String {
         }
     }
     out
+}
+
+/// "a change from Amy", "a change from Amy's AI tool", or a teammate's.
+fn teammate_words(change: &TeamSkillTeammateChange) -> String {
+    match (change.author_name.as_deref(), change.by_ai_tool) {
+        (Some(name), true) => format!("a change from {}'s AI tool", one_line(name)),
+        (Some(name), false) => format!("a change from {}", one_line(name)),
+        (None, true) => "a change from a teammate's AI tool".to_string(),
+        (None, false) => "a teammate's change".to_string(),
+    }
+}
+
+/// " on 2026-12-10", from the time the owner accepted it.
+fn accepted_on(change: &TeamSkillTeammateChange) -> String {
+    change
+        .accepted_at
+        .get(..10)
+        .filter(|day| {
+            day.bytes()
+                .all(|byte| byte.is_ascii_digit() || byte == b'-')
+        })
+        .map(|day| format!(" on {day}"))
+        .unwrap_or_default()
+}
+
+/// The one question `share` asks: over a teammate's accepted change it
+/// asks to replace it.
+fn share_question(skill: &str, space: &str, teammate: Option<&TeamSkillTeammateChange>) -> String {
+    match teammate {
+        Some(change) => format!(
+            "Replace the team's copy of \"{}\" {} with your own copy? It has {} you accepted{}, and teammates lose it at their next sync. This can't be undone.",
+            one_line(skill),
+            place(space),
+            teammate_words(change),
+            accepted_on(change)
+        ),
+        None => format!(
+            "Share your skill \"{}\" with the team {}? Teammates get it right away, with no review step. Your own copy stays as it is.",
+            one_line(skill),
+            place(space)
+        ),
+    }
 }
 
 fn finish(format: ResolvedFormat, answer: &TeamSkillShareAnswer) -> Result<()> {
@@ -498,18 +554,27 @@ fn describe_shared(shared: &TeamSkillsShared) -> String {
     for skill in &shared.skills {
         let name = one_line(&skill.name);
         out.push_str(&format!("\n{name} · {}\n", place(&skill.space)));
-        if skill.not_held {
+        let again = format!(
+            "wenlan team skills share {name} {}",
+            if skill.space == EVERYONE {
+                "--everywhere".to_string()
+            } else {
+                format!("--space \"{}\"", one_line(&skill.space))
+            }
+        );
+        if let Some(change) = skill.teammate_change.as_ref().filter(|_| !skill.not_held) {
+            out.push_str(&format!(
+                "  The team's copy has {} you accepted{}, so it differs from your own skill. Your own skill stays as it is. To replace the team's copy with yours: {again} (it asks first).\n",
+                teammate_words(change),
+                accepted_on(change)
+            ));
+        } else if skill.not_held {
             out.push_str(&format!(
                 "  You no longer have this skill; teammates still get the team's copy. Stop sharing it: wenlan team skills unshare {name}\n"
             ));
         } else if skill.changed_since_shared {
             out.push_str(&format!(
-                "  Changed since shared: run wenlan team skills share {name} {} to update the team's copy.\n",
-                if skill.space == EVERYONE {
-                    "--everywhere".to_string()
-                } else {
-                    format!("--space \"{}\"", one_line(&skill.space))
-                }
+                "  Changed since shared: run {again} to update the team's copy.\n"
             ));
         }
     }
@@ -536,6 +601,7 @@ mod tests {
             approved_at: None,
             changed_since_shared: changed,
             not_held: false,
+            teammate_change: None,
         }
     }
 
@@ -596,6 +662,46 @@ mod tests {
         );
         assert!(describe_answer(&answer("stopped"))
             .ends_with("wenlan team skills share ship --everywhere"));
+    }
+
+    /// After the owner accepted a teammate's change, `shared` says whose
+    /// change the team's copy has and that it differs from the owner's own
+    /// skill, also once the owner changed theirs; `share` then asks to
+    /// replace it.
+    #[test]
+    fn ux_skill_share_4_shared_names_an_accepted_teammate_change() {
+        let change = TeamSkillTeammateChange {
+            author_name: Some("Amy".into()),
+            by_ai_tool: true,
+            accepted_at: "2026-12-10T09:30:00+00:00".into(),
+        };
+        let mut ship = row("ship", EVERYONE, true);
+        ship.teammate_change = Some(change.clone());
+        let shared = TeamSkillsShared {
+            team: "Acme".into(),
+            skills: vec![ship],
+            offers: Vec::new(),
+        };
+        let said = describe_shared(&shared);
+        assert_eq!(
+            said,
+            "Team: Acme\n\nship · everywhere\n  The team's copy has a change from Amy's AI tool you accepted on 2026-12-10, so it differs from your own skill. Your own skill stays as it is. To replace the team's copy with yours: wenlan team skills share ship --everywhere (it asks first).\n"
+        );
+        assert!(!said.contains("earlier copy"), "{said}");
+        let question = share_question("ship", EVERYONE, Some(&change));
+        assert!(
+            question.starts_with("Replace the team's copy of \"ship\" everywhere with your own copy? It has a change from Amy's AI tool you accepted on 2026-12-10"),
+            "{question}"
+        );
+        assert!(share_question("ship", EVERYONE, None).starts_with("Share your skill"));
+        let unnamed = TeamSkillTeammateChange {
+            author_name: None,
+            by_ai_tool: false,
+            accepted_at: String::new(),
+        };
+        assert!(share_question("ship", "Roadmap", Some(&unnamed)).contains(
+            "in \"Roadmap\" with your own copy? It has a teammate's change you accepted, and"
+        ));
     }
 
     /// `offer` names a skill or an offer to take back, never both, and is
@@ -698,6 +804,7 @@ mod tests {
             by_ai_tool,
             by_owner,
             stale,
+            not_shared: false,
             offered_at: "t1".into(),
             changes: vec![wenlan_types::team::TeamSkillFileChange {
                 path: "SKILL.md".into(),

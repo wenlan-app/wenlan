@@ -120,6 +120,7 @@ pub(super) fn shared_at(
                     space: skill.space,
                     revision: skill.revision,
                     approved_at: skill.approved_at,
+                    teammate_change: skill.teammate_change,
                 }
             })
             .collect(),
@@ -138,11 +139,12 @@ pub(super) fn share_at(
     if !held.skills.contains_key(&request.name) && held.key_like.contains(&request.name) {
         return Err(share_error(skills::key_like_refusal(&request.name, space)));
     }
-    skills::share_skill(
+    skills::share_skill_replacing(
         settings,
         space,
         &request.name,
         held.skills.get(&request.name),
+        request.replace,
     )
     .map(answer)
     .map_err(share_error)

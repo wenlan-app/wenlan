@@ -455,4 +455,37 @@ async fn ux_skill_share_4_a_member_key_offers_a_skill_change_and_the_owner_accep
         rules.skill_offers[0].state,
         wenlan_types::team::TeamRulesOfferState::Accepted
     );
+
+    // The owner's list names Amy's accepted change; sharing the owner's own
+    // copy again is refused as `teammate_change` until the owner says
+    // replace, and then the team has the owner's copy again.
+    let own = crate::rulesync_routes::TeamHeld {
+        skills: [("ship".to_string(), held)].into(),
+        key_like: Default::default(),
+    };
+    let settings = h.settings();
+    let listed = crate::team_routes::skills::shared_at(settings, &own).unwrap();
+    let change = listed.skills[0].teammate_change.clone().expect("named");
+    assert_eq!(change.author_name.as_deref(), Some("Amy"));
+    assert!(change.by_ai_tool);
+    let request = |replace: bool| wenlan_types::team::TeamSkillShareRequest {
+        name: "ship".into(),
+        space: Some(rulesync_team::SPACE.into()),
+        replace,
+    };
+    match crate::team_routes::skills::share_at(settings, &own, &request(false)) {
+        Err(crate::error::ServerError::Structured { status, body }) => {
+            assert_eq!(status, StatusCode::CONFLICT);
+            assert_eq!(body["code"], "teammate_change", "{body}");
+        }
+        other => panic!("expected the teammate_change refusal, got {other:?}"),
+    }
+    let rules = read_rules(&h, &amy.key).await;
+    assert!(rules.skill_scopes[0].skills[0].files[0]
+        .text
+        .contains("tag, then ship"));
+    let replaced = crate::team_routes::skills::share_at(settings, &own, &request(true)).unwrap();
+    assert_eq!(replaced.outcome, "updated");
+    let listed = crate::team_routes::skills::shared_at(settings, &own).unwrap();
+    assert!(listed.skills[0].teammate_change.is_none());
 }

@@ -687,4 +687,74 @@ mod offer_tests {
         assert_eq!(taken.name, "ship");
         assert!(host_skill_offers(&t.settings).unwrap().is_empty());
     }
+
+    /// After the owner accepts a teammate's change, the owner's list says
+    /// whose change the team's copy holds, also after the owner's own next
+    /// edit; sharing again replaces it only when the owner said yes, and
+    /// then the line is gone.
+    #[test]
+    fn ux_skill_share_4_accepted_change_is_named_and_replaced_only_on_yes() {
+        let t = team();
+        let amy = t.reader();
+        share_skill(&t.settings, SPACE, "ship", Some(&ship())).unwrap();
+        let shared = |t: &Team| host_shared_skills(&t.settings).unwrap().1;
+        assert!(shared(&t)[0].teammate_change.is_none());
+        let base = t.read_as(&amy).skill_scopes[0].skills[0].revision.clone();
+        let sent = t
+            .offer_as(&amy, &offer("ship", &base, &[("SKILL.md", CHANGED)], true))
+            .unwrap();
+        host_decide_skill_offer(&t.settings, &sent.id, true).unwrap();
+        let change = shared(&t)[0].teammate_change.clone().expect("named");
+        assert_eq!(change.author_name.as_deref(), Some("Reader"));
+        assert!(change.by_ai_tool);
+        assert!(!change.accepted_at.is_empty());
+
+        // The owner's next edit leaves the team's copy, and the line, as
+        // they were.
+        let edited = held(&[("SKILL.md", &SKILL_MD.replace("then ship", "then ship now"))]);
+        assert_eq!(
+            follow_person_edit(&t.settings, "ship", Some(&edited)).unwrap(),
+            None
+        );
+        assert!(shared(&t)[0].teammate_change.is_some());
+        assert_eq!(
+            t.refusal(SPACE, "ship", Some(&edited)),
+            SkillRefusal::TeammateChange
+        );
+        assert!(t.read_as(&amy).skill_scopes[0].skills[0].files[0]
+            .text
+            .contains("tag, then ship"));
+
+        let replaced =
+            share_skill_replacing(&t.settings, SPACE, "ship", Some(&edited), true).unwrap();
+        assert_eq!(replaced.outcome, "updated");
+        assert!(shared(&t)[0].teammate_change.is_none());
+        assert!(t.read_as(&amy).skill_scopes[0].skills[0].files[0]
+            .text
+            .contains("then ship now"));
+    }
+
+    /// Sending the same copy again after Not now is a fresh offer the owner
+    /// sees; a stale offer on a skill no longer shared lists no files.
+    #[test]
+    fn ux_skill_share_4_resent_after_not_now_waits_again() {
+        let t = team();
+        let amy = t.reader();
+        share_skill(&t.settings, SPACE, "ship", Some(&ship())).unwrap();
+        let base = t.read_as(&amy).skill_scopes[0].skills[0].revision.clone();
+        let copy = offer("ship", &base, &[("SKILL.md", CHANGED)], false);
+        let first = t.offer_as(&amy, &copy).unwrap();
+        host_decide_skill_offer(&t.settings, &first.id, false).unwrap();
+        assert!(host_skill_offers(&t.settings).unwrap().is_empty());
+        let again = t.offer_as(&amy, &copy).unwrap();
+        assert_ne!(again.id, first.id);
+        let listed = host_skill_offers(&t.settings).unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].id, again.id);
+
+        unshare_skill(&t.settings, "ship").unwrap();
+        let listed = host_skill_offers(&t.settings).unwrap();
+        assert!(listed[0].stale && listed[0].not_shared);
+        assert!(listed[0].changes.is_empty());
+    }
 }
