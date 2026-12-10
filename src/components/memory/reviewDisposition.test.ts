@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { ReviewItem } from "./useReviewQueue";
-import { isActionableReviewItem } from "./reviewDisposition";
+import { REVIEW_DECISION_ACTIONS, isActionableReviewItem } from "./reviewDisposition";
 import { reviewApproveBlocked, reviewDismissBlocked } from "./ReviewDialog";
 
 const revision: ReviewItem = {
@@ -54,27 +56,41 @@ describe("isActionableReviewItem", () => {
     })).toBe(false);
   });
 
-  it("never admits housekeeping kinds: found by Wenlan, not decisions", () => {
-    const matching: ReviewItem = {
-      kind: "refinement",
-      id: "repair-1",
-      action: "lint_repair_review",
-      sourceIds: ["memory-1"],
+  it("admits the Source repair review a pending repair is bound to", () => {
+    const repair: ReviewItem = {
+      kind: "refinement", id: "repair-1", action: "lint_repair_review", sourceIds: ["memory-1"],
       payload: {
-        action: "lint_repair_review",
-        check_id: "check-1",
-        occurrence_digest: "occurrence",
-        owner_binding_digest: "owner",
-        issue: "Review this source",
-        choices: ["Keep", "Remove"],
+        action: "lint_repair_review", check_id: "check-1", occurrence_digest: "occurrence",
+        owner_binding_digest: "owner", issue: "Review this source", choices: ["Keep", "Remove"],
         suggested_research_queries: [],
       },
-      confidence: 1,
-      timestampMs: null,
+      confidence: 1, timestampMs: null,
     };
-    expect(isActionableReviewItem(matching)).toBe(false);
-    expect(isActionableReviewItem({ ...matching, action: "entity_merge", payload: null })).toBe(false);
-    expect(isActionableReviewItem({ ...matching, action: "vocab_promote", payload: null })).toBe(false);
+    expect(isActionableReviewItem(repair)).toBe(true);
+    expect(isActionableReviewItem({ ...repair, payload: null })).toBe(false);
+  });
+
+  it("never admits found-not-applied kinds, even with a valid payload", () => {
+    const merge: ReviewItem = {
+      kind: "refinement", id: "m-1", action: "entity_merge", sourceIds: ["e-new", "e-old"],
+      payload: { action: "entity_merge", new_id: "e-new", existing_id: "e-old", similarity: 0.9 } as never,
+      confidence: 0.9, timestampMs: null,
+    };
+    expect(reviewApproveBlocked(merge)).toBe(false);
+    expect(isActionableReviewItem(merge)).toBe(false);
+    for (const action of ["vocab_promote", "suggest_entity", "dedup_merge", "cross_space_discovery"] as const) {
+      expect(isActionableReviewItem({ ...merge, action, payload: null })).toBe(false);
+    }
+  });
+
+  it("keeps its decision kinds equal to the daemon's is_review_decision list", () => {
+    const source = readFileSync(
+      join(__dirname, "../../../crates/wenlan-types/src/responses.rs"), "utf8");
+    const body = /fn is_review_decision\(action: &str\) -> bool \{\s*matches!\(([^)]*)\)/u.exec(source)?.[1];
+    if (!body) throw new Error("is_review_decision not found in responses.rs");
+    const rust = [...body.matchAll(/"([a-z_]+)"/gu)].map(match => match[1]).sort();
+    expect(rust.length).toBeGreaterThan(0);
+    expect([...REVIEW_DECISION_ACTIONS].sort()).toEqual(rust);
   });
 
   it("leaves stale page refreshes actionable and rejects unsupported proposals", () => {

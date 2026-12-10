@@ -524,7 +524,7 @@ describe('refinery queue', () => {
 
     await expect(tauri.listRefinements(6)).resolves.toEqual(response);
 
-    expect(mockInvoke).toHaveBeenCalledWith('list_refinements', { limit: 6, include_found: false });
+    expect(mockInvoke).toHaveBeenCalledWith('list_refinements', { limit: 6, includeFound: false });
   });
 
   it('accepts and rejects daemon refinery proposals by id', async () => {

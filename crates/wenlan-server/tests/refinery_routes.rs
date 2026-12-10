@@ -145,6 +145,7 @@ async fn list_queue_leaves_housekeeping_out_by_default() {
     let (app, _tmp, db) = test_app().await;
     seed_awaiting(&db, "hk_merge", "entity_merge", None, 0.86).await;
     seed_awaiting(&db, "hk_vocab", "vocab_promote", None, 0.9).await;
+    seed_awaiting(&db, "hk_cross", "cross_space_discovery", None, 0.8).await;
     seed_awaiting(&db, "real_page", "page_merge", None, 0.9).await;
 
     let count = |uri: &'static str| {
@@ -164,7 +165,7 @@ async fn list_queue_leaves_housekeeping_out_by_default() {
         }
     };
     assert_eq!(count("/api/refinery/queue").await, 1);
-    assert_eq!(count("/api/refinery/queue?include_found=true").await, 3);
+    assert_eq!(count("/api/refinery/queue?include_found=true").await, 4);
     assert_eq!(count("/api/refinery/queue?action=entity_merge").await, 1);
 }
 

@@ -442,7 +442,7 @@ export class TauriMockRuntime {
       case "list_set_aside_material": return { groups: [] };
       case "list_pending_revisions": return structuredClone(this.fixture.pendingRevisions ?? []);
       // Like the daemon: housekeeping Wenlan found is left out unless asked for.
-      case "list_refinements": return { proposals: structuredClone(this.refinements.filter((proposal) => optionalValue(args, "include_found") === true || !["entity_merge", "vocab_promote", "lint_repair_review"].includes(proposal.action))) };
+      case "list_refinements": return { proposals: structuredClone(this.refinements.filter((proposal) => optionalValue(args, "includeFound") === true || ["detect_contradiction", "relation_conflict", "page_merge", "page_keep_or_archive", "source_classification", "research_dispute"].includes(proposal.action) || (proposal.action === "lint_repair_review" && (proposal as { bound_repair?: boolean }).bound_repair !== false))) };
       case "accept_refinement": return this.resolveRefinement(args, true);
       case "reject_refinement": return this.resolveRefinement(args, false);
       case "list_entities_cmd": return this.listEntities(args);

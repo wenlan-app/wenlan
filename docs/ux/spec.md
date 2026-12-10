@@ -4111,21 +4111,28 @@ and wait for evidence that people need them.
 ## Review
 
 - **UX-REVIEW-1** `planned` Review lists only real decisions: two sources
-  that disagree, and anything else that needs the person's own yes. Housekeeping
-  Wenlan finds (fuzzy duplicate entity merges, new vocabulary terms, source
-  repair) is not a decision and has no safe Undo today, so it is not applied and
-  not asked. Activity lists it as found, not applied, where the person can
-  dismiss it. Wenlan applying it itself, with Undo, comes later and needs an Undo
-  that works first.
+  that disagree, a page to merge, keep or archive, a classification or research
+  dispute, and a Source repair a person must finish (the one a repair in
+  progress is bound to). Everything else Wenlan finds (fuzzy duplicate entity
+  merges, new vocabulary terms, entity and memory-duplicate suggestions,
+  cross-space links, other source repair) is not a decision and has no safe Undo
+  today, so it is not applied and not asked. Activity lists it as "found, not
+  applied", with a filter by kind (Duplicates, New terms, Source repair,
+  Related) and a search on what was found, where the person can dismiss each.
+  Wenlan applying it itself, with Undo, comes later and needs an Undo that
+  works first. One daemon rule decides which is which (`is_review_decision`).
   Maintainer 2026-12-09 18:03Z: "fix the second". Summary (not his words): move
   the housekeeping out of Review into Activity, apply nothing automatically.
 - **UX-REVIEW-2** `planned` Every count of what the person has to decide is
-  the same number: the Review header "N to decide", the "All" chip, Activity's
-  "ready for review" count, and the terminal and AI-tool listing of the queue
-  (the daemon queue leaves housekeeping out unless asked). Notes with a changed
-  source or code count too. The dialog's "3 of N" counts only the items the
-  dialog walks, so it is lower by the notes with a changed source, which are
-  decided on the note. There is no sidebar count.
+  the same number: the Review header "N to decide", the "All" chip, and
+  Activity's "ready for review" count (also in Settings, Diagnostics, and in
+  the AI-tool listing of the queue, which leaves what was found out unless it
+  names it). It counts the decisions, pending memory and note revisions, and
+  notes whose source note changed. Known gap, not yet equal: pages to refresh
+  and notes whose code changed count in Review only. There is no terminal
+  listing of the queue and no sidebar count. The dialog's "3 of N" counts only
+  the items the dialog walks, so it is lower by the notes with a changed source,
+  which are decided on the note.
   Summary of the maintainer's 2026-12-09 ask (not his words): the same number
   everywhere on one screen.
 

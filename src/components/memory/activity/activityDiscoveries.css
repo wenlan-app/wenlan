@@ -13,6 +13,17 @@
 .mem-activity-discoveries h4 { color: var(--mem-text); font: 500 14px/1.45 var(--mem-font-body); margin: 0 0 3px; }
 .mem-activity-discoveries ul { list-style: none; padding: 0; margin: 0; }
 .mem-activity-discoveries li { overflow-wrap: anywhere; min-width: 0; }
+.mem-activity-found-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 10px 0 6px; }
+.mem-activity-found-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.mem-activity-found-chip { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border: 0; border-radius: 999px; background: transparent; color: var(--mem-text-secondary); font: 500 13px/1.4 var(--mem-font-body); cursor: pointer; }
+.mem-activity-found-chip:hover { background: var(--mem-hover); color: var(--mem-text); }
+.mem-activity-found-chip[aria-pressed="true"] { background: var(--mem-hover); color: var(--mem-text); }
+.mem-activity-found-chip:focus-visible,
+.mem-activity-found-search:focus-visible { outline: 2px solid var(--mem-focus-ring); outline-offset: 2px; }
+.mem-activity-found-chip-count { font-size: 12px; font-weight: 400; color: var(--mem-text-secondary); }
+.mem-activity-found-search { flex: 1 1 200px; min-width: 0; max-width: 320px; padding: 4px 10px; border: 1px solid var(--mem-border); border-radius: var(--mem-r-4); background: transparent; color: var(--mem-text); font: 13px/1.5 var(--mem-font-body); }
+.mem-activity-found-none { display: none; padding: 12px 0; }
+.mem-activity-found ul:empty + .mem-activity-found-none { display: block; }
 .mem-activity-discovery-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; padding: 12px 0; }
 .mem-activity-discovery-row-copy { min-width: 0; flex: 1 1 auto; }
 .mem-activity-discoveries li > p { margin: 4px 0 8px; }

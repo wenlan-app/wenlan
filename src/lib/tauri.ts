@@ -5099,7 +5099,7 @@ export interface RejectRefinementResponse {
  * Wenlan found and did not apply (duplicate merges, new terms, source repair),
  * which Activity shows. */
 export async function listRefinements(limit?: number, includeFound = false): Promise<ListRefinementsResponse> {
-  return invoke("list_refinements", { limit: limit ?? null, include_found: includeFound });
+  return invoke("list_refinements", { limit: limit ?? null, includeFound });
 }
 
 export async function acceptRefinement(id: string, space?: string): Promise<AcceptRefinementResponse> {

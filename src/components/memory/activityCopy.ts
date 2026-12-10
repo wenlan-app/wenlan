@@ -471,8 +471,8 @@ export const hansActivityStatus = {
     ready_other: "{{count}} 条等待你审阅",
     notReady_one: "{{count}} 条尚未进入审阅",
     notReady_other: "{{count}} 条尚未进入审阅",
-    found_one: "{{count}} 条已找到，未套用",
-    found_other: "{{count}} 条已找到，未套用",
+    found_one: "{{count}} 条已发现，未应用",
+    found_other: "{{count}} 条已发现，未应用",
   },
   importHandoff_one:
     "已存入 {{count}} 条记忆，现在即可搜索。文澜会在后台继续整理。可在「动态」查看后续进度。",

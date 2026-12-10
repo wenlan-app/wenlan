@@ -229,6 +229,14 @@ describe("DistillReviewPanel", () => {
     expect(screen.queryByRole("button", { name: /look like the same entity/ })).toBeNull();
     expect(screen.queryByRole("heading", { name: "Merges & suggestions" })).toBeNull();
   });
+  it("keeps the Source repair review a pending repair is bound to in Review, so an interrupted repair can finish", async () => {
+    vi.mocked(listRefinements).mockResolvedValue({ proposals: [
+      { id: "lint_review_1", action: "lint_repair_review", source_ids: ["mem-1"], payload: { action: "lint_repair_review", check_id: "check-1", occurrence_digest: "d".repeat(64), owner_binding_digest: "o".repeat(64), issue: "A quote no longer matches.", choices: ["Keep"], suggested_research_queries: [] }, confidence: 1, created_at: "2026-11-06T00:00:00Z" },
+    ] } as unknown as Awaited<ReturnType<typeof listRefinements>>);
+    renderPanel();
+    expect(await screen.findByRole("heading", { name: "Source repair" })).toBeInTheDocument();
+    expect(await screen.findByText(/\d\+? to decide/)).toBeInTheDocument();
+  });
   it("loads the page review once on mount", async () => {
     const { client } = renderPanel();
 

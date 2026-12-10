@@ -64,7 +64,7 @@ const FILTER_ORDER: Exclude<ReviewFilterKey, "all">[] = [
   "conflicts",
   "pages",
   "classifications",
-  "memory",
+  "repairs",
 ];
 
 const FILTER_LABEL_KEYS = {
@@ -73,7 +73,7 @@ const FILTER_LABEL_KEYS = {
   conflicts: "review.filterConflicts",
   pages: "review.filterPages",
   classifications: "selectedSources.classificationTitle",
-  memory: "review.filterMemory",
+  repairs: "review.kindLintRepair",
 } as const;
 
 const panelTextStyle = {
@@ -640,7 +640,7 @@ export default function DistillReviewPanel({
     { key: "conflicts", title: t("review.sectionConflicts") },
     { key: "pages", title: t("review.sectionPages") },
     { key: "classifications", title: t("selectedSources.classificationTitle") },
-    { key: "memory", title: t("review.sectionRefinements") },
+    { key: "repairs", title: t("review.kindLintRepair") },
   ].map((section) => ({
     ...section,
     items: decisionItems.filter(

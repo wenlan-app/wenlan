@@ -45,7 +45,7 @@ test('suggestions retain local hide/restore, full sources and explicit dismiss',
  const row=panel.locator('li').filter({has:page.getByRole('heading',{name:'Weekend reading plan',exact:true})}).first();await row.getByRole('button',{name:tr.review.hide,exact:true}).click();await expect(panel.getByRole('heading',{name:'Weekend reading plan',exact:true})).toHaveCount(0);
  await panel.locator('.mem-activity-hidden-results > summary').click();await panel.getByRole('button',{name:tr.review.restore,exact:true}).click();await expect(panel.getByRole('heading',{name:'Weekend reading plan',exact:true})).toBeVisible();
  expect(runtime.calls().filter(c=>['accept_refinement','reject_refinement','redistill_page'].includes(c.command))).toEqual([]);
- await panel.getByRole('button',{name:tr.review.dismiss,exact:true}).click();await expect(panel.getByRole('heading',{name:tr.activityDiscoveries.crossSpace,exact:true})).toHaveCount(0);expect(runtime.calls().filter(c=>c.command==='reject_refinement')).toHaveLength(1);
+ await panel.locator('.mem-activity-found > summary').click();await panel.getByRole('button',{name:tr.review.dismiss,exact:true}).click();await expect(panel.getByRole('heading',{name:tr.activityDiscoveries.crossSpace,exact:true})).toHaveCount(0);expect(runtime.calls().filter(c=>c.command==='reject_refinement')).toHaveLength(1);
  await page.getByRole('button',{name:tr.knowledgeCheck.title,exact:true}).click();await expect(page.locator('.knowledge-check')).toBeVisible();
  expect(errors.pageErrors).toEqual([]);expect(errors.consoleErrors).toEqual([]);
 });
