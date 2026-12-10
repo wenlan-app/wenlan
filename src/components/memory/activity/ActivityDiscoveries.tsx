@@ -30,19 +30,10 @@ function foundKind(action: string): FoundKind {
   return "related";
 }
 
-const UUID_LABEL = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/iu;
-
-const PATH_LIKE = /^(?:[\\/]|~[\\/]|[A-Za-z]:[\\/])/u;
-
-/// A topic label the engine took from a file path or an id reads as the file's
-/// short name, or "Topic without a name" when nothing readable is left.
+/// The daemon only lists labels that read as topics (no ids, file names or
+/// tag codes), so a label is shown as it is; "Topic without a name" when blank.
 export function topicName(label: string, t: TFunction): string {
-  // Only a label that starts like a path is one: "CI/CD" is a topic. A source
-  // chunk id ("vault::/Users/me/notes/a.md::1") carries its path in the middle.
-  const trimmed = label.trim();
-  const path = PATH_LIKE.test(trimmed) ? trimmed : trimmed.split("::").map(part => part.trim()).find(part => PATH_LIKE.test(part));
-  const name = path ? path.split(/[\\/]/u).filter(Boolean).pop() ?? "" : trimmed;
-  return name && !UUID_LABEL.test(name) ? name : t("activityDiscoveries.untitledTopic");
+  return label.trim() || t("activityDiscoveries.untitledTopic");
 }
 
 function Finding({ item, query, onDismiss, dismissPending }: {
