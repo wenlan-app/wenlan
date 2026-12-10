@@ -193,7 +193,26 @@ fn is_id_part(part: &str) -> bool {
 /// a code reference is dropped whole (see `clauses`), then single ids that
 /// are left are taken out word by word.
 pub fn clean(text: &str) -> String {
-    strip_ids(&clauses(text))
+    let text = UUID.replace_all(text, "").into_owned();
+    let mut out = String::new();
+    for (body, term, after) in sentences(&text) {
+        let mut cleaned = strip_ids(&sentence_clauses(&body));
+        // Taking a reference out must not leave a hole ("on and", "the is"):
+        // a line kept as written beats a broken one.
+        if hole_count(&cleaned) > hole_count(&body) {
+            cleaned = body.trim().to_string();
+        }
+        if cleaned.trim().is_empty() {
+            continue;
+        }
+        out.push_str(&cleaned);
+        out.push_str(&term);
+        if after.is_empty() && !term.is_empty() && !matches!(term.as_str(), "。" | "！" | "？") {
+            out.push(' ');
+        }
+        out.push_str(&after);
+    }
+    out.trim().to_string()
 }
 
 fn strip_ids(text: &str) -> String {
@@ -275,11 +294,15 @@ fn strip_ids(text: &str) -> String {
 // ---- Clause level cleaning -------------------------------------------------
 // Keep in step with `clauses` in src/components/memory/space-detail/briefText.ts.
 
+/// A reference label always carries its number: "PR #12", "PR 12", "PR B",
+/// "PRs 12 and 13" (the whole run), "issue #5", "#1588". A bare "PR" is a word
+/// and is never a reference.
 static LABEL_REF: LazyLock<Regex> = LazyLock::new(|| {
     re(
-        r"\bPR\b(?:\s*#?(?:\d+|[A-Z]\b))?|\bPRs\s*#?\d+\b|(?i:\b(?:issues?|pull\s+requests?)\s*#\d+)|#\d{2,}\b",
+        r"\bPRs?\s*#?\d+(?:\s*(?:,|and|&)\s*#?\d+)*\b|\bPR\s*[A-Z]\b|\b(?:[Ii]ssues?|[Pp]ull\s+[Rr]equests?)\s*#\d+|#\d{2,}\b",
     )
 });
+static NON_SPACE: LazyLock<Regex> = LazyLock::new(|| re(r"\S+"));
 static KEYWORD_REF: LazyLock<Regex> = LazyLock::new(|| {
     re(r"(?i)\b((?:on\s+|in\s+)?)(branch|worktree|session|head|commit)[:\s]+(?:(`)[^`]+`|(\S+))")
 });
@@ -331,25 +354,62 @@ fn keyword_is_ref(caps: &Captures) -> bool {
     }
 }
 
-/// Whether a clause holds a PR or issue label, a number reference, a branch,
-/// worktree or session name, or an owner/name reference.
-fn has_code_ref(clause: &str) -> bool {
-    if LABEL_REF
-        .find_iter(clause)
-        .any(|m| !touches_cjk(clause, m.start(), m.end()))
-    {
-        return true;
+const TOKEN_PUNCT: &str = ",;:.!?()[]\"'";
+
+/// Where a clause holds a reference: a PR or issue label, a number reference,
+/// a branch, worktree or session name, or an owner/name reference.
+fn ref_spans(clause: &str) -> Vec<(usize, usize)> {
+    let mut spans = Vec::new();
+    for m in LABEL_REF.find_iter(clause) {
+        if !touches_cjk(clause, m.start(), m.end()) {
+            spans.push((m.start(), m.end()));
+        }
     }
-    if KEYWORD_REF.captures_iter(clause).any(|caps| {
+    for caps in KEYWORD_REF.captures_iter(clause) {
         let m = caps.get(0).expect("whole match");
-        keyword_is_ref(&caps) && !touches_cjk(clause, m.start(), m.end())
-    }) {
-        return true;
+        if keyword_is_ref(&caps) && !touches_cjk(clause, m.start(), m.end()) {
+            spans.push((m.start(), m.end()));
+        }
     }
-    clause.split_whitespace().any(|token| {
-        let token = token.trim_matches(|c: char| ",;:.!?()[]\"'".contains(c));
-        looks_like_branch(token)
-    })
+    for m in NON_SPACE.find_iter(clause) {
+        let token = m.as_str();
+        let trimmed = token.trim_matches(|c: char| TOKEN_PUNCT.contains(c));
+        if looks_like_branch(trimmed) {
+            let lead = token.len()
+                - token
+                    .trim_start_matches(|c: char| TOKEN_PUNCT.contains(c))
+                    .len();
+            spans.push((m.start() + lead, m.start() + lead + trimmed.len()));
+        }
+    }
+    spans
+}
+
+fn has_code_ref(clause: &str) -> bool {
+    !ref_spans(clause).is_empty()
+}
+
+/// What a clause that ends in its references still says: "Merged PR #12" is
+/// "Merged". None when a reference leads or sits mid-clause, or nothing
+/// readable is left.
+fn tail_remainder(clause: &str) -> Option<String> {
+    let spans = ref_spans(clause);
+    let first = spans.iter().map(|s| s.0).min()?;
+    let last = spans.iter().map(|s| s.1).max()?;
+    if clause[last..].chars().any(char::is_alphanumeric) {
+        return None;
+    }
+    // A prefix that ends on "on" or "for" lost its object with the reference.
+    let prefix = clause[..first]
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    let kept = trim_dangling(&prefix, true);
+    if kept == prefix && kept.chars().any(char::is_alphanumeric) {
+        Some(kept)
+    } else {
+        None
+    }
 }
 
 /// A branch name: "claude/x", or "owner/name" with a digit, "-" or "_"; never
@@ -361,15 +421,16 @@ fn looks_like_branch(token: &str) -> bool {
     let extension = token.rsplit_once('.').is_some_and(|(_, ext)| {
         (1..=5).contains(&ext.len()) && ext.chars().all(|c| c.is_ascii_alphabetic())
     });
-    if token.split('/').count() != 2 || extension || !looks_like_slash_ref(token) {
+    if token.split('/').count() != 2 || extension || !PART_SLASH_NAME.is_match(token) {
         return false;
     }
-    // Outside the "claude/" prefix and keyword contexts a slash word is a
-    // branch only with a stronger signal: a known prefix ("fix/x"), or a digit
-    // together with a "-" or "_" ("7xuanlu/low-disk-stop").
+    // A known prefix ("fix/x") is a branch whatever follows; otherwise a slash
+    // word is a branch only with a stronger signal: a digit together with a
+    // "-" or "_" ("7xuanlu/low-disk-stop").
     let first = token.split('/').next().unwrap_or("").to_ascii_lowercase();
     BRANCH_PREFIXES.contains(&first.as_str())
-        || (token.chars().any(|c| c.is_ascii_digit())
+        || (looks_like_slash_ref(token)
+            && token.chars().any(|c| c.is_ascii_digit())
             && token.chars().any(|c| matches!(c, '-' | '_')))
 }
 
@@ -555,7 +616,7 @@ fn clean_sentence(body: &str, trim_all: bool) -> Option<String> {
     for (index, (clause, flag)) in clauses.iter().zip(&flagged).enumerate() {
         let before_dropped = flagged.get(index + 1).copied().unwrap_or(false);
         let kept = if *flag {
-            String::new()
+            tail_remainder(&clause.text).unwrap_or_default()
         } else {
             trim_dangling(&clause.text, trim_all || before_dropped)
         };
@@ -610,29 +671,76 @@ fn clean_sentence(body: &str, trim_all: bool) -> Option<String> {
     Some(out.replace(" ,", ","))
 }
 
-/// A Brief line with every clause that holds a code reference dropped whole.
+/// One sentence with every clause that holds a code reference dropped whole.
 /// A sentence with nothing readable left keeps its own words with the
 /// references taken out, and never ends on a dangling word.
-fn clauses(text: &str) -> String {
-    let text = UUID.replace_all(text, "").into_owned();
-    let mut out = String::new();
-    for (body, term, after) in sentences(&text) {
-        let cleaned = match clean_sentence(&body, false) {
-            None => body.trim().to_string(),
-            Some(kept) if !kept.trim().is_empty() => kept,
-            Some(_) => clean_sentence(&strip_refs(&body), true).unwrap_or_default(),
-        };
-        if cleaned.trim().is_empty() {
-            continue;
-        }
-        out.push_str(&cleaned);
-        out.push_str(&term);
-        if after.is_empty() && !term.is_empty() && !matches!(term.as_str(), "。" | "！" | "？") {
-            out.push(' ');
-        }
-        out.push_str(&after);
+fn sentence_clauses(body: &str) -> String {
+    match clean_sentence(body, false) {
+        None => body.trim().to_string(),
+        Some(kept) if !kept.trim().is_empty() => kept,
+        Some(_) => clean_sentence(&strip_refs(body), true).unwrap_or_default(),
     }
-    out.trim().to_string()
+}
+
+const PREPOSITIONS: &[&str] = &[
+    "on", "in", "at", "to", "for", "with", "from", "by", "of", "into", "onto", "via", "about",
+    "out",
+];
+const ARTICLES: &[&str] = &["the", "a", "an"];
+const COPULAS: &[&str] = &["is", "was", "are", "were"];
+const CONJUNCTIONS: &[&str] = &["and", "or", "but"];
+const CLAUSE_STARTERS: &[&str] = &[
+    "which", "that", "before", "after", "because", "when", "while", "if", "so", "then",
+];
+/// Verbs that need an object; "opened and" with nothing between is a hole.
+const OBJECT_VERBS: &[&str] = &[
+    "built",
+    "pushed",
+    "shipped",
+    "merged",
+    "opened",
+    "landed",
+    "committed",
+    "deployed",
+    "released",
+    "based",
+    "rebased",
+    "branched",
+    "created",
+    "closed",
+    "fixed",
+    "checked",
+];
+
+/// How many places in `text` read as a word that needs an object followed by
+/// something that cannot be one ("on and", "the is", "for before", "is;").
+/// Compared before and after cleaning: only new holes count.
+fn hole_count(text: &str) -> usize {
+    let words: Vec<&str> = text.split_whitespace().collect();
+    let mut holes = 0;
+    for (i, raw) in words.iter().enumerate() {
+        let w = trim_word(raw).to_lowercase();
+        let punct_after = raw.ends_with([',', ';', ':', ')']);
+        let next = words.get(i + 1).map(|n| trim_word(n).to_lowercase());
+        let next_is = |list: &[&str]| next.as_deref().is_some_and(|n| list.contains(&n));
+        let is_prep = PREPOSITIONS.contains(&w.as_str());
+        let is_article = ARTICLES.contains(&w.as_str());
+        let is_copula = COPULAS.contains(&w.as_str());
+        holes += usize::from(
+            (is_prep || is_article)
+                && (punct_after
+                    || next.is_none()
+                    || next_is(PREPOSITIONS)
+                    || next_is(CONJUNCTIONS)
+                    || next_is(CLAUSE_STARTERS)
+                    || next_is(COPULAS))
+                || (is_copula
+                    && (i == 0 || punct_after || next.is_none() || next_is(CONJUNCTIONS)))
+                || (OBJECT_VERBS.contains(&w.as_str())
+                    && (next_is(CONJUNCTIONS) || next_is(&["for"]))),
+        );
+    }
+    holes
 }
 
 /// The first sentence of `text`, cleaned, cut at a word boundary to `max`

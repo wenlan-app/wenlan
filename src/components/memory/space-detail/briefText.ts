@@ -106,7 +106,8 @@ function dropIds(text: string): string {
     .replace(/\(\s*[,;]\s*/g, "(")
     .replace(/\s*[,;]\s*\)/g, ")")
     .replace(/([,;])(?:\s*[,;])+/g, "$1")
-    .replace(/^[\s,;:.-]+/, "");
+    .replace(/^[\s,;:.-]+/, "")
+    .replace(/[\s,;:]+$/, "");
 }
 
 const PR_NUMBER_RE = /\b(?:PRs?|pull\s+requests?|issues?)\s*#\d+|#\d{2,}\b/gi;
@@ -115,9 +116,13 @@ const PR_NUMBER_RE = /\b(?:PRs?|pull\s+requests?|issues?)\s*#\d+|#\d{2,}\b/gi;
 // Keep in step with `clauses` in crates/wenlan-core/src/brief_text.rs; both are
 // tested against briefText.fixtures.json.
 
-const PR_LABEL = "\\bPR\\b(?:\\s*#?(?:\\d+|[A-Z]\\b))?|\\bPRs\\s*#?\\d+\\b";
-const PR_LABEL_RE = new RegExp(PR_LABEL, "g");
-const NUMBER_LABEL_RE = /\b(?:issues?|pull\s+requests?)\s*#\d+|#\d{2,}\b/gi;
+/**
+ * A reference label always carries its number: "PR #12", "PR 12", "PR B",
+ * "PRs 12 and 13" (the whole run), "issue #5", "#1588". A bare "PR" is a word
+ * and is never a reference.
+ */
+const LABEL_SOURCE =
+  "\\bPRs?\\s*#?\\d+(?:\\s*(?:,|and|&)\\s*#?\\d+)*\\b|\\bPR\\s*[A-Z]\\b|\\b(?:[Ii]ssues?|[Pp]ull\\s+[Rr]equests?)\\s*#\\d+|#\\d{2,}\\b";
 const BARE_NUMBER_RE = /#\d+\b/g;
 const KEYWORD_REF_SOURCE = "\\b((?:on\\s+|in\\s+)?)(branch|worktree|session|head|commit)[:\\s]+(?:(`)[^`]+`|(\\S+))";
 const SLASH_TOKEN = /[\w.@-]+\/[\w./@-]*[\w@-]/g;
@@ -160,38 +165,75 @@ function keywordIsRef(match: RegExpMatchArray): boolean {
   }
 }
 
-function hasCodeRef(clause: string): boolean {
-  for (const re of [PR_LABEL_RE, NUMBER_LABEL_RE]) {
-    for (const m of clause.matchAll(new RegExp(re.source, re.flags.includes("g") ? re.flags : `${re.flags}g`))) {
-      const start = m.index ?? 0;
-      if (!touchesCjk(clause, start, start + m[0].length)) return true;
-    }
+const TOKEN_PUNCT = ",;:.!?()[]\"'";
+
+function trimTokenPunct(token: string): [string, number] {
+  let start = 0;
+  let end = token.length;
+  while (start < end && TOKEN_PUNCT.includes(token[start] as string)) start += 1;
+  while (end > start && TOKEN_PUNCT.includes(token[end - 1] as string)) end -= 1;
+  return [token.slice(start, end), start];
+}
+
+/** Where a clause holds a reference: a label, a number, a branch, worktree or session name, an owner/name. */
+function refSpans(clause: string): Array<[number, number]> {
+  const spans: Array<[number, number]> = [];
+  for (const m of clause.matchAll(new RegExp(LABEL_SOURCE, "g"))) {
+    const start = m.index ?? 0;
+    if (!touchesCjk(clause, start, start + m[0].length)) spans.push([start, start + m[0].length]);
   }
   for (const match of clause.matchAll(new RegExp(KEYWORD_REF_SOURCE, "gi"))) {
     const start = match.index ?? 0;
-    if (keywordIsRef(match) && !touchesCjk(clause, start, start + match[0].length)) return true;
+    if (keywordIsRef(match) && !touchesCjk(clause, start, start + match[0].length)) spans.push([start, start + match[0].length]);
   }
-  return clause.split(/\s+/).some((raw) => {
-    const token = raw.replace(/^[,;:.!?()[\]"']+|[,;:.!?()[\]"']+$/g, "");
-    return looksLikeBranch(token);
-  });
+  for (const m of clause.matchAll(/\S+/g)) {
+    const [token, lead] = trimTokenPunct(m[0]);
+    if (looksLikeBranch(token)) {
+      const start = (m.index ?? 0) + lead;
+      spans.push([start, start + token.length]);
+    }
+  }
+  return spans;
 }
 
-/** A branch name: "claude/x", or "owner/name" with a digit, "-" or "_"; never a file path or a URL. */
+function hasCodeRef(clause: string): boolean {
+  return refSpans(clause).length > 0;
+}
+
+/**
+ * What a clause that ends in its references still says: "Merged PR #12" is
+ * "Merged". null when a reference leads or sits mid-clause, or nothing
+ * readable is left.
+ */
+function tailRemainder(clause: string): string | null {
+  const spans = refSpans(clause);
+  if (spans.length === 0) return null;
+  const first = Math.min(...spans.map((s) => s[0]));
+  const last = Math.max(...spans.map((s) => s[1]));
+  if (/[\p{L}\p{N}]/u.test(clause.slice(last))) return null;
+  // A prefix that ends on "on" or "for" lost its object with the reference.
+  const prefix = clause.slice(0, first).split(/\s+/).filter(Boolean).join(" ");
+  const kept = trimDangling(prefix, true);
+  return kept === prefix && /[\p{L}\p{N}]/u.test(kept) ? kept : null;
+}
+
+/** A branch name: "claude/x", "fix/x", or "owner/name" with a digit and a "-" or "_"; never a file path or a URL. */
 function looksLikeBranch(token: string): boolean {
   if (/^claude\//i.test(token)) return true;
   const segments = token.split("/");
-  if (segments.length !== 2 || /\.[A-Za-z]{1,5}$/.test(token) || !looksLikeSlashRef(token)) return false;
-  // Outside the "claude/" prefix and keyword contexts a slash word is a branch
-  // only with a stronger signal: a known prefix ("fix/x"), or a digit together
-  // with a "-" or "_" ("7xuanlu/low-disk-stop").
-  return BRANCH_PREFIXES.has((segments[0] as string).toLowerCase()) || (/\d/.test(token) && /[-_]/.test(token));
+  if (segments.length !== 2 || /\.[A-Za-z]{1,5}$/.test(token) || !SLASH_PART.test(token)) return false;
+  // A known prefix ("fix/x") is a branch whatever follows; otherwise a slash
+  // word is a branch only with a stronger signal: a digit together with a
+  // "-" or "_" ("7xuanlu/low-disk-stop").
+  return (
+    BRANCH_PREFIXES.has((segments[0] as string).toLowerCase()) ||
+    (looksLikeSlashRef(token) && /\d/.test(token) && /[-_]/.test(token))
+  );
 }
 
 /** The text with every reference taken out of it, word by word. */
 function stripRefs(text: string): string {
-  let out = replaceUnlessCjk(baseClean(text), PR_LABEL_RE);
-  out = replaceUnlessCjk(out, new RegExp(NUMBER_LABEL_RE.source, "gi"));
+  let out = replaceUnlessCjk(baseClean(text), new RegExp(LABEL_SOURCE, "g"));
   out = replaceUnlessCjk(out, BARE_NUMBER_RE);
   out = replaceUnlessCjk(out, new RegExp(KEYWORD_REF_SOURCE, "gi"), (m) => (keywordIsRef(m) ? "" : m[0]));
   out = out.replace(SLASH_TOKEN, (token) => (looksLikeBranch(token) ? "" : token));
@@ -312,7 +354,7 @@ function cleanSentence(body: string, trimAll: boolean): string | null {
   let droppedLead = "";
   const keptClauses: number[] = [];
   clauses.forEach((clause, index) => {
-    const kept = flagged[index] ? "" : trimDangling(clause.text, trimAll || flagged[index + 1] === true);
+    const kept = flagged[index] ? (tailRemainder(clause.text) ?? "") : trimDangling(clause.text, trimAll || flagged[index + 1] === true);
     if (kept === "") {
       if (!droppedSince) droppedLead = clause.lead;
       droppedSince = true;
@@ -350,23 +392,53 @@ function cleanSentence(body: string, trimAll: boolean): string | null {
 }
 
 /**
- * A line with every clause that holds a code reference ("PR B", "#1588", a
- * branch name) dropped whole. A sentence with nothing readable left keeps its
- * own words with the references taken out, and never ends on a dangling word.
+ * One sentence with every clause that holds a code reference ("PR B", "#1588",
+ * a branch name) dropped whole. A sentence with nothing readable left keeps
+ * its own words with the references taken out, and never ends on a dangling word.
  */
-function clauses(raw: string): string {
-  const text = raw.replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, "");
-  let out = "";
-  for (const [body, term, after] of sentences(text)) {
-    let cleaned = cleanSentence(body, false);
-    if (cleaned === null) cleaned = body.trim();
-    else if (cleaned.trim() === "") cleaned = cleanSentence(stripRefs(body), true) ?? "";
-    if (cleaned.trim() === "") continue;
-    out += cleaned + term;
-    if (after === "" && term !== "" && !"。！？".includes(term)) out += " ";
-    out += after;
-  }
-  return out.trim();
+function sentenceClauses(body: string): string {
+  const cleaned = cleanSentence(body, false);
+  if (cleaned === null) return body.trim();
+  if (cleaned.trim() === "") return cleanSentence(stripRefs(body), true) ?? "";
+  return cleaned;
+}
+
+const PREPOSITIONS = ["on", "in", "at", "to", "for", "with", "from", "by", "of", "into", "onto", "via", "about", "out"];
+const ARTICLES = ["the", "a", "an"];
+const COPULAS = ["is", "was", "are", "were"];
+const CONJUNCTIONS = ["and", "or", "but"];
+const CLAUSE_STARTERS = ["which", "that", "before", "after", "because", "when", "while", "if", "so", "then"];
+/** Verbs that need an object; "opened and" with nothing between is a hole. */
+const OBJECT_VERBS = [
+  "built", "pushed", "shipped", "merged", "opened", "landed", "committed", "deployed", "released",
+  "based", "rebased", "branched", "created", "closed", "fixed", "checked",
+];
+
+/**
+ * How many places in `text` read as a word that needs an object followed by
+ * something that cannot be one ("on and", "the is", "for before", "is;").
+ * Compared before and after cleaning: only new holes count.
+ */
+function holeCount(text: string): number {
+  const words = text.split(/\s+/).filter(Boolean);
+  let holes = 0;
+  words.forEach((raw, i) => {
+    const w = trimWord(raw).toLowerCase();
+    const punctAfter = /[,;:)]$/.test(raw);
+    const nextWord = words[i + 1];
+    const next = nextWord === undefined ? null : trimWord(nextWord).toLowerCase();
+    const nextIs = (list: string[]) => next !== null && list.includes(next);
+    const needsObject = PREPOSITIONS.includes(w) || ARTICLES.includes(w);
+    if (
+      (needsObject &&
+        (punctAfter || next === null || nextIs(PREPOSITIONS) || nextIs(CONJUNCTIONS) || nextIs(CLAUSE_STARTERS) || nextIs(COPULAS))) ||
+      (COPULAS.includes(w) && (i === 0 || punctAfter || next === null || nextIs(CONJUNCTIONS))) ||
+      (OBJECT_VERBS.includes(w) && (nextIs(CONJUNCTIONS) || nextIs(["for"])))
+    ) {
+      holes += 1;
+    }
+  });
+  return holes;
 }
 
 /** A suggestion's text without the metadata lines an AI tool wrote into it ("Session: codex:01a15c34-..."). Display only. */
@@ -386,14 +458,27 @@ export function withoutMetadataLines(text: string): string {
  * its first sentence, the way UX-SPACE-2 says it shows.
  */
 export function readableBriefText(text: string, firstSentenceOnly = false): string {
-  return baseClean(clauses(text), firstSentenceOnly);
+  const input = text.replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, "");
+  let out = "";
+  for (const [body, term, after] of sentences(input)) {
+    let cleaned = baseClean(sentenceClauses(body));
+    // Taking a reference out must not leave a hole ("on and", "the is"): a
+    // line kept as written beats a broken one.
+    if (holeCount(cleaned) > holeCount(body)) cleaned = body.trim();
+    if (cleaned.trim() === "") continue;
+    out += cleaned + term;
+    if (after === "" && term !== "" && !"。！？".includes(term)) out += " ";
+    out += after;
+  }
+  out = out.trim();
+  // Clean first, then take the first sentence: an id is never half kept.
+  return firstSentenceOnly ? (out.split(SENTENCE_END)[0] ?? out).trim() : out;
 }
 
-function baseClean(text: string, firstSentenceOnly = false): string {
+function baseClean(text: string): string {
   // Clean first, then take the first sentence: an id is never half kept.
   const cleaned = dropDanglingVerbs(dropIds(dropVerbRefs(text))).replace(/^[\s,;:.-]+/, "");
-  const first = firstSentenceOnly ? (cleaned.trim().split(SENTENCE_END)[0] ?? cleaned) : cleaned;
-  return first
+  return cleaned
     // Only names that look like ids: the name after "on branch" or "in
     // worktree", a branch name holding "/", one in backticks, or a
     // "(session name-42)" note. A plain or hyphenated word

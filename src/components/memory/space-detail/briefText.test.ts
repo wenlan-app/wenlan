@@ -99,9 +99,11 @@ describe("clause level cleaning", () => {
     for (const [raw] of fixtures as Array<[string, string]>) {
       const out = r(raw);
       if (out === raw) continue;
-      expect(out).not.toMatch(/\bPR\b|#\d|\(\s*\)|,\s*,|\(\s|\s\)/);
+      expect(out).not.toMatch(/\bPRs?\s*#?\d|#\d|\(\s*\)|,\s*,|\(\s|\s\)/);
       // A clause kept as the writer wrote it ends the line as it did before.
       if (raw.trimEnd().endsWith(out)) continue;
+      // … and so does a line whose last words are the writer's own.
+      if (raw.trimEnd().endsWith(out.split(" ").slice(-3).join(" "))) continue;
       expect(out).not.toMatch(/\b(?:is|was|on|in|at|to|not|which|and|of)[.,;:]*$/i);
     }
   });
