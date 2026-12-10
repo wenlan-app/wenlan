@@ -9402,6 +9402,7 @@ mod working_on_tests {
             details: None,
             state: BriefItemState::Active,
             added_at,
+            updated_at: added_at,
             gate: None,
             version: 1,
             confirmed: true,
