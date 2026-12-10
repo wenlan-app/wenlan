@@ -361,7 +361,48 @@ def _require_base_proof_or_full_matrix(
         raise PromotionError(
             "candidate skipped the base proof but did not run the complete matrix"
         )
+    _require_base_failures_cleared(api, repository, base_sha, jobs)
     return "full-matrix"
+
+
+def _require_base_failures_cleared(
+    api: PromotionApi, repository: str, base_sha: str, candidate_jobs: list[dict]
+) -> None:
+    """A full-matrix candidate may land on a red base only if it passed every
+    job the base failed. Main runs lanes a Release PR's path filters never
+    select, so the candidate's own green run alone does not clear them."""
+    repository_info = _mapping(api.get_json(f"/repos/{repository}"), "repository metadata")
+    repository_id = _positive_int(repository_info.get("id"), "repository id")
+    run = _main_ci_run_for_sha(api, repository, repository_id, base_sha)
+    status = run.get("status")
+    if status in MAIN_CI_PENDING_STATUSES:
+        raise PromotionError(
+            f"base main CI run {run['id']} is still {status}; queue the release again after it finishes"
+        )
+    if status != "completed":
+        raise PromotionError(f"base main CI run has unknown status {status!r}")
+    if run.get("conclusion") == "success":
+        return
+    base_jobs = _source_run_jobs(api, repository, run)
+    failed = sorted(
+        str(job.get("name"))
+        for job in base_jobs
+        if job.get("conclusion") not in ("success", "skipped", "neutral")
+        and job.get("name") != "conclusion"
+    )
+    if not failed:
+        raise PromotionError(
+            f"base main CI run {run['id']} concluded {run.get('conclusion')!r} with no failed job to clear"
+        )
+    passed = {
+        job.get("name") for job in candidate_jobs if job.get("conclusion") == "success"
+    }
+    uncleared = [name for name in failed if name not in passed]
+    if uncleared:
+        raise PromotionError(
+            "base main CI failed jobs the release candidate did not pass: "
+            + ", ".join(uncleared)
+        )
 
 
 def _artifact_pages(api: PromotionApi, repository: str, name: str) -> list[dict]:
@@ -927,6 +968,30 @@ def _verify_main_ci_once(
     repository_id: int,
     main_sha: str,
 ) -> dict:
+    run = _main_ci_run_for_sha(api, repository, repository_id, main_sha)
+    run_id = run["id"]
+    status = run.get("status")
+    conclusion = run.get("conclusion")
+    if status in MAIN_CI_PENDING_STATUSES:
+        if conclusion is not None:
+            raise PromotionError("pending main CI run has a terminal conclusion")
+        raise PendingEvidence(f"main CI run {run_id} is {status}")
+    if status != "completed":
+        raise PromotionError(f"main CI run has unknown status {status!r}")
+    if conclusion != "success":
+        raise PromotionError(
+            f"main CI run {run_id} completed with conclusion {conclusion!r}"
+        )
+    return run
+
+
+def _main_ci_run_for_sha(
+    api: PromotionApi,
+    repository: str,
+    repository_id: int,
+    main_sha: str,
+) -> dict:
+    """The one identity-checked main push CI run for a SHA, in any state."""
     path = f"/repos/{repository}/actions/workflows/{CI_WORKFLOW_FILE}/runs"
     params = {"event": "push", "head_sha": main_sha, "per_page": 100}
     payload = _mapping(
@@ -978,19 +1043,6 @@ def _verify_main_ci_once(
     ):
         raise PromotionError("main CI control-plane identity mismatch")
     _positive_int(run.get("run_attempt"), "main CI run attempt")
-
-    status = run.get("status")
-    conclusion = run.get("conclusion")
-    if status in MAIN_CI_PENDING_STATUSES:
-        if conclusion is not None:
-            raise PromotionError("pending main CI run has a terminal conclusion")
-        raise PendingEvidence(f"main CI run {run_id} is {status}")
-    if status != "completed":
-        raise PromotionError(f"main CI run has unknown status {status!r}")
-    if conclusion != "success":
-        raise PromotionError(
-            f"main CI run {run_id} completed with conclusion {conclusion!r}"
-        )
     return run
 
 

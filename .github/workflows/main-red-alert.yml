@@ -4,7 +4,8 @@ name: Main red alert
 # 15 minutes after the merge and main stayed red for 18 hours while about 21
 # more PRs landed on top. After every finished CI run on main, this keeps one
 # "Main is red" issue in step with main: opened (or updated when different
-# jobs fail) on a failed run, closed on the next green run. Cancelled runs say
+# jobs fail) on a failed run, closed on the next green run. Only the newest
+# finished run on main counts. Cancelled runs say
 # nothing about main and are ignored. Opening this issue is by design
 # (AGENTS.md, "Git and release").
 
@@ -45,17 +46,22 @@ jobs:
         run: |
           set -euo pipefail
           title="Main is red"
-          number="$(gh api --method GET "repos/$GITHUB_REPOSITORY/issues" -f state=open -f per_page=100 \
+          bot="github-actions[bot]"
+          # Only this workflow's own issue counts; a same-titled issue anyone
+          # else opens is ignored.
+          number="$(gh api --method GET "repos/$GITHUB_REPOSITORY/issues" -f state=open -f creator="$bot" -f per_page=100 \
             --jq "[.[] | select(.title == \"$title\" and (.pull_request | not))][0].number // empty")"
-          # Only the newest main commit speaks for main: an older run finishing
-          # late must not reopen or close the issue.
-          main_sha="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)"
+          # Only the newest finished main run speaks for main: an older run (or
+          # a rerun of one) finishing late must not reopen or close the issue.
+          newest="$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs" \
+            -f branch=main -f event=push -f status=completed -f per_page=50 \
+            --jq '[.workflow_runs[] | select(.conclusion == "success" or .conclusion == "failure")] | max_by(.created_at) | .id // empty')"
+          if [ -n "$newest" ] && [ "$newest" != "$RUN_ID" ]; then
+            echo "A newer finished main run ($newest) already speaks for main; nothing to do."
+            exit 0
+          fi
           if [ "$CONCLUSION" = "success" ]; then
             if [ -z "$number" ]; then exit 0; fi
-            if [ "$HEAD_SHA" != "$main_sha" ]; then
-              echo "Green run is for ${HEAD_SHA:0:8}, main is now ${main_sha:0:8}; waiting for main's own run."
-              exit 0
-            fi
             gh api --method POST "repos/$GITHUB_REPOSITORY/issues/$number/comments" \
               -f body="Main is green again at ${HEAD_SHA:0:8} ($RUN_URL), so this closes." --jq .html_url
             gh api --method PATCH "repos/$GITHUB_REPOSITORY/issues/$number" \
@@ -67,18 +73,20 @@ jobs:
           if [ -z "$failed" ]; then failed="conclusion"; fi
           subject="$(gh api "repos/$GITHUB_REPOSITORY/commits/$HEAD_SHA" --jq '.commit.message | split("\n")[0]')"
           marker="<!-- failing: $failed -->"
-          body="$(printf '%s\n\nFailing on main at %s (%s): %s\n\n%s\n\nFix forward or revert before more PRs land on top; a red main also blocks the Release PR from reusing main'"'"'s checks.' \
+          body="$(printf '%s\n\nFailing on main at %s (`%s`): %s\n\n%s\n\nFix forward or revert before more PRs land on top; a red main also blocks the Release PR from reusing main'"'"'s checks.' \
             "$marker" "${HEAD_SHA:0:8}" "$subject" "$failed" "$RUN_URL")"
           if [ -z "$number" ]; then
             gh api --method POST "repos/$GITHUB_REPOSITORY/issues" -f title="$title" -f body="$body" --jq .html_url
             exit 0
           fi
           # One comment per change in what fails, not one per merge on top.
-          last="$(gh api "repos/$GITHUB_REPOSITORY/issues/$number/comments?per_page=100" --jq 'last | .body // empty')"
+          # Compare with this workflow's newest report, not with a human reply.
+          last="$(gh api "repos/$GITHUB_REPOSITORY/issues/$number/comments?per_page=100" \
+            --jq "[.[] | select(.user.login == \"$bot\" and (.body | contains(\"<!-- failing: \")))] | last | .body // empty")"
           if [ -z "$last" ]; then
             last="$(gh api "repos/$GITHUB_REPOSITORY/issues/$number" --jq .body)"
           fi
-          if printf '%s' "$last" | grep -qF -- "$marker"; then
+          if [[ "$last" == *"$marker"* ]]; then
             echo "Same jobs still failing ($failed); issue #$number already says so."
             exit 0
           fi

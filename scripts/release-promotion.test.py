@@ -100,14 +100,59 @@ class ReleasePromotionTests(unittest.TestCase):
         self.assertEqual(receipt.call_args.args[4:7], (1020, HEAD_SHA, "4" * 40))
         self.assertIsNone(result.main_run_id)  # A queue result is never a main promotion plan.
 
-    def test_release_queue_accepts_a_full_matrix_candidate_without_main_ci(self):
+    def _full_matrix_queue(self, base_run, base_jobs=None, extra_candidate=()):
         api, event, pr = self._queue_fixture()
         key = (f"/repos/{REPOSITORY}/actions/runs/100/attempts/1/jobs",
                (("page", 1), ("per_page", 100)))
-        api.responses[key] = candidate_jobs("skipped", archive="success")
-        result, candidate, main, receipt = self._queue_proof(api, event)
+        jobs = candidate_jobs("skipped", archive="success")
+        jobs["jobs"] += list(extra_candidate)
+        jobs["total_count"] = len(jobs["jobs"])
+        api.responses[key] = jobs
+        if base_jobs is not None:
+            api.responses[(f"/repos/{REPOSITORY}/actions/runs/200/attempts/1/jobs",
+                           (("page", 1), ("per_page", 100)))] = {
+                "total_count": len(base_jobs), "jobs": base_jobs}
+        with mock.patch.object(PROMOTION, "_main_ci_run_for_sha", return_value=base_run):
+            return self._queue_proof(api, event)
+
+    def test_release_queue_accepts_a_full_matrix_candidate_on_a_green_base(self):
+        result, candidate, main, receipt = self._full_matrix_queue(
+            {"id": 200, "run_attempt": 1, "status": "completed", "conclusion": "success"})
         self.assertEqual(result.state, "validated", result.reason)
         main.assert_not_called()
+
+    def test_release_queue_full_matrix_waits_for_a_pending_base(self):
+        result, *_ = self._full_matrix_queue(
+            {"id": 200, "run_attempt": 1, "status": "in_progress", "conclusion": None})
+        self.assertEqual(result.state, "blocked")
+        self.assertIn("still in_progress", result.reason)
+
+    def test_release_queue_full_matrix_must_pass_every_job_the_base_failed(self):
+        red = {"id": 200, "run_attempt": 1, "status": "completed", "conclusion": "failure"}
+        base_jobs = [
+            {"name": "app-check", "conclusion": "failure"},
+            {"name": "conclusion", "conclusion": "failure"},
+            {"name": "fmt", "conclusion": "skipped"},
+        ]
+        result, *_ = self._full_matrix_queue(
+            red, base_jobs, extra_candidate=[{"name": "app-check", "conclusion": "success"}])
+        self.assertEqual(result.state, "validated", result.reason)
+
+        base_jobs.append({"name": "runtime image smoke", "conclusion": "failure"})
+        result, *_ = self._full_matrix_queue(
+            red, base_jobs, extra_candidate=[{"name": "app-check", "conclusion": "success"}])
+        self.assertEqual(result.state, "blocked")
+        self.assertIn("did not pass: runtime image smoke", result.reason)
+
+        result, *_ = self._full_matrix_queue(
+            red, [{"name": "conclusion", "conclusion": "failure"}])
+        self.assertEqual(result.state, "blocked")
+        self.assertIn("no failed job to clear", result.reason)
+
+    def test_evidence_job_names_match_ci_workflow(self):
+        ci = (Path(__file__).resolve().parents[1] / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        for name in (PROMOTION.BASE_PROOF_JOB, PROMOTION.FULL_MATRIX_EVIDENCE_JOB):
+            self.assertIn(f"\n    name: {name}\n", ci)
 
     def test_release_queue_rejects_a_skipped_proof_without_the_full_matrix(self):
         for proof, archive, reason in (
