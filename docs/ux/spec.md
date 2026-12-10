@@ -4282,19 +4282,24 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   the housekeeping out of Review into Activity, apply nothing automatically.
 - **UX-REVIEW-2** `planned` Every count of what the person has to decide is
   the same number: the Review header "N to decide", the "All" chip, and
-  Activity's "ready for review" count (also in Settings and Diagnostics). It
-  counts the decisions, pending memory and note revisions, and notes whose
-  source note changed. Known gap, not yet equal: pages to refresh and notes
-  whose code changed count in Review only (the first comes from a distill run
-  the Review screen starts and is cut at a cap, the second re-reads the files
-  behind every code basis and depends on the everyday model, so Activity cannot
-  count them without doing that work on every refresh). The AI-tool listing
-  (`list_refinements`) lists only the proposals waiting for a decision; it does
-  not include memory or note revisions, notes with a changed source or code, or
-  pages to refresh, and it leaves what Wenlan found out unless `action` names it. There is no terminal
-  listing of the queue and no sidebar count. The dialog's "3 of N" counts only
-  the items the dialog walks, so it is lower by the notes with a changed source,
-  which are decided on the note.
+  Activity's "ready for review" count (also in Settings and Diagnostics). On the
+  Review screen, each chip counts exactly the rows its filter shows, "All" is
+  the sum of the chips, and the header is the "All" number. Pages counts the
+  page decisions, the pages whose sources changed (all of them, with the true
+  total from the daemon, not only the first ten listed) and the notes whose
+  source note or code changed. Each section heading counts only its own rows.
+  A "+" shows only when a total is genuinely unknown. Known gap, not yet equal
+  with Activity: pages to refresh and notes whose code changed count in Review
+  only (the first comes from a distill run the Review screen starts, the second
+  re-reads the files behind every code basis and depends on the everyday model,
+  so Activity cannot count them without doing that work on every refresh). The
+  AI-tool listing (`list_refinements`) lists only the proposals waiting for a
+  decision; it does not include memory or note revisions, notes with a changed
+  source or code, or pages to refresh, and it leaves what Wenlan found out
+  unless `action` names it. There is no terminal listing of the queue and no
+  sidebar count. The dialog's "3 of N" counts only the items the dialog walks
+  (decisions and pages to refresh), so it is lower than "All" by the notes with
+  a changed source or code, which are decided on the note.
   Summary of the maintainer's 2026-12-09 ask (not his words): the same number
   everywhere on one screen.
 

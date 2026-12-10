@@ -62506,6 +62506,41 @@ impl MemoryDB {
         Ok(result)
     }
 
+    /// Total active pages with the given stale_reason under the same scope as
+    /// `list_stale_pages_scoped`, without its 10-row cap.
+    pub async fn count_stale_pages_scoped(
+        &self,
+        reason: &str,
+        entity_id_filter: Option<&str>,
+        domain_filter: Option<&str>,
+    ) -> Result<usize, WenlanError> {
+        let conn = self.conn.lock().await;
+        let mut sql = String::from(
+            "SELECT COUNT(*) FROM pages WHERE stale_reason = ?1 AND status = 'active' AND COALESCE(kind, 'concept') != 'entity'",
+        );
+        let mut bind: Vec<libsql::Value> = vec![libsql::Value::Text(reason.to_string())];
+        if let Some(eid) = entity_id_filter {
+            sql.push_str(" AND entity_id = ?");
+            bind.push(libsql::Value::Text(eid.to_string()));
+        }
+        if let Some(d) = domain_filter {
+            sql.push_str(" AND space = ?");
+            bind.push(libsql::Value::Text(d.to_string()));
+        }
+        let mut rows = conn
+            .query(&sql, bind)
+            .await
+            .map_err(|e| WenlanError::VectorDb(format!("count_stale_pages_scoped: {e}")))?;
+        let row = rows
+            .next()
+            .await
+            .map_err(|e| WenlanError::VectorDb(e.to_string()))?;
+        Ok(match row {
+            Some(r) => r.get::<i64>(0).unwrap_or(0).max(0) as usize,
+            None => 0,
+        })
+    }
+
     /// Find archived pages that look like Mode B failures: large
     /// source_memory_ids count, no entity, no space, not user-edited.
     /// Used by the `backfill-stale-pages` CLI subcommand.
