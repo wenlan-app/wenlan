@@ -30,7 +30,7 @@ import {
   type StoredLocale,
 } from "../../../../i18n";
 import {
-  AppOnlyNote,
+  WebCommandNote,
   Button,
   ConfirmActionButton,
   Input,
@@ -108,6 +108,10 @@ function ProfileSettingsBlock() {
 
   return (
     <SettingsGroup heading={t("settings.profile.label")} className="mem-fade-up" style={{ animationDelay: "0ms" }}>
+        {/* The photo is a file on this computer: a browser has no picker that
+            can give the daemon its path, and the daemon has no upload route,
+            so the owner's web build leaves the row out. */}
+        {!isWebBuild() && (
         <div className="settings-profile-row px-5 py-4">
           <div className="settings-profile-row-content flex items-start justify-between gap-4">
             <div className="min-w-0">
@@ -122,14 +126,10 @@ function ProfileSettingsBlock() {
                 size={32}
                 fontSize={13}
               />
-              {/* The photo is a file on this computer: the browser has no
-                  picker for it, so the owner's web build sends to the app. */}
-              {isWebBuild() ? <AppOnlyNote /> : (
-                <Button variant="secondary" size="sm" onClick={handlePickAvatar}>
-                  {t("settings.profile.changePhoto")}
-                </Button>
-              )}
-              {profile.avatar_path && !isWebBuild() && (
+              <Button variant="secondary" size="sm" onClick={handlePickAvatar}>
+                {t("settings.profile.changePhoto")}
+              </Button>
+              {profile.avatar_path && (
                 <Button variant="ghost" size="sm" onClick={() => removeAvatarMutation.mutate()}>
                   {t("settings.profile.removePhoto")}
                 </Button>
@@ -137,6 +137,7 @@ function ProfileSettingsBlock() {
             </div>
           </div>
         </div>
+        )}
         <div className="settings-profile-row px-5 py-4">
           <div className="settings-profile-row-content flex items-start justify-between gap-4">
             <div className="min-w-0">
@@ -376,7 +377,7 @@ function OwnerGeneralSection() {
               title={t("settings.general.runAtLoginTitle")}
               description=""
               details={t("settings.general.runAtLoginDescription")}
-              control={<AppOnlyNote />}
+              control={<WebCommandNote i18nKey="settings.web.runAtLogin" command="wenlan start" />}
             />
           ) : (
             <SettingRow
@@ -436,7 +437,7 @@ function OwnerGeneralSection() {
             title={t("settings.general.rerunSetup")}
             description=""
             details={t("settings.general.rerunSetupConfirm")}
-            control={web ? <AppOnlyNote /> : (
+            control={web ? <WebCommandNote i18nKey="settings.web.setup" command="wenlan setup" /> : (
               <ConfirmActionButton
                 variant="secondary"
                 size="sm"

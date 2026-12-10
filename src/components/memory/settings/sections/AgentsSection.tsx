@@ -22,8 +22,9 @@ import {
   toolFamilyOf,
 } from "../../../../lib/agents";
 import { RemoteAccessPanel } from "../../RemoteAccessPanel";
+import { WebRemoteAccess } from "../../WebRemoteAccess";
 import { HowIWorkSetting } from "../../skills/HowIWorkSetting";
-import { AppOnlyNote, Button, Card, ConfirmActionButton, SectionHeader, Select, Toggle } from "../primitives";
+import { WebCommandNote, Button, Card, ConfirmActionButton, SectionHeader, Select, Toggle } from "../primitives";
 import { isWebBuild } from "../../../../web/runtime";
 import ClientSetupList from "../../../connect/ClientSetupList";
 import { connectClient, needsSkillsOnly } from "../../../connect/connectClient";
@@ -282,7 +283,7 @@ export default function AgentsSection({
       <HowIWorkSetting />
 
       {web ? (
-        <AppOnlySection label={t("connectMatrix.notConnectedTitle")} />
+        <WebCommandSection label={t("connectMatrix.notConnectedTitle")} i18nKey="settings.web.connect" command="wenlan setup" />
       ) : (
         <ClientSetupList
           connectedFamilies={connectedFamilyKeys}
@@ -292,23 +293,23 @@ export default function AgentsSection({
         />
       )}
 
-      {web ? (
-        <AppOnlySection label={t("remoteAccess.title")} />
-      ) : (
+      {/* Pairing is done by the app on this computer; the browser shows the
+          state and can stop Web access. */}
+      {(
         <section className="mem-fade-up" style={{ animationDelay: "60ms" }}>
-          <RemoteAccessPanel currentSpace={currentSpace} />
+          {web ? <WebRemoteAccess /> : <RemoteAccessPanel currentSpace={currentSpace} />}
         </section>
       )}
     </>
   );
 }
 
-function AppOnlySection({ label }: { label: string }) {
+function WebCommandSection({ label, i18nKey, command }: { label: string; i18nKey: string; command: string }) {
   return (
     <section className="mem-fade-up" style={{ animationDelay: "30ms" }}>
       <SectionHeader label={label} />
       <Card padding="card">
-        <AppOnlyNote />
+        <WebCommandNote i18nKey={i18nKey} command={command} />
       </Card>
     </section>
   );

@@ -32,7 +32,7 @@ import {
   type KnownActivityStep,
 } from "../../../../lib/activitySentence";
 import "./diagnosticsContent.css";
-import { AppOnlyNote, Button, Card, SectionHeader, Skeleton, StatusChip, type ProbeState } from "../primitives";
+import { Button, Card, SectionHeader, Skeleton, StatusChip, type ProbeState } from "../primitives";
 import { isWebBuild } from "../../../../web/runtime";
 
 /** A daemon from before `/api/activity` answers it with a plain 404. */
@@ -1014,11 +1014,7 @@ function DiagnosticsOverview({
   let integrationState: ProbeState = { kind: "probing" };
   let integrationLabel = t("settings.diagnostics.overview.checking");
   let integrationMessages: string[] = [];
-  if (web) {
-    integrationState = { kind: "unknown" };
-    integrationLabel = t("settings.diagnostics.overview.unknown");
-    integrationMessages = [t("settings.appOnly")];
-  } else if (wireQuery.isError) {
+  if (wireQuery.isError) {
     integrationState = { kind: "unknown" };
     integrationLabel = t("settings.diagnostics.overview.unknown");
     integrationMessages = [t("settings.diagnostics.overview.integrationCheckUnknown")];
@@ -1055,14 +1051,17 @@ function DiagnosticsOverview({
         label={serviceLabel}
         messages={serviceMessage}
       />
-      <OverviewRow
+      {/* Which AI tools are set up is read from this computer's own tool
+          settings; the browser cannot read them (Connections lists the tools
+          the daemon knows), so the row is left out instead of reading Unknown. */}
+      {!web && <OverviewRow
         testId="diagnostics-overview-integration"
         title={t("settings.diagnostics.overview.aiIntegration")}
         state={integrationState}
         label={integrationLabel}
         messages={integrationMessages}
         actions={wireIssue && onOpenConnections ? <Button variant="ghost" size="sm" onClick={onOpenConnections}>{t("settings.diagnostics.overview.openConnections")}</Button> : undefined}
-      />
+      />}
       <OverviewRow
         testId="diagnostics-overview-background"
         title={t("settings.diagnostics.overview.backgroundProcessing")}
@@ -1164,11 +1163,7 @@ export default function DiagnosticsSection({
           <div className="settings-diagnostics-details">
             {wireQuery.isError && wireQuery.data && <StaleSnapshot error={wireQuery.error} />}
             {activityQuery.isError && activityQuery.data && <StaleSnapshot error={activityQuery.error} />}
-            {web ? (
-              <DetailSection title={t("settings.diagnostics.overview.aiIntegration")}>
-                <div className="px-5 py-4"><AppOnlyNote /></div>
-              </DetailSection>
-            ) : (<>
+            {!web && (<>
             <DetailSection title={t("settings.diagnostics.wiring.daemonTitle")}>
               {wireQuery.isLoading && <WireLoading announce />}
               {wireQuery.isError && <WiringError onRetry={() => wireQuery.refetch()} />}
