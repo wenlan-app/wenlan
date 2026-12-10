@@ -71,11 +71,16 @@ pub(super) async fn share_person(headers: &HeaderMap) -> Result<(), ServerError>
 pub(super) async fn shared(headers: HeaderMap) -> Result<Json<TeamRulesShared>, ServerError> {
     share_person(&headers).await?;
     tokio::task::spawn_blocking(|| {
-        // The person's own rules say what a share again would replace; a
-        // share reads them the same way, and fails the same way.
+        // The person's own rules say what a share again would replace.
+        // While they cannot be read (another apply holds them), the team's
+        // Rules still show; a replace then waits for a read that has them.
         let own = crate::rulesync_routes::own_rules()
-            .map_err(|error| ServerError::Internal(format!("{error:#}")))?;
-        shared_at(&shared_space::settings_path(), &own.shared)
+            .map(|own| own.shared)
+            .unwrap_or_else(|error| {
+                tracing::warn!(error = %format!("{error:#}"), "Cannot read own rules for the share picker");
+                String::new()
+            });
+        shared_at(&shared_space::settings_path(), &own)
     })
     .await
     .map_err(|error| ServerError::Internal(error.to_string()))?

@@ -4,7 +4,7 @@ use super::*;
 fn amy(heading: &str, before: &str, after: &str) -> AcceptedChange {
     AcceptedChange {
         author_name: Some("Amy".into()),
-        accepted_at: "2025-12-09T10:00:00Z".into(),
+        accepted_at: "2025-12-09T12:00:00Z".into(),
         changes: vec![TeamRuleGroupChange {
             heading: Some(heading.into()),
             before: before.into(),
@@ -42,7 +42,7 @@ fn replace_shows_the_change_and_the_accepted_change_it_drops() {
         said.undoes,
         [TeamRuleUndone {
             author_name: Some("Amy".into()),
-            accepted_at: "2025-12-09T10:00:00Z".into(),
+            accepted_at: "2025-12-09T12:00:00Z".into(),
         }]
     );
     assert_eq!(

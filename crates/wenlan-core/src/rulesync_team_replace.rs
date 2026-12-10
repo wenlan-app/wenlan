@@ -66,7 +66,12 @@ pub(super) fn accepted_changes(
             })
         })
         .collect();
-    accepted.sort_by(|a, b| a.accepted_at.cmp(&b.accepted_at));
+    // By time, not by how the time is written; a time that cannot be read
+    // goes last.
+    accepted.sort_by_key(|change| {
+        let at = version::ts_key(&change.accepted_at);
+        (at.is_none(), at)
+    });
     accepted
 }
 

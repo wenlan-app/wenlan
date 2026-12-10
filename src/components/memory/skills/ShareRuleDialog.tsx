@@ -31,8 +31,11 @@ export function teamShareRefusal(t: TFunction, error: unknown, name: string, spa
  *  not this one. */
 export function undoneLine(t: TFunction, language: string | undefined, undone: { author_name?: string | null; accepted_at: string }, now = new Date()): string {
   const when = new Date(undone.accepted_at);
-  const date = Number.isNaN(when.getTime()) ? undone.accepted_at
-    : new Intl.DateTimeFormat(language, { month: "short", day: "numeric", ...(when.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }) }).format(when);
+  if (Number.isNaN(when.getTime())) {
+    return undone.author_name ? t("rulesSetup.store.teamShare.replaceUndoesEarlier", { who: undone.author_name })
+      : t("rulesSetup.store.teamShare.replaceUndoesSomeoneEarlier");
+  }
+  const date = new Intl.DateTimeFormat(language, { month: "short", day: "numeric", ...(when.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }) }).format(when);
   return undone.author_name ? t("rulesSetup.store.teamShare.replaceUndoes", { who: undone.author_name, date })
     : t("rulesSetup.store.teamShare.replaceUndoesSomeone", { date });
 }
@@ -194,8 +197,8 @@ export function ShareRuleDialog({ heading, team, spaces, sharedIn, notHere = new
               </label>
             )}
           </fieldset>
+          {replaces && canShare && <p className="find-skills-note">{t("rulesSetup.store.teamShare.replaceExplain", { name: heading, place: teamPlace(t, destination) })}</p>}
           {replaces && canShare && preview && <>
-            <p className="find-skills-note">{t("rulesSetup.store.teamShare.replaceExplain", { name: heading, place: teamPlace(t, destination) })}</p>
             {(preview.undoes ?? []).map((undone, index) => <p key={index} className="find-skills-note">{undoneLine(t, i18n.language, undone)}</p>)}
             <p className="find-skills-muted">{t("rulesSetup.store.teamShare.replaceChanges")}</p>
             <RulesSetupDiffArea><RulesSetupDiff diff={preview.diff} exact /></RulesSetupDiffArea>

@@ -527,8 +527,12 @@ fn ask_to_change(
     let replacing = match (&mine.team_copy, &mine.replacing) {
         (None, _) => None,
         (Some(_), Some(entry)) if entry.text == group.body => Some(entry),
-        (Some(_), _) => anyhow::bail!(
+        (Some(_), Some(_)) => anyhow::bail!(
             "Your rule or the team's copy of \"{}\" changed while Wenlan read them, so nothing was shared. Run the command again.",
+            one_line(rule)
+        ),
+        (Some(_), None) => anyhow::bail!(
+            "Wenlan could not read what sharing \"{}\" again would replace in the team's copy, so nothing was shared. Run the command again; if this keeps happening, run `wenlan restart` so Wenlan matches this command, then try again.",
             one_line(rule)
         ),
     };
@@ -542,12 +546,18 @@ fn ask_to_change(
             "\nWhat changes in the team's copy (- goes away, + comes in):"
         )?;
         // After the two lines that name the file, each hunk's own header
-        // line is the only one that does not start with - or +.
-        for line in printable(&entry.diff)
-            .lines()
-            .skip(2)
-            .filter(|line| line.starts_with(['-', '+']))
-        {
+        // line is the only one that does not start with - or +. A change
+        // only in line endings is one plain sentence.
+        let diff = printable(&entry.diff);
+        let lines: Vec<&str> = if diff.starts_with("--- ") {
+            diff.lines()
+                .skip(2)
+                .filter(|line| line.starts_with(['-', '+']))
+                .collect()
+        } else {
+            diff.lines().collect()
+        };
+        for line in lines {
             writeln!(output, "    {line}")?;
         }
         for undone in &entry.undoes {
@@ -1560,7 +1570,7 @@ mod share_command_tests {
                 "- Ask for a second review on schema changes and migrations.",
                 &[wenlan_core::rulesync_team::replace::AcceptedChange {
                     author_name: Some("Amy".into()),
-                    accepted_at: "2025-12-09T10:00:00Z".into(),
+                    accepted_at: "2025-12-09T12:00:00Z".into(),
                     changes: vec![wenlan_types::team::TeamRuleGroupChange {
                         heading: Some("Reviews".into()),
                         before: "- Ask for a review.".into(),
@@ -1627,6 +1637,25 @@ mod share_command_tests {
             error.to_string().contains("Run the command again"),
             "{error}"
         );
+        assert!(!String::from_utf8(out).unwrap().contains("Replace"));
+        // No read of the change at all: nothing is asked either, and the
+        // next step is not only to try again.
+        let unread = Mine {
+            shared: mine.shared,
+            tools: mine.tools.clone(),
+            team_copy: mine.team_copy.clone(),
+            replacing: None,
+        };
+        let mut out = Vec::new();
+        let error = ask_to_change(
+            &mut io::Cursor::new("y\n"),
+            &mut out,
+            Some(&unread),
+            "Reviews",
+            "everyone",
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("wenlan restart"), "{error}");
         assert!(!String::from_utf8(out).unwrap().contains("Replace"));
         assert_eq!(
             sent,

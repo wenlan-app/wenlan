@@ -829,7 +829,10 @@ export function useTeamRuleShare(showStore: boolean) {
     const actions: TileAction[] = [{ label: t("rulesSetup.store.teamShare.action"), disabled: busy, run: () => {
       if (!team) return;
       setNotice(null);
-      setSharing({ from: entry.key, heading, text: entry.body, sharedIn: entry.sharedIn ?? new Set(), team });
+      // The dialog opens on a fresh read: what a replace there would change
+      // is read with the person's rules as they are now.
+      void reread().then((fresh) => setSharing({ from: entry.key, heading, text: entry.body, sharedIn: entry.sharedIn ?? new Set(), team: fresh ?? team }),
+        () => setSharing({ from: entry.key, heading, text: entry.body, sharedIn: entry.sharedIn ?? new Set(), team }));
     } }];
     for (const space of sortedPlaces(entry.sharedIn)) {
       actions.push({ label: t("rulesSetup.store.teamShare.stopAt", { place: teamPlace(t, space) }), disabled: busy,

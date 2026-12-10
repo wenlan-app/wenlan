@@ -1445,7 +1445,7 @@ describe("UX-RULE-SHARE-1, UX-RULE-SHARE-2: the team owner shares a rule from it
     tab = await openTile(await rulesTileSection(), OWN_DELEGATION);
     await userEvent.click(within(tab).getByRole("button", { name: "Share with team" }));
     dialog = screen.getByRole("dialog");
-    expect(within(dialog).getByRole("alert")).toHaveTextContent("The team’s copy changed since this opened. Close it and share again to see what changes.");
+    expect(within(dialog).getByRole("alert")).toHaveTextContent("Your rule or the team’s copy changed since this opened. Close this and share again to see what changes.");
     expect(within(dialog).getByRole("button", { name: "Replace" })).toBeDisabled();
   });
 
