@@ -1227,6 +1227,50 @@ impl<Content> Default for SkillState<Content> {
     }
 }
 
+/// What makes two tools' copies the same change (UX-SKILL-53): the same
+/// bytes from the same bytes, and the same files allowed to run before and
+/// after, so a card never covers a run permission it does not show. Other
+/// file modes are left out; one tool's folder often has its own.
+fn same_change_key(
+    name: &str,
+    base: &str,
+    snapshot: &ManagedSkill,
+    changes: Option<&ToolSkillChanges>,
+) -> Result<String> {
+    let files = snapshot.files();
+    let modes = snapshot.modes().files;
+    let runs_now: BTreeSet<&PathBuf> = modes
+        .iter()
+        .filter(|(_, mode)| mode.can_run())
+        .map(|(path, _)| path)
+        .collect();
+    // Before: each file's mode then, which is its mode now unless it changed;
+    // a removed file counts by its mode then. Unknown without a baseline.
+    let ran_before: Option<BTreeSet<&PathBuf>> = changes.map(|changes| {
+        modes
+            .iter()
+            .map(|(path, mode)| (path, *changes.previous_modes.get(path).unwrap_or(mode)))
+            .chain(
+                changes
+                    .previous_modes
+                    .iter()
+                    .filter(|(path, _)| !modes.contains_key(*path))
+                    .map(|(path, mode)| (path, *mode)),
+            )
+            .filter(|(_, mode)| mode.can_run())
+            .map(|(path, _)| path)
+            .collect()
+    });
+    let changed_from: Option<BTreeMap<&PathBuf, &Vec<u8>>> = changes.map(|changes| {
+        changes
+            .previous
+            .iter()
+            .filter(|(path, bytes)| files.get(*path) != Some(*bytes))
+            .collect()
+    });
+    fingerprint(&(name, base, &files, &runs_now, &ran_before, &changed_from))
+}
+
 impl SkillState<Vec<u8>> {
     fn revision(&self, name: &str) -> Result<String> {
         fingerprint(&self.kept.get(name).map(|skill| {
@@ -1585,37 +1629,7 @@ impl SkillState<Vec<u8>> {
             {
                 continue;
             }
-            let files = snapshot.files();
-            // The same change: the same bytes from the same bytes, and the
-            // same files allowed to run before and after. Other file modes
-            // are left out; one tool's folder often has its own.
-            let runs_now: BTreeSet<PathBuf> = snapshot
-                .modes()
-                .files
-                .into_iter()
-                .filter(|(_, mode)| mode.can_run())
-                .map(|(path, _)| path)
-                .collect();
-            let ran_before: BTreeSet<&PathBuf> = changes
-                .iter()
-                .flat_map(|changes| &changes.previous_modes)
-                .filter(|(_, mode)| mode.can_run())
-                .map(|(path, _)| path)
-                .collect();
-            let key = fingerprint(&(
-                &draft.name,
-                &draft.base,
-                &files,
-                &runs_now,
-                &ran_before,
-                changes.as_ref().map(|changes| {
-                    changes
-                        .previous
-                        .iter()
-                        .filter(|(path, bytes)| files.get(*path) != Some(*bytes))
-                        .collect::<BTreeMap<_, _>>()
-                }),
-            ))?;
+            let key = same_change_key(&draft.name, &draft.base, snapshot, changes.as_ref())?;
             groups
                 .entry(key)
                 .or_default()
@@ -3366,6 +3380,48 @@ pub(crate) fn collect_tool_proposals_beside(
 mod tests {
     use super::*;
     use std::fs;
+
+    /// UX-SKILL-53: copies fold only when the same files may run, before and
+    /// after, so a card never covers a run permission it does not show.
+    #[test]
+    fn ux_skill_53_the_same_change_also_allows_the_same_files_to_run() {
+        let mode =
+            |bits: u32| -> FileMode { serde_json::from_value(serde_json::json!(bits)).unwrap() };
+        let skill = |tool, body: &str, skill_mode: u32, run_mode: u32| ManagedSkill {
+            tool,
+            files: BTreeMap::from([
+                (
+                    PathBuf::from("SKILL.md"),
+                    Snapshot::File {
+                        bytes: body.as_bytes().to_vec(),
+                        mode: mode(skill_mode),
+                    },
+                ),
+                (
+                    PathBuf::from("run.sh"),
+                    Snapshot::File {
+                        bytes: b"echo hi\n".to_vec(),
+                        mode: mode(run_mode),
+                    },
+                ),
+            ]),
+            directories: BTreeMap::new(),
+        };
+        let key = |tool, own_mode: u32, run_before: u32, run_after: u32| {
+            let before = skill(tool, "old", own_mode, run_before);
+            let after = skill(tool, "new", own_mode, run_after);
+            let changes = ToolSkillChanges::between(&before, &after);
+            same_change_key("eli5", "base", &after, changes.as_ref()).unwrap()
+        };
+        let claude = key(SavedSkillTool::ClaudeCode, 0o644, 0o755, 0o755);
+        // Codex's own modes alone do not keep the copies apart ...
+        assert_eq!(claude, key(SavedSkillTool::Codex, 0o600, 0o755, 0o755));
+        if cfg!(unix) {
+            // ... but a file Codex newly lets run does.
+            assert_ne!(claude, key(SavedSkillTool::Codex, 0o600, 0o644, 0o755));
+            assert_ne!(claude, key(SavedSkillTool::Codex, 0o600, 0o755, 0o644));
+        }
+    }
 
     fn write(home: &Path, path: &str, text: &str) -> PathBuf {
         let full = home.join(path);
