@@ -68,15 +68,15 @@
 # others. `touch ~/.wenlan-dev/previews.off` turns previews off.
 #
 # Disk: main and every preview build into ONE cargo target folder,
-# $DEV_ROOT/cargo-target (or CARGO_TARGET_DIR when set), so N previews do not
+# $DEV_ROOT/cargo-target (or WENLAN_DEV_CARGO_TARGET when set), so N previews do not
 # each hold a full build. Wenlan's own crates are dropped from it before each
 # build (a PR never links another PR's compiled code) and cargo's incremental
 # data after it. No build of main or of a PR starts while less than
 # $MIN_FREE_GB GB is free. Before skipping, the script frees space itself, in
-# this order, stopping as soon as enough is free: incremental data and Wenlan's
+# this fixed order, each step tried once, stopping as soon as enough is free:
+# main's old build folder moved into the shared one, incremental data, Wenlan's
 # own crates in the build folder, old builds of main (all but the live and the
-# previous one), then the oldest automatic previews (they come back when space
-# does). If still low the build is skipped, the log says so with a warning, one
+# previous one). If still low the build is skipped, the log says so with a warning, one
 # notification is shown until space is back, and `status` prints the reason.
 # It never asks the person to delete anything. Every round also removes backups
 # past the newest $KEEP_BACKUPS and leftover per-PR build folders (`cleanup`
@@ -90,16 +90,19 @@ REPO_URL="${WENLAN_DEV_REPO:-https://github.com/wenlan-app/wenlan.git}"
 KEEP_BACKUPS="${WENLAN_DEV_KEEP_BACKUPS:-7}"
 MAX_PREVIEWS="${WENLAN_DEV_MAX_PREVIEWS:-6}"
 PREVIEW_DAYS="${WENLAN_DEV_PREVIEW_DAYS:-14}"
-# Free space a build needs. Measured, not guessed: a cold build of the four
-# binaries leaves about 20 GB in the target folder (measured on the Linux
-# build container, debug profile; release is no smaller), and one build of
-# main may run while a PR build needs its own link and test copies, so two
-# builds' worth must fit: 2 x 20 = 40. Override with WENLAN_DEV_MIN_FREE_GB.
+# Free space a build needs. A GUESS to be measured on the Mac: one cold build of
+# the four binaries leaves about 20 GB in the target folder (measured on the
+# Linux build container, debug profile), builds run one at a time in the shared
+# folder, and the built copy plus a few kept builds of main need room too, so
+# 40 GB is that figure with a wide margin. Override with WENLAN_DEV_MIN_FREE_GB.
 MIN_FREE_GB="${WENLAN_DEV_MIN_FREE_GB:-40}"
 [[ $MIN_FREE_GB =~ ^(0|[1-9][0-9]*)$ ]] || MIN_FREE_GB=40
 APP_CLI="${WENLAN_DEV_APP_CLI:-/Applications/Wenlan.app/Contents/MacOS/wenlan}"
-# One build folder for main and every preview (see "Disk" above).
-export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$DEV_ROOT/cargo-target}"
+# One build folder for main and every preview (see "Disk" above). An ambient
+# CARGO_TARGET_DIR is ignored on purpose: this folder is trimmed, so it must be
+# one this script owns.
+SHARED_TARGET="${WENLAN_DEV_CARGO_TARGET:-$DEV_ROOT/cargo-target}"
+export CARGO_TARGET_DIR="$SHARED_TARGET"
 PORT=7878
 LABEL=com.wenlan.server
 WATCH_LABEL=com.wenlan.dev-channel
@@ -166,12 +169,28 @@ free_kb() {
   return 0
 }
 
+# Whether $1 is a folder this script may trim: inside DEV_ROOT (never DEV_ROOT
+# or $HOME itself) or exactly the WENLAN_DEV_CARGO_TARGET override, and shaped
+# like a cargo target folder (release/ or debug/ inside, or CACHEDIR.TAG).
+trim_target_ok() {
+  local t=${1%/}
+  [[ -n $t && $t != / && $t != "$DEV_ROOT" && $t != "$HOME" ]] || return 1
+  case "$t" in
+    "$DEV_ROOT"/*) ;;
+    *) [[ -n ${WENLAN_DEV_CARGO_TARGET:-} && $t == "${WENLAN_DEV_CARGO_TARGET%/}" ]] || return 1 ;;
+  esac
+  [[ $t != *..* ]] || return 1
+  [[ -d $t/release || -d $t/debug || -f $t/CACHEDIR.TAG ]]
+}
+
 # Removes cargo's incremental data from the shared build folder ("incremental")
 # and, with "own", Wenlan's own crates too, which are rebuilt every time anyway.
-# Third-party crates stay: they are the part worth sharing.
+# Third-party crates stay: they are the part worth sharing. Refuses (and says
+# so) any folder trim_target_ok does not accept.
 trim_target() {
-  local mode=$1 t=$CARGO_TARGET_DIR p
+  local mode=$1 t=${CARGO_TARGET_DIR%/} p
   [[ -n $t && -d $t ]] || return 0
+  trim_target_ok "$t" || { say "refusing to trim $t: not a build folder of the dev channel"; return 0; }
   for p in "$t"/*/ "$t"/*/*/; do
     [[ -d $p ]] || continue
     rm -rf "${p}incremental" 2>>"$LOG" || true
@@ -180,28 +199,30 @@ trim_target() {
   done
 }
 
-# Stops and removes the oldest automatic preview, so its build is made again
-# once space is back. Prints nothing; returns 1 when there is none.
-drop_oldest_preview() {
-  local n
-  n=$(ls -1tr "$DEV_ROOT"/pr/*/live-sha 2>/dev/null | while read -r f; do
-    d=$(dirname "$f"); [[ -f $d/auto ]] && { basename "$d"; break; }
-  done) || n=""
-  [[ $n =~ ^[0-9]+$ ]] || return 1
-  preview_remove "$n" "was removed to free disk"
-  [[ ! -d $DEV_ROOT/pr/$n/src ]]
+# Main's own build folder from before the shared one: moved there when that
+# does not exist yet (its third-party crates are the part worth keeping), else
+# removed.
+adopt_legacy_target() {
+  [[ -d $SRC/target && ! -L $SRC/target ]] || return 0
+  if [[ ! -e $CARGO_TARGET_DIR ]]; then
+    mv "$SRC/target" "$CARGO_TARGET_DIR" && say "moved main's build folder to $CARGO_TARGET_DIR"
+  else
+    remove_tree "$SRC/target" && say "removed main's old build folder $SRC/target"
+  fi
 }
 
-# Frees space step by step until MIN_FREE_GB is free; returns 0 when it is.
+# Frees space in a fixed list of steps, each tried once and none repeated, until
+# MIN_FREE_GB is free; returns 0 when it is. The old build folder of main goes
+# first: it can be the largest thing and its crates are worth keeping.
 free_space() {
   local kb
   enough() { kb=$(free_kb); [[ $kb =~ ^[0-9]+$ ]] && ((kb / 1048576 >= MIN_FREE_GB)); }
   say "warning: low disk; freeing space before a build"
+  adopt_legacy_target; enough && return 0
   trim_target incremental; enough && return 0
-  trim_target own
+  trim_target own; enough && return 0
   prune_builds "$(link_name current)" "$(link_name previous)" 0; enough && return 0
-  while drop_oldest_preview; do enough && return 0; done
-  enough
+  return 1
 }
 
 # Whether a build may start: 0 = enough free disk, 1 = too little, 2 = could
@@ -552,6 +573,7 @@ cmd_update() {
     [[ $rc -eq 2 ]] && die "could not tell what serves port $PORT; nothing changed"
     say "service is not on $short; taking it back"
   else
+    adopt_legacy_target
     disk_ok "the build of main $short" || exit 0
     say "building main $short"
     git -C "$SRC" checkout --quiet --force "$sha"
@@ -1087,16 +1109,7 @@ preview_remove() {
 tidy() {
   local dir n t
   prune_backups
-  # Main's own build folder from before the shared one: moved there when that
-  # does not exist yet (its third-party crates are the part worth keeping),
-  # else removed.
-  if [[ -d $SRC/target && ! -L $SRC/target && $CARGO_TARGET_DIR == "$DEV_ROOT/cargo-target" ]]; then
-    if [[ ! -e $CARGO_TARGET_DIR ]]; then
-      mv "$SRC/target" "$CARGO_TARGET_DIR" && say "moved main's build folder to $CARGO_TARGET_DIR"
-    else
-      remove_tree "$SRC/target" && say "removed main's old build folder $SRC/target"
-    fi
-  fi
+  adopt_legacy_target
   for dir in "$DEV_ROOT"/pr/*/; do
     n=$(basename "$dir")
     [[ $n =~ ^[0-9]+$ && ! -L ${dir%/} ]] || continue

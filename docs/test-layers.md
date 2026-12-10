@@ -178,20 +178,25 @@ affected-closure run stays available on demand via `WENLAN_PUSH_FULL=1`.
 ### Build output and disk (helpers and previews)
 
 Rust build output is the biggest thing that fills a disk (about 20 GB for one
-full build of the four binaries, measured). Every session that builds shares one
-Cargo target folder instead of each worktree holding its own:
+full build of the four binaries, measured on the Linux container).
 
-- On the maintainer's Mac that folder is `~/.wenlan-dev/cargo-target`.
-  `scripts/dev-channel.sh` builds main and every PR preview into it, drops
-  Wenlan's own crates before each build (a PR never links another PR's code) and
-  Cargo's incremental data after it, and keeps the outside crates, which are the
-  part worth sharing.
-- A helper sets `CARGO_TARGET_DIR` to that shared folder (or the container's
-  shared one) and never builds into a `target/` inside its own worktree. Before it
-  ends it deletes its own test output and preview builds, then its worktree, after
-  the only-copy check in `AGENTS.md`.
-- Below `WENLAN_DEV_MIN_FREE_GB` (default 40: two builds of about 20 GB must fit)
-  the dev channel frees space itself, in order: incremental data and Wenlan's own
-  crates, old builds of main, the oldest automatic preview. If that is not
-  enough it skips the build and `dev-channel.sh status` prints "builds paused"
-  with the reason. Nobody is asked to delete anything.
+- `scripts/dev-channel.sh` builds main and every PR preview, one at a time, into
+  one shared folder, `~/.wenlan-dev/cargo-target` (override:
+  `WENLAN_DEV_CARGO_TARGET`). Before each build it drops Wenlan's own crates
+  from that folder, and after it Cargo's incremental data; it keeps the outside
+  crates, which are the part worth sharing. That folder belongs to the dev
+  channel: a helper never points `CARGO_TARGET_DIR` at it, because the trim
+  would break a helper's build running at the same time, and two branches'
+  builds would overwrite each other's.
+- A helper builds into its own worktree's `target/` (the default). Before it
+  ends it deletes `<worktree>/target` together with its test output and preview
+  builds, and then the worktree itself after the only-copy check in
+  `AGENTS.md`. When a worktree is kept, `<worktree>/target` is still deleted: a
+  `target/` is never left behind.
+- Below `WENLAN_DEV_MIN_FREE_GB` (default 40, a guess to be measured on the Mac:
+  one build is about 20 GB, plus room for the built copy and kept builds of
+  main) the dev channel frees space itself, each step once, in this order: main's
+  old build folder moved into the shared one, incremental data, Wenlan's own
+  crates, old builds of main. If that is not enough it skips the build and
+  `dev-channel.sh status` prints "builds paused" with the reason. Nobody is asked
+  to delete anything.

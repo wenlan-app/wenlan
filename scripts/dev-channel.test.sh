@@ -212,6 +212,8 @@ run() {
   env -i PATH="$root/fake-bin:/usr/bin:/bin" HOME="$root/home" \
     WENLAN_DEV_ROOT="$root/home/.wenlan-dev" \
     WENLAN_DEV_GH_DIRS= WENLAN_DEV_OSASCRIPT="$root/fake-bin/osascript" \
+    ${WENLAN_DEV_CARGO_TARGET:+WENLAN_DEV_CARGO_TARGET="$WENLAN_DEV_CARGO_TARGET"} \
+    ${CARGO_TARGET_DIR:+CARGO_TARGET_DIR="$CARGO_TARGET_DIR"} \
     bash "$REPO_ROOT/scripts/dev-channel.sh" "$@"
 }
 
@@ -579,9 +581,6 @@ check "a hand-run try refuses on low disk" \
 printf '[%s,%s]\n' "$(pr_json 84 abcdabcd77 wenlan-app/wenlan feat/n false)" \
   "$(pr_json 81 abcdabcd77 wenlan-app/wenlan feat/a false)" >"$root/state/prs.json"
 PATH="$root/fake-bin:$PATH" serve 7981
-# Free space may drop the oldest automatic preview (section 20); this one is
-# taken as hand-run so the test stays about starting a stopped one.
-rm -f "$(dev "$root")/pr/81/auto"
 run "$root" previews >/dev/null 2>&1 || true
 check "on low disk a stopped preview still starts again" '[ -s "$root/state/7981" ] && [ ! -e "$(dev "$root")/pr/84/bin" ]'
 
@@ -605,7 +604,7 @@ run "$root" cleanup >/dev/null 2>&1 || true
 check "cleanup removes leftover build folders" '[ ! -e "$p81/target" ]'
 
 # 20. Low disk frees space first (incremental data, Wenlan's own crates, old
-# builds of main, the oldest automatic preview) and builds when that is
+# builds of main) and builds when that is
 # enough; when it is not, the build is skipped and `status` says why.
 root=$(make_fixture free_space)
 d=$(dev "$root")
@@ -643,19 +642,15 @@ check "low disk then removes old builds of main, keeping the live one" \
   '[ ! -e "$d/builds/old1" ] && [ ! -e "$d/builds/old2" ] && [ "$(served "$root")" = "$VERSION+gcccccccc" ]'
 check "outside crates stay in the shared build folder" \
   '[ -e "$d/cargo-target/release/.fingerprint/serde-1" ] && [ -e "$d/cargo-target/release/deps/libserde-1.rlib" ] && [ ! -e "$d/cargo-target/release/deps/libwenlan_core-1.rlib" ]'
-# Last resort: the oldest automatic preview goes (it comes back with space).
-mkdir -p "$d/pr/91"; : >"$d/pr/91/auto"; echo abcdabcd77 >"$d/pr/91/live-sha"
-echo dddddddd44 >"$st/main_sha"
-echo "$d/pr/91/live-sha" >"$st/df-needs-gone"
-run "$root" update >/dev/null 2>&1 || true
-check "low disk finally drops the oldest automatic preview" \
-  '[ ! -e "$d/pr/91" ] && [ "$(served "$root")" = "$VERSION+gdddddddd" ] && grep -q "PR #91 was removed to free disk" "$log"'
 # Still low after everything: skipped, said in status, nothing asked of the person.
 echo eeeeeeee55 >"$st/main_sha"
 echo "$d" >"$st/df-needs-gone"
+: >"$log"
 run "$root" update >/dev/null 2>&1 || true
 out=$(run "$root" status 2>/dev/null || true)
-check "still low: main is not built" '[ "$(served "$root")" = "$VERSION+gdddddddd" ] && [ ! -e "$d/builds/eeeeeeee" ]'
+check "still low: main is not built" '[ "$(served "$root")" = "$VERSION+gcccccccc" ] && [ ! -e "$d/builds/eeeeeeee" ]'
+check "the free-space steps each run once, in order, and end (bounded)" \
+  '[ "$(grep -c "low disk; freeing space" "$log")" = 1 ] && [ "$(grep -c "refusing" "$log")" = 0 ]'
 check "status says builds are paused and why" \
   'printf "%s\n" "$out" | grep -q "builds paused: only 10 GB free, under the 40 GB a build needs; skipping the build of main eeeeeeee"'
 
@@ -667,6 +662,54 @@ mkdir -p "$d/src/target/release/deps"; touch "$d/src/target/release/deps/libserd
 run "$root" cleanup >/dev/null 2>&1 || true
 check "main's old build folder moves to the shared one" \
   '[ -e "$d/cargo-target/release/deps/libserde-1.rlib" ] && [ ! -e "$d/src/target" ]'
+
+# 22. The old build folder moves before the free-space check, so a full disk
+# cannot skip a build while the folder that fills it sits unused; and it is
+# the first free-space step.
+root=$(make_fixture legacy_order)
+d=$(dev "$root"); st="$root/state"
+echo aaaaaaaa11 >"$st/main_sha"
+run "$root" install >/dev/null 2>&1 || true
+rm -rf "$d/cargo-target"
+mkdir -p "$d/src/target/release/deps"; touch "$d/src/target/release/deps/libserde-1.rlib"
+echo bbbbbbbb22 >"$st/main_sha"
+cat >"$root/fake-bin/df" <<EOF2
+#!/usr/bin/env bash
+echo "Filesystem 1K-blocks Used Available Capacity Mounted"
+if [ -e "$d/src/target" ]; then free=10485760; else free=900000000; fi
+echo "/dev/fake 999999999 1 \$free 1% /"
+EOF2
+chmod +x "$root/fake-bin/df"
+run "$root" update >/dev/null 2>&1 || true
+check "a legacy build folder is moved before the disk check, so the build is not skipped" \
+  '[ -e "$d/cargo-target/release/deps/libserde-1.rlib" ] && [ ! -e "$d/src/target" ] && [ -d "$d/builds/bbbbbbbb" ] && ! grep -q "skipping" "$d/dev-channel.log"'
+check "the move comes before any low-disk warning" \
+  '! grep -q "low disk" "$d/dev-channel.log"'
+
+# 23. trim_target refuses folders that are not the dev channel's own build
+# folder, and keeps the files in them.
+root=$(make_fixture trim_refuse)
+d=$(dev "$root"); st="$root/state"
+echo aaaaaaaa11 >"$st/main_sha"
+run "$root" install >/dev/null 2>&1 || true
+outside="$root/elsewhere"
+mkdir -p "$outside/release/incremental/x" "$outside/release/deps"; touch "$outside/release/deps/libwenlan_core-1.rlib"
+echo bbbbbbbb22 >"$st/main_sha"
+# The override points outside the dev root at a plain folder: accepted only when
+# it is exactly the override and has a cargo layout. A non-cargo folder is refused.
+plain="$root/plain"; mkdir -p "$plain/keep"; touch "$plain/keep/file"
+WENLAN_DEV_CARGO_TARGET="$plain" run "$root" update >/dev/null 2>&1 || true
+check "trim refuses a folder that is not shaped like a cargo target" \
+  '[ -e "$plain/keep/file" ] && grep -q "refusing to trim $plain" "$d/dev-channel.log"'
+echo cccccccc33 >"$st/main_sha"
+WENLAN_DEV_CARGO_TARGET="$outside" run "$root" update >/dev/null 2>&1 || true
+check "trim accepts exactly the override folder when it has a cargo layout" \
+  '[ ! -e "$outside/release/incremental" ] && [ ! -e "$outside/release/deps/libwenlan_core-1.rlib" ]'
+# An ambient CARGO_TARGET_DIR is ignored; a folder outside the dev root is never trimmed.
+other="$root/ambient"; mkdir -p "$other/release/incremental/x"
+echo dddddddd44 >"$st/main_sha"
+CARGO_TARGET_DIR="$other" run "$root" update >/dev/null 2>&1 || true
+check "an ambient CARGO_TARGET_DIR is ignored" '[ -e "$other/release/incremental/x" ]'
 
 if [ "$failures" -ne 0 ]; then
   echo "$failures failure(s)"
