@@ -17,8 +17,8 @@ vi.mock("../../../lib/useActivity", () => ({ useActivity: () => ({ data: activit
 
 const now = Math.floor(Date.now() / 1000);
 
-function group(name: string, ids: string[], reason = "too_short"): SetAsideGroup {
-  return { name, reason, items: ids.map((id) => ({ item_id: id, title: `${name} ${id}`, kind: "note" })), set_aside_at: now - 60 };
+function group(name: string, ids: string[], reason = "too_short", from_before = false): SetAsideGroup {
+  return { from_before, name, reason, items: ids.map((id) => ({ item_id: id, title: `${name} ${id}`, kind: "note" })), set_aside_at: now - 60 };
 }
 
 function renderSection() {
@@ -86,7 +86,7 @@ describe("ActivitySetAside", () => {
     groups: [
       ...Array.from({ length: 70 }, (_, i) => group(`Mismatch ${i}`, [`m${i}`], "sources_did_not_match")),
       ...Array.from({ length: 51 }, (_, i) => group(`Short ${i}`, [`s${i}`], "too_short")),
-      ...Array.from({ length: 62 }, (_, i) => group("", [`l${i}`], "other")),
+      ...Array.from({ length: 62 }, (_, i) => group(`Old note ${i}`, [`l${i}`], "other", true)),
     ],
   });
 

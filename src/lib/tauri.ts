@@ -4476,6 +4476,8 @@ export interface SetAsideGroup {
   items: SetAsideItem[];
   /** Unix seconds. */
   set_aside_at: number;
+  /** Carried over from the first record, which kept no reason: one "from before" line. */
+  from_before?: boolean;
 }
 
 export interface SetAsideList {

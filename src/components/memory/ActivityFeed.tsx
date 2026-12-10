@@ -60,6 +60,7 @@ function accentColor(action: string): string {
       return "var(--mem-accent-warm)"; // destructive
     case "page_create":
     case "page_grow":
+    case "page_attach":
       return "var(--mem-accent-page)"; // knowledge compilation
     case "steep":
       return "var(--mem-accent-amber)"; // steeping — background consolidation
@@ -204,6 +205,8 @@ function naturalLanguage(item: AgentActivityItem, t: TFunction, language: string
       return count > 0
         ? t("activity.natural.pageCreateWithMemories", { count })
         : t("activity.natural.pageCreate");
+    case "page_attach":
+      return t("activity.natural.pageAttach");
     case "page_skip_user_edited":
       return t("activity.natural.pageSkipUserEdited");
     case "entity_create":
@@ -299,6 +302,8 @@ function actionLabel(action: string, t: TFunction): string {
       return t("activity.actions.pageCreate");
     case "page_grow":
       return t("activity.actions.pageGrow");
+    case "page_attach":
+      return t("activity.actions.pageAttach");
     case "page_skip_user_edited":
       return t("activity.actions.pageSkipUserEdited");
     case "entity_create":
@@ -326,7 +331,8 @@ function actionLabel(action: string, t: TFunction): string {
     case "skill_reported":
       return t("activity.actions.skillReported");
     default:
-      return action;
+      // An action kind this build does not know is never shown as its key.
+      return t("activity.actions.other");
   }
 }
 

@@ -336,6 +336,10 @@ pub struct SteepSetAsideGroup {
     pub items: Vec<SteepSetAsideItem>,
     /// Unix seconds.
     pub set_aside_at: i64,
+    /// True for a group carried over from the first record, which kept no
+    /// reason: the list shows these as one "from before" line.
+    #[serde(default)]
+    pub from_before: bool,
 }
 
 /// `GET /api/steep/new/set-aside`: newest first.

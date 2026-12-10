@@ -85,6 +85,8 @@ export const enSourceContainer = {
   "rowFiles_other": "{{n}} files",
   "rowMemories_one": "{{n}} memory",
   "rowMemories_other": "{{n}} memories",
+  "lastSynced": "Last synced {{when}}",
+  "neverSynced": "Never synced",
   "rowSyncing": "Syncing…",
 } as const;
 
@@ -176,6 +178,8 @@ export const hantSourceContainer: SourceContainerMessages = {
   "rowFiles_other": "{{n}} 個檔案",
   "rowMemories_one": "{{n}} 則記憶",
   "rowMemories_other": "{{n}} 則記憶",
+  "lastSynced": "上次同步：{{when}}",
+  "neverSynced": "尚未同步",
   "rowSyncing": "同步中…",
 };
 
@@ -265,5 +269,7 @@ export const hansSourceContainer: SourceContainerMessages = {
   "rowFiles_other": "{{n}} 个文件",
   "rowMemories_one": "{{n}} 条记忆",
   "rowMemories_other": "{{n}} 条记忆",
+  "lastSynced": "上次同步：{{when}}",
+  "neverSynced": "尚未同步",
   "rowSyncing": "同步中…",
 };

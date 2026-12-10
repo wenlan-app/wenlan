@@ -675,6 +675,8 @@ interface ReviewDialogProps {
   isResolving: boolean;
   onOpenMemory?: (sourceId: string) => void;
   onOpenPage?: (pageId: string) => void;
+  /** Source updates the list's header counts but this dialog does not walk: decided on their note. */
+  decidedOnNote?: number;
 }
 
 export default function ReviewDialog({
@@ -685,6 +687,7 @@ export default function ReviewDialog({
   isResolving,
   onOpenMemory,
   onOpenPage,
+  decidedOnNote = 0,
 }: ReviewDialogProps) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
@@ -1266,6 +1269,19 @@ export default function ReviewDialog({
             ✕
           </button>
         </div>
+        {!done && item && decidedOnNote > 0 && (
+          <p
+            role="note"
+            style={{
+              margin: 0,
+              padding: "8px 20px 0",
+              fontSize: "var(--mem-text-meta)",
+              color: "var(--mem-text-secondary)",
+            }}
+          >
+            {t("review.decidedOnNote", { count: decidedOnNote })}
+          </p>
+        )}
 
         {done ? (
           <div style={{ textAlign: "center", padding: "40px 24px 44px" }}>
