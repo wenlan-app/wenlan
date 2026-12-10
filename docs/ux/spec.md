@@ -4125,11 +4125,16 @@ and wait for evidence that people need them.
   the housekeeping out of Review into Activity, apply nothing automatically.
 - **UX-REVIEW-2** `planned` Every count of what the person has to decide is
   the same number: the Review header "N to decide", the "All" chip, and
-  Activity's "ready for review" count (also in Settings, Diagnostics, and in
-  the AI-tool listing of the queue, which leaves what was found out unless it
-  names it). It counts the decisions, pending memory and note revisions, and
-  notes whose source note changed. Known gap, not yet equal: pages to refresh
-  and notes whose code changed count in Review only. There is no terminal
+  Activity's "ready for review" count (also in Settings and Diagnostics). It
+  counts the decisions, pending memory and note revisions, and notes whose
+  source note changed. Known gap, not yet equal: pages to refresh and notes
+  whose code changed count in Review only (the first comes from a distill run
+  the Review screen starts and is cut at a cap, the second re-reads the files
+  behind every code basis and depends on the everyday model, so Activity cannot
+  count them without doing that work on every refresh). The AI-tool listing
+  (`list_refinements`) lists only the proposals waiting for a decision; it does
+  not include memory or note revisions, notes with a changed source or code, or
+  pages to refresh, and it leaves what Wenlan found out unless `action` names it. There is no terminal
   listing of the queue and no sidebar count. The dialog's "3 of N" counts only
   the items the dialog walks, so it is lower by the notes with a changed source,
   which are decided on the note.

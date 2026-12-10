@@ -5392,6 +5392,14 @@ impl WenlanMcpServer {
         )]))
     }
 
+    /// Ids of the default review queue (what the person decides). None when the
+    /// daemon cannot be read.
+    async fn decision_queue_ids(&self) -> Option<std::collections::HashSet<String>> {
+        let resp: Result<ListRefinementsResponse, _> = self.client.get("/api/refinery/queue").await;
+        resp.ok()
+            .map(|r| r.proposals.into_iter().map(|p| p.id).collect())
+    }
+
     pub async fn list_refinements_impl(
         &self,
         params: ListRefinementsParams,
@@ -5413,15 +5421,37 @@ impl WenlanMcpServer {
         let pretty = serde_json::to_string_pretty(&resp.proposals)
             .map_err(|error| McpError::internal_error(error.to_string(), None))?;
         let count = resp.proposals.len();
-        let found_only = params
+        // Found, not applied = listed by the action filter but not in the default
+        // queue the person decides from (a repair review a pending repair is
+        // bound to is in that queue, so it stays a decision).
+        let non_decision_action = params
             .action
             .as_deref()
             .is_some_and(|action| !wenlan_types::responses::is_review_decision(action));
+        let decisions = if non_decision_action {
+            self.decision_queue_ids().await
+        } else {
+            None
+        };
+        let decision_count = decisions.as_ref().map_or(0, |ids| {
+            resp.proposals
+                .iter()
+                .filter(|p| ids.contains(&p.id))
+                .count()
+        });
+        let found_only = non_decision_action && decisions.is_some() && decision_count == 0;
         let header = if found_only {
             format!(
                 "{count} found by Wenlan, not applied. These are not decisions: there is nothing \
                  to accept, and nothing changed. reject_refinement dismisses one when the person \
                  asks."
+            )
+        } else if non_decision_action && decision_count > 0 {
+            format!(
+                "{count} listed; {decision_count} of them wait for the person's decision in the \
+                 Wenlan app (a source repair in progress), and the rest were found by Wenlan and \
+                 not applied: nothing to accept for those. reject_refinement dismisses one when \
+                 the person asks."
             )
         } else if count == 0 {
             "0 pending review proposals. Nothing waits for the person. What Wenlan found and did \
@@ -5473,15 +5503,13 @@ impl WenlanMcpServer {
             .client
             .get("/api/refinery/queue?include_found=true")
             .await;
-        let found = listing.is_ok_and(|resp| {
-            resp.proposals.iter().any(|proposal| {
-                let tag = serde_json::to_value(&proposal.action).unwrap_or_default();
-                proposal.id == params.id
-                    && !tag
-                        .as_str()
-                        .is_some_and(wenlan_types::responses::is_review_decision)
-            })
-        });
+        let in_listing = listing.is_ok_and(|resp| resp.proposals.iter().any(|p| p.id == params.id));
+        // Found = in the full listing but not in the queue the person decides from.
+        let found = in_listing
+            && self
+                .decision_queue_ids()
+                .await
+                .is_some_and(|ids| !ids.contains(&params.id));
         if found {
             return Ok(CallToolResult::error(vec![ContentBlock::text(format!(
                 "Nothing to accept: {} is something Wenlan found and did not apply, so no \
@@ -18718,6 +18746,75 @@ mod tests {
         );
         assert!(empty.starts_with("0 pending review proposals"), "{empty}");
         assert!(empty.contains("only when action names it"), "{empty}");
+    }
+
+    /// A source repair review a pending repair is bound to is a decision in
+    /// Review: accept and list must not call it "found, not applied".
+    #[tokio::test]
+    async fn bound_repair_review_is_a_decision_not_found() {
+        use wiremock::matchers::{method, path, query_param};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+        let mock = MockServer::start().await;
+        let body = serde_json::json!({"proposals": [{
+            "id": "lint_review_1", "action": "lint_repair_review", "source_ids": ["a"],
+            "confidence": 0.9, "created_at": "2026-12-01 00:00:00"
+        }]});
+        for q in [("include_found", "true"), ("action", "lint_repair_review")] {
+            Mock::given(method("GET"))
+                .and(path("/api/refinery/queue"))
+                .and(query_param(q.0, q.1))
+                .respond_with(ResponseTemplate::new(200).set_body_json(&body))
+                .mount(&mock)
+                .await;
+        }
+        Mock::given(method("GET"))
+            .and(path("/api/refinery/queue"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(&body))
+            .mount(&mock)
+            .await;
+        let server = WenlanMcpServer::new(
+            WenlanClient::new(mock.uri()),
+            TransportMode::Stdio,
+            "agent".into(),
+            None,
+        );
+        let text_of = |result: CallToolResult| {
+            let rmcp::model::ContentBlock::Text(text) = &result.content[0] else {
+                panic!("expected text content");
+            };
+            text.text.clone()
+        };
+        let accepted = text_of(
+            server
+                .accept_refinement_impl(AcceptRefinementParams {
+                    id: "lint_review_1".into(),
+                    space: None,
+                })
+                .await
+                .unwrap(),
+        );
+        assert!(!accepted.contains("Nothing to accept"), "{accepted}");
+        assert!(
+            accepted.contains("only the person can accept"),
+            "{accepted}"
+        );
+        let listed = text_of(
+            server
+                .list_refinements_impl(ListRefinementsParams {
+                    action: Some("lint_repair_review".into()),
+                    limit: None,
+                })
+                .await
+                .unwrap(),
+        );
+        assert!(
+            !listed.contains("found by Wenlan, not applied. These"),
+            "{listed}"
+        );
+        assert!(
+            listed.contains("wait for the person's decision"),
+            "{listed}"
+        );
     }
 
     #[test]
