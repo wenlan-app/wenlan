@@ -102,6 +102,8 @@ APP_CLI="${WENLAN_DEV_APP_CLI:-/Applications/Wenlan.app/Contents/MacOS/wenlan}"
 # CARGO_TARGET_DIR is ignored on purpose: this folder is trimmed, so it must be
 # one this script owns.
 SHARED_TARGET="${WENLAN_DEV_CARGO_TARGET:-$DEV_ROOT/cargo-target}"
+# A relative override would resolve against whatever folder cargo runs in.
+[[ $SHARED_TARGET == /* ]] || SHARED_TARGET="$DEV_ROOT/cargo-target"
 export CARGO_TARGET_DIR="$SHARED_TARGET"
 PORT=7878
 LABEL=com.wenlan.server
@@ -204,11 +206,16 @@ trim_target() {
 # removed.
 adopt_legacy_target() {
   [[ -d $SRC/target && ! -L $SRC/target ]] || return 0
+  # A failure here is logged and never stops an update or a preview round.
   if [[ ! -e $CARGO_TARGET_DIR ]]; then
-    mv "$SRC/target" "$CARGO_TARGET_DIR" && say "moved main's build folder to $CARGO_TARGET_DIR"
+    { mkdir -p "$(dirname "$CARGO_TARGET_DIR")" && mv "$SRC/target" "$CARGO_TARGET_DIR" \
+      && say "moved main's build folder to $CARGO_TARGET_DIR"; } \
+      || say "could not move $SRC/target to $CARGO_TARGET_DIR; left it there"
   else
-    remove_tree "$SRC/target" && say "removed main's old build folder $SRC/target"
+    { remove_tree "$SRC/target" && say "removed main's old build folder $SRC/target"; } \
+      || say "could not remove $SRC/target; left it there"
   fi
+  return 0
 }
 
 # Frees space in a fixed list of steps, each tried once and none repeated, until

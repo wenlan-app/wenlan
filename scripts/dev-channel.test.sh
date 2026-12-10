@@ -686,6 +686,26 @@ check "a legacy build folder is moved before the disk check, so the build is not
 check "the move comes before any low-disk warning" \
   '! grep -q "low disk" "$d/dev-channel.log"'
 
+# 22b. A legacy folder that cannot be moved is logged and left; the update
+# still goes on to the build. A relative override falls back to the dev root's folder.
+root=$(make_fixture legacy_fail)
+d=$(dev "$root"); st="$root/state"
+echo aaaaaaaa11 >"$st/main_sha"
+run "$root" install >/dev/null 2>&1 || true
+mkdir -p "$d/src/target/release/deps"; touch "$d/src/target/release/deps/libserde-1.rlib"
+touch "$root/afile"
+echo bbbbbbbb22 >"$st/main_sha"
+WENLAN_DEV_CARGO_TARGET="$root/afile/target" run "$root" update >/dev/null 2>&1 || true
+check "a legacy folder that cannot be moved is logged and kept, and the update goes on" \
+  '[ -e "$d/src/target/release/deps/libserde-1.rlib" ] && grep -q "could not move" "$d/dev-channel.log" && grep -q "did not build" "$d/dev-channel.log"'
+root=$(make_fixture relative_override)
+d=$(dev "$root")
+run "$root" install >/dev/null 2>&1 || true
+mkdir -p "$d/src/target/release/deps"; touch "$d/src/target/release/deps/libserde-1.rlib"
+WENLAN_DEV_CARGO_TARGET="relative/target" run "$root" cleanup >/dev/null 2>&1 || true
+check "a relative build-folder override falls back to the dev root's folder" \
+  '[ -e "$d/cargo-target/release/deps/libserde-1.rlib" ]'
+
 # 23. trim_target refuses folders that are not the dev channel's own build
 # folder, and keeps the files in them.
 root=$(make_fixture trim_refuse)
