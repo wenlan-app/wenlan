@@ -60645,3 +60645,51 @@ async fn held_point_excludes_its_episode_from_search() {
         .unwrap();
     assert!(db.search_episodes("quartz", 10).await.unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn a_held_point_is_not_given_to_page_writing_or_to_rule_files() {
+    let (db, _dir) = test_db().await;
+    let mut pref = make_memory_doc(
+        "held_pref",
+        "Use pnpm for every install in this repository.",
+        "preference",
+        "",
+        "person",
+    );
+    pref.space = None;
+    db.upsert_documents(vec![
+        make_memory_doc(
+            "held_fact",
+            "Releases go out only through the merge queue.",
+            "fact",
+            "personal",
+            "claude",
+        ),
+        pref,
+    ])
+    .await
+    .unwrap();
+    db.set_stability("held_pref", "confirmed").await.unwrap();
+    let ids = ["held_fact".to_string(), "held_pref".to_string()];
+    assert_eq!(db.unpaged_texts(&ids).await.unwrap().len(), 2);
+    assert!(db
+        .person_preferences(10)
+        .await
+        .unwrap()
+        .iter()
+        .any(|(id, _)| id == "held_pref"));
+    for id in &ids {
+        db.hold_memory(id, "Codex remembers it differently", 100)
+            .await
+            .unwrap();
+    }
+    // Page writing (Steep, distill) hands its pool to AI tools.
+    assert!(db.unpaged_texts(&ids).await.unwrap().is_empty());
+    // A held preference is not written into any tool's rule file.
+    assert!(!db
+        .person_preferences(10)
+        .await
+        .unwrap()
+        .iter()
+        .any(|(id, _)| id == "held_pref"));
+}

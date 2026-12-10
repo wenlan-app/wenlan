@@ -9,7 +9,7 @@ import MemoryListSurface from "./MemoryListSurface";
 import { AssetLensToggle } from "./assets/AssetLensToggle";
 import type { AssetLens } from "../../lib/assetLens";
 import type { MemoryItem } from "../../lib/tauri";
-import { setStability, deleteFileChunks, getVersionChain, pinMemory, unpinMemory } from "../../lib/tauri";
+import { confirmMemory, setStability, deleteFileChunks, getVersionChain, pinMemory, unpinMemory } from "../../lib/tauri";
 import { readPreference, writePreference } from "../../lib/preferenceStorage";
 import "./assets/collectionToolbar.css";
 import "./memoryCollection.css";
@@ -138,7 +138,8 @@ export default function MemoryStream({
 
   const confirmMutation = useMutation({
     mutationFn: ({ sourceId, confirmed, prevStability }: { sourceId: string; confirmed: boolean; prevStability?: string }) =>
-      setStability(sourceId, confirmed ? "confirmed" : (prevStability === "learned" ? "learned" : "new")),
+      // Confirming is the person's own yes, which also settles a hold.
+      confirmed ? confirmMemory(sourceId, true) : setStability(sourceId, prevStability === "learned" ? "learned" : "new"),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["memories"] });
       queryClient.invalidateQueries({ queryKey: ["memoryStats"] });

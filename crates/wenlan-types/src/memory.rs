@@ -658,3 +658,13 @@ mod tests {
         assert!(s.contains("memory_snippets"));
     }
 }
+
+/// The line every text interface (CLI, AI tools) shows for a memory on hold:
+/// why, what it means for AI tools, and how the person settles it without the
+/// app.
+pub fn on_hold_line(reason: &str, id: &str) -> String {
+    format!(
+        "On hold: {}. AI tools are not given it until you settle it: run `wenlan memories confirm {id}` to keep it, save a correction that replaces it, or forget it.",
+        reason.trim().trim_end_matches('.')
+    )
+}

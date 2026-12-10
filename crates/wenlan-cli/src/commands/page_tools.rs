@@ -695,7 +695,11 @@ pub async fn confirm_memory_as_person(
         return Ok(not_found());
     };
     if let Some(reason) = &memory.on_hold {
-        writeln!(output, "On hold: {reason}. To settle it, confirm the point to keep it, save a correction that replaces it, or forget it.")?;
+        writeln!(
+            output,
+            "{}",
+            wenlan_types::memory::on_hold_line(reason, &memory.source_id)
+        )?;
     }
     if memory.confirmed && memory.on_hold.is_none() {
         return Ok(PersonConfirm {
@@ -842,9 +846,22 @@ fn page_as_text(answer: &Value) -> String {
                 })
                 .map(str::trim)
                 .find(|name| !name.is_empty())?;
-            let name: String = name.lines().next().unwrap_or("").chars().take(100).collect();
+            let name: String = name
+                .lines()
+                .next()
+                .unwrap_or("")
+                .chars()
+                .take(100)
+                .collect();
+            let held_id = [memory, id, source]
+                .iter()
+                .find_map(|from| from.get("source_id").and_then(Value::as_str))
+                .unwrap_or("<id>");
             Some(match memory.get("on_hold").and_then(Value::as_str) {
-                Some(reason) => format!("{name}\n    On hold: {reason}. To settle it, confirm the point to keep it, save a correction that replaces it, or forget it."),
+                Some(reason) => format!(
+                    "{name}\n    {}",
+                    wenlan_types::memory::on_hold_line(reason, held_id)
+                ),
                 None => name,
             })
         })

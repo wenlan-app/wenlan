@@ -496,8 +496,14 @@ pub(crate) fn superseder_archives(scope: &ReadScope, alias: &str) -> String {
 /// `query_distillation_ann_neighbors`, and `load_summary_buckets` so the four
 /// cannot drift. `Global` scope matches search's unscoped read; the pool applies
 /// its own space filter separately.
+/// Also leaves out a point on hold: page writing hands its pool to AI tools
+/// (Steep, distill), which must not be given a held point (UX-MEM-7).
 fn distillation_not_superseded(alias: &str) -> String {
-    not_hidden_by_superseder(&ReadScope::Global, alias)
+    format!(
+        "{} AND {}",
+        not_hidden_by_superseder(&ReadScope::Global, alias),
+        not_held(alias)
+    )
 }
 
 /// A staged revision is a proposal, not content. It must not seed or join a page

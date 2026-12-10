@@ -2249,7 +2249,7 @@ const en = {
     retry: "Retry",
   },
   memoryDetail: {
-    onHold: "On hold because another tool remembers this differently. To settle it, confirm the point to keep it, save a correction that replaces it, or forget it.",
+    onHold: "On hold: another AI tool remembers this differently, so your AI tools are not given it until you decide. Confirm it to keep it, save a correction, or forget it.",
     dossierLabel: "Memory dossier",
     information: "Memory information",
     actions: "Memory actions",
@@ -6634,7 +6634,7 @@ const zhHans = {
     retry: "重试",
   },
   memoryDetail: {
-    onHold: "已搁置，因为另一个工具的记录不同。如需解决，请确认保留、保存替代它的修正，或忘记它。",
+    onHold: "已搁置：另一个 AI 工具的记录不同，你决定之前不会交给 AI 工具。确认即保留，也可以保存修正或忘记它。",
     dossierLabel: "记忆档案",
     information: "记忆信息",
     actions: "记忆操作",
@@ -10985,7 +10985,7 @@ const zhHant = {
     retry: "重試",
   },
   memoryDetail: {
-    onHold: "已擱置，因為另一個工具的紀錄不同。如需解決，請確認保留、儲存取代它的修正，或忘記它。",
+    onHold: "已擱置：另一個 AI 工具的紀錄不同，你決定之前不會交給 AI 工具。確認即保留，也可以儲存修正或忘記它。",
     dossierLabel: "記憶檔案",
     information: "記憶資訊",
     actions: "記憶操作",

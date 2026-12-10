@@ -66,7 +66,11 @@ fn table_text(resp: &ListMemoriesResponse, more: bool) -> String {
         let mtype = m.memory_type.as_deref().unwrap_or("-");
         let _ = writeln!(out, "  {} [{}] {}", m.source_id, mtype, title_disp);
         if let Some(reason) = &m.on_hold {
-            let _ = writeln!(out, "    On hold: {reason}. To settle it, confirm the point to keep it, save a correction that replaces it, or forget it.");
+            let _ = writeln!(
+                out,
+                "    {}",
+                wenlan_types::memory::on_hold_line(reason, &m.source_id)
+            );
         }
     }
     if more {
@@ -106,7 +110,7 @@ mod tests {
         }]}))
         .unwrap();
         let text = table_text(&one, true);
-        assert!(text.contains("On hold: Codex remembers it differently: use npm. To settle it, confirm the point to keep it, save a correction that replaces it, or forget it."));
+        assert!(text.contains("On hold: Codex remembers it differently: use npm. AI tools are not given it until you settle it: run `wenlan memories confirm mem_1` to keep it"));
         assert!(
             text.ends_with("There are more. Add --limit <number> to see more of them.\n"),
             "{text}"

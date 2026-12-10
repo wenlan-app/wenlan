@@ -389,7 +389,10 @@ impl From<&wenlan_types::MemoryItem> for QuerySourceMemory {
             content: memory.content.clone(),
             is_archived: memory.is_archived,
             pending_revision: memory.pending_revision,
-            on_hold: memory.on_hold.as_ref().map(|reason| format!("On hold: {reason}. To settle it, confirm the point to keep it, save a correction that replaces it, or forget it.")),
+            on_hold: memory
+                .on_hold
+                .as_ref()
+                .map(|reason| wenlan_types::memory::on_hold_line(reason, &memory.source_id)),
         }
     }
 }

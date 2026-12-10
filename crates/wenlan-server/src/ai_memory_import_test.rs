@@ -1584,7 +1584,7 @@ async fn served_session_body_wins_over_header() {
 }
 
 #[tokio::test]
-async fn confirm_forget_and_supersede_clear_holds() {
+async fn confirm_and_supersede_clear_holds_and_a_restored_point_stays_held() {
     let dir = tempfile::tempdir().unwrap();
     let db = Arc::new(db_with_a_point(dir.path()).await);
     let state = Arc::new(tokio::sync::RwLock::new(crate::state::ServerState {
@@ -1640,13 +1640,14 @@ async fn confirm_forget_and_supersede_clear_holds() {
     db.restore_forgotten_memory("mem_release", "person")
         .await
         .unwrap();
+    // Forgetting is not deciding: an Undo brings the point back still held.
     assert!(db
         .get_memory_detail("mem_release")
         .await
         .unwrap()
         .unwrap()
         .on_hold
-        .is_none());
+        .is_some());
     db.hold_memory("mem_release", "Codex remembers it differently: manual", 100)
         .await
         .unwrap();
@@ -2091,4 +2092,53 @@ async fn cross_space_replacement_does_not_block_conflict_hold() {
         .unwrap()
         .on_hold
         .is_some());
+}
+
+#[tokio::test]
+async fn conflict_with_a_point_the_person_confirmed_records_no_hold() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let db = db_with_a_point(dir.path()).await;
+    db.set_stability("mem_release", "confirmed").await.unwrap();
+    let item = memory("A manual release is the only way to ship updates.");
+    let key = gates::memory_key(&item);
+    let kept = Kept {
+        fresh: Fresh {
+            key: key.clone(),
+            memory: item,
+        },
+        personal: true,
+        space: None,
+        candidates: vec![Candidate {
+            kind: CandidateKind::Point,
+            id: "mem_release".into(),
+            title: "Release".into(),
+            text: "Release".into(),
+        }],
+    };
+    decide_and_write(
+        &db,
+        Judge::new(false).as_ref(),
+        &keep(&db),
+        vec![kept],
+        &mut ImportCounts::default(),
+    )
+    .await
+    .unwrap();
+    let row = db
+        .ai_memory_ledger()
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|r| r.key == key)
+        .unwrap();
+    // The person's own yes stands over a tool's note: only the conflict is kept.
+    assert!(matches!(row.decided, Decided::Conflict { held: None }));
+    assert!(db
+        .get_memory_detail("mem_release")
+        .await
+        .unwrap()
+        .unwrap()
+        .on_hold
+        .is_none());
 }

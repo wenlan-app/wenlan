@@ -98,7 +98,10 @@ impl MemoryDB {
                 // A candidate belongs to its own Space even when the import is global.
                 // Any non-global scope applies the correlated same-Space predicate.
                 let scope = super::ReadScope::Uncategorized;
-                let sql = format!("SELECT 1 FROM memories m WHERE m.source = 'memory' AND m.source_id = ?1 AND m.pending_revision = 0 AND {} AND {} AND NOT {} LIMIT 1", super::not_self_archived("m"), super::not_hidden_by_superseder(&scope, "m"), super::superseder_archives(&scope, "m"));
+                // The person's own yes stands over a tool's note, and a
+                // conversation turn has no confirm to settle a hold with:
+                // neither is held (the conflict is only recorded).
+                let sql = format!("SELECT 1 FROM memories m WHERE m.source = 'memory' AND m.source_id = ?1 AND m.pending_revision = 0 AND COALESCE(m.confirmed, 0) = 0 AND COALESCE(m.semantic_unit, '') <> 'chat_turn' AND {} AND {} AND NOT {} LIMIT 1", super::not_self_archived("m"), super::not_hidden_by_superseder(&scope, "m"), super::superseder_archives(&scope, "m"));
                 let mut current = conn.query(&sql, libsql::params![source_id]).await.map_err(db_err("hold current lookup"))?;
                 if current.next().await.map_err(db_err("hold current row"))?.is_none() {
                     return Err(WenlanError::NotFound(format!("No point to hold: {source_id}")));
@@ -181,7 +184,7 @@ impl MemoryDB {
                 let changelog = serde_json::to_string(&row.changelog)
                     .map_err(|e| WenlanError::VectorDb(format!("forget changelog: {e}")))?;
                 conn.execute(
-                    "UPDATE memories SET supersede_mode = 'evicted', held_reason = NULL, held_at = NULL, version = ?1, changelog = ?2 \
+                    "UPDATE memories SET supersede_mode = 'evicted', version = ?1, changelog = ?2 \
                      WHERE id = ?3",
                     libsql::params![version, changelog, row.id.as_str()],
                 )
