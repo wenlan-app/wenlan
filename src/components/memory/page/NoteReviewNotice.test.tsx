@@ -203,7 +203,7 @@ describe("NoteReviewNotice", () => {
     const onReview = vi.fn();
     renderNotice(basePage, { onReview });
 
-    expect(await screen.findByText("Only part of the review list was checked.")).toBeInTheDocument();
+    expect(await screen.findByText("Too many review items to show at once. Some are left out.")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Review changes" })).toBeNull();
     expect(screen.queryByText("1 item needs review")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Open review queue" }));

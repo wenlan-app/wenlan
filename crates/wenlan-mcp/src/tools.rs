@@ -964,6 +964,11 @@ pub struct BriefParams {
     #[serde(default)]
     pub item: Option<String>,
     #[schemars(
+        description = "Work items are listed newest first and the list is cut to keep the reply readable whole; the reply says how many were not shown. Pass that count's offset (items to skip) to read the next ones. Default 0."
+    )]
+    #[serde(default, deserialize_with = "deserialize_optional_usize_lenient")]
+    pub offset: Option<usize>,
+    #[schemars(
         description = "Space (project) whose Brief to read. Uses the locked or configured default Space when omitted."
     )]
     #[serde(default, alias = "domain")]
@@ -3460,7 +3465,11 @@ struct RecallHit<'a> {
     source_id: &'a str,
     #[serde(skip_serializing_if = "is_empty_str")]
     title: &'a str,
-    content: &'a str,
+    /// An excerpt, not the whole text: `read_page` reads a page in full.
+    content: String,
+    /// True when `content` was cut short.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    shortened: bool,
     score: f32,
     last_modified: i64,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -3500,10 +3509,12 @@ fn is_empty_str(value: &&str) -> bool {
 
 impl<'a> From<&'a wenlan_types::SearchResult> for RecallHit<'a> {
     fn from(hit: &'a wenlan_types::SearchResult) -> Self {
+        let (content, shortened) = crate::query_output::hit_excerpt(hit);
         Self {
             source_id: &hit.source_id,
             title: &hit.title,
-            content: &hit.content,
+            content,
+            shortened,
             score: hit.score,
             last_modified: hit.last_modified,
             memory_type: hit.memory_type.as_deref(),
@@ -3521,6 +3532,28 @@ impl<'a> From<&'a wenlan_types::SearchResult> for RecallHit<'a> {
             code_basis: &hit.code_basis,
         }
     }
+}
+
+/// The leading part of `hits` whose JSON fits `budget` estimated tokens (always at
+/// least one hit), and the budget left after them.
+fn fit_to_budget<'a, 'b>(
+    hits: &'b [RecallHit<'a>],
+    budget: usize,
+) -> Result<(&'b [RecallHit<'a>], usize), McpError> {
+    let mut used = 0usize;
+    let mut count = 0usize;
+    for hit in hits {
+        let len = crate::query_output::estimate_tokens(
+            &serde_json::to_string(hit)
+                .map_err(|e| McpError::internal_error(e.to_string(), None))?,
+        );
+        if count > 0 && used + len > budget {
+            break;
+        }
+        used += len;
+        count += 1;
+    }
+    Ok((&hits[..count], budget.saturating_sub(used)))
 }
 
 fn recall_hits(results: &[wenlan_types::SearchResult]) -> Vec<RecallHit<'_>> {
@@ -3582,29 +3615,90 @@ fn getting_started_lines(getting_started: &wenlan_types::GettingStarted) -> Stri
     format!("Getting started (whole library): {pages}, {waiting}.\nNext step for the user: {next}.")
 }
 
-/// One Brief item list as text, keeping the stable item ids and versions the
-/// handoff skill reconciles against.
-fn render_brief_items(output: &mut String, label: &str, items: &[wenlan_types::BriefItem]) {
-    if items.is_empty() {
-        output.push_str(&format!("{label}: none\n"));
-        return;
-    }
-    output.push_str(&format!("{label} ({}):\n", items.len()));
-    for item in items {
-        output.push_str(&format!(
-            "  - {} (v{}): {}",
-            item.id, item.version, item.text
-        ));
+use crate::query_output::{BRIEF_ITEM_CHARS, BRIEF_SUMMARY_CHARS};
+
+/// The Brief's work items as text, active then backlog, each newest first by
+/// last change, keeping the stable item ids and versions the handoff skill
+/// reconciles against. The `whole_item` asked for by id comes first, whole and
+/// with its details, outside `offset` and the budget. The rest skip `offset`
+/// items and stop when `budget` estimated tokens are used (always at least
+/// one), and the reply says how many were not shown and how to read them.
+fn render_brief_items(
+    output: &mut String,
+    brief: &wenlan_types::brief::Brief,
+    offset: usize,
+    budget: usize,
+    whole_item: Option<&str>,
+) {
+    use crate::query_output::{asked_item, estimate_tokens, newest_first};
+    fn line_of(item: &wenlan_types::BriefItem, text: &str) -> String {
+        let mut line = format!("  - {} (v{}): {}", item.id, item.version, text);
         if let Some(gate) = item.gate.as_deref() {
-            output.push_str(&format!(" [gate: {gate}]"));
+            line.push_str(&format!(" [gate: {gate}]"));
         }
         if item.filled_by_wenlan {
-            output.push_str(" [filled in by Wenlan / Wenlan 補的; not confirmed]");
+            line.push_str(" [filled in by Wenlan / Wenlan 補的; not confirmed]");
         }
-        output.push('\n');
+        line.push('\n');
         if let Some(details) = item.details.as_deref() {
-            output.push_str(&format!("    Details: {details}\n"));
+            line.push_str(&format!("    Details: {details}\n"));
         }
+        line
+    }
+    let pinned = asked_item(brief, whole_item);
+    let except = pinned.map(|item| item.id.as_str());
+    if let Some(item) = pinned {
+        output.push_str("Asked-for item:\n");
+        output.push_str(&line_of(item, item.text.trim()));
+    }
+    let groups = [
+        ("Active", newest_first(&brief.active, except)),
+        ("Backlog", newest_first(&brief.backlog, except)),
+    ];
+    let total: usize = groups.iter().map(|(_, items)| items.len()).sum();
+    let mut index = 0usize;
+    let mut used = 0usize;
+    let mut shown = 0usize;
+    let mut full = false;
+    for (label, items) in &groups {
+        if full {
+            break;
+        }
+        if items.is_empty() {
+            output.push_str(&format!("{label}: none\n"));
+            continue;
+        }
+        output.push_str(&format!("{label} ({}):\n", items.len()));
+        for item in items {
+            index += 1;
+            if index <= offset {
+                continue;
+            }
+            let (text, _) = crate::query_output::clip_chars(&item.text, BRIEF_ITEM_CHARS);
+            let line = line_of(item, &text);
+            let cost = estimate_tokens(&line);
+            if shown > 0 && used + cost > budget {
+                full = true;
+                break;
+            }
+            used += cost;
+            shown += 1;
+            output.push_str(&line);
+        }
+    }
+    let left = total.saturating_sub(offset + shown);
+    if left > 0 || offset > 0 {
+        output.push_str(&format!(
+            "Showing {shown} of {total} work items (offset {offset}), cut so this reply stays \
+             readable whole."
+        ));
+        if left > 0 {
+            output.push_str(&format!(
+                " {left} older not shown: call brief again with offset {} to read them.",
+                offset + shown
+            ));
+        }
+        output.push_str(" brief with item=<id> gives one item's details.\n");
     }
 }
 
@@ -4430,7 +4524,12 @@ impl WenlanMcpServer {
             return query_success(query_output::project_recall(&resp));
         }
 
-        let json = serde_json::to_string_pretty(&recall_hits(&resp.results))
+        // Hits come best first; keep as many as fit the reply budget and say
+        // how many were left out and how to get them.
+        let all_hits = recall_hits(&resp.results);
+        let (shown, hit_budget_left) =
+            fit_to_budget(&all_hits, crate::query_output::REPLY_BUDGET_TOKENS / 2)?;
+        let json = serde_json::to_string_pretty(&shown)
             .map_err(|e| McpError::internal_error(e.to_string(), None))?;
 
         let mut output = format!(
@@ -4439,18 +4538,39 @@ impl WenlanMcpServer {
             resp.took_ms,
             json
         );
+        if shown.len() < all_hits.len() {
+            output.push_str(&format!(
+                "\n\nShowing the best {} of {} results so the reply stays readable whole. \
+                 Narrow the query, or pass memory_type or space, to see others.",
+                shown.len(),
+                all_hits.len()
+            ));
+        }
+        if shown.iter().any(|hit| hit.shortened) {
+            output.push_str(
+                "\n\n`content` is an excerpt (`shortened: true` when cut). read_page with a \
+                 page's source_id reads the whole page.",
+            );
+        }
 
         if let Some(pages) = resp.supplemental_pages.as_ref().filter(|p| !p.is_empty()) {
-            let pages_json = serde_json::to_string_pretty(pages)
+            let page_hits = recall_hits(pages);
+            let (shown_pages, _) = fit_to_budget(&page_hits, hit_budget_left)?;
+            let pages_json = serde_json::to_string_pretty(&shown_pages)
                 .map_err(|e| McpError::internal_error(e.to_string(), None))?;
             output.push_str(&format!(
                 "\n\nCompiled pages:\n`confirmed: false` marks an AI-written page the user has \
-                 not confirmed or edited; `raw_score` is its relevance. `matched_section` is the \
-                 section of the page that matched best: `byte_start..byte_end` index into \
-                 `content`, and it is out of date when `page_version` differs from `version`. \
-                 A page can also come along because a memory above is one of its sources.\n{}",
+                 not confirmed or edited. `content` is the part of the page that matched, cut \
+                 short when `shortened` is true; read_page with the page's source_id reads all of \
+                 it. A page can also come along because a memory above is one of its sources.\n{}",
                 pages_json
             ));
+            if shown_pages.len() < page_hits.len() {
+                output.push_str(&format!(
+                    "\n{} more matching pages not shown; narrow the query to see them.",
+                    page_hits.len() - shown_pages.len()
+                ));
+            }
         }
         if let Some(linked) = resp.linked_pages.as_ref().filter(|p| !p.is_empty()) {
             let linked_json = serde_json::to_string_pretty(linked)
@@ -4504,14 +4624,15 @@ impl WenlanMcpServer {
         let request = wenlan_types::BriefReadRequest {
             topic: params.topic,
             space: effective_space(&params.space),
-            item: params.item,
+            item: params.item.clone(),
             legacy_context_limit: None,
         };
+        let offset = params.offset.unwrap_or(0);
         let response: wenlan_types::BriefReadResponse =
             try_call!(client.post("/api/brief", &request), "brief load");
 
         if self.tool_profile.projects_query_output() {
-            let output = query_output::project_brief(&response)
+            let output = query_output::project_brief(&response, offset, params.item.as_deref())
                 .map_err(|error| McpError::internal_error(error, None))?;
             return query_success(output);
         }
@@ -4544,13 +4665,26 @@ impl WenlanMcpServer {
                     brief.space,
                     brief.version,
                     if brief.last_session_summary.trim().is_empty() {
-                        "(none recorded)"
+                        "(none recorded)".to_string()
                     } else {
-                        brief.last_session_summary.trim()
+                        let (text, cut) = crate::query_output::clip_chars(
+                            &brief.last_session_summary,
+                            BRIEF_SUMMARY_CHARS,
+                        );
+                        if cut {
+                            format!("{text} [summary shortened]")
+                        } else {
+                            text
+                        }
                     }
                 );
-                render_brief_items(&mut output, "Active", &brief.active);
-                render_brief_items(&mut output, "Backlog", &brief.backlog);
+                render_brief_items(
+                    &mut output,
+                    brief,
+                    offset,
+                    crate::query_output::REPLY_BUDGET_TOKENS / 2,
+                    params.item.as_deref(),
+                );
                 if let Some(line) = code_basis_drift_line(
                     response.code_basis_pending,
                     response.code_basis_pending_explained,
@@ -4561,8 +4695,18 @@ impl WenlanMcpServer {
                     let results_json = if related.results.is_empty() {
                         "none".to_string()
                     } else {
-                        serde_json::to_string_pretty(&recall_hits(&related.results))
-                            .map_err(|error| McpError::internal_error(error.to_string(), None))?
+                        let hits = recall_hits(&related.results);
+                        let (shown, _) =
+                            fit_to_budget(&hits, crate::query_output::REPLY_BUDGET_TOKENS / 4)?;
+                        let mut json = serde_json::to_string_pretty(&shown)
+                            .map_err(|error| McpError::internal_error(error.to_string(), None))?;
+                        if shown.len() < hits.len() {
+                            json.push_str(&format!(
+                                "\n({} more related results not shown; use recall to search.)",
+                                hits.len() - shown.len()
+                            ));
+                        }
+                        json
                     };
                     output.push_str(&format!(
                         "\nRelated Context (query: {}):\n{}",
@@ -9365,6 +9509,17 @@ impl WenlanMcpServer {
                     _ => continue,
                 };
                 tool.description = Some(description.into());
+            }
+            // A member's brief has no work items to page, so it takes no offset.
+            for tool in tools.iter_mut().filter(|tool| tool.name == "brief") {
+                let mut schema = (*tool.input_schema).clone();
+                if let Some(properties) = schema
+                    .get_mut("properties")
+                    .and_then(serde_json::Value::as_object_mut)
+                {
+                    properties.remove("offset");
+                }
+                tool.input_schema = std::sync::Arc::new(schema);
             }
             for tool in &mut tools {
                 hosted_team::apply_output_schema(tool);
@@ -14862,6 +15017,330 @@ mod tests {
             "agent".into(),
             None,
         )
+    }
+
+    /// A real library measured 100,000+ characters for `brief` (every work
+    /// item) and 70,000 to 160,000 for `recall` (whole page bodies). An AI tool
+    /// has to be able to read the reply whole.
+    #[tokio::test]
+    async fn brief_with_a_big_backlog_stays_readable_newest_first_with_a_way_to_the_rest() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+        let _pin = pin_space(None).await;
+        let item = |n: i64| wenlan_types::BriefItem {
+            id: format!("item-{n:04}"),
+            text: format!("Work item {n}: {}", "details of the work ".repeat(40)),
+            details: None,
+            state: wenlan_types::brief::BriefItemState::Backlog,
+            added_at: 1_700_000_000 + n,
+            updated_at: 0,
+            gate: None,
+            version: 1,
+            confirmed: true,
+            filled_by_wenlan: false,
+        };
+        let response = wenlan_types::BriefReadResponse {
+            state: wenlan_types::BriefReadState::Ready,
+            space: Some("work".into()),
+            brief: Some(wenlan_types::brief::Brief {
+                space_id: "s".into(),
+                space: "work".into(),
+                last_session_summary: "Now: finishing the sync fix. ".repeat(300),
+                last_handoff_at: None,
+                version: 4,
+                active: vec![],
+                backlog: (0..400).map(item).collect(),
+            }),
+            related_context: None,
+            code_basis_pending: None,
+            code_basis_pending_explained: false,
+            getting_started: None,
+        };
+        let full = serde_json::to_string(&response).unwrap().chars().count();
+        assert!(full > 100_000, "fixture must be big, was {full}");
+        let mock = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/api/brief"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(&response))
+            .mount(&mock)
+            .await;
+        let server = stdio_server(mock.uri());
+        let read = |offset| BriefParams {
+            topic: None,
+            item: None,
+            offset,
+            space: Some("work".into()),
+            session: None,
+        };
+        let text = text_of(&server.brief_impl(read(None)).await.unwrap());
+        assert!(
+            crate::query_output::estimate_tokens(&text) < crate::query_output::REPLY_BUDGET_TOKENS,
+            "{} estimated tokens",
+            crate::query_output::estimate_tokens(&text)
+        );
+        assert!(text.contains("summary shortened"));
+        let first = text.find("item-0399").expect("newest item first");
+        assert!(first < text.find("item-0398").unwrap());
+        assert!(!text.contains("item-0000"), "oldest is not shown");
+        let shown = text.matches("  - item-").count();
+        assert!(shown > 5 && shown < 400, "{shown}");
+        assert!(
+            text.contains(&format!("Showing {shown} of 400 work items")),
+            "{text}"
+        );
+        assert!(
+            text.contains(&format!("{} older not shown", 400 - shown))
+                && text.contains(&format!("offset {shown}")),
+            "{text}"
+        );
+        // The pointer works: the next page starts with the next-newest item.
+        let next = text_of(&server.brief_impl(read(Some(shown))).await.unwrap());
+        assert!(
+            next.contains(&format!("  - item-{:04}", 399 - shown)),
+            "{next}"
+        );
+        assert!(!next.contains("item-0399"));
+    }
+
+    fn big_brief(count: i64, text: impl Fn(i64) -> String) -> wenlan_types::BriefReadResponse {
+        let item = |n: i64| wenlan_types::BriefItem {
+            id: format!("item-{n:04}"),
+            text: text(n),
+            details: Some(format!("DETAILS-{n:04}")),
+            state: wenlan_types::brief::BriefItemState::Backlog,
+            added_at: 1_700_000_000 + n,
+            updated_at: 0,
+            gate: None,
+            version: 1,
+            confirmed: true,
+            filled_by_wenlan: false,
+        };
+        wenlan_types::BriefReadResponse {
+            state: wenlan_types::BriefReadState::Ready,
+            space: Some("work".into()),
+            brief: Some(wenlan_types::brief::Brief {
+                space_id: "s".into(),
+                space: "work".into(),
+                last_session_summary: String::new(),
+                last_handoff_at: None,
+                version: 4,
+                active: vec![],
+                backlog: (0..count).map(item).collect(),
+            }),
+            related_context: None,
+            code_basis_pending: None,
+            code_basis_pending_explained: false,
+            getting_started: None,
+        }
+    }
+
+    async fn brief_server(
+        response: &wenlan_types::BriefReadResponse,
+        profile: ToolProfile,
+    ) -> (wiremock::MockServer, WenlanMcpServer) {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+        let mock = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/api/brief"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(response))
+            .mount(&mock)
+            .await;
+        let server = if profile == ToolProfile::QueryOnly {
+            make_server_with_profile(TransportMode::Stdio, "agent", None, profile)
+        } else {
+            stdio_server(mock.uri())
+        };
+        (mock, server)
+    }
+
+    fn brief_params(item: Option<&str>, offset: Option<usize>) -> BriefParams {
+        BriefParams {
+            topic: None,
+            item: item.map(str::to_string),
+            offset,
+            space: Some("work".into()),
+            session: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn brief_item_asked_for_shows_even_when_it_is_the_oldest_in_both_profiles() {
+        let _pin = pin_space(None).await;
+        let response = big_brief(400, |n| format!("Work item {n}: {}", "text ".repeat(60)));
+        let (mock, server) = brief_server(&response, ToolProfile::Standard).await;
+        let text = text_of(
+            &server
+                .brief_impl(brief_params(Some("item-0000"), None))
+                .await
+                .unwrap(),
+        );
+        assert!(
+            text.contains("item-0000") && text.contains("DETAILS-0000"),
+            "{text}"
+        );
+        assert!(text.contains("item-0399"), "the newest still lead the rest");
+        assert_eq!(text.matches("item-0000").count(), 1, "shown once");
+        // Even past the end of the list the asked-for item is shown.
+        let far = text_of(
+            &server
+                .brief_impl(brief_params(Some("item-0000"), Some(400)))
+                .await
+                .unwrap(),
+        );
+        assert!(far.contains("DETAILS-0000"), "{far}");
+
+        // Query-only: same guarantee, from its own projection.
+        let projected = query_output::project_brief(&response, 0, Some("item-0000")).unwrap();
+        let brief = projected.brief.unwrap();
+        assert!(brief.backlog[0].text.starts_with("Work item 0:"));
+        assert_eq!(brief.backlog[0].details.as_deref(), Some("DETAILS-0000"));
+        // Past the end of the list too.
+        let far = query_output::project_brief(&response, 400, Some("item-0000"))
+            .unwrap()
+            .brief
+            .unwrap();
+        assert_eq!(far.backlog[0].details.as_deref(), Some("DETAILS-0000"));
+        assert_eq!(
+            brief
+                .backlog
+                .iter()
+                .filter(|i| i.text.starts_with("Work item 0:"))
+                .count(),
+            1
+        );
+        drop(mock);
+    }
+
+    #[tokio::test]
+    async fn brief_of_chinese_items_stays_under_the_token_estimate_with_a_way_on() {
+        let _pin = pin_space(None).await;
+        let response = big_brief(400, |n| {
+            format!("工作項目{n}：{}", "同步修復與整理頁面".repeat(30))
+        });
+        let (mock, server) = brief_server(&response, ToolProfile::Standard).await;
+        let text = text_of(&server.brief_impl(brief_params(None, None)).await.unwrap());
+        let tokens = crate::query_output::estimate_tokens(&text);
+        assert!(
+            tokens < crate::query_output::REPLY_BUDGET_TOKENS,
+            "{tokens}"
+        );
+        assert!(
+            text.contains("not shown: call brief again with offset"),
+            "{text}"
+        );
+        let projected = query_output::project_brief(&response, 0, None).unwrap();
+        let json = serde_json::to_string(&projected).unwrap();
+        assert!(
+            crate::query_output::estimate_tokens(&json) < crate::query_output::REPLY_BUDGET_TOKENS
+        );
+        drop(mock);
+    }
+
+    #[test]
+    fn brief_newest_first_sorts_by_last_change_not_creation() {
+        let mut response = big_brief(3, |n| format!("Item {n}"));
+        // item-0000 was created first but changed last.
+        response.brief.as_mut().unwrap().backlog[0].updated_at = 1_800_000_000;
+        let projected = query_output::project_brief(&response, 0, None).unwrap();
+        let backlog = projected.brief.unwrap().backlog;
+        assert_eq!(backlog[0].text, "Item 0");
+        assert_eq!(backlog[1].text, "Item 2");
+    }
+
+    #[test]
+    fn query_only_brief_gives_next_offset_and_items_not_shown() {
+        let response = big_brief(400, |n| format!("Work item {n}: {}", "text ".repeat(60)));
+        let first = query_output::project_brief(&response, 0, None)
+            .unwrap()
+            .brief
+            .unwrap();
+        let shown = first.backlog.len();
+        assert!(shown > 5 && shown < 400, "{shown}");
+        assert_eq!(first.items_not_shown as usize, 400 - shown);
+        assert_eq!(first.next_offset, Some(shown));
+        let next = query_output::project_brief(&response, shown, None)
+            .unwrap()
+            .brief
+            .unwrap();
+        assert!(next.backlog[0]
+            .text
+            .starts_with(&format!("Work item {}:", 399 - shown)));
+        let last = query_output::project_brief(&response, 399, None)
+            .unwrap()
+            .brief
+            .unwrap();
+        assert_eq!(last.items_not_shown, 0);
+        assert_eq!(last.next_offset, None);
+    }
+
+    #[test]
+    fn team_member_brief_does_not_advertise_offset() {
+        let _env = crate::lock_state::ENV_LOCK.blocking_lock();
+        let schema = |server: WenlanMcpServer| -> String {
+            let tools = server.visible_tools();
+            let tool = tools.iter().find(|tool| tool.name == "brief").unwrap();
+            serde_json::to_string(&*tool.input_schema).unwrap()
+        };
+        let owner =
+            make_server_with_profile(TransportMode::Http, "web-ai", None, ToolProfile::WebWrite);
+        assert!(schema(owner).contains("\"offset\""));
+        let mut team =
+            make_server_with_profile(TransportMode::Http, "web-ai", None, ToolProfile::WebWrite);
+        team.agent_identity =
+            AgentIdentity::new("remote-mcp".into(), false).for_team_member("member".into());
+        assert!(!schema(team).contains("\"offset\""));
+    }
+
+    #[tokio::test]
+    async fn recall_with_long_pages_returns_excerpts_under_the_budget_with_ids() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+        let _pin = pin_space(None).await;
+        let hit = |id: &str, chars: usize| wenlan_types::SearchResult {
+            id: id.into(),
+            source_id: id.into(),
+            title: format!("Title of {id}"),
+            content: "x".repeat(chars),
+            source_text: Some("y".repeat(chars)),
+            ..Default::default()
+        };
+        let body = serde_json::json!({
+            "results": (0..10).map(|i| hit(&format!("mem_{i}"), 9_000)).collect::<Vec<_>>(),
+            "supplemental_pages": (0..6).map(|i| hit(&format!("page_{i}"), 20_000)).collect::<Vec<_>>(),
+            "took_ms": 1.0
+        });
+        assert!(body.to_string().chars().count() > 150_000);
+        let mock = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/api/memory/search"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(&body))
+            .mount(&mock)
+            .await;
+        let server = stdio_server(mock.uri());
+        let text = text_of(
+            &server
+                .recall_impl(RecallParams {
+                    query: "sync".into(),
+                    limit: None,
+                    memory_type: None,
+                    space: None,
+                    rerank: None,
+                    session: None,
+                })
+                .await
+                .unwrap(),
+        );
+        assert!(
+            crate::query_output::estimate_tokens(&text) < crate::query_output::REPLY_BUDGET_TOKENS,
+            "{} estimated tokens",
+            crate::query_output::estimate_tokens(&text)
+        );
+        assert!(text.contains("\"source_id\": \"mem_0\"") && text.contains("Title of mem_0"));
+        assert!(text.contains("\"source_id\": \"page_0\""));
+        assert!(text.contains("\"shortened\": true"));
+        assert!(text.contains("read_page"), "{text}");
+        assert!(!text.contains(&"x".repeat(crate::query_output::EXCERPT_CHARS + 2)));
     }
 
     /// UX-CHAT-1/2 for tools without hooks: `check_reply` posts the reply to

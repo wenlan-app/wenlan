@@ -852,7 +852,7 @@ wenlan pages [OPTIONS] [QUERY]
 
 Arguments:
 
-- `[QUERY]`: Title/filename substring. Omit to list pages newest-first.
+- `[QUERY]`: Title/filename substring. Omit (or say `list`) to list pages newest-first. For a page titled "list", add --print or --resolve-id.
 
 Options:
 
@@ -1544,7 +1544,7 @@ wenlan skills show [OPTIONS] <SKILL>
 
 Arguments:
 
-- `<SKILL>`: The skill as search prints it: owner/repo/skill.
+- `<SKILL>`: A name from `wenlan skills list` (the copy Wenlan holds), or owner/repo/skill as search prints it (the latest on skills.sh).
 
 #### `wenlan skills scan`
 
@@ -1584,7 +1584,7 @@ Options:
 
 #### `wenlan skills remove`
 
-Remove a skill from Wenlan and from the AI tools it was copied to. Asks you first.
+Remove a skill Wenlan holds, took in, or only an AI tool has. Asks you first.
 
 ```text
 wenlan skills remove [OPTIONS] <NAME>
@@ -1592,7 +1592,11 @@ wenlan skills remove [OPTIONS] <NAME>
 
 Arguments:
 
-- `<NAME>`: The skill's name as `wenlan skills list` prints it.
+- `<NAME>`: The skill's name as `wenlan skills list` or `wenlan skills scan` prints it.
+
+Options:
+
+- `--tool <TOOL>`: Delete a skill only one AI tool has from this tool only, for example `codex` or `muse-code`. Needed when more than one tool has it.
 
 #### `wenlan skills save`
 
@@ -1612,6 +1616,24 @@ Options:
 - `--body <FILE>`: Markdown file containing the SKILL.md body without YAML front matter.
 - `--extra <PATH>`: A UTF-8 file relative to the body file's folder. Repeat for each extra file.
 - `--tool <TOOL>`: Use the skill for one tool. Omit to share across tools. Possible values: `claude-code`, `codex`, `gemini-cli`, `antigravity`, `copilot-cli`, `cursor`, `opencode`, `muse-code`.
+
+#### `wenlan skills review`
+
+List the skills your AI tools proposed, or accept or dismiss one.
+
+```text
+wenlan skills review [OPTIONS] [ID] [ACTION]
+```
+
+Arguments:
+
+- `[ID]`: A proposal from the list. Omit to see what is waiting.
+- `[ACTION]`: What to do with it: accept it into Wenlan, or dismiss it. Possible values: `accept`, `dismiss`.
+
+Options:
+
+- `--tool <TOOL>`: Keep an accepted skill for one tool. Possible values: `claude-code`, `codex`, `gemini-cli`, `antigravity`, `copilot-cli`, `cursor`, `opencode`, `muse-code`.
+- `--shared`: Share an accepted skill across tools.
 
 ### `wenlan memories`
 
@@ -1838,7 +1860,7 @@ Arguments:
 
 ### `wenlan repo`
 
-Put this Space's code pages into its git repository as a pull request. `wenlan wiki` is the earlier name and still works.
+Put this Space's code pages into its git repository as a pull request.
 
 ```text
 wenlan repo [OPTIONS] <COMMAND>
@@ -1904,7 +1926,7 @@ wenlan repo rules-review [OPTIONS] <ID> <ACTION>
 
 Arguments:
 
-- `<ID>`: The proposal ID from `wenlan wiki rules-proposals`.
+- `<ID>`: The proposal ID from `wenlan repo rules-proposals`.
 - `<ACTION>` Possible values: `accept`, `dismiss`.
 
 #### `wenlan repo rules-checkout`

@@ -953,7 +953,10 @@ async fn a_person_asked_write_keeps_unchanged_sentences_citing_an_unreadable_sou
         serde_json::to_value(&citations[1]).unwrap(),
         serde_json::to_value(&moved).unwrap()
     );
-    assert!(summary.contains("2 unchanged citations kept"), "{summary}");
+    assert!(
+        summary.contains("2 unchanged citations were kept"),
+        "{summary}"
+    );
     assert_eq!(snapshots.len(), 1, "only the readable source is fenced");
 
     // Changing the sentence that cites the moved source is still refused.

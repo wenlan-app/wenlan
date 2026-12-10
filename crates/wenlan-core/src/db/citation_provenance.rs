@@ -550,8 +550,7 @@ pub(super) fn normalize_summary(changelog: &str, normalized: Option<&str>) -> Op
     }
     latest.insert(
         "citations_summary".into(),
-        serde_json::Value::String(format!(
-            "{} verified, {} unverified, {} unevaluated; retained source lifecycle requires review",
+        serde_json::Value::String(crate::citations::plain_citation_summary(
             citations.iter().filter(|c| c.status == "verified").count(),
             citations
                 .iter()
@@ -560,7 +559,8 @@ pub(super) fn normalize_summary(changelog: &str, normalized: Option<&str>) -> Op
             citations
                 .iter()
                 .filter(|c| c.status == "unevaluated")
-                .count()
+                .count(),
+            crate::citations::SOURCE_CHANGED_NOTE,
         )),
     );
     serde_json::to_string(&entries).ok()

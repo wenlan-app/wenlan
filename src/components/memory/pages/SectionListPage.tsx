@@ -11,11 +11,13 @@ import { formatTimeAgo } from "../../../lib/dateFormat";
 import { exampleWikiActive, useExampleWikiActive } from "../../../lib/exampleWiki/mode";
 import { useTeamAccess } from "../../../web/teamAccess";
 import { pinPage, unpinPage, usePinnedPages } from "../navigation/pinnedPages";
+import { displayTitle } from "../../../lib/displayTitle";
 import { howIWorkPageTitle, howIWorkSpaceName, isHowIWorkPage } from "../skills/howIWorkModel";
 import { RulesSetupSettings } from "../skills/RulesSetupSettings";
 import { isSkillItem, SpaceRulesWaiting, useSpaceRulesWaiting } from "../skills/RulesNeedYou";
 import { HELD_SKILLS_KEY, LOCAL_SKILLS_KEY } from "../skills/FindSkillsView";
 import { useTileListState } from "../skills/tileListMemory";
+import { useRemovedNote } from "../skills/SkillsNeedYou";
 import { SkillsList } from "../skills/SkillsList";
 import { overviewHasRules, receivedHasRules, RulesStoreList, rulesStoreReadable, storeRuleCount, teamHasRules, useHostTeamRules, useReceivedTeamRules, useRulesOverview } from "../skills/RulesStoreList";
 import { reviewItemTools } from "../skills/RulesSetupReviews";
@@ -63,6 +65,8 @@ export interface SectionListPageProps {
   readonly onOpenRule?: (key: string, title: string) => void;
   /** Opens the archived pages. Docs holds the way back to them (UX-HOME-8). */
   readonly onBrowseArchived?: () => void;
+  /** Docs only: opens the Add source flow, the first step of an empty library. */
+  readonly onAddSource?: () => void;
 }
 
 type RowMenu = { readonly pageId: string; readonly x: number; readonly y: number; readonly invoker: HTMLElement };
@@ -92,6 +96,7 @@ export function SectionListPage({
   onOpenSkill,
   onOpenRule,
   onBrowseArchived,
+  onAddSource,
 }: SectionListPageProps) {
   const { t, i18n } = useTranslation();
   const locale = i18n.resolvedLanguage ?? i18n.language;
@@ -103,14 +108,18 @@ export function SectionListPage({
   const scope = useScope();
   const rulesSetup = useRulesSetup(section !== "docs" && !member);
   // The way back to archived pages, at the foot of Docs, only when there is one.
-  const archiveEntry = !!onBrowseArchived && section === "docs" && folderPath === null && !exampleWiki && !scope.team && !member;
+  const docsRoot = section === "docs" && folderPath === null && !exampleWiki && !scope.team && !member;
+  const archiveEntry = !!onBrowseArchived && docsRoot;
   const archived = useQuery({
     queryKey: ARCHIVED_PAGES_QUERY_KEY,
     queryFn: listAllArchivedPagesExplicitBrowse,
     ...EXPLICIT_BROWSE_QUERY_POLICY,
-    enabled: archiveEntry,
+    // Also read when there is no way to browse them (Home on): "No pages yet"
+    // must not claim an empty library while archived pages exist.
+    enabled: docsRoot,
   });
-  const hasArchived = archiveEntry && (archived.data ?? []).some(isKnowledgePage);
+  const hasArchivedPages = (archived.data ?? []).some(isKnowledgePage);
+  const hasArchived = archiveEntry && hasArchivedPages;
   // Busy, still busy or failed: say so (with Try again), never read as empty.
   const rulesRead = useRulesSetupRead(section !== "docs" && !member);
   // Until the first status read answers, whether there is a setup (and its
@@ -349,7 +358,12 @@ export function SectionListPage({
   // A skill with a page is listed once as a tile; other pages keep their rows.
   const skillNames = new Set([...heldNames, ...localLeft.map((skill) => skill.name)]);
   const shownPageRows = section === "skills" ? pageRows.filter((page) => !(page.status === "active" && skillNames.has(page.title))) : pageRows;
-  const updateNames = readHealth(waitingReview) === "failed" ? [] : [...waitingReview.data?.updated ?? [], ...waitingReview.data?.sent ?? []].map((line) => line.name);
+  // A removal can still be undone from the list, so its line keeps the list on screen.
+  const removedNote = useRemovedNote();
+  const updateNames = [
+    ...readHealth(waitingReview) === "failed" ? [] : [...waitingReview.data?.updated ?? [], ...waitingReview.data?.sent ?? [], ...waitingReview.data?.removed ?? []].map((line) => line.name),
+    ...removedNote.map((note) => note.name),
+  ];
   const extraUpdates = new Set(updateNames.filter((name) => !skillNames.has(name)));
   // One search for the Skills page: the list's box narrows its tiles and, while
   // the box is on screen, the cards that need the person above them.
@@ -467,7 +481,7 @@ export function SectionListPage({
         <>
           {section === "rules" && <RulesStoreList showStore={showStore} onOpen={(key, title) => onOpenRule?.(key, title)}
             spacePages={spaceRulePages.map((page) => { const space = ruleSpace(page); return { page, label: (spacePageCount.get(space) ?? 0) > 1 ? `${space} · ${page.title}` : space, space }; })}
-            pages={shownPageRows.map((page) => ({ page, label: page.status === "draft" && !page.title.trim() ? t("pages.overview.untitledDraft") : howIWorkPageTitle(page, t) }))}
+            pages={shownPageRows.map((page) => ({ page, label: page.status === "draft" && !page.title.trim() ? t("pages.overview.untitledDraft") : displayTitle(howIWorkPageTitle(page, t)) }))}
             toolIds={rulesSetup?.tools?.map((tool) => tool.id)} waitingReviewKeys={waitingReviewKeys} waitingSpaceIds={waitingSpaceIds} openPage={openRow} openMenu={openMenuAt} />}
           {/* Every skill Wenlan holds, in its group; skill pages follow. */}
           {showSkillList && <SkillsList listState={skillListState} onOpen={(name) => onOpenSkill?.(name)} held={heldRows} local={localLeft} shareable={localHeld} toolIds={rulesSetup?.tools?.map((tool) => tool.id)} canUse={rulesRead.hasData && (!rulesSetup || rulesSetup.adopted)} reviewEnabled={!!rulesSetup} />}
@@ -493,7 +507,7 @@ export function SectionListPage({
               <ul className="section-list-pages" aria-labelledby={section === "docs" || (section === "skills" && heldRows.length > 0) ? `${id}-pages` : `${id}-title`}>
                 {shownPageRows.map((page) => {
                   const draft = page.status === "draft";
-                  const rowTitle = draft && !page.title.trim() ? t("pages.overview.untitledDraft") : howIWorkPageTitle(page, t);
+                  const rowTitle = draft && !page.title.trim() ? t("pages.overview.untitledDraft") : displayTitle(howIWorkPageTitle(page, t));
                   const at = changedAt(page);
                   return (
                     <li key={page.id} data-page-id={page.id} data-page-status={page.status} data-folder-path={pageFolderPath(page) ?? ""}>
@@ -522,6 +536,12 @@ export function SectionListPage({
           )}
           {teamDocs && <JoinedTeamPages variant="docs" onOpenPage={onOpenTeamPage} />}
           {empty && <p className="section-list-state section-list-empty">{t(folder !== null ? "pages.folders.empty" : `sections.empty.${section}`)}</p>}
+          {empty && section === "docs" && folder === null && onAddSource && !archived.isPending && !hasArchivedPages && (
+            <p className="section-list-state section-list-first-step">
+              {t("sections.firstStep")}
+              <button type="button" className="section-list-new-button" onClick={onAddSource}>{t("sections.firstStepAction")}</button>
+            </p>
+          )}
           {folderUnavailable && section === "docs" && <p className="section-list-state" role="status">{t("pages.folders.unavailable")}</p>}
           {/* No count beside it, as before on home (UX-HOME-2). */}
           {hasArchived && (

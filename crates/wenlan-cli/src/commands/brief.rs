@@ -360,6 +360,7 @@ mod tests {
                     version: 2,
                     confirmed: true,
                     filled_by_wenlan: false,
+                    updated_at: 0,
                 }],
                 backlog: Vec::new(),
             }),
@@ -439,6 +440,7 @@ mod tests {
                 version: 1,
                 confirmed: true,
                 filled_by_wenlan: false,
+                updated_at: 0,
             }],
             backlog: Vec::new(),
         };

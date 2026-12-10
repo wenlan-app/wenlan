@@ -49702,13 +49702,39 @@ impl MemoryDB {
         })?;
         let existing_payload =
             validate_lint_review_contract(id, &existing_source_ids, &existing_payload)?;
+        // The sentence shown to the person may be reworded between releases;
+        // everything else must match for the rows to be the same review.
+        let mut existing_without_issue = existing_payload.clone();
+        let mut expected_without_issue = expected_payload.clone();
+        let mut existing_issue = String::new();
+        let mut expected_issue = String::new();
+        if let (
+            wenlan_types::RefinementPayload::LintRepairReview { issue: a, .. },
+            wenlan_types::RefinementPayload::LintRepairReview { issue: b, .. },
+        ) = (&mut existing_without_issue, &mut expected_without_issue)
+        {
+            existing_issue = std::mem::take(a);
+            expected_issue = std::mem::take(b);
+        }
         if existing_action != "lint_repair_review"
             || existing_source_ids.as_slice() != source_ids
-            || existing_payload != expected_payload
+            || existing_without_issue != expected_without_issue
         {
             return Err(WenlanError::Validation(
                 "lint repair review id collision is not equivalent".to_string(),
             ));
+        }
+        if existing_issue != expected_issue {
+            // Show a waiting review in the current wording; settled rows stay as they were.
+            conn.execute(
+                "UPDATE refinement_queue SET payload=?2
+                  WHERE id=?1 AND status='awaiting_review'",
+                libsql::params![id.to_string(), payload.to_string()],
+            )
+            .await
+            .map_err(|error| {
+                WenlanError::VectorDb(format!("reword lint repair review: {error}"))
+            })?;
         }
         Ok(false)
     }

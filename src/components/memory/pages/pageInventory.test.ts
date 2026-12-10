@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { describe, expect, it } from "vitest";
 import type { Page } from "../../../lib/tauri";
-import { collectPageInventory, filterPageInventory, inventoryPageFilename, pageFolderPath, pageMatchesInventoryScope } from "./pageInventory";
+import { collectPageInventory, filterPageInventory, filterTreeInventory, inventoryPageFilename, pageFolderPath, pageMatchesInventoryScope } from "./pageInventory";
 const note = (overrides: Partial<Page> = {}): Page => ({ id:"a",title:"Note",summary:null,content:"",entity_id:null,domain:null,source_memory_ids:[],version:1,status:"active",created_at:"2026-07-16",last_modified:"2026-07-16",last_compiled:"2026-07-16",...overrides });
 describe("real folder inventory", () => {
   it("uses real nested paths and direct children, never Space ownership", () => {
@@ -31,5 +31,20 @@ describe("real folder inventory", () => {
     const active=note({storage_path:"Work/note.md"});
     expect(collectPageInventory([active],[note({status:"draft"})])).toEqual([active]);
     expect(filterPageInventory([active],"WORK/", "en")).toEqual([active]);
+  });
+});
+describe("filterTreeInventory", () => {
+  const pages = [note({id:"a",title:"Weekly Plan",storage_path:"Work/Research/plan.md"}),note({id:"b",title:"周报 计划",storage_path:"Work/b.md"}),note({id:"c",title:"Other",storage_path:"root.md"})];
+  const title = (page: Page) => page.title;
+  it("matches every word of the title in any case, and CJK without tokenising", () => {
+    expect(filterTreeInventory(pages,"PLAN weekly",title).pages.map(p=>p.id)).toEqual(["a"]);
+    expect(filterTreeInventory(pages,"周报",title).pages.map(p=>p.id)).toEqual(["b"]);
+    expect(filterTreeInventory(pages,"计划 周",title).pages.map(p=>p.id)).toEqual(["b"]);
+    expect(filterTreeInventory(pages,"weekly 周报",title).pages).toEqual([]);
+  });
+  it("keeps every folder above a match, and none when nothing matches", () => {
+    expect([...filterTreeInventory(pages,"weekly",title).folders].sort()).toEqual(["Work","Work/Research"]);
+    expect(filterTreeInventory(pages,"other",title).folders.size).toBe(0);
+    expect(filterTreeInventory(pages,"nope",title)).toEqual({pages:[],folders:new Set()});
   });
 });

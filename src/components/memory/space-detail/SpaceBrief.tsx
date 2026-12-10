@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { getSpaceBrief } from "../../../lib/tauri";
 import { relativeMs } from "../page/format";
+import { readableBriefText } from "./briefText";
 import "./space-brief.css";
 
 /** Items shown before "N more". */
@@ -37,7 +38,7 @@ export function SpaceBrief({ spaceName }: { readonly spaceName: string }) {
     <section className="space-brief" aria-label={t("spaceDetail.brief.label")} data-testid="space-brief" data-split={Boolean(brief.summary) && brief.active.length > 0}>
       {brief.summary ? (
         <div className="space-brief-now">
-          <p className="space-brief-summary">{brief.summary}</p>
+          <p className="space-brief-summary">{readableBriefText(brief.summary)}</p>
           {brief.handed_off_at ? (
             <p className="space-brief-meta">{t("spaceDetail.brief.handedOff", { when: relativeMs(brief.handed_off_at * 1000, locale) })}</p>
           ) : null}
@@ -49,7 +50,7 @@ export function SpaceBrief({ spaceName }: { readonly spaceName: string }) {
           <ul>
             {shown.map((item) => (
               <li key={item.id}>
-                {item.line}
+                {readableBriefText(item.line, item.raw)}
                 {item.filled_by_wenlan ? <span className="space-brief-filled">{t("spaceDetail.brief.filledByWenlan")}</span> : null}
               </li>
             ))}

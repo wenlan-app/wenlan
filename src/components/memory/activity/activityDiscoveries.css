@@ -8,7 +8,6 @@
 .mem-activity-discoveries h4 { color: var(--mem-text); font: 500 14px/1.45 var(--mem-font-body); margin: 0 0 3px; }
 .mem-activity-discoveries ul { list-style: none; padding: 0; margin: 0; }
 .mem-activity-discoveries li { overflow-wrap: anywhere; min-width: 0; }
-.mem-activity-discovery-group > ul > li { border-top: 1px solid var(--mem-border); }
 .mem-activity-discovery-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; padding: 12px 0; }
 .mem-activity-discovery-row-copy { min-width: 0; flex: 1 1 auto; }
 .mem-activity-discoveries li > p { margin: 4px 0 8px; }
