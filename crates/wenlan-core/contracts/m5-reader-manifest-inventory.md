@@ -1098,6 +1098,7 @@ must be demoted individually with a recorded reason. **Every MCP tool is
 | `read_personal_rules` | no | not_applicable | `none` | local personal master; no Page records |
 | `read_skill` | no | not_applicable | `none` | held personal, saved and passed registry skills; no Page records |
 | `offer_team_rule_change` | yes | automatic | `none` | POST /api/team/rules/offer uses shared_space::offer_team_rules; an out-of-date offer carries the page's received text now |
+| `offer_team_skill_change` | no | not_applicable | `none` | POST /api/team/skills/offer; an out-of-date offer carries the team's received skill files now, not page text |
 | `propose_personal_rules` | yes | automatic | `none` | GET /api/rules/personal/merge-pages uses the eligible page reader |
 | `save_skill` | no | not_applicable | `none` | proposal receipt and preview of the submitted skill files; no Page prose |
 | `report_space_rule_use` | no | not_applicable | `none` | structured rule id and fixed changed_plan outcome only; no Page prose |
