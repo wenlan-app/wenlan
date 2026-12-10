@@ -1,15 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 //! A Brief item as a person reads it when the night has not written its plain
 //! line yet (UX-SPACE-2): the AI's own words with PR and issue numbers, commit
-//! ids, branch and worktree names, paths and session ids taken out, then cut
-//! to a short first sentence. Display only: the Brief text itself, and what an
+//! ids, branch and worktree names and session ids taken out together with the
+//! small lead-in that only pointed at them ("in", "see", "built on"), paths
+//! shortened to their last part, then cut to a short first sentence. A
+//! sentence the cleaning would leave with a hole is kept as written: a visible
+//! id beats a broken sentence. Display only: the Brief text itself, and what an
 //! AI tool reads, are never changed.
+//!
+//! Keep in step with src/components/memory/space-detail/briefText.ts; both are
+//! tested against briefText.fixtures.json.
 
 use regex::{Captures, Regex};
 use std::sync::LazyLock;
 
-/// `\b` and `\w` are ASCII here, as in the web copy (briefText.ts): a reference
-/// next to CJK text is then seen the same way by both.
+/// `\b` and `\w` are ASCII here, as in the web copy (briefText.ts).
 fn re(pattern: &str) -> Regex {
     let pattern = pattern
         .replace(r"\b", r"(?-u:\b)")
@@ -17,80 +22,8 @@ fn re(pattern: &str) -> Regex {
     Regex::new(&pattern).expect("brief text pattern")
 }
 
-static UUID: LazyLock<Regex> =
-    LazyLock::new(|| re(r"(?i)\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b"));
-static PAREN: LazyLock<Regex> = LazyLock::new(|| re(r"\(([^()]*)\)"));
-static PART_KEYWORD: LazyLock<Regex> = LazyLock::new(|| {
-    re(r"(?i)^(?:on\s+|in\s+)?(?:branch|worktree|session|head|commit)[:\s]+(\S+)")
-});
-static PART_SLASH_NAME: LazyLock<Regex> = LazyLock::new(|| re(r"^[\w.@-]+/[\w./@-]+$"));
-static PART_PATH: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:~|[A-Za-z]:)?[\\/]"));
-static PATH: LazyLock<Regex> = LazyLock::new(|| {
-    re(
-        r"(?i)(^|[\s(])(?:(?:on\s+|in\s+)?(?:the\s+)?(?:branch|worktree|session)[:\s]+)?(?:~|[A-Za-z]:)?(?:[\\/][^\s,;)\]]+)+[\\/]?",
-    )
-});
-static KEYWORD_NAME: LazyLock<Regex> = LazyLock::new(|| {
-    re(r"(?i)\s*\b((?:on|in)\s+)?(?:the\s+)?(?:branch|worktree)[:\s]+(?:`[^`]+`|([\w.@/-]*[\w@-]))")
-});
-static SESSION_NAME: LazyLock<Regex> =
-    LazyLock::new(|| re(r"(?i)\s*\bsession[:\s]+(?:`[^`]+`|([\w.@-]*\d[\w.@-]*))"));
-static PUNCT_AFTER_OPEN: LazyLock<Regex> = LazyLock::new(|| re(r"\(\s*[,;]\s*"));
-static PUNCT_BEFORE_CLOSE: LazyLock<Regex> = LazyLock::new(|| re(r"\s*[,;]\s*\)"));
-static SPACE_BEFORE_PUNCT: LazyLock<Regex> = LazyLock::new(|| re(r"\s+([,.;:)])"));
-static REPEATED_PUNCT: LazyLock<Regex> = LazyLock::new(|| re(r"([,;])(?:\s*[,;])+"));
-static COMMA_BEFORE_STOP: LazyLock<Regex> = LazyLock::new(|| re(r"[,;]+([.!?])"));
-static LEADING_PUNCT: LazyLock<Regex> = LazyLock::new(|| re(r"^[\s,;:.-]+"));
-static TRAILING_PUNCT: LazyLock<Regex> = LazyLock::new(|| re(r"[\s,;:]+$"));
-static HEX: LazyLock<Regex> =
-    LazyLock::new(|| re(r"(?i)\b(?:(?:at|in|on|to)\s+)?(?:(?:head|commit)\s+)?[0-9a-f]{7,40}\b"));
-static PR_NUMBER: LazyLock<Regex> =
-    LazyLock::new(|| re(r"(?i)\b(?:PRs?|pull\s+requests?|issues?)\s*#\d+|#\d{2,}\b"));
-const VERBS: &str = "built|pushed|shipped|merged|opened|landed|committed|deployed|released|based|rebased|branched|created";
-/// "built on claude/tile-states", with the " /" an earlier cut may leave.
-static VERB_REF: LazyLock<Regex> = LazyLock::new(|| {
-    re(&format!(
-        r"(?i)\s*\b(?:{VERBS})\s+(?:on|in|to|from)\s+([\w.@-]+/[\w./@-]*[\w@-])(?:\s+/)?"
-    ))
-});
-/// "shipped in –," or "opened: at," once the id after the preposition is gone.
-static VERB_DANGLING: LazyLock<Regex> = LazyLock::new(|| {
-    re(&format!(
-        r"(?i)\s*\b(?:{VERBS})(?:\s+(?:at|in|on|to)\s*[\u2013\u2014-]|:\s*(?:(?:at|in|on|to)\b)?)\s*([,;.)])"
-    ))
-});
-static EMPTY_PAREN: LazyLock<Regex> = LazyLock::new(|| re(r"\(\s*[,;:]*\s*\)"));
-
 fn is_cjk(c: char) -> bool {
     matches!(c, '\u{3040}'..='\u{30ff}' | '\u{3400}'..='\u{4dbf}' | '\u{4e00}'..='\u{9fff}' | '\u{ac00}'..='\u{d7af}')
-}
-
-/// Whether the nearest non-space character on either side of a match is CJK.
-/// A reference inside CJK text is left as written: taking it out would leave
-/// "在里修好了" and no rule of ours can mend that sentence.
-fn touches_cjk(text: &str, start: usize, end: usize) -> bool {
-    text[..start]
-        .chars()
-        .rev()
-        .find(|c| !c.is_whitespace())
-        .is_some_and(is_cjk)
-        || text[end..]
-            .chars()
-            .find(|c| !c.is_whitespace())
-            .is_some_and(is_cjk)
-}
-
-/// `re`'s matches taken out of `text`, except those that touch CJK text.
-fn drop_unless_cjk(re: &Regex, text: &str) -> String {
-    re.replace_all(text, |caps: &Captures| {
-        let m = caps.get(0).expect("whole match");
-        if touches_cjk(text, m.start(), m.end()) {
-            m.as_str().to_string()
-        } else {
-            String::new()
-        }
-    })
-    .into_owned()
 }
 
 fn is_hex_id(token: &str) -> bool {
@@ -100,12 +33,6 @@ fn is_hex_id(token: &str) -> bool {
         && token.chars().any(|c| c.is_ascii_alphabetic())
 }
 
-/// A branch or worktree name that looks like an id rather than a word.
-fn looks_like_name(name: &str) -> bool {
-    name.chars()
-        .any(|c| c.is_ascii_digit() || matches!(c, '/' | '_' | '-' | '@'))
-}
-
 /// A keyword's name that is a reference, not a word or a bare number.
 fn looks_like_ref_name(name: &str) -> bool {
     !name.chars().all(|c| c.is_ascii_digit())
@@ -113,6 +40,8 @@ fn looks_like_ref_name(name: &str) -> bool {
             .chars()
             .any(|c| c.is_ascii_digit() || matches!(c, '/' | '-' | '_'))
 }
+
+static PART_SLASH_NAME: LazyLock<Regex> = LazyLock::new(|| re(r"^[\w.@-]+/[\w./@-]+$"));
 
 const ARCHES: &[&str] = &[
     "x86_64", "x86-64", "x86", "aarch64", "arm64", "amd64", "i386", "i686", "armv7", "armv8",
@@ -178,242 +107,8 @@ fn looks_like_slash_ref(part: &str) -> bool {
     })
 }
 
-fn is_id_part(part: &str) -> bool {
-    let part = part.trim();
-    PART_KEYWORD
-        .captures(part)
-        .is_some_and(|caps| looks_like_ref_name(&caps[1]))
-        || PART_PATH.is_match(part)
-        || looks_like_slash_ref(part)
-        || is_hex_id(part)
-        || part.starts_with('#')
-}
-
-/// The text with the ids a person never needs taken out. A clause that holds
-/// a code reference is dropped whole (see `clauses`), then single ids that
-/// are left are taken out word by word.
-pub fn clean(text: &str) -> String {
-    let text = UUID.replace_all(text, "").into_owned();
-    let mut out = String::new();
-    for (body, term, after) in sentences(&text) {
-        let mut cleaned = strip_ids(&sentence_clauses(&body));
-        // Taking a reference out must not leave a hole ("on and", "the is"):
-        // a line kept as written beats a broken one.
-        if hole_count(&cleaned) > hole_count(&body) {
-            cleaned = body.trim().to_string();
-        }
-        if cleaned.trim().is_empty() {
-            continue;
-        }
-        out.push_str(&cleaned);
-        out.push_str(&term);
-        if after.is_empty() && !term.is_empty() && !matches!(term.as_str(), "。" | "！" | "？") {
-            out.push(' ');
-        }
-        out.push_str(&after);
-    }
-    out.trim().to_string()
-}
-
-fn strip_ids(text: &str) -> String {
-    let mut out = UUID.replace_all(text, "").into_owned();
-    out = VERB_REF
-        .replace_all(&out, |caps: &Captures| {
-            let name = &caps[1];
-            if name.to_ascii_lowercase().starts_with("claude/") || looks_like_slash_ref(name) {
-                String::new()
-            } else {
-                caps[0].to_string()
-            }
-        })
-        .into_owned();
-    out = PAREN
-        .replace_all(&out, |caps: &Captures| {
-            let kept: Vec<&str> = caps[1]
-                .split(',')
-                .filter(|part| !part.trim().is_empty() && !is_id_part(part))
-                .collect();
-            if kept.is_empty() {
-                String::new()
-            } else {
-                format!("({})", kept.join(",").trim())
-            }
-        })
-        .into_owned();
-    out = PATH.replace_all(&out, "$1").into_owned();
-    out = KEYWORD_NAME
-        .replace_all(&out, |caps: &Captures| match caps.get(2) {
-            // "on branch x-1" is a name; a bare "branch x" only with a "/".
-            Some(name) => {
-                let is_name = if caps.get(1).is_some() {
-                    looks_like_name(name.as_str())
-                } else {
-                    name.as_str().contains('/')
-                };
-                if is_name {
-                    String::new()
-                } else {
-                    caps[0].to_string()
-                }
-            }
-            None => String::new(),
-        })
-        .into_owned();
-    out = SESSION_NAME
-        .replace_all(&out, |caps: &Captures| match caps.get(1) {
-            // "session 2" is prose; "session abc-12" is an id.
-            Some(name) if !looks_like_ref_name(name.as_str()) => caps[0].to_string(),
-            _ => String::new(),
-        })
-        .into_owned();
-    out = HEX
-        .replace_all(&out, |caps: &Captures| {
-            let word = caps[0].split_whitespace().last().unwrap_or("");
-            if is_hex_id(word) {
-                String::new()
-            } else {
-                caps[0].to_string()
-            }
-        })
-        .into_owned();
-    out = drop_unless_cjk(&PR_NUMBER, &out);
-    out = EMPTY_PAREN.replace_all(&out, "").into_owned();
-    out = VERB_DANGLING.replace_all(&out, "$1").into_owned();
-    // Punctuation the removals left behind.
-    let out = out.split_whitespace().collect::<Vec<_>>().join(" ");
-    let out = PUNCT_AFTER_OPEN.replace_all(&out, "(");
-    let out = PUNCT_BEFORE_CLOSE.replace_all(&out, ")");
-    let out = SPACE_BEFORE_PUNCT.replace_all(&out, "$1");
-    let out = REPEATED_PUNCT.replace_all(&out, "$1");
-    let out = COMMA_BEFORE_STOP.replace_all(&out, "$1");
-    let out = LEADING_PUNCT.replace_all(&out, "");
-    let out = TRAILING_PUNCT.replace_all(&out, "");
-    out.into_owned()
-}
-
-// ---- Clause level cleaning -------------------------------------------------
-// Keep in step with `clauses` in src/components/memory/space-detail/briefText.ts.
-
-/// A reference label always carries its number: "PR #12", "PR 12", "PR B",
-/// "PRs 12 and 13" (the whole run), "issue #5", "#1588". A bare "PR" is a word
-/// and is never a reference.
-static LABEL_REF: LazyLock<Regex> = LazyLock::new(|| {
-    re(
-        r"\bPRs?\s*#?\d+(?:\s*(?:,|and|&)\s*#?\d+)*\b|\bPR\s*[A-Z]\b|\b(?:[Ii]ssues?|[Pp]ull\s+[Rr]equests?)\s*#\d+|#\d{2,}\b",
-    )
-});
-static NON_SPACE: LazyLock<Regex> = LazyLock::new(|| re(r"\S+"));
-static KEYWORD_REF: LazyLock<Regex> = LazyLock::new(|| {
-    re(r"(?i)\b((?:on\s+|in\s+)?)(branch|worktree|session|head|commit)[:\s]+(?:(`)[^`]+`|(\S+))")
-});
-static SLASH_TOKEN: LazyLock<Regex> = LazyLock::new(|| re(r"[\w.@-]+/[\w./@-]*[\w@-]"));
-static BARE_NUMBER_REF: LazyLock<Regex> = LazyLock::new(|| re(r"#\d+\b"));
-
-/// Words a sentence cannot end on, and a clause made only of them says nothing.
-const DANGLING: &[&str] = &[
-    "is", "was", "are", "were", "be", "been", "on", "in", "at", "to", "not", "no", "which", "that",
-    "of", "the", "a", "an", "and", "or", "but", "for", "with", "by", "from", "as", "into", "see",
-    "also", "then", "so", "if", "via", "than", "it", "its", "this", "there",
-];
-
-fn trim_word(word: &str) -> &str {
-    word.trim_matches(|c: char| !c.is_alphanumeric())
-}
-
-fn is_dangling_word(word: &str) -> bool {
-    let w = trim_word(word).to_lowercase();
-    !w.is_empty() && DANGLING.contains(&w.as_str())
-}
-
-/// A keyword and the name after it that is a reference: "on branch x-1",
-/// "branch owner/x", "session abc-12", "head 1a2b3c4"; not "branch protection",
-/// "session 2" or "head of line".
-fn keyword_is_ref(caps: &Captures) -> bool {
-    let keyword = caps[2].to_ascii_lowercase();
-    if caps.get(3).is_some() {
-        return keyword != "head" && keyword != "commit";
-    }
-    let name = caps
-        .get(4)
-        .map(|m| m.as_str().trim_matches(|c: char| ",;:.!?()".contains(c)))
-        .unwrap_or("");
-    match keyword.as_str() {
-        "branch" | "worktree" => {
-            if caps[1].is_empty() {
-                name.contains('/')
-            } else {
-                looks_like_name(name)
-            }
-        }
-        "session" => {
-            looks_like_ref_name(name)
-                && name.chars().any(|c| c.is_ascii_digit())
-                && !name.starts_with('#')
-        }
-        _ => is_hex_id(name),
-    }
-}
-
-const TOKEN_PUNCT: &str = ",;:.!?()[]\"'";
-
-/// Where a clause holds a reference: a PR or issue label, a number reference,
-/// a branch, worktree or session name, or an owner/name reference.
-fn ref_spans(clause: &str) -> Vec<(usize, usize)> {
-    let mut spans = Vec::new();
-    for m in LABEL_REF.find_iter(clause) {
-        if !touches_cjk(clause, m.start(), m.end()) {
-            spans.push((m.start(), m.end()));
-        }
-    }
-    for caps in KEYWORD_REF.captures_iter(clause) {
-        let m = caps.get(0).expect("whole match");
-        if keyword_is_ref(&caps) && !touches_cjk(clause, m.start(), m.end()) {
-            spans.push((m.start(), m.end()));
-        }
-    }
-    for m in NON_SPACE.find_iter(clause) {
-        let token = m.as_str();
-        let trimmed = token.trim_matches(|c: char| TOKEN_PUNCT.contains(c));
-        if looks_like_branch(trimmed) {
-            let lead = token.len()
-                - token
-                    .trim_start_matches(|c: char| TOKEN_PUNCT.contains(c))
-                    .len();
-            spans.push((m.start() + lead, m.start() + lead + trimmed.len()));
-        }
-    }
-    spans
-}
-
-fn has_code_ref(clause: &str) -> bool {
-    !ref_spans(clause).is_empty()
-}
-
-/// What a clause that ends in its references still says: "Merged PR #12" is
-/// "Merged". None when a reference leads or sits mid-clause, or nothing
-/// readable is left.
-fn tail_remainder(clause: &str) -> Option<String> {
-    let spans = ref_spans(clause);
-    let first = spans.iter().map(|s| s.0).min()?;
-    let last = spans.iter().map(|s| s.1).max()?;
-    if clause[last..].chars().any(char::is_alphanumeric) {
-        return None;
-    }
-    // A prefix that ends on "on" or "for" lost its object with the reference.
-    let prefix = clause[..first]
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ");
-    let kept = trim_dangling(&prefix, true);
-    if kept == prefix && kept.chars().any(char::is_alphanumeric) {
-        Some(kept)
-    } else {
-        None
-    }
-}
-
-/// A branch name: "claude/x", or "owner/name" with a digit, "-" or "_"; never
-/// a file path or a URL.
+/// A branch name: "claude/x", "fix/x", or "owner/name" with a digit and a "-"
+/// or "_"; never a file path or a URL.
 fn looks_like_branch(token: &str) -> bool {
     if token.to_ascii_lowercase().starts_with("claude/") {
         return true;
@@ -424,9 +119,6 @@ fn looks_like_branch(token: &str) -> bool {
     if token.split('/').count() != 2 || extension || !PART_SLASH_NAME.is_match(token) {
         return false;
     }
-    // A known prefix ("fix/x") is a branch whatever follows; otherwise a slash
-    // word is a branch only with a stronger signal: a digit together with a
-    // "-" or "_" ("7xuanlu/low-disk-stop").
     let first = token.split('/').next().unwrap_or("").to_ascii_lowercase();
     BRANCH_PREFIXES.contains(&first.as_str())
         || (looks_like_slash_ref(token)
@@ -434,41 +126,300 @@ fn looks_like_branch(token: &str) -> bool {
             && token.chars().any(|c| matches!(c, '-' | '_')))
 }
 
-/// The text with every reference taken out of it, word by word. Used when a
-/// whole sentence is references.
-fn strip_refs(text: &str) -> String {
-    let mut out = drop_unless_cjk(&LABEL_REF, &strip_ids(text));
-    out = drop_unless_cjk(&BARE_NUMBER_REF, &out);
-    let before = out.clone();
-    out = KEYWORD_REF
-        .replace_all(&before, |caps: &Captures| {
-            let m = caps.get(0).expect("whole match");
-            let is_ref = keyword_is_ref(caps) && !touches_cjk(&before, m.start(), m.end());
-            if is_ref {
-                String::new()
+// ---- Paths ------------------------------------------------------------------
+
+static ABSOLUTE_PATH: LazyLock<Regex> =
+    LazyLock::new(|| re(r"(^|[\s(])((?:~|[A-Za-z]:)?(?:[\\/][^\s\\/,;:)\]]+){2,}[\\/]?)"));
+static PATH_START: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:~|[A-Za-z]:[\\/]|/)"));
+
+/// A path to its last folder or file name: /Users/me/Repos/wenlan -> wenlan.
+fn short_path(path: &str) -> String {
+    path.trim_end_matches(['\\', '/'])
+        .rsplit(['\\', '/'])
+        .find(|part| !part.is_empty())
+        .unwrap_or(path)
+        .to_string()
+}
+
+/// Only absolute paths shorten; URLs and relative paths stay as written.
+fn shorten_paths(text: &str) -> String {
+    ABSOLUTE_PATH
+        .replace_all(text, |caps: &Captures| {
+            let path = &caps[2];
+            if PATH_START.is_match(path) && !path.contains("://") {
+                format!("{}{}", &caps[1], short_path(path))
             } else {
                 caps[0].to_string()
             }
         })
-        .into_owned();
-    out = SLASH_TOKEN
-        .replace_all(&out, |caps: &Captures| {
-            let token = &caps[0];
-            if looks_like_branch(token) {
-                String::new()
-            } else {
-                token.to_string()
-            }
-        })
-        .into_owned();
-    strip_ids(&out)
+        .into_owned()
 }
 
-struct Clause {
-    /// The delimiters between the clause before and this one.
-    lead: String,
-    text: String,
+// ---- Finding references -----------------------------------------------------
+
+/// Words that only point at the reference after them, taken out with it.
+const LEAD: &str =
+    r"(?:\b(?:[Bb]uilt\s+on|[Pp]ushed\s+at|[Ss]ee|[Aa]t|[Ii]n|[Oo]n|[Tt]o|[Vv]ia)\s+)?";
+
+/// A label always carries its number or letter: "PR #12", "PR 12", "PR B",
+/// "issue #5", "#1588". A bare "PR" is a word. "PRs 12, 13 and 14" and "PR A
+/// and PR B" are each one run.
+const LABEL_ITEM: &str = r"(?:\bPRs?\s*#?[0-9]+(?:(?:\s*,\s*(?:and\s+)?|\s+and\s+|\s*&\s*)#?[0-9]+)*\b|\bPR\s+[A-Z]\b|\b(?:[Ii]ssues?|[Pp]ull\s+[Rr]equests?)\s*#[0-9]+|#[0-9]{2,}\b)";
+const LABEL_SEP: &str = r"(?:\s*,\s*(?:and\s+)?|\s+and\s+|\s*&\s*)";
+
+fn label_run() -> String {
+    format!("{LABEL_ITEM}(?:{LABEL_SEP}{LABEL_ITEM})*")
 }
+
+static LABEL_REF: LazyLock<Regex> = LazyLock::new(|| re(&format!("{LEAD}{}", label_run())));
+static LABEL_RUN: LazyLock<Regex> = LazyLock::new(|| re(&label_run()));
+static KEYWORD_REF: LazyLock<Regex> = LazyLock::new(|| {
+    re(
+        r"(?i)(?:\b(?:[Bb]uilt\s+on|[Pp]ushed\s+at|[Ss]ee|[Aa]t|[Tt]o|[Vv]ia)\s+)?(?:\b((?:on|in)\s+))?(?:the\s+)?\b(branch|worktree|session|head|commit)[:\s]+(`[^`]+`|\S+)",
+    )
+});
+static HEX_REF: LazyLock<Regex> =
+    LazyLock::new(|| re(&format!(r"(?i){LEAD}\b([0-9a-f]{{7,40}})\b")));
+static SLASH_REF: LazyLock<Regex> =
+    LazyLock::new(|| re(&format!(r"{LEAD}([\w.@-]+/[\w./@-]*[\w@-])")));
+static TRAILING_PUNCT: LazyLock<Regex> = LazyLock::new(|| re(r#"[,;:.!?)\]"']+$"#));
+
+/// "on branch x-1", "branch owner/x", "session abc-12", "head 1a2b3c4"; not
+/// "branch protection", "session 2" or "head of line".
+fn keyword_is_ref(prefixed: bool, keyword: &str, raw_name: &str) -> bool {
+    let word = keyword.to_ascii_lowercase();
+    if raw_name.starts_with('`') {
+        return word != "head" && word != "commit";
+    }
+    let name = TRAILING_PUNCT.replace(raw_name, "");
+    match word.as_str() {
+        "branch" | "worktree" => {
+            if prefixed {
+                name.chars()
+                    .any(|c| c.is_ascii_digit() || matches!(c, '/' | '\\' | '_' | '@' | '-'))
+            } else {
+                name.contains(['/', '\\'])
+            }
+        }
+        "session" => {
+            looks_like_ref_name(&name)
+                && name.chars().any(|c| c.is_ascii_digit())
+                && !name.starts_with('#')
+        }
+        _ => is_hex_id(&name),
+    }
+}
+
+/// A reference right after one of these is the subject of a clause: "after PR
+/// #12 merges" must not become "after merges".
+static SUBORDINATOR: LazyLock<Regex> = LazyLock::new(|| {
+    re(
+        r"(?i)\b(?:after|before|when|whenever|once|since|until|till|unless|if|because|while|whether|that|which|than|as)\s*$",
+    )
+});
+
+/// `text` with the matches of `regex` replaced by what `ref_text` gives (None:
+/// not a reference, left alone). A reference right after a word like "after"
+/// or "until" stays.
+fn replace_refs(
+    text: &str,
+    regex: &Regex,
+    ref_text: impl Fn(&Captures) -> Option<String>,
+) -> String {
+    regex
+        .replace_all(text, |caps: &Captures| {
+            let whole = caps.get(0).expect("whole match");
+            let replacement = if SUBORDINATOR.is_match(&text[..whole.start()]) {
+                None
+            } else {
+                ref_text(caps)
+            };
+            replacement.unwrap_or_else(|| whole.as_str().to_string())
+        })
+        .into_owned()
+}
+
+/// The text with every reference and its lead-in taken out. Punctuation is
+/// tidied later.
+fn remove_refs(text: &str) -> String {
+    let out = replace_refs(text, &KEYWORD_REF, |caps| {
+        let raw_name = &caps[3];
+        if !keyword_is_ref(caps.get(1).is_some(), &caps[2], raw_name) {
+            None
+        } else if raw_name.starts_with('`') {
+            Some(String::new())
+        } else {
+            Some(
+                TRAILING_PUNCT
+                    .find(raw_name)
+                    .map_or("", |m| m.as_str())
+                    .to_string(),
+            )
+        }
+    });
+    let out = replace_refs(&out, &LABEL_REF, |_| Some(String::new()));
+    let out = replace_refs(&out, &HEX_REF, |caps| is_hex_id(&caps[1]).then(String::new));
+    replace_refs(&out, &SLASH_REF, |caps| {
+        let whole = caps.get(0).expect("whole match");
+        let token = &caps[1];
+        let prev = out[..whole.end() - token.len()].chars().next_back();
+        (looks_like_branch(token) && !prev.is_some_and(|c| matches!(c, '/' | '\\' | '~')))
+            .then(String::new)
+    })
+}
+
+// ---- Tidying ----------------------------------------------------------------
+
+/// Words that carry nothing alone: a clause of only these goes.
+const FUNCTION_WORDS: &[&str] = &[
+    "is", "was", "are", "were", "be", "been", "on", "in", "at", "to", "not", "no", "which", "that",
+    "of", "the", "a", "an", "and", "or", "but", "for", "with", "by", "from", "as", "into", "see",
+    "also", "then", "so", "if", "via", "than", "it", "its", "this", "there",
+];
+
+fn trim_word(word: &str) -> &str {
+    word.trim_matches(|c: char| !c.is_alphanumeric())
+}
+
+/// A clause (text between , ; : marks) left with only function words after a
+/// removal is dropped.
+fn drop_empty_clauses(text: &str) -> String {
+    fn flush(clause: &mut String, out: &mut String) {
+        let words: Vec<&str> = clause
+            .split_whitespace()
+            .map(trim_word)
+            .filter(|w| !w.is_empty())
+            .collect();
+        let empty = !words.is_empty()
+            && words
+                .iter()
+                .all(|w| FUNCTION_WORDS.contains(&w.to_lowercase().as_str()));
+        if !empty {
+            out.push_str(clause);
+        }
+        clause.clear();
+    }
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = String::new();
+    let mut clause = String::new();
+    for (i, &c) in chars.iter().enumerate() {
+        if matches!(c, ',' | ';' | ':') && chars.get(i + 1).is_none_or(|n| n.is_whitespace()) {
+            flush(&mut clause, &mut out);
+            out.push(c);
+        } else {
+            clause.push(c);
+        }
+    }
+    flush(&mut clause, &mut out);
+    out
+}
+
+static EMPTY_BRACKET: LazyLock<Regex> =
+    LazyLock::new(|| re(r"\s*[(（]\s*[,;:/\x{2013}\x{2014}-]*\s*[)）]"));
+static PUNCT_AFTER_OPEN: LazyLock<Regex> = LazyLock::new(|| re(r"\(\s*[,;:]\s*"));
+static PUNCT_BEFORE_CLOSE: LazyLock<Regex> = LazyLock::new(|| re(r"\s*[,;:]\s*\)"));
+static SPACES: LazyLock<Regex> = LazyLock::new(|| re(r"\s{2,}"));
+static SPACE_BEFORE_PUNCT: LazyLock<Regex> = LazyLock::new(|| re(r"\s+([,.;:!?)])"));
+static SPACE_AFTER_OPEN: LazyLock<Regex> = LazyLock::new(|| re(r"\(\s+"));
+static REPEATED_PUNCT: LazyLock<Regex> = LazyLock::new(|| re(r"[,;:](?:\s*[,;:])+"));
+static LEADING_CONJUNCTION: LazyLock<Regex> =
+    LazyLock::new(|| re(r"(?i)([:(]\s*)(?:and|or|but)\s+"));
+static EDGE_PUNCT: LazyLock<Regex> = LazyLock::new(|| re(r"^[\s,;:]+|[\s,;:]+$"));
+
+/// Spacing and punctuation a removal left behind: no double spaces, " ,",
+/// "( )", doubled marks, or marks at the ends. A ";" stays a ";".
+fn tidy(text: &str) -> String {
+    let out = EMPTY_BRACKET.replace_all(text, "");
+    let out = PUNCT_AFTER_OPEN.replace_all(&out, "(");
+    let out = PUNCT_BEFORE_CLOSE.replace_all(&out, ")");
+    let out = SPACES.replace_all(&out, " ");
+    let out = SPACE_BEFORE_PUNCT.replace_all(&out, "$1");
+    let out = SPACE_AFTER_OPEN.replace_all(&out, "(");
+    let out = REPEATED_PUNCT.replace_all(&out, |caps: &Captures| {
+        let run = &caps[0];
+        if run.contains(';') {
+            ";".to_string()
+        } else {
+            run[..1].to_string()
+        }
+    });
+    // "Remaining: PR 1, PR 2, and the docs" leaves "Remaining: , and the docs".
+    let out = LEADING_CONJUNCTION.replace_all(&out, "$1");
+    EDGE_PUNCT.replace_all(&out, "").into_owned()
+}
+
+// ---- Holes ------------------------------------------------------------------
+
+const PREPOSITIONS: &[&str] = &[
+    "on", "in", "at", "to", "for", "with", "from", "by", "of", "into", "onto", "via", "about",
+    "out", "against", "between", "through", "across", "upon", "under", "over", "during", "within",
+    "without",
+];
+const ARTICLES: &[&str] = &["the", "a", "an"];
+const COPULAS: &[&str] = &["is", "was", "are", "were"];
+const CONJUNCTIONS: &[&str] = &["and", "or", "but"];
+const CLAUSE_STARTERS: &[&str] = &[
+    "which", "that", "before", "after", "because", "when", "while", "if", "so", "then",
+];
+/// Verbs that need an object; "opened and" with nothing between is a hole.
+const OBJECT_VERBS: &[&str] = &[
+    "built",
+    "pushed",
+    "shipped",
+    "merged",
+    "opened",
+    "landed",
+    "committed",
+    "deployed",
+    "released",
+    "based",
+    "rebased",
+    "branched",
+    "created",
+    "closed",
+    "fixed",
+    "checked",
+];
+
+/// How many places in `text` read as a word that needs an object followed by
+/// something that cannot be one ("on and", "the is", "for before", "is;"), or
+/// a sentence or clause that starts on a word that needs something before it
+/// ("is waiting", "and tests pass", "; for details"). Compared before and after cleaning: only new
+/// holes count.
+fn hole_count(text: &str) -> usize {
+    let words: Vec<&str> = text.split_whitespace().collect();
+    let mut holes = 0;
+    for (i, raw) in words.iter().enumerate() {
+        let w = trim_word(raw).to_lowercase();
+        let punct_after = raw.ends_with([',', ';', ':', ')']);
+        let next = words.get(i + 1).map(|n| trim_word(n).to_lowercase());
+        let next_is = |list: &[&str]| next.as_deref().is_some_and(|n| list.contains(&n));
+        let is_prep = PREPOSITIONS.contains(&w.as_str());
+        let is_article = ARTICLES.contains(&w.as_str());
+        let is_copula = COPULAS.contains(&w.as_str());
+        holes += usize::from(
+            (is_prep || is_article)
+                && (punct_after
+                    || next.is_none()
+                    || next_is(PREPOSITIONS)
+                    || next_is(CONJUNCTIONS)
+                    || next_is(CLAUSE_STARTERS)
+                    || next_is(COPULAS))
+                || (is_copula
+                    && (i == 0 || punct_after || next.is_none() || next_is(CONJUNCTIONS)))
+                || ((i == 0 || words[i - 1].ends_with(';'))
+                    && (is_prep
+                        || CONJUNCTIONS.contains(&w.as_str())
+                        || w == "which"
+                        || w == "that"))
+                || (OBJECT_VERBS.contains(&w.as_str())
+                    && (next_is(CONJUNCTIONS) || next_is(&["for"]))),
+        );
+    }
+    holes
+}
+
+// ---- Sentences --------------------------------------------------------------
 
 /// A sentence body, its end mark, and the space after it.
 fn sentences(text: &str) -> Vec<(String, String, String)> {
@@ -511,236 +462,85 @@ fn sentences(text: &str) -> Vec<(String, String, String)> {
     out
 }
 
-fn split_clauses(body: &str) -> (Vec<Clause>, String) {
-    let chars: Vec<char> = body.chars().collect();
-    let mut clauses = Vec::new();
-    let mut lead = String::new();
-    let mut text = String::new();
-    for (i, &c) in chars.iter().enumerate() {
-        let next = chars.get(i + 1).copied();
-        let delimiter = matches!(c, '(' | ')' | '（' | '）' | '，' | '；' | '：' | '–' | '—')
-            || (matches!(c, ',' | ';' | ':') && next.is_none_or(char::is_whitespace));
-        if !delimiter {
-            text.push(c);
+static CJK_BRACKET: LazyLock<Regex> = LazyLock::new(|| re(r"\s*[(（]([^()（）]*)[)）]"));
+static CJK_LABEL_START: LazyLock<Regex> =
+    LazyLock::new(|| re(&format!(r"^\s*{}\s*[:：,，]?\s*", label_run())));
+static CJK_LABEL_END: LazyLock<Regex> =
+    LazyLock::new(|| re(&format!(r"\s*[:：,，]?\s*{}\s*$", label_run())));
+static LETTER_LABEL: LazyLock<Regex> = LazyLock::new(|| re(r"\bPR\s+[A-Z]\b"));
+static LETTER_WORD: LazyLock<Regex> = LazyLock::new(|| re(r"\b[A-HJ-Z]\b"));
+static LETTER_OR_DIGIT: LazyLock<Regex> = LazyLock::new(|| re(r"[\p{L}\p{N}]"));
+static UUID: LazyLock<Regex> = LazyLock::new(|| {
+    re(r"(?i)[ \t]?\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b")
+});
+
+/// In a sentence with CJK text: only a bracket holding nothing but
+/// references, and a label run at the very start or end.
+fn clean_cjk(body: &str) -> String {
+    // Two labels in one sentence ("PR 12和PR 13") leave a join word behind:
+    // kept as written.
+    let single = LABEL_RUN.find_iter(body).count() == 1;
+    let out = CJK_BRACKET.replace_all(body, |caps: &Captures| {
+        if LETTER_OR_DIGIT.is_match(&remove_refs(&caps[1])) {
+            caps[0].to_string()
+        } else {
+            String::new()
+        }
+    });
+    let out = if single {
+        let start_gone = CJK_LABEL_START.replace(&out, "").into_owned();
+        CJK_LABEL_END.replace(&start_gone, "").into_owned()
+    } else {
+        out.into_owned()
+    };
+    if out == body {
+        body.to_string()
+    } else {
+        tidy(&out)
+    }
+}
+
+fn clean_sentence(body: &str) -> String {
+    let body = body.trim();
+    if body.chars().any(is_cjk) {
+        return shorten_paths(&clean_cjk(body));
+    }
+    let original = shorten_paths(body);
+    let removed = remove_refs(body);
+    if removed == body {
+        return original;
+    }
+    let cleaned = shorten_paths(&tidy(&drop_empty_clauses(&removed)));
+    // "merge A first" means nothing once "PR A" is gone: the sentence stays.
+    if LETTER_LABEL.is_match(body) && LETTER_WORD.is_match(&LABEL_RUN.replace_all(body, "")) {
+        return original;
+    }
+    // The writer's own holes do not count, and a label like "PR A" is not an article.
+    if hole_count(&cleaned) > hole_count(&LABEL_RUN.replace_all(body, "REF")) {
+        original
+    } else {
+        cleaned
+    }
+}
+
+/// A Brief line as a person reads it: references taken out with the small
+/// lead-in that pointed at them, paths shortened to their last part.
+pub fn clean(text: &str) -> String {
+    let text = UUID.replace_all(text, "").into_owned();
+    let mut out = String::new();
+    for (body, term, after) in sentences(&text) {
+        let cleaned = clean_sentence(&body);
+        if cleaned.trim().is_empty() {
             continue;
         }
-        if text.trim().is_empty() {
-            text.clear();
-        } else {
-            clauses.push(Clause {
-                lead: std::mem::take(&mut lead),
-                text: text.trim().to_string(),
-            });
-            text.clear();
+        out.push_str(&cleaned);
+        out.push_str(&term);
+        if after.is_empty() && !term.is_empty() && !matches!(term.as_str(), "。" | "！" | "？") {
+            out.push(' ');
         }
-        lead.push(match c {
-            '（' => '(',
-            '）' => ')',
-            '，' => ',',
-            '；' => ';',
-            '：' => ':',
-            '–' | '—' => ',',
-            other => other,
-        });
+        out.push_str(&after);
     }
-    if !text.trim().is_empty() {
-        clauses.push(Clause {
-            lead: std::mem::take(&mut lead),
-            text: text.trim().to_string(),
-        });
-    }
-    (clauses, lead)
-}
-
-/// A kept clause for the output. A clause of only dangling words says nothing
-/// and goes. With `trim_end` (the clause sits right before a dropped one, or
-/// the text was already changed) it also loses the words it cannot end on;
-/// otherwise it is real prose and stays as written.
-fn trim_dangling(clause: &str, trim_end: bool) -> String {
-    let mut words: Vec<&str> = clause.split_whitespace().collect();
-    if words.iter().all(|w| is_dangling_word(w)) {
-        return String::new();
-    }
-    while trim_end && words.last().is_some_and(|w| is_dangling_word(w)) {
-        words.pop();
-    }
-    while words.first().is_some_and(|w| {
-        matches!(
-            trim_word(w).to_lowercase().as_str(),
-            "and" | "or" | "but" | "so"
-        )
-    }) && words.len() > 1
-    {
-        words.remove(0);
-    }
-    words.join(" ")
-}
-
-fn render_lead(lead: &str, open: &mut usize) -> String {
-    let mut out = String::new();
-    for c in lead.chars() {
-        match c {
-            '(' => {
-                *open += 1;
-                out.push_str(" (");
-            }
-            ')' if *open > 0 => {
-                *open -= 1;
-                out.push_str(") ");
-            }
-            ')' => {}
-            other => {
-                out.push(other);
-                out.push(' ');
-            }
-        }
-    }
-    out
-}
-
-/// One sentence's clauses with the ones holding a code reference dropped and
-/// the rest joined with natural punctuation. `None` when no clause holds one.
-/// With `trim_all` (the text was already changed by `strip_refs`) every kept
-/// clause is trimmed; otherwise only the one right before a dropped clause.
-fn clean_sentence(body: &str, trim_all: bool) -> Option<String> {
-    let (clauses, tail) = split_clauses(body);
-    let flagged: Vec<bool> = clauses.iter().map(|c| has_code_ref(&c.text)).collect();
-    if !flagged.iter().any(|f| *f) && !trim_all {
-        return None;
-    }
-    let mut out = String::new();
-    let mut open = 0usize;
-    let mut dropped_since = false;
-    let mut dropped_lead = String::new();
-    let mut kept_clauses: Vec<usize> = Vec::new();
-    for (index, (clause, flag)) in clauses.iter().zip(&flagged).enumerate() {
-        let before_dropped = flagged.get(index + 1).copied().unwrap_or(false);
-        let kept = if *flag {
-            tail_remainder(&clause.text).unwrap_or_default()
-        } else {
-            trim_dangling(&clause.text, trim_all || before_dropped)
-        };
-        if kept.is_empty() {
-            if !dropped_since {
-                dropped_lead = clause.lead.clone();
-            }
-            dropped_since = true;
-            continue;
-        }
-        if out.is_empty() {
-            out = kept;
-            if clause.lead.contains('(') {
-                open += 1;
-                out = format!("({out}");
-            }
-        } else if !dropped_since {
-            out.push_str(&render_lead(&clause.lead, &mut open));
-            out.push_str(&kept);
-        } else {
-            let closes = clause.lead.contains(')');
-            if closes && open > 0 {
-                open -= 1;
-                out.push(')');
-            }
-            let plain_close = clause.lead.chars().all(|c| c == ')');
-            let enclosed = dropped_lead.contains('(') && !dropped_lead.contains([',', ';', ':']);
-            if plain_close && enclosed {
-                out.push(' ');
-            } else {
-                out.push_str(", ");
-            }
-            out.push_str(&kept);
-        }
-        dropped_since = false;
-        kept_clauses.push(index);
-    }
-    let _ = tail;
-    // "Note: PR #12 merged." must not shrink to a bare label "Note.".
-    if !trim_all && kept_clauses.len() == 1 {
-        let index = kept_clauses[0];
-        // Any label, one word or several ("Open question: …"), keeps its body.
-        let label = clauses
-            .get(index + 1)
-            .is_some_and(|c| c.lead.starts_with(':'));
-        if label {
-            return Some(String::new());
-        }
-    }
-    out.push_str(&")".repeat(open));
-    let out = out.split_whitespace().collect::<Vec<_>>().join(" ");
-    Some(out.replace(" ,", ","))
-}
-
-/// One sentence with every clause that holds a code reference dropped whole.
-/// A sentence with nothing readable left keeps its own words with the
-/// references taken out, and never ends on a dangling word.
-fn sentence_clauses(body: &str) -> String {
-    match clean_sentence(body, false) {
-        None => body.trim().to_string(),
-        Some(kept) if !kept.trim().is_empty() => kept,
-        Some(_) => clean_sentence(&strip_refs(body), true).unwrap_or_default(),
-    }
-}
-
-const PREPOSITIONS: &[&str] = &[
-    "on", "in", "at", "to", "for", "with", "from", "by", "of", "into", "onto", "via", "about",
-    "out",
-];
-const ARTICLES: &[&str] = &["the", "a", "an"];
-const COPULAS: &[&str] = &["is", "was", "are", "were"];
-const CONJUNCTIONS: &[&str] = &["and", "or", "but"];
-const CLAUSE_STARTERS: &[&str] = &[
-    "which", "that", "before", "after", "because", "when", "while", "if", "so", "then",
-];
-/// Verbs that need an object; "opened and" with nothing between is a hole.
-const OBJECT_VERBS: &[&str] = &[
-    "built",
-    "pushed",
-    "shipped",
-    "merged",
-    "opened",
-    "landed",
-    "committed",
-    "deployed",
-    "released",
-    "based",
-    "rebased",
-    "branched",
-    "created",
-    "closed",
-    "fixed",
-    "checked",
-];
-
-/// How many places in `text` read as a word that needs an object followed by
-/// something that cannot be one ("on and", "the is", "for before", "is;").
-/// Compared before and after cleaning: only new holes count.
-fn hole_count(text: &str) -> usize {
-    let words: Vec<&str> = text.split_whitespace().collect();
-    let mut holes = 0;
-    for (i, raw) in words.iter().enumerate() {
-        let w = trim_word(raw).to_lowercase();
-        let punct_after = raw.ends_with([',', ';', ':', ')']);
-        let next = words.get(i + 1).map(|n| trim_word(n).to_lowercase());
-        let next_is = |list: &[&str]| next.as_deref().is_some_and(|n| list.contains(&n));
-        let is_prep = PREPOSITIONS.contains(&w.as_str());
-        let is_article = ARTICLES.contains(&w.as_str());
-        let is_copula = COPULAS.contains(&w.as_str());
-        holes += usize::from(
-            (is_prep || is_article)
-                && (punct_after
-                    || next.is_none()
-                    || next_is(PREPOSITIONS)
-                    || next_is(CONJUNCTIONS)
-                    || next_is(CLAUSE_STARTERS)
-                    || next_is(COPULAS))
-                || (is_copula
-                    && (i == 0 || punct_after || next.is_none() || next_is(CONJUNCTIONS)))
-                || (OBJECT_VERBS.contains(&w.as_str())
-                    && (next_is(CONJUNCTIONS) || next_is(&["for"]))),
-        );
-    }
-    holes
+    out.trim().to_string()
 }
 
 /// The first sentence of `text`, cleaned, cut at a word boundary to `max`
@@ -823,7 +623,7 @@ mod tests {
     }
 
     #[test]
-    fn prose_stays_and_real_leftovers_clean() {
+    fn prose_stays_and_a_reference_goes_with_its_lead_in_only() {
         for keep in [
             "Check which branch this was based on.",
             "The folder it was created in, then more",
@@ -831,17 +631,23 @@ mod tests {
         ] {
             assert_eq!(clean(keep), keep);
         }
-        assert_eq!(clean("built on claude/tile-states"), "");
+        assert_eq!(clean("Tiles built on claude/tile-states"), "Tiles");
         assert_eq!(
             clean("Work (built on claude/rules-tiles /) done"),
             "Work done"
         );
-        assert_eq!(clean("pushed on claude/rules-tiles"), "");
-        assert_eq!(clean("Tiles shipped in –, done"), "Tiles, done");
-        assert_eq!(clean("Tiles opened: at, done"), "Tiles, done");
         assert_eq!(
-            clean("It was pushed at a1b2c3d4 on main"),
-            "It was pushed on main"
+            clean("Fix pushed on claude/rules-tiles today"),
+            "Fix pushed today"
+        );
+        assert_eq!(
+            clean("Rules shipped in 1a2b3c4d5, tests pass"),
+            "Rules shipped, tests pass"
+        );
+        assert_eq!(clean("It was pushed at a1b2c3d4 on main"), "It was on main");
+        assert_eq!(
+            clean("Works when built on macOS/Windows"),
+            "Works when built on macOS/Windows"
         );
     }
 
@@ -851,8 +657,7 @@ mod tests {
             clean("Pushed on branch claude/space-x today."),
             "Pushed today."
         );
-        assert_eq!(clean("Fix (see 9f3a2b1c0d) now"), "Fix (see) now");
-        assert_eq!(clean("Merged abc1234 and head deadbeef1."), "Merged.");
+        assert_eq!(clean("Fix (see 9f3a2b1c0d) now"), "Fix now");
         assert_eq!(
             clean("Keep the branch up-to-date."),
             "Keep the branch up-to-date."
@@ -866,36 +671,28 @@ mod tests {
     }
 
     #[test]
-    fn verb_branch_phrases_and_their_gaps_go() {
+    fn a_sentence_with_a_hole_is_kept_as_written() {
+        for keep in [
+            "Merged abc1234 and head deadbeef1, see #1444.",
+            "PR B (#1588) is waiting on PR A.",
+            "Work is on claude/foo-bar and needs a rebase.",
+            "Both PR A and PR B are green; merge A first.",
+            "After PR 1590 merges, turn the flag on.",
+            "合并了 PR #1590，然后发布。",
+            "已合并PR 12和PR 13。",
+        ] {
+            assert_eq!(clean(keep), keep);
+        }
+    }
+
+    #[test]
+    fn a_clause_goes_only_when_nothing_but_function_words_is_left() {
+        assert_eq!(clean("Merged PR #12, then PR #13, done."), "Merged, done.");
         assert_eq!(
-            clean("Tiles done, built on claude/tile-states."),
-            "Tiles done."
+            clean("Remaining: PR 12, PR 13, and the docs page."),
+            "Remaining: the docs page."
         );
-        assert_eq!(
-            clean("Tiles (built on claude/rules-tiles /) done"),
-            "Tiles done"
-        );
-        assert_eq!(clean("Fix pushed on claude/rules-tiles today"), "Fix today");
-        assert_eq!(
-            clean("Rules shipped in 1a2b3c4d5, tests pass"),
-            "Rules shipped, tests pass"
-        );
-        assert_eq!(
-            clean("Fix pushed at 1a2b3c4d5 on main"),
-            "Fix pushed on main"
-        );
-        assert_eq!(
-            clean("Rules shipped in \u{2013}, tests pass"),
-            "Rules, tests pass"
-        );
-        assert_eq!(
-            clean("Review opened: at 1a2b3c4d5, then closed"),
-            "Review, then closed"
-        );
-        assert_eq!(
-            clean("Works when built on macOS/Windows"),
-            "Works when built on macOS/Windows"
-        );
+        assert_eq!(clean("PR #12 merged; turn it on."), "merged; turn it on.");
     }
 
     #[test]

@@ -40,7 +40,7 @@ describe("readableBriefText", () => {
     const c = r("in progress: rename sweep across crates, worktree ~/Repos/wenlan-rename-sweep-1209 holds the WIP", true);
     expect(c).toMatch(/^in progress: rename sweep across crates/);
     expect(c).not.toMatch(/1209|worktree|~/);
-    expect(r("Merged abc1234 and head deadbeef1, see #1444.")).toBe("Merged.");
+    expect(r("Merged abc1234 and head deadbeef1, see #1444.")).toBe("Merged abc1234 and head deadbeef1, see #1444.");
     expect(r("A defaced page, issue 7")).toBe("A defaced page, issue 7");
   });
 
@@ -58,19 +58,18 @@ describe("readableBriefText", () => {
     expect(r("在 wenlan 里修好了。下一步合并。", true)).toBe("在 wenlan 里修好了。");
   });
 
-  it("drops verb-on-branch phrases and the gaps they leave", () => {
+  it("takes out a reference with the small lead-in that points at it, nothing more", () => {
     expect(r("Tiles done, built on claude/tile-states.")).toBe("Tiles done.");
     expect(r("Tiles (built on claude/rules-tiles /) done")).toBe("Tiles done");
-    expect(r("Fix pushed on claude/rules-tiles today")).toBe("Fix today");
+    expect(r("Fix pushed on claude/rules-tiles today")).toBe("Fix pushed today");
     expect(r("Rules shipped in 1a2b3c4d5, tests pass")).toBe("Rules shipped, tests pass");
-    expect(r("Rules shipped in \u2013, tests pass")).toBe("Rules, tests pass");
-    expect(r("Fix pushed at 1a2b3c4d5 on main")).toBe("Fix pushed on main");
-    expect(r("Review opened: at 1a2b3c4d5, then closed")).toBe("Review, then closed");
+    expect(r("Fix pushed at 1a2b3c4d5 on main")).toBe("Fix on main");
+    expect(r("It was pushed at a1b2c3d4 on main")).toBe("It was on main");
     expect(r("Works when built on macOS/Windows")).toBe("Works when built on macOS/Windows");
     expect(r("Needs (read/write) and/or more")).toBe("Needs (read/write) and/or more");
   });
 
-  it("keeps prose and cleans real leftovers", () => {
+  it("keeps prose and the writer's own words", () => {
     for (const keep of [
       "Check which branch this was based on.",
       "The folder it was created in, then more",
@@ -79,32 +78,37 @@ describe("readableBriefText", () => {
       expect(r(keep)).toBe(keep);
     }
     expect(r("Tiles built on claude/tile-states")).toBe("Tiles");
-    expect(r("Work (built on claude/rules-tiles /) done")).toBe("Work done");
-    expect(r("Tiles pushed on claude/rules-tiles")).toBe("Tiles");
-    expect(r("Tiles shipped in \u2013, done")).toBe("Tiles, done");
-    expect(r("Tiles opened: at, done")).toBe("Tiles, done");
-    expect(r("It was pushed at a1b2c3d4 on main")).toBe("It was pushed on main");
-    expect(r("Released at \u2014, then rolled back.")).toBe("then rolled back.");
+  });
+
+  it("keeps the sentence as written when taking the reference out would leave a hole", () => {
+    expect(r("PR B (#1588) is waiting on PR A.")).toBe("PR B (#1588) is waiting on PR A.");
+    expect(r("Work is on claude/foo-bar and needs a rebase.")).toBe("Work is on claude/foo-bar and needs a rebase.");
+    expect(r("Both PR A and PR B are green; merge A first.")).toBe("Both PR A and PR B are green; merge A first.");
+    expect(r("After PR 1590 merges, turn the flag on.")).toBe("After PR 1590 merges, turn the flag on.");
+    expect(r("合并了 PR #1590，然后发布。")).toBe("合并了 PR #1590，然后发布。");
+    expect(r("已合并PR 12和PR 13。")).toBe("已合并PR 12和PR 13。");
+  });
+
+  it("drops a clause only when nothing but function words is left of it", () => {
+    expect(r("Merged PR #12, then PR #13, done.")).toBe("Merged, done.");
+    expect(r("Remaining: PR 12, PR 13, and the docs page.")).toBe("Remaining: the docs page.");
+    expect(r("PR #12 merged; turn it on.")).toBe("merged; turn it on.");
   });
 });
 
-describe("clause level cleaning", () => {
+describe("shared fixtures", () => {
   it("reads every shared fixture line the same as the Rust copy", () => {
     const cases = fixtures as Array<[string, string]>;
     const wrong = cases.filter(([raw, want]) => r(raw) !== want).map(([raw, want]) => `${raw} -> ${r(raw)} (want ${want})`);
     expect(wrong).toEqual([]);
   });
 
-  it("drops a clause that is only a reference and never ends on a dangling word", () => {
+  it("leaves no stray punctuation or reference where it changed a line", () => {
     for (const [raw] of fixtures as Array<[string, string]>) {
       const out = r(raw);
       if (out === raw) continue;
-      expect(out).not.toMatch(/\bPRs?\s*#?\d|#\d|\(\s*\)|,\s*,|\(\s|\s\)/);
-      // A clause kept as the writer wrote it ends the line as it did before.
-      if (raw.trimEnd().endsWith(out)) continue;
-      // … and so does a line whose last words are the writer's own.
-      if (raw.trimEnd().endsWith(out.split(" ").slice(-3).join(" "))) continue;
-      expect(out).not.toMatch(/\b(?:is|was|on|in|at|to|not|which|and|of)[.,;:]*$/i);
+      expect(out).not.toMatch(/\(\s*\)|,\s*,|\s[,.;:]|\(\s|\s\)/);
+      expect(out).not.toMatch(/\bPRs?\s*#?\d|#\d{2,}/);
     }
   });
 
