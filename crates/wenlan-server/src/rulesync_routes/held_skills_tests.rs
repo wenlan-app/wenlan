@@ -809,6 +809,10 @@ fn same_skill_reads_every_front_matter_setting() {
         &md("name: x\ndescription: Do it\ndisable-model-invocation: false\n")
     ));
     assert!(!same_skill(
+        &md("name: x\nmetadata:\n  a:\n    b: 1\n"),
+        &md("name: x\nmetadata:\n  a:\n  b: 1\n")
+    ));
+    assert!(!same_skill(
         &md("name: x\ndescription: Do it\nallowed-tools:\n  - Read\n"),
         &md("name: x\ndescription: Do it\nallowed-tools:\n  - Bash\n")
     ));

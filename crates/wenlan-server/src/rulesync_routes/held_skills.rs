@@ -200,10 +200,13 @@ fn as_adopted(files: SkillFiles) -> SkillFiles {
         .into_iter()
         .filter(|(path, _)| {
             !path.components().any(|part| {
-                part.as_os_str()
-                    .to_str()
-                    .is_some_and(wenlan_core::rulesync_adopt::skip_skill_asset)
-                    || matches!(part.as_os_str().to_str(), Some("Thumbs.db" | "desktop.ini"))
+                part.as_os_str().to_str().is_some_and(|part| {
+                    wenlan_core::rulesync_adopt::skip_skill_asset(part)
+                        || part.starts_with("._")
+                        || part.eq_ignore_ascii_case("thumbs.db")
+                        || part.eq_ignore_ascii_case("desktop.ini")
+                        || part.eq_ignore_ascii_case(".ds_store")
+                })
             })
         })
         .collect()
@@ -244,7 +247,7 @@ fn read_skill_md(files: &SkillFiles) -> Option<(FrontMatter, Vec<u8>)> {
     for line in front.lines().skip(1) {
         if line.starts_with([' ', '\t', '-']) {
             if let Some((_, value)) = raw.last_mut() {
-                value.push(line.trim());
+                value.push(line.trim_end());
             }
         } else if line.starts_with('#') {
             continue;
@@ -535,18 +538,23 @@ pub(super) fn held_for_team_in(setup: &Setup, registry: &Path) -> anyhow::Result
                             || super::share::owned_by_setup(root, manifest, &folder).unwrap_or(true)
                     })
             };
-            let other = match root.read(&folder, false) {
-                Ok(Snapshot::Absent) => recorded(),
-                // Anything there but this same skill (another skill, a
-                // link, an unreadable or empty folder) stays where it is.
-                _ => !super::share::disk_tree(root, &folder)
-                    .ok()
-                    .flatten()
-                    .map(as_adopted)
-                    .is_some_and(|own| !own.is_empty() && same_skill(&own, &mine)),
+            let (other, apart) = match root.read(&folder, false) {
+                Ok(Snapshot::Absent) => (recorded(), true),
+                // Another skill or an empty folder of the tool's own.
+                Ok(snapshot) if snapshot.is_directory() => {
+                    let same = super::share::disk_tree(root, &folder)
+                        .ok()
+                        .flatten()
+                        .map(as_adopted)
+                        .is_some_and(|own| !own.is_empty() && same_skill(&own, &mine));
+                    (!same, recorded())
+                }
+                // A link, a file, or a path that can't be read: never one to
+                // ask the person to remove.
+                _ => (true, true),
             };
             if other {
-                kept_apart |= recorded();
+                kept_apart |= apart;
                 let tool = target.tool.display_name().to_string();
                 if !named.contains(&tool) {
                     named.push(tool);

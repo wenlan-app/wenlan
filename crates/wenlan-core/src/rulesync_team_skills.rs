@@ -60,9 +60,10 @@ pub enum ToAllTools {
     RulesShare,
     /// These tools (by name) already hold another skill or folder of that
     /// name, which `wenlan rules share` leaves alone, so it passes the skill
-    /// over. `kept_apart`: the setup records that other copy (took it in,
-    /// left it alone, or keeps a restore copy), so removing it by hand does
-    /// not help; saving the one to share for all tools does.
+    /// over. `kept_apart`: the setup leaves that path as it is (it took a
+    /// copy in there, left it alone, keeps a restore copy, or it is a link
+    /// or can't be read), so removing it by hand does not help or is not
+    /// safe; saving the one to share for all tools does.
     OwnCopy {
         tools: Vec<String>,
         kept_apart: bool,
@@ -213,17 +214,21 @@ impl SkillRefusal {
                 let step = match step {
                     ToAllTools::RulesShare => "Run `wenlan rules share` to give it to all your AI tools (it shows what it copies and asks first)".to_string(),
                     ToAllTools::OwnCopy { tools, kept_apart } => {
-                        let (holders, folder) = match tools.as_slice() {
-                            [one] => (one.clone(), format!("{one}'s skills folder")),
-                            _ => (tools.join(" and "), "those tools' skills folders".to_string()),
+                        let (holders, has, folder) = match tools.as_slice() {
+                            [one] => (one.clone(), "has", format!("{one}'s skills folder")),
+                            _ => (
+                                tools.join(" and "),
+                                "each have",
+                                "those tools' skills folders".to_string(),
+                            ),
                         };
                         if *kept_apart {
                             format!(
-                                "Wenlan keeps {holders}'s own skill of that name apart, so `wenlan rules share` passes it over. Save the copy to share for all your AI tools with `wenlan skills save {named}` and no `--tool` (`wenlan skills save --help` says what it needs)"
+                                "Wenlan leaves what {holders} {has} under that name as it is, so `wenlan rules share` passes it over. Save the copy to share for all your AI tools with `wenlan skills save {named}` and no `--tool` (`wenlan skills save --help` says what it needs)"
                             )
                         } else {
                             format!(
-                                "{holders} already has another skill or folder of that name, so `wenlan rules share` passes it over. Remove or rename the one in {folder}, run `wenlan rules share`"
+                                "{holders} already {has} another skill or folder of that name, so `wenlan rules share` passes it over. Remove or rename the one in {folder}, run `wenlan rules share`"
                             )
                         }
                     }
@@ -231,7 +236,7 @@ impl SkillRefusal {
                         "Save it again for all your AI tools with `wenlan skills save {named}` and no `--tool` (`wenlan skills save --help` says what it needs)"
                     ),
                     ToAllTools::FinishReview => format!(
-                        "Finish its interrupted review in `{PENDING_SKILLS_COMMAND}` first and, if it is still kept for some AI tools only, save it again for all of them"
+                        "Finish its interrupted review in `{PENDING_SKILLS_COMMAND}` first and, if it is still kept for some AI tools only, save it for all of them with `wenlan skills save {named}` and no `--tool`"
                     ),
                 };
                 format!("{skill} is kept for {tools} only, so it is not shared. {step}, then share it.")

@@ -351,11 +351,11 @@ fn a_skill_a_team_may_not_receive_is_refused() {
             tools: vec!["Cursor".into()],
             kept_apart: true,
         }),
-        "\"ship\" is kept for Claude Code only, so it is not shared. Wenlan keeps Cursor's own skill of that name apart, so `wenlan rules share` passes it over. Save the copy to share for all your AI tools with `wenlan skills save ship` and no `--tool` (`wenlan skills save --help` says what it needs), then share it."
+        "\"ship\" is kept for Claude Code only, so it is not shared. Wenlan leaves what Cursor has under that name as it is, so `wenlan rules share` passes it over. Save the copy to share for all your AI tools with `wenlan skills save ship` and no `--tool` (`wenlan skills save --help` says what it needs), then share it."
     );
     assert_eq!(
         sentence(ToAllTools::FinishReview),
-        "\"ship\" is kept for Claude Code only, so it is not shared. Finish its interrupted review in `wenlan rules review` first and, if it is still kept for some AI tools only, save it again for all of them, then share it."
+        "\"ship\" is kept for Claude Code only, so it is not shared. Finish its interrupted review in `wenlan rules review` first and, if it is still kept for some AI tools only, save it for all of them with `wenlan skills save ship` and no `--tool`, then share it."
     );
 }
 

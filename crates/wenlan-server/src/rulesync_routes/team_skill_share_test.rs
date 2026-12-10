@@ -135,7 +135,7 @@ fn a_long_used_homes_tool_skills_share_with_the_team_after_rules_share() {
         }
     );
     assert!(
-        message.contains("Wenlan keeps Cursor's own skill of that name apart")
+        message.contains("Wenlan leaves what Cursor has under that name as it is")
             && message.contains("`wenlan skills save quoted-words` and no `--tool`"),
         "{message}"
     );
@@ -319,6 +319,48 @@ fn a_one_tool_skill_and_a_skill_in_two_tools_name_a_working_step() {
     );
     assert!(
         message.contains("`wenlan skills save pair` and no `--tool`"),
+        "{message}"
+    );
+}
+
+/// A link in another tool's skills folder under the name is never one the
+/// refusal asks the person to remove: removing it could remove the skill
+/// it points at. It names saving the copy to share instead.
+#[cfg(unix)]
+#[test]
+fn a_link_under_the_name_is_never_asked_to_be_removed() {
+    let team = tempfile::tempdir().unwrap();
+    let settings = owned_team(team.path());
+    let registry = team.path().join("registry");
+    let f = Fixture::new();
+    std::fs::create_dir_all(f.setup.home.join(".cursor/skills")).unwrap();
+    shapes::put(
+        &f.setup.home,
+        ".claude/skills/solo/SKILL.md",
+        shapes::skill_md("solo", "A small skill.", "Small.\n"),
+    );
+    f.adopt_from_plan();
+    shapes::link(
+        &f.setup.home,
+        ".cursor/skills/solo",
+        "../../.claude/skills/solo",
+    );
+    let (refused, message) = refusal(&settings, "solo", &held(&f, &registry));
+    assert!(
+        matches!(
+            &refused,
+            SkillRefusal::OneTool {
+                step: ToAllTools::OwnCopy {
+                    kept_apart: true,
+                    ..
+                },
+                ..
+            }
+        ),
+        "{refused:?}"
+    );
+    assert!(
+        !message.contains("Remove") && message.contains("`wenlan skills save solo`"),
         "{message}"
     );
 }
