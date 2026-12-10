@@ -150,9 +150,7 @@ once a day against real runs.
 - PR and merge-queue checks cover the core, the CLI, the MCP server and the web UI,
   on Linux. Desktop app, Windows and macOS checks run only when native code changes
   (`scripts/ci_native_lane.py`), on the main push after merge, and on the Release PR.
-  One exception: a Linux compile of the desktop app and its tests
-  (`app-linux-compile`) runs whenever the app or a crate it builds against changes, so
-  a shared-type change cannot pass the PR and break main.
+  Exception: `app-linux-compile` (docs/test-layers.md).
   Do not add a native check to every PR.
 - A new CI job needs a line in the budget file, and that file waits for the
   maintainer's yes. Do not raise a limit to get a PR through; make the check faster,
