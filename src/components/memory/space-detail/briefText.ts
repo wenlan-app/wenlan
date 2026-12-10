@@ -33,6 +33,21 @@ function isIdPart(part: string): boolean {
   return (keyword !== null && looksLikeRefName(keyword[1] ?? "")) || looksLikeSlashRef(part) || part.startsWith("#");
 }
 
+const VERBS = "built|pushed|shipped|merged|opened|landed|committed|deployed|released|based|rebased|branched|created";
+const VERB_REF = new RegExp(`\\s*\\b(?:${VERBS})\\s+(?:on|in|to|from)\\s+([\\w.@-]+/[\\w./@-]*[\\w@-])(?:\\s+/)?`, "gi");
+const VERB_DANGLING = new RegExp(`\\s*\\b(?:${VERBS}):?\\s+(?:at|in|on|to)\\b\\s*[\\u2013\\u2014-]?(?:\\s*([,;.)])|\\s*$)`, "gi");
+
+/** "built on claude/tile-states" and its leftovers ("shipped in –,", "pushed at on main"). */
+function dropVerbRefs(text: string): string {
+  return text.replace(VERB_REF, (all, name: string) =>
+    /^claude\//i.test(name) || looksLikeSlashRef(name) ? "" : all,
+  );
+}
+
+function dropDanglingVerbs(text: string): string {
+  return text.replace(VERB_DANGLING, "$1").replace(/\bat\s+on\b/gi, "on");
+}
+
 /** PR and issue numbers, commit ids, session ids, and the branch, worktree and path lists an AI tool put in brackets. */
 function dropIds(text: string): string {
   return text
@@ -61,7 +76,7 @@ function dropIds(text: string): string {
  */
 export function readableBriefText(text: string, firstSentenceOnly = false): string {
   // Clean first, then take the first sentence: an id is never half kept.
-  const cleaned = dropIds(text);
+  const cleaned = dropDanglingVerbs(dropIds(dropVerbRefs(text)));
   const first = firstSentenceOnly ? (cleaned.trim().split(SENTENCE_END)[0] ?? cleaned) : cleaned;
   return first
     // Only names that look like ids: the name after "on branch" or "in
@@ -79,5 +94,6 @@ export function readableBriefText(text: string, firstSentenceOnly = false): stri
       /^(?:~|[A-Za-z]:[\\/]|\/)/.test(path) && !path.includes("://") ? lead + shortPath(path) : all)
     .replace(/\s{2,}/g, " ")
     .replace(/\s+([,.;:])/g, "$1")
+    .replace(/[,;]+([.!?])/g, "$1")
     .trim();
 }

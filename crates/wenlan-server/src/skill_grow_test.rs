@@ -3290,6 +3290,36 @@ fn state_of(tools: &[ToolRulesDelivery], id: &str) -> RulesDeliveryState {
     row(tools, id).state
 }
 
+/// The tools list names tools, never a session or a slug: a session's own
+/// name and a helper of a listed tool fold away, a slug reads as a name.
+#[tokio::test]
+async fn delivery_lists_tool_names_not_sessions_or_slugs() {
+    let session = "codex:01a10ab0-1111-4222-8333-444455556666";
+    let (scratch, _) = scratch_with_own_rule(&[
+        "codex",
+        "web-ai",
+        "codex-ulw-loop",
+        "some-new-tool",
+        session,
+    ])
+    .await;
+    let tools = delivery(&scratch).await;
+    assert!(tools.iter().all(|tool| tool.id != session), "{tools:?}");
+    assert!(
+        tools.iter().all(|tool| tool.id != "codex-ulw-loop"),
+        "{tools:?}"
+    );
+    assert_eq!(row(&tools, "codex").display_name, "ChatGPT / Codex");
+    assert_eq!(row(&tools, "web-ai").display_name, "Web AI");
+    assert_eq!(row(&tools, "some-new-tool").display_name, "Some New Tool");
+    assert!(
+        tools
+            .iter()
+            .all(|tool| !tool.display_name.contains(':') && !tool.display_name.contains("01a10ab0")),
+        "{tools:?}"
+    );
+}
+
 /// Where Zed's file is on the platform the test runs on.
 fn zed_file(scratch: &Scratch) -> PathBuf {
     if cfg!(windows) {

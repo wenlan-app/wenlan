@@ -12,4 +12,12 @@ describe("displayTitle", () => {
     expect(displayTitle("Plan (draft)")).toBe("Plan (draft)");
     expect(displayTitle(null)).toBeNull();
   });
+
+  it("drops a commit id from a suggested title", () => {
+    expect(displayTitle("Fix the importer 16e25880")).toBe("Fix the importer");
+    expect(displayTitle("Fix the importer (commit 16e25880a1b2)")).toBe("Fix the importer");
+    expect(displayTitle("Release notes for deadbeef1 and more")).toBe("Release notes for and more");
+    expect(displayTitle("Decade of defaced pages")).toBe("Decade of defaced pages");
+    expect(displayTitle("2026-12-09 notes")).toBe("2026-12-09 notes");
+  });
 });

@@ -56,4 +56,16 @@ describe("readableBriefText", () => {
     expect(r("One thing. Two things.", true)).toBe("One thing.");
     expect(r("在 wenlan 里修好了。下一步合并。", true)).toBe("在 wenlan 里修好了。");
   });
+
+  it("drops verb-on-branch phrases and the gaps they leave", () => {
+    expect(r("Tiles done, built on claude/tile-states.")).toBe("Tiles done.");
+    expect(r("Tiles (built on claude/rules-tiles /) done")).toBe("Tiles done");
+    expect(r("Fix pushed on claude/rules-tiles today")).toBe("Fix today");
+    expect(r("Rules shipped in 1a2b3c4d5, tests pass")).toBe("Rules, tests pass");
+    expect(r("Rules shipped in \u2013, tests pass")).toBe("Rules, tests pass");
+    expect(r("Fix pushed at 1a2b3c4d5 on main")).toBe("Fix pushed on main");
+    expect(r("Review opened: at 1a2b3c4d5, then closed")).toBe("Review, then closed");
+    expect(r("Works when built on macOS/Windows")).toBe("Works when built on macOS/Windows");
+    expect(r("Needs (read/write) and/or more")).toBe("Needs (read/write) and/or more");
+  });
 });

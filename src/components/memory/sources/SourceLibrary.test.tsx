@@ -46,6 +46,25 @@ describe("SourceLibrary", () => {
     expect(document.body.textContent).not.toContain("section_h");
   });
 
+  it("shows a one-file source once, with a file icon and no folder chevron", async () => {
+    vi.mocked(listRegisteredSources).mockResolvedValue([
+      folder({ id: "one-file", path: "/notes/Plan.md", is_file: true, file_count: 1 }),
+    ]);
+    vi.mocked(listIndexedFiles).mockResolvedValue([
+      file({ source: "file", source_id: "one-file::/notes/Plan.md", title: "Plan" }),
+    ]);
+    const { container } = render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <SourceLibrary onAdd={vi.fn()} onOpenDocument={vi.fn()} />
+      </QueryClientProvider>,
+    );
+    await screen.findByText("Plan.md");
+    expect(screen.queryByText("Plan")).not.toBeInTheDocument();
+    expect(container.querySelector('[data-resource-icon="folder"]')).toBeNull();
+    expect(container.querySelector('[data-resource-icon="file"]')).not.toBeNull();
+    expect(container.querySelector(".source-collection-chevron")).toBeNull();
+  });
+
   it("removes a folder from its row menu after asking, and leaves the files already taken in", async () => {
     vi.mocked(listRegisteredSources).mockResolvedValue([folder()]);
     vi.mocked(removeSource).mockResolvedValue(undefined);

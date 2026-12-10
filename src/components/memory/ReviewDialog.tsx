@@ -28,6 +28,7 @@ import { PageMergeStripOff, usePageMergeEvidence } from "./ReviewPageMerge";
 import { MemoryRevisionChain, PageRevisionChain } from "./ReviewHistory";
 import SourceRepairReview from "./SourceRepairReview";
 import MarkdownDiff from "./MarkdownDiff";
+import { mergeReasonText } from "../../lib/mergeOverlap";
 import { displayTitle } from "../../lib/displayTitle";
 import { useActivity } from "../../lib/useActivity";
 import { SteepNeedsAiToolError } from "../../lib/steepMode";
@@ -428,10 +429,11 @@ export function useReviewItemSummary(item: ReviewItem | null): {
         if (aName && bName)
           title = t("review.pageMergeTitle", { keep: aName, absorb: bName });
         if (item.payload?.action === "page_merge")
-          reason = t("review.mergeReason", {
-            count: item.payload.source_overlap,
-            percent: Math.round(item.payload.source_overlap_ratio * 100),
-          });
+          reason = mergeReasonText(
+            t,
+            item.payload.source_overlap,
+            item.payload.source_overlap_ratio,
+          );
         break;
       case "entity_merge":
         if (aName && bName)
@@ -1405,14 +1407,18 @@ export default function ReviewDialog({
                               : item.action === "dedup_merge"
                                 ? t("review.dedupHint")
                                 : item.payload?.action === "page_merge"
-                                  ? `${t("review.mergeReason", {
-                                      count: item.payload.source_overlap,
-                                      percent: Math.round(
-                                        item.payload.source_overlap_ratio * 100,
+                                  ? [
+                                      mergeReasonText(
+                                        t,
+                                        item.payload.source_overlap,
+                                        item.payload.source_overlap_ratio,
                                       ),
-                                    })} · ${t("review.confidence", {
-                                      percent: Math.round(item.confidence * 100),
-                                    })}`
+                                      t("review.confidence", {
+                                        percent: Math.round(item.confidence * 100),
+                                      }),
+                                    ]
+                                      .filter(Boolean)
+                                      .join(" · ")
                                   : t("review.confidence", {
                                       percent: Math.round(item.confidence * 100),
                                     })}

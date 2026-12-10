@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { overlapPercent } from "../../lib/mergeOverlap";
 import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
@@ -134,10 +135,12 @@ function VerdictBanner({
           color: "var(--mem-text-secondary)",
         }}
       >
-        {t("review.mergeVerdictUnknown", {
-          count: sourceOverlap,
-          percent: Math.round(sourceOverlapRatio * 100),
-        })}
+        {overlapPercent(sourceOverlapRatio) !== null
+          ? t("review.mergeVerdictUnknown", {
+              count: sourceOverlap,
+              percent: overlapPercent(sourceOverlapRatio),
+            })
+          : t("review.mergeVerdictUnknownPlain")}
       </div>
     );
   }
