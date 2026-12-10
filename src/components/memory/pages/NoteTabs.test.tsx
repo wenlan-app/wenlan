@@ -25,6 +25,11 @@ function renderTabs(overrides: Partial<React.ComponentProps<typeof NoteTabs>> = 
 }
 
 describe("NoteTabs", () => {
+  it("names a page tab that has no title yet, instead of leaving it unnamed", () => {
+    renderTabs({ tabs: [{ key: "note:one", view: { kind: "page", pageId: "one" }, title: "" }] });
+    expect(screen.getByRole("tab", { name: "Loading page…" })).toBeInTheDocument();
+  });
+
   it("renders no home button unless the strip is given a home action", () => {
     renderTabs();
 
@@ -109,6 +114,31 @@ describe("NoteTabs", () => {
     expect(props.onMoveToOtherGroup).not.toHaveBeenCalled();
   });
 
+  it("reaches every action on a preview tab's menu from the keyboard, named after the tab", async () => {
+    const user = userEvent.setup();
+    const onKeep = vi.fn();
+    const onMoveToOtherGroup = vi.fn();
+    const preview = [{ ...tabs[0], preview: true }, tabs[1]];
+    renderTabs({ tabs: preview, onKeep, onMoveToOtherGroup, moveLabel: "Move to other group" });
+    screen.getByRole("tab", { name: "First page" }).focus();
+    await user.keyboard("{Shift>}{F10}{/Shift}");
+
+    expect(await screen.findByRole("menu", { name: "First page" })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: "Keep open" })).toHaveFocus();
+    await user.keyboard("{ArrowDown}");
+    expect(screen.getByRole("menuitem", { name: "Move to other group" })).toHaveFocus();
+    await user.keyboard("{ArrowDown}");
+    expect(screen.getByRole("menuitem", { name: "Keep open" })).toHaveFocus();
+    await user.keyboard("{End}");
+    expect(screen.getByRole("menuitem", { name: "Move to other group" })).toHaveFocus();
+    await user.keyboard("{Home}");
+    expect(screen.getByRole("menuitem", { name: "Keep open" })).toHaveFocus();
+    await user.keyboard("{ArrowUp}{Enter}");
+
+    expect(onMoveToOtherGroup).toHaveBeenCalledWith(preview[0]);
+    expect(onKeep).not.toHaveBeenCalled();
+  });
+
   it("opens from the pointer context menu and moves the tab that was invoked", async () => {
     const user = userEvent.setup();
     const onMoveToOtherGroup = vi.fn();
@@ -121,6 +151,26 @@ describe("NoteTabs", () => {
     expect(onMoveToOtherGroup).toHaveBeenCalledOnce();
     expect(onMoveToOtherGroup).toHaveBeenCalledWith(tabs[1]);
     expect(props.onSelect).not.toHaveBeenCalled();
+  });
+
+  it("offers Keep open on a preview tab from the keyboard, and not on a kept tab", async () => {
+    const user = userEvent.setup();
+    const onKeep = vi.fn();
+    const preview = [{ ...tabs[0], preview: true }, tabs[1]];
+    const { props } = renderTabs({ tabs: preview, onKeep });
+    const first = screen.getByRole("tab", { name: "First page" });
+    first.focus();
+    await user.keyboard("{Shift>}{F10}{/Shift}");
+    const keep = await screen.findByRole("menuitem", { name: "Keep open" });
+    expect(keep).toHaveFocus();
+    await user.keyboard("{Enter}");
+    expect(onKeep).toHaveBeenCalledWith(preview[0]);
+    expect(props.onSelect).not.toHaveBeenCalled();
+
+    const second = screen.getByRole("tab", { name: "Second page" });
+    second.focus();
+    await user.keyboard("{Shift>}{F10}{/Shift}");
+    expect(screen.queryByRole("menuitem", { name: "Keep open" })).not.toBeInTheDocument();
   });
 
   it("uses a unique content target and supplied tab list label", () => {

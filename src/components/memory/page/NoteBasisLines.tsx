@@ -13,6 +13,8 @@ export interface NoteBasisHandlers {
   onUpdateFromSources: () => void;
   /** "Update from sources" has nothing to work from. */
   updateFromSourcesDisabled?: boolean;
+  /** False when there is nothing to update from: the page-level button is then left out. */
+  canUpdateFromSources?: boolean;
 }
 
 interface NoteBasisLinesProps extends NoteBasisHandlers {
