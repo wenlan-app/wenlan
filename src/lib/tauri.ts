@@ -256,6 +256,8 @@ export interface RegisteredSource {
   queued_files?: number;
   /** okf sources: files not yet handed to the queue after the last sync. */
   waiting_files?: number;
+  /** A `directory` source that is one file, not a folder. */
+  is_file?: boolean;
 }
 
 export interface SyncStats {

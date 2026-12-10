@@ -407,6 +407,7 @@ pub async fn handle_add_source(
             space: Some(space_name.clone()),
             queued_files: 0,
             waiting_files: 0,
+            is_file: false,
         };
         config.sources.push(source.clone());
         Ok((source, true))
@@ -2540,6 +2541,7 @@ mod tests {
             space: Some("Research".into()),
             queued_files: 0,
             waiting_files: 0,
+            is_file: false,
         }
     }
 
