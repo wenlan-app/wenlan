@@ -8989,12 +8989,16 @@ fn fold_tool_rows_keeps_real_tools_and_names_orphan_sessions() {
     let rows = fold_tool_rows(vec![row(&format!("codex:{session}"), true, 0)]);
     assert_eq!(rows[0].id, "codex");
     assert_eq!(rows[0].display_name, plain_tool_name("codex"));
-    // A connected or ruled helper of a known tool stays; an empty one folds.
+    // A helper of a listed known tool with no rules file of its own folds into
+    // that tool (the real setup listed `codex-ulw-loop` beside Codex).
     let rows = fold_tool_rows(vec![
         row("cursor", true, 1),
         row("cursor-agent", true, 0),
         row("cursor-ruled", false, 3),
         row("cursor-idle", false, 0),
     ]);
-    assert_eq!(ids(rows), ["cursor", "cursor-agent", "cursor-ruled"]);
+    assert_eq!(ids(rows), ["cursor"]);
+    // Without its tool listed, a helper keeps its own row.
+    let rows = fold_tool_rows(vec![row("cursor-agent", true, 0)]);
+    assert_eq!(ids(rows), ["cursor-agent"]);
 }

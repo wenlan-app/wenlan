@@ -2458,9 +2458,10 @@ fn fold_tool_rows(tools: Vec<ToolRulesDelivery>) -> Vec<ToolRulesDelivery> {
             tool.display_name = plain_tool_name(&base);
             tool.id = base;
         }
-        let empty = !tool.connected && tool.rule_count == 0 && tool.space_rule_count == 0;
-        let helper = empty
-            && tool.path.is_none()
+        // A helper (`codex-ulw-loop`) has no rules file of its own: it reads
+        // rules on request like the tool it belongs to, so it folds into that
+        // tool's row. A known tool id is never folded.
+        let helper = tool.path.is_none()
             && wenlan_core::db::known_client_display_name(&tool.id).is_none()
             && ids.iter().any(|other| {
                 wenlan_core::db::known_client_display_name(other).is_some()
