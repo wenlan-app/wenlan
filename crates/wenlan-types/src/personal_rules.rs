@@ -864,6 +864,18 @@ pub struct AiToolAnswerRequest {
     pub source: AiToolAnswerSource,
 }
 
+/// What the person's yes relayed by their AI tool did.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AiToolAnswerReply {
+    #[serde(flatten)]
+    pub summary: PersonalRuleVersionSummary,
+    /// On a team's host: the change rewrote a rule the team has a copy of,
+    /// and that copy was left as it is. A yes given in an AI tool never
+    /// changes the team's Rules; the person shares the rule again in Wenlan.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub team_copy_left: bool,
+}
+
 /// Where the person said yes inside their AI tool.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

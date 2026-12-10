@@ -1961,7 +1961,7 @@ impl ShareRefusal {
             }
             Self::NotShared => format!("{name} is not shared with the team {place}."),
             Self::RepeatedThere => format!(
-                "{name} appears more than once in the team's Rules {place}, so Wenlan cannot tell which to take back or update."
+                "{name} appears more than once in the team's Rules {place}, so Wenlan cannot tell which one to change."
             ),
             Self::DecideFirst => format!(
                 "A change to the team's Rules {place} is waiting. Decide the waiting change first."
@@ -2257,6 +2257,12 @@ pub fn has_rule_group(personal: &str, heading: &str) -> bool {
             .any(|group| group.heading.as_deref() == Some(heading))
 }
 
+/// Whether this computer hosts a team (has team Rules an owner's edit
+/// could reach).
+pub fn hosts_a_team(settings_path: &Path) -> bool {
+    host_shared_rules(settings_path).is_ok()
+}
+
 /// What [`follow_owner_edit`] did on one team page.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OwnerEditFollow {
@@ -2267,15 +2273,29 @@ pub struct OwnerEditFollow {
 }
 
 /// Call only after the person accepted a change to their own shared rules
-/// in Wenlan (`before` and `after` are those rules around the change), on
-/// the computer that hosts a team. Each rule the change rewrote whose team
-/// copy still reads as the person's text from `before` gets the new text,
-/// on every page of the team that has it, under the same locks and as one
-/// accepted change, as a share again would. A team copy that reads
-/// otherwise (changed through a team proposal) is left as it is. Returns a
-/// plain sentence per page touched or left; empty when this computer hosts
-/// no team or no shared rule changed.
-pub fn follow_owner_edit(settings_path: &Path, before: &str, after: &str) -> Vec<OwnerEditFollow> {
+/// (`before` and `after` are those rules around the change), on the
+/// computer that hosts a team.
+///
+/// With `follow` (the person's yes in Wenlan itself: the CLI at a terminal
+/// or the web app), each rule the change rewrote whose team copy still reads
+/// as the person's text from `before` gets the new text, on every page of
+/// the team that has it, under the same locks and as one accepted change,
+/// as a share again would. A team copy that reads otherwise is left as it
+/// is.
+///
+/// Without `follow` (the yes came through an AI tool, which can never change
+/// the team's Rules, UX-RULE-SHARE-1) nothing changes: each team copy the
+/// change would have reached is named as left, with how to update it.
+///
+/// Returns a plain sentence per page touched or left; empty when this
+/// computer hosts no team or no team copy of a changed rule differs from
+/// the new text.
+pub fn follow_owner_edit(
+    settings_path: &Path,
+    before: &str,
+    after: &str,
+    follow: bool,
+) -> Vec<OwnerEditFollow> {
     let changed: Vec<(String, RuleGroup, String, RuleGroup)> = rule_groups(before)
         .into_iter()
         .filter_map(|old| {
@@ -2335,9 +2355,15 @@ pub fn follow_owner_edit(settings_path: &Path, before: &str, after: &str) -> Vec
                     sentence,
                 })
             };
+            if !follow {
+                say(false, format!(
+                    "The team's {name} {place} was not changed: a yes given in an AI tool never changes the team's Rules. To change it too, share it again in Wenlan."
+                ));
+                continue;
+            }
             if found.body != old.body {
                 say(false, format!(
-                    "The team's {name} {place} was changed by the team, so your change did not replace it. Share it again to replace it."
+                    "The team's {name} {place} reads differently from your earlier text, so your change did not replace it. Share it again to replace it."
                 ));
                 continue;
             }
@@ -2350,12 +2376,23 @@ pub fn follow_owner_edit(settings_path: &Path, before: &str, after: &str) -> Vec
             ) {
                 Ok(_) if scope.space == SPACE => say(true, format!("Updated {name} for the team.")),
                 Ok(_) => say(true, format!("Updated {name} for the team {place}.")),
-                Err(error) => say(
+                // A refusal is a plain sentence; any other error is
+                // internal text, so it is not shown.
+                Err(ShareError::Refused { message, .. }) => say(
                     false,
                     format!(
-                        "Your change to {name} did not reach the team's Rules {place}: {error}"
+                        "Your change to {name} did not reach the team's Rules {place}. {message} Then share it again."
                     ),
                 ),
+                Err(ShareError::Review(error)) => {
+                    log::warn!("An owner's edit did not reach the team copy: {error}");
+                    say(
+                        false,
+                        format!(
+                            "Your change to {name} did not reach the team's Rules {place}: Wenlan could not change them just now. Share it again to try once more."
+                        ),
+                    )
+                }
             }
         }
     }

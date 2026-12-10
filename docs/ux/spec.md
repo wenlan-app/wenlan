@@ -1656,11 +1656,16 @@ and wait for evidence that people need them.
   take back (the routes are person-only). Sharing again a rule whose
   heading the team's page there already has once, with other text, puts
   the owner's text in its place with the same one yes (the terminal asks
-  "Replace the team's …"); it says "Updated" and offers no Undo. A change
-  the owner makes to their own shared rule in Wenlan, once they said yes
-  to it, reaches each team copy that still reads as their earlier text; a
-  copy the team changed through a proposal is left as it is, the answer
-  says so, and sharing again replaces it.
+  "Replace the team's …"; the web dialog marks that place "Replaces the
+  team's version", says so before the click, and its button reads
+  "Replace"); it says "Updated" and offers no Undo. A change the owner
+  makes to their own shared rule, once they said yes to it in Wenlan itself
+  (a terminal or the web app), reaches each team copy that still reads as
+  their earlier text; a copy that reads otherwise is left as it is, and the
+  answer (terminal and web) says so and that sharing again replaces it. A
+  yes given in an AI tool never changes the team's Rules: the AI tool's
+  reply says the team's copy was not changed and to share the rule again in
+  Wenlan.
   Tests `UX-RULE-SHARE-1` in `RulesPageOwnerShape.test.tsx` and
   `SectionListPage.test.tsx`, `rule_groups_read_like_the_rules_tiles` (with `ruleGroups.test.ts`, on the
   same fixture), `share_onto_an_empty_page_is_what_the_tile_shows`,
@@ -1670,6 +1675,9 @@ and wait for evidence that people need them.
   `share_again_puts_the_new_text_in_place`,
   `team_rules_share_again_updates_the_team_copy`,
   `owner_edits_follow_to_the_team_copy_unless_the_team_changed_it`,
+  `owner_edits_apply_step_follows_only_a_yes_in_wenlan`,
+  `ux_rule_share_1_only_a_yes_in_wenlan_changes_the_team_copy`,
+  `ux_rule_share_1_a_yes_in_the_ai_tool_says_the_team_copy_was_left`,
   `share_again_asks_to_replace_and_a_tool_only_rule_names_the_tool`,
   `team_rules_share_onto_an_empty_team_page`,
   `team_rules_share_on_a_space_page_and_the_team_wide_page`,
@@ -1735,7 +1743,8 @@ and wait for evidence that people need them.
   rules above win when they disagree with these." That sentence is the one
   place that says which rules win. A heading inside a team's rules is
   written one level below the section's own heading (`###` for a shared
-  rule). Wenlan rewrites the section on
+  rule and for a page title; lines inside a code block are left as they
+  are). Wenlan rewrites the section on
   each sync and finds it by the exact text it last wrote, never by a heading
   alone. Every other line of the file is the person's own and is never
   lost: a line written after the section is moved above it and goes through

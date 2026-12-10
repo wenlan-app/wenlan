@@ -1560,8 +1560,10 @@ export async function listHeldSkills(): Promise<HeldSkill[]> {
 }
 /** Applies a plan only if the daemon still holds the plan the person saw. */
 /** `withAlso`: the person saw the plan's "Also does" steps, so Apply takes them too (UX-SKILL-40). */
+/** The applied version; `team` (on a team's host) says, one daemon sentence
+ *  each, what the change did to the team's copies of the person's shared rules. */
 export const applyPersonalRulePlan = (plan: PersonalRulePlan, withAlso = true) =>
-  invoke<void>("rules_setup_apply_personal_plan", { planId: plan.id, expectedPlan: plan, withAlso });
+  invoke<{ team?: string[] } | null | undefined>("rules_setup_apply_personal_plan", { planId: plan.id, expectedPlan: plan, withAlso });
 export const declinePageRuleMerge = (planId: string) => invoke<void>("rules_setup_decline_page_merge", { planId });
 export const reviewRulesSkill = (request: RulesSkillReviewRequest) => invoke<RulesSkillReviewResult>("rules_setup_skill_review", { request });
 export const applyRulesSettings = (token: string) => invoke<RulesSyncReport>("rules_setup_settings_apply", { token });

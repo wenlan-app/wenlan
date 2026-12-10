@@ -16,7 +16,7 @@ import { RulesSetupDiff, RulesSetupDiffArea, RulesSetupPathText } from "./RulesS
 import { SkippedToolReasons } from "./SkippedToolReasons";
 import { targetAgentId, targetDisplayName, toolDisplayName } from "./RulesToolsHeader";
 import { humanName, rulesSetupFileLabel, rulesSetupMessage, rulesSetupName, rulesSetupNotice, toolItemKind, toolList } from "./rulesSetupText";
-import { useRulesOverview } from "./RulesStoreList";
+import { postTeamFollowNotice, useRulesOverview } from "./RulesStoreList";
 import { isCommit } from "./SkillsNeedYou";
 import "./rulesSetup.css";
 
@@ -387,7 +387,7 @@ export function usePlanAnswer(plan: PersonalRulePlan) {
     setBusy(true);
     setFailed(false);
     try {
-      if (apply) await applyPersonalRulePlan(plan, true);
+      if (apply) postTeamFollowNotice(client, (await applyPersonalRulePlan(plan, true))?.team);
       else await declinePageRuleMerge(plan.id);
       // Answered: the row leaves now, not after the next read.
       await dropAnswered(client, (item, list) => answeredWithPlan(plan, apply, item, list));

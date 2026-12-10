@@ -1071,7 +1071,17 @@ async fn owner_edits_follow_to_the_team_copy_unless_the_team_changed_it() {
     h.share(rulesync_team::SPACE, "Writing").unwrap();
     h.share("Roadmap", "Writing").unwrap();
     h.share("Roadmap", "Review").unwrap();
-    let said = rulesync_team::follow_owner_edit(h.settings(), PERSONAL, EDITED);
+    // A yes given in an AI tool changes no team copy, and says how to.
+    let shared = files_under(&h.rules_dir());
+    let said = rulesync_team::follow_owner_edit(h.settings(), PERSONAL, EDITED, false);
+    assert_eq!(said.len(), 3, "{said:?}");
+    assert!(said.iter().all(|follow| !follow.updated), "{said:?}");
+    assert_eq!(
+        said[0].sentence,
+        "The team's \"Writing\" everywhere was not changed: a yes given in an AI tool never changes the team's Rules. To change it too, share it again in Wenlan."
+    );
+    assert_eq!(files_under(&h.rules_dir()), shared);
+    let said = rulesync_team::follow_owner_edit(h.settings(), PERSONAL, EDITED, true);
     let sentences: Vec<&str> = said.iter().map(|follow| follow.sentence.as_str()).collect();
     assert_eq!(
         sentences,
@@ -1090,7 +1100,7 @@ async fn owner_edits_follow_to_the_team_copy_unless_the_team_changed_it() {
         "## Writing\n\n- Keep it shorter still.\n\n## Review\n\n- Read the diff three times.\n"
     );
     // Nothing changed: nothing to follow.
-    assert!(rulesync_team::follow_owner_edit(h.settings(), EDITED, EDITED).is_empty());
+    assert!(rulesync_team::follow_owner_edit(h.settings(), EDITED, EDITED, true).is_empty());
 
     // The team changes its copy through a proposal; the owner's next edit
     // leaves it as the team has it.
@@ -1099,7 +1109,7 @@ async fn owner_edits_follow_to_the_team_copy_unless_the_team_changed_it() {
     rules::decide_at(h.settings(), &change, true).unwrap();
     let before = files_under(&h.rules_dir().join(rulesync_team::SPACE));
     let later = EDITED.replace("shorter still", "under a page");
-    let said = rulesync_team::follow_owner_edit(h.settings(), EDITED, &later);
+    let said = rulesync_team::follow_owner_edit(h.settings(), EDITED, &later, true);
     let everywhere: Vec<_> = said
         .iter()
         .filter(|follow| follow.space == rulesync_team::SPACE)
@@ -1108,7 +1118,7 @@ async fn owner_edits_follow_to_the_team_copy_unless_the_team_changed_it() {
     assert!(!everywhere[0].updated);
     assert_eq!(
         everywhere[0].sentence,
-        "The team's \"Writing\" everywhere was changed by the team, so your change did not replace it. Share it again to replace it."
+        "The team's \"Writing\" everywhere reads differently from your earlier text, so your change did not replace it. Share it again to replace it."
     );
     assert_eq!(h.approved(rulesync_team::SPACE).unwrap(), team_text);
     assert_eq!(
@@ -1120,6 +1130,99 @@ async fn owner_edits_follow_to_the_team_copy_unless_the_team_changed_it() {
         h.share_from(&later, rulesync_team::SPACE, "Writing")
             .unwrap()
             .replaced
+    );
+
+    // While a change to the team's Rules waits, the owner's edit waits for
+    // that decision and says so; nothing changes.
+    let roadmap = h.approved("Roadmap").unwrap();
+    h.propose("Roadmap", &format!("{roadmap}\n## Extra\n\n- One more.\n"));
+    let again = later.replace("under a page", "in one line");
+    let said = rulesync_team::follow_owner_edit(h.settings(), &later, &again, true);
+    let in_roadmap: Vec<_> = said
+        .iter()
+        .filter(|follow| follow.space == "Roadmap")
+        .collect();
+    assert_eq!(in_roadmap.len(), 1, "{said:?}");
+    assert!(!in_roadmap[0].updated);
+    assert_eq!(
+        in_roadmap[0].sentence,
+        "Your change to \"Writing\" did not reach the team's Rules in \"Roadmap\". A change to the team's Rules in \"Roadmap\" is waiting. Decide the waiting change first. Then share it again."
+    );
+    assert_eq!(h.approved("Roadmap").unwrap(), roadmap);
+}
+
+/// The step an applied personal change runs on a team's host: a yes in
+/// Wenlan updates the team copies (and syncs the project's checkouts), a yes
+/// in an AI tool or rules that could not be read change nothing and say so.
+#[tokio::test]
+async fn owner_edits_apply_step_follows_only_a_yes_in_wenlan() {
+    if !crate::person_key::person_key_test::in_isolated_child(
+        "team_routes::tests::library_rules::owner_edits_apply_step_follows_only_a_yes_in_wenlan",
+        &[],
+        tempfile::tempdir().unwrap().path(),
+    ) {
+        return;
+    }
+    let (f, db) = fixture_in_data_root(HostedMode::Migrated).await;
+    let owner = team::ensure_owner(&f.state.team_path, "Owner").unwrap();
+    let h = Host { f, db, owner };
+    h.bind(&["Roadmap"]);
+    h.create_space("Roadmap").await;
+    h.share(rulesync_team::SPACE, "Writing").unwrap();
+    h.share("Roadmap", "Writing").unwrap();
+    let state: crate::state::SharedState =
+        Arc::new(tokio::sync::RwLock::new(crate::state::ServerState {
+            db: Some(h.db.clone()),
+            ..Default::default()
+        }));
+    let follow = |before: Option<&str>, after: Option<&str>, in_wenlan: bool| {
+        crate::rulesync_routes::personal_rules::follow_to_team(
+            &state,
+            h.settings().to_path_buf(),
+            before.map(str::to_string),
+            after.map(str::to_string),
+            in_wenlan,
+        )
+    };
+    let shared = files_under(&h.rules_dir());
+
+    // A yes in the AI tool: nothing changes, and each copy left is named.
+    let said = follow(Some(PERSONAL), Some(EDITED), false).await;
+    assert_eq!(said.len(), 2, "{said:?}");
+    assert!(
+        said.iter()
+            .all(|sentence| sentence.contains("was not changed")
+                && sentence.contains("share it again in Wenlan")),
+        "{said:?}"
+    );
+    assert_eq!(files_under(&h.rules_dir()), shared);
+
+    // The rules could not be read around the change: nothing followed, and
+    // the answer says so rather than nothing.
+    assert_eq!(
+        follow(None, Some(EDITED), true).await,
+        [crate::rulesync_routes::personal_rules::TEAM_NOT_CHECKED]
+    );
+    assert_eq!(files_under(&h.rules_dir()), shared);
+    // Nothing changed: nothing to say.
+    assert!(follow(Some(EDITED), Some(EDITED), true).await.is_empty());
+
+    // A yes in Wenlan: both copies follow, the project's one reaches the
+    // checkouts through the tool-file sync.
+    assert_eq!(
+        follow(Some(PERSONAL), Some(EDITED), true).await,
+        [
+            "Updated \"Writing\" for the team.",
+            "Updated \"Writing\" for the team in \"Roadmap\".",
+        ]
+    );
+    assert_eq!(
+        h.approved(rulesync_team::SPACE).unwrap(),
+        "## Writing\n\n- Keep it shorter still.\n"
+    );
+    assert_eq!(
+        h.approved("Roadmap").unwrap(),
+        "## Writing\n\n- Keep it shorter still.\n"
     );
 }
 

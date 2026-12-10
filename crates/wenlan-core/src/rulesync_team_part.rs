@@ -43,24 +43,50 @@ pub fn team_section(name: &str, date: &str, body: &str) -> String {
     )
 }
 
-/// `body` with every Markdown heading lowered so that the shallowest sits
-/// one level under its team's own `##` heading (at `###`, at most six), and
-/// none can start a section of its own.
+/// `body` with every Markdown heading outside a code block put under its
+/// team's own `##` heading: a rule's `##` heading lands at `###`, deeper
+/// ones one level lower (at most six), and a page title (`#`) at `###` too,
+/// so none can start a section of its own. Lines inside a fenced code block
+/// (a `# comment` in a shell snippet) are left as they are.
 fn lower_headings(body: &str) -> String {
-    let level = |line: &str| {
-        let hashes = line.len() - line.trim_start_matches('#').len();
-        ((1..=6).contains(&hashes) && line[hashes..].starts_with([' ', '\t', '\r']))
-            .then_some(hashes)
-    };
-    let shallowest = body.split('\n').filter_map(level).min().unwrap_or(1);
-    let by = 3usize.saturating_sub(shallowest).max(1);
+    let mut fence: Option<(char, usize)> = None;
     body.split('\n')
-        .map(|line| match level(line) {
-            Some(hashes) => format!("{}{}", "#".repeat((hashes + by).min(6)), &line[hashes..]),
-            None => line.to_owned(),
+        .map(|line| {
+            let marker = fence_marker(line);
+            if let Some((mark, length)) = fence {
+                if marker.is_some_and(|(found, count)| found == mark && count >= length) {
+                    fence = None;
+                }
+                return line.to_owned();
+            }
+            if marker.is_some() {
+                fence = marker;
+                return line.to_owned();
+            }
+            let hashes = line.len() - line.trim_start_matches('#').len();
+            let heading =
+                (1..=6).contains(&hashes) && line[hashes..].starts_with([' ', '\t', '\r']);
+            if heading {
+                let lowered = (hashes + 1).clamp(3, 6);
+                format!("{}{}", "#".repeat(lowered), &line[hashes..])
+            } else {
+                line.to_owned()
+            }
         })
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+/// The run of three or more backticks or tildes (after at most three
+/// spaces) that opens or closes a fenced code block.
+fn fence_marker(line: &str) -> Option<(char, usize)> {
+    let rest = line.trim_start_matches(' ');
+    if line.len() - rest.len() > 3 {
+        return None;
+    }
+    let first = rest.chars().next().filter(|c| *c == '`' || *c == '~')?;
+    let count = rest.chars().take_while(|c| *c == first).count();
+    (count >= 3).then_some((first, count))
 }
 
 /// Where each section of a team part Wenlan wrote starts, in `part`: its
@@ -470,8 +496,7 @@ mod tests {
             "# Big\n## Team rules for X\n### Deep\n###### Six\n#tag\n- r\n",
         );
         assert!(
-            section
-                .contains("\n### Big\n#### Team rules for X\n##### Deep\n###### Six\n#tag\n- r\n"),
+            section.contains("\n### Big\n### Team rules for X\n#### Deep\n###### Six\n#tag\n- r\n"),
             "{section}"
         );
         let headings = section
@@ -487,6 +512,17 @@ mod tests {
         );
         // Text with no heading is left as it is.
         assert!(team_section("T", "2026-12-09", "- r\n").ends_with("\n\n- r\n"));
+        // A `# comment` inside a code block neither moves the rules' level
+        // nor changes, and a page title lands beside the rules, not above.
+        let fenced =
+            "# Team title\n\n## Reviews\n\n```sh\n# install deps\n```\n\n### Detail\n- d\n";
+        assert!(
+            team_section("T", "2026-12-09", fenced).ends_with(
+                "\n\n### Team title\n\n### Reviews\n\n```sh\n# install deps\n```\n\n#### Detail\n- d\n"
+            ),
+            "{}",
+            team_section("T", "2026-12-09", fenced)
+        );
     }
 
     #[test]

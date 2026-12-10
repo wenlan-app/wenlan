@@ -132,7 +132,7 @@ pub(crate) async fn answer(
     peer: Peer,
     headers: HeaderMap,
     Json(request): Json<AiToolAnswerRequest>,
-) -> Result<Json<PersonalRuleVersionSummary>, ServerError> {
+) -> Result<Json<wenlan_types::personal_rules::AiToolAnswerReply>, ServerError> {
     require_ai_tool(
         &headers,
         peer_address(peer),
@@ -150,9 +150,16 @@ pub(crate) async fn answer(
         with_also: true,
         via: Some(AnsweredVia::AiTool),
     };
+    // The team's copies stay as they are (UX-RULE-SHARE-1); the reply says
+    // so, and the AI tool tells the person how to update them.
     apply_waiting(&state, id, Some(shown), answer)
         .await
-        .map(|version| Json(version.summary))
+        .map(|version| {
+            Json(wenlan_types::personal_rules::AiToolAnswerReply {
+                team_copy_left: !version.team.is_empty(),
+                summary: version.summary,
+            })
+        })
 }
 
 pub(crate) fn peer_address(peer: Peer) -> Option<SocketAddr> {

@@ -1242,7 +1242,7 @@ describe("UX-RULE-SHARE-1, UX-RULE-SHARE-2: the team owner shares a rule from it
     expect(within(section).queryByRole("button", { name: /^Shared practice/ })).toBeNull();
   });
 
-  it("UX-RULE-SHARE-2: a team rule with the same heading but other text is not marked shared, and sharing again updates it with no Undo", async () => {
+  it("UX-RULE-SHARE-2: a team rule with the same heading but other text is not marked shared, and sharing again asks to replace it and updates it with no Undo", async () => {
     const answer = (command: string) => command === "team_rules_share"
       ? { space: "everyone", accepted: true, replaced: true } : undefined;
     mountTabs(hosting([{ space: "everyone", markdown: "## Delegation\n\n- Cite every source.\n" }], answer));
@@ -1253,13 +1253,28 @@ describe("UX-RULE-SHARE-1, UX-RULE-SHARE-2: the team owner shares a rule from it
     expect(within(tab).queryByText(/^Shared with the team:/)).toBeNull();
     await userEvent.click(within(tab).getByRole("button", { name: "Share with team" }));
     const dialog = screen.getByRole("dialog");
-    expect(within(dialog).getByRole("radio", { name: "Everywhere" })).toBeEnabled();
+    expect(within(dialog).getByRole("radio", { name: /^Everywhere/ })).toBeEnabled();
+    expect(within(dialog).getByText("Replaces the team’s version")).toBeInTheDocument();
     expect(within(dialog).queryByText("Already shared")).toBeNull();
-    await userEvent.click(within(dialog).getByRole("button", { name: "Share" }));
-    expect(await screen.findByText("Updated “Delegation” for the team everywhere.")).toHaveAttribute("role", "status");
+    // Before anything changes, the dialog says it replaces the team's
+    // version and the button says Replace, as the terminal asks "Replace …?".
+    expect(within(dialog).getByText("The team’s rules everywhere already have a rule called “Delegation” that says something else. Replace it with your text? This can’t be undone.")).toBeInTheDocument();
+    expect(within(dialog).queryByRole("button", { name: "Share" })).toBeNull();
+    expect(mock).not.toHaveBeenCalledWith("team_rules_share", expect.anything());
+    await userEvent.click(within(dialog).getByRole("button", { name: "Replace" }));
+    expect(await screen.findByText("Updated “Delegation” for the team.")).toHaveAttribute("role", "status");
     expect(screen.queryByRole("dialog")).toBeNull();
     // Taking it back would not bring the team's earlier text back.
     expect(screen.queryByRole("button", { name: /^Undo/ })).toBeNull();
+  });
+
+  it("UX-RULE-SHARE-1: a change applied in Wenlan says what it did to the team's copy", async () => {
+    const said = ["Updated “Delegation” for the team.", "The team’s “Review” everywhere reads differently from your earlier text, so your change did not replace it. Share it again to replace it."];
+    mountTabs(hosting([{ space: "everyone", markdown: DELEGATION }],
+      (command) => command === "rules_setup_apply_personal_plan" ? { team: said } : undefined));
+    const list = await needList();
+    await userEvent.click(within(row(list, "Claude Code proposes new rules")).getByRole("button", { name: "Apply" }));
+    expect(await screen.findByText(said.join(" "))).toHaveAttribute("role", "status");
   });
 
   it("UX-RULE-SHARE-2: a page changed since it was read, and sync turned off, are said in the person's language", async () => {
