@@ -1395,12 +1395,10 @@ impl Setup {
                         Snapshot::Absent
                     ) => {}
                 Kind::Rule { source, .. } => {
-                    row.counts.rules += source
-                        .lines()
-                        .filter(|line| {
-                            !line.trim().is_empty() && !line.trim_start().starts_with(['#', '<'])
-                        })
-                        .count()
+                    row.counts.rules += rulesync_team::rule_groups(source)
+                        .iter()
+                        .map(|group| group.rules)
+                        .sum::<usize>()
                 }
                 Kind::PersonalFile => match location_of(path).map(|location| location.feature) {
                     Some(PersonalFeature::Commands) => row.counts.commands += 1,
@@ -9245,10 +9243,10 @@ mod tests {
     fn status_counts_gemini_and_antigravity_deliveries_separately() {
         let f = Fixture::new();
         fs::create_dir_all(f.setup.home.join(".gemini/config")).unwrap();
-        f.write(".gemini/GEMINI.md", "Gemini instruction.\n");
+        f.write(".gemini/GEMINI.md", "- Gemini instruction.\n");
         f.write(
             ".gemini/config/GEMINI.md",
-            "Antigravity instruction.\nAnother instruction.\n",
+            "- Antigravity instruction.\n- Another instruction.\n",
         );
         f.adopt_from_plan();
         f.sync_with("");
@@ -9273,14 +9271,44 @@ mod tests {
             let Kind::Rule { source, .. } = &manifest.delivered[Path::new(path)].kind else {
                 panic!("missing rule delivery")
             };
-            let count = source
-                .lines()
-                .filter(|line| {
-                    !line.trim().is_empty() && !line.trim_start().starts_with(['#', '<'])
-                })
-                .count();
+            let count: usize = rulesync_team::rule_groups(source)
+                .iter()
+                .map(|group| group.rules)
+                .sum();
             assert!(count > 0);
             assert_eq!(row.counts.rules, count);
+        }
+    }
+
+    #[derive(serde::Deserialize)]
+    struct GroupCase {
+        name: String,
+        text: String,
+        groups: Vec<wenlan_core::rulesync_team::RuleGroup>,
+    }
+
+    /// The count a tool row shows is the Rules page's count, on the cases both
+    /// readers are held to.
+    #[test]
+    fn status_counts_rules_like_the_rules_page_cases() {
+        let cases: Vec<GroupCase> = serde_json::from_str(include_str!(
+            "../../wenlan-core/tests/fixtures/rule_groups/cases.json"
+        ))
+        .expect("cases parse");
+        for case in cases {
+            let f = Fixture::new();
+            fs::create_dir_all(f.setup.home.join(".gemini")).unwrap();
+            f.write(".gemini/GEMINI.md", &case.text);
+            f.adopt_from_plan();
+            f.sync_with("");
+            let status = f.setup.status().unwrap();
+            let row = status
+                .tools
+                .iter()
+                .find(|row| row.tool.id == "gemini-cli")
+                .unwrap();
+            let expected: usize = case.groups.iter().map(|group| group.rules).sum();
+            assert_eq!(row.counts.rules, expected, "{}", case.name);
         }
     }
 

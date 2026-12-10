@@ -104,8 +104,10 @@ export function SpacesOverview(props: SpacesOverviewProps) {
     queryFn: listAllActivePages,
   });
   const pageCounts = useMemo(() => {
+    // Until the list has loaded there is no count to show: null, never a wrong 0.
+    if (pagesQuery.data === undefined) return null;
     const counts = new Map<string, number>();
-    for (const page of pagesQuery.data ?? []) {
+    for (const page of pagesQuery.data) {
       const spaceName = page.space === undefined ? page.domain?.trim() : page.space?.trim();
       if (spaceName === undefined || spaceName.length === 0) continue;
       // Space names are case-sensitive: "wenlan" and "Wenlan" are two Spaces,

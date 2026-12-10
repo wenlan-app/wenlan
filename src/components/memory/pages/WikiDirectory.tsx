@@ -95,7 +95,7 @@ export function WikiDirectory({
   // and a joined team's pages, which Docs lists, are counted here.
   const sections = useSectionPages(true);
   const joinedPages = useShownJoinedPageCount();
-  const docsCount = noteCount !== null && sections.loaded ? sections.bySection.docs.length + joinedPages : null;
+  const docsCount = noteCount !== null && sections.settled && joinedPages !== null ? sections.bySection.docs.length + joinedPages : null;
   const createFormRef = useRef<(() => void) | null>(null);
   const reportCanCreateFolder = useCallback((available: boolean) => {
     setCanCreateFolder(current => current === available ? current : available);
