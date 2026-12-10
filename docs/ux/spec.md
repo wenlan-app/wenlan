@@ -1150,8 +1150,9 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
 (after Fable and Astra reviews, 2026-12-10).
 
 - **UX-MEM-1** `planned` What one AI tool learns, every AI tool can use,
-  through Wenlan. Memories stay private to the person and never reach a team
-  unless the person shares them.
+  through Wenlan. Memories stay private to the person: they never go into a
+  team's pages or rules, nor into any rule file Wenlan writes (those get only
+  a pointer, UX-MEM-8), and reach a team only when the person shares them.
   原文："I think the memories, they're also very important."（2026-12-09）；目標同意（2026-12-09）；選擇卡「Yes, build it」brief v3（2026-12-10 08:18Z）。
 - **UX-MEM-2** `planned` A memory is one short fact with its source. It is one
   line, with a hidden id, in its topic's memory page (one file per topic, not
@@ -1174,24 +1175,28 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   原文：brief v3 fixes「the second source is lost」、loop guard（2026-12-10）。
 - **UX-MEM-6** `planned` A fact keeps the project it came from and is not
   given to another project's work. A work preference applies in all the
-  person's own projects (2026-11-21). A fact whose project is unknown is kept
-  out of project work rather than guessed.
+  person's own projects once they have OK'd it, exactly as for any other
+  preference (2026-11-21); a preference read from a tool's notes waits for
+  that OK like the rest. A fact whose project is unknown is kept out of
+  project work rather than guessed.
   原文：brief v3「The project a fact belongs to is guessed」（2026-12-10）；選擇卡「用在你所有自己的專案」（2026-11-21 14:44Z）。
-- **UX-MEM-7** `planned` A corrected or outdated fact stops being handed to
-  AI tools. A tool rewriting or dropping its own note does not delete
-  Wenlan's memory (2026-11-21), but the memory is no longer handed out as
-  settled until a traceable source decides it.
+- **UX-MEM-7** `planned` A corrected fact stops being handed to AI tools: once
+  a traceable source corrects it, only the correction is given. When a tool
+  rewrites its note into something that contradicts Wenlan's memory, that
+  memory is not handed out until a traceable source decides it. A tool
+  merely dropping its note changes nothing (2026-11-21).
   原文：brief v3「A corrected or deleted fact can live on and keep spreading」；Astra "Prove stale facts stop spreading before proving more facts spread."（2026-12-10）。
-- **UX-MEM-8** `planned` Every AI tool gets the facts that matter for its
-  current work without being asked: Claude Code and Codex with each request;
-  other tools through a pointer in the rule file Wenlan already delivers and
-  their Wenlan connection.
+- **UX-MEM-8** `planned` Wenlan delivers the facts that matter for the current
+  work: Claude Code and Codex get them with each request, without being
+  asked. Other tools get a pointer in the rule file Wenlan already delivers
+  and look the facts up through their Wenlan connection; the pointer holds no
+  facts.
   原文：brief v3 steps 4（2026-12-10）。
 - **UX-MEM-9** `planned` Old notes come in in batches, with Undo per tool or
   per memory, and the person is told after. Following runs by itself only
   after a fact crossing tools, a correction stopping, and projects not mixing
-  are proven on a real setup. It can be turned off from the terminal. Notes
-  are judged by the same AI that already does background reading.
+  are proven on a real setup and checked by an independent agent. Notes are
+  judged by the same AI that already does background reading.
   原文：brief v3 steps 2-4 與 Privacy（2026-12-10）。
 
 ## AI tools follow how you work
