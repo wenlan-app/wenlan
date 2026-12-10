@@ -9013,8 +9013,8 @@ impl WenlanMcpServer {
             typed_structured::<wenlan_types::personal_rules::PersonalRulePlan>(&result)
         {
             let answer = self.ask_about_proposed_change(&peer, &plan.id).await;
-            let applied =
-                matches!(answer, Some(Ok(message)) if message == rule_answer_tool::CHANGE_APPLIED);
+            let applied = matches!(answer, Some(Ok(message)) if message == rule_answer_tool::CHANGE_APPLIED
+                    || message == rule_answer_tool::CHANGE_APPLIED_TEAM_LEFT);
             if let Some(answer) = answer {
                 let words = match answer {
                     Ok(words) | Err(words) => words,

@@ -271,16 +271,25 @@ async fn change_share(
     // The yes below is about the page as read now; the daemon refuses it
     // once the page moved on.
     let head = seen_head(&shared, space);
-    let personal = if share {
-        Some(client.personal_rules_overview().await?.shared)
+    let overview = if share {
+        Some(client.personal_rules_overview().await?)
     } else {
         None
     };
+    let mine = overview.as_ref().map(|overview| Mine {
+        shared: &overview.shared,
+        tools: overview
+            .tools
+            .iter()
+            .map(|tool| (tool_display_name(&tool.tool), tool.text.as_str()))
+            .collect(),
+        team_copy: team_copy(&shared, space, rule),
+    });
     println!("Team: {}", one_line(&shared.team));
     let Some(text) = ask_to_change(
         &mut io::stdin().lock(),
         &mut io::stdout(),
-        personal.as_deref(),
+        mine.as_ref(),
         rule,
         space,
     )?
@@ -293,7 +302,9 @@ async fn change_share(
     match format {
         ResolvedFormat::Json => print_json(&decision)?,
         ResolvedFormat::Table => {
-            if share {
+            if decision.replaced {
+                println!("{}", updated_sentence(rule, space));
+            } else if share {
                 println!("Shared \"{}\" with the team {place}.", one_line(rule));
             } else {
                 println!(
@@ -309,43 +320,122 @@ async fn change_share(
     Ok(())
 }
 
-/// Asks the person's one yes. A share (`personal` is the person's own rules)
+/// The person's own rules as a share reads them, and the team's copy of the
+/// rule there.
+struct Mine<'a> {
+    /// The rules every tool uses: only these can be shared.
+    shared: &'a str,
+    /// Each tool's own lines, by the tool's display name.
+    tools: Vec<(&'static str, &'a str)>,
+    /// The text of the team's rule with the same heading there, as its tile
+    /// shows it, when the team's page has it once.
+    team_copy: Option<String>,
+}
+
+/// The display name of a personal tool's agent id (`claude-code`).
+fn tool_display_name(agent: &str) -> &'static str {
+    wenlan_core::rulesync_personal::PERSONAL_TARGETS
+        .iter()
+        .find(|target| target.agent == agent)
+        .map_or("one tool", |target| target.tool.display_name())
+}
+
+/// The text of the team's rule `rule` on `space`'s page, when it is there
+/// once.
+fn team_copy(
+    shared: &wenlan_types::team::TeamRulesShared,
+    space: &str,
+    rule: &str,
+) -> Option<String> {
+    let scope = shared.scopes.iter().find(|scope| scope.space == space)?;
+    let mut there = wenlan_core::rulesync_team::rule_groups(&scope.markdown)
+        .into_iter()
+        .filter(|group| group.heading.as_deref() == Some(rule));
+    match (there.next(), there.next()) {
+        (Some(group), None) => Some(group.body),
+        _ => None,
+    }
+}
+
+/// What a share that put the person's text in place of the team's says.
+fn updated_sentence(rule: &str, space: &str) -> String {
+    if space == wenlan_core::rulesync_team::SPACE {
+        format!("Updated \"{}\" for the team.", one_line(rule))
+    } else {
+        format!(
+            "Updated \"{}\" for the team {}.",
+            one_line(rule),
+            where_on_team(space)
+        )
+    }
+}
+
+/// Asks the person's one yes. A share (`mine` holds the person's own rules)
 /// first prints the rule's text as it goes to the team, and the yes covers
 /// that text: what is returned is sent with the share, and the daemon
-/// refuses a rule that no longer reads so. `None` when the person did not
-/// say yes; `Some(None)` for a take-back, which sends no text.
+/// refuses a rule that no longer reads so. When the team already has a rule
+/// of that name there, the question says the person's text replaces it.
+/// `None` when the person did not say yes; `Some(None)` for a take-back,
+/// which sends no text.
 fn ask_to_change(
     input: &mut dyn io::BufRead,
     output: &mut dyn io::Write,
-    personal: Option<&str>,
+    mine: Option<&Mine>,
     rule: &str,
     space: &str,
 ) -> Result<Option<Option<String>>> {
     let place = where_on_team(space);
-    let Some(personal) = personal else {
+    let Some(mine) = mine else {
         let question = format!(
             "Take \"{}\" back off the team's Rules {place}?",
             one_line(rule)
         );
         return Ok(person_says_yes(input, output, &question)?.then_some(None));
     };
-    let Some(group) = wenlan_core::rulesync_team::rule_groups(personal)
+    let Some(group) = wenlan_core::rulesync_team::rule_groups(mine.shared)
         .into_iter()
         .find(|group| group.heading.as_deref() == Some(rule))
     else {
+        let only_in: Vec<&str> = mine
+            .tools
+            .iter()
+            .filter(|(_, text)| wenlan_core::rulesync_team::has_rule_group(text, rule))
+            .map(|(tool, _)| *tool)
+            .collect();
+        if !only_in.is_empty() {
+            anyhow::bail!(
+                "{}",
+                wenlan_core::rulesync_team::only_in_tools_sentence(&one_line(rule), &only_in)
+            );
+        }
         anyhow::bail!(
             "\"{}\" is not one of your rules, or has no rules under it. Share a rule by the heading it has in your rules.",
             one_line(rule)
         );
     };
+    if mine.team_copy.as_deref() == Some(group.body.as_str()) {
+        writeln!(
+            output,
+            "The team's Rules {place} already have \"{}\" as your rules have it.",
+            one_line(rule)
+        )?;
+        return Ok(None);
+    }
     writeln!(output, "## {}\n", one_line(rule))?;
     for line in printable(&group.body).lines() {
         writeln!(output, "    {line}")?;
     }
-    let question = format!(
-        "Share \"{}\" from your rules with the team {place}, as shown above? It goes into the team's Rules right away, with no review step. Your own rule stays as it is.",
-        one_line(rule)
-    );
+    let question = if mine.team_copy.is_some() {
+        format!(
+            "Replace the team's \"{}\" {place} with your text, as shown above? It changes the team's Rules right away, with no review step. Your own rule stays as it is.",
+            one_line(rule)
+        )
+    } else {
+        format!(
+            "Share \"{}\" from your rules with the team {place}, as shown above? It goes into the team's Rules right away, with no review step. Your own rule stays as it is.",
+            one_line(rule)
+        )
+    };
     Ok(person_says_yes(input, output, &question)?.then_some(Some(group.body)))
 }
 
@@ -635,6 +725,12 @@ mod share_command_tests {
     #[test]
     fn the_share_question_shows_the_text_it_sends() {
         let personal = "# Mine\n\n## Writing\n- Keep it short. <!-- private -->\n\n## Review\n- Read the diff twice.\n";
+        let mine = Mine {
+            shared: personal,
+            tools: Vec::new(),
+            team_copy: None,
+        };
+        let personal = &mine;
         let mut out = Vec::new();
         let sent = ask_to_change(
             &mut io::Cursor::new("y\n"),
@@ -846,6 +942,80 @@ mod share_command_tests {
             tool_sync_off: true,
         });
         assert!(!off_here.contains(&sync_now), "{off_here}");
+    }
+
+    /// A share of a rule the team already has there asks to replace the
+    /// team's copy; the same text asks nothing; a rule only in one tool's own
+    /// lines names that tool and the step that makes it every tool's rule.
+    #[test]
+    fn share_again_asks_to_replace_and_a_tool_only_rule_names_the_tool() {
+        let mine = Mine {
+            shared: "## Reviews\n- Ask for a second review on schema changes and migrations.\n",
+            tools: vec![("Claude Code", "## Only here\n- Claude only.\n")],
+            team_copy: Some("- Ask for a second review on schema changes.".into()),
+        };
+        let mut out = Vec::new();
+        let sent = ask_to_change(
+            &mut io::Cursor::new("y\n"),
+            &mut out,
+            Some(&mine),
+            "Reviews",
+            "everyone",
+        )
+        .unwrap();
+        let said = String::from_utf8(out).unwrap();
+        assert!(
+            said.contains(
+                "Replace the team's \"Reviews\" everywhere with your text, as shown above?"
+            ),
+            "{said}"
+        );
+        assert_eq!(
+            sent,
+            Some(Some(
+                "- Ask for a second review on schema changes and migrations.".to_string()
+            ))
+        );
+        assert_eq!(
+            updated_sentence("Reviews", "everyone"),
+            "Updated \"Reviews\" for the team."
+        );
+        assert_eq!(
+            updated_sentence("Reviews", "Roadmap"),
+            "Updated \"Reviews\" for the team in \"Roadmap\"."
+        );
+
+        let same = Mine {
+            team_copy: Some("- Ask for a second review on schema changes and migrations.".into()),
+            ..mine
+        };
+        let mut out = Vec::new();
+        let sent = ask_to_change(
+            &mut io::Cursor::new("y\n"),
+            &mut out,
+            Some(&same),
+            "Reviews",
+            "everyone",
+        )
+        .unwrap();
+        assert_eq!(sent, None);
+        assert!(String::from_utf8(out)
+            .unwrap()
+            .contains("already have \"Reviews\" as your rules have it"),);
+
+        let error = ask_to_change(
+            &mut io::Cursor::new("y\n"),
+            &mut Vec::new(),
+            Some(&same),
+            "Only here",
+            "everyone",
+        )
+        .unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "\"Only here\" is only in Claude Code, so it is not shared. Run `wenlan rules share` to use it in all your tools, then share it with the team."
+        );
+        assert_eq!(tool_display_name("claude-code"), "Claude Code");
     }
 
     #[test]

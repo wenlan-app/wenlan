@@ -174,9 +174,9 @@ pub(super) async fn share(
     let decision = tokio::task::spawn_blocking({
         let settings = settings.clone();
         move || {
-            let personal = crate::rulesync_routes::shared_rules_text()
+            let own = crate::rulesync_routes::own_rules()
                 .map_err(|error| ServerError::Internal(format!("{error:#}")))?;
-            share_at(&settings, &personal, &request)
+            share_own_at(&settings, &own.shared, &own.tools, &request)
         }
     })
     .await
@@ -259,6 +259,32 @@ pub(super) fn share_at(
         seen_text,
     )
     .map_err(|error| share_error(settings, &request.space, error))
+}
+
+/// [`share_at`] for the person's own rules: a rule kept only in some tools'
+/// own lines (`tools`, by display name) is refused with the step that makes
+/// it a rule every tool uses, not as missing.
+pub(super) fn share_own_at(
+    settings: &FilePath,
+    shared: &str,
+    tools: &[(&str, String)],
+    request: &TeamRulesShareRequest,
+) -> Result<TeamRulesHostDecision, ServerError> {
+    if !rulesync_team::has_rule_group(shared, &request.heading) {
+        let only_in: Vec<&str> = tools
+            .iter()
+            .filter(|(_, text)| rulesync_team::has_rule_group(text, &request.heading))
+            .map(|(tool, _)| *tool)
+            .collect();
+        if !only_in.is_empty() {
+            return Err(coded(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "only_in_a_tool",
+                rulesync_team::only_in_tools_sentence(&request.heading, &only_in),
+            ));
+        }
+    }
+    share_at(settings, shared, request)
 }
 
 pub(super) fn unshare_at(

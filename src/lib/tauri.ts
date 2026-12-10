@@ -1587,8 +1587,10 @@ export async function listHeldSkills(): Promise<HeldSkill[]> {
 }
 /** Applies a plan only if the daemon still holds the plan the person saw. */
 /** `withAlso`: the person saw the plan's "Also does" steps, so Apply takes them too (UX-SKILL-40). */
+/** The applied version; `team` (on a team's host) says, one daemon sentence
+ *  each, what the change did to the team's copies of the person's shared rules. */
 export const applyPersonalRulePlan = (plan: PersonalRulePlan, withAlso = true) =>
-  invoke<void>("rules_setup_apply_personal_plan", { planId: plan.id, expectedPlan: plan, withAlso });
+  invoke<{ team?: string[] } | null | undefined>("rules_setup_apply_personal_plan", { planId: plan.id, expectedPlan: plan, withAlso });
 export const declinePageRuleMerge = (planId: string) => invoke<void>("rules_setup_decline_page_merge", { planId });
 export const reviewRulesSkill = (request: RulesSkillReviewRequest) => invoke<RulesSkillReviewResult>("rules_setup_skill_review", { request });
 export const applyRulesSettings = (token: string) => invoke<RulesSyncReport>("rules_setup_settings_apply", { token });
@@ -2049,7 +2051,9 @@ export const TEAM_RULES_EVERYONE = "everyone";
 /** `GET /api/team/rules/shared`: the approved text of each Rules page this
  *  team host keeps, the team-wide page first. Never a change still waiting. */
 export interface TeamRulesShared { team: string; scopes: { space: string; markdown: string; head: string | null; /** A version there is not on this computer yet; a change there is refused. */ unreadable?: boolean }[] }
-export interface TeamRulesDecision { space: string; accepted: boolean; note?: string | null }
+/** `replaced`: a share put the person's text in place of the team's rule of
+ *  that name ("Updated"), so taking it back is not its Undo. */
+export interface TeamRulesDecision { space: string; accepted: boolean; note?: string | null; replaced?: boolean }
 
 /** A share or take-back the daemon refused. `code` names the case (for
  *  example `already_shared` or `decide_first`) so the screen can say it in

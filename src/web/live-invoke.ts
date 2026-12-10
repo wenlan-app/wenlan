@@ -2060,8 +2060,7 @@ export const DEFAULTS: Record<string, unknown> = {
 const PREVIEW_ONLY_HANDLERS = new Set([
   "add_source", "approve_remote_pairing", "attach_bytes_to_page",
   "attach_image_url_to_page", "configure_remote_access", "deny_remote_pairing",
-  "download_on_device_model", "get_on_device_model", "import_theme_image",
-  "inspect_remote_pairing", "lookup_remote_pairing", "on_device_model_download_bytes",
+  "import_theme_image", "inspect_remote_pairing", "lookup_remote_pairing",
   "open_themes_folder", "problem_report", "reconnect_remote_access",
   "renew_remote_access", "repair_apply", "repair_cancel", "repair_lint",
   "repair_operation_status", "repair_plan", "repair_plan_entries", "repair_prepare",
@@ -2111,6 +2110,28 @@ const NATIVE_ONLY_COMMANDS = new Set([
  */
 const optional = (value: unknown) => (value === undefined ? null : value);
 export const WEB_HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
+  // The model on this computer and the Anthropic key go through the daemon,
+  // as the app's commands do. The daemon never hands a key back, so a saved
+  // one shows as dots; the download has no byte count to read from a browser.
+  get_on_device_model: () => get("/api/on-device-model"),
+  download_on_device_model: async (a) => { await post("/api/on-device-model/download", { model_id: a.modelId }); },
+  on_device_model_download_bytes: async () => null,
+  // Web access: see it and stop it. Turning it on pairs an app, which only
+  // the app on this computer does.
+  // The daemon says "retrying" while it reconnects; the app shows that as starting.
+  get_remote_access_status: async () => {
+    const status = await get("/api/remote-link/status", AS_PERSON);
+    return status?.status === "retrying" ? { status: "starting", retry_reason: status.retry_reason } : status;
+  },
+  toggle_remote_access: async (a) => {
+    if (a.enabled) throw unsupportedWebCommand("toggle_remote_access");
+    return post("/api/remote-link/stop", {}, AS_PERSON);
+  },
+  get_api_key: async () => ((await get("/api/setup/status")).anthropic_key_configured ? "••••••••" : null),
+  set_api_key: async (a) => {
+    const key = String(a.key ?? "").trim();
+    await (key ? put("/api/setup/anthropic-key", { api_key: key }) : del("/api/setup/anthropic-key"));
+  },
   quick_capture: async (a) => {
     const req = a.req as { content: string; title?: string; tags?: string[]; domain?: string; memory_type?: string };
     const firstLine = req.content.split(/\r?\n/).map((line) => line.trim()).find(Boolean) ?? "Untitled";

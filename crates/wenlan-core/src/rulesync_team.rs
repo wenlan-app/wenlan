@@ -1469,6 +1469,7 @@ pub fn host_decide(
         space,
         accepted: accept,
         note,
+        replaced: false,
     })
 }
 
@@ -1953,13 +1954,14 @@ impl ShareRefusal {
             Self::RuleChanged => format!(
                 "Your rule {name} changed since you looked at it, so nothing was shared. Look at it again, then share it once more."
             ),
-            // The heading is taken there, by this rule or another one.
+            // Sharing again with other text updates the team's copy, so
+            // this is only said when nothing would change.
             Self::AlreadyShared => {
-                format!("The team's Rules {place} already have a rule called {name}. Give your rule another heading, or share it in another place.")
+                format!("The team's Rules {place} already have {name} as your rules have it, so nothing changed.")
             }
             Self::NotShared => format!("{name} is not shared with the team {place}."),
             Self::RepeatedThere => format!(
-                "{name} appears more than once in the team's Rules {place}, so Wenlan cannot tell which to take back."
+                "{name} appears more than once in the team's Rules {place}, so Wenlan cannot tell which one to change."
             ),
             Self::DecideFirst => format!(
                 "A change to the team's Rules {place} is waiting. Decide the waiting change first."
@@ -2228,6 +2230,175 @@ pub fn unshare_rule_group(
     change_group(settings_path, space, heading, seen, None)
 }
 
+/// The refusal for a share of a rule the person keeps only in some tools'
+/// own rules (`tools`, their display names): the team gets only rules every
+/// tool uses, so it says how to make it one first. Nothing is shared.
+pub fn only_in_tools_sentence(heading: &str, tools: &[&str]) -> String {
+    let name = if name_looks_secret(heading) {
+        "That rule".to_string()
+    } else {
+        format!("\"{heading}\"")
+    };
+    let tools = match tools {
+        [] => "one tool".to_string(),
+        [only] => (*only).to_string(),
+        [first @ .., last] => format!("{} and {last}", first.join(", ")),
+    };
+    format!(
+        "{name} is only in {tools}, so it is not shared. Run `wenlan rules share` to use it in all your tools, then share it with the team."
+    )
+}
+
+/// Whether `personal` has a group under `heading`, as a Rules tile reads it.
+pub fn has_rule_group(personal: &str, heading: &str) -> bool {
+    !heading.is_empty()
+        && rule_groups(personal)
+            .iter()
+            .any(|group| group.heading.as_deref() == Some(heading))
+}
+
+/// Whether this computer hosts a team (has team Rules an owner's edit
+/// could reach).
+pub fn hosts_a_team(settings_path: &Path) -> bool {
+    host_shared_rules(settings_path).is_ok()
+}
+
+/// What [`follow_owner_edit`] did on one team page.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OwnerEditFollow {
+    pub space: String,
+    /// The team's copy now reads as the person's new text.
+    pub updated: bool,
+    pub sentence: String,
+}
+
+/// Call only after the person accepted a change to their own shared rules
+/// (`before` and `after` are those rules around the change), on the
+/// computer that hosts a team.
+///
+/// With `follow` (the person's yes in Wenlan itself: the CLI at a terminal
+/// or the web app), each rule the change rewrote whose team copy still reads
+/// as the person's text from `before` gets the new text, on every page of
+/// the team that has it, under the same locks and as one accepted change,
+/// as a share again would. A team copy that reads otherwise is left as it
+/// is.
+///
+/// Without `follow` (the yes came through an AI tool, which can never change
+/// the team's Rules, UX-RULE-SHARE-1) nothing changes: each team copy the
+/// change would have reached is named as left, with how to update it.
+///
+/// Returns a plain sentence per page touched or left; empty when this
+/// computer hosts no team or no team copy of a changed rule differs from
+/// the new text.
+pub fn follow_owner_edit(
+    settings_path: &Path,
+    before: &str,
+    after: &str,
+    follow: bool,
+) -> Vec<OwnerEditFollow> {
+    let changed: Vec<(String, RuleGroup, String, RuleGroup)> = rule_groups(before)
+        .into_iter()
+        .filter_map(|old| {
+            let heading = old.heading.clone()?;
+            let (_, old) = shared_text(before, &heading).ok()?;
+            let (text, new) = shared_text(after, &heading).ok()?;
+            (old.body != new.body).then_some((heading, old, text, new))
+        })
+        .collect();
+    if changed.is_empty() {
+        return Vec::new();
+    }
+    // A computer that hosts no team has no team copies to follow.
+    let Ok(shared) = host_shared_rules(settings_path) else {
+        return Vec::new();
+    };
+    let mut said = Vec::new();
+    let spaces: Vec<String> = shared.scopes.into_iter().map(|scope| scope.space).collect();
+    for space in &spaces {
+        for (heading, old, text, new) in &changed {
+            // Read again for each rule: one updated just before moved the
+            // page's version on.
+            let Some(scope) = host_shared_rules(settings_path).ok().and_then(|shared| {
+                shared
+                    .scopes
+                    .into_iter()
+                    .find(|scope| &scope.space == space)
+            }) else {
+                continue;
+            };
+            let groups = rule_groups(&scope.markdown);
+            let mut there = groups
+                .iter()
+                .filter(|group| group.heading.as_deref() == Some(heading.as_str()));
+            let (Some(found), None) = (there.next(), there.next()) else {
+                continue;
+            };
+            let place = if scope.space == SPACE {
+                "everywhere".to_string()
+            } else if name_looks_secret(&scope.space) {
+                "in that Space".to_string()
+            } else {
+                format!("in \"{}\"", scope.space)
+            };
+            let name = if name_looks_secret(heading) {
+                "That rule".to_string()
+            } else {
+                format!("\"{heading}\"")
+            };
+            if found.body == new.body {
+                continue;
+            }
+            let mut say = |updated: bool, sentence: String| {
+                said.push(OwnerEditFollow {
+                    space: scope.space.clone(),
+                    updated,
+                    sentence,
+                })
+            };
+            if !follow {
+                say(false, format!(
+                    "The team's {name} {place} was not changed: a yes given in an AI tool never changes the team's Rules. To change it too, share it again in Wenlan."
+                ));
+                continue;
+            }
+            if found.body != old.body {
+                say(false, format!(
+                    "The team's {name} {place} reads differently from your earlier text, so your change did not replace it. Share it again to replace it."
+                ));
+                continue;
+            }
+            match change_group(
+                settings_path,
+                &scope.space,
+                heading,
+                scope.head.as_deref(),
+                Some((text, new.clone())),
+            ) {
+                Ok(_) if scope.space == SPACE => say(true, format!("Updated {name} for the team.")),
+                Ok(_) => say(true, format!("Updated {name} for the team {place}.")),
+                // A refusal is a plain sentence; any other error is
+                // internal text, so it is not shown.
+                Err(ShareError::Refused { message, .. }) => say(
+                    false,
+                    format!(
+                        "Your change to {name} did not reach the team's Rules {place}. {message} Then share it again."
+                    ),
+                ),
+                Err(ShareError::Review(error)) => {
+                    log::warn!("An owner's edit did not reach the team copy: {error}");
+                    say(
+                        false,
+                        format!(
+                            "Your change to {name} did not reach the team's Rules {place}: Wenlan could not change them just now. Share it again to try once more."
+                        ),
+                    )
+                }
+            }
+        }
+    }
+    said
+}
+
 /// The approved head of `hosted`, refused while a version of its page
 /// cannot be read: it could be newer than the head read here.
 fn readable_head(
@@ -2253,19 +2424,30 @@ fn still_seen(head: Option<&version::PageVersion>, seen: Option<&str>) -> bool {
     }
 }
 
-/// Whether the team's page `body` refuses the heading: a share needs it
-/// absent, a take-back needs it there once.
-fn heading_refusal(body: &str, heading: &str, sharing: bool) -> Option<ShareRefusal> {
-    let there = scan_groups(body)
+/// Whether the team's page `body` refuses the heading: a share adds it when
+/// absent and puts the shared text in place of it when there once with
+/// other text (the person's share again); a take-back needs it there once.
+fn heading_refusal(body: &str, heading: &str, share: Option<&RuleGroup>) -> Option<ShareRefusal> {
+    let there: Vec<RuleGroup> = scan_groups(body)
         .iter()
         .filter(|group| group.heading.as_deref() == Some(heading))
-        .count();
-    match (sharing, there) {
-        (true, 0) | (false, 1) => None,
-        (true, _) => Some(ShareRefusal::AlreadyShared),
-        (false, 0) => Some(ShareRefusal::NotShared),
-        (false, _) => Some(ShareRefusal::RepeatedThere),
+        .map(ScannedGroup::shown)
+        .collect();
+    match (share, there.as_slice()) {
+        (Some(_), []) | (None, [_]) => None,
+        (Some(group), [found]) if found.body == group.body => Some(ShareRefusal::AlreadyShared),
+        (Some(_), [_]) => None,
+        (Some(_), _) | (None, [_, _, ..]) => Some(ShareRefusal::RepeatedThere),
+        (None, []) => Some(ShareRefusal::NotShared),
     }
+}
+
+/// Whether the team's page `body` has a group under `heading`: a share
+/// there replaces it.
+fn has_heading(body: &str, heading: &str) -> bool {
+    scan_groups(body)
+        .iter()
+        .any(|group| group.heading.as_deref() == Some(heading))
 }
 
 /// The team's page `body` with the group `share` (its text and how its tile
@@ -2282,7 +2464,7 @@ fn changed_page(
     if !splits_like_markdown(body) {
         return Err(ShareRefusal::Unclean);
     }
-    if let Some(refusal) = heading_refusal(body, heading, share.is_some()) {
+    if let Some(refusal) = heading_refusal(body, heading, share.as_ref().map(|(_, group)| group)) {
         return Err(refusal);
     }
     let (titles, starts) = markdown_headings(body);
@@ -2291,6 +2473,49 @@ fn changed_page(
     // shared group's added or the taken-back group's gone and the ones
     // after it moved up by the bytes taken out.
     let (next, expected_titles, expected_starts) = match share {
+        Some((text, group)) if has_heading(body, heading) => {
+            // The person's share again: the new text goes in place of the
+            // group, at the same position; every other group stays.
+            let groups = scan_groups(body);
+            let found = groups
+                .iter()
+                .find(|found| found.heading.as_deref() == Some(heading))
+                .ok_or(ShareRefusal::NotShared)?;
+            let (start, end) = (found.start, found.end);
+            // A title inside the group would go with it.
+            if titles.iter().any(|at| (start..end).contains(at)) {
+                return Err(ShareRefusal::Unclean);
+            }
+            // As the tiles read the page, with the group's text in place
+            // (a group that was empty shows only now).
+            expected = groups
+                .iter()
+                .map(|scanned| {
+                    if scanned.heading.as_deref() == Some(heading) {
+                        group.clone()
+                    } else {
+                        scanned.shown()
+                    }
+                })
+                .filter(|shown| !shown.body.is_empty())
+                .collect();
+            let (prefix, suffix) = (&body[..start], &body[end..]);
+            let put = if suffix.is_empty() {
+                format!("{text}\n")
+            } else {
+                format!("{text}\n\n")
+            };
+            let next = format!("{prefix}{put}{suffix}");
+            let moved = |at: &usize| match *at {
+                at if at <= start => at,
+                at => at + put.len() - (end - start),
+            };
+            (
+                next,
+                titles.iter().map(moved).collect(),
+                starts.iter().map(moved).collect(),
+            )
+        }
         Some((text, group)) => {
             expected.push(group);
             let next = if body.trim().is_empty() {
@@ -2396,10 +2621,10 @@ fn change_group(
     }
     let head = head.ok_or(ReviewError::NotConfigured)?;
     let body = &head.page.body;
-    let sharing = share.is_some();
-    if let Some(refusal) = heading_refusal(body, heading, sharing) {
+    if let Some(refusal) = heading_refusal(body, heading, share.as_ref().map(|(_, group)| group)) {
         return Err(refused(refusal, heading, space));
     }
+    let replaced = share.is_some() && has_heading(body, heading);
     // The person decides what already waits before this change joins it.
     if !pending_with_kind(&hosted).is_empty() {
         return Err(refused(ShareRefusal::DecideFirst, heading, space));
@@ -2421,6 +2646,7 @@ fn change_group(
         space: space.to_string(),
         accepted: true,
         note,
+        replaced,
     })
 }
 
@@ -2483,20 +2709,40 @@ mod share_group_tests {
     }
 
     #[test]
-    fn share_refuses_a_heading_the_page_already_has() {
-        let page = "## Writing\n- Something else.\n";
+    fn share_again_puts_the_new_text_in_place() {
+        // The owner's share again replaces the team's copy where it is, and
+        // every rule around it stays byte for byte.
+        let page = "## First\n- a\n\n## Writing\n- Something else.\n\n## Last\n- c\n";
         assert_eq!(
-            share(page, PERSONAL, "Writing"),
+            share(page, PERSONAL, "Writing").unwrap(),
+            "## First\n- a\n\n## Writing\n\n- Keep it short. \n```md\n## not a heading\n```\n\n## Last\n- c\n"
+        );
+        // At the end of the page, and over an empty group.
+        assert_eq!(
+            share("## First\n- a\n\n## Writing\n- old\n", PERSONAL, "Writing").unwrap(),
+            "## First\n- a\n\n## Writing\n\n- Keep it short. \n```md\n## not a heading\n```\n"
+        );
+        assert_eq!(
+            share("## Writing\n", PERSONAL, "Writing").unwrap(),
+            "## Writing\n\n- Keep it short. \n```md\n## not a heading\n```\n"
+        );
+        // The same text there changes nothing and says so.
+        let shared = share("", PERSONAL, "Writing").unwrap();
+        assert_eq!(
+            share(&shared, PERSONAL, "Writing"),
             Err(ShareRefusal::AlreadyShared)
         );
-        // Even when the page's group under it is empty.
+        // Twice there: Wenlan cannot tell which to update.
         assert_eq!(
-            share("## Writing\n", PERSONAL, "Writing"),
-            Err(ShareRefusal::AlreadyShared)
+            share("## Writing\n- a\n## Writing\n- b\n", PERSONAL, "Writing"),
+            Err(ShareRefusal::RepeatedThere)
         );
         // A heading inside the page's code block is not one.
         let fenced = "## Other\n```\n## Writing\n```\n";
-        assert!(share(fenced, PERSONAL, "Writing").is_ok());
+        assert_eq!(
+            share(fenced, PERSONAL, "Writing").unwrap(),
+            format!("{fenced}\n{shared}")
+        );
     }
 
     #[test]
@@ -2712,7 +2958,7 @@ mod share_group_tests {
     fn refusals_say_where() {
         assert_eq!(
             ShareRefusal::AlreadyShared.sentence("Writing", SPACE),
-            "The team's Rules everywhere already have a rule called \"Writing\". Give your rule another heading, or share it in another place."
+            "The team's Rules everywhere already have \"Writing\" as your rules have it, so nothing changed."
         );
         assert_eq!(
             ShareRefusal::NotShared.sentence("Writing", "Roadmap"),
@@ -2726,6 +2972,14 @@ mod share_group_tests {
             ShareRefusal::NotInYourRules
                 .sentence("api-key: w79wxza928af410e9c4f36xdpycb01h6", SPACE),
             "That rule is not in your rules."
+        );
+        assert_eq!(
+            only_in_tools_sentence("Reviews", &["Claude Code"]),
+            "\"Reviews\" is only in Claude Code, so it is not shared. Run `wenlan rules share` to use it in all your tools, then share it with the team."
+        );
+        assert_eq!(
+            only_in_tools_sentence("Reviews", &["Claude Code", "Codex", "Cursor"]),
+            "\"Reviews\" is only in Claude Code, Codex and Cursor, so it is not shared. Run `wenlan rules share` to use it in all your tools, then share it with the team."
         );
     }
 }

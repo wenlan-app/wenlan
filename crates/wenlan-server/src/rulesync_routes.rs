@@ -2639,15 +2639,35 @@ pub(crate) fn lock_within(lock: &fs::File, wait: std::time::Duration) -> Result<
     }
 }
 
-/// The person's own shared rules, read under their rules lock; empty when
-/// their rules were never set up.
-pub(crate) fn shared_rules_text() -> anyhow::Result<String> {
+/// The person's own rules as a share reads them: the shared rules every
+/// tool uses, and each tool's own lines by the tool's display name.
+pub(crate) struct OwnRules {
+    pub(crate) shared: String,
+    pub(crate) tools: Vec<(&'static str, String)>,
+}
+
+/// [`OwnRules`], read under the person's rules lock; empty when their rules
+/// were never set up.
+pub(crate) fn own_rules() -> anyhow::Result<OwnRules> {
     let setup = Setup::system()?;
     let _lock = setup.lock_quick()?;
-    Ok(setup
-        .load_if_present()?
-        .map(|manifest| manifest.master.shared)
-        .unwrap_or_default())
+    let Some(manifest) = setup.load_if_present()? else {
+        return Ok(OwnRules {
+            shared: String::new(),
+            tools: Vec::new(),
+        });
+    };
+    let tools = PERSONAL_TARGETS
+        .iter()
+        .filter_map(|target| {
+            let text = manifest.master.overlays.get(target.id)?;
+            Some((target.tool.display_name(), text.clone()))
+        })
+        .collect();
+    Ok(OwnRules {
+        shared: manifest.master.shared,
+        tools,
+    })
 }
 
 pub(crate) struct Setup {
@@ -2707,7 +2727,7 @@ impl Setup {
             } else {
                 wenlan_core::config::may_write_tool_files()
             },
-            "this daemon has no isolated AI-tool home"
+            "this daemon has no isolated AI-tool home. A scratch daemon (its own WENLAN_DATA_DIR) writes AI-tool files only when WENLAN_DEV_STATE_DIR is set too; its tool home is then $WENLAN_DEV_STATE_DIR/ai-tools/home, and HOME must be that folder for the AI tools to read them"
         );
         system_home()
     }

@@ -4563,18 +4563,18 @@ pub async fn rules_setup_apply_personal_plan(
     plan_id: String,
     expected_plan: Option<wenlan_types::personal_rules::PersonalRulePlan>,
     with_also: Option<bool>,
-) -> Result<(), String> {
+) -> Result<wenlan_types::personal_rules::PersonalRuleVersion, String> {
     let request = wenlan_types::personal_rules::PersonalRuleApplyRequest {
         plan_id,
         // Sent when the person saw the plan's "Also does" steps (UX-SKILL-40).
         with_also: with_also.unwrap_or(false),
         expected_plan,
     };
-    let _: wenlan_types::personal_rules::PersonalRuleVersion = daemon_client(&state)
+    // The version says what the change did to the team's copies (`team`).
+    daemon_client(&state)
         .await
         .post_json_as_person("/api/rules/personal/apply", &request)
-        .await?;
-    Ok(())
+        .await
 }
 
 #[tauri::command]

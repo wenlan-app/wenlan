@@ -376,6 +376,9 @@ async fn confirm_and_apply_personal_plan(
     request.with_also = answer == Some(PlanAnswer::Yes) && !plan.also_does.is_empty();
     let version = client.apply_personal_rule_plan(&request).await?;
     println!("Applied as personal rule version {}.", version.summary.id);
+    for line in &version.team {
+        println!("{}", one_line(line));
+    }
     print!(
         "{}",
         skipped_tools_block(&plan.skipped_after(!request.with_also))
