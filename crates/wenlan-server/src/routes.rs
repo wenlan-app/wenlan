@@ -949,9 +949,9 @@ async fn handle_distill_inner(
         .await
         .map_err(|e| ServerError::Internal(e.to_string()))?;
 
-    // The list is capped at 10 inside list_stale_pages_scoped; the true total
+    // The list is capped (STALE_PAGES_LIST_CAP) inside list_stale_pages_scoped; the true total
     // comes from a COUNT under the same scope. `stale_truncated` is set only
-    // when more exist than were listed (exactly 10 is not truncated). Read
+    // when more exist than were listed (a full list is not truncated). Read
     // PRE-filter on purpose: the adapter below must not move either number.
     let stale_total = db
         .count_stale_pages_scoped(

@@ -669,6 +669,9 @@ pub fn entity_shadow_page_guard_message(entity_name: &str) -> String {
 }
 
 /// How many entities one bulk archive/restore transaction covers.
+/// How many out-of-date pages `/api/distill` lists. Review shows every one it
+/// counts, so this is a safety bound, not a page size (a real library had 49).
+pub const STALE_PAGES_LIST_CAP: usize = 200;
 const ENTITY_BULK_CHUNK: usize = 500;
 
 /// How many ids one selection-resolution statement binds, kept well under
@@ -62489,7 +62492,9 @@ impl MemoryDB {
             sql.push_str(" AND space = ?");
             bind.push(libsql::Value::Text(d.to_string()));
         }
-        sql.push_str(" ORDER BY last_modified DESC LIMIT 10");
+        sql.push_str(&format!(
+            " ORDER BY last_modified DESC LIMIT {STALE_PAGES_LIST_CAP}"
+        ));
 
         let mut rows = conn
             .query(&sql, bind)
@@ -62507,7 +62512,7 @@ impl MemoryDB {
     }
 
     /// Total active pages with the given stale_reason under the same scope as
-    /// `list_stale_pages_scoped`, without its 10-row cap.
+    /// `list_stale_pages_scoped`, without its row cap.
     pub async fn count_stale_pages_scoped(
         &self,
         reason: &str,

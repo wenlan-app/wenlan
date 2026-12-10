@@ -27882,12 +27882,13 @@ async fn count_stale_pages_scoped_counts_past_the_list_cap() {
             .unwrap();
         db.set_page_stale(&id, "source_updated").await.unwrap();
     }
-    // The list stops at 10; the count is the true total under the same scope.
+    // Review lists every out-of-date page it counts (a real library had 49);
+    // the count is the true total under the same scope.
     let listed = db
         .list_stale_pages_scoped("source_updated", None, None)
         .await
         .unwrap();
-    assert_eq!(listed.len(), 10);
+    assert_eq!(listed.len(), 13);
     assert_eq!(
         db.count_stale_pages_scoped("source_updated", None, None)
             .await
