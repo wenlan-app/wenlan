@@ -4382,6 +4382,10 @@ const en = {
   activitySetAside: {
     title: "Not written yet",
     hint: "Wenlan tried to write these as pages and set them aside. It tries again when they change.",
+    retryAll: "Try all again",
+    showAll: "Show all {{count}}",
+    showFewer: "Show fewer",
+    fromBefore: "From before",
     retry: "Try again",
     retryTitle: "Let Wenlan try writing this page again",
     reason: {
@@ -4396,7 +4400,7 @@ const en = {
     "candidates": "Suggested pages",
     "notGenerated": "Not generated yet",
     "topics": "Topics to explore",
-    "topicCount": "Mentioned in {{count}} memories",
+    "topicCount": "Mentioned in {{count}} pages",
     "untitledTopic": "Topic without a name",
     "found": "Found, not applied",
     "foundHint": "Wenlan found this while tidying your library. Nothing was changed, and nothing needs your decision.",
@@ -8719,6 +8723,10 @@ const zhHans = {
   activitySetAside: {
     title: "还没写成页",
     hint: "文澜试着把这些写成页，先放着了。内容有变动时会再试。",
+    retryAll: "全部再试一次",
+    showAll: "显示全部 {{count}} 项",
+    showFewer: "收起",
+    fromBefore: "更早之前的",
     retry: "再试一次",
     retryTitle: "让文澜再试着把这页写出来",
     reason: {
@@ -8733,7 +8741,7 @@ const zhHans = {
     "candidates": "建议页面",
     "notGenerated": "尚未生成",
     "topics": "可探索的主题",
-    "topicCount": "出现在 {{count}} 则记忆中",
+    "topicCount": "出现在 {{count}} 个页面中",
     "untitledTopic": "还没有名称的主题",
     "found": "已发现，未应用",
     "foundHint": "文澜整理资料库时发现的。没有改动任何内容，也不需要你决定。",
@@ -13056,6 +13064,10 @@ const zhHant = {
   activitySetAside: {
     title: "還沒寫成頁",
     hint: "文瀾試著把這些寫成頁，先放著了。內容有變動時會再試。",
+    retryAll: "全部再試一次",
+    showAll: "顯示全部 {{count}} 項",
+    showFewer: "收起",
+    fromBefore: "更早之前的",
     retry: "再試一次",
     retryTitle: "讓文瀾再試著把這頁寫出來",
     reason: {
@@ -13070,7 +13082,7 @@ const zhHant = {
     "candidates": "建議頁面",
     "notGenerated": "尚未產生",
     "topics": "可探索的主題",
-    "topicCount": "出現在 {{count}} 則記憶中",
+    "topicCount": "出現在 {{count}} 個頁面中",
     "untitledTopic": "還沒有名稱的主題",
     "found": "已找到，未套用",
     "foundHint": "文瀾整理資料庫時發現的。沒有改動任何內容，也不需要你決定。",

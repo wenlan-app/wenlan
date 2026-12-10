@@ -1538,3 +1538,57 @@ async fn search_pages_any_word_fallback_lifts_late_rare_word() {
         );
     }
 }
+
+#[test]
+fn fold_orphan_labels_keeps_only_real_topics() {
+    let labels = [
+        "1",
+        "2",
+        "3",
+        "10",
+        "42",
+        "2026",
+        "P0",
+        "Topic Name",
+        "vault::/Users/a/2026-03-19-0755-origin.md::0",
+        "obsidian::/Users/a/notes/b.md::1",
+        "Packing",
+        "Kyoto trip",
+        "CI/CD",
+        "Rust",
+        "Zig",
+        "Release process",
+        "Sleep",
+    ];
+    let mut rows = Vec::new();
+    for label in labels {
+        for page in ["page_a", "page_b"] {
+            rows.push(orphan_row(&label.to_lowercase(), label, page));
+        }
+    }
+    let kept: Vec<String> = MemoryDB::fold_orphan_labels(rows, 2)
+        .into_iter()
+        .map(|(label, _)| label)
+        .collect();
+    assert_eq!(kept.len(), 7, "{kept:?}");
+    for real in [
+        "Packing",
+        "Kyoto trip",
+        "CI/CD",
+        "Rust",
+        "Zig",
+        "Release process",
+        "Sleep",
+    ] {
+        assert!(kept.iter().any(|k| k == real), "{real} missing");
+    }
+    for bad in [
+        "notes.md",
+        "report.pdf",
+        "Q4",
+        "0f4c2b7e-9d3a-4c1e-8b5f-2a6d7e8f9a0b",
+    ] {
+        let rows = vec![orphan_row("k", bad, "a"), orphan_row("k", bad, "b")];
+        assert!(MemoryDB::fold_orphan_labels(rows, 2).is_empty(), "{bad}");
+    }
+}

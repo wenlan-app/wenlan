@@ -962,7 +962,8 @@ impl MemoryDB {
     /// it nameable outside `db`'s private module tree.
     pub fn fold_orphan_labels(rows: Vec<OrphanLinkRow>, min_count: i64) -> Vec<(String, i64)> {
         let mut groups: HashMap<String, (String, HashSet<String>)> = HashMap::new();
-        for row in rows {
+        // Rows stay stored; only labels that are not topics are left out of the fold.
+        for row in rows.into_iter().filter(|row| is_topic_label(&row.label)) {
             let group = groups
                 .entry(row.label_key)
                 .or_insert_with(|| (row.label.clone(), HashSet::new()));
@@ -1922,4 +1923,53 @@ impl MemoryDB {
         }
         Ok(pages)
     }
+}
+
+/// True when an unresolved `[[label]]` reads as a topic a person could write a
+/// page on. Citations (`[[1]]`), source chunk ids (`vault::/a.md::0`), file
+/// names, tag codes (`P0`, `Q4`), UUIDs and the copied prompt placeholder
+/// ("Topic Name") are not.
+pub fn is_topic_label(label: &str) -> bool {
+    let label = label.trim();
+    if label.is_empty()
+        || label.chars().all(|c| c.is_ascii_digit())
+        || label.contains("::")
+        || label.eq_ignore_ascii_case("topic name")
+    {
+        return false;
+    }
+    // Short tag code: one or two letters then one or two digits.
+    let letters = label
+        .chars()
+        .take_while(|c| c.is_ascii_alphabetic())
+        .count();
+    let rest = &label[letters..];
+    if (1..=2).contains(&letters)
+        && (1..=2).contains(&rest.len())
+        && rest.chars().all(|c| c.is_ascii_digit())
+    {
+        return false;
+    }
+    let bytes = label.as_bytes();
+    let uuid = bytes.len() == 36
+        && bytes.iter().enumerate().all(|(i, b)| match i {
+            8 | 13 | 18 | 23 => *b == b'-',
+            _ => b.is_ascii_hexdigit(),
+        });
+    if uuid {
+        return false;
+    }
+    // Ends in a file extension: a dot then 1-5 letters/digits, with no space.
+    if let Some((stem, ext)) = label.rsplit_once('.') {
+        if !stem.is_empty()
+            && (1..=5).contains(&ext.len())
+            && ext.chars().all(|c| c.is_ascii_alphanumeric())
+            && !ext.chars().all(|c| c.is_ascii_digit())
+            && !ext.contains(' ')
+            && ext.chars().any(|c| c.is_ascii_alphabetic())
+        {
+            return false;
+        }
+    }
+    true
 }
