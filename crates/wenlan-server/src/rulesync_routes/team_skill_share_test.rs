@@ -69,7 +69,12 @@ fn a_long_used_homes_tool_skills_share_with_the_team_after_rules_share() {
         shapes::skill_md("quoted-words", "Cursor's own.", "Its own text.\n"),
     );
     // And an empty folder under another one's name, as a tool left it.
-    std::fs::create_dir_all(f.setup.home.join(".cursor/skills/long-guide")).unwrap();
+    shapes::put(
+        &f.setup.home,
+        ".claude/skills/left-behind/SKILL.md",
+        shapes::skill_md("left-behind", "A small skill.", "Small.\n"),
+    );
+    std::fs::create_dir_all(f.setup.home.join(".cursor/skills/left-behind")).unwrap();
     let adopted = f.adopt_from_plan();
     assert!(adopted.blocked.is_empty(), "{adopted:?}");
     f.sync_with("");
@@ -114,37 +119,114 @@ fn a_long_used_homes_tool_skills_share_with_the_team_after_rules_share() {
         refusal(&settings, "run-checks", &after).0,
         SkillRefusal::NotShareable(NotShareableReason::Runnable(_))
     ));
-    // Cursor keeps its own different copy, so `wenlan rules share` passed
-    // the name over: the refusal says so instead of naming that command
-    // as if it would help, and Cursor's copy is left as it was.
+    // Cursor keeps its own different copy, which Wenlan took in, so `wenlan
+    // rules share` passed the name over (removing it by hand would not
+    // help): the refusal names saving the copy to share for all tools, and
+    // Cursor's copy is left as it was.
     let (refused, message) = refusal(&settings, "quoted-words", &after);
     assert_eq!(
         refused,
         SkillRefusal::OneTool {
             tools: vec!["Claude Code".into()],
             step: ToAllTools::OwnCopy {
-                tools: vec!["Cursor".into()]
+                tools: vec!["Cursor".into()],
+                kept_apart: true,
             },
         }
     );
     assert!(
-        message.contains("Cursor already has another skill of that name")
-            && message.contains("the one in Cursor's skills folder"),
+        message.contains("Wenlan keeps Cursor's own skill of that name apart")
+            && message.contains("`wenlan skills save quoted-words` and no `--tool`"),
         "{message}"
     );
     assert!(f
         .text(".cursor/skills/quoted-words/SKILL.md")
         .contains("Its own text."));
-    // So does a folder with nothing in it, which that command leaves too.
+    // The step it names works.
+    let claude_copy = f.text(".claude/skills/quoted-words/SKILL.md");
+    crate::rulesync_registry::keep_for_test(
+        &f.setup,
+        "quoted-words",
+        SavedSkillScope::Shared,
+        std::collections::BTreeMap::from([(
+            std::path::PathBuf::from("SKILL.md"),
+            claude_copy.into_bytes(),
+        )]),
+    )
+    .unwrap();
+    let saved = held(&f, &registry);
+    let done = share_skill(
+        &settings,
+        "everyone",
+        "quoted-words",
+        saved.skills.get("quoted-words"),
+    )
+    .unwrap();
+    assert_eq!(done.outcome, "shared");
+
+    // An empty folder a tool had under another one's name when the setup
+    // was taken in is left alone for good, so it names the save step too.
+    let (refused, message) = refusal(&settings, "left-behind", &after);
     assert_eq!(
-        refusal(&settings, "long-guide", &after).0,
+        refused,
         SkillRefusal::OneTool {
             tools: vec!["Claude Code".into(), "Codex".into()],
             step: ToAllTools::OwnCopy {
-                tools: vec!["Cursor".into()]
+                tools: vec!["Cursor".into()],
+                kept_apart: true,
             },
         }
     );
+    assert!(
+        message.contains("`wenlan skills save left-behind` and no `--tool`"),
+        "{message}"
+    );
+}
+
+/// A folder put in another tool's skills folder after the setup was taken
+/// in is that tool's own: the refusal names removing it, and after that
+/// step and `wenlan rules share` the skill shares.
+#[test]
+fn a_tool_folder_put_there_later_names_removing_it() {
+    let team = tempfile::tempdir().unwrap();
+    let settings = owned_team(team.path());
+    let registry = team.path().join("registry");
+    let f = Fixture::new();
+    std::fs::create_dir_all(f.setup.home.join(".cursor")).unwrap();
+    shapes::put(
+        &f.setup.home,
+        ".claude/skills/solo/SKILL.md",
+        shapes::skill_md("solo", "A small skill.", "Small.\n"),
+    );
+    f.adopt_from_plan();
+    std::fs::create_dir_all(f.setup.home.join(".cursor/skills/solo")).unwrap();
+    f.sync_with("");
+    let (refused, message) = refusal(&settings, "solo", &held(&f, &registry));
+    assert!(
+        matches!(
+            &refused,
+            SkillRefusal::OneTool {
+                step: ToAllTools::OwnCopy { tools, kept_apart: false },
+                ..
+            } if tools == &["Cursor".to_string()]
+        ),
+        "{refused:?}"
+    );
+    assert!(
+        message.contains("Cursor already has another skill or folder of that name")
+            && message.contains("Remove or rename the one in Cursor's skills folder"),
+        "{message}"
+    );
+    std::fs::remove_dir(f.setup.home.join(".cursor/skills/solo")).unwrap();
+    let preview = f.setup.preview_share_using(fixture_skill_renderer).unwrap();
+    let shared = f
+        .setup
+        .share_using(&preview.token, fixture_skill_renderer)
+        .unwrap();
+    assert!(shared.blocked.is_empty(), "{shared:?}");
+    let now = held(&f, &registry);
+    let done = share_skill(&settings, "everyone", "solo", now.skills.get("solo")).unwrap();
+    assert_eq!(done.outcome, "shared");
 }
 
 /// A skill saved for one tool is refused with the save step, and the same

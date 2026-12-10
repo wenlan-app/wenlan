@@ -175,7 +175,8 @@ fn held_and_key_like(
 /// tool's folder holds the same skill (see [`same_skill`]). With no such
 /// tool, nothing is.
 fn in_every_tool(personal: &[&AdoptedSkill], skill: &AdoptedSkill, team: &ForTeam) -> bool {
-    let same = |files: &SkillFiles| same_skill(files, &skill.files);
+    let mine = as_adopted(skill.files.clone());
+    let same = |files: &SkillFiles| same_skill(&as_adopted(files.clone()), &mine);
     let plain = safe_request_path(&skill.name) && !skill.name.contains('/');
     !team.every.is_empty()
         && team.every.iter().all(|target| {
@@ -490,15 +491,16 @@ pub(super) fn held_for_team_in(setup: &Setup, registry: &Path) -> anyhow::Result
     let root = setup.home_files().ok();
     // A tool that already holds another skill or folder of the name: `wenlan
     // rules share` leaves it there and so passes the name over.
-    let own_copies = |skill: &HeldSkill| -> Vec<String> {
+    // The tools with another copy, and whether the setup keeps any apart.
+    let own_copies = |skill: &HeldSkill| -> (Vec<String>, bool) {
         let (HeldSkillScope::Tools { tools }, HeldSkillStore::Personal, Some(root)) =
             (&skill.summary.scope, skill.summary.store, root.as_ref())
         else {
-            return Vec::new();
+            return (Vec::new(), false);
         };
         let name = &skill.summary.name;
         if !safe_request_path(name) || name.contains('/') {
-            return Vec::new();
+            return (Vec::new(), false);
         }
         // The adopted copy this skill is: the record kept for these tools.
         let listed: SkillFiles = skill
@@ -514,28 +516,44 @@ pub(super) fn held_for_team_in(setup: &Setup, registry: &Path) -> anyhow::Result
                     && tools.iter().all(|id| record.targets.contains(id))
             })
             .map_or(&listed, |record| &record.files);
+        let mine = as_adopted(mine.clone());
         let mut named: Vec<String> = Vec::new();
+        let mut kept_apart = false;
         for target in every
             .iter()
             .filter(|target| !tools.iter().any(|id| id == target.id))
         {
             let folder = Path::new(target.skills.destination).join(name);
+            // The setup records this path: removing a folder there by hand
+            // does not free it for `wenlan rules share`.
+            let recorded = || {
+                adopted
+                    .iter()
+                    .any(|record| record.name == *name && record.targets.contains(target.id))
+                    || manifest.as_ref().is_some_and(|manifest| {
+                        super::path_blocked(&manifest.unmanaged_skills, &folder)
+                            || super::share::owned_by_setup(root, manifest, &folder).unwrap_or(true)
+                    })
+            };
             let other = match root.read(&folder, false) {
-                Ok(Snapshot::Absent) => false,
+                Ok(Snapshot::Absent) => recorded(),
                 // Anything there but this same skill (another skill, a
                 // link, an unreadable or empty folder) stays where it is.
                 _ => !super::share::disk_tree(root, &folder)
                     .ok()
                     .flatten()
                     .map(as_adopted)
-                    .is_some_and(|own| !own.is_empty() && same_skill(&own, mine)),
+                    .is_some_and(|own| !own.is_empty() && same_skill(&own, &mine)),
             };
-            let tool = target.tool.display_name().to_string();
-            if other && !named.contains(&tool) {
-                named.push(tool);
+            if other {
+                kept_apart |= recorded();
+                let tool = target.tool.display_name().to_string();
+                if !named.contains(&tool) {
+                    named.push(tool);
+                }
             }
         }
-        named
+        (named, kept_apart)
     };
     let to_all_tools = |skill: &HeldSkill| {
         let name = &skill.summary.name;
@@ -545,8 +563,8 @@ pub(super) fn held_for_team_in(setup: &Setup, registry: &Path) -> anyhow::Result
             ToAllTools::SaveAgain
         } else {
             match own_copies(skill) {
-                tools if tools.is_empty() => ToAllTools::RulesShare,
-                tools => ToAllTools::OwnCopy { tools },
+                (tools, _) if tools.is_empty() => ToAllTools::RulesShare,
+                (tools, kept_apart) => ToAllTools::OwnCopy { tools, kept_apart },
             }
         }
     };
@@ -603,7 +621,13 @@ fn gather_in(
         }),
         _ => None,
     };
-    let (mut held, key_like) = held_and_key_like(personal, saved, registry, &states, team.as_ref());
+    let (mut held, mut key_like) =
+        held_and_key_like(personal, saved, registry, &states, team.as_ref());
+    // A key in any saved copy of a name keeps it out too, not only in the
+    // copy listed.
+    let saved_keys = crate::rulesync_registry::kept_skill_key_names(&setup.data)?;
+    held.retain(|skill| !saved_keys.contains(&skill.summary.name));
+    key_like.extend(saved_keys);
     let tools = match manifest.as_ref().filter(|_| with_disk) {
         Some(manifest) => {
             let mut summaries: Vec<_> = held.iter().map(|skill| skill.summary.clone()).collect();

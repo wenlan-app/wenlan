@@ -160,7 +160,7 @@ pub(super) fn disk_tree(
 
 /// Whether a restore copy already claims this path, something inside it, or
 /// a missing folder above it. The batch refuses to recreate such a path.
-fn owned_by_setup(root: &FileRoot, manifest: &Manifest, path: &Path) -> Result<bool> {
+pub(super) fn owned_by_setup(root: &FileRoot, manifest: &Manifest, path: &Path) -> Result<bool> {
     for known in manifest.backup.keys().chain(manifest.delivered.keys()) {
         if known.starts_with(path)
             || path.starts_with(known)

@@ -1990,7 +1990,10 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   refusal names `wenlan rules share`, or, when another tool already holds
   another skill or folder of that name (which that command leaves alone),
   names that tool and asks to remove or rename the one in its skills folder
-  first. A skill with a
+  first; when the setup keeps that other copy apart (took it in, left it
+  alone when it was taken in, or keeps a restore copy), it names saving the
+  copy to share with `wenlan skills save` without `--tool`. A skill a team may never
+  receive is refused for that reason first. A skill with a
   copy saved in Wenlan is judged by that copy, which is what the tools get,
   and its refusal names `wenlan skills save` without `--tool`; one whose
   review was cut off names finishing it in `wenlan rules review`. A key-like
@@ -2022,7 +2025,8 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   `held_for_a_team_share_blocks_a_key_in_any_copy_and_ignores_tool_state`,
   `same_skill_reads_every_front_matter_setting`,
   `a_long_used_homes_tool_skills_share_with_the_team_after_rules_share`,
-  `a_one_tool_skill_and_a_skill_in_two_tools_name_a_working_step`, and
+  `a_one_tool_skill_and_a_skill_in_two_tools_name_a_working_step`,
+  `a_tool_folder_put_there_later_names_removing_it`, and
   `team_skills_shared_reads_the_host_route`.
 - **UX-SKILL-SHARE-2** `shipped` On a teammate's computer the team's shared
   skills reach the AI tools by themselves, with no review. Each round that

@@ -1937,7 +1937,7 @@ impl SkillState<Vec<u8>> {
                 if draft.twin.is_some() {
                     ensure!(
                         scope == draft.scope,
-                        "This skill is in more than one AI tool with different text, so it is not made one shared skill here. Run `wenlan skills review {id} accept` with no --shared or --tool to use the newer copy in each tool that has it, or `wenlan skills review {id} dismiss` to keep each tool's own."
+                        "This skill is in more than one AI tool with different text, so it is reviewed only for the tools that hold it. Run `wenlan skills review {id} accept` with no --shared or --tool to use the newer copy in each tool that has it, or `wenlan skills review {id} dismiss` to keep each tool's own."
                     );
                 } else {
                     ensure!(
@@ -2728,6 +2728,30 @@ pub(crate) fn kept_and_held_skill_names(
         state.kept.into_keys().collect(),
         state.review_holds.into_keys().collect(),
     ))
+}
+
+/// The saved skills with a key-like file in any of their copies (the one
+/// for all tools or one tool's own).
+pub(crate) fn kept_skill_key_names(data: &Path) -> Result<BTreeSet<String>> {
+    if !data.try_exists()? {
+        return Ok(BTreeSet::new());
+    }
+    let state = SkillStore::open(data)?.state;
+    Ok(state
+        .kept
+        .into_iter()
+        .filter(|(_, variants)| {
+            variants
+                .shared
+                .iter()
+                .chain(variants.tools.values())
+                .flat_map(|files| files.values())
+                .any(|bytes| {
+                    wenlan_core::rulesync_personal::credentials::contains_credential_bytes(bytes)
+                })
+        })
+        .map(|(name, _)| name)
+        .collect())
 }
 
 /// The names of the skills saved or accepted into Wenlan's skill store.
