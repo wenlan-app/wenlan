@@ -69,7 +69,12 @@ export function waitsOnBusy(query: ReadQuery): boolean {
   return readHealth(query) === "busy";
 }
 
-function useStatusQuery(enabled: boolean) {
+/** quiet: read the status once and share its answer, without the 15 s poll or
+ *  the refetch on focus. For places on every screen (the sidebar count), so the
+ *  status, which takes the rules lock, is polled only while a rules screen is open. */
+type StatusReadOptions = { quiet?: boolean };
+
+function useStatusQuery(enabled: boolean, { quiet = false }: StatusReadOptions = {}) {
   const example = useExampleWikiActive();
   const { team } = useScope();
   const on = enabled && !__WENLAN_REVIEW__ && !example && !team;
@@ -78,15 +83,15 @@ function useStatusQuery(enabled: boolean) {
     queryFn: () => getRulesSetupStatus(),
     enabled: on,
     staleTime: 15_000,
-    refetchInterval: ({ state: { data } }) => data?.enabled && data.adopted ? 15_000 : false,
-    refetchOnWindowFocus: "always",
+    refetchInterval: quiet ? false : ({ state: { data } }) => data?.enabled && data.adopted ? 15_000 : false,
+    refetchOnWindowFocus: quiet ? false : "always",
     ...BUSY_RETRY,
   });
   return { on, status };
 }
 
-export function useRulesSetup(enabled = true): RulesSetupStatus | undefined {
-  const { on, status } = useStatusQuery(enabled);
+export function useRulesSetup(enabled = true, options?: StatusReadOptions): RulesSetupStatus | undefined {
+  const { on, status } = useStatusQuery(enabled, options);
   // A busy refresh keeps the last answer: it never reads as no setup. A refresh
   // that failed for another reason keeps it too, but says so
   // (useRulesSetupRead), and the page does not act on it.
@@ -96,8 +101,8 @@ export function useRulesSetup(enabled = true): RulesSetupStatus | undefined {
 
 /** Where the setup status read stands ({@link ReadHealth}), whether any answer
  *  is on screen, and Try again. */
-export function useRulesSetupRead(enabled = true): { health: ReadHealth; hasData: boolean; loading: boolean; retry: () => void } {
-  const { on, status } = useStatusQuery(enabled);
+export function useRulesSetupRead(enabled = true, options?: StatusReadOptions): { health: ReadHealth; hasData: boolean; loading: boolean; retry: () => void } {
+  const { on, status } = useStatusQuery(enabled, options);
   return {
     health: on ? readHealth(status) : "ok", hasData: status.data !== undefined,
     // The first read is still on its way: nothing is known yet, so nothing reads as empty.

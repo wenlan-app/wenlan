@@ -377,7 +377,7 @@ export function SectionListPage({
   // Skills · 37: the count the sidebar shows, once it is known.
   // Rules count the same way as the sidebar and the chips: every rule once (rulesTotal).
   const ruleCount = section === "rules" && sections.settled && (!showStore || overview.data !== undefined)
-    ? rulesTotal(overview.data, sections.bySection.rules) : null;
+    ? rulesTotal(showStore ? overviewData : undefined, sections.bySection.rules) : null;
   const headerCount = skillCount || ruleCount;
   const title = folderName ?? (headerCount ? t("sections.titleCount", { title: sectionTitle, count: headerCount }) : sectionTitle);
   // A joined team's pages live on its server: Docs lists them on its side.
