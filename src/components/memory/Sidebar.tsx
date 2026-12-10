@@ -7,7 +7,8 @@ import IdentityCard from "./IdentityCard";
 import { PrimaryNavigation, SIDEBAR_RECENT_LISTED, type RecentNavigationPage } from "./navigation/PrimaryNavigation";
 import { sectionCounts, useRecentPlaces, useRecentSectionPages, useSectionPages } from "./pages/useSectionPages";
 import { howIWorkPageTitle } from "./skills/howIWorkModel";
-import { rulePreview, rulesTotal, storeRuleTiles, useRulesOverview } from "./skills/RulesStoreList";
+import { rulePreview, rulesStoreReadable, rulesTotal, storeRuleTiles, useRulesOverview } from "./skills/RulesStoreList";
+import { useRulesSetup, useRulesSetupRead } from "./skills/useRulesSetup";
 import { ReviewEnvironmentBadge } from "./navigation/ReviewEnvironmentBadge";
 import { SearchEntry } from "./SearchEntry";
 import ActivityStatus from "./activity/ActivityStatus";
@@ -127,12 +128,15 @@ export default function Sidebar({
   // Rules every tool gets live in the shared store, not in pages; count them
   // too so the sidebar never reads 0 while every tool has rules.
   const rulesQuery = useRulesOverview(!teamMember);
-  const rulesOverview = rulesQuery.data;
+  // The saved rules count only where the Rules page shows them (UX-SKILL-55).
+  const rulesSetup = useRulesSetup(!teamMember);
+  const rulesSetupRead = useRulesSetupRead(!teamMember);
+  const rulesOverview = rulesStoreReadable(rulesSetup) ? rulesQuery.data : undefined;
   const counts = sectionCounts(sections);
   // The same number as the Rules page's header and chips: every rule once.
   // Still loading: no number, rather than a count that grows when it arrives.
   if (counts.rules !== undefined) {
-    if (rulesQuery.isPending && rulesQuery.fetchStatus !== "idle") delete counts.rules;
+    if ((rulesQuery.isPending && rulesQuery.fetchStatus !== "idle") || (!teamMember && rulesSetupRead.loading)) delete counts.rules;
     else counts.rules = rulesTotal(rulesOverview, sections.bySection.rules);
   }
   // A joined team's pages live on its server; Docs lists them, so count them.

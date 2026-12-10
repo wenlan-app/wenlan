@@ -53,6 +53,8 @@ function renderSidebar(extraProps: Partial<ComponentProps<typeof Sidebar>> = {})
   );
 }
 
+const SYNCED_SETUP = { enabled: true, adopted: true, can_adopt: true, can_restore: true, in_sync: true, proposals: [], review_tools: {} };
+
 describe("Sidebar workspace", () => {
   afterEach(() => vi.unstubAllGlobals());
   beforeEach(async () => {
@@ -72,6 +74,7 @@ describe("Sidebar workspace", () => {
       if (command === "list_spaces") return [space("s1", "Wenlan renamed")];
       if (command === "rules_setup_held_skills") return { skills: [{ name: "release", description: null, store: "personal", scope: { kind: "every" } }], tools: [] };
       if (command === "skills_installed" || command === "skills_scan_local") return [];
+      if (command === "rules_setup_status") return SYNCED_SETUP;
       if (command === "rules_setup_personal_overview") return { shared: "## Git\n\n- Small commits.\n", tools: [], read_when_needed: [] };
       return undefined;
     });
@@ -104,6 +107,7 @@ describe("Sidebar workspace", () => {
   it("shows no Rules count while the rules load, then the final one once", async () => {
     let answer: (overview: unknown) => void = () => {};
     vi.mocked(invoke).mockImplementation(async (command) => {
+      if (command === "rules_setup_status") return SYNCED_SETUP;
       if (command === "rules_setup_personal_overview") return new Promise((resolve) => { answer = resolve; });
       if (command === "get_space_rules") return { space_id: "", space_name: "", rules_page_id: null, lines: [], saved_rules_page_ids: [] };
       return undefined;
@@ -124,9 +128,22 @@ describe("Sidebar workspace", () => {
     expect(shown.filter(Boolean)).toEqual(["2"]);
   });
 
+  it("UX-SKILL-55: when the rules setup cannot be read, the count leaves out the saved rules the Rules page cannot show", async () => {
+    vi.mocked(invoke).mockImplementation(async (command) => {
+      if (command === "rules_setup_status") throw new Error("HTTP 422: card_needs_the_person");
+      if (command === "rules_setup_personal_overview") return { shared: "## Git\n\n- Small commits.\n", tools: [], read_when_needed: [] };
+      if (command === "get_space_rules") return { space_id: "", space_name: "", rules_page_id: null, lines: [], saved_rules_page_ids: [] };
+      return undefined;
+    });
+    renderSidebar();
+    const rules = await screen.findByRole("button", { name: /Rules/ });
+    await vi.waitFor(() => expect(rules.querySelector(".notes-primary-count")?.textContent).toBe("0"));
+  });
+
   it("shows no Rules count while the saved rules load", async () => {
     let answer: (rules: unknown) => void = () => {};
     vi.mocked(invoke).mockImplementation(async (command) => {
+      if (command === "rules_setup_status") return SYNCED_SETUP;
       if (command === "rules_setup_personal_overview") return { shared: "## Git\n\n- Small commits.\n", tools: [], read_when_needed: [] };
       if (command === "get_space_rules") return new Promise((resolve) => { answer = resolve; });
       return undefined;
