@@ -1151,8 +1151,8 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
 
 - **UX-MEM-1** `planned` What one AI tool learns, every AI tool can use,
   through Wenlan. Memories from the person's AI tools stay private to them;
-  only what the night already files into a shared Space a conversation is
-  tied to reaches others (see "While you chat"). Facts never go into a
+  only what is saved in, or filed by the night into, a shared Space reaches
+  others (see "While you chat"). Facts never go into a
   team's pages or rules, nor into a rule file Wenlan writes (that gets only a
   pointer, UX-MEM-8; OK'd preferences follow their own rules, UX-SKILL-5),
   and reach a team only when the person shares them.
