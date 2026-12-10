@@ -45,9 +45,12 @@ fn replace_shows_the_change_and_the_accepted_change_it_drops() {
             accepted_at: "2025-12-09T12:00:00Z".into(),
         }]
     );
-    assert_eq!(
-        undone_sentence(&said.undoes[0]),
-        "This undoes Amy's change you accepted on Dec 9, 2025."
+    // The date is the accept's own day where this computer is.
+    let sentence = undone_sentence(&said.undoes[0]);
+    assert!(
+        sentence.starts_with("This undoes Amy's change you accepted on Dec ")
+            && sentence.ends_with(", 2025."),
+        "{sentence}"
     );
 
     // Text that keeps Amy's line drops nothing of hers.

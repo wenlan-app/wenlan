@@ -739,7 +739,7 @@ load-bearing: the shape gate holds even when this one is bypassed.
 | `POST` | `/api/team/rules/offer/{id}/withdraw` | main | no | not_applicable | `none` | — | receipt for taking back a teammate's own offer to a team's Rules; no rule text |
 | `PUT` | `/api/team/rules/everywhere` | main | no | not_applicable | `none` | — | status only: the team's name and address and whether its Everywhere rules are on here; no rule text |
 | `GET` | `/api/team/rules/received` | main | yes | automatic | `none` | `shared_space::received_rules_at` | team Rules pages this teammate's computer received, with where each applies |
-| `GET` | `/api/team/rules/shared` | main | yes | automatic | `none` | `rulesync_team::host_shared_rules` | approved text of the team host's own Rules pages, team-wide and per Space |
+| `GET` | `/api/team/rules/shared` | main | yes | automatic | `none` | `rulesync_team::host_shared_rules` | approved text of the team host's own Rules pages, team-wide and per Space, and for each of the person's own rules a page has with other text, that text and the change sharing it again makes |
 | `POST` | `/api/team/rules/share` | main | no | not_applicable | `none` | — | receipt for sharing one group of the person's rules onto the team host's Rules |
 | `POST` | `/api/team/rules/unshare` | main | no | not_applicable | `none` | — | receipt for taking a shared group back off the team host's Rules |
 | `GET` | `/api/team/skills/shared` | main | no | not_applicable | `none` | — | names, places and versions of the skills the team host's owner shares, and teammates' offered skill files waiting for a decision; no page text |

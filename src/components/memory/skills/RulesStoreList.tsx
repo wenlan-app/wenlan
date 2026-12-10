@@ -169,7 +169,7 @@ function ruleText(body: string): string {
 /** Where on the team's Rules this rule already is: a group with the same
  *  heading and the same text. A group with the heading but other text is
  *  another rule, so it is not counted. */
-export function teamSharedPlaces(shared: TeamRulesShared | undefined, group: RuleGroup): ReadonlySet<string> {
+export function teamSharedPlaces(shared: TeamRulesShared | undefined, group: Pick<RuleGroup, "heading" | "body">): ReadonlySet<string> {
   const places = new Set<string>();
   if (!group.heading) return places;
   const text = ruleText(group.body);
@@ -829,10 +829,15 @@ export function useTeamRuleShare(showStore: boolean) {
     const actions: TileAction[] = [{ label: t("rulesSetup.store.teamShare.action"), disabled: busy, run: () => {
       if (!team) return;
       setNotice(null);
-      // The dialog opens on a fresh read: what a replace there would change
-      // is read with the person's rules as they are now.
-      void reread().then((fresh) => setSharing({ from: entry.key, heading, text: entry.body, sharedIn: entry.sharedIn ?? new Set(), team: fresh ?? team }),
-        () => setSharing({ from: entry.key, heading, text: entry.body, sharedIn: entry.sharedIn ?? new Set(), team }));
+      // The dialog opens on a fresh read of the team's Rules: what a replace
+      // there would change is read with the person's rules as they are now.
+      // The person's rules are read again too, so a tile behind them is
+      // current when the person closes this and shares again.
+      void exclusive(async () => {
+        void client.invalidateQueries({ queryKey: RULES_OVERVIEW_QUERY_KEY });
+        const fresh = await reread().catch(() => undefined) ?? team;
+        setSharing({ from: entry.key, heading, text: entry.body, sharedIn: teamSharedPlaces(fresh, { heading, body: entry.body }), team: fresh });
+      });
     } }];
     for (const space of sortedPlaces(entry.sharedIn)) {
       actions.push({ label: t("rulesSetup.store.teamShare.stopAt", { place: teamPlace(t, space) }), disabled: busy,

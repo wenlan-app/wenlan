@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 
 use wenlan_types::team::{TeamRuleGroupChange, TeamRuleReplace, TeamRuleUndone};
 
-use super::{approved_proposal, group_changes, rule_groups, HostSharedScope};
+use super::{approved_proposal, check_approved, group_changes, rule_groups, HostSharedScope};
 use crate::shared_space::version;
 use crate::team::TeamFile;
 
@@ -47,6 +47,7 @@ pub(super) fn accepted_changes(
     };
     let mut accepted: Vec<AcceptedChange> = versions
         .iter()
+        .filter(|version| check_approved(version, page).is_ok())
         .filter_map(|version| {
             let id = approved_proposal(version)?;
             let proposal = proposals.iter().find(|proposal| proposal.sha == id)?;

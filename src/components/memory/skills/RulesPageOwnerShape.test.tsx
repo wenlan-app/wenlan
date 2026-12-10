@@ -1415,7 +1415,7 @@ describe("UX-RULE-SHARE-1, UX-RULE-SHARE-2: the team owner shares a rule from it
     expect(within(dialog).getByText("The team’s rules everywhere already have a rule called “Delegation” that says something else. Replace it with your text? This can’t be undone.")).toBeInTheDocument();
     // It shows what goes from the team's copy and what comes in, and names
     // the teammate whose accepted change the owner's text drops.
-    expect(within(dialog).getByText("This undoes Amy’s change you accepted on Dec 9, 2025.")).toBeInTheDocument();
+    expect(within(dialog).getByText(/^This undoes Amy’s change you accepted on Dec (9|10), 2025\.$/u)).toBeInTheDocument();
     expect(within(dialog).getByText("What changes in the team’s copy")).toBeInTheDocument();
     expect(within(dialog).getByRole("group", { name: "How to show changes" })).toBeInTheDocument();
     expect(dialog.querySelector(".rules-setup-diff")).toHaveTextContent("Cite every source.");

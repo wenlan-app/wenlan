@@ -1604,7 +1604,8 @@ mod share_command_tests {
             "{said}"
         );
         assert!(
-            said.contains("This undoes Amy's change you accepted on Dec 9, 2025.\n"),
+            said.contains("This undoes Amy's change you accepted on Dec ")
+                && said.contains(", 2025.\n"),
             "{said}"
         );
         assert!(

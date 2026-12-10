@@ -198,7 +198,7 @@ export function ShareRuleDialog({ heading, team, spaces, sharedIn, notHere = new
             )}
           </fieldset>
           {replaces && canShare && <p className="find-skills-note">{t("rulesSetup.store.teamShare.replaceExplain", { name: heading, place: teamPlace(t, destination) })}</p>}
-          {replaces && canShare && preview && <>
+          {replaces && preview && <>
             {(preview.undoes ?? []).map((undone, index) => <p key={index} className="find-skills-note">{undoneLine(t, i18n.language, undone)}</p>)}
             <p className="find-skills-muted">{t("rulesSetup.store.teamShare.replaceChanges")}</p>
             <RulesSetupDiffArea><RulesSetupDiff diff={preview.diff} exact /></RulesSetupDiffArea>

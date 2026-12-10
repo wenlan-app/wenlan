@@ -1802,6 +1802,20 @@ pub(crate) fn sync_registry_now() -> Result<RulesSyncReport> {
     Ok(result)
 }
 
+/// The rules every tool uses, as last saved, read without waiting for the
+/// rules lock (only reads); `None` when they cannot be read now.
+pub(crate) fn own_shared_rules_now() -> Option<String> {
+    Setup::system_read_only()
+        .ok()?
+        .load_if_present()
+        .ok()
+        .map(|manifest| {
+            manifest
+                .map(|manifest| manifest.master.shared)
+                .unwrap_or_default()
+        })
+}
+
 /// The team skills the last sync held back from the AI tools, and why
 /// (UX-SKILL-SHARE-2). Only reads.
 pub(crate) fn team_skills_held() -> BTreeMap<String, wenlan_types::team::TeamSkillHeld> {
