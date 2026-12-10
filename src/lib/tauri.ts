@@ -3968,6 +3968,8 @@ export interface DistillReviewResponse {
   pending: DistillPendingCluster[];
   stale_pages: DistillStalePage[];
   stale_truncated: boolean;
+  /** True number of out-of-date pages; `stale_pages` lists at most 10 of them. */
+  stale_total?: number | null;
   orphan_topics: DistillOrphanTopic[];
 }
 
