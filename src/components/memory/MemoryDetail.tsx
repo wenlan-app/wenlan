@@ -446,7 +446,8 @@ export default function MemoryDetail({
 
   const facetType = isMemoryType(memory.memory_type) ? memory.memory_type : "fact";
   const facetLabel = t(`importView.typeLabels.${facetType}`);
-  const isConfirmed = memory.confirmed;
+  // A held memory waits for the person, even if they confirmed it before.
+  const isConfirmed = memory.confirmed && !memory.on_hold;
   // An imported chat turn is the conversation's original text. It is not the
   // person's fact or decision, so it has no type to pick and nothing to
   // confirm as theirs (UX-ADD-4).
@@ -619,12 +620,12 @@ export default function MemoryDetail({
       <PageInfoDrawer docked inspector focusOnOpen={false} returnFocusRef={infoToggleRef} open={infoOpen && fetchedMemory !== null} onClose={() => setInfoOpen(false)} title={t("knowledgeContext.memoryPanel")} closeLabel={t("common.close")}>
         <DetailInfoContent className="memory-detail-context-content">
           {!isConversationText && <InfoAction
-            label={t(isConfirmed && !memory.on_hold ? "infoActions.contentConfirmed" : "infoActions.confirmContent")}
-            description={t(contentBusy ? "infoActions.saveMemoryFirst" : isConfirmed ? "infoActions.contentConfirmedHint" : "infoActions.confirmContentHint")}
+            label={t(isConfirmed ? "infoActions.contentConfirmed" : "infoActions.confirmContent")}
+            description={t(contentBusy ? "infoActions.saveMemoryFirst" : isConfirmed ? "infoActions.contentConfirmedHint" : memory.on_hold ? "infoActions.confirmHeldHint" : "infoActions.confirmContentHint")}
             showDescription={!isConfirmed}
             active={isConfirmed}
             pending={confirmMutation.isPending}
-            disabled={(isConfirmed && !memory.on_hold) || contentBusy || revisionPending || deleteMutation.isPending}
+            disabled={isConfirmed || contentBusy || revisionPending || deleteMutation.isPending}
             error={confirmMutation.isError && confirmMutation.variables?.id === sourceId ? t("infoActions.saveError") : undefined}
             onClick={() => { void (contentFlushRef.current?.() ?? Promise.resolve(true)).then(saved => { if (saved) confirmMutation.mutate({ id: sourceId, confirmed: true }); }); }}
           />}

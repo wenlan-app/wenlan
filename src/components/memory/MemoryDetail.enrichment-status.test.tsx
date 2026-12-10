@@ -786,6 +786,21 @@ describe("MemoryDetail Info and history", () => {
     await waitFor(() => expect(onBack).toHaveBeenCalled());
   });
 
+  it("offers Confirm again on a held memory the person confirmed before, and says what it does", async () => {
+    const user = userEvent.setup();
+    vi.mocked(tauri.getMemoryDetail).mockResolvedValue({ ...memory, confirmed: true, on_hold: "Codex remembers it differently: releases are manual." });
+    vi.mocked(tauri.confirmMemory).mockResolvedValue();
+    render(<MemoryDetail sourceId="mem-1" onBack={vi.fn()} onNavigateEntity={vi.fn()} onNavigateMemory={vi.fn()} />, { wrapper });
+    expect(await screen.findByText(/^On hold: Codex remembers it differently: releases are manual\. Your AI tools/)).toBeVisible();
+    const info = await openMemoryInfo(user);
+    expect(within(info).queryByRole("button", { name: "Content confirmed" })).toBeNull();
+    expect(within(info).getByText("Confirming keeps it and gives it to your AI tools again.")).toBeVisible();
+    const confirm = within(info).getByRole("button", { name: "Confirm content" });
+    expect(confirm).toBeEnabled();
+    await user.click(confirm);
+    await waitFor(() => expect(tauri.confirmMemory).toHaveBeenCalledWith("mem-1", true));
+  });
+
   it("supports keyboard navigation, Escape focus return and outside dismissal for actions", async () => {
     const user = userEvent.setup();
     render(<MemoryDetail sourceId="mem-1" onBack={vi.fn()} onNavigateEntity={vi.fn()} onNavigateMemory={vi.fn()} />, { wrapper });
