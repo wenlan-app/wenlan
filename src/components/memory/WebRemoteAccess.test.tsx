@@ -28,7 +28,7 @@ describe("WebRemoteAccess", () => {
   it("shows a daemon error code in words, not as the code", async () => {
     mocks.getRemoteAccessStatus.mockResolvedValue({ status: "error", error: "supervisor_unavailable" });
     renderIt();
-    expect(await screen.findByRole("alert")).toHaveTextContent("Web access is not responding. Restart Wenlan, then try again.");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Web access is not responding. Run `wenlan restart` in a terminal, then try again.");
     expect(screen.queryByText(/supervisor_unavailable/)).not.toBeInTheDocument();
   });
 });
