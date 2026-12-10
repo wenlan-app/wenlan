@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { getKnowledgePath, getKnowledgePathInfo, getNoteAiChanges, listIndexedFiles, listNoteProposals, listRegisteredSources, listUnreadableFiles, readSourceDir, readSourceText, removeSource, setSourceFollowChanges, syncRegisteredSource, type RegisteredSource } from "../../../lib/tauri";
+import { getChunks, getKnowledgePath, getKnowledgePathInfo, getNoteAiChanges, listIndexedFiles, listNoteProposals, listRegisteredSources, listUnreadableFiles, readSourceDir, readSourceText, removeSource, setSourceFollowChanges, syncRegisteredSource, type RegisteredSource } from "../../../lib/tauri";
 import SourceLibrary, { type SourceLibraryState } from "./SourceLibrary";
 import { useState } from "react";
 
@@ -14,6 +14,7 @@ vi.mock("../../../lib/tauri", () => ({
   listRegisteredSources: vi.fn(),
   listUnreadableFiles: vi.fn(),
   readSourceDir: vi.fn(),
+  getChunks: vi.fn(),
   readSourceText: vi.fn(),
   removeSource: vi.fn(),
   syncRegisteredSource: vi.fn(),
@@ -139,8 +140,7 @@ describe("Sources containers", () => {
   });
 
   it("opens a single file added as a source as a file, with Remove and no folder error", async () => {
-    vi.mocked(listRegisteredSources).mockResolvedValue([{ ...source, id: "file-1", source_type: "directory", path: "/docs/Plan.md" }]);
-    vi.mocked(readSourceDir).mockRejectedValue(new Error("not a directory"));
+    vi.mocked(listRegisteredSources).mockResolvedValue([{ ...source, id: "file-1", source_type: "directory", path: "/docs/Plan.md", is_file: true }]);
     vi.mocked(listIndexedFiles).mockResolvedValue([{ source: "file", source_agent: "directory", source_id: "file-1::/docs/Plan.md", title: "Plan", chunk_count: 1, last_modified: 10 }]);
     vi.mocked(readSourceText).mockResolvedValue("# Plan\n\nBody.");
     vi.mocked(removeSource).mockResolvedValue(undefined);
@@ -165,41 +165,41 @@ describe("Sources containers", () => {
     expect(screen.getByRole("button", { name: /Try again|retryFolder/ })).toBeInTheDocument();
   });
 
-  it("does not show the folder error while the indexed list is still loading", async () => {
-    vi.mocked(listRegisteredSources).mockResolvedValue([{ ...source, id: "file-1", source_type: "directory", path: "/docs/Plan.md" }]);
-    vi.mocked(readSourceDir).mockRejectedValue(new Error("not a directory"));
-    vi.mocked(listIndexedFiles).mockReturnValue(new Promise(() => {}));
+  it("labels a one-file source File in the library, whatever its indexed rows look like", async () => {
+    vi.mocked(listRegisteredSources).mockResolvedValue([{ ...source, id: "directory-plan", source_type: "directory", path: "/x/.wenlan/specs/plan.md", file_count: 1, is_file: true }]);
     renderLibrary();
-    fireEvent.click(await screen.findByRole("button", { name: /^(?!More for).*Plan/ }));
-    expect(await screen.findByRole("status")).toBeInTheDocument();
-    await waitFor(() => expect(readSourceDir).toHaveBeenCalled());
-    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-    expect(screen.queryByText(/Could not read this folder|folderReadError/)).not.toBeInTheDocument();
+    expect(await screen.findByText(/^File · /)).toBeInTheDocument();
+    expect(screen.queryByText(/^Folder · /)).not.toBeInTheDocument();
   });
 
-  it("recognises a single-file source whose Windows path uses backslashes", async () => {
-    vi.mocked(listRegisteredSources).mockResolvedValue([{ ...source, id: "file-1", source_type: "directory", path: "C:\\docs\\Plan.md" }]);
-    vi.mocked(readSourceDir).mockRejectedValue(new Error("not a directory"));
-    vi.mocked(listIndexedFiles).mockResolvedValue([{ source: "file", source_agent: "directory", source_id: "file-1::C:\\docs\\Plan.md", title: "Plan", chunk_count: 1, last_modified: 10 }]);
-    // Web build: the native "reads as text" probe is off, so only the indexed-key match can say "file".
+  it("in the web build, opens a one-file source from its indexed passages, never reading the computer", async () => {
     vi.mocked(isWebBuild).mockReturnValue(true);
-    vi.mocked(readSourceText).mockResolvedValue("# Plan\n\nBody.");
+    vi.mocked(listRegisteredSources).mockResolvedValue([{ ...source, id: "directory-plan", source_type: "directory", path: "/x/.wenlan/specs/plan.md", file_count: 1, is_file: true }]);
+    const id = "directory-plan::/x/.wenlan/specs/plan.md";
+    vi.mocked(listIndexedFiles).mockResolvedValue([{ source: "memory", source_agent: "folder", source_id: id, title: "Plan", chunk_count: 2, last_modified: 10 }]);
+    vi.mocked(getChunks).mockResolvedValue([
+      { id: "c2", content: "Second passage.", chunk_index: 1, chunk_type: null, language: null },
+      { id: "c1", content: "# Plan\n\nFirst passage.", chunk_index: 0, chunk_type: null, language: null },
+    ]);
     renderLibrary();
-    fireEvent.click((await screen.findAllByRole("button", { name: /Plan/ }))[0]);
-    expect(await screen.findByText("Body.")).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole("button", { name: /^(?!More for).*File · \/x\// }));
+    expect(await screen.findByText("First passage.")).toBeInTheDocument();
+    expect(screen.getByText("Second passage.")).toBeInTheDocument();
+    expect(getChunks).toHaveBeenCalledWith("memory", id);
     expect(screen.queryByText(/Could not read this folder|folderReadError/)).not.toBeInTheDocument();
-    expect(screen.getByText("Indexed as")).toBeInTheDocument();
+    expect(readSourceDir).not.toHaveBeenCalled();
+    expect(readSourceText).not.toHaveBeenCalled();
     vi.mocked(isWebBuild).mockReturnValue(false);
   });
 
-  it("in the app, treats a not-yet-indexed source that reads as text as a file", async () => {
-    vi.mocked(listRegisteredSources).mockResolvedValue([{ ...source, id: "file-2", source_type: "directory", path: "/docs/New.md" }]);
-    vi.mocked(readSourceDir).mockRejectedValue(new Error("not a directory"));
+  it("in the app, opens a one-file source that is not indexed yet by reading the file", async () => {
+    vi.mocked(listRegisteredSources).mockResolvedValue([{ ...source, id: "file-2", source_type: "directory", path: "/docs/New.md", is_file: true }]);
     vi.mocked(readSourceText).mockResolvedValue("# New\n\nFresh body.");
     renderLibrary();
     fireEvent.click(await screen.findByRole("button", { name: /^(?!More for).*New\.md/ }));
     expect(await screen.findByText("Fresh body.")).toBeInTheDocument();
     expect(screen.queryByText(/Could not read this folder|folderReadError/)).not.toBeInTheDocument();
+    expect(readSourceDir).not.toHaveBeenCalled();
   });
 
   it("keeps a folder with indexed files as a folder when its read fails, without reading it as text", async () => {
@@ -213,14 +213,22 @@ describe("Sources containers", () => {
     expect(readSourceText).not.toHaveBeenCalled();
   });
 
-  it("in the web build, never reads the path as text and shows the folder error", async () => {
+  it("in the web build, lists a folder source's indexed files and subfolders instead of reading the folder", async () => {
     vi.mocked(isWebBuild).mockReturnValue(true);
-    vi.mocked(listRegisteredSources).mockResolvedValue([{ ...source, id: "file-2", source_type: "directory", path: "/docs/New.md" }]);
-    vi.mocked(readSourceDir).mockRejectedValue(new Error("not a directory"));
+    vi.mocked(listRegisteredSources).mockResolvedValue([{ ...source, id: "directory-docs", source_type: "directory", path: "/docs" }]);
+    vi.mocked(listIndexedFiles).mockResolvedValue([
+      { source: "memory", source_agent: "folder", source_id: "directory-docs::/docs/Overview.md", title: "Overview", chunk_count: 1, last_modified: 10 },
+      { source: "memory", source_agent: "folder", source_id: "directory-docs::/docs/Research/Outline.md", title: "Outline", chunk_count: 1, last_modified: 10 },
+      { source: "memory", source_agent: "folder", source_id: "other-source::/docs/Stray.md", title: "Stray", chunk_count: 1, last_modified: 10 },
+    ]);
     renderLibrary();
-    fireEvent.click(await screen.findByRole("button", { name: /^(?!More for).*New\.md/ }));
-    expect(await screen.findByRole("alert")).toHaveTextContent(/Could not read this folder|folderReadError/);
-    expect(readSourceText).not.toHaveBeenCalled();
+    fireEvent.click((await screen.findAllByRole("button", { name: /^(?!More for).*docs/ }))[0]);
+    expect(await screen.findByRole("button", { name: /Overview\.md/ })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Research/ }));
+    expect(await screen.findByRole("button", { name: /Outline\.md/ })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Stray/ })).not.toBeInTheDocument();
+    expect(screen.queryByText(/Could not read this folder|folderReadError/)).not.toBeInTheDocument();
+    expect(readSourceDir).not.toHaveBeenCalled();
     vi.mocked(isWebBuild).mockReturnValue(false);
   });
 

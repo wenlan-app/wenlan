@@ -55,6 +55,7 @@ fn setup(guard: &DataDirGuard) -> (std::path::PathBuf, crate::router::AppRouter)
         space: None,
         queued_files: 0,
         waiting_files: 0,
+        is_file: false,
     });
     save_config(&config).unwrap();
     let state = Arc::new(RwLock::new(ServerState::default()));

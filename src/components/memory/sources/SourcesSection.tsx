@@ -2,7 +2,6 @@ import { useState, useCallback, useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import {
-  listIndexedFiles,
   listRegisteredSources,
   syncRegisteredSource,
   removeSource,
@@ -14,7 +13,6 @@ import AddSourceMenu from "./AddSourceMenu";
 import ZoteroDisconnectDialog from "./ZoteroDisconnectDialog";
 import { FolderImportOrganize } from "./FolderImportOrganize";
 import { Button } from "../settings/primitives";
-import { isFileSource } from "./sourceFileKind";
 import { isWebBuild } from "../../../web/runtime";
 
 function relativeTime(ts: number | null): string {
@@ -45,7 +43,6 @@ export default function SourcesSection({ onQuickChats }: { onQuickChats?: () => 
     refetchInterval: 10_000,
   });
 
-  const { data: indexedFiles = [] } = useQuery({ queryKey: ["indexedFiles"], queryFn: () => listIndexedFiles(), refetchInterval: 5000 });
 
   const syncMutation = useMutation({
     mutationFn: (id: string) => syncRegisteredSource(id),
@@ -150,7 +147,7 @@ export default function SourcesSection({ onQuickChats }: { onQuickChats?: () => 
                     >
                       {disconnectPending ? t("zoteroDisconnect.pendingRow") : isSyncing
                         ? t("sourceContainer.rowSyncing")
-                        : `${source.source_type === "obsidian" ? t("sourceAccess.obsidian") : source.source_type === "logseq" ? t("sourceAccess.logseq") : source.source_type === "zotero" ? `Zotero ${t("zoteroSource.collection")}` : isFileSource(source, indexedFiles) ? t("sourceContainer.fileType") : t("sourceLibrary.folder")} · ${t("sourceContainer.rowFiles", { count: source.file_count, n: source.file_count.toLocaleString() })} · ${t("sourceContainer.rowMemories", { count: source.memory_count, n: source.memory_count.toLocaleString() })} · ${relativeTime(source.last_sync)}`}
+                        : `${source.source_type === "obsidian" ? t("sourceAccess.obsidian") : source.source_type === "logseq" ? t("sourceAccess.logseq") : source.source_type === "zotero" ? `Zotero ${t("zoteroSource.collection")}` : source.is_file ? t("sourceContainer.fileType") : t("sourceLibrary.folder")} · ${t("sourceContainer.rowFiles", { count: source.file_count, n: source.file_count.toLocaleString() })} · ${t("sourceContainer.rowMemories", { count: source.memory_count, n: source.memory_count.toLocaleString() })} · ${relativeTime(source.last_sync)}`}
                     </p>
                   </div>
 

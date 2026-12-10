@@ -241,6 +241,7 @@ impl Config {
                 space: None,
                 queued_files: 0,
                 waiting_files: 0,
+                is_file: false,
             });
         }
         // Clear legacy field so it doesn't re-migrate on next load
@@ -744,6 +745,7 @@ mod tests {
                             space: None,
                             queued_files: 0,
                             waiting_files: 0,
+                            is_file: false,
                         };
                         // Widen the window a racing writer would need.
                         std::thread::sleep(std::time::Duration::from_millis(5));

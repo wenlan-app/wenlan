@@ -175,7 +175,7 @@ export default function SourceLibrary({ onAdd, onOpenDocument, state, onStateCha
     ...visibleFolders.map((source) => ({
       id: `container:${source.id}`,
       title: pathName(source.path),
-      metadata: `${source.source_type === "obsidian" ? t("sourceContainer.obsidianVault") : source.source_type === "logseq" ? t("sourceContainer.logseqGraph") : t("sourceLibrary.folder")} · ${source.path}`,
+      metadata: `${source.source_type === "obsidian" ? t("sourceContainer.obsidianVault") : source.source_type === "logseq" ? t("sourceContainer.logseqGraph") : source.is_file ? t("sourceContainer.fileType") : t("sourceLibrary.folder")} · ${source.path}`,
       kind: isNoteApp(source.source_type) ? source.source_type : "folder" as const,
       onSelect: () => updateState({ search: "", filter: "all", container: { sourceId: source.id, path: source.path } }),
       onRemove: () => void removeFolder(source.id, pathName(source.path)),

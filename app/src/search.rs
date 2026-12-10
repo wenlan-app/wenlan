@@ -8010,6 +8010,7 @@ mod managed_blob_paths_tests {
             space: None,
             queued_files: 0,
             waiting_files: 0,
+            is_file: false,
         };
         // The managed dir itself is cleaned; an in-place folder source is not.
         assert_eq!(
@@ -8369,6 +8370,7 @@ mod sync_registered_source_tests {
                 space: None,
                 queued_files: 0,
                 waiting_files: 0,
+                is_file: false,
             }],
             ..config::Config::default()
         })
@@ -9151,6 +9153,7 @@ mod registered_source_tests {
             space: None,
             queued_files: 0,
             waiting_files: 0,
+            is_file: false,
         }
     }
 

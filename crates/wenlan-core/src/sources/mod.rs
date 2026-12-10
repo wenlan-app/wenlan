@@ -262,6 +262,7 @@ mod tests {
             space: None,
             queued_files: 0,
             waiting_files: 0,
+            is_file: false,
         };
         let json = serde_json::to_string(&source).unwrap();
         let back: Source = serde_json::from_str(&json).unwrap();
