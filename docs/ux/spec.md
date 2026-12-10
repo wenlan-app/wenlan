@@ -1144,6 +1144,56 @@ and wait for evidence that people need them.
   版面：「感覺版面啥的不夠好看 UI/UX」（2026-11-11 00:24Z）後，選擇卡「1 淡色底一塊」（2026-11-11 00:30Z）：Brief 一塊，筆記用卡片、上方有「筆記」標題；底色選擇卡「C 白底細框」（2026-11-11 01:02Z）。
   與首頁一致：選 A，「首頁和空間的排版要一致，譬如間距和周遭」（2026-11-11）。首頁對齊空間頁：兩頁用同一條 840px 欄、第一行同高（「我以為是對其 space?」，2026-11-11 02:04Z）；區塊小標題、間距與卡片樣式（細框、無陰影、無圖示）和首頁相同。
 
+## Memories shared across your AI tools
+
+Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
+(after Fable and Astra reviews, 2026-12-10).
+
+- **UX-MEM-1** `planned` What one AI tool learns, every AI tool can use,
+  through Wenlan. Memories stay private to the person and never reach a team
+  unless the person shares them.
+  原文："I think the memories, they're also very important."（2026-12-09）；目標同意（2026-12-09）；選擇卡「Yes, build it」brief v3（2026-12-10 08:18Z）。
+- **UX-MEM-2** `planned` A memory is one short fact with its source. It is one
+  line, with a hidden id, in its topic's memory page (one file per topic, not
+  one file per memory). A written page cites memory lines and never copies
+  them, so one fact can feed many pages without drifting.
+  原文："memory are just one line in each tool's topic page (.md?)"（2026-12-10 07:31Z）；"so no longer atomic memory md right? and the memory page is essentially just topic page?"（2026-12-10 08:17Z）；2026-11-21 D8。
+- **UX-MEM-3** `planned` Wenlan's memory is the one real copy. Each AI tool's
+  own notes (Claude Code's and Codex's memory files) are that tool's scratch
+  copy: Wenlan reads them and never writes into them.
+  原文：brief v3「End state (Fable and Astra agree)」（2026-12-10）。
+- **UX-MEM-4** `planned` Tools save what they learn into Wenlan as they work;
+  that is the main way in. Reading a tool's own notes catches what it missed,
+  and judges each fact in them on its own, not a whole file at once. A line
+  that looks like a secret is dropped on the computer and never sent to a
+  model.
+  原文：brief v3「Main way in (Astra)」（2026-12-10）。
+- **UX-MEM-5** `planned` When two tools say the same thing, Wenlan keeps one
+  memory with both as sources. A fact a tool got from Wenlan and saved back
+  is not a new source.
+  原文：brief v3 fixes「the second source is lost」、loop guard（2026-12-10）。
+- **UX-MEM-6** `planned` A fact keeps the project it came from and is not
+  given to another project's work. A work preference applies in all the
+  person's own projects (2026-11-21). A fact whose project is unknown is kept
+  out of project work rather than guessed.
+  原文：brief v3「The project a fact belongs to is guessed」（2026-12-10）；選擇卡「用在你所有自己的專案」（2026-11-21 14:44Z）。
+- **UX-MEM-7** `planned` A corrected or outdated fact stops being handed to
+  AI tools. A tool rewriting or dropping its own note does not delete
+  Wenlan's memory (2026-11-21), but the memory is no longer handed out as
+  settled until a traceable source decides it.
+  原文：brief v3「A corrected or deleted fact can live on and keep spreading」；Astra "Prove stale facts stop spreading before proving more facts spread."（2026-12-10）。
+- **UX-MEM-8** `planned` Every AI tool gets the facts that matter for its
+  current work without being asked: Claude Code and Codex with each request;
+  other tools through a pointer in the rule file Wenlan already delivers and
+  their Wenlan connection.
+  原文：brief v3 steps 4（2026-12-10）。
+- **UX-MEM-9** `planned` Old notes come in in batches, with Undo per tool or
+  per memory, and the person is told after. Following runs by itself only
+  after a fact crossing tools, a correction stopping, and projects not mixing
+  are proven on a real setup. It can be turned off from the terminal. Notes
+  are judged by the same AI that already does background reading.
+  原文：brief v3 steps 2-4 與 Privacy（2026-12-10）。
+
 ## AI tools follow how you work
 
 ## Sharing pages with a team
