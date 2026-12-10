@@ -102,6 +102,7 @@ export function NoteTabs<T extends NoteTab = NoteTab>({ tabs, activeKey, onSelec
     if (!hasMenu(tab)) return;
     setContextMenu({ tab, invoker, x, y });
   };
+  const contextMenuTitle = contextMenu ? contextMenu.tab.title.trim() : "";
   const dismissContextMenu = (restoreFocus: boolean) => {
     const invoker = contextMenu?.invoker;
     setContextMenu(null);
@@ -154,10 +155,19 @@ export function NoteTabs<T extends NoteTab = NoteTab>({ tabs, activeKey, onSelec
         </div>;
       })}
     </div>}
-    {contextMenu && createPortal(<div className="mem-popover-surface note-tab-context-menu" role="menu" aria-label={moveLabel ?? t("pages.tabs.label")} ref={menuRef} style={{ left: contextMenu.x, top: contextMenu.y }} onKeyDown={event => {
+    {contextMenu && createPortal(<div className="mem-popover-surface note-tab-context-menu" role="menu" aria-label={contextMenuTitle || t("pages.tabs.label")} ref={menuRef} style={{ left: contextMenu.x, top: contextMenu.y }} onKeyDown={event => {
       if (event.key === "Escape") {
         event.preventDefault(); event.stopPropagation(); dismissContextMenu(true);
       } else if (event.key === "Tab") dismissContextMenu(false);
+      else if (["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) {
+        const items = [...(menuRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]') ?? [])];
+        if (items.length === 0) return;
+        event.preventDefault();
+        const current = items.indexOf(document.activeElement as HTMLButtonElement);
+        const next = event.key === "Home" ? 0 : event.key === "End" ? items.length - 1
+          : event.key === "ArrowDown" ? (current + 1) % items.length : (current - 1 + items.length) % items.length;
+        items[next]?.focus();
+      }
     }}>
       {canKeepTab(contextMenu.tab) && <button type="button" role="menuitem" ref={menuItemRef} onClick={() => {
         const { tab: target, invoker } = contextMenu;

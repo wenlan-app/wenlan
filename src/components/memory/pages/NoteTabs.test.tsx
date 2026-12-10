@@ -114,6 +114,31 @@ describe("NoteTabs", () => {
     expect(props.onMoveToOtherGroup).not.toHaveBeenCalled();
   });
 
+  it("reaches every action on a preview tab's menu from the keyboard, named after the tab", async () => {
+    const user = userEvent.setup();
+    const onKeep = vi.fn();
+    const onMoveToOtherGroup = vi.fn();
+    const preview = [{ ...tabs[0], preview: true }, tabs[1]];
+    renderTabs({ tabs: preview, onKeep, onMoveToOtherGroup, moveLabel: "Move to other group" });
+    screen.getByRole("tab", { name: "First page" }).focus();
+    await user.keyboard("{Shift>}{F10}{/Shift}");
+
+    expect(await screen.findByRole("menu", { name: "First page" })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: "Keep open" })).toHaveFocus();
+    await user.keyboard("{ArrowDown}");
+    expect(screen.getByRole("menuitem", { name: "Move to other group" })).toHaveFocus();
+    await user.keyboard("{ArrowDown}");
+    expect(screen.getByRole("menuitem", { name: "Keep open" })).toHaveFocus();
+    await user.keyboard("{End}");
+    expect(screen.getByRole("menuitem", { name: "Move to other group" })).toHaveFocus();
+    await user.keyboard("{Home}");
+    expect(screen.getByRole("menuitem", { name: "Keep open" })).toHaveFocus();
+    await user.keyboard("{ArrowUp}{Enter}");
+
+    expect(onMoveToOtherGroup).toHaveBeenCalledWith(preview[0]);
+    expect(onKeep).not.toHaveBeenCalled();
+  });
+
   it("opens from the pointer context menu and moves the tab that was invoked", async () => {
     const user = userEvent.setup();
     const onMoveToOtherGroup = vi.fn();
