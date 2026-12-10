@@ -1021,6 +1021,28 @@ async fn also_from_includes_original_and_deduplicates_same_sources() {
     .await
     .unwrap();
     assert!(db.ai_memory_also_from("alone").await.unwrap().is_empty());
+    // With no known author, the one tool whose note matched is still shown.
+    db.upsert_documents(vec![wenlan_core::sources::RawDocument {
+        source: "memory".into(),
+        source_id: "unsigned".into(),
+        content: "A third sufficiently long stored memory about the project.".into(),
+        ..Default::default()
+    }])
+    .await
+    .unwrap();
+    db.set_ai_memory_decided(
+        "codex\tproject\tfive",
+        "memory.md",
+        &Decided::Same {
+            id: "unsigned".into(),
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        db.ai_memory_also_from("unsigned").await.unwrap(),
+        vec!["codex"]
+    );
 }
 
 #[tokio::test]

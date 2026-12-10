@@ -160,6 +160,7 @@ impl MemoryDB {
             return Ok(Vec::new());
         }
         let mut tools = matched;
+        let mut author = None;
         let conn = self.conn.lock().await;
         let mut rows = conn.query("SELECT source_agent FROM memories WHERE source = 'memory' AND source_id = ?1 AND chunk_index = 0", libsql::params![id]).await.map_err(db_err("ai memory origin"))?;
         if let Some(row) = rows.next().await.map_err(db_err("ai memory origin row"))? {
@@ -167,15 +168,16 @@ impl MemoryDB {
                 // A point this pass wrote names its tool as `<tool>-memory`.
                 let agent = agent.strip_suffix("-memory").unwrap_or(&agent).to_string();
                 if !agent.is_empty() {
+                    author = Some(agent.clone());
                     tools.push(agent);
                 }
             }
         }
         tools.sort();
         tools.dedup();
-        // One tool alone (its own note matching its own point) is not a
-        // second source.
-        if tools.len() < 2 {
+        // The author's own note matching its own point is not a second
+        // source.
+        if tools.len() < 2 && author.is_some() {
             return Ok(Vec::new());
         }
         Ok(tools)

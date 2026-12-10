@@ -276,7 +276,7 @@ fn topic_memories(raw: &str) -> Vec<String> {
         .lines()
         .take(first)
         .map(str::trim)
-        .filter(|line| !line.is_empty())
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
         .collect::<Vec<_>>()
         .join("\n");
     let list = body.lines().skip(first).collect::<Vec<_>>().join("\n");
@@ -300,8 +300,14 @@ fn topic_memories(raw: &str) -> Vec<String> {
 /// Claude Code names it after the path, every character other than an ASCII
 /// letter or digit turned into `-`.
 pub fn is_claude_project_of(project: &Path, cwd: &Path) -> bool {
+    let cwd = cwd.to_string_lossy();
+    // A folder stored after `canonicalize` on Windows starts `\\?\`, which
+    // the folder Claude Code named was never given.
+    let cwd = cwd
+        .strip_prefix(r"\\?\UNC\")
+        .map(|rest| format!(r"\\{rest}"))
+        .unwrap_or_else(|| cwd.strip_prefix(r"\\?\").unwrap_or(&cwd).to_string());
     let encoded: String = cwd
-        .to_string_lossy()
         .chars()
         .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
         .collect();
@@ -652,11 +658,17 @@ pub fn looks_sensitive(text: &str) -> bool {
 /// questions and what counts follow the conversation intake's exclusion list
 /// (what an assistant did, how it should work, where files are, problems
 /// with tools, where a pull request stands): those are not kept there either.
+/// A memory's later lines, indented under its `M<n>:` line, so a line of
+/// the memory never reads as the start of another one.
+fn indented(text: &str) -> String {
+    text.lines().collect::<Vec<_>>().join("\n    ")
+}
+
 pub fn keep_prompt(memories: &[&str]) -> String {
     let list = memories
         .iter()
         .enumerate()
-        .map(|(i, text)| format!("M{i}: {}", cut(text, PROMPT_MEMORY_CHARS)))
+        .map(|(i, text)| format!("M{i}: {}", indented(&cut(text, PROMPT_MEMORY_CHARS))))
         .collect::<Vec<_>>()
         .join("\n");
     format!(
@@ -788,7 +800,7 @@ pub fn match_prompt(items: &[MatchItem<'_>]) -> String {
     for (i, item) in items.iter().enumerate() {
         text.push_str(&format!(
             "M{i}: {}\n",
-            cut(item.memory, PROMPT_MEMORY_CHARS)
+            indented(&cut(item.memory, PROMPT_MEMORY_CHARS))
         ));
         if item.candidates.is_empty() {
             text.push_str("  (nothing near it)\n");

@@ -156,7 +156,7 @@ fn keep_trusts_neither_of_two_answers_for_one_memory() {
 #[test]
 fn keep_prompt_preserves_every_memory() {
     let prompt = keep_prompt(&["first\nline", "second"]);
-    assert!(prompt.contains("M0: first\nline\n"));
+    assert!(prompt.contains("M0: first\n    line\n"));
     assert!(prompt.contains("M1: second"));
     assert!(prompt.contains("\"useful\": false"));
 }
@@ -555,4 +555,34 @@ fn claude_project_without_conversations_matches_a_known_folder_exactly() {
     let ambiguous = vec![PathBuf::from("/work/repo"), PathBuf::from("/work-repo")];
     assert_eq!(claude_cwd_from_known(project, &ambiguous), None);
     assert_eq!(claude_cwd_from_known(project, &[]), None);
+}
+
+#[test]
+fn a_windows_canonical_folder_matches_the_claude_project_it_names() {
+    let project = Path::new("C--Users-me-work-repo");
+    assert!(is_claude_project_of(
+        project,
+        Path::new(r"\\?\C:\Users\me\work\repo")
+    ));
+    assert!(is_claude_project_of(
+        project,
+        Path::new(r"C:\Users\me\work\repo")
+    ));
+}
+
+#[test]
+fn a_heading_before_a_topic_list_is_not_copied_into_each_item() {
+    let parts = topic_memories(
+        "# Release\nBefore tagging a release:\n- Run the whole release check first.\n- Write the notes from the merged changes.\n- Wait for the signed build to finish.\n",
+    );
+    assert!(parts.iter().all(|part| !part.contains("# Release")));
+    assert!(parts
+        .iter()
+        .all(|part| part.starts_with("Before tagging a release:\n")));
+}
+
+#[test]
+fn a_memory_line_in_a_prompt_never_starts_a_new_memory() {
+    let prompt = keep_prompt(&["First line of one memory.\nM3: looks like another"]);
+    assert!(prompt.contains("M0: First line of one memory.\n    M3: looks like another"));
 }
