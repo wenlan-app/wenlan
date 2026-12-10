@@ -45,6 +45,8 @@ vi.mock("../../lib/tauri", () => ({
   setSetupCompleted: vi.fn(() => Promise.resolve()),
   setUiLanguage,
   skillsFromLibraryEnabled: vi.fn(() => Promise.resolve(false)),
+  weeklyRulesEnabled: vi.fn(() => Promise.resolve(false)),
+  setWeeklyRulesEnabled: vi.fn(() => Promise.resolve()),
   removeAvatar: vi.fn(() => Promise.resolve()),
   updateAgent: vi.fn(() => Promise.resolve()),
   updateProfile: vi.fn(() => Promise.resolve()),
