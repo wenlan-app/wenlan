@@ -155,7 +155,7 @@ export function SourceDocumentLayout({ file, space, onReady, onRegisterFlush, co
     open={open} onClose={() => setOpen(false)} title={t("knowledgeContext.memoryPanel")} closeLabel={t("common.close")}>
     <DetailInfoContent className="source-document-info">
       {relatedPages}
-      {onOpenPage && <SourceCitedBy sourceId={file.source_id} onOpenPage={onOpenPage} />}
+      {onOpenPage && <SourceCitedBy sourceId={file.source_id} sectionIds={file.section_ids} onOpenPage={onOpenPage} />}
       <section>
         <h3 className="note-info-section-heading">{t("sourceAccess.details")}</h3>
         <dl className="source-info-metadata">

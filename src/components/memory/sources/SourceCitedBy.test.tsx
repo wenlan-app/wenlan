@@ -15,16 +15,17 @@ const graph: KnowledgeGraph = {
     { from: { kind: "page", id: "pg_gion" }, to: { kind: "memory", id: "file::/notes/kyoto.md" }, link_type: "cites" },
     { from: { kind: "page", id: "pg_food" }, to: { kind: "memory", id: "file::/notes/other.md" }, link_type: "cites" },
     { from: { kind: "page", id: "pg_food" }, to: { kind: "page", id: "pg_gion" }, link_type: "wikilink" },
+    { from: { kind: "page", id: "pg_food" }, to: { kind: "memory", id: "vault::/v/2026-03-07-origin.md::2" }, link_type: "cites" },
   ],
 };
 vi.mock("../../../lib/tauri", () => ({ getKnowledgeGraph: vi.fn(async () => graph) }));
 
 import { SourceCitedBy } from "./SourceCitedBy";
 
-function renderCitedBy(sourceId: string) {
+function renderCitedBy(sourceId: string, sectionIds?: string[]) {
   const onOpenPage = vi.fn();
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  render(<QueryClientProvider client={client}><SourceCitedBy sourceId={sourceId} onOpenPage={onOpenPage} /></QueryClientProvider>);
+  render(<QueryClientProvider client={client}><SourceCitedBy sourceId={sourceId} sectionIds={sectionIds} onOpenPage={onOpenPage} /></QueryClientProvider>);
   return onOpenPage;
 }
 
@@ -35,6 +36,12 @@ describe("SourceCitedBy", () => {
     expect(screen.queryByRole("button", { name: "Kyoto food" })).not.toBeInTheDocument();
     await userEvent.setup().click(page);
     expect(onOpenPage).toHaveBeenCalledWith("pg_gion");
+  });
+
+  it("lists pages citing any section of a note stored in sections", async () => {
+    renderCitedBy("vault::/v/2026-03-07-origin.md", ["vault::/v/2026-03-07-origin.md::0", "vault::/v/2026-03-07-origin.md::2"]);
+    expect(await screen.findByRole("button", { name: "Kyoto food" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Where to stay in Kyoto" })).not.toBeInTheDocument();
   });
 
   it("says so when no page cites the source yet", async () => {
