@@ -2,17 +2,17 @@
 // A Skills or Rules tile opened as a tab, laid out as a doc page is
 // (UX-SKILL-42, UX-SKILL-19): its name as the title, where it applies, what it
 // says, where it came from, its actions, then its text read as Markdown.
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { listHeldSkills, readHeldSkill, listInstalledSkills, scanLocalSkills, type HeldSkill } from "../../../lib/tauri";
+import { listHeldSkills, readHeldSkill, listInstalledSkills, type HeldSkill } from "../../../lib/tauri";
 import { recordRecentPlace } from "../../../lib/recentPlaces";
 import { DetailReadingFrame } from "../DetailLayout";
-import { HELD_SKILLS_KEY, INSTALLED_SKILLS_KEY, LOCAL_SKILLS_KEY, refusalText } from "./FindSkillsView";
+import { HELD_SKILLS_KEY, INSTALLED_SKILLS_KEY } from "./FindSkillsView";
 import { skillBodyText } from "./RulesNeedYou";
-import { InstalledParts, SkillTags, skillOrigin, toolNames, useInAllTools, usedNoteText, waitingReview, placed } from "./SkillsList";
+import { AutoShareNotice, InstalledParts, KeepOnlyAction, SkillTags, skillOrigin, placed, toolNames } from "./SkillsList";
 import { rulesStoreReadable, storeRuleEntries, teamRuleEntries, useRulesOverview, useRulesStoreShown, useTeamRuleShare, rulePreview, sharedWithTeamText } from "./RulesStoreList";
-import { useRulesSetup, useRulesSetupRead, useRulesSetupReview, readHealth } from "./useRulesSetup";
+import { useRulesSetup, useRulesSetupRead } from "./useRulesSetup";
 import { TileMarkdown } from "./TileMarkdown";
 import { WhereChip } from "./WhereChip";
 import "./findSkills.css";
@@ -44,23 +44,15 @@ function TileGone({ message, back, onBack }: { readonly message: string; readonl
  *  Use in all tools, the person's additions and Remove (for a skill Wenlan
  *  installed or took in), then its text. */
 export function SkillTabView({ name, onBackToList, onTitle }: { readonly name: string; readonly onBackToList: () => void; readonly onTitle?: (title: string) => void }) {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const client = useQueryClient();
   const held = useQuery({ queryKey: HELD_SKILLS_KEY, queryFn: listHeldSkills, retry: false });
   const skill: HeldSkill | undefined = held.data?.find((item) => item.name === name);
   const gone = held.isSuccess && !skill;
-  const rulesSetup = useRulesSetup(true);
-  const rulesRead = useRulesSetupRead(true);
-  const review = useRulesSetupReview(!!rulesSetup);
-  const local = useQuery({ queryKey: LOCAL_SKILLS_KEY, queryFn: scanLocalSkills, retry: false });
-  const canUse = rulesRead.hasData && (!rulesSetup || rulesSetup.adopted);
-  const source = canUse ? local.data?.find((item) => item.name === name && !item.tooLarge) : undefined;
-  const waiting = !!waitingReview(readHealth(review) === "failed" ? undefined : review.data, name);
   const read = useQuery({ queryKey: ["held-skill", name], queryFn: () => readHeldSkill(name), retry: false, staleTime: 30_000, enabled: !!skill });
   const installedList = useQuery({ queryKey: INSTALLED_SKILLS_KEY, queryFn: listInstalledSkills, enabled: skill?.store === "registry", retry: false });
   const installed = installedList.data?.find((item) => item.name === name);
-  const [used, setUsed] = useState(false);
-  const use = useInAllTools(name, () => setUsed(true));
+  const autoShared = held.data?.autoShared?.find((receipt) => receipt.name === name);
   useEffect(() => { if (skill) recordRecentPlace({ kind: "skill", id: name, title: name }); }, [skill !== undefined, name]); // eslint-disable-line react-hooks/exhaustive-deps
   const liveName = skill?.name;
   useEffect(() => { if (liveName) onTitle?.(liveName); }, [liveName]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -70,17 +62,16 @@ export function SkillTabView({ name, onBackToList, onTitle }: { readonly name: s
   </DetailReadingFrame></div>;
   const description = read.data?.description ?? skill.description;
   const more = (read.data?.files.length ?? 1) - 1;
-  const canShare = !!source && !waiting && skill.store === "personal" && placed(skill).kind === "tools" && toolNames(skill).length === 1 && !use.refusedForKey && !use.refusedForSize;
-  const actions = canShare || use.isError || installed ? <>
-    {canShare && <button type="button" className="find-skills-link-button skills-list-use" disabled={use.isPending}
-      aria-label={t("rulesSetup.skillList.useInAllToolsNamed", { name })} onClick={() => use.mutate()}>
-      {t(use.isPending ? "rulesSetup.skillList.usingInAllTools" : "rulesSetup.skillList.useInAllTools")}</button>}
-    {use.isError && <p className="find-skills-note" role="alert">{t("rulesSetup.skillList.useRefused", { message: refusalText(use.error, t) })}</p>}
+  const names = toolNames(skill);
+  const canKeepOnly = skill.store === "personal" && skill.shared === false && placed(skill).kind === "tools" && names.length === 1 && !autoShared;
+  const actions = installed || canKeepOnly ? <>
+    {canKeepOnly && <KeepOnlyAction name={name} tool={skill.onlyTool ?? names[0]} alreadyKept={!!skill.onlyToolId} />}
     {installed && <InstalledParts key={name} skill={installed} onRemoved={() => void client.invalidateQueries({ queryKey: HELD_SKILLS_KEY })} />}
   </> : undefined;
   return (
     <TileFrame title={name} chips={<SkillTags skill={skill} />} description={description ?? undefined} origin={skillOrigin(t, skill, installed)} actions={actions}>
-      {used && <p className="find-skills-muted" role="status">{usedNoteText(t, i18n.resolvedLanguage, skill)}</p>}
+      {!skill.shared && skill.reason && !autoShared && <p className="find-skills-muted" role="note">{skill.reason}</p>}
+      <AutoShareNotice name={name} onlyTool={skill.onlyTool} receipt={autoShared} />
       {read.isPending && <p className="find-skills-muted" role="status">{t("findSkills.opening")}</p>}
       {read.isError && <p className="find-skills-note" role="alert">{t("rulesSetup.skillList.readFailed")}</p>}
       {read.data && <TileMarkdown text={skillBodyText(read.data.text)} name={name} />}

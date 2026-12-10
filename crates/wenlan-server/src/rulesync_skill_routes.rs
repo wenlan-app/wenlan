@@ -185,6 +185,7 @@ async fn save_skill(
                                 notice_codes: Vec::new(),
                                 kept_in_place: Vec::new(),
                                 proposals: Vec::new(),
+                                bring_in_undo_id: None,
                                 message: if sent {
                                     "Sent to your AI tools by itself. Undo is on the Skills page."
                                 } else {
@@ -751,6 +752,7 @@ fn saved_with_delivery(name: String, delivery: Result<RulesSyncReport>) -> SaveS
             notice_codes: Vec::new(),
             kept_in_place: Vec::new(),
             proposals: Vec::new(),
+            bring_in_undo_id: None,
             message: format!(
                 "The skill is saved. Run `wenlan rules status --sync` to retry delivery. {error:#}"
             ),

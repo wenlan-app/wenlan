@@ -1387,7 +1387,7 @@ pub(crate) fn client_config_has_both_raw_entries(client_type: &str, config_path:
 /// `gemini_cli` and `muse_code` have no plugin path, so they are a MEASURED `No` here (and
 /// route to `"config"` in `wire_state`, never `"plugin"`): there is no plugin
 /// surface to fail to read.
-fn client_plugin_enabled_for(
+pub(crate) fn client_plugin_enabled_for(
     client_type: &str,
     home: Option<&Path>,
     config_dir: Option<&Path>,

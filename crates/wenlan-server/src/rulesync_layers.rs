@@ -8,6 +8,7 @@ use crate::rulesync_apply::{FileRoot, Snapshot};
 use crate::rulesync_shared_answers::{self, Answer, Answers, Waiting};
 use anyhow::{bail, ensure, Context, Result};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use wenlan_core::rulesync_personal::{
     fingerprint, line_changes, write_named_root_rule, RULE_PRECEDENCE,
 };
@@ -236,6 +237,176 @@ pub(crate) fn revoked_additions(
 pub(crate) fn only_personal(text: &str) -> Result<String> {
     let markers = blocks(text)?;
     Ok(without(text, markers.into_values()))
+}
+
+/// Remove personal lines that repeat a shared rule, without changing bytes in
+/// Wenlan-managed blocks. Rule identity ignores whitespace and a leading
+/// Markdown bullet so imported tool files do not repeat the same instruction
+/// with different formatting.
+pub(crate) fn remove_repeated_shared_lines(
+    text: &str,
+    shared: &str,
+    kept: &BTreeSet<String>,
+) -> Result<String> {
+    let shared = shared_rule_lines(shared);
+    if shared.is_empty() {
+        return Ok(text.to_owned());
+    }
+    let blocks = blocks(text)?;
+    let ranges: Vec<_> = blocks.values().map(|block| block.range.clone()).collect();
+    let mut output = String::with_capacity(text.len());
+    let eligible = standalone_rule_lines(text);
+    let mut start = 0;
+    for (index, line) in text.split_inclusive('\n').enumerate() {
+        let end = start + line.len();
+        let managed = ranges
+            .iter()
+            .any(|range| range.start < end && start < range.end);
+        let (key, bullet) = rule_line(line);
+        let matches = shared
+            .get(&key)
+            .is_some_and(|shared_bullet| bullet || *shared_bullet);
+        if managed || !eligible[index] || !matches || kept.contains(&rule_line_digest(&key)) {
+            output.push_str(line);
+        }
+        start = end;
+    }
+    Ok(output)
+}
+
+pub(crate) fn repeated_shared_rule_keys(text: &str, shared: &str) -> BTreeSet<String> {
+    let shared = shared_rule_lines(shared);
+    markdown_rule_lines(text)
+        .into_iter()
+        .filter_map(|(key, bullet)| {
+            shared
+                .get(&key)
+                .is_some_and(|shared_bullet| bullet || *shared_bullet)
+                .then(|| rule_line_digest(&key))
+        })
+        .collect()
+}
+
+fn rule_line_digest(key: &str) -> String {
+    hex::encode(Sha256::digest(key.as_bytes()))
+}
+
+fn shared_rule_lines(text: &str) -> BTreeMap<String, bool> {
+    let mut rules = BTreeMap::new();
+    for (key, bullet) in markdown_rule_lines(text) {
+        rules
+            .entry(key)
+            .and_modify(|seen_bullet| *seen_bullet |= bullet)
+            .or_insert(bullet);
+    }
+    rules
+}
+
+// Only single, top-level lines can be removed without changing a larger
+// Markdown item or code block. Keep the original bytes for every other line.
+fn standalone_rule_lines(text: &str) -> Vec<bool> {
+    let lines: Vec<_> = text.lines().collect();
+    let mut fence: Option<(char, usize)> = None;
+    let mut eligible = Vec::with_capacity(lines.len());
+    for (index, raw) in lines.iter().enumerate() {
+        let line = raw.trim();
+        let marker = line.chars().next().filter(|c| matches!(c, '`' | '~'));
+        let count = marker.map_or(0, |c| line.chars().take_while(|ch| *ch == c).count());
+        if let Some((open, length)) = fence {
+            if marker == Some(open) && count >= length && line[count..].trim().is_empty() {
+                fence = None;
+            }
+            eligible.push(false);
+            continue;
+        }
+        if count >= 3 {
+            fence = marker.map(|c| (c, count));
+            eligible.push(false);
+            continue;
+        }
+        let indented = raw.starts_with(char::is_whitespace);
+        let continuation = lines.get(index + 1).is_some_and(|next| {
+            let next = next.trim_end();
+            if next.is_empty() {
+                return false;
+            }
+            if next.starts_with(char::is_whitespace) {
+                return true;
+            }
+            // Markdown permits a bullet's paragraph to continue without indentation.
+            let (next_key, next_bullet) = rule_line(next);
+            rule_line(raw).1
+                && !next_bullet
+                && !next_key
+                    .chars()
+                    .next()
+                    .is_some_and(|c| matches!(c, '#' | '>' | '|' | '`' | '~'))
+        });
+        let later_indented = lines[index + 1..]
+            .iter()
+            .find(|next| !next.trim().is_empty())
+            .is_some_and(|next| next.starts_with(char::is_whitespace));
+        eligible.push(!indented && !continuation && !later_indented);
+    }
+    eligible
+}
+
+fn markdown_rule_lines(text: &str) -> Vec<(String, bool)> {
+    let eligible = standalone_rule_lines(text);
+    text.lines()
+        .enumerate()
+        .filter_map(|(index, raw)| {
+            let line = raw.trim();
+            if !eligible[index]
+                || line.is_empty()
+                || line.starts_with('#')
+                || line.starts_with('>')
+                || line.starts_with('|')
+                || line == "---"
+                || line == "***"
+                || line == "___"
+            {
+                return None;
+            }
+            let (key, bullet) = rule_line(raw);
+            (!key.is_empty() && !key.starts_with('#')).then_some((key, bullet))
+        })
+        .collect()
+}
+
+fn rule_line(line: &str) -> (String, bool) {
+    let line = line.trim();
+    let (line, bullet) = line
+        .char_indices()
+        .next()
+        .filter(|(_, bullet)| matches!(*bullet, '-' | '*' | '+' | '•'))
+        .and_then(|(index, bullet)| {
+            let rest = &line[index + bullet.len_utf8()..];
+            rest.chars()
+                .next()
+                .filter(|character| character.is_whitespace())
+                .map(|_| (rest.trim_start(), true))
+        })
+        .unwrap_or((line, false));
+    let digits = line.bytes().take_while(u8::is_ascii_digit).count();
+    let numbered = digits > 0
+        && line
+            .as_bytes()
+            .get(digits)
+            .is_some_and(|byte| matches!(byte, b'.' | b')'))
+        && line[digits + 1..]
+            .chars()
+            .next()
+            .is_some_and(char::is_whitespace);
+    let line = if numbered {
+        line[digits + 1..].trim_start()
+    } else {
+        line
+    };
+    (
+        line.split_whitespace().collect::<Vec<_>>().join(" "),
+        bullet || numbered,
+    )
 }
 
 pub(crate) fn remove_inaccessible(text: &str, authorized: &BTreeSet<String>) -> Result<String> {
@@ -576,6 +747,79 @@ pub(crate) mod tests {
     pub(crate) const PROJECT: &str = "B1 test project";
     pub(crate) const REMOTE: &str = "https://github.com/fixture/rules-test.git";
     pub(crate) const APPROVED: &str = "Use the approved checklist.\n";
+
+    #[test]
+    fn ux_skill_51_repeated_shared_rule_key_strips_any_bullet_spacing() {
+        assert_eq!(rule_line("*   One   rule.  \n"), ("One rule.".into(), true));
+        assert_eq!(
+            remove_repeated_shared_lines(
+                "*   One   rule.  \n\nKeep this local.\n",
+                "# Shared\n\nOne rule.\n",
+                &BTreeSet::new(),
+            )
+            .unwrap(),
+            "\nKeep this local.\n"
+        );
+    }
+
+    #[test]
+    fn ux_skill_51_cleanup_preserves_nested_bullets() {
+        let personal = "- Parent\n  - One rule.\n";
+        assert_eq!(
+            remove_repeated_shared_lines(personal, "- One rule.\n", &BTreeSet::new()).unwrap(),
+            personal
+        );
+    }
+
+    #[test]
+    fn ux_skill_51_cleanup_preserves_wrapped_bullets() {
+        for personal in [
+            "- One rule.\n  with an important continuation.\n",
+            "- One rule.\nwith an important continuation.\n",
+            "- One rule.\n\n  with an important continuation.\n",
+        ] {
+            assert_eq!(
+                remove_repeated_shared_lines(personal, "- One rule.\n", &BTreeSet::new()).unwrap(),
+                personal
+            );
+        }
+    }
+
+    #[test]
+    fn ux_skill_51_cleanup_preserves_fenced_lines() {
+        let personal = "```text\n- One rule.\n```\n";
+        assert_eq!(
+            remove_repeated_shared_lines(personal, "- One rule.\n", &BTreeSet::new()).unwrap(),
+            personal
+        );
+    }
+
+    #[test]
+    fn ux_skill_51_cleanup_does_not_match_partial_shared_items() {
+        let personal = "- One rule.\n";
+        for shared in [
+            "- Parent\n  - One rule.\n",
+            "- One rule.\n  with a continuation.\n",
+            "```\n- One rule.\n```\n",
+        ] {
+            assert_eq!(
+                remove_repeated_shared_lines(personal, shared, &BTreeSet::new()).unwrap(),
+                personal
+            );
+        }
+    }
+
+    #[test]
+    fn ux_skill_51_cleanup_protects_only_the_imported_occurrence() {
+        let shared = "- One rule.\n";
+        let imported = "* One rule.\n";
+        let protected = repeated_shared_rule_keys(imported, shared);
+        let overlay = "* One rule.\n- One rule.\n";
+        assert_eq!(
+            remove_repeated_shared_lines(overlay, shared, &protected).unwrap(),
+            imported
+        );
+    }
 
     pub(crate) fn hosted_fixture(data: &Path) -> (std::path::PathBuf, team::Member, team::Member) {
         let settings = data.join("shared-spaces.json");

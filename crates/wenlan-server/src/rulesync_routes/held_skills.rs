@@ -5,18 +5,18 @@
 //! text; they never echo a request or a file.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Component, Path};
+use std::path::{Component, Path, PathBuf};
 
 use axum::{http::HeaderMap, Json};
 use sha2::{Digest, Sha256};
 use wenlan_core::rulesync_adopt::AdoptedSkill;
 use wenlan_core::rulesync_personal::credentials::contains_credential_bytes;
-use wenlan_core::rulesync_personal::PERSONAL_TARGETS;
+use wenlan_core::rulesync_personal::{PersonalTarget, PERSONAL_TARGETS};
 use wenlan_core::rulesync_skill::SkillFiles;
 use wenlan_core::skill_registry::{self, HeldRegistrySkills};
 use wenlan_types::held_skills::{
     HeldSkillFileEntry, HeldSkillRead, HeldSkillReadRequest, HeldSkillScope, HeldSkillStore,
-    HeldSkillSummary, HeldSkillsList, HELD_SKILL_MAX_FILE_BYTES,
+    HeldSkillSummary, HeldSkillsAutoShare, HeldSkillsList, HELD_SKILL_MAX_FILE_BYTES,
 };
 use wenlan_types::personal_rules::WebSuggestionState;
 use wenlan_types::skill_registry::Scope;
@@ -33,6 +33,205 @@ const FILE_UNKNOWN: &str = "held_skill_file_unknown: No such file in that skill.
 const FILE_UNREADABLE: &str = "held_skill_file_unreadable: That file is not returned: only text \
      files of at most 64 KiB that cannot run are read.";
 const UNAVAILABLE: &str = "Wenlan could not read the held skills.";
+const WENLAN_OWN_SKILLS: &[&str] = &[
+    "wenlan",
+    "brief",
+    "capture",
+    "handoff",
+    "recall",
+    "how-i-work",
+];
+const WENLAN_OWN_SKILL_SOURCES: &[(&str, &str)] = &[
+    (
+        "wenlan",
+        include_str!("../../../../plugin/skills/wenlan/SKILL.md"),
+    ),
+    (
+        "brief",
+        include_str!("../../../../plugin/skills/brief/SKILL.md"),
+    ),
+    (
+        "capture",
+        include_str!("../../../../plugin/skills/capture/SKILL.md"),
+    ),
+    (
+        "handoff",
+        include_str!("../../../../plugin/skills/handoff/SKILL.md"),
+    ),
+    (
+        "recall",
+        include_str!("../../../../plugin/skills/recall/SKILL.md"),
+    ),
+    (
+        "how-i-work",
+        include_str!("../../../../plugin/skills/how-i-work/SKILL.md"),
+    ),
+];
+
+fn kimi_code_target(target: &str) -> bool {
+    matches!(target, "kimi_code" | "kimi-code")
+}
+
+fn kimi_desktop_target(target: &str) -> bool {
+    matches!(target, "kimi_desktop" | "kimi-desktop")
+}
+
+fn kimi_skill_roots(home: &Path, config_dir: Option<&Path>, target: &str) -> Vec<PathBuf> {
+    if kimi_code_target(target) {
+        vec![home.join(".agents/skills")]
+    } else if kimi_desktop_target(target) {
+        config_dir
+            .map(|config| vec![config.join("kimi-desktop/daimon-share/daimon/skills")])
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    }
+}
+
+fn has_managed_wenlan_bundle(root: &Path) -> bool {
+    WENLAN_OWN_SKILLS.iter().any(|name| {
+        wenlan_bundle_copy_name(name).is_some_and(|copy| {
+            let skill = root.join(copy);
+            skill.join("SKILL.md").is_file() && skill.join(".wenlan-managed").is_file()
+        })
+    })
+}
+
+fn managed_targets(
+    home: &Path,
+    config_dir: Option<&Path>,
+    enrolled: impl Iterator<Item = &'static str>,
+) -> Vec<&'static str> {
+    let mut managed: Vec<_> = enrolled.collect();
+    if has_managed_wenlan_bundle(&home.join(".agents/skills")) && !managed.contains(&"kimi_code") {
+        managed.push("kimi_code");
+    }
+    if config_dir.is_some_and(|config| {
+        has_managed_wenlan_bundle(&config.join("kimi-desktop/daimon-share/daimon/skills"))
+    }) && !managed.contains(&"kimi_desktop")
+    {
+        managed.push("kimi_desktop");
+    }
+    managed
+}
+
+fn personal_config_dir() -> Option<PathBuf> {
+    if let Some(state) = std::env::var_os("WENLAN_DEV_STATE_DIR").filter(|path| !path.is_empty()) {
+        return Some(PathBuf::from(state).join("ai-tools/config"));
+    }
+    wenlan_core::config::may_write_tool_files()
+        .then(dirs::config_dir)
+        .flatten()
+}
+
+fn canonical_wenlan_copy(name: &str, files: &SkillFiles) -> Option<&'static str> {
+    let marker = files.get(Path::new(".wenlan-managed"))?;
+    let marker = std::str::from_utf8(marker).ok()?.trim();
+    if marker.len() != 16 || !marker.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return None;
+    }
+    WENLAN_OWN_SKILLS
+        .iter()
+        .copied()
+        .find(|owned| name == *owned || name == format!("wenlan-{owned}"))
+}
+
+fn wenlan_bundle_copy_name(name: &str) -> Option<String> {
+    WENLAN_OWN_SKILLS.contains(&name).then(|| {
+        if name == "wenlan" {
+            "wenlan".into()
+        } else {
+            format!("wenlan-{name}")
+        }
+    })
+}
+
+fn has_managed_wenlan_copy(home: &Path, target: &PersonalTarget, name: &str) -> bool {
+    let Some(copy_name) = wenlan_bundle_copy_name(name) else {
+        return false;
+    };
+    target.skill_roots().any(|root| {
+        let folder = home.join(root).join(&copy_name);
+        folder.join("SKILL.md").is_file()
+            && std::fs::read(folder.join(".wenlan-managed"))
+                .ok()
+                .is_some_and(|bytes| {
+                    let marker = String::from_utf8_lossy(&bytes);
+                    let marker = marker.trim();
+                    marker.len() == 16 && marker.bytes().all(|byte| byte.is_ascii_hexdigit())
+                })
+    })
+}
+
+fn add_observed_wenlan_skills(
+    home: &Path,
+    codex_home: Option<&Path>,
+    config_dir: Option<&Path>,
+    managed: &[&str],
+    skills: &mut Vec<HeldSkill>,
+) {
+    let default_codex_home = home.join(".codex");
+    for (name, text) in WENLAN_OWN_SKILL_SOURCES {
+        if skills.iter().any(|skill| skill.summary.name == *name) {
+            continue;
+        }
+        let observed = managed.iter().any(|target_id| {
+            let regular_copy = PERSONAL_TARGETS
+                .iter()
+                .find(|target| target.id == *target_id)
+                .is_some_and(|target| has_managed_wenlan_copy(home, target, name));
+            let kimi_copy = wenlan_bundle_copy_name(name).is_some_and(|copy| {
+                kimi_skill_roots(home, config_dir, target_id)
+                    .iter()
+                    .any(|root| root.join(&copy).join("SKILL.md").is_file())
+            });
+            plugin_enabled_at(home, codex_home.unwrap_or(&default_codex_home), target_id)
+                || regular_copy
+                || kimi_copy
+        });
+        if !observed {
+            continue;
+        }
+        let files = BTreeMap::from([(PathBuf::from("SKILL.md"), text.as_bytes().to_vec())]);
+        if let Some(skill) = one_skill(
+            (*name).to_owned(),
+            HeldSkillStore::Builtin,
+            HeldSkillScope::Every,
+            files,
+            None,
+        ) {
+            skills.push(skill);
+        }
+    }
+    skills.sort_by(|left, right| left.summary.name.cmp(&right.summary.name));
+}
+
+fn plugin_enabled_at(home: &Path, codex_home: &Path, target: &str) -> bool {
+    match target {
+        "claudecode" => std::fs::read(home.join(".claude/settings.json"))
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+            .and_then(|value| value.get("enabledPlugins").cloned())
+            .and_then(|value| value.as_object().cloned())
+            .is_some_and(|plugins| {
+                plugins
+                    .iter()
+                    .any(|(key, value)| key.starts_with("wenlan@") && value.as_bool() == Some(true))
+            }),
+        "codexcli" => std::fs::read_to_string(codex_home.join("config.toml"))
+            .ok()
+            .and_then(|text| text.parse::<toml::Value>().ok())
+            .and_then(|value| value.get("plugins").cloned())
+            .and_then(|value| value.as_table().cloned())
+            .is_some_and(|plugins| {
+                plugins.iter().any(|(key, value)| {
+                    key.starts_with("wenlan@")
+                        && value.get("enabled").and_then(toml::Value::as_bool) == Some(true)
+                })
+            }),
+        _ => false,
+    }
+}
 
 /// One listed skill and the bytes of its files, by listed path.
 #[derive(Debug, Clone)]
@@ -53,17 +252,20 @@ pub(super) fn held_skills(
 ) -> Vec<HeldSkill> {
     let mut candidates: Vec<(String, HeldSkillStore, HeldSkillScope, SkillFiles)> = Vec::new();
 
-    let mut picked: BTreeMap<&str, &AdoptedSkill> = BTreeMap::new();
+    let mut picked: BTreeMap<String, &AdoptedSkill> = BTreeMap::new();
     for skill in personal {
+        let name = canonical_wenlan_copy(&skill.name, &skill.files)
+            .unwrap_or(&skill.name)
+            .to_owned();
         let keep = picked
-            .get(skill.name.as_str())
+            .get(&name)
             .is_none_or(|old| !old.shared && skill.shared);
         if keep {
-            picked.insert(&skill.name, skill);
+            picked.insert(name, skill);
         }
     }
     for (name, skill) in picked {
-        let scope = if skill.shared {
+        let scope = if skill.shared || canonical_wenlan_copy(&skill.name, &skill.files).is_some() {
             HeldSkillScope::Every
         } else {
             HeldSkillScope::Tools {
@@ -143,6 +345,10 @@ fn one_skill(
             version,
             last_suggestion,
             delivered: None,
+            shared: false,
+            reason: None,
+            only_tool_id: None,
+            only_tool: None,
         },
         bytes,
     })
@@ -255,42 +461,118 @@ pub(super) fn read_held(
 /// tools themselves. A skill kept for every tool may still sit in only some
 /// of their folders, so the Skills page groups by what is on disk. Only
 /// reads: a folder that can't be read counts as not holding the skill.
+#[cfg(test)]
 pub(super) fn place_on_disk(
     home: &Path,
     managed: &[&str],
     adopted: &[AdoptedSkill],
     skills: &mut [HeldSkillSummary],
 ) -> Vec<String> {
-    let managed: Vec<_> = PERSONAL_TARGETS
-        .iter()
-        .filter(|target| managed.contains(&target.id))
-        .collect();
+    place_on_disk_at(home, None, None, managed, adopted, skills)
+}
+
+fn place_on_disk_at(
+    home: &Path,
+    codex_home: Option<&Path>,
+    config_dir: Option<&Path>,
+    managed: &[&str],
+    adopted: &[AdoptedSkill],
+    skills: &mut [HeldSkillSummary],
+) -> Vec<String> {
+    let managed: Vec<_> = managed.to_vec();
     for skill in skills.iter_mut() {
+        let managed: Vec<_> = managed
+            .iter()
+            .copied()
+            .filter(|target| {
+                WENLAN_OWN_SKILLS.contains(&skill.name.as_str())
+                    || PERSONAL_TARGETS
+                        .iter()
+                        .any(|personal| personal.id == *target)
+            })
+            .collect();
         // A Space's skill is listed by its Space; a name that isn't one plain
         // folder name is never looked up.
-        if matches!(skill.scope, HeldSkillScope::Space { .. })
-            || !safe_request_path(&skill.name)
-            || skill.name.contains('/')
-        {
+        if let HeldSkillScope::Space { name } = &skill.scope {
+            skill.reason = Some(format!("This skill is only for the {name} Space."));
+            continue;
+        }
+        if !safe_request_path(&skill.name) || skill.name.contains('/') {
             continue;
         }
         let adopted = adopted.iter().find(|held| held.name == skill.name);
         let holds = |folder: &Path| home.join(folder).join("SKILL.md").is_file();
-        let delivered = managed
+        let delivered: Vec<String> = managed
             .iter()
-            .filter(|target| {
-                target
-                    .skill_roots()
-                    .any(|root| holds(&Path::new(root).join(&skill.name)))
+            .filter(|target_id| {
+                let default_codex_home = home.join(".codex");
+                let plugin_delivers = WENLAN_OWN_SKILLS.contains(&skill.name.as_str())
+                    && plugin_enabled_at(
+                        home,
+                        codex_home.unwrap_or(&default_codex_home),
+                        target_id,
+                    );
+                let target = PERSONAL_TARGETS
+                    .iter()
+                    .find(|target| target.id == **target_id);
+                let bundle_delivers = wenlan_bundle_copy_name(&skill.name).is_some_and(|copy| {
+                    target.is_some_and(|target| {
+                        target.skill_roots().any(|root| {
+                            let folder = Path::new(root).join(&copy);
+                            holds(&folder) && home.join(&folder).join(".wenlan-managed").is_file()
+                        })
+                    })
+                });
+                let kimi_delivers = wenlan_bundle_copy_name(&skill.name).is_some_and(|copy| {
+                    kimi_skill_roots(home, config_dir, target_id)
+                        .iter()
+                        .any(|root| root.join(&copy).join("SKILL.md").is_file())
+                });
+                plugin_delivers
+                    || bundle_delivers
+                    || kimi_delivers
+                    || target.is_some_and(|target| {
+                        target
+                            .skill_roots()
+                            .any(|root| holds(&Path::new(root).join(&skill.name)))
+                    })
                     || adopted
-                        .and_then(|held| held.locations.get(target.id))
+                        .and_then(|held| held.locations.get(**target_id))
                         .is_some_and(|folders| folders.iter().any(|folder| holds(folder)))
             })
-            .map(|target| target.id.to_owned())
+            .map(|target| target.to_string())
             .collect();
+        skill.shared = !managed.is_empty() && delivered.len() == managed.len();
+        if !skill.shared && !managed.is_empty() {
+            skill.reason = Some(if delivered.is_empty() {
+                "No enabled tool folder holds this skill yet.".into()
+            } else {
+                "This skill is not in every enabled tool's folder.".into()
+            });
+            if let HeldSkillScope::Tools { tools } = &skill.scope {
+                if tools.len() == 1 {
+                    skill.only_tool_id = tools.first().cloned();
+                    skill.only_tool = skill.only_tool_id.as_deref().and_then(|id| {
+                        PERSONAL_TARGETS
+                            .iter()
+                            .find(|target| target.id == id)
+                            .map(|target| target.tool.display_name().to_owned())
+                    });
+                    if skill.only_tool_id.is_some() {
+                        skill.reason = Some(
+                            "No reason was recorded for keeping this skill in only one tool."
+                                .into(),
+                        );
+                    }
+                }
+            }
+        }
+        if !skill.shared && managed.is_empty() {
+            skill.reason = Some("Set up your AI tools to see where this skill is used.".into());
+        }
         skill.delivered = Some(delivered);
     }
-    managed.iter().map(|target| target.id.to_owned()).collect()
+    managed.iter().map(|target| (*target).to_owned()).collect()
 }
 
 fn gather_with(with_disk: bool) -> anyhow::Result<(Vec<HeldSkill>, Vec<String>)> {
@@ -307,13 +589,46 @@ fn gather_with(with_disk: bool) -> anyhow::Result<(Vec<HeldSkill>, Vec<String>)>
     let mut held = held_skills(personal, saved, registry, &states);
     let tools = match manifest.as_ref().filter(|_| with_disk) {
         Some(manifest) => {
+            let config_dir = personal_config_dir();
+            let managed = managed_targets(
+                &setup.home,
+                config_dir.as_deref(),
+                PERSONAL_TARGETS
+                    .iter()
+                    .map(|target| target.id)
+                    .filter(|id| manifest.master.enrolls_target(id)),
+            );
+            let isolated =
+                std::env::var_os("WENLAN_DEV_STATE_DIR").is_some_and(|path| !path.is_empty());
+            let codex_home = (!isolated)
+                .then(|| std::env::var_os("CODEX_HOME").map(PathBuf::from))
+                .flatten();
+            add_observed_wenlan_skills(
+                &setup.home,
+                codex_home.as_deref(),
+                config_dir.as_deref(),
+                &managed,
+                &mut held,
+            );
             let mut summaries: Vec<_> = held.iter().map(|skill| skill.summary.clone()).collect();
-            let managed: Vec<&str> = PERSONAL_TARGETS
-                .iter()
-                .map(|target| target.id)
-                .filter(|id| manifest.master.enrolls_target(id))
-                .collect();
-            let tools = place_on_disk(&setup.home, &managed, personal, &mut summaries);
+            let tools = place_on_disk_at(
+                &setup.home,
+                codex_home.as_deref(),
+                config_dir.as_deref(),
+                &managed,
+                personal,
+                &mut summaries,
+            );
+            for summary in &mut summaries {
+                if manifest.skill_keep_only.contains(&summary.name) {
+                    summary.reason = summary
+                        .only_tool
+                        .as_ref()
+                        .map(|tool| format!("You chose to keep this skill only in {tool}."));
+                } else if let Some(reason) = manifest.skill_share_reasons.get(&summary.name) {
+                    summary.reason = Some(reason.clone());
+                }
+            }
             for (skill, summary) in held.iter_mut().zip(summaries) {
                 skill.summary = summary;
             }
@@ -345,11 +660,30 @@ async fn gathered_with(
 }
 
 pub(super) async fn list(headers: HeaderMap) -> Result<Json<HeldSkillsList>, ServerError> {
+    let (auto_shared, reasons) =
+        crate::skill_registry_routes::auto_share_unreasoned(&headers).await?;
     let (skills, tools) = gathered_with(&headers, true).await?;
-    Ok(Json(HeldSkillsList {
+    Ok(Json(skills_list(skills, tools, auto_shared, &reasons)))
+}
+
+fn skills_list(
+    mut skills: Vec<HeldSkill>,
+    tools: Vec<String>,
+    auto_shared: Vec<HeldSkillsAutoShare>,
+    reasons: &BTreeMap<String, String>,
+) -> HeldSkillsList {
+    for skill in &mut skills {
+        if let Some(reason) = reasons.get(&skill.summary.name) {
+            skill.summary.reason = Some(reason.clone());
+        }
+    }
+    let shared_count = skills.iter().filter(|skill| skill.summary.shared).count();
+    HeldSkillsList {
         skills: skills.into_iter().map(|skill| skill.summary).collect(),
         tools,
-    }))
+        shared_count,
+        auto_shared,
+    }
 }
 
 pub(super) async fn read(

@@ -390,6 +390,8 @@ pub async fn global_routes_enforce_scope_contracts() {
         (Method::Post, "/api/rules/setup/settings/apply"),
         (Method::Post, "/api/rules/setup/checkout"),
         (Method::Post, "/api/skills/registry/save"),
+        (Method::Post, "/api/skills/registry/share"),
+        (Method::Post, "/api/skills/registry/share/undo"),
         (Method::Get, "/api/skills/registry/proposals"),
         (Method::Post, "/api/skills/registry/review"),
         (Method::Post, "/api/rules/web/suggest"),
@@ -571,6 +573,12 @@ pub async fn global_routes_enforce_scope_contracts() {
             Method::Post,
             "/api/rules/personal/history/missing/propose",
             "/api/rules/personal/history/{id}/propose",
+            Some(serde_json::json!({})),
+        ),
+        (
+            Method::Post,
+            "/api/rules/personal/history/missing/undo-bring-in",
+            "/api/rules/personal/history/{id}/undo-bring-in",
             Some(serde_json::json!({})),
         ),
     ] {

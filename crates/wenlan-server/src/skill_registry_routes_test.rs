@@ -20,6 +20,33 @@ const AUDIT_PASS: &str = r#"{"audits":[{"provider":"Snyk","status":"pass","summa
 const AUDIT_FAIL: &str = r#"{"audits":[{"provider":"Snyk","status":"fail","summary":"bad"}]}"#;
 const AUDIT_URL: &str = "https://s/api/v1/skills/audit/o/r/meeting-notes";
 
+#[test]
+fn ux_skill_42_auto_share_receipt_says_every_tool_only_after_complete_readback() {
+    let partial = auto_share_receipt(
+        "notes".into(),
+        vec!["Claude Code".into()],
+        "claudecode".into(),
+        2,
+        Some("Codex keeps its own copy.".into()),
+    )
+    .unwrap();
+    assert!(!partial.complete);
+    assert_eq!(partial.tools, ["Claude Code"]);
+    assert_eq!(partial.only_tool_id, "claudecode");
+    assert_eq!(partial.reason.as_deref(), Some("Codex keeps its own copy."));
+
+    let complete = auto_share_receipt(
+        "notes".into(),
+        vec!["Claude Code".into(), "Codex".into()],
+        "claudecode".into(),
+        2,
+        None,
+    )
+    .unwrap();
+    assert!(complete.complete);
+    assert_eq!(complete.reason, None);
+}
+
 #[derive(Default)]
 struct Fake {
     routes: Mutex<HashMap<String, (u16, Vec<u8>)>>,
@@ -466,6 +493,30 @@ async fn ux_skill_13_an_ai_tool_cannot_install_take_in_or_remove_a_skill() {
         .await;
         assert!(
             refused(remove.unwrap_err()).starts_with("skills_need_the_person"),
+            "{headers:?}"
+        );
+        let share = share_in(
+            &scratch.world,
+            &headers,
+            SkillShareRequest {
+                name: "my-review".into(),
+            },
+        )
+        .await;
+        assert!(
+            refused(share.unwrap_err()).starts_with("skills_need_the_person"),
+            "{headers:?}"
+        );
+        let undo = undo_share_in(
+            &scratch.world,
+            &headers,
+            SkillShareUndoRequest {
+                name: "my-review".into(),
+            },
+        )
+        .await;
+        assert!(
+            refused(undo.unwrap_err()).starts_with("skills_need_the_person"),
             "{headers:?}"
         );
     }

@@ -73,6 +73,116 @@ beforeEach(async () => {
 });
 
 describe("UX-SKILL-42: the Skills page", () => {
+  it("ux_skill_42_shared_count_matches_the_filtered_tiles_and_nonshared_tiles_name_the_reason", async () => {
+    const owner = createOwnerRulesFixture();
+    const reason = "Kept in Claude Code because the person chose to keep this tool's copy.";
+    mount(async (command, args, clear) => {
+      const answer = await owner(command, args, clear);
+      if (command !== "rules_setup_held_skills") return answer;
+      const held = answer as { skills: { name: string }[]; tools?: string[] };
+      return {
+        ...held,
+        sharedCount: 27,
+        skills: held.skills.map((skill) => skill.name === "hooks-setup" ? { ...skill, shared: false, reason } : skill),
+      };
+    });
+    await screen.findByRole("heading", { level: 1, name: "Skills · 39" });
+    const shared = skillTiles().getByRole("button", { name: "Shared · 27" });
+    await userEvent.click(shared);
+    expect(skillTiles().getAllByRole("button", { name: /^Open / })).toHaveLength(27);
+    await userEvent.click(skillTiles().getByRole("button", { name: "All · 39" }));
+    expect(within(openSkill("hooks-setup").closest("li") as HTMLElement).getByText(reason)).toBeInTheDocument();
+  });
+
+  it("ux_skill_42_auto_shared_line_offers_one_step_undo_and_remembers_keep_only", async () => {
+    const owner = createOwnerRulesFixture();
+    let undone = false;
+    mount(async (command, args, clear) => {
+      if (command === "rules_setup_undo_share_skill") {
+        undone = true;
+        return { name: "hooks-setup", keptOnlyToolId: "claudecode", keptOnlyTool: "Claude Code" };
+      }
+      const answer = await owner(command, args, clear);
+      if (command !== "rules_setup_held_skills") return answer;
+      const held = answer as { skills: { name: string }[]; tools?: string[] };
+      return {
+        ...held,
+        autoShared: undone ? [] : [{ name: "hooks-setup", tools: ["Claude Code", "Codex"], onlyToolId: "claudecode", onlyTool: "Claude Code", complete: true }],
+        skills: held.skills.map((skill) => skill.name === "hooks-setup" && undone ? {
+          ...skill, shared: false, reason: "Kept in Claude Code by your choice.", onlyTool: "Claude Code",
+        } : skill),
+      };
+    });
+    await screen.findByText("hooks-setup is now in every tool.");
+    const tile = openSkill("hooks-setup").closest("li") as HTMLElement;
+    expect(within(tile).queryByRole("button", { name: "Keep in Claude Code only" })).toBeNull();
+    await userEvent.click(within(tile).getByRole("button", { name: "Undo · keep in Claude Code only" }));
+    expect(await within(tile).findByRole("status")).toHaveTextContent("Kept in Claude Code only.");
+    expect(mock).toHaveBeenCalledWith("rules_setup_undo_share_skill", { name: "hooks-setup" });
+  });
+
+  it("ux_skill_42_partial_auto_share_names_verified_tools_and_reason_but_keeps_undo", async () => {
+    const owner = createOwnerRulesFixture();
+    mount(async (command, args, clear) => {
+      const answer = await owner(command, args, clear);
+      if (command !== "rules_setup_held_skills") return answer;
+      const held = answer as { skills: { name: string }[]; tools?: string[] };
+      return {
+        ...held,
+        autoShared: [{ name: "hooks-setup", tools: ["Claude Code"], onlyToolId: "claudecode", onlyTool: "Claude Code", complete: false, reason: "Codex’s folder could not be updated." }],
+      };
+    });
+    await screen.findByRole("heading", { level: 1, name: "Skills · 39" });
+    const tile = openSkill("hooks-setup").closest("li") as HTMLElement;
+    expect(await within(tile).findByRole("status")).toHaveTextContent("hooks-setup is in Claude Code. Codex’s folder could not be updated.");
+    expect(within(tile).queryByText("hooks-setup is now in every tool.")).toBeNull();
+    expect(within(tile).getByRole("button", { name: "Undo · keep in Claude Code only" })).toBeEnabled();
+  });
+
+  it("ux_skill_42_auto_share_notice_can_be_dismissed_without_undo", async () => {
+    const owner = createOwnerRulesFixture();
+    let dismissed = false;
+    mount(async (command, args, clear) => {
+      if (command === "rules_setup_dismiss_share_skill") { dismissed = true; return null; }
+      const answer = await owner(command, args, clear);
+      if (command !== "rules_setup_held_skills") return answer;
+      return { ...answer as object, autoShared: dismissed ? [] : [{ name: "hooks-setup", tools: ["Claude Code", "Codex"], onlyToolId: "claudecode", onlyTool: "Claude Code", complete: true }] };
+    });
+    await screen.findByText("hooks-setup is now in every tool.");
+    const tile = openSkill("hooks-setup").closest("li") as HTMLElement;
+    await userEvent.click(within(tile).getByRole("button", { name: "Dismiss" }));
+    await waitFor(() => expect(within(tile).queryByText("hooks-setup is now in every tool.")).toBeNull());
+    expect(mock).toHaveBeenCalledWith("rules_setup_dismiss_share_skill", { name: "hooks-setup" });
+    expect(mock).not.toHaveBeenCalledWith("rules_setup_undo_share_skill", expect.anything());
+  });
+
+  it("ux_skill_42_unshared_one_tool_skill_can_be_kept_only_without_sharing_first", async () => {
+    const owner = createOwnerRulesFixture();
+    let kept = false;
+    mount(async (command, args, clear) => {
+      if (command === "rules_setup_undo_share_skill") {
+        kept = true;
+        return { name: "hooks-setup", keptOnlyToolId: "claudecode", keptOnlyTool: "Claude Code" };
+      }
+      const answer = await owner(command, args, clear);
+      if (command !== "rules_setup_held_skills") return answer;
+      const held = answer as { skills: { name: string }[]; tools?: string[] };
+      return {
+        ...held,
+        skills: held.skills.map((skill) => skill.name === "hooks-setup" ? {
+          ...skill, delivered: ["claudecode"], shared: false,
+          reason: kept ? "Kept in Claude Code by your choice." : "This skill stays in Claude Code unless you choose to share it.",
+          onlyToolId: kept ? "claudecode" : undefined, onlyTool: "Claude Code",
+        } : skill),
+      };
+    });
+    await screen.findByRole("heading", { level: 1, name: "Skills · 39" });
+    const tile = openSkill("hooks-setup").closest("li") as HTMLElement;
+    await userEvent.click(within(tile).getByRole("button", { name: "Keep in Claude Code only" }));
+    expect(await within(tile).findByRole("status")).toHaveTextContent("Kept in Claude Code only.");
+    expect(mock).toHaveBeenCalledWith("rules_setup_undo_share_skill", { name: "hooks-setup" });
+  });
+
   it("UX-SKILL-42: the header and All count every skill while the pill counts only the review rows", async () => {
     mount();
     const list = await needList();
@@ -88,11 +198,11 @@ describe("UX-SKILL-42: the Skills page", () => {
     expect(skillTiles().getByRole("button", { name: "All · 39", pressed: true })).toBeInTheDocument();
     expect(skillTiles().getAllByRole("listitem")).toHaveLength(39);
     expect(skillTiles().queryByRole("heading", { name: /Every AI tool|Only in one tool|In some tools/ })).toBeNull();
-    // The chips add up to All: Shared 29 and Only some tools 10, and no skill is in neither.
+    // Installed-only entries without delivery evidence stay in All, outside Shared.
     const chips = within(skillTiles().getByRole("group", { name: "Filter by where it applies" })).getAllByRole("button")
       .filter((chip) => /· \d+$/.test(chip.textContent ?? "") && !/^All ·/.test(chip.textContent ?? ""));
-    expect(chips.map((chip) => chip.textContent)).toEqual(["Shared · 29", "Only some tools · 10"]);
-    expect(chips.reduce((sum, chip) => sum + Number(/(\d+)$/.exec(chip.textContent ?? "")![1]), 0)).toBe(39);
+    expect(chips.map((chip) => chip.textContent)).toEqual(["Shared · 27", "Only some tools · 10"]);
+    expect(chips.reduce((sum, chip) => sum + Number(/(\d+)$/.exec(chip.textContent ?? "")![1]), 0)).toBe(37);
     // The tags reflect where the skills reached on disk.
     expect(openSkill("acpx").querySelector(".skills-tile-where")).toBeNull();
     expect(openSkill("acpx").closest("li")).toHaveAttribute("data-reach", "shared");

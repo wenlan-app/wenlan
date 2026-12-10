@@ -4427,6 +4427,20 @@ pub async fn rules_setup_adopt(
 }
 
 #[tauri::command]
+pub async fn rules_setup_undo_bring_in(
+    state: tauri::State<'_, State>,
+    previous_version: String,
+) -> Result<wenlan_types::personal_rules::PersonalRuleVersion, String> {
+    daemon_client(&state)
+        .await
+        .post_empty_as_person(&format!(
+            "/api/rules/personal/history/{}/undo-bring-in",
+            percent_encode_path_segment(&previous_version)
+        ))
+        .await
+}
+
+#[tauri::command]
 pub async fn rules_setup_use_shared_again_preview(
     state: tauri::State<'_, State>,
     tool: String,
@@ -4516,6 +4530,48 @@ pub async fn rules_setup_held_skills(
     daemon_client(&state)
         .await
         .get_json_as_person("/api/rules/personal/skills")
+        .await
+}
+
+#[tauri::command]
+pub async fn rules_setup_share_skill(
+    state: tauri::State<'_, State>,
+    name: String,
+) -> Result<wenlan_types::skill_registry::SkillShareResult, String> {
+    daemon_client(&state)
+        .await
+        .post_json_as_person(
+            "/api/skills/registry/share",
+            &wenlan_types::skill_registry::SkillShareRequest { name },
+        )
+        .await
+}
+
+#[tauri::command]
+pub async fn rules_setup_undo_share_skill(
+    state: tauri::State<'_, State>,
+    name: String,
+) -> Result<wenlan_types::skill_registry::SkillShareUndoResult, String> {
+    daemon_client(&state)
+        .await
+        .post_json_as_person(
+            "/api/skills/registry/share/undo",
+            &wenlan_types::skill_registry::SkillShareUndoRequest { name },
+        )
+        .await
+}
+
+#[tauri::command]
+pub async fn rules_setup_dismiss_share_skill(
+    state: tauri::State<'_, State>,
+    name: String,
+) -> Result<(), String> {
+    daemon_client(&state)
+        .await
+        .post_json_as_person(
+            "/api/skills/registry/share/dismiss",
+            &wenlan_types::skill_registry::SkillShareUndoRequest { name },
+        )
         .await
 }
 

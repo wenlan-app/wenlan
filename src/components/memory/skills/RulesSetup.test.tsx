@@ -57,8 +57,8 @@ const plan: RulesAdoptionPlan = {
   skipped_files: [".cursor/skills", ".copilot/agents/release.agent.md"],
   skipped_tools: ["OpenCode has no tool folder at .config/opencode."],
   skipped_tool_codes: [{ code: "tool_missing", tools: ["OpenCode"] }],
-  notes: [raw],
-  note_codes: [{ code: "git_rule", tools: ["Cursor"] }],
+  notes: [raw, "Portable Claude Code rules are shared with every enrolled tool by default.", "Some Claude Code rules stayed in Claude Code because a line names a tool or contains content that must stay together."],
+  note_codes: [{ code: "git_rule", tools: ["Cursor"] }, { code: "brought_in_rules_shared", tools: ["Claude Code"] }, { code: "brought_in_rules_stayed_local", tools: ["Claude Code"] }],
 };
 function queue(setup: Pick<RulesSetupStatus, "proposals" | "review_tools">): RulesReviewList {
   return { review_tools: setup.review_tools, items: setup.proposals.map((card) => ({
@@ -1140,6 +1140,34 @@ describe("setup settings", () => {
     expect(mock.mock.calls.filter(([command]) => command === "rules_setup_adopt")).toEqual([["rules_setup_adopt", { token: plan.token }]]);
   });
 
+  it("UX-SKILL-51: offers one-step Undo for rules moved by Bring in", async () => {
+    answers({ ...status, adopted: false, can_restore: false });
+    mock.mockImplementation(async (command) => {
+      if (command === "rules_setup_status") return { ...status, adopted: false, can_restore: false };
+      if (command === "rules_setup_review_list") return queue(status);
+      if (command === "rules_setup_adopt_preview") return plan;
+      if (command === "rules_setup_adopt") return { ...receipt, bring_in_undo_id: "previous-version" };
+      return receipt;
+    });
+    const user = userEvent.setup();
+    const view = mount(<RulesSetupSettings />);
+    await user.click(await screen.findByRole("button", { name: "Bring in" }));
+    await user.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Bring in" }));
+    expect(await screen.findByRole("button", { name: "Undo shared rules" })).toBeVisible();
+    view.unmount();
+    mock.mockImplementation(async (command) => {
+      if (command === "rules_setup_status") return { ...status, bring_in_undo_id: "previous-version" };
+      if (command === "rules_setup_review_list") return queue(status);
+      return receipt;
+    });
+    mount(<RulesSetupSettings />);
+    expect(await screen.findByText("The rules you brought in are still ready to undo.")).toBeVisible();
+    const undo = await screen.findByRole("button", { name: "Undo shared rules" });
+    await user.click(undo);
+    expect(mock).toHaveBeenCalledWith("rules_setup_undo_bring_in", { previousVersion: "previous-version" });
+    expect(await screen.findByText("The rules are back in Claude Code only.")).toBeVisible();
+  });
+
   it.each([
     ["en", "Bring in", "Wenlan imports ~/notes/team rules.md once and leaves the file in place."],
     ["zh-Hans", "搬进来", "Wenlan 只导入一次 ~/notes/team rules.md，原文件会留在原处。"],
@@ -1517,6 +1545,8 @@ describe("UX-SKILL-23: localized setup messages and labels without paths or file
     expect(within(dialog).getByText(`${i18n.t("rulesSetup.sharedSource")} · handmade`)).toBeVisible();
     expect(within(dialog).getByText(`OpenCode · ${messages.tool_missing}`)).toBeVisible();
     expect(within(dialog).getByText(`Cursor · ${messages.git_rule}`)).toBeVisible();
+    expect(within(dialog).getByText(`Claude Code · ${resources["zh-Hant"].translation.rulesSetup.messages.brought_in_rules_shared}`)).toBeVisible();
+    expect(within(dialog).getByText(`Claude Code · ${resources["zh-Hant"].translation.rulesSetup.messages.brought_in_rules_stayed_local}`)).toBeVisible();
     expect(within(dialog).getByText(new RegExp(messages.skill_byte_copy))).toBeVisible();
     expect(within(dialog).getByText(/example · remote/u)).toBeVisible();
     assertSafe(dialog.textContent ?? "");

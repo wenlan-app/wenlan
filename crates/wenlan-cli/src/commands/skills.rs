@@ -8,6 +8,9 @@ use std::path::{Component, Path, PathBuf};
 
 use anyhow::{bail, ensure, Context, Result};
 use clap::{Args, Subcommand, ValueEnum};
+#[cfg(test)]
+use wenlan_types::held_skills::HeldSkillSummary;
+use wenlan_types::held_skills::{HeldSkillScope, HeldSkillStore, HeldSkillsList};
 use wenlan_types::rulesync_skill::{
     SaveSkillRequest, SaveSkillResult, SavedSkillFile, SavedSkillScope, SavedSkillTool,
     SkillDeliveryPreview, SkillHold, SkillProposal, SkillProposalChanges, SkillProposalOrigin,
@@ -35,6 +38,11 @@ use crate::output::{print_json, ResolvedFormat};
 pub enum SkillsCmd {
     /// List the skills Wenlan holds (what an AI tool gets from list_skills).
     List,
+    /// Undo a recent share and keep the skill in its original tool only.
+    UndoShare {
+        /// Name shown by `wenlan skills list`.
+        name: String,
+    },
     /// Search skills.sh (what an AI tool gets from search_skills).
     #[command(alias = "find")]
     Search {
@@ -154,8 +162,26 @@ pub async fn run_skills(
 ) -> Result<()> {
     match command.unwrap_or(SkillsCmd::List) {
         SkillsCmd::List => {
-            let held = client.list_skills().await?;
-            show(format, quiet, &held, held_for_a_person)
+            let held = client.held_skills().await?;
+            // Keep the registry's provenance and personal additions in the
+            // human list while the held endpoint supplies the shared count.
+            let installed = if format == ResolvedFormat::Table && !quiet {
+                Some(client.list_skills().await?)
+            } else {
+                None
+            };
+            show(format, quiet, &held, |held| {
+                held_for_a_person(held, installed.as_ref())
+            })
+        }
+        SkillsCmd::UndoShare { name } => {
+            let undone = personal_skill_client(client)?
+                .undo_skill_share(&name)
+                .await
+                .map_err(terminal_error)?;
+            show(format, quiet, &undone, |result| {
+                format!("Keep in {} only: {}\n", result.kept_only_tool, result.name)
+            })
         }
         SkillsCmd::Search { query, warnings } => {
             let query = query.join(" ");
@@ -798,35 +824,80 @@ fn scope_words(scope: &Scope) -> String {
     }
 }
 
-fn held_for_a_person(held: &InstalledSkillsResponse) -> String {
+fn held_for_a_person(held: &HeldSkillsList, installed: Option<&InstalledSkillsResponse>) -> String {
     if held.skills.is_empty() {
-        return "Wenlan holds no skills yet.\n\
+        return format!(
+            "Wenlan holds no skills yet. ({} shared across all tools)\n\
                 Find one: wenlan skills search <what your AI tools should do>\n\
-                Take in the ones your AI tools already have: wenlan skills scan\n"
-            .to_string();
+                Take in the ones your AI tools already have: wenlan skills scan\n",
+            held.shared_count
+        );
     }
-    let mut out = "Your skills\n\n".to_string();
-    for row in &held.skills {
-        let skill = &row.skill;
-        let from = if skill.source == "local" {
-            "from this computer".to_string()
+    let mut out = format!(
+        "Your skills\n\n{} shared across all tools\n\n",
+        held.shared_count
+    );
+    for receipt in &held.auto_shared {
+        if receipt.complete {
+            out.push_str(&format!(
+                "Now in every tool: {}. Undo: wenlan skills undo-share {}\n",
+                one_line(&receipt.name),
+                one_line(&receipt.name)
+            ));
         } else {
-            format!("from {}", one_line(&skill.source))
+            out.push_str(&format!(
+                "Only reached some tools: {}. {} Undo: wenlan skills undo-share {}\n",
+                one_line(&receipt.name),
+                one_line(
+                    receipt
+                        .reason
+                        .as_deref()
+                        .unwrap_or("Check the Skills page for details.")
+                ),
+                one_line(&receipt.name)
+            ));
+        }
+    }
+    if !held.auto_shared.is_empty() {
+        out.push('\n');
+    }
+    for row in &held.skills {
+        let registry_row = installed.and_then(|installed| {
+            installed
+                .skills
+                .iter()
+                .find(|entry| entry.skill.name == row.name)
+        });
+        let from = match row.store {
+            HeldSkillStore::Personal => "from your tool files".to_owned(),
+            HeldSkillStore::Saved => "saved by you".to_owned(),
+            HeldSkillStore::Registry => registry_row.map_or_else(
+                || "from skills.sh".to_owned(),
+                |entry| format!("from {}", one_line(&entry.skill.source)),
+            ),
+            HeldSkillStore::Builtin => "built into Wenlan".to_owned(),
         };
-        out.push_str(&format!(
-            "- {}  {}, {from}, {}\n",
-            one_line(&skill.name),
-            scope_words(&skill.scope),
-            verdict_words(skill.verdict)
-        ));
-        if let Some(description) = skill
-            .description
-            .as_deref()
-            .filter(|d| !d.trim().is_empty())
-        {
+        let scope = match &row.scope {
+            HeldSkillScope::Every => "All tools".to_owned(),
+            HeldSkillScope::Tools { .. } => row
+                .only_tool
+                .as_deref()
+                .map(|tool| format!("Only in {}", one_line(tool)))
+                .unwrap_or_else(|| "Some tools".into()),
+            HeldSkillScope::Space { name } => format!("Only in {}", one_line(name)),
+        };
+        out.push_str(&format!("- {}  {}, {from}\n", one_line(&row.name), scope));
+        if let Some(description) = row.description.as_deref().filter(|d| !d.trim().is_empty()) {
             out.push_str(&format!("  {}\n", one_line(description)));
         }
-        if !row.additions.trim().is_empty() {
+        if let Some(reason) = row
+            .reason
+            .as_deref()
+            .filter(|reason| !reason.trim().is_empty())
+        {
+            out.push_str(&format!("  {}\n", one_line(reason)));
+        }
+        if registry_row.is_some_and(|entry| !entry.additions.trim().is_empty()) {
             out.push_str("  with your additions\n");
         }
     }
@@ -1615,6 +1686,54 @@ mod tests {
     }
 
     #[test]
+    fn ux_skill_42_cli_undo_share_names_the_skill_and_done_line() {
+        use clap::Parser;
+
+        #[derive(Parser)]
+        struct SkillsInput {
+            #[command(subcommand)]
+            command: SkillsCmd,
+        }
+
+        let parsed = SkillsInput::try_parse_from(["skills", "undo-share", "example"]).unwrap();
+        assert!(matches!(parsed.command, SkillsCmd::UndoShare { name } if name == "example"));
+        let held = HeldSkillsList {
+            skills: vec![HeldSkillSummary {
+                name: "example".into(),
+                description: None,
+                store: HeldSkillStore::Personal,
+                scope: HeldSkillScope::Every,
+                files: vec![],
+                version: "v1".into(),
+                last_suggestion: None,
+                delivered: None,
+                shared: true,
+                reason: None,
+                only_tool_id: None,
+                only_tool: None,
+            }],
+            tools: vec!["claudecode".into(), "codexcli".into()],
+            shared_count: 1,
+            auto_shared: vec![wenlan_types::held_skills::HeldSkillsAutoShare {
+                name: "example".into(),
+                tools: vec!["claudecode".into(), "codexcli".into()],
+                only_tool_id: "claudecode".into(),
+                only_tool: "Claude Code".into(),
+                complete: true,
+                reason: None,
+            }],
+        };
+        assert!(held_for_a_person(&held, None)
+            .contains("Now in every tool: example. Undo: wenlan skills undo-share example"));
+        let mut partial = held;
+        partial.auto_shared[0].complete = false;
+        partial.auto_shared[0].reason = Some("Codex could not be reached.".into());
+        let text = held_for_a_person(&partial, None);
+        assert!(text.contains("Only reached some tools: example. Codex could not be reached."));
+        assert!(!text.contains("Now in every tool: example"));
+    }
+
+    #[test]
     fn ux_skill_16_save_reads_only_explicit_text_files() {
         let folder = tempfile::tempdir().unwrap();
         let body = folder.path().join("body.md");
@@ -2094,34 +2213,77 @@ mod tests {
         }
     }
 
-    /// UX-SKILL-12: the list a person reads names each skill, where it is
-    /// used, where it came from and whether it carries their additions.
+    /// UX-SKILL-12: the list names the held skills and prints the daemon's
+    /// count of skills actually shared across every enabled personal tool.
     #[test]
     fn ux_skill_12_the_held_skills_read_as_plain_lines() {
-        let response = InstalledSkillsResponse {
+        let response = HeldSkillsList {
             skills: vec![
-                held("meeting-notes", "o/r", Scope::All, "Use our template."),
-                held(
-                    "my-review",
-                    "local",
-                    Scope::Space {
+                HeldSkillSummary {
+                    name: "meeting-notes".into(),
+                    description: Some("Turn transcripts into decisions.".into()),
+                    store: HeldSkillStore::Registry,
+                    scope: HeldSkillScope::Every,
+                    files: vec![],
+                    version: "v1".into(),
+                    last_suggestion: None,
+                    delivered: None,
+                    shared: true,
+                    reason: None,
+                    only_tool_id: None,
+                    only_tool: None,
+                },
+                HeldSkillSummary {
+                    name: "my-review".into(),
+                    description: None,
+                    store: HeldSkillStore::Personal,
+                    scope: HeldSkillScope::Space {
                         name: "Clinic".into(),
                     },
-                    "",
-                ),
+                    files: vec![],
+                    version: "v2".into(),
+                    last_suggestion: None,
+                    delivered: None,
+                    shared: false,
+                    reason: None,
+                    only_tool_id: None,
+                    only_tool: None,
+                },
             ],
+            tools: vec![],
+            shared_count: 1,
+            auto_shared: vec![],
         };
         assert_eq!(
-            held_for_a_person(&response),
+            held_for_a_person(&response, None),
             "Your skills\n\n\
-             - meeting-notes  All Spaces, from o/r, safety checks passed\n  \
-             Turn transcripts into decisions.\n  with your additions\n\
-             - my-review  Only in Clinic, from this computer, has warnings\n  \
-             Turn transcripts into decisions.\n"
+             1 shared across all tools\n\n\
+             - meeting-notes  All tools, from skills.sh\n  \
+             Turn transcripts into decisions.\n\
+             - my-review  Only in Clinic, from your tool files\n"
         );
-        let empty = held_for_a_person(&InstalledSkillsResponse { skills: Vec::new() });
+        let empty = held_for_a_person(
+            &HeldSkillsList {
+                skills: Vec::new(),
+                tools: Vec::new(),
+                shared_count: 0,
+                auto_shared: vec![],
+            },
+            None,
+        );
         assert!(empty.starts_with("Wenlan holds no skills yet."), "{empty}");
         assert!(empty.contains("wenlan skills search"), "{empty}");
+        let installed = InstalledSkillsResponse {
+            skills: vec![held(
+                "meeting-notes",
+                "owner/repo",
+                Scope::All,
+                "my extra instruction",
+            )],
+        };
+        let text = held_for_a_person(&response, Some(&installed));
+        assert!(text.contains("from owner/repo"), "{text}");
+        assert!(text.contains("with your additions"), "{text}");
     }
 
     /// UX-SKILL-12: search shows the passing skills, counts the ones with

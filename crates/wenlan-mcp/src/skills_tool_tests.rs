@@ -20,6 +20,30 @@ fn text_of(result: &CallToolResult) -> String {
         .join("\n")
 }
 
+#[tokio::test]
+async fn ux_skill_42_mcp_lists_share_done_line_with_person_only_undo() {
+    let mock = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path(held_skill_tool::HELD_SKILLS_PATH))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "skills": [], "sharedCount": 1,
+            "autoShared": [{
+                "name": "example", "tools": ["claudecode", "codexcli"],
+                "onlyToolId": "claudecode", "onlyTool": "Claude Code", "complete": true
+            }]
+        })))
+        .mount(&mock)
+        .await;
+    let local = server(mock.uri(), TransportMode::Stdio);
+    let list = local
+        .read_skill_impl(ReadSkillParams::default())
+        .await
+        .unwrap();
+    assert!(text_of(&list).contains("Now in every tool: example"));
+    assert!(text_of(&list).contains("wenlan skills undo-share example"));
+    assert_eq!(mock.received_requests().await.unwrap().len(), 1);
+}
+
 fn held() -> serde_json::Value {
     serde_json::json!({"skills": [{
         "name": "meeting-notes", "source": "o/r", "skillId": "meeting-notes",
@@ -414,8 +438,9 @@ fn held_list() -> serde_json::Value {
             {"path": "SKILL.md", "readable": true},
             {"path": "run.sh", "readable": false}
         ],
-        "delivered": ["claudecode"]
-    }], "tools": ["claudecode", "codexcli"]})
+        "delivered": ["claudecode"],
+        "shared": true
+    }], "tools": ["claudecode", "codexcli"], "sharedCount": 1})
 }
 
 fn held_read() -> serde_json::Value {
@@ -659,6 +684,14 @@ async fn ux_skill_36_only_the_owners_web_app_lists_and_reads_the_builtin_skill()
         .find(|skill| skill.name == "wenlan-sync")
         .unwrap();
     assert_eq!(builtin.store, HeldSkillStore::Builtin);
+    assert!(
+        !builtin.shared,
+        "the web-only builtin is not delivered to tools"
+    );
+    assert_eq!(
+        list.shared_count, 1,
+        "web append leaves daemon count intact"
+    );
     assert_eq!(builtin.scope, HeldSkillScope::Every);
     assert!(builtin
         .description

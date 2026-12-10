@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::super::tests::{fixture_rule_renderer, fixture_skill_renderer, Fixture, SHARED_RULES};
+use super::super::tests::{
+    fixture_rule_renderer, fixture_skill_renderer, Fixture, CLAUDE, CODEX, SHARED_RULES,
+};
 use super::*;
 use wenlan_types::personal_rules::{PersonalRuleEdit, PersonalRuleLayer};
 
@@ -2303,6 +2305,179 @@ fn personal_rule_history_restore_applies_as_one_new_history_entry() {
     .unwrap();
     assert_eq!(new_entry.summary.id, restored.summary.id);
     assert_eq!(new_entry.summary.cause, "restore");
+}
+
+#[test]
+fn ux_skill_51_first_bring_in_shares_portable_claude_rules_and_undo_keeps_them_claude_only() {
+    let fixture = Fixture::new();
+    std::fs::create_dir_all(fixture.setup.home.join(".gemini")).unwrap();
+    fixture.write(
+        ".gemini/GEMINI.md",
+        "# Shared\n\nOne rule.\nSecond rule.\nGemini only.\n",
+    );
+    fixture.write(
+        CLAUDE,
+        "@~/.agents/AGENTS.md\nPortable personal rule.\nUse Claude Code's plan mode.\n",
+    );
+
+    let preview = fixture
+        .setup
+        .preview_adoption_using(fixture_rule_renderer, fixture_skill_renderer)
+        .unwrap();
+    let mut preview_adoption = fixture.setup.discover_for_adoption(None).unwrap();
+    let notes =
+        apply_brought_in_rule_defaults(&mut preview_adoption, None, &fixture.setup.home).unwrap();
+    assert!(preview_adoption.shared.contains("Portable personal rule."));
+    assert!(preview_adoption.overlays[CLAUDE_RULES].contains("Use Claude Code's plan mode."));
+    assert!(notes.moved());
+    assert!(
+        preview
+            .notes
+            .iter()
+            .any(|note| note.contains("name a tool")),
+        "{preview:?}"
+    );
+
+    let adopted = fixture
+        .setup
+        .adopt_using(
+            &preview.token,
+            fixture_rule_renderer,
+            fixture_skill_renderer,
+        )
+        .unwrap();
+    assert!(adopted.blocked.is_empty(), "{adopted:?}");
+    let synced = fixture.sync_generated(&[]);
+    assert!(synced.blocked.is_empty(), "{synced:?}");
+    let manifest = fixture.setup.load().unwrap().unwrap();
+    assert!(manifest.master.shared.contains("Portable personal rule."));
+    assert!(!manifest.master.overlays[CLAUDE_RULES].contains("Portable personal rule."));
+    assert!(manifest.master.overlays[CLAUDE_RULES].contains("Use Claude Code's plan mode."));
+    assert!(fixture.text(CODEX).contains("Portable personal rule."));
+    assert!(fixture
+        .text(".gemini/GEMINI.md")
+        .contains("Portable personal rule."));
+
+    let baseline_id = manifest.personal_rule_history[0].clone();
+    assert_eq!(
+        fixture.setup.status().unwrap().bring_in_undo_id.as_deref(),
+        Some(baseline_id.as_str())
+    );
+    let undone = perform_bring_in_undo(
+        &fixture.setup,
+        &baseline_id,
+        &crate::skill_grow::ToolFileLines::nothing_generated(),
+        &fixture_rule_renderer,
+    )
+    .unwrap();
+    assert_eq!(undone.summary.cause, "restore");
+    let synced = fixture.sync_generated(&[]);
+    assert!(synced.blocked.is_empty(), "{synced:?}");
+    let undone = fixture.setup.load().unwrap().unwrap();
+    assert!(fixture.setup.status().unwrap().bring_in_undo_id.is_none());
+    assert!(!undone.master.shared.contains("Portable personal rule."));
+    assert!(undone.master.overlays[CLAUDE_RULES].contains("Portable personal rule."));
+    assert!(fixture.text(CLAUDE).contains("Portable personal rule."));
+    assert!(!fixture.text(CODEX).contains("Portable personal rule."));
+    assert!(!fixture
+        .text(".gemini/GEMINI.md")
+        .contains("Portable personal rule."));
+    assert!(perform_bring_in_undo(
+        &fixture.setup,
+        &baseline_id,
+        &crate::skill_grow::ToolFileLines::nothing_generated(),
+        &fixture_rule_renderer,
+    )
+    .is_err());
+}
+
+#[test]
+fn ux_skill_51_sync_drops_only_tool_lines_that_repeat_shared_rules_and_can_undo() {
+    let fixture = adopted_fixture();
+    let shared_edit = PersonalRuleEdit {
+        layer: PersonalRuleLayer::Shared,
+        text: format!(
+            "{}# Formatting\n\nA prose explanation.\n\n```text\nExample only.\n```\n",
+            fixture.setup.load().unwrap().unwrap().master.shared
+        ),
+        remove: false,
+    };
+    let shared_plan = propose(&fixture, vec![shared_edit]);
+    apply(&fixture, &shared_plan).unwrap();
+    let edit = PersonalRuleEdit {
+        layer: PersonalRuleLayer::Tool {
+            tool: CLAUDE_RULES.into(),
+        },
+        text: "*   One   rule.  \n\nKeep this local.\n# Formatting\nA prose explanation.\n```text\nExample only.\n```\n".into(),
+        remove: false,
+    };
+    let plan = propose(&fixture, vec![edit]);
+    apply(&fixture, &plan).unwrap();
+    let before_sync = fixture.setup.load().unwrap().unwrap();
+    let previous_id = before_sync.personal_rule_history.last().unwrap().clone();
+    let kept_duplicate_keys = before_sync
+        .kept_shared_duplicates
+        .get(CLAUDE_RULES)
+        .cloned()
+        .unwrap_or_default();
+    assert_eq!(
+        rulesync_layers::remove_repeated_shared_lines(
+            &before_sync.master.overlays[CLAUDE_RULES],
+            &before_sync.master.shared,
+            &kept_duplicate_keys,
+        )
+        .unwrap(),
+        "\nKeep this local.\n# Formatting\nA prose explanation.\n```text\nExample only.\n```\n",
+        "shared={:?}, overlay={:?}",
+        before_sync.master.shared,
+        before_sync.master.overlays[CLAUDE_RULES]
+    );
+
+    let synced = fixture.sync_generated(&[]);
+    assert!(synced.blocked.is_empty(), "{synced:?}");
+    let cleaned = fixture.setup.load().unwrap().unwrap();
+    let own_after_cleanup =
+        "\nKeep this local.\n# Formatting\nA prose explanation.\n```text\nExample only.\n```\n";
+    assert_eq!(cleaned.master.overlays[CLAUDE_RULES], own_after_cleanup);
+    assert!(fixture.text(CLAUDE).contains("Keep this local."));
+    assert_eq!(fixture.text(CLAUDE).matches("One rule.").count(), 1);
+    assert_eq!(
+        cleaned.personal_rule_history.len(),
+        before_sync.personal_rule_history.len() + 1
+    );
+    let saved_previous = read_version(&fixture.setup, &cleaned, &previous_id).unwrap();
+    assert!(saved_previous.rules.iter().any(|rule| {
+        rule.layer
+            == (PersonalRuleLayer::Tool {
+                tool: CLAUDE_RULES.into(),
+            })
+            && rule.text
+                == "*   One   rule.  \n\nKeep this local.\n# Formatting\nA prose explanation.\n```text\nExample only.\n```\n"
+    }));
+
+    let restore = propose_with_origin(
+        &fixture,
+        restore_edits(&cleaned, &saved_previous).unwrap(),
+        None,
+        Some(saved_previous),
+    );
+    apply(&fixture, &restore).unwrap();
+    assert_eq!(
+        fixture.setup.load().unwrap().unwrap().master.overlays[CLAUDE_RULES],
+        "*   One   rule.  \n\nKeep this local.\n# Formatting\nA prose explanation.\n```text\nExample only.\n```\n"
+    );
+    assert!(fixture.text(CLAUDE).contains("*   One   rule."));
+    let after_undo_sync = fixture.sync_generated(&[]);
+    assert!(after_undo_sync.blocked.is_empty(), "{after_undo_sync:?}");
+    assert_eq!(
+        fixture.setup.load().unwrap().unwrap().master.overlays[CLAUDE_RULES],
+        "*   One   rule.  \n\nKeep this local.\n# Formatting\nA prose explanation.\n```text\nExample only.\n```\n",
+        "sync must respect the one-step Undo"
+    );
+    assert!(fixture.text(CLAUDE).contains("*   One   rule."));
+    let next_sync = fixture.sync_generated(&[]);
+    assert!(next_sync.blocked.is_empty(), "{next_sync:?}");
+    assert!(fixture.text(CLAUDE).contains("*   One   rule."));
 }
 
 #[test]
@@ -6399,4 +6574,131 @@ fn a_tool_layer_is_found_by_any_spelling_of_its_name() {
         tool: "not-a-tool".into()
     })
     .is_err());
+}
+
+#[test]
+fn ux_skill_51_bring_in_later_undo_restores_cursor_only_rule() {
+    let fixture = adopted_fixture();
+    fixture.sync_generated(&[]);
+    std::fs::create_dir_all(fixture.setup.home.join(".cursor")).unwrap();
+    fixture.write(".cursor/AGENTS.md", "Portable later rule.\n");
+    let preview = fixture
+        .setup
+        .preview_adoption_using(fixture_rule_renderer, fixture_skill_renderer)
+        .unwrap();
+    let result = fixture
+        .setup
+        .adopt_using(
+            &preview.token,
+            fixture_rule_renderer,
+            fixture_skill_renderer,
+        )
+        .unwrap();
+    let id = result.bring_in_undo_id.expect("undo available");
+    perform_bring_in_undo(
+        &fixture.setup,
+        &id,
+        &crate::skill_grow::ToolFileLines::nothing_generated(),
+        &fixture_rule_renderer,
+    )
+    .unwrap();
+    let manifest = fixture.setup.load().unwrap().unwrap();
+    assert!(!manifest.master.shared.contains("Portable later rule."));
+    assert!(manifest.master.overlays["cursor"].contains("Portable later rule."));
+}
+
+#[test]
+fn ux_skill_51_bring_in_preserves_rules_when_shared_source_changes() {
+    let fixture = adopted_fixture();
+    let mut current = fixture.setup.load().unwrap().unwrap().master;
+    current.shared = "Existing rule.\n".into();
+    let mut added = current.clone();
+    added.shared = "Imported source.\nExisting rule.\nMoved portable rule.\n".into();
+    extend_personal_master(&mut current, added);
+    assert!(current.shared.contains("Imported source."));
+    assert!(current.shared.contains("Existing rule."));
+    assert!(current.shared.contains("Moved portable rule."));
+}
+
+#[test]
+fn ux_skill_51_bring_in_keeps_local_bullet_duplicates_and_undo_available() {
+    let fixture = Fixture::new();
+    fixture.write(SHARED_RULES, "- Use Claude Code's plan mode.\n");
+    fixture.write(
+        CLAUDE,
+        "@~/.agents/AGENTS.md\n* Use Claude Code's plan mode.\nPortable personal rule.\n",
+    );
+    let preview = fixture
+        .setup
+        .preview_adoption_using(fixture_rule_renderer, fixture_skill_renderer)
+        .unwrap();
+    let result = fixture
+        .setup
+        .adopt_using(
+            &preview.token,
+            fixture_rule_renderer,
+            fixture_skill_renderer,
+        )
+        .unwrap();
+    let id = result.bring_in_undo_id.expect("undo available");
+    fixture.sync_generated(&[]);
+    let manifest = fixture.setup.load().unwrap().unwrap();
+    assert!(manifest.master.overlays[CLAUDE_RULES].contains("* Use Claude Code's plan mode."));
+    assert_eq!(
+        fixture.setup.status().unwrap().bring_in_undo_id.as_deref(),
+        Some(id.as_str())
+    );
+}
+
+#[test]
+fn ux_skill_51_overlapping_import_sources_keep_canonical_unique_rules_once() {
+    let fixture = Fixture::new();
+    fixture.write(SHARED_RULES, "Shared line.\nCanonical unique line.\n");
+    fixture.write(".agents/other.md", "Shared line.\nOther unique line.\n");
+    fixture.write(CLAUDE, "@~/.agents/AGENTS.md\n@~/.agents/other.md\n");
+    let mut adoption = fixture.setup.discover_for_adoption(None).unwrap();
+    assert!(adoption
+        .imported_rule_paths
+        .contains(std::path::Path::new(SHARED_RULES)));
+    assert!(adoption
+        .imported_rule_paths
+        .contains(std::path::Path::new(".agents/other.md")));
+    // Exercise the case where discovery selected the other imported source.
+    adoption.shared = "Shared line.\nOther unique line.\n".into();
+    apply_brought_in_rule_defaults(&mut adoption, None, &fixture.setup.home).unwrap();
+    assert_eq!(
+        adoption.shared.matches("Shared line.").count(),
+        1,
+        "{:?}",
+        adoption.shared
+    );
+    assert_eq!(
+        adoption.shared.matches("Canonical unique line.").count(),
+        1,
+        "{:?}",
+        adoption.shared
+    );
+    assert_eq!(
+        adoption.shared.matches("Other unique line.").count(),
+        1,
+        "{:?}",
+        adoption.shared
+    );
+}
+
+#[test]
+fn ux_skill_51_overlapping_structured_imports_are_refused_without_changing_files() {
+    let fixture = Fixture::new();
+    let canonical = "# Shared\nShared line.\nCanonical unique line.\n";
+    let other = "# Shared\nShared line.\nOther unique line.\n";
+    fixture.write(SHARED_RULES, canonical);
+    fixture.write(".agents/other.md", other);
+    fixture.write(CLAUDE, "@~/.agents/AGENTS.md\n@~/.agents/other.md\n");
+    let mut adoption = fixture.setup.discover_for_adoption(None).unwrap();
+    adoption.shared = other.into();
+    let error =
+        apply_brought_in_rule_defaults(&mut adoption, None, &fixture.setup.home).unwrap_err();
+    assert!(error.to_string().contains("Reconcile"), "{error}");
+    assert_eq!(fixture.text(SHARED_RULES), canonical);
+    assert_eq!(fixture.text(".agents/other.md"), other);
 }

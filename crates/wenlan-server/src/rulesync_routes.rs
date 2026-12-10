@@ -3,6 +3,7 @@
 //! delivery and restoration.
 
 use std::{
+    cell::RefCell,
     collections::{BTreeMap, BTreeSet},
     fs,
     ops::Bound::{Excluded, Unbounded},
@@ -19,7 +20,8 @@ use fs2::FileExt;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use wenlan_core::rulesync_adopt::{
-    AdoptedSkill, Adoption, AdoptionEntry, CredentialLocations, RuleCredentialLocation,
+    AdoptedSkill, Adoption, AdoptionEntry, AdoptionFile, CredentialLocations,
+    RuleCredentialLocation,
 };
 use wenlan_core::rulesync_personal::credentials::{
     contains_credential_bytes, credential_line_numbers, CREDENTIAL_FILE_REASON,
@@ -163,6 +165,10 @@ pub(crate) fn register(router: TrackedRouter<SharedState>) -> TrackedRouter<Shar
         .route(
             "/api/rules/personal/history/{id}/propose",
             post(personal_rules::propose_restore),
+        )
+        .route(
+            "/api/rules/personal/history/{id}/undo-bring-in",
+            post(personal_rules::undo_bring_in),
         )
 }
 
@@ -1107,6 +1113,405 @@ impl std::fmt::Display for UnsupportedRulesyncState {
 
 impl std::error::Error for UnsupportedRulesyncState {}
 
+#[derive(Default)]
+struct BroughtInRuleNotes {
+    moved_tools: Vec<String>,
+    stayed_local_tools: Vec<String>,
+    kept_local_tools: Vec<String>,
+}
+
+impl BroughtInRuleNotes {
+    fn moved(&self) -> bool {
+        !self.moved_tools.is_empty()
+    }
+}
+
+/// Portable lines in a tool's own overlay are shared on Bring in. The
+/// classifier keeps imports, credentials, tool references and Markdown
+/// structures local; an explicit Keep only answer also stays local.
+fn apply_brought_in_rule_defaults(
+    adoption: &mut Adoption,
+    manifest: Option<&Manifest>,
+    home: &Path,
+) -> Result<BroughtInRuleNotes> {
+    let kept = manifest.map(|manifest| &manifest.kept_share_rules);
+    let saved_tool_only = manifest.map(|manifest| &manifest.master.unenrolled_overlays);
+    let mut notes = BroughtInRuleNotes::default();
+    let mut moved = Vec::new();
+    let mut imported_lines_by_tool: BTreeMap<String, BTreeMap<String, usize>> = BTreeMap::new();
+    if let Some(lines) = &adoption.claude_imported_rules {
+        for line in lines {
+            *imported_lines_by_tool
+                .entry("claudecode".into())
+                .or_default()
+                .entry(line.clone())
+                .or_default() += 1;
+        }
+    }
+    let mut imported_shared = None;
+    let root = FileRoot::open_home(home)?;
+    for path in &adoption.imported_rule_paths {
+        if let Ok(snapshot) = root.read(path, true) {
+            if let Ok(text) = text(&snapshot) {
+                if path == Path::new(".agents/AGENTS.md") {
+                    let mut safe = String::new();
+                    let credential_lines = credential_line_numbers(text)
+                        .into_iter()
+                        .collect::<BTreeSet<_>>();
+                    for (index, line) in text.split_inclusive('\n').enumerate() {
+                        if !credential_lines.contains(&(index + 1)) {
+                            safe.push_str(line);
+                        }
+                    }
+                    imported_shared = Some(safe);
+                    continue;
+                }
+                let path_text = path.to_string_lossy();
+                for target in PERSONAL_TARGETS {
+                    let target_path = Path::new(target.rules.destination);
+                    let Some(AdoptionFile {
+                        before: AdoptionEntry::File(bytes),
+                        ..
+                    }) = adoption.files.get(target_path)
+                    else {
+                        continue;
+                    };
+                    let source_reference = std::str::from_utf8(bytes)
+                        .is_ok_and(|before| before.contains(path_text.as_ref()));
+                    if source_reference {
+                        let counts = imported_lines_by_tool
+                            .entry(target.id.to_owned())
+                            .or_default();
+                        for line in text.lines() {
+                            *counts.entry(line.to_owned()).or_default() += 1;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    // When Claude imports the canonical shared file, that file is the shared
+    // source of truth. A stale generated copy in another tool must not become
+    // shared again or be written into Claude's file on re-projection.
+    let canonical_source_imported = imported_shared.is_some();
+    if let Some(imported_shared) = &imported_shared {
+        let pointer_lines = adoption
+            .read_when_needed
+            .values()
+            .map(|item| item.when.as_str())
+            .collect::<BTreeSet<_>>();
+        let canonical = imported_shared
+            .split_inclusive('\n')
+            .filter(|raw| {
+                let line = raw.strip_suffix('\n').unwrap_or(raw).trim_end_matches('\r');
+                !pointer_lines
+                    .iter()
+                    .any(|when| read_when_needed_pointer_matches(line, when))
+            })
+            .collect::<String>();
+        // Core has already parsed read-when-needed directives when this
+        // source was chosen. Keep that parsed text. Only add the canonical
+        // source when another referenced file won source selection instead.
+        let canonical_selected = canonical.lines().any(|line| {
+            !line.trim().is_empty()
+                && adoption
+                    .shared
+                    .lines()
+                    .any(|shared| shared.trim() == line.trim())
+        }) || (!adoption.read_when_needed.is_empty()
+            && adoption.shared.trim().is_empty());
+        if !canonical_selected {
+            adoption.shared =
+                wenlan_core::rulesync_personal::join_text(&canonical, &adoption.shared);
+        }
+        for overlay in adoption.overlays.values_mut() {
+            *overlay = wenlan_core::rulesync_adopt::without_shared(&canonical, overlay);
+        }
+    }
+
+    // A followed pointer can come from the shared source itself. Remove that
+    // source line as well as tool-local copies; projection adds the generated
+    // read-when-needed pointer from the imported item.
+    let imported_whens = adoption
+        .read_when_needed
+        .values()
+        .map(|item| item.when.as_str())
+        .collect::<BTreeSet<_>>();
+    if !imported_whens.is_empty() {
+        let mut shared = String::with_capacity(adoption.shared.len());
+        for raw in adoption.shared.split_inclusive('\n') {
+            let line = raw.strip_suffix('\n').unwrap_or(raw).trim_end_matches('\r');
+            let is_generated_pointer = is_read_when_needed_pointer_line(line)
+                && imported_whens
+                    .iter()
+                    .any(|when| read_when_needed_pointer_matches(line, when));
+            if !is_generated_pointer {
+                shared.push_str(raw);
+            }
+        }
+        adoption.shared = shared;
+    }
+
+    // A pointer left in a newly installed tool file is still that tool's
+    // instruction. It was deliberately not followed during an extension
+    // Bring in, so keep it out of the shared layer too.
+    let targets = adoption.overlays.keys().cloned().collect::<Vec<_>>();
+    for target in targets {
+        let Some(overlay) = adoption.overlays.get_mut(&target) else {
+            continue;
+        };
+        let generated_pointers = adoption
+            .read_when_needed
+            .iter()
+            .filter(|(_, item)| item.applies_to(&target))
+            .map(|(_, item)| item.when.as_str())
+            .collect::<BTreeSet<_>>();
+        let imported_remaining = RefCell::new(
+            imported_lines_by_tool
+                .get(&target)
+                .cloned()
+                .unwrap_or_default(),
+        );
+        let in_stale_shared_section = RefCell::new(false);
+        let classified =
+            wenlan_core::rulesync_personal::sharing::overlay_lines_with(overlay, |line| {
+                let stale = canonical_source_imported
+                    && is_stale_shared_section_line(
+                        line,
+                        &mut in_stale_shared_section.borrow_mut(),
+                    );
+                let imported = !stale
+                    && imported_remaining
+                        .borrow_mut()
+                        .get_mut(line)
+                        .is_some_and(|count| {
+                            if *count > 0 {
+                                *count -= 1;
+                                true
+                            } else {
+                                false
+                            }
+                        });
+                if stale
+                    || imported
+                    || is_read_when_needed_pointer_line(line)
+                    || saved_tool_only.is_some_and(|saved| saved.contains(&target))
+                {
+                    Some(wenlan_core::rulesync_personal::sharing::LocalReason::Imported)
+                } else if kept.is_some_and(|kept| kept.contains(line)) {
+                    Some(wenlan_core::rulesync_personal::sharing::LocalReason::KeptByPerson)
+                } else {
+                    None
+                }
+            });
+        if classified.is_empty() {
+            continue;
+        }
+        let mut classified = classified.into_iter();
+        let mut remaining = String::with_capacity(overlay.len());
+        for raw in overlay.split_inclusive('\n') {
+            let line = raw.strip_suffix('\n').unwrap_or(raw).trim_end_matches('\r');
+            if line.trim().is_empty() {
+                remaining.push_str(raw);
+                continue;
+            }
+            let Some((classified_line, reason)) = classified.next() else {
+                remaining.push_str(raw);
+                continue;
+            };
+            if generated_pointers
+                .iter()
+                .any(|when| read_when_needed_pointer_matches(classified_line, when))
+            {
+                continue;
+            }
+            match reason {
+                None => {
+                    if !adoption
+                        .shared
+                        .lines()
+                        .any(|shared| shared.trim() == line.trim())
+                        && !moved
+                            .iter()
+                            .any(|shared: &String| shared.trim() == line.trim())
+                    {
+                        moved.push(line.to_owned());
+                    }
+                    let name = personal_target(&target)
+                        .map(|target| target.tool.display_name().to_owned())
+                        .unwrap_or_else(|| target.clone());
+                    if !notes.moved_tools.contains(&name) {
+                        notes.moved_tools.push(name);
+                    }
+                }
+                Some(wenlan_core::rulesync_personal::sharing::LocalReason::KeptByPerson) => {
+                    let name = personal_target(&target)
+                        .map(|target| target.tool.display_name().to_owned())
+                        .unwrap_or_else(|| target.clone());
+                    if !notes.kept_local_tools.contains(&name) {
+                        notes.kept_local_tools.push(name);
+                    }
+                    remaining.push_str(raw);
+                }
+                Some(_) => {
+                    let name = personal_target(&target)
+                        .map(|target| target.tool.display_name().to_owned())
+                        .unwrap_or_else(|| target.clone());
+                    if !notes.stayed_local_tools.contains(&name) {
+                        notes.stayed_local_tools.push(name);
+                    }
+                    remaining.push_str(raw);
+                }
+            }
+        }
+        *overlay = remaining;
+    }
+    if !moved.is_empty() {
+        adoption.shared = wenlan_core::rulesync_personal::join_text(
+            &adoption.shared,
+            &format!("{}\n", moved.join("\n")),
+        );
+    }
+
+    // Existing copies in other overlays are already represented by the newly
+    // shared layer. Remove only ordinary duplicate rules; retain duplicates
+    // that the classifier says must stay local (for example imported lines).
+    let shared = adoption.shared.clone();
+    for target in adoption.overlays.keys().cloned().collect::<Vec<_>>() {
+        let Some(overlay) = adoption.overlays.get(&target).cloned() else {
+            continue;
+        };
+        let mut protected = BTreeSet::new();
+        let imported_remaining = RefCell::new(
+            imported_lines_by_tool
+                .get(&target)
+                .cloned()
+                .unwrap_or_default(),
+        );
+        let in_stale_shared_section = RefCell::new(false);
+        for (line, reason) in
+            wenlan_core::rulesync_personal::sharing::overlay_lines_with(&overlay, |line| {
+                let stale = canonical_source_imported
+                    && is_stale_shared_section_line(
+                        line,
+                        &mut in_stale_shared_section.borrow_mut(),
+                    );
+                let imported = !stale
+                    && imported_remaining
+                        .borrow_mut()
+                        .get_mut(line)
+                        .is_some_and(|count| {
+                            if *count > 0 {
+                                *count -= 1;
+                                true
+                            } else {
+                                false
+                            }
+                        });
+                if stale
+                    || imported
+                    || is_read_when_needed_pointer_line(line)
+                    || saved_tool_only.is_some_and(|saved| saved.contains(&target))
+                {
+                    Some(wenlan_core::rulesync_personal::sharing::LocalReason::Imported)
+                } else if kept.is_some_and(|kept| kept.contains(line)) {
+                    Some(wenlan_core::rulesync_personal::sharing::LocalReason::KeptByPerson)
+                } else {
+                    None
+                }
+            })
+        {
+            if reason.is_some() {
+                protected.extend(rulesync_layers::repeated_shared_rule_keys(line, &shared));
+            }
+        }
+        let cleaned = rulesync_layers::remove_repeated_shared_lines(&overlay, &shared, &protected)?;
+        adoption.overlays.insert(target, cleaned);
+    }
+    Ok(notes)
+}
+
+fn is_read_when_needed_pointer_line(line: &str) -> bool {
+    let lower = line.to_ascii_lowercase();
+    (lower.contains(": read ") || lower.contains(": see ")) && lower.contains(".md")
+}
+
+fn read_when_needed_pointer_matches(line: &str, when: &str) -> bool {
+    is_read_when_needed_pointer_line(line)
+        && line.split_once(':').is_some_and(|(actual, _)| {
+            actual.trim().trim_start_matches(['-', '*', '+']).trim() == when
+        })
+}
+
+/// Keep the stale `# Shared` Markdown section from another tool local when
+/// Claude imports a changed canonical shared file. The body remains intact in
+/// its source tool and cannot be promoted into Claude's projection.
+fn is_stale_shared_section_line(line: &str, in_section: &mut bool) -> bool {
+    let line = line.trim();
+    if line == "# Shared" {
+        *in_section = true;
+        return true;
+    }
+    if line.starts_with('#') {
+        *in_section = false;
+        return false;
+    }
+    *in_section
+}
+
+/// Re-render enrolled tool files from the transformed master before staging
+/// their bytes. Without this, the manifest records the new layers while the
+/// adoption transaction writes the old discovered file contents.
+fn reproject_brought_in_rule_files(adoption: &mut Adoption, home: &Path) -> Result<()> {
+    let master = PersonalMaster::new(adoption);
+    for target in PERSONAL_TARGETS {
+        let path = Path::new(target.rules.destination);
+        let Some(file) = adoption.files.get_mut(path) else {
+            continue;
+        };
+        let text = master.rule_text(target.id, &[], home)?;
+        file.after = if matches!(file.before, AdoptionEntry::Missing) && text.trim().is_empty() {
+            AdoptionEntry::Missing
+        } else {
+            AdoptionEntry::File(text.into_bytes())
+        };
+    }
+    Ok(())
+}
+
+fn append_brought_in_rule_notes(plan: &mut AdoptionPlan, notes: &BroughtInRuleNotes) {
+    let mut push = |code: Code, tools: &[String], note: &str| {
+        let index = plan.note_codes.len();
+        plan.note_codes.push(RulesSetupNotice {
+            code,
+            tools: tools.to_vec(),
+            path: None,
+        });
+        plan.notes.insert(index, note.into());
+    };
+    if notes.moved() {
+        push(
+            Code::BroughtInRulesShared,
+            &notes.moved_tools,
+            "Portable rules from these tools are shared with every enrolled tool by default.",
+        );
+    }
+    if !notes.stayed_local_tools.is_empty() {
+        push(
+            Code::BroughtInRulesStayedLocal,
+            &notes.stayed_local_tools,
+            "Some rules stayed in their tool because they come from an imported file, point to another file, name a tool, belong to Markdown content that must stay together, or were already saved as tool-only.",
+        );
+    }
+    if !notes.kept_local_tools.is_empty() {
+        push(
+            Code::BroughtInRulesKeptLocal,
+            &notes.kept_local_tools,
+            "Some rules stayed in their tool because you chose Keep only.",
+        );
+    }
+}
+
 impl Setup {
     fn initial_status() -> RulesSetupStatus {
         RulesSetupStatus {
@@ -1172,6 +1577,10 @@ impl Setup {
             self.save(&manifest)?;
         }
         status.adopted = manifest.adopted;
+        status.bring_in_undo_id = manifest.bring_in_rule_undo.as_ref().and_then(|receipt| {
+            (manifest.personal_rule_history.last() == Some(&receipt.current_version))
+                .then(|| receipt.previous_version.clone())
+        });
         status.notes.clone_from(&manifest.keys.notes);
         if !manifest.keys.intents.is_empty() {
             status.notes.push(format!(
@@ -1681,6 +2090,76 @@ pub(crate) fn share_tool_skills_now(
     Ok(Some(share_held_skills(&setup, result, elsewhere, &render)))
 }
 
+pub(crate) fn prune_stale_skill_share_undo() -> Result<()> {
+    let setup = Setup::system()?;
+    let session = RenderSession::new(&setup.binary);
+    let render =
+        |renderer: &str, skills: &SkillPackages| setup.render_skills(&session, renderer, skills);
+    setup.prune_stale_skill_share_undo(&render)
+}
+
+pub(crate) fn undo_tool_skill_share_now(name: String) -> Result<String> {
+    let setup = Setup::system()?;
+    let session = RenderSession::new(&setup.binary);
+    let render =
+        |renderer: &str, skills: &SkillPackages| setup.render_skills(&session, renderer, skills);
+    setup.undo_one_skill_share(&name, &render)
+}
+
+pub(crate) fn dismiss_tool_skill_share_now(name: &str) -> Result<bool> {
+    Setup::system()?.dismiss_one_skill_share(name)
+}
+
+pub(crate) fn skill_share_source_tool(name: &str) -> Result<Option<String>> {
+    let setup = Setup::system_read_only()?;
+    Ok(setup.load_if_present()?.and_then(|manifest| {
+        manifest
+            .skill_share_undo
+            .get(name)
+            .map(|undo| undo.source_tool.clone())
+    }))
+}
+
+pub(crate) fn pending_skill_share_names() -> Result<Vec<String>> {
+    let setup = Setup::system_read_only()?;
+    Ok(setup.load_if_present()?.map_or_else(Vec::new, |manifest| {
+        pending_skill_share_names_from_manifest(&manifest)
+    }))
+}
+
+fn pending_skill_share_names_from_manifest(manifest: &Manifest) -> Vec<String> {
+    manifest.skill_share_undo.keys().cloned().collect()
+}
+
+pub(crate) fn unreasoned_unshared_skill_names() -> Result<(Vec<String>, BTreeSet<String>)> {
+    let setup = Setup::system_read_only()?;
+    let Some(manifest) = setup.load_if_present()? else {
+        return Ok((Vec::new(), BTreeSet::new()));
+    };
+    let enrolled = setup.enrolled_target_ids()?;
+    let names = if enrolled.len() < 2 {
+        Vec::new()
+    } else {
+        manifest
+            .master
+            .skills
+            .iter()
+            .filter(|skill| {
+                skill.targets.len() == 1
+                    && !skill.shared
+                    && !manifest.skill_keep_only.contains(&skill.name)
+                    && !manifest.skill_share_reasons.contains_key(&skill.name)
+                    && skill
+                        .targets
+                        .iter()
+                        .any(|target| enrolled.contains(target.as_str()))
+            })
+            .map(|skill| skill.name.clone())
+            .collect()
+    };
+    Ok((names, enrolled.into_iter().map(str::to_owned).collect()))
+}
+
 /// The names "Use in all tools" found no new-skill folder for. One the
 /// setup already holds for some tools is copied to the rest (it stays one
 /// skill, so later edits flow); one saved for a single tool is refused, since
@@ -2143,11 +2622,24 @@ fn legacy_delivery_matches(base: &str, authored: &str, target: &str) -> bool {
 #[serde(bound(deserialize = "Content: Deserialize<'de>"))]
 struct Manifest<Content = Vec<u8>> {
     master: PersonalMaster<Content>,
+    /// The exact per-tool copies made by a one-skill share, so its Undo can
+    /// safely return the skill to its original tool.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    skill_share_undo: BTreeMap<String, SkillShareUndo>,
+    /// A person's explicit Keep only answer suppresses automatic re-sharing.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    skill_keep_only: BTreeSet<String>,
+    /// A one-time automatic share was refused by a concrete safety or
+    /// ownership check; do not repeatedly retry it on every list read.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    skill_share_reasons: BTreeMap<String, String>,
     /// Origins are valid only for the exact layer digest they name.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     personal_rule_origins: Vec<wenlan_types::personal_rules::PersonalRuleLayerOrigins>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     personal_rule_history: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    bring_in_rule_undo: Option<BringInRuleUndo>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     personal_rule_journal: Option<personal_rules::RuleHistoryJournal>,
     #[serde(
@@ -2242,12 +2734,34 @@ struct Manifest<Content = Vec<u8>> {
     /// Rule lines the person chose to keep in their existing overlays.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     kept_share_rules: BTreeSet<String>,
+    /// Duplicate shared rule lines explicitly restored from history. These
+    /// survive sync so Undo does not immediately repeat the cleanup.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    kept_shared_duplicates: BTreeMap<String, BTreeSet<String>>,
     /// Locations we can report without retaining the original text or its hash.
     #[serde(default, skip_serializing_if = "CredentialLocations::is_empty")]
     credentials: CredentialLocations,
     /// Servers that may hold a key, shared by name only. No value or hash.
     #[serde(default, skip_serializing_if = "key_shares::KeyState::is_empty")]
     keys: key_shares::KeyState,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct BringInRuleUndo {
+    previous_version: String,
+    current_version: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct SkillShareUndo {
+    source_tool: String,
+    #[serde(default)]
+    source_version: Option<String>,
+    #[serde(default)]
+    source_folder: Option<PathBuf>,
+    #[serde(default)]
+    source_tree_version: Option<String>,
+    added: BTreeMap<String, BTreeSet<PathBuf>>,
 }
 
 impl Manifest {
@@ -2292,8 +2806,12 @@ impl Manifest {
     fn new(master: PersonalMaster, backup: BTreeMap<PathBuf, Snapshot>) -> Self {
         Self {
             master,
+            skill_share_undo: BTreeMap::new(),
+            skill_keep_only: BTreeSet::new(),
+            skill_share_reasons: BTreeMap::new(),
             personal_rule_origins: Vec::new(),
             personal_rule_history: Vec::new(),
+            bring_in_rule_undo: None,
             personal_rule_journal: None,
             page_rules: Default::default(),
             how_i_work_heading_kept: false,
@@ -2334,6 +2852,7 @@ impl Manifest {
             flowed_skill_updates: Vec::new(),
             sent_tool_changes: Vec::new(),
             kept_share_rules: BTreeSet::new(),
+            kept_shared_duplicates: BTreeMap::new(),
             credentials: CredentialLocations::default(),
             keys: key_shares::KeyState::default(),
         }
@@ -2831,6 +3350,14 @@ impl Setup {
         let manifest = self.adoptable_manifest()?;
         let mut adoption =
             self.discover_adoption_of(manifest.as_ref(), only_tool.map(|(tool, _)| tool))?;
+        let bring_in_notes = if only_tool.is_none() {
+            apply_brought_in_rule_defaults(&mut adoption, manifest.as_ref(), &self.home)?
+        } else {
+            BroughtInRuleNotes::default()
+        };
+        if only_tool.is_none() {
+            reproject_brought_in_rule_files(&mut adoption, &self.home)?;
+        }
         self.stage_adoption(&mut adoption, &render_rule, render_skills)?;
         if let Some((tool, generated)) = only_tool {
             // The plan shows, and its approval binds, the file exactly as the
@@ -2849,6 +3376,7 @@ impl Setup {
             return Ok(plan);
         }
         let mut plan = adoption_plan(&adoption)?;
+        append_brought_in_rule_notes(&mut plan, &bring_in_notes);
         wenlan_core::rulesync_personal::shorten_read_when_needed_pointers(&mut plan, &self.home);
         if adoption.overlays.is_empty()
             && plan.files.is_empty()
@@ -2922,7 +3450,19 @@ impl Setup {
         let _lock = self.lock()?;
         let manifest = self.adoptable_manifest()?;
         let mut adoption = self.discover_adoption_of(manifest.as_ref(), only_tool)?;
-        let sources = adoption_token(&adoption)?;
+        let raw_master = PersonalMaster::new(&adoption);
+        let previous_master = manifest.as_ref().map(|manifest| manifest.master.clone());
+        // Bind the source recheck to the files as discovered, before the
+        // derived share-by-default decision changes the adoption payload.
+        let source_token = adoption_token(&adoption)?;
+        let bring_in_notes = if only_tool.is_none() {
+            apply_brought_in_rule_defaults(&mut adoption, manifest.as_ref(), &self.home)?
+        } else {
+            BroughtInRuleNotes::default()
+        };
+        if only_tool.is_none() {
+            reproject_brought_in_rule_files(&mut adoption, &self.home)?;
+        }
         self.stage_adoption(&mut adoption, &render_rule, render_skills)?;
         // The one tool's file as previewed, generated part included. The
         // token check below refuses it if that changed since the preview.
@@ -2982,11 +3522,26 @@ impl Setup {
         } else {
             verify_adoption_token(
                 &self.discover_adoption_of(manifest.as_ref(), only_tool)?,
-                &sources,
+                &source_token,
             )
             .context("the source changed during rendering")?;
             let master = PersonalMaster::new(&adoption);
-            self.apply_adoption(&root, adoption, master, rule_kinds, generated)?
+            let undo_baseline = bring_in_notes.moved().then(|| {
+                if let Some(mut previous) = previous_master {
+                    extend_personal_master(&mut previous, raw_master);
+                    previous
+                } else {
+                    raw_master
+                }
+            });
+            self.apply_adoption(
+                &root,
+                adoption,
+                master,
+                rule_kinds,
+                generated,
+                undo_baseline,
+            )?
         };
         result.kept_in_place = kept_in_place;
         if let Some(settings) = settings.filter(|_| result.blocked.is_empty()) {
@@ -3196,6 +3751,7 @@ impl Setup {
         master: PersonalMaster,
         mut rule_kinds: BTreeMap<PathBuf, Kind>,
         generated: &crate::skill_grow::ToolFileLines,
+        undo_baseline: Option<PersonalMaster>,
     ) -> Result<RulesSyncReport> {
         let mut operations = Vec::new();
         let rules: BTreeMap<_, _> = PERSONAL_TARGETS
@@ -3321,6 +3877,7 @@ impl Setup {
         operations.sort_by_key(|op| {
             std::cmp::Reverse(links.get(&op.path).map_or(0, |link| link.symlink_hops()))
         });
+        let imported_tools = master.overlays.keys().cloned().collect::<Vec<_>>();
         let (mut manifest, extension) = if let Some(mut manifest) = existing {
             self.recover(root, &mut manifest)?;
             for op in &operations {
@@ -3474,6 +4031,38 @@ impl Setup {
             personal_settings::enroll(&mut manifest, settings);
             personal_rules::checkpoint_master_change(self, &mut manifest, before_extension, false)?;
         }
+        if let Some(undo_baseline) = undo_baseline {
+            let mut before_share = manifest.clone();
+            before_share.master = undo_baseline;
+            personal_rules::checkpoint_bring_in_share(self, &mut manifest, before_share)?;
+            let history = &manifest.personal_rule_history;
+            ensure!(
+                history.len() >= 2,
+                "Bring in could not save its Undo point."
+            );
+            let previous_version = history[history.len() - 2].clone();
+            let current_version = history[history.len() - 1].clone();
+            manifest.bring_in_rule_undo = Some(BringInRuleUndo {
+                previous_version: previous_version.clone(),
+                current_version,
+            });
+            self.save(&manifest)?;
+            result.bring_in_undo_id = Some(previous_version);
+        }
+        for tool in imported_tools {
+            if let Some(overlay) = manifest.master.overlays.get(&tool) {
+                let repeated =
+                    rulesync_layers::repeated_shared_rule_keys(overlay, &manifest.master.shared);
+                if !repeated.is_empty() {
+                    manifest
+                        .kept_shared_duplicates
+                        .entry(tool)
+                        .or_default()
+                        .extend(repeated);
+                }
+            }
+        }
+        self.save(&manifest)?;
         if skipped_skills {
             result
                 .message
@@ -4748,6 +5337,7 @@ impl Setup {
         caller: SyncCaller,
     ) -> Result<RulesSyncReport> {
         ensure!(manifest.adopted, "finish restoring the local setup first");
+        self.cleanup_repeated_shared_lines(manifest)?;
         let generated = &manifest
             .page_rules
             .legacy_rules(&manifest.master.shared, generated);
@@ -4781,6 +5371,38 @@ impl Setup {
         result.blocked.extend(checkouts.blocked);
         result.blocked_codes.extend(checkouts.blocked_codes);
         Ok(result)
+    }
+
+    fn cleanup_repeated_shared_lines(&self, manifest: &mut Manifest) -> Result<()> {
+        // A tool's own rule lines can repeat a shared instruction after
+        // formatting changes such as a different bullet or spacing. Remove
+        // only those personal lines and journal the master update so the
+        // existing rule history can restore it in one step.
+        let mut next = manifest.master.clone();
+        let mut changed = false;
+        for (target, overlay) in &mut next.overlays {
+            let kept = manifest
+                .kept_shared_duplicates
+                .get(target)
+                .cloned()
+                .unwrap_or_default();
+            let cleaned = rulesync_layers::remove_repeated_shared_lines(
+                overlay,
+                &manifest.master.shared,
+                &kept,
+            )?;
+            changed |= cleaned != *overlay;
+            *overlay = cleaned;
+        }
+        if changed {
+            if let Some(update) =
+                personal_rules::stage_master_cleanup_history(self, manifest, next)?
+            {
+                update.commit(manifest);
+                self.save(manifest)?;
+            }
+        }
+        Ok(())
     }
 
     fn sync_member_files<R, S>(
@@ -5072,6 +5694,7 @@ impl Setup {
             manifest.adopted,
             "the previous adoption stopped early. Restore it first"
         );
+        self.cleanup_repeated_shared_lines(manifest)?;
         let mut result = report("Checked the local tool setup");
         if self.finish_legacy_rule_import(manifest)? {
             return Ok(result);
@@ -6961,6 +7584,14 @@ fn registry_removals(
 }
 
 fn extend_personal_master(master: &mut PersonalMaster, added: PersonalMaster) {
+    // Additional-tool discovery starts with the saved shared rules. Bring in
+    // may append portable lines from that tool, so carry the extended prefix
+    // into the existing master instead of dropping those new lines.
+    if added.shared.contains(&master.shared) {
+        master.shared = added.shared.clone();
+    } else if !added.shared.is_empty() {
+        master.shared = wenlan_core::rulesync_personal::join_text(&master.shared, &added.shared);
+    }
     for tool in added.overlays.keys() {
         master.unenrolled_overlays.remove(tool);
         master.kept_own_rule_files.remove(tool);
@@ -8620,6 +9251,7 @@ fn record_rule_edit(setup: &Setup, manifest: &mut Manifest, draft: &Draft) -> Re
     let authored =
         restore_rules::AuthoredRules::for_tool_edit(manifest, &draft.path, &draft.current)?;
     let before = manifest.clone();
+    manifest.kept_shared_duplicates.remove(&target);
     manifest.master.overlays.insert(target.clone(), overlay);
     manifest
         .delivered
@@ -9014,6 +9646,7 @@ fn accept_tool_edit(manifest: &mut Manifest, draft: &Draft) -> Result<()> {
             edited,
         },
     );
+    manifest.kept_shared_duplicates.remove(target);
     delivery.observe(draft.current.clone());
     if let Some(authored) = authored {
         manifest.authored_rules.insert(draft.path.clone(), authored);
@@ -9042,6 +9675,7 @@ pub(crate) fn report(message: &str) -> RulesSyncReport {
         kept_in_place: Vec::new(),
         proposals: Vec::new(),
         message: message.into(),
+        bring_in_undo_id: None,
     }
 }
 
@@ -9734,7 +10368,7 @@ mod tests {
             let master = PersonalMaster::new(&adoption);
             let root = self.setup.home_files().unwrap();
             self.setup
-                .apply_adoption(&root, adoption, master, BTreeMap::new(), &generated)
+                .apply_adoption(&root, adoption, master, BTreeMap::new(), &generated, None)
                 .unwrap()
         }
 
@@ -14318,7 +14952,7 @@ mod tests {
         let report = f.sync_with("");
         assert!(report
             .message
-            .contains("Additional tools available: Cursor"));
+            .contains("Additional tools available: Cursor."));
         assert!(report
             .message
             .contains("Found 1 additional command or subagent file"));
@@ -14656,6 +15290,7 @@ mod tests {
                     master,
                     BTreeMap::new(),
                     &crate::skill_grow::ToolFileLines::nothing_generated(),
+                    None,
                 )
                 .unwrap();
         }
@@ -14878,7 +15513,14 @@ mod tests {
         assert_eq!(f.text(skill), original_skill);
         let extended = f.setup.load().unwrap().unwrap();
         assert_eq!(extended.master.overlays.len(), 3);
-        assert_eq!(extended.master.overlays["cursor"], original_cursor);
+        assert_eq!(extended.master.overlays["cursor"], "Cursor only.\r\n");
+        assert!(
+            extended.master.shared.contains("No final newline."),
+            "shared={:?}, cursor={:?}",
+            extended.master.shared,
+            extended.master.overlays["cursor"]
+        );
+        assert_eq!(f.text(cursor).matches("No final newline.").count(), 1);
         for (path, backup) in &old.backup {
             assert_eq!(&extended.backup[path], backup);
             assert_eq!(
@@ -14893,10 +15535,7 @@ mod tests {
             .message
             .contains("Additional tools available"));
 
-        f.write(
-            cursor,
-            &format!("{}\nCursor edit to keep.\n", f.text(cursor)),
-        );
+        f.write(cursor, &format!("{}Cursor edit to keep.\n", f.text(cursor)));
         let pending = f.sync_with("");
         let [card] = pending.proposals.as_slice() else {
             panic!("expected one Cursor proposal, got {pending:?}");
@@ -15111,7 +15750,7 @@ mod tests {
     }
 
     #[test]
-    fn rulesync_added_tool_receives_saved_shared_rules_and_keeps_its_own_edits() {
+    fn ux_skill_51_added_tool_shares_a_portable_rule_and_keeps_its_own_edits() {
         let f = Fixture::new();
         f.adopt_from_plan();
         let cursor = ".cursor/AGENTS.md";
@@ -15134,14 +15773,14 @@ mod tests {
             "{}",
             f.text(cursor)
         );
-        assert_eq!(f.setup.load().unwrap().unwrap().master.shared, SHARED);
+        assert_eq!(f.setup.load().unwrap().unwrap().master.shared, harness);
         let report = f.sync_with("");
         assert!(
             report.blocked.is_empty() && report.proposals.is_empty(),
             "{report:?}"
         );
         for path in [CLAUDE, CODEX] {
-            assert!(!f.text(path).contains(later_rule), "{path}");
+            assert_eq!(f.text(path).matches(later_rule).count(), 1, "{path}");
         }
         assert_eq!(f.text(".agents/AGENTS.md"), harness);
     }
@@ -16682,7 +17321,10 @@ mod tests {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         f.write(gemini, original);
         std::os::unix::fs::symlink(link, &path).unwrap();
-        let plan = wenlan_core::rulesync_personal::plan_adoption(&f.setup.home).unwrap();
+        let plan = f
+            .setup
+            .preview_adoption_using(fixture_rule_renderer, fixture_skill_renderer)
+            .unwrap();
         let adopted = f
             .setup
             .adopt_using(&plan.token, fixture_rule_renderer, fixture_skill_renderer)
@@ -16690,7 +17332,9 @@ mod tests {
         assert!(!adopted.written.iter().any(|value| value == gemini));
         assert!(adopted.written.iter().any(|value| value == antigravity));
         assert_eq!(f.text(gemini), original);
-        assert_eq!(f.text(antigravity), original);
+        assert!(f.text(antigravity).contains(original));
+        assert!(f.text(antigravity).contains("# Shared"));
+        assert!(f.text(antigravity).contains("One rule."));
         assert!(!fs::symlink_metadata(&path).unwrap().is_symlink());
         assert!(f.setup.restore().unwrap().blocked.is_empty());
         assert_eq!(f.text(gemini), original);
@@ -17935,6 +18579,7 @@ mod tests {
                             master,
                             BTreeMap::new(),
                             &crate::skill_grow::ToolFileLines::nothing_generated(),
+                            None,
                         )
                         .is_err(),
                     "adopted a stale referent: {changed}, mode only: {change_mode}"
@@ -17998,6 +18643,7 @@ mod tests {
                     master,
                     BTreeMap::new(),
                     &crate::skill_grow::ToolFileLines::nothing_generated(),
+                    None,
                 )
                 .unwrap();
         }
@@ -18557,6 +19203,7 @@ mod tests {
                 master,
                 BTreeMap::new(),
                 &crate::skill_grow::ToolFileLines::nothing_generated(),
+                None,
             )
             .unwrap();
         panic!("the injected process exit was not reached");

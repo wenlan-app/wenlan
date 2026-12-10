@@ -1516,6 +1516,7 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
   // Adoption verifies the desktop's canonical local tool home against the daemon.
   rules_setup_adopt_preview: async () => { throw unsupportedWebCommand("rules_setup_adopt_preview"); },
   rules_setup_adopt: async () => { throw unsupportedWebCommand("rules_setup_adopt"); },
+  rules_setup_undo_bring_in: (a) => post(`/api/rules/personal/history/${enc(String(a.previousVersion))}/undo-bring-in`, {}, AS_PERSON),
   rules_setup_use_shared_again_preview: async () => { throw unsupportedWebCommand("rules_setup_use_shared_again_preview"); },
   rules_setup_use_shared_again: async () => { throw unsupportedWebCommand("rules_setup_use_shared_again"); },
   rules_setup_restore: () => post("/api/rules/setup/restore", {}, AS_PERSON),
@@ -1524,6 +1525,9 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
   rules_setup_review_list: () => get("/api/rules/setup/review?with_also=true", AS_PERSON),
   rules_setup_personal_overview: () => get("/api/rules/personal/overview", AS_PERSON),
   rules_setup_held_skills: () => get("/api/rules/personal/skills", AS_PERSON),
+  rules_setup_share_skill: (a) => post("/api/skills/registry/share", { name: a.name }, AS_PERSON),
+  rules_setup_undo_share_skill: (a) => post("/api/skills/registry/share/undo", { name: a.name }, AS_PERSON),
+  rules_setup_dismiss_share_skill: (a) => post("/api/skills/registry/share/dismiss", { name: a.name }, AS_PERSON),
   rules_setup_skill_review: (a) => post("/api/skills/registry/review", a.request, AS_PERSON),
   rules_setup_settings_apply: (a) => post("/api/rules/setup/settings/apply", { token: a.token }, AS_PERSON),
   rules_setup_dismiss_update: (a) => post("/api/rules/setup/review/dismiss-update", { id: a.id }, AS_PERSON),

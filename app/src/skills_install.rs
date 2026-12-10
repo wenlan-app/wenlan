@@ -13,6 +13,7 @@
 //! its stand-ins and never into the user's real tool folders.
 
 use crate::mcp_config::Reading;
+use std::collections::BTreeMap;
 use std::fmt;
 use std::path::{Component, Path, PathBuf};
 
@@ -150,6 +151,149 @@ pub(crate) fn skills_reading(
         exists,
         crate::agent_skills_bundle::FILES,
     )
+}
+
+/// Detach only exact, unchanged copies of skills supplied by Claude Code or
+/// Codex's enabled Wenlan plugin. A managed marker alone is not proof: the
+/// entire directory must still match the authoritative bundle byte for byte.
+/// Unknown files, symlinks, edits, and unreadable paths are left untouched.
+pub(crate) fn remove_exact_plugin_duplicates(skills_dir: &Path) {
+    remove_exact_plugin_duplicates_from(skills_dir, crate::agent_skills_bundle::FILES);
+}
+
+pub(crate) fn reconcile_plugin_duplicates_if_enabled(
+    client_type: &str,
+    plugin_enabled: Reading,
+    skills_dir: &Path,
+) {
+    if matches!(client_type, "claude_code" | "codex_cli") && plugin_enabled == Reading::Yes {
+        remove_exact_plugin_duplicates(skills_dir);
+    }
+}
+
+fn remove_exact_plugin_duplicates_from(skills_dir: &Path, files: &[(&str, &str)]) {
+    let Some(dir_text) = skills_dir.to_str() else {
+        return;
+    };
+    let placeholder = if cfg!(windows) {
+        dir_text.replace('\\', "/")
+    } else {
+        dir_text.to_string()
+    };
+    let mut expected: BTreeMap<String, BTreeMap<PathBuf, Option<Vec<u8>>>> = BTreeMap::new();
+    for (path, contents) in files {
+        let Ok(relative) = bundle_relative_path(path) else {
+            return;
+        };
+        let Some((skill, _)) = path.split_once('/') else {
+            return;
+        };
+        let tree = expected.entry(skill.to_string()).or_default();
+        let mut parent = relative.parent();
+        while let Some(path) = parent.filter(|path| !path.as_os_str().is_empty()) {
+            tree.insert(path.to_path_buf(), None);
+            parent = path.parent();
+        }
+        tree.insert(
+            relative,
+            Some(
+                contents
+                    .replace(SKILLS_DIR_PLACEHOLDER, &placeholder)
+                    .into_bytes(),
+            ),
+        );
+    }
+    for (skill, expected_files) in expected {
+        let folder = skills_dir.join(&skill);
+        if !exact_managed_copy(&folder, &expected_files) {
+            continue;
+        }
+        // Keep the detached tree outside the tool's skills directory. An open
+        // file handle can still modify it after any exactness check, so even a
+        // second check cannot make recursive deletion safe.
+        let Some(parent) = skills_dir.parent() else {
+            continue;
+        };
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |duration| duration.as_nanos());
+        let quarantine = parent.join(format!(
+            ".wenlan-plugin-duplicate-{}-{nonce}-{skill}",
+            std::process::id()
+        ));
+        if std::fs::create_dir(&quarantine).is_err() {
+            continue;
+        }
+        let aside = quarantine.join(&skill);
+        if let Err(error) = std::fs::rename(&folder, &aside) {
+            log::warn!(
+                "[skills] could not isolate plugin duplicate {}: {error}",
+                folder.display()
+            );
+            let _ = std::fs::remove_dir(&quarantine);
+            continue;
+        }
+        if !exact_managed_copy(&aside, &expected_files) {
+            if !folder.exists() && std::fs::rename(&aside, &folder).is_ok() {
+                let _ = std::fs::remove_dir(&quarantine);
+            } else {
+                log::warn!(
+                    "[skills] changed plugin duplicate kept at {}",
+                    aside.display()
+                );
+            }
+        }
+    }
+}
+
+fn exact_managed_copy(folder: &Path, expected: &BTreeMap<PathBuf, Option<Vec<u8>>>) -> bool {
+    let Ok(metadata) = std::fs::symlink_metadata(folder) else {
+        return false;
+    };
+    let Ok(marker) = std::fs::symlink_metadata(folder.join(MANAGED_MARKER)) else {
+        return false;
+    };
+    if !metadata.file_type().is_dir() || !marker.file_type().is_file() {
+        return false;
+    }
+    let mut actual = BTreeMap::new();
+    if collect_regular_files(folder, folder, &mut actual).is_err() {
+        return false;
+    }
+    actual.remove(Path::new(MANAGED_MARKER));
+    &actual == expected
+}
+
+fn collect_regular_files(
+    root: &Path,
+    dir: &Path,
+    files: &mut BTreeMap<PathBuf, Option<Vec<u8>>>,
+) -> std::io::Result<()> {
+    for entry in std::fs::read_dir(dir)? {
+        let entry = entry?;
+        let path = entry.path();
+        let metadata = std::fs::symlink_metadata(&path)?;
+        if metadata.file_type().is_symlink() {
+            return Err(std::io::Error::other("symlink in managed skill"));
+        }
+        if metadata.is_dir() {
+            let relative = path
+                .strip_prefix(root)
+                .expect("path is below root")
+                .to_path_buf();
+            files.insert(relative, None);
+            collect_regular_files(root, &path, files)?;
+        } else if metadata.is_file() {
+            let relative = path
+                .strip_prefix(root)
+                .expect("path is below root")
+                .to_path_buf();
+            files.insert(relative, Some(std::fs::read(path)?));
+        } else {
+            return Err(std::io::Error::other("special file in managed skill"));
+        }
+    }
+    Ok(())
 }
 
 fn skills_reading_for(
@@ -621,6 +765,113 @@ mod tests {
             "v2"
         );
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
+    }
+
+    #[test]
+    fn ux_skill_42_plugin_reconciliation_removes_only_an_exact_managed_copy() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join(".claude").join("skills");
+        install_skills_into(&dir, BUNDLE, "old-version").unwrap();
+        let unrelated = dir.join("my-skill");
+        std::fs::create_dir_all(&unrelated).unwrap();
+        std::fs::write(unrelated.join("SKILL.md"), "mine").unwrap();
+
+        remove_exact_plugin_duplicates_from(&dir, BUNDLE);
+
+        assert!(!dir.join("wenlan").exists());
+        assert!(!dir.join("wenlan-brief").exists());
+        assert_eq!(
+            std::fs::read_to_string(unrelated.join("SKILL.md")).unwrap(),
+            "mine"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn ux_skill_42_plugin_reconciliation_preserves_edit_through_open_handle() {
+        use std::io::{Seek, SeekFrom, Write};
+
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join(".claude").join("skills");
+        install_skills_into(&dir, BUNDLE, "old-version").unwrap();
+        let mut open = std::fs::OpenOptions::new()
+            .write(true)
+            .open(dir.join("wenlan").join("SKILL.md"))
+            .unwrap();
+
+        remove_exact_plugin_duplicates_from(&dir, BUNDLE);
+        open.seek(SeekFrom::End(0)).unwrap();
+        open.write_all(b"concurrent user edit").unwrap();
+        assert!(!dir.join("wenlan").exists());
+        let preserved = std::fs::read_dir(dir.parent().unwrap())
+            .unwrap()
+            .filter_map(Result::ok)
+            .map(|entry| entry.path().join("wenlan").join("SKILL.md"))
+            .filter_map(|path| std::fs::read(path).ok())
+            .any(|contents| contents.ends_with(b"concurrent user edit"));
+        assert!(
+            preserved,
+            "an edit through an open handle must remain reachable"
+        );
+    }
+
+    #[test]
+    fn ux_skill_42_plugin_reconciliation_runs_only_for_a_measured_enabled_plugin() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join(".claude").join("skills");
+        install_skills_into(&dir, BUNDLE, "old-version").unwrap();
+
+        reconcile_plugin_duplicates_if_enabled("claude_code", Reading::No, &dir);
+        assert!(dir.join("wenlan").exists());
+        reconcile_plugin_duplicates_if_enabled("claude_code", Reading::Yes, &dir);
+        assert!(!dir.join("wenlan").exists());
+
+        install_skills_into(&dir, BUNDLE, "old-version").unwrap();
+        reconcile_plugin_duplicates_if_enabled("cursor", Reading::Yes, &dir);
+        assert!(dir.join("wenlan").exists());
+    }
+
+    #[test]
+    fn ux_skill_42_plugin_reconciliation_keeps_modified_and_extra_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join(".codex").join("skills");
+        install_skills_into(&dir, BUNDLE, "old-version").unwrap();
+        std::fs::write(dir.join("wenlan").join("SKILL.md"), "user edit").unwrap();
+        std::fs::write(dir.join("wenlan-brief").join("notes.txt"), "user file").unwrap();
+
+        remove_exact_plugin_duplicates_from(&dir, BUNDLE);
+
+        assert_eq!(
+            std::fs::read_to_string(dir.join("wenlan").join("SKILL.md")).unwrap(),
+            "user edit"
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir.join("wenlan-brief").join("notes.txt")).unwrap(),
+            "user file"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn ux_skill_42_plugin_reconciliation_keeps_symlinked_copy() {
+        use std::os::unix::fs::symlink;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join(".claude").join("skills");
+        install_skills_into(&dir, BUNDLE, "old-version").unwrap();
+        let external = tmp.path().join("external.txt");
+        std::fs::write(&external, "outside").unwrap();
+        std::fs::remove_file(dir.join("wenlan").join("references").join("wiki.md")).unwrap();
+        symlink(
+            &external,
+            dir.join("wenlan").join("references").join("wiki.md"),
+        )
+        .unwrap();
+
+        remove_exact_plugin_duplicates_from(&dir, BUNDLE);
+
+        assert!(dir.join("wenlan").exists());
+        assert_eq!(std::fs::read_to_string(external).unwrap(), "outside");
     }
 
     #[test]

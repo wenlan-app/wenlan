@@ -44,6 +44,12 @@ fn builtin_skill() -> HeldSkillSummary {
         version: format!("{:x}", hash.finalize())[..16].to_owned(),
         last_suggestion: None,
         delivered: None,
+        // This web-only helper is not delivered to the person's AI tools.
+        // Keep the daemon's personal shared count unchanged when it is added.
+        shared: false,
+        reason: None,
+        only_tool_id: None,
+        only_tool: None,
     }
 }
 
@@ -119,7 +125,22 @@ impl WenlanMcpServer {
                     {
                         list.skills.push(builtin_skill());
                     }
-                    query_success(list)
+                    let notices = list
+                        .auto_shared
+                        .iter()
+                        .map(|receipt| {
+                            if receipt.complete {
+                                format!("Now in every tool: {}. Undo in Wenlan or run `wenlan skills undo-share {}` in your own terminal.", receipt.name, receipt.name)
+                            } else {
+                                format!("Only reached some tools: {}. {} Undo in Wenlan or run `wenlan skills undo-share {}` in your own terminal.", receipt.name, receipt.reason.as_deref().unwrap_or("Check the Skills page for details."), receipt.name)
+                            }
+                        })
+                        .collect::<Vec<_>>();
+                    let mut result = query_success(list)?;
+                    for notice in notices {
+                        result.content.push(rmcp::model::ContentBlock::text(notice));
+                    }
+                    Ok(result)
                 }
                 Err(error) => Ok(CallToolResult::error(vec![
                     rmcp::model::ContentBlock::text(refusal_text(error)),

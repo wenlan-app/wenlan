@@ -969,6 +969,16 @@ pub fn run() {
         ))
         .manage(tray_panel::TrayPanelState::default())
         .setup(|app| {
+            // Remove only unchanged legacy skill copies when Claude Code or
+            // Codex already has Wenlan's plugin enabled. Keep disk inspection
+            // off the startup thread; config reads and exact-copy checks are
+            // best-effort housekeeping.
+            if let Err(error) = std::thread::Builder::new()
+                .name("plugin-skill-dedupe".into())
+                .spawn(crate::plugin_install::reconcile_enabled_plugin_duplicates)
+            {
+                log::warn!("[skills] could not start plugin duplicate cleanup: {error}");
+            }
             // Held until the app exits, so the standalone tray can yield to it.
             // Never unlink the lock: another process may already have it open.
             let root = wenlan_core::config::data_root();
@@ -1837,6 +1847,7 @@ pub fn run() {
             search::rules_setup_status,
             search::rules_setup_adopt_preview,
             search::rules_setup_adopt,
+            search::rules_setup_undo_bring_in,
             search::rules_setup_use_shared_again_preview,
             search::rules_setup_use_shared_again,
             search::rules_setup_restore,
@@ -1845,6 +1856,9 @@ pub fn run() {
             search::rules_setup_review_list,
             search::rules_setup_personal_overview,
             search::rules_setup_held_skills,
+            search::rules_setup_share_skill,
+            search::rules_setup_undo_share_skill,
+            search::rules_setup_dismiss_share_skill,
             search::rules_setup_apply_personal_plan,
             search::rules_setup_decline_page_merge,
             search::rules_setup_skill_review,

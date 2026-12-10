@@ -1291,6 +1291,30 @@ impl WenlanClient {
         self.get_json("/api/skills/registry/installed", true).await
     }
 
+    /// GET /api/rules/personal/skills — every skill an AI tool can read.
+    pub async fn held_skills(&self) -> Result<wenlan_types::held_skills::HeldSkillsList> {
+        if self.is_local() && !self.names_an_agent() && self.session().is_none() {
+            self.get_local_as_person("/api/rules/personal/skills").await
+        } else {
+            self.get_json("/api/rules/personal/skills", false).await
+        }
+    }
+
+    pub async fn undo_skill_share(
+        &self,
+        name: &str,
+    ) -> Result<wenlan_types::skill_registry::SkillShareUndoResult> {
+        self.post_json_as_person(
+            "/api/skills/registry/share/undo",
+            &wenlan_types::skill_registry::SkillShareUndoRequest {
+                name: name.to_owned(),
+            },
+            None,
+            true,
+        )
+        .await
+    }
+
     /// GET /api/skills/registry/search — skills.sh results with their checks.
     pub async fn search_skills(
         &self,

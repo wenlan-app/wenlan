@@ -2332,7 +2332,9 @@ and wait for evidence that people need them.
   rows in the one list under it (UX-SKILL-25); with nothing waiting the pill
   and the list are gone and the line reads only "Used by 8 tools". Pressing
   the line shows each tool's chip and the last background check. The line
-  counts only managed tools. A tool that needs the person is no row of its
+  counts only managed tools. On Skills, the Shared count comes from the
+  daemon's readback of skills present in every managed tool; withheld or
+  failed deliveries do not count. A tool that needs the person is no row of its
   own: its waiting change is a row of the list, and a tool with no card to
   answer gets a row only when its rules file is held as it is (a link, a key,
   unreadable), with the reason and its one step. A tool not managed yet is no
@@ -3229,11 +3231,13 @@ and wait for evidence that people need them.
   Tests named `ux_skill_41_*`.
 - **UX-SKILL-42** `shipped` The Skills page is built like the Rules page.
   Rules, skills and plugins are shared across every tool by default; one is
-  tool-specific only when needed and with a stated reason.
+  tool-specific only when needed and with a stated reason shown on its tile.
   Its header reads "Skills · 37" (the count the sidebar shows) with New and
   "⋯" (Bring in, Restore). Under it the same status line: the tools' logos,
   "Used by 8 tools" and a pill "N need you" that counts exactly the rows of
-  the one list under it, with no tool rows and no banner. The list holds only
+  the one list under it, with no tool rows and no banner. The shared count is
+  based on skills the daemon confirms are present in every managed tool's
+  folder; a withheld or failed delivery does not count as shared. The list holds only
   what waits on skills, moved off Rules: a new skill (UX-SKILL-16), a tool's
   edit of a skill, command or agent ("Claude Code changed the skill Harness
   retro"; "The command Standup is missing from Claude Code" only when the daemon says the
@@ -3275,7 +3279,10 @@ and wait for evidence that people need them.
   "last30days is in Wenlan now." when Wenlan cannot see the tools' folders. While the tools are not managed by
   Wenlan yet, the tile has no button. A skill Wenlan already holds that sits
   in one tool only ("Only in Codex") carries the same Use in all tools, with
-  the same press and the same sentence after it; a tile whose skill waits for
+  the same press and the same sentence after it; when sharing succeeds,
+  the line says "Now in every tool" and offers one-step Undo, which restores
+  the prior one-tool state and remembers Keep in <tool> only. Every non-shared
+  tile states why it is limited to that tool or tools. A tile whose skill waits for
   an answer, sits in two or more tools, or was saved for one tool, has no such
   button. That press copies the skill to the tools that lack it as the same
   skill (Wenlan holds it once, the original folder is only read, and a later
@@ -3572,6 +3579,15 @@ and wait for evidence that people need them.
   thing differently, something that runs or holds a key, a delete, and a
   first skill from a new author), 2026-12-09.
   Tests named `ux_skill_50_*`.
+
+- **UX-SKILL-51** `shipped` Bring in moves portable rules from a tool's own
+  rules file into shared rules by default. Rules that name a tool, require
+  keeping a Markdown/import block together, or that the person chose to keep
+  only in that tool stay there; the Bring in preview says why. On first Bring
+  in, history retains the original tool-only rules and the Rules page offers a
+  one-step Undo. Undo restores those lines to the source tool and removes them
+  from other rendered tool files. It refuses if the rules changed after Bring
+  in. Tests named `ux_skill_51_*`.
 
 ## From the terminal
 

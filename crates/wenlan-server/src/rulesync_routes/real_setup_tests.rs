@@ -609,7 +609,7 @@ fn real_setup_a_brought_in_file_keeps_no_team_section_as_its_own() {
         let root = fixture.setup.home_files().unwrap();
         fixture
             .setup
-            .apply_adoption(&root, adoption, master, BTreeMap::new(), &lines)
+            .apply_adoption(&root, adoption, master, BTreeMap::new(), &lines, None)
             .expect_err("a changed team part is refused")
     };
     assert!(

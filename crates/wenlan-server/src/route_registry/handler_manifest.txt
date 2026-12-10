@@ -435,6 +435,7 @@ main|post|/api/rules/personal/ai-tool/answer|wenlan_server::rulesync_routes::per
 main|get|/api/rules/personal/history|wenlan_server::rulesync_routes::personal_rules::history
 main|get|/api/rules/personal/history/{id}|wenlan_server::rulesync_routes::personal_rules::history_version
 main|post|/api/rules/personal/history/{id}/propose|wenlan_server::rulesync_routes::personal_rules::propose_restore
+main|post|/api/rules/personal/history/{id}/undo-bring-in|wenlan_server::rulesync_routes::personal_rules::undo_bring_in
 main|get|/api/rules/setup/review|wenlan_server::rulesync_routes::review_list::list
 main|post|/api/rules/setup/review/dismiss-update|wenlan_server::rulesync_routes::review_list::dismiss_update
 main|post|/api/rules/setup/review/update-plan|wenlan_server::rulesync_routes::skill_update::plan
@@ -469,6 +470,9 @@ main|get|/api/skills/registry/preview|wenlan_server::skill_registry_routes::hand
 main|get|/api/skills/registry/installed|wenlan_server::skill_registry_routes::handle_registry_installed
 main|get|/api/skills/registry/local|wenlan_server::skill_registry_routes::handle_registry_scan_local
 main|post|/api/skills/registry/import|wenlan_server::skill_registry_routes::handle_registry_import_local
+main|post|/api/skills/registry/share|wenlan_server::skill_registry_routes::handle_registry_share
+main|post|/api/skills/registry/share/undo|wenlan_server::skill_registry_routes::handle_registry_share_undo
+main|post|/api/skills/registry/share/dismiss|wenlan_server::skill_registry_routes::handle_registry_share_dismiss
 main|post|/api/skills/registry/install|wenlan_server::skill_registry_routes::handle_registry_install
 main|post|/api/skills/registry/remove|wenlan_server::skill_registry_routes::handle_registry_remove
 main|post|/api/person/browser-pass|wenlan_server::person_key::handle_browser_pass

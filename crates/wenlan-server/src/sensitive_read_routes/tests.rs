@@ -135,6 +135,10 @@ fn canonical_matrix_freezes_exact_global_and_scoped_keys() {
         (Method::Get, "/api/rules/personal/history"),
         (Method::Get, "/api/rules/personal/history/{id}"),
         (Method::Post, "/api/rules/personal/history/{id}/propose"),
+        (
+            Method::Post,
+            "/api/rules/personal/history/{id}/undo-bring-in",
+        ),
         (Method::Get, "/api/rules/setup/review"),
         (Method::Post, "/api/rules/setup/review/dismiss-update"),
         (Method::Post, "/api/rules/setup/review/update-plan"),

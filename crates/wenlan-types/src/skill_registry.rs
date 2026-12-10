@@ -248,6 +248,37 @@ pub struct SkillRemoveRequest {
     pub name: String,
 }
 
+/// Share a skill held in one personal tool with the other enabled tools.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SkillShareRequest {
+    pub name: String,
+}
+
+/// A share action reports only tools whose folders were read back after the
+/// write completed.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SkillShareResult {
+    pub name: String,
+    pub tools: Vec<String>,
+}
+
+/// Undo a one-skill share and remember the original tool-only choice.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SkillShareUndoRequest {
+    pub name: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SkillShareUndoResult {
+    pub name: String,
+    pub kept_only_tool_id: String,
+    pub kept_only_tool: String,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
