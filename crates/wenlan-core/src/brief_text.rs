@@ -658,11 +658,11 @@ fn clean_sentence(body: &str, trim_all: bool) -> Option<String> {
     // "Note: PR #12 merged." must not shrink to a bare label "Note.".
     if !trim_all && kept_clauses.len() == 1 {
         let index = kept_clauses[0];
-        let one_word = clauses[index].text.split_whitespace().count() == 1;
+        // Any label, one word or several ("Open question: …"), keeps its body.
         let label = clauses
             .get(index + 1)
             .is_some_and(|c| c.lead.starts_with(':'));
-        if one_word && label {
+        if label {
             return Some(String::new());
         }
     }

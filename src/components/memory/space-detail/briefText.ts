@@ -384,8 +384,8 @@ function cleanSentence(body: string, trimAll: boolean): string | null {
   // "Note: PR #12 merged." must not shrink to a bare label "Note.".
   if (!trimAll && keptClauses.length === 1) {
     const index = keptClauses[0] as number;
-    const oneWord = (clauses[index] as Clause).text.split(/\s+/).filter(Boolean).length === 1;
-    if (oneWord && clauses[index + 1]?.lead.startsWith(":")) return "";
+    // Any label, one word or several ("Open question: …"), keeps its body.
+    if (clauses[index + 1]?.lead.startsWith(":")) return "";
   }
   out += ")".repeat(open.n);
   return out.split(/\s+/).filter(Boolean).join(" ").replace(/ ,/g, ",");

@@ -27,6 +27,7 @@
   ["在PR 1590里修好了。", "在PR 1590里修好了。"],
   ["修了#1588的问题。", "修了#1588的问题。"],
   ["Note: PR #12 merged.", "Note: merged."],
+  ["Open question: should we merge PR 7 or wait?", "Open question: should we merge or wait?"],
   ["Next: PR #12 review", "Next: review"],
   ["修好了PR #1590，然后合并。", "修好了PR #1590，然后合并。"],
   ["合并了 PR #1590，然后发布。", "合并了 PR #1590，然后发布。"],
