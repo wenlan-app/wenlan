@@ -10,9 +10,10 @@ fn roots(dir: &Path) -> TranscriptRoots {
 }
 
 /// An absolute folder on this platform: `/work/<rel>`, or `C:\work\<rel>`
-/// on Windows, where a path starting `/` is not absolute.
+/// where a path starting `/` is not absolute (Windows). Checked at run time,
+/// so this file stays a plain test with no platform-only code.
 fn abs(rel: &str) -> PathBuf {
-    if cfg!(windows) {
+    if !Path::new("/work").is_absolute() {
         PathBuf::from(format!(r"C:\work\{}", rel.replace('/', "\\")))
     } else {
         PathBuf::from(format!("/work/{rel}"))
