@@ -110,7 +110,7 @@ pub(crate) async fn recover(base_url: &str) -> Result<()> {
     }
     if service::autostart_off_marker_exists() {
         anyhow::bail!(
-            "Wenlan was switched off with `wenlan stop` — run `wenlan start` to turn it back on"
+            "Wenlan was switched off with `wenlan stop` — run `wenlan open` to turn it back on"
         );
     }
     if !service::is_installed() {

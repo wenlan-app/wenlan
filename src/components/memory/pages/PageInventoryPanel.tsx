@@ -94,7 +94,29 @@ type FolderContextMenuState = {
   readonly invoker: HTMLElement;
 };
 
-export function PageInventoryPanel({ currentPageId = null, currentFolderPath, fileTree = false, inventoryScope = "all", browsing = false, filter: controlledFilter, onFilterChange, onBrowse, onCreatePage, onOpenDraft, onOpenPage, onDeletePage, onArchiveOpenPage, onNoteCountChange }: PageInventoryPanelProps) {
+type TreePlace = { expanded: Set<string> | null; scrollTop: number };
+// One saved place per file tree, keyed by tree + scope, so Spaces, the example wiki and the
+// floating picker (which is not a file tree) never share or overwrite each other's place.
+const treePlaces = new Map<string, TreePlace>();
+function treePlaceFor(key: string): TreePlace {
+  let place = treePlaces.get(key);
+  if (!place) { place = { expanded: null, scrollTop: 0 }; treePlaces.set(key, place); }
+  return place;
+}
+
+/** For tests: forget every saved tree place. */
+export function clearTreePlaces() { treePlaces.clear(); }
+
+export function PageInventoryPanel(props: PageInventoryPanelProps) {
+  const team = useScope().team;
+  const exampleWiki = useExampleWikiActive();
+  const own = useRef<TreePlace>({ expanded: null, scrollTop: 0 });
+  const treeKey = props.fileTree ? `tree:${props.inventoryScope ?? "all"}:${exampleWiki ? "example" : team?.key ?? "private"}` : null;
+  // A different tree or scope is a new panel with its own place.
+  return <PageInventoryPanelBody key={treeKey ?? "list"} {...props} place={treeKey ? treePlaceFor(treeKey) : own.current} />;
+}
+
+function PageInventoryPanelBody({ place, currentPageId = null, currentFolderPath, fileTree = false, inventoryScope = "all", browsing = false, filter: controlledFilter, onFilterChange, onBrowse, onCreatePage, onOpenDraft, onOpenPage, onDeletePage, onArchiveOpenPage, onNoteCountChange }: PageInventoryPanelProps & { readonly place: TreePlace }) {
   const { i18n, t } = useTranslation();
   // The example wiki is read-only: no page, draft or folder is created or deleted in it.
   const exampleWiki = useExampleWikiActive();
@@ -107,7 +129,10 @@ export function PageInventoryPanel({ currentPageId = null, currentFolderPath, fi
   // The Docs tree filter: kept here, never stored, so clearing it restores the
   // tree as it was (open folders and selection live in their own state).
   const [treeQuery, setTreeQuery] = useState("");
-  const [expanded, setExpanded] = useState<Set<string>>(() => new Set([""]));
+  // Which folders are open and how far the tree is scrolled outlive the panel,
+  // so Back (or any trip elsewhere) finds the tree as it was left.
+  const [expanded, setExpandedState] = useState<Set<string>>(() => place.expanded ?? new Set([""]));
+  const setExpanded = (update: (previous: Set<string>) => Set<string>) => setExpandedState(previous => { const next = update(previous); place.expanded = next; return next; });
   const [creating, setCreating] = useState(false);
   const [name, setName] = useState("");
   const [createPending, setCreatePending] = useState(false);
@@ -117,6 +142,7 @@ export function PageInventoryPanel({ currentPageId = null, currentFolderPath, fi
   const contextMenuRef = useRef<HTMLDivElement>(null);
   const contextMenuItemRef = useRef<HTMLButtonElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const scrollRestored = useRef(false);
   const deletingRef = useRef(false);
   const folderFormInvokerRef = useRef<HTMLElement | null>(null);
   const folderCreation = useWikiFolderCreation();
@@ -155,6 +181,19 @@ export function PageInventoryPanel({ currentPageId = null, currentFolderPath, fi
     setCreationPath(selectedPath);
   }
   useEffect(() => { folderCreation?.reportCreationFolderPath(creationPath); }, [creationPath, folderCreation?.reportCreationFolderPath]);
+  useLayoutEffect(() => {
+    const scroller = scrollRef.current;
+    if (!fileTree || !scroller || scrollRestored.current || active.isPending || drafts.isPending) return;
+    scrollRestored.current = true;
+    scroller.scrollTop = place.scrollTop;
+  });
+  useEffect(() => {
+    const scroller = scrollRef.current;
+    if (!fileTree || !scroller) return;
+    const remember = () => { if (scrollRestored.current) place.scrollTop = scroller.scrollTop; };
+    scroller.addEventListener("scroll", remember, { passive: true });
+    return () => scroller.removeEventListener("scroll", remember);
+  }, [fileTree, place, active.isPending, drafts.isPending]);
   const toggleFolder = (path: string) => {
     setCreationPath(path);
     setExpanded(previous => { const next = new Set(previous); if (next.has(path)) next.delete(path); else next.add(path); return next; });

@@ -5,7 +5,8 @@ export type NoteView = Extract<View, { kind: "page" | "page-draft" }>;
 export type TileView = Extract<View, { kind: "skill-tile" | "rule-tile" }>;
 /** What a tab can hold: a page or draft, or a skill or Rules tile. */
 export type TabView = NoteView | TileView;
-export type NoteTab<V extends TabView = TabView> = { readonly key: string; readonly view: V; readonly title: string };
+/** `preview`: opened by a single click; the next such click replaces it until it is edited, double-clicked or kept some other way. */
+export type NoteTab<V extends TabView = TabView> = { readonly key: string; readonly view: V; readonly title: string; readonly preview?: boolean };
 /** A tab of a page or draft: the only kind the second group can hold. */
 export type PageTab = NoteTab<NoteView>;
 export function isTileView(view: View): view is TileView { return view.kind === "skill-tile" || view.kind === "rule-tile"; }
@@ -28,6 +29,17 @@ export function upsertNoteTab(tabs: readonly NoteTab[], view: TabView): NoteTab[
   if (existing) return tabs.map(tab => tab === existing ? { ...tab, view } : tab);
   if (isTileView(view)) return [...tabs, { key: tileTabKey(view), view, title: tileTitle(view) }];
   return [...tabs, { key: noteId(view) ? `note:${noteId(view)}` : `draft:${view.kind === "page-draft" ? view.sessionKey ?? "initial" : "initial"}`, view, title: "" }];
+}
+/** Open a page as a preview tab: it takes the place of the current preview tab, if there is one; an open tab stays as it is. */
+export function openPreviewNoteTab(tabs: readonly NoteTab[], view: NoteView, title = ""): NoteTab[] {
+  if (view.kind !== "page" || tabs.some(tab => matchesNote(tab, view))) return upsertNoteTab(tabs, view);
+  const fresh: NoteTab = { key: `note:${view.pageId}`, view, title, preview: true };
+  const index = tabs.findIndex(tab => tab.preview);
+  return index < 0 ? [...tabs, fresh] : tabs.map((tab, at) => at === index ? fresh : tab);
+}
+/** The tab stops being a preview: it stays until closed. */
+export function keepNoteTab(tabs: readonly NoteTab[], key: string): NoteTab[] {
+  return tabs.some(tab => tab.key === key && tab.preview) ? tabs.map(tab => tab.key === key ? { ...tab, preview: false } : tab) : [...tabs];
 }
 // Publish promotes the current draft in place, including before its first
 // saved identity has reached Main. An existing canonical tab is deduplicated.

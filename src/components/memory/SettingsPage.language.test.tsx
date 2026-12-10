@@ -18,6 +18,8 @@ vi.mock("../../lib/tauri", () => ({
   deleteAgent: vi.fn(() => Promise.resolve()),
   detectMcpClients: vi.fn(() => Promise.resolve([])),
   getCaptureStats: vi.fn(() => Promise.resolve({ clipboard: 0, screen: 0 })),
+  getRemoteAccessStatus: vi.fn(() => Promise.resolve({ status: "connected", tunnel_url: null, relay_url: null })),
+  toggleRemoteAccess: vi.fn(() => Promise.resolve({ status: "off" })),
   getKnowledgePath: vi.fn(() => Promise.resolve("/Users/test/Wenlan/pages")),
   getOpenIn: vi.fn(() => Promise.resolve(null)),
   getProfile: vi.fn(() => Promise.resolve({
@@ -42,6 +44,7 @@ vi.mock("../../lib/tauri", () => ({
   ),
   setSetupCompleted: vi.fn(() => Promise.resolve()),
   setUiLanguage,
+  skillsFromLibraryEnabled: vi.fn(() => Promise.resolve(false)),
   removeAvatar: vi.fn(() => Promise.resolve()),
   updateAgent: vi.fn(() => Promise.resolve()),
   updateProfile: vi.fn(() => Promise.resolve()),
@@ -128,9 +131,15 @@ describe("SettingsPage language selector", () => {
     expect(screen.getByText("Share optional usage stats")).toBeInTheDocument();
     expect(await screen.findByText("/Users/test/Wenlan/pages")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Copy" })).toBeInTheDocument();
-    // Run at login, the welcome screen and the photo need the app; the export
-    // folder is chosen by typing its path.
-    expect(screen.getAllByTestId("settings-app-only")).toHaveLength(3);
+    // Run at login and the welcome screen need this computer: each shows the
+    // terminal command. The photo needs a file picker the browser cannot give
+    // the daemon, so that row is left out. The export folder is chosen by
+    // typing its path.
+    expect(screen.getAllByTestId("settings-web-command").map((node) => node.textContent)).toEqual([
+      "To keep Wenlan running after you log in, run wenlan start in a terminal.",
+      "To go through setup again, run wenlan setup in a terminal.",
+    ]);
+    expect(screen.queryByText("Photo")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Change photo" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Open folder" })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Choose folder" })).toBeInTheDocument();
@@ -138,6 +147,18 @@ describe("SettingsPage language selector", () => {
 
     await user.selectOptions(screen.getByLabelText("Language"), "zh-Hant");
     expect(setUiLanguage).toHaveBeenCalledWith("zh-Hant");
+  });
+
+  it("tells the owner's web build the terminal command for tools not connected, and shows Web access with a Stop button", async () => {
+    vi.stubGlobal("__WENLAN_WEB__", true);
+    renderSettingsPage("agents");
+
+    const note = await screen.findByTestId("settings-web-command");
+    expect(note.textContent).toBe("To connect the AI tools on this computer, run wenlan setup in a terminal.");
+    expect(note.querySelector("code")?.textContent).toBe("wenlan setup");
+    expect(screen.queryByText("Open the Wenlan app for this.")).not.toBeInTheDocument();
+    expect(await screen.findByText("Web access")).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Stop for now" })).toBeInTheDocument();
   });
 
   it("opens any section on the owner's web build", () => {

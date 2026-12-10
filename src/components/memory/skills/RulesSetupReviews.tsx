@@ -16,7 +16,7 @@ import { RulesSetupDiff, RulesSetupDiffArea, RulesSetupPathText } from "./RulesS
 import { SkippedToolReasons } from "./SkippedToolReasons";
 import { targetAgentId, targetDisplayName, toolDisplayName } from "./RulesToolsHeader";
 import { humanName, rulesSetupFileLabel, rulesSetupMessage, rulesSetupName, rulesSetupNotice, toolItemKind, toolList } from "./rulesSetupText";
-import { useRulesOverview } from "./RulesStoreList";
+import { postTeamFollowNotice, useRulesOverview } from "./RulesStoreList";
 import { isCommit } from "./SkillsNeedYou";
 import "./rulesSetup.css";
 
@@ -400,7 +400,7 @@ export function usePlanAnswer(plan: PersonalRulePlan, same: readonly string[] = 
     setBusy(true);
     setFailed(false);
     try {
-      if (apply) await applyPersonalRulePlan(plan, true);
+      if (apply) postTeamFollowNotice(client, (await applyPersonalRulePlan(plan, true))?.team);
       else await declinePageRuleMerge(plan.id);
       // The same proposal made again is answered with it, so it does not come back.
       for (const id of same) await declinePageRuleMerge(id).catch(() => undefined);

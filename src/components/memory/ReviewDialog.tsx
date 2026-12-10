@@ -1151,7 +1151,8 @@ export default function ReviewDialog({
           position: "relative",
           width: "min(760px, 100%)",
           maxHeight: "86vh",
-          overflowY: item?.kind === "refinement" && item.action === "lint_repair_review" ? "hidden" : "auto",
+          // The body scrolls inside; the header and the action buttons stay in view.
+          overflowY: !done && item ? "hidden" : "auto",
           backgroundColor: "var(--mem-surface)",
           border: "1px solid var(--mem-border)",
           borderRadius: "var(--mem-r-16)",
@@ -1304,9 +1305,7 @@ export default function ReviewDialog({
           </div>
         ) : item ? (
           <>
-            <div style={{ padding: "20px 22px 8px", ...(item.kind === "refinement" && item.action === "lint_repair_review" ? {
-              minHeight: 0, flex: 1, overflowY: "auto" as const,
-            } : {}) }}>
+            <div style={{ padding: "20px 22px 8px", minHeight: 0, flex: 1, overflowY: "auto" as const }}>
               <h3
                 style={{
                   fontFamily: "var(--mem-font-heading)",
@@ -1897,10 +1896,8 @@ export default function ReviewDialog({
                 padding: "14px 20px 16px",
                 borderTop: "1px solid var(--mem-detail-divider)",
                 marginTop: 14,
-                ...(item.kind === "refinement" && item.action === "lint_repair_review" ? {
-                  flexShrink: 0,
-                  backgroundColor: "var(--mem-surface)",
-                } : {}),
+                flexShrink: 0,
+                backgroundColor: "var(--mem-surface)",
               }}
             >
               {!reviewDismissBlocked(item) && (

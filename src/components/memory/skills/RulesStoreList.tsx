@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { X } from "@phosphor-icons/react";
 import type { TFunction } from "i18next";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { getPersonalRulesOverview, teamRulesReceived, teamRulesShared, teamRulesShare, teamRulesUnshare, TEAM_RULES_EVERYONE, TeamRulesShareError, type AppliedChangeLine, type PersonalRulesOverview, type Page, type RulesSetupStatus, type TeamRulesReceived, type TeamRulesReceivedTeam, type TeamRulesShared } from "../../../lib/tauri";
 import { relativeTime } from "../../../lib/relativeTime";
@@ -589,6 +589,16 @@ type ShareState = { readonly notice: ShareNotice | null; readonly busy: boolean 
 const IDLE: ShareState = { notice: null, busy: false };
 const SHARE_STATE_KEY = ["team-rules-share-state"] as const;
 
+/** After the person applied a change to their own rules on a team's host:
+ *  what it did to the team's copies of their shared rules ("Updated …", or
+ *  that one was left and sharing again replaces it), in the page's notice.
+ *  These are the daemon's sentences, in English like its other text. */
+export function postTeamFollowNotice(client: QueryClient, sentences: readonly string[] | undefined) {
+  if (!sentences?.length) return;
+  const read = client.getQueryData<ShareState>(SHARE_STATE_KEY) ?? IDLE;
+  client.setQueryData<ShareState>(SHARE_STATE_KEY, { ...read, notice: { from: "", text: sentences.join(" "), refused: false } });
+}
+
 /** The team owner's share and take-back on the Rules page: the team's Rules
  *  this computer hosts, what each tile offers, the share question and the
  *  page's notice. The Rules list shows the notice at its top; a rule's tab
@@ -661,14 +671,23 @@ export function useTeamRuleShare(showStore: boolean) {
     } } : undefined });
   };
   const share = async (from: string, heading: string, text: string, space: string, read: TeamRulesShared) => {
+    let decision;
     try {
-      await teamRulesShare(space, heading, headOf(read, space) ?? null, text);
+      decision = await teamRulesShare(space, heading, headOf(read, space) ?? null, text);
     } catch (error) {
       refusedAfter(error);
       throw error;
     }
     setSharing(null);
-    afterShare(from, heading, text, space, await reread());
+    const after = await reread();
+    // Sharing again put the owner's text in place of the team's copy:
+    // taking it back would not restore the copy before, so no Undo.
+    if (decision?.replaced) {
+      post({ from, text: space === TEAM_RULES_EVERYONE ? t("rulesSetup.store.teamShare.updatedEverywhere", { name: heading })
+        : t("rulesSetup.store.teamShare.updated", { name: heading, place: teamPlace(t, space) }), refused: false });
+      return;
+    }
+    afterShare(from, heading, text, space, after);
   };
   /** Takes a group off the team's Rules: "Stop sharing" for one of the
    *  owner's own rules, "Remove from team" for one that is not (put there
@@ -736,6 +755,8 @@ export function useTeamRuleShare(showStore: boolean) {
     spaces={sharing.team.scopes.map((scope) => scope.space).filter((space) => space !== TEAM_RULES_EVERYONE)}
     sharedIn={sharing.sharedIn} onClose={() => setSharing(null)}
     notHere={new Set(sharing.team.scopes.filter((scope) => scope.unreadable).map((scope) => scope.space))}
+    differsIn={new Set(sharing.team.scopes.map((scope) => scope.space)
+      .filter((space) => !sharing.sharedIn.has(space) && groupsThere(sharing.team, space, sharing.heading) > 0))}
     onShare={(space) => share(sharing.from, sharing.heading, sharing.text, space, sharing.team)} /> : null;
   /** The notice in a rule's tab: only the tab it came from shows it. */
   const noticeIn = (tileKey: string): ReactNode => notice?.from === tileKey ? noticeView : null;
