@@ -26,7 +26,7 @@ export function RulesAppliedLine({ lines, onUndone }: { readonly lines: readonly
       const kept = done.kept ?? 0;
       // Say only what happened: nothing was taken out when every line stayed.
       // A change that still waited wrote nothing: say only that it will not be sent.
-      const parts = line.waiting ? [t("rulesSetup.need.appliedUndoneWaiting", { count: done.count })] : [
+      const parts = line.waiting ? [t(line.kind === "added" ? "rulesSetup.need.appliedUndoneWaiting" : "rulesSetup.need.appliedUndoneWaitingTakeOut", { count: done.count })] : [
         done.count > 0 || kept === 0 ? t(line.kind === "added" ? "rulesSetup.need.appliedUndoneAdded" : "rulesSetup.need.appliedUndoneTakenOut", { count: done.count }) : "",
         kept > 0 ? t("rulesSetup.need.appliedUndoneKept", { count: kept }) : "",
       ].filter(Boolean);

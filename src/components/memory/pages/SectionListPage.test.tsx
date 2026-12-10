@@ -905,7 +905,8 @@ describe("rules every tool gets on the Rules page", () => {
     expect(within(list).getByRole("button", { name: /^Git2 rules/ })).toHaveTextContent("Rebase before merging.");
     expect(within(list).getByRole("button", { name: /^Tone/ })).toHaveTextContent("Write the way you talk.");
     expect(within(list).getByRole("button", { name: /^Tone/ })).not.toHaveTextContent("rules");
-    expect(storeRuleCount(store)).toBe(7);
+    // The plain sentence under Tone is one rule, as the server counts it (UX-SKILL-54).
+    expect(storeRuleCount(store)).toBe(8);
     await userEvent.click(within(list).getByRole("button", { name: "Tools" }));
     expect(within(list).getByRole("button", { name: /^Codex · \d+$/ })).toBeInTheDocument();
   });

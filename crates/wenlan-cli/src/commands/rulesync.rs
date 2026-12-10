@@ -338,6 +338,15 @@ async fn confirm_and_apply_personal_plan(
     client: &WenlanClient,
     plan: &wenlan_types::personal_rules::PersonalRulePlan,
 ) -> Result<()> {
+    answer_personal_plan(client, plan).await.map(|_| ())
+}
+
+/// Shows a plan's question and takes the person's answer. True when they
+/// answered it (yes or no), false when nothing was changed.
+async fn answer_personal_plan(
+    client: &WenlanClient,
+    plan: &wenlan_types::personal_rules::PersonalRulePlan,
+) -> Result<bool> {
     let mut request = wenlan_types::personal_rules::PersonalRuleApplyRequest {
         plan_id: plan.id.clone(),
         with_also: false,
@@ -364,13 +373,13 @@ async fn confirm_and_apply_personal_plan(
                     "Kept the current page rules delivery."
                 }
             );
-            return Ok(());
+            return Ok(true);
         }
         answer.is_some()
     };
     if !accepted {
         println!("Nothing was changed.");
-        return Ok(());
+        return Ok(false);
     }
     // The card above listed the steps, so a yes takes them.
     request.with_also = answer == Some(PlanAnswer::Yes) && !plan.also_does.is_empty();
@@ -386,7 +395,7 @@ async fn confirm_and_apply_personal_plan(
             plan.unmanaged_tools.join(", ")
         );
     }
-    Ok(())
+    Ok(true)
 }
 
 fn require_personal_rule_confirmation(
@@ -1338,7 +1347,9 @@ async fn run_inner(
                 });
             }
             let tools = review.review_tools;
+            let all_items = review.items.clone();
             let item = review_item(review.items, id)?;
+            let twins = twin_plan_ids(&all_items, &item.id);
             if shows_item_without_answer(
                 &item.content,
                 !item_answers(&item).is_empty(),
@@ -1366,7 +1377,22 @@ async fn run_inner(
             return match review_step(item, answer, file.as_deref())? {
                 ReviewStep::Plan(plan) => {
                     print!("{}", personal_rule_plan(&plan));
-                    confirm_and_apply_personal_plan(&client, &plan).await
+                    if answer_personal_plan(&client, &plan).await? {
+                        // The same suggestion made again is answered with it,
+                        // as in the web app, so it does not come back (UX-SKILL-54).
+                        for twin in twins {
+                            let _ = client
+                                .decline_merge_page_rules(
+                                    &wenlan_types::personal_rules::PersonalRuleApplyRequest {
+                                        plan_id: twin,
+                                        with_also: false,
+                                        expected_plan: None,
+                                    },
+                                )
+                                .await;
+                        }
+                    }
+                    Ok(())
                 }
                 ReviewStep::Update(id) => {
                     let plan = client.rules_skill_update_plan(&id).await?;
@@ -1567,6 +1593,12 @@ fn applied_for_a_person(applied: &[AppliedChangeLine]) -> String {
 fn undone_message(undone: &wenlan_types::rulesync::AppliedChangeUndone) -> String {
     let mut out = match undone.kind {
         // Nothing was written yet, so nothing was taken out or put back.
+        AppliedChangeKind::TakenOut if undone.waiting && undone.count == 1 => {
+            "Wenlan won't take this rule out.\n".to_string()
+        }
+        AppliedChangeKind::TakenOut if undone.waiting => {
+            format!("Wenlan won't take these {} rules out.\n", undone.count)
+        }
         _ if undone.waiting && undone.count == 1 => "Wenlan won't send this rule.\n".to_string(),
         _ if undone.waiting => format!("Wenlan won't send these {} rules.\n", undone.count),
         // Every line stayed: nothing was taken out, so it says nothing was.
@@ -3304,14 +3336,39 @@ fn distinct_review_items(items: &[RulesReviewItem]) -> Vec<&RulesReviewItem> {
     let mut seen = std::collections::HashSet::new();
     items
         .iter()
-        .filter(|item| match &item.content {
-            RulesReviewContent::PersonalPlan { plan } if plan.page_merge.is_none() => seen.insert(
-                plan.changes
-                    .iter()
-                    .map(|change| (format!("{:?}", change.layer), change.diff.clone()))
-                    .collect::<Vec<_>>(),
-            ),
-            _ => true,
+        .filter(|item| plan_signature(item).is_none_or(|signature| seen.insert(signature)))
+        .collect()
+}
+
+/// What a rule suggestion changes; two with the same signature say the same
+/// thing. A page merge is its own question and has none.
+fn plan_signature(item: &RulesReviewItem) -> Option<Vec<(String, String)>> {
+    match &item.content {
+        RulesReviewContent::PersonalPlan { plan } if plan.page_merge.is_none() => Some(
+            plan.changes
+                .iter()
+                .map(|change| (format!("{:?}", change.layer), change.diff.clone()))
+                .collect(),
+        ),
+        _ => None,
+    }
+}
+
+/// The other suggestions with the same text as the one named `id`.
+fn twin_plan_ids(items: &[RulesReviewItem], id: &str) -> Vec<String> {
+    let Some(signature) = items
+        .iter()
+        .find(|item| item.id == id)
+        .and_then(plan_signature)
+    else {
+        return Vec::new();
+    };
+    items
+        .iter()
+        .filter(|item| item.id != id && plan_signature(item).as_ref() == Some(&signature))
+        .filter_map(|item| match &item.content {
+            RulesReviewContent::PersonalPlan { plan } => Some(plan.id.clone()),
+            _ => None,
         })
         .collect()
 }
@@ -4035,6 +4092,18 @@ mod tests {
             }),
             "Wenlan won't send this rule.\n"
         );
+        // A removal that was still waiting: the rule stays, it is not "sent".
+        assert_eq!(
+            undone_message(&AppliedChangeUndone {
+                waiting: true,
+                ..undone(AppliedChangeKind::TakenOut, 2, 0)
+            }),
+            "Wenlan won't take these 2 rules out.\n"
+        );
+        let web = include_str!("../../../../src/i18n/resources.ts");
+        assert!(web.contains(
+            "appliedUndoneWaitingTakeOut_other: \"Wenlan won't take these {{count}} rules out.\""
+        ));
         assert_eq!(
             undone_message(&undone(AppliedChangeKind::Added, 1, 2)),
             "Took 1 rule out of your tools. Wenlan won't add it again.\n2 rules stayed because they are yours now.\n"
@@ -4237,6 +4306,57 @@ mod tests {
             "{text}"
         );
         assert!(text.contains("… 3 more lines."), "{text}");
+    }
+
+    #[test]
+    fn ux_skill_54_an_answer_in_the_terminal_covers_the_same_suggestion_made_twice() {
+        use super::*;
+        use wenlan_types::personal_rules::{
+            PersonalRuleLayer, PersonalRulePlan, PersonalRulePlanChange,
+        };
+        let plan = |id: &str, diff: &str, merge: bool| RulesReviewItem {
+            id: format!("item-{id}"),
+            answers: vec![],
+            content: RulesReviewContent::PersonalPlan {
+                plan: PersonalRulePlan {
+                    id: id.into(),
+                    expires_at: 0,
+                    proposer: None,
+                    changes: vec![PersonalRulePlanChange {
+                        layer: PersonalRuleLayer::Shared,
+                        before: String::new(),
+                        after: String::new(),
+                        diff: diff.into(),
+                        affected_tools: vec![],
+                    }],
+                    blocked_tools: vec![],
+                    skipped_tools: vec![],
+                    unmanaged_tools: vec![],
+                    also_does: vec![],
+                    needs_steps: false,
+                    kept_tools: vec![],
+                    page_merge: merge.then(|| wenlan_types::personal_rules::PageRuleMergePreview {
+                        rule_count: 1,
+                        excluded: vec![],
+                        excludes_space_only: false,
+                    }),
+                    removes_heading: false,
+                    base_changed: false,
+                    base_conflict: false,
+                },
+            },
+        };
+        let items = vec![
+            plan("a", "+ use pnpm\n", false),
+            plan("b", "+ use pnpm\n", false),
+            plan("c", "+ other\n", false),
+            plan("d", "+ use pnpm\n", true),
+        ];
+        // One row for the twins; a page merge is its own question.
+        assert_eq!(distinct_review_items(&items).len(), 3);
+        assert_eq!(twin_plan_ids(&items, "item-a"), vec!["b".to_string()]);
+        assert!(twin_plan_ids(&items, "item-c").is_empty());
+        assert!(twin_plan_ids(&items, "item-d").is_empty());
     }
 
     #[test]

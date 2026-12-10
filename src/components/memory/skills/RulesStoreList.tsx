@@ -322,7 +322,7 @@ export function storeRuleTiles(overview: PersonalRulesOverview | undefined): Rea
 /** How many rules the shared store hands out, counting each tool's own lines. */
 export function storeRuleCount(overview: PersonalRulesOverview | undefined): number {
   if (!overview) return 0;
-  return ruleGroups(overview.shared).reduce((sum, group) => sum + group.rules, 0)
+  return ruleGroups(overview.shared).reduce((sum, group) => sum + (group.rules || 1), 0)
     + overview.tools.reduce((sum, tool) => sum + toolRuleCount(tool.text), 0) + (overview.read_when_needed?.length ?? 0);
 }
 
@@ -505,7 +505,7 @@ export function storeRuleEntries(data: PersonalRulesOverview, t: TFunction, lang
     const sharedIn = places.size > 0 ? places : undefined;
     // Shared with the team is an exception worth marking; shared everywhere is not.
     entries.push({ key: sharedKeys[index], title: group.heading ?? t("rulesSetup.store.general"), body: group.body, where: null,
-      tag: sharedIn ? t("rulesSetup.store.teamShare.sharedShort") : null, tools: null, rules: group.rules,
+      tag: sharedIn ? t("rulesSetup.store.teamShare.sharedShort") : null, tools: null, rules: group.rules || 1,
       shareHeading: team && group.heading ? group.heading : undefined, sharedIn });
   }
   for (const tool of data.tools) {
