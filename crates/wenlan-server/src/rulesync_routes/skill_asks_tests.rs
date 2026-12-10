@@ -232,6 +232,9 @@ fn answer(f: &Fixture, id: &str, action: SkillReviewAction) {
 fn same_edit_in_two_tools() -> Fixture {
     let f = Fixture::new();
     fs::create_dir_all(f.setup.home.join(".agents/skills")).unwrap();
+    // OpenCode also holds the skill, as Wenlan gave it.
+    fs::create_dir_all(f.setup.home.join(".config/opencode")).unwrap();
+    f.write(".config/opencode/AGENTS.md", "Be brief.\n");
     f.adopt_from_plan();
     write_copy(&f, ".claude/skills", "eli5", &ELI5.replace("{}", "simply"));
     f.sync_with("");
@@ -350,4 +353,44 @@ fn ux_skill_53_the_same_edit_that_lets_a_file_run_in_one_tool_is_not_folded() {
     f.sync_with("");
     let [card] = pending(&f).try_into().unwrap();
     assert_eq!(card.same_in, [SavedSkillTool::Codex], "{card:#?}");
+}
+
+/// The maintainer's own plain edit, made the same way in Claude Code and the
+/// folder Codex reads, goes to his other tools by itself (UX-SKILL-53, the
+/// 12-02 decision): no card is left behind.
+#[test]
+fn ux_skill_53_the_same_plain_edit_in_two_tools_is_sent_on_by_itself() {
+    let f = same_edit_in_two_tools();
+    assert!(f
+        .setup
+        .home
+        .join(".config/opencode/skills/eli5/SKILL.md")
+        .exists());
+    f.sync_with("");
+    let sent = skills::send_tool_edits(&f.setup, fixture_skill_renderer).unwrap();
+    assert!(sent.answered);
+    assert!(pending(&f).is_empty(), "{:#?}", pending(&f));
+    let synced = f.sync_with("");
+    assert!(synced.blocked.is_empty(), "{synced:?}");
+    assert!(pending(&f).is_empty(), "{:#?}", pending(&f));
+}
+
+/// When every tool that holds the skill already has the edit (the
+/// maintainer's 12-10 setup: Wenlan sent it on earlier, or he made it
+/// everywhere), only Wenlan's own copy is behind. Nothing is left to ask:
+/// the card settles with nothing sent and nothing listed.
+#[test]
+fn ux_skill_53_an_edit_every_tool_already_has_leaves_no_card() {
+    let f = same_edit_in_two_tools();
+    let edited = ELI5.replace("{}", "in at most 100 words");
+    write_copy(&f, ".config/opencode/skills", "eli5", &edited);
+    f.sync_with("");
+    assert_eq!(pending(&f).len(), 1, "{:#?}", pending(&f));
+    let sent = skills::send_tool_edits(&f.setup, fixture_skill_renderer).unwrap();
+    assert!(sent.answered);
+    assert!(pending(&f).is_empty(), "{:#?}", pending(&f));
+    let synced = f.sync_with("");
+    assert!(synced.blocked.is_empty(), "{synced:?}");
+    assert!(pending(&f).is_empty(), "{:#?}", pending(&f));
+    assert!(skills::sent_edit_lines(&f.setup.data).unwrap().is_empty());
 }

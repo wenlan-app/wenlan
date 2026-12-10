@@ -3990,7 +3990,11 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   Wenlan holds carry exactly the same change, that is one card too ("Eli5:
   the copy in Claude Code and Codex differs"; in the terminal "changed the
   same way in the Claude Code and Codex skills folders"), and its answer
-  covers each of those copies. The card for copies in several tools
+  covers each of those copies. A plain edit of that kind (text only, nothing
+  that runs) asks nothing: it goes to the other tools that hold the skill by
+  itself, with Undo. When every tool that holds the skill already has the
+  edit, so only Wenlan's own copy is behind, Wenlan takes it with nothing to
+  send or list. The card for copies in several tools
   counts every tool that holds the skill, copies that read the same included
   ("Eli5 differs between Codex and 2 others", the newer copy named first). One stored skill that
   fails its checks never turns the other skills in the tools into new ones. A
