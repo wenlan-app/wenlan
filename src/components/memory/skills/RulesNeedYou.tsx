@@ -599,7 +599,10 @@ function SkillRow({ rowKey, item, review, open, onToggle, onNote }: {
   const client = useQueryClient();
   const { proposal } = item;
   const origin = proposal.origin.kind === "agent" ? undefined : proposal.origin.tool;
-  const tool = rulesSetupName(review.review_tools[item.id]?.name) || (origin ? toolDisplayName(origin) : t("rulesSetup.thisTool"));
+  const ownTool = rulesSetupName(review.review_tools[item.id]?.name) || (origin ? toolDisplayName(origin) : t("rulesSetup.thisTool"));
+  // The same change in several tools is one card: its answers name them all (UX-SKILL-53).
+  const sameIn = (proposal.same_in ?? []).map(toolDisplayName);
+  const tool = sameIn.length ? t("rulesSetup.need.toolsAnd", { first: [ownTool, ...sameIn.slice(0, -1)].join(", "), last: sameIn[sameIn.length - 1] }) : ownTool;
   const name = humanName(proposal.name);
   const offersAll = item.answers.includes("all_tools");
   const shared = useQuery({
@@ -647,7 +650,7 @@ function SkillRow({ rowKey, item, review, open, onToggle, onNote }: {
       await client.cancelQueries({ queryKey: [...SKILL_PREVIEW_KEY, proposal.id] });
       client.removeQueries({ queryKey: [...SKILL_PREVIEW_KEY, proposal.id] });
       await dropAnswered(client, (other) => other.id === item.id);
-      onNote({ failed: false, message: action === "dismiss" ? t("rulesSetup.need.skillLeftOut", { name, tool }) : t("rulesSetup.need.skillSaved", { name }) });
+      onNote({ failed: false, message: action === "dismiss" ? t(sameIn.length ? "rulesSetup.need.skillLeftOutSame" : "rulesSetup.need.skillLeftOut", { name, tool }) : t("rulesSetup.need.skillSaved", { name }) });
     } catch (error) {
       setKeep(null);
       setFailed(t(isRulesBusy(error) ? "rulesSetup.busyNothingChanged" : isSkillReviewStale(error) ? "rulesSetup.need.skillChanged" : "rulesSetup.changeFailed"));
@@ -661,7 +664,7 @@ function SkillRow({ rowKey, item, review, open, onToggle, onNote }: {
   // can't be known, Use in all tools stays off and the other answers work.
   const health = readHealth(shared);
   const loading = offersAll && shared.data === undefined && (health === "ok" || health === "busy");
-  const only = tool.length > SHORT_TOOL_NAME ? t("rulesSetup.need.skillOnlyThis") : t("rulesSetup.need.skillOnly", { tool });
+  const only = sameIn.length ? t("rulesSetup.need.skillOnlyThese") : tool.length > SHORT_TOOL_NAME ? t("rulesSetup.need.skillOnlyThis") : t("rulesSetup.need.skillOnly", { tool });
   // The three answers; on a row too narrow for them, "Use in all tools" and
   // "Claude Code only" read "All tools" and "This tool only".
   const answers = (allTools: string, toolOnly: string) => <>

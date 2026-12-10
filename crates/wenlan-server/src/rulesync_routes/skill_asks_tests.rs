@@ -242,13 +242,23 @@ fn same_edit_in_two_tools() -> Fixture {
     let edited = ELI5.replace("{}", "in at most 100 words");
     write_copy(&f, ".claude/skills", "eli5", &edited);
     write_copy(&f, ".agents/skills", "eli5", &edited);
-    f.sync_with("");
+    // As on the maintainer's Mac, the Codex folder has its own file modes.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let codex = f.setup.home.join(".agents/skills/eli5");
+        fs::set_permissions(codex.join("SKILL.md"), fs::Permissions::from_mode(0o600)).unwrap();
+        fs::set_permissions(&codex, fs::Permissions::from_mode(0o700)).unwrap();
+    }
     f
 }
 
 #[test]
 fn ux_skill_53_the_same_edit_in_two_tools_is_one_card() {
     let f = same_edit_in_two_tools();
+    // The sync report gives one reason for the one card.
+    let report = f.sync_with("");
+    assert_eq!(report.blocked.len(), 1, "{report:?}");
     let [card] = pending(&f).try_into().unwrap();
     assert_eq!(card.same_in, [SavedSkillTool::Codex], "{card:#?}");
     assert_eq!(
@@ -272,6 +282,7 @@ fn ux_skill_53_the_same_edit_in_two_tools_is_one_card() {
 #[test]
 fn ux_skill_53_leaving_out_the_same_edit_leaves_it_out_in_both_tools() {
     let f = same_edit_in_two_tools();
+    f.sync_with("");
     let [card] = pending(&f).try_into().unwrap();
     answer(&f, &card.id, SkillReviewAction::Dismiss);
     f.sync_with("");

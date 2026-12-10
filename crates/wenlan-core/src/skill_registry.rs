@@ -907,7 +907,7 @@ pub fn held_personal_names(root: &Path) -> anyhow::Result<std::collections::BTre
     for entry in skills.entries()? {
         let entry = entry?;
         let name = entry.file_name();
-        let Some(name) = name.to_str() else {
+        let Some(name) = name.to_str().filter(|name| !name.starts_with('.')) else {
             continue;
         };
         let kind = entry.file_type()?;

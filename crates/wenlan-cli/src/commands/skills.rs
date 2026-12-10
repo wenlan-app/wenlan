@@ -684,7 +684,18 @@ pub(super) fn skill_proposal_summary(proposal: &SkillProposal) -> String {
         "{}  {} ({})\nFrom {origin}\n{}",
         one_line(&proposal.id),
         one_line(&proposal.name),
-        saved_skill_scope_words(proposal.scope),
+        match proposal.scope {
+            // The same change in several tools: the answer covers them all.
+            SavedSkillScope::Tool { tool } if !proposal.same_in.is_empty() => {
+                let mut tools: Vec<&str> = std::iter::once(tool)
+                    .chain(proposal.same_in.iter().copied())
+                    .map(|tool| tool.display_name())
+                    .collect();
+                let last = tools.pop().unwrap_or_default();
+                format!("{} and {last} only", tools.join(", "))
+            }
+            scope => saved_skill_scope_words(scope),
+        },
         if proposal.changes.is_some() {
             "Changes since the last managed copy.\n"
         } else {

@@ -1563,7 +1563,11 @@ impl SkillState<Vec<u8>> {
     /// Two tools whose own copies of a skill Wenlan holds carry exactly the
     /// same change are one card: the first tool's draft asks, the others ride
     /// on it, and its answer covers them all (UX-SKILL-53).
-    fn fold_same_tool_changes(&mut self, held: &BTreeSet<String>) -> Result<()> {
+    fn fold_same_tool_changes(
+        &mut self,
+        held: &BTreeSet<String>,
+        covered: &mut BTreeSet<PathBuf>,
+    ) -> Result<()> {
         let mut groups: BTreeMap<String, Vec<(SavedSkillTool, String)>> = BTreeMap::new();
         for (id, draft) in &self.proposals {
             let Candidate::Tool {
@@ -1581,11 +1585,13 @@ impl SkillState<Vec<u8>> {
             {
                 continue;
             }
+            // The same change: the same bytes from the same bytes. File
+            // modes are left out; one tool's folder often has its own.
             let key = fingerprint(&(
                 &draft.name,
                 &draft.base,
-                &snapshot.files,
-                &snapshot.directories,
+                snapshot.files(),
+                changes.as_ref().map(|changes| &changes.previous),
             ))?;
             groups
                 .entry(key)
@@ -1607,6 +1613,8 @@ impl SkillState<Vec<u8>> {
                     folder, snapshot, ..
                 } = draft.source
                 {
+                    // The report gives one reason for the one card.
+                    covered.insert(folder.clone());
                     same.push(twin::TwinCopy {
                         tool: snapshot.tool,
                         hash: fingerprint(&snapshot)?,
@@ -1655,7 +1663,6 @@ impl SkillState<Vec<u8>> {
     ) -> Result<SkillProposal> {
         let mut proposal = self.show_one(setup, id, draft, enrolled, held)?;
         twin::show(&setup.home, draft, &mut proposal);
-        proposal.same_in = draft.same.iter().map(|copy| copy.tool).collect();
         // Another tool's different version waits beside the card: shown as a
         // change of its own, so the person can see it (UX-SKILL-50).
         for other in self.saved.get(id).map_or(&[][..], |note| &note.others) {
@@ -1679,6 +1686,7 @@ impl SkillState<Vec<u8>> {
         held_skills: &HeldSkills,
     ) -> Result<SkillProposal> {
         let mut proposal = draft.preview(id.to_owned())?;
+        proposal.same_in = draft.same.iter().map(|copy| copy.tool).collect();
         let held_by_name = matches!(draft.source, Candidate::Tool { changes: None, .. })
             && (held_skills
                 .get()
@@ -3269,7 +3277,9 @@ pub(crate) fn collect_tool_proposals_beside(
         }
     }
     let held_names: BTreeSet<String> = held.keys().cloned().collect();
-    store.state.fold_same_tool_changes(&held_names)?;
+    store
+        .state
+        .fold_same_tool_changes(&held_names, &mut covered)?;
     store.state.fold_held_copies(&held_names);
     store
         .state
