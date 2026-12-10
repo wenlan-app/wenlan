@@ -44,7 +44,7 @@ async fn host_person(headers: &HeaderMap) -> Result<(), ServerError> {
 
 /// A refusal with a stable `code` beside the sentence, so a screen can say
 /// it in the person's language. The CLI and AI tools read `error` as usual.
-fn coded(status: StatusCode, code: &str, message: impl Into<String>) -> ServerError {
+pub(super) fn coded(status: StatusCode, code: &str, message: impl Into<String>) -> ServerError {
     ServerError::Structured {
         status,
         body: serde_json::json!({ "error": message.into(), "code": code }),
@@ -52,7 +52,7 @@ fn coded(status: StatusCode, code: &str, message: impl Into<String>) -> ServerEr
 }
 
 /// [`host_person`], with its refusals coded for the share screens.
-async fn share_person(headers: &HeaderMap) -> Result<(), ServerError> {
+pub(super) async fn share_person(headers: &HeaderMap) -> Result<(), ServerError> {
     host_person(headers).await.map_err(|error| match error {
         ServerError::ValidationError(message) if message == ONLY_THE_PERSON => {
             coded(StatusCode::UNPROCESSABLE_ENTITY, "only_person", message)

@@ -20,6 +20,8 @@ use wenlan_types::team_library::TeamTerminalAction;
 mod library;
 #[path = "team_rules.rs"]
 pub mod rules;
+#[path = "team_skills.rs"]
+pub mod skills;
 
 #[derive(Subcommand)]
 pub enum TeamCmd {
@@ -184,6 +186,11 @@ pub enum TeamCmd {
         #[command(subcommand)]
         command: rules::TeamRulesCmd,
     },
+    /// Share your own skills with the team this computer hosts.
+    Skills {
+        #[command(subcommand)]
+        command: skills::TeamSkillsCmd,
+    },
 }
 
 fn parse_everyone(raw: &str) -> Result<TeamEveryone, String> {
@@ -346,6 +353,7 @@ pub async fn run(
         TeamCmd::Keys { team } => tool_keys(client, format, quiet, team).await,
         TeamCmd::RevokeKey { id, team } => revoke_tool_key(client, format, quiet, id, team).await,
         TeamCmd::Rules { command } => rules::run(client, format, quiet, command).await,
+        TeamCmd::Skills { command } => skills::run(client, format, quiet, command).await,
     }
 }
 

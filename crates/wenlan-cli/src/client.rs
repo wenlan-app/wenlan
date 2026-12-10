@@ -2231,6 +2231,35 @@ impl WenlanClient {
         Ok(url.into())
     }
 
+    /// GET /api/team/skills/shared — the skills the team host's owner shares.
+    pub(crate) async fn team_skills_shared(&self) -> Result<wenlan_types::team::TeamSkillsShared> {
+        self.get_local_as_person("/api/team/skills/shared").await
+    }
+
+    /// POST /api/team/skills/share (with `space`) or /unshare (without).
+    pub(crate) async fn team_skills_share(
+        &self,
+        name: &str,
+        space: Option<&str>,
+    ) -> Result<wenlan_types::team::TeamSkillShareAnswer> {
+        let action = if space.is_some() { "share" } else { "unshare" };
+        let mut url = reqwest::Url::parse(&self.base_url).context("parsing the daemon URL")?;
+        url.path_segments_mut()
+            .map_err(|_| anyhow::anyhow!("the daemon URL cannot take a path"))?
+            .pop_if_empty()
+            .extend(["api", "team", "skills", action]);
+        self.post_url_as_person(
+            url.as_str(),
+            &wenlan_types::team::TeamSkillShareRequest {
+                name: name.into(),
+                space: space.map(Into::into),
+            },
+            None,
+            true,
+        )
+        .await
+    }
+
     pub(crate) async fn team_rules_shared(&self) -> Result<wenlan_types::team::TeamRulesShared> {
         self.get_local_as_person("/api/team/rules/shared").await
     }

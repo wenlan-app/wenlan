@@ -1404,6 +1404,51 @@ Options:
 
 - `--space <NAME>`: The Space whose Rules change, or `everyone` for the team-wide Rules.
 
+#### `wenlan team skills`
+
+Share your own skills with the team this computer hosts.
+
+```text
+wenlan team skills [OPTIONS] <COMMAND>
+```
+
+##### `wenlan team skills shared`
+
+List the skills you share with the team, and where.
+
+```text
+wenlan team skills shared [OPTIONS]
+```
+
+##### `wenlan team skills share`
+
+Share one of your skills with the team, after you type yes. Sharing it again sends the team your current copy.
+
+```text
+wenlan team skills share [OPTIONS] <--everywhere|--space <NAME>> <SKILL>
+```
+
+Arguments:
+
+- `<SKILL>`: The skill's name, as `wenlan skills list` shows it.
+
+Options:
+
+- `--everywhere`: Share it with the whole team, in every project.
+- `--space <NAME>`: Share it in one team Space only.
+
+##### `wenlan team skills unshare`
+
+Stop sharing one skill with the team, after you type yes. Your own copy stays as it is.
+
+```text
+wenlan team skills unshare [OPTIONS] <SKILL>
+```
+
+Arguments:
+
+- `<SKILL>`
+
 ### `wenlan login`
 
 Connect an AI tool on this computer to a team with a short code you allow in a browser.

@@ -385,6 +385,9 @@ pub async fn global_routes_enforce_scope_contracts() {
         (Method::Get, "/api/team/rules/received"),
         (Method::Post, "/api/team/rules/share"),
         (Method::Post, "/api/team/rules/unshare"),
+        (Method::Get, "/api/team/skills/shared"),
+        (Method::Post, "/api/team/skills/share"),
+        (Method::Post, "/api/team/skills/unshare"),
         (Method::Post, "/api/team/rules/proposals"),
         (Method::Post, "/api/team/rules/propose"),
         (Method::Post, "/api/rules/setup/settings/apply"),
@@ -412,6 +415,9 @@ pub async fn global_routes_enforce_scope_contracts() {
             }
             "/api/team/rules/share" | "/api/team/rules/unshare" => {
                 Some(serde_json::json!({"space":"everyone","heading":"fixture"}))
+            }
+            "/api/team/skills/share" | "/api/team/skills/unshare" => {
+                Some(serde_json::json!({"name":"fixture","space":"everyone"}))
             }
             "/api/team/rules/propose" => {
                 Some(serde_json::json!({"space":"fixture","markdown":"- fixture"}))

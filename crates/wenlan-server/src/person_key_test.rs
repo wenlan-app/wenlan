@@ -915,6 +915,13 @@ async fn team_rules_routes_refuse_an_ai_tool() {
             "/api/team/rules/unshare",
             r#"{"space":"everyone","heading":"Rule"}"#,
         ),
+        ("GET", "/api/team/skills/shared", ""),
+        (
+            "POST",
+            "/api/team/skills/share",
+            r#"{"name":"ship","space":"everyone"}"#,
+        ),
+        ("POST", "/api/team/skills/unshare", r#"{"name":"ship"}"#),
         ("POST", "/api/team/rules/proposals", "{}"),
         (
             "POST",
@@ -960,6 +967,8 @@ async fn team_rules_routes_refuse_an_ai_tool() {
             );
             let expected = if path.ends_with("/received") {
                 "only the person using the daemon on this computer can see the team Rules it received"
+            } else if path.contains("/skills/") {
+                "only the person using the daemon on this computer can share skills with the team"
             } else if path.ends_with("/everywhere") {
                 "only the person using the daemon on this computer can switch a team's Everywhere rules"
             } else {

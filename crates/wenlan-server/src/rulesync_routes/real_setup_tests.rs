@@ -712,6 +712,7 @@ fn with_team_rules_saying(settings: &Path, rule: &str) -> Vec<String> {
                 scope("Roadmap", Some("space-1"), &format!("- {PROJECT_RULE}\n")),
             ],
             offers: Vec::new(),
+            skill_scopes: Vec::new(),
         },
     )
     .unwrap();
