@@ -32,7 +32,7 @@ pub enum SpaceCmd {
     },
     /// Delete a Space. The pages in it stay.
     /// Asks first.
-    Remove {
+    Delete {
         /// Space name, as `wenlan spaces list` prints it.
         name: String,
         /// Do not ask.
@@ -85,7 +85,7 @@ pub async fn run(
         SpaceCmd::Default { name, clear } => {
             default_cmd(client, format, quiet, name.as_deref(), clear).await
         }
-        SpaceCmd::Remove { name, yes } => remove(client, quiet, &name, yes).await,
+        SpaceCmd::Delete { name, yes } => delete(client, quiet, &name, yes).await,
         SpaceCmd::Move { from, to } => move_cmd(client, format, quiet, &from, &to).await,
         SpaceCmd::Show { name } => show(client, format, quiet, &name).await,
         SpaceCmd::ShareSync {
@@ -173,7 +173,7 @@ fn delete_question(name: &str, hosted: bool) -> String {
     question
 }
 
-async fn remove(client: &WenlanClient, quiet: bool, name: &str, yes: bool) -> Result<()> {
+async fn delete(client: &WenlanClient, quiet: bool, name: &str, yes: bool) -> Result<()> {
     // Space names are case-sensitive: "wenlan" and "Wenlan" are two Spaces.
     let spaces = client.list_spaces().await?;
     let Some(space) = spaces.iter().find(|s| s.name == name) else {

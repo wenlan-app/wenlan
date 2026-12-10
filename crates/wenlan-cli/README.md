@@ -1813,12 +1813,12 @@ Options:
 
 - `--clear`: Clear the daemon-owned default save space.
 
-#### `wenlan spaces remove`
+#### `wenlan spaces delete`
 
 Delete a Space. The pages in it stay. Asks first.
 
 ```text
-wenlan spaces remove [OPTIONS] <NAME>
+wenlan spaces delete [OPTIONS] <NAME>
 ```
 
 Arguments:

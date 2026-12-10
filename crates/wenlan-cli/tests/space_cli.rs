@@ -30,7 +30,7 @@ fn spaces_subcommands_help_exits_zero() {
         &["spaces", "move", "--help"][..],
         &["spaces", "show", "--help"][..],
         &["spaces", "share-sync", "--help"][..],
-        &["spaces", "remove", "--help"][..],
+        &["spaces", "delete", "--help"][..],
     ] {
         cli().args(args).assert().success();
     }
@@ -124,7 +124,7 @@ fn spaces_json(names: &[&str]) -> String {
 }
 
 #[test]
-fn spaces_remove_deletes_only_the_exact_name_and_says_what_stays() {
+fn spaces_delete_deletes_only_the_exact_name_and_says_what_stays() {
     // "wenlan" and "Wenlan" are two Spaces; only the one named goes.
     let (base, requests) = common::spawn_stub(vec![
         ("GET /api/spaces", spaces_json(&["wenlan", "Wenlan"])),
@@ -133,7 +133,7 @@ fn spaces_remove_deletes_only_the_exact_name_and_says_what_stays() {
     ]);
     cli()
         .env("WENLAN_HOST", &base)
-        .args(["spaces", "remove", "Wenlan", "--yes"])
+        .args(["spaces", "delete", "Wenlan", "--yes"])
         .assert()
         .success()
         .stdout(predicates::str::contains(
@@ -147,11 +147,11 @@ fn spaces_remove_deletes_only_the_exact_name_and_says_what_stays() {
 }
 
 #[test]
-fn spaces_remove_refuses_an_unknown_name_and_names_the_ones_there_are() {
+fn spaces_delete_refuses_an_unknown_name_and_names_the_ones_there_are() {
     let (base, _requests) = common::spawn_stub(vec![("GET /api/spaces", spaces_json(&["wenlan"]))]);
     cli()
         .env("WENLAN_HOST", &base)
-        .args(["spaces", "remove", "WENLAN", "--yes"])
+        .args(["spaces", "delete", "WENLAN", "--yes"])
         .assert()
         .failure()
         .stderr(predicates::str::contains("No Space named 'WENLAN'"))
@@ -159,14 +159,14 @@ fn spaces_remove_refuses_an_unknown_name_and_names_the_ones_there_are() {
 }
 
 #[test]
-fn spaces_remove_without_a_terminal_or_yes_removes_nothing_and_says_how_to_go_ahead() {
+fn spaces_delete_without_a_terminal_or_yes_removes_nothing_and_says_how_to_go_ahead() {
     let (base, requests) = common::spawn_stub(vec![
         ("GET /api/spaces", spaces_json(&["wenlan"])),
         ("GET /api/shared", r#"{"shares":[]}"#.to_string()),
     ]);
     cli()
         .env("WENLAN_HOST", &base)
-        .args(["spaces", "remove", "wenlan"])
+        .args(["spaces", "delete", "wenlan"])
         .write_stdin("")
         .assert()
         .failure()
@@ -179,7 +179,7 @@ fn spaces_remove_without_a_terminal_or_yes_removes_nothing_and_says_how_to_go_ah
 }
 
 #[test]
-fn spaces_remove_says_teammates_lose_access_when_this_computer_hosts_the_space() {
+fn spaces_delete_says_teammates_lose_access_when_this_computer_hosts_the_space() {
     let shared = serde_json::json!({"shares": [{
         "kind": "space", "target": "wenlan", "folder": "/tmp/f", "hosted": true,
         "member_id": "m1", "member_name": "Me", "members": [], "last": null
@@ -190,7 +190,7 @@ fn spaces_remove_says_teammates_lose_access_when_this_computer_hosts_the_space()
     ]);
     cli()
         .env("WENLAN_HOST", &base)
-        .args(["spaces", "remove", "wenlan"])
+        .args(["spaces", "delete", "wenlan"])
         .write_stdin("")
         .assert()
         .failure()
