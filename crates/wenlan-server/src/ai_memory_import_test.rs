@@ -2218,7 +2218,7 @@ async fn the_persons_own_correction_settles_a_hold_and_a_tools_does_not() {
     };
     let mut tool = axum::http::HeaderMap::new();
     tool.insert("x-agent-name", "codex".parse().unwrap());
-    crate::memory_routes::handle_update_memory(
+    let _edited = crate::memory_routes::handle_update_memory(
         axum::extract::State(state.clone()),
         tool,
         axum::extract::Path("mem_release".into()),
