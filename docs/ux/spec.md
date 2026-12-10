@@ -1150,13 +1150,15 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
 (after Fable and Astra reviews, 2026-12-10).
 
 - **UX-MEM-1** `planned` What one AI tool learns, every AI tool can use,
-  through Wenlan. Memories stay private to the person: they never go into a
-  team's pages or rules, nor into any rule file Wenlan writes (those get only
-  a pointer, UX-MEM-8), and reach a team only when the person shares them.
+  through Wenlan. Memories stay private to the person. Facts never go into a
+  team's pages or rules, nor into a rule file Wenlan writes (that gets only a
+  pointer, UX-MEM-8; OK'd preferences follow their own rules, UX-SKILL-5),
+  and reach a team only when the person shares them.
   原文："I think the memories, they're also very important."（2026-12-09）；目標同意（2026-12-09）；選擇卡「Yes, build it」brief v3（2026-12-10 08:18Z）。
 - **UX-MEM-2** `planned` A memory is one short fact with its source. It is one
   line, with a hidden id, in its topic's memory page (one file per topic, not
-  one file per memory). A written page cites memory lines and never copies
+  one file per memory; until that move is built, memories stay in the
+  database with the same identity). A written page cites memory lines and never copies
   them, so one fact can feed many pages without drifting.
   原文："memory are just one line in each tool's topic page (.md?)"（2026-12-10 07:31Z）；"so no longer atomic memory md right? and the memory page is essentially just topic page?"（2026-12-10 08:17Z）；2026-11-21 D8。
 - **UX-MEM-3** `planned` Wenlan's memory is the one real copy. Each AI tool's
@@ -1183,8 +1185,10 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
 - **UX-MEM-7** `planned` A corrected fact stops being handed to AI tools: once
   a traceable source corrects it, only the correction is given. When a tool
   rewrites its note into something that contradicts Wenlan's memory, that
-  memory is not handed out until a traceable source decides it. A tool
-  merely dropping its note changes nothing (2026-11-21).
+  memory is not handed out until a traceable source decides it; the person
+  can decide it from any AI tool or the terminal by saying which is true,
+  and the memory's page shows it is on hold and why. A tool merely dropping
+  its note changes nothing (2026-11-21).
   原文：brief v3「A corrected or deleted fact can live on and keep spreading」；Astra "Prove stale facts stop spreading before proving more facts spread."（2026-12-10）。
 - **UX-MEM-8** `planned` Wenlan delivers the facts that matter for the current
   work: Claude Code and Codex get them with each request, without being
