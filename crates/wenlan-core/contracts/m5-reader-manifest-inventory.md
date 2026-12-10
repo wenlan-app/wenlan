@@ -1297,7 +1297,7 @@ carrying the authority of agreement.
 | `core/db.rs::list_pages_inner` | `private` | no | no | — | — |
 | `core/db.rs::list_pages_stale` | `pub` | no | no | — | — |
 | `core/db.rs::list_pending_revisions` | `pub` | yes | no | — | — |
-| `core/db.rs::list_pending_revisions_scoped` | `pub` | no | **yes** | `server/memory_revision_routes.rs::handle_list_pending_revisions` | — |
+| `core/db.rs::list_pending_revisions_scoped` | `pub` | no | **yes** | `server/activity_routes.rs::add_review_waiting`, `server/memory_revision_routes.rs::handle_list_pending_revisions` | — |
 | `core/db.rs::list_recent_changes` | `pub` | no | no | — | — |
 | `core/db.rs::list_recent_pages_with_badges` | `pub` | no | no | — | — |
 | `core/db.rs::list_recent_retrievals` | `pub` | no | no | — | — |
@@ -1481,7 +1481,7 @@ carrying the authority of agreement.
 | `core/db/page_basis.rs::check_basis_candidates` | `pub` | no | **yes** | `server/page_routes.rs::handle_create_page_inner` | `core/db/page_basis.rs::load_facts` |
 | `core/db/page_basis.rs::confirm_page_basis_on_conn` | `pub(super)` | no | no | — | `core/db/page_basis.rs::load_facts` |
 | `core/db/page_basis.rs::confirm_snapshot_entry_on_conn` | `private` | no | no | — | `core/db/page_basis.rs::load_facts` |
-| `core/db/page_basis.rs::list_basis_pending_in_scope` | `pub` | no | **yes** | `server/page_basis_routes.rs::handle_basis_pending` | `core/db/page_basis.rs::list_basis_pending` |
+| `core/db/page_basis.rs::list_basis_pending_in_scope` | `pub` | no | **yes** | `server/activity_routes.rs::add_review_waiting`, `server/page_basis_routes.rs::handle_basis_pending` | `core/db/page_basis.rs::list_basis_pending` |
 | `core/db/page_basis.rs::mark_page_basis_on_conn` | `pub(super)` | no | no | — | `core/db/page_basis.rs::load_facts` |
 | `core/db/page_basis.rs::prepare_staged_basis_marks` | `pub` | no | **yes** | `server/page_routes.rs::handle_refresh_page_inner` | `core/db/page_basis.rs::load_facts` |
 | `core/db/page_basis.rs::refresh_rows` | `private` | no | no | — | `core/db/page_basis.rs::load_facts` |
@@ -1566,6 +1566,7 @@ carrying the authority of agreement.
 | `core/synthesis/overview.rs::refresh_overview_page` | `pub` | no | no | — | `core/db.rs::find_active_machine_overview_id` |
 | `core/synthesis/wikilinks.rs::resolve_against_pages` | `pub` | no | no | — | `core/db.rs::find_unique_active_page_id_by_title_scoped` |
 | `core/trust_scan.rs::run_trust_scan` | `pub` | no | no | — | `core/db/trust_scan.rs::trust_scan_pages`, `core/db/trust_scan.rs::trust_scan_previous_versions` |
+| `server/activity_routes.rs::add_review_waiting` | `private` | no | no | `server/activity_routes.rs::handle_activity` | `core/db.rs::list_pending_revisions_scoped` |
 | `server/cmd_backfill.rs::run` | `pub` | yes | no | — | `core/db.rs::find_stale_archived_pages` |
 | `server/entity_graph_routes.rs::handle_create_entity` | `pub` | no | no | — | `core/db.rs::get_entity_detail` |
 | `server/entity_graph_routes.rs::handle_create_relation_preserving` | `pub` | no | no | — | `core/db/scoped_entities.rs::get_entity_detail_scoped` |
@@ -1776,6 +1777,7 @@ carrying the authority of agreement.
 | `core/synthesis/refinement_queue.rs::apply_refinement_with_decision` | `pub` | no | **yes** | `server/refinery_routes.rs::handle_accept_refinement` | `core/db.rs::accept_page_merge`, `core/db.rs::merge_entities` |
 | `core/trust_scan.rs::run_and_store` | `pub` | no | **yes** | `server/scheduler.rs::spawn_scheduler` | `core/trust_scan.rs::run_trust_scan` |
 | `core/truth_adapter.rs::verdicts` | `private` | no | no | — | `core/db/truth_exposure.rs::page_truth_states` |
+| `server/activity_routes.rs::handle_activity` | `pub` | no | no | — | `server/activity_routes.rs::add_review_waiting` |
 | `server/ai_memory_import.rs::candidates` | `private` | yes | no | — | `core/db.rs::search_memory` |
 | `server/brief_routes.rs::handle_read_brief` | `pub` | no | **yes** | `server/routes.rs::handle_context` | `core/db.rs::search_memory` |
 | `server/entity_graph_routes.rs::handle_add_entity_alias` | `pub` | no | no | — | `core/db.rs::add_entity_alias_in_scope` |

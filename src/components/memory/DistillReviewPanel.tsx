@@ -64,7 +64,7 @@ const FILTER_ORDER: Exclude<ReviewFilterKey, "all">[] = [
   "conflicts",
   "pages",
   "classifications",
-  "memory",
+  "repairs",
 ];
 
 const FILTER_LABEL_KEYS = {
@@ -73,7 +73,7 @@ const FILTER_LABEL_KEYS = {
   conflicts: "review.filterConflicts",
   pages: "review.filterPages",
   classifications: "selectedSources.classificationTitle",
-  memory: "review.filterMemory",
+  repairs: "review.kindLintRepair",
 } as const;
 
 const panelTextStyle = {
@@ -419,7 +419,7 @@ function FilterChipRow({
   filter: ReviewFilterKey;
   onSelect: (filter: ReviewFilterKey) => void;
   counts: Partial<Record<ReviewSection, number>>;
-  allCount: number;
+  allCount: string;
 }) {
   const { t } = useTranslation();
   // "All" and "Revisions" always render — Revisions existing even at 0 shows
@@ -436,7 +436,7 @@ function FilterChipRow({
     >
       {chips.map((key) => {
         const selected = filter === key;
-        const count = key === "all" ? allCount : counts[key] ?? 0;
+        const count = key === "all" ? allCount : String(counts[key] ?? 0);
         return (
           <button
             key={key}
@@ -587,6 +587,9 @@ export default function DistillReviewPanel({
   // source note or code changed (their groups render below the decisions).
   const allCount =
     actionableItems.length + basisPending.entries.length + codeBasisPending.entries.length;
+  // One number for everything the person has to decide: the header and the
+  // "All" chip show the same value, with "+" when the queue was cut short.
+  const allCountLabel = queue.decisionsTruncated || lastResult?.stale_truncated === true ? `${allCount}+` : String(allCount);
   const sectionCounts = actionableItems.reduce<Partial<Record<ReviewSection, number>>>(
     (acc, item) => {
       const section = reviewItemSection(item);
@@ -637,7 +640,7 @@ export default function DistillReviewPanel({
     { key: "conflicts", title: t("review.sectionConflicts") },
     { key: "pages", title: t("review.sectionPages") },
     { key: "classifications", title: t("selectedSources.classificationTitle") },
-    { key: "memory", title: t("review.sectionRefinements") },
+    { key: "repairs", title: t("review.kindLintRepair") },
   ].map((section) => ({
     ...section,
     items: decisionItems.filter(
@@ -730,7 +733,7 @@ export default function DistillReviewPanel({
               }}
             >
               {t("review.pendingCount", {
-                count: queue.decisionsTruncated || lastResult?.stale_truncated ? `${allCount}+` : allCount,
+                count: allCountLabel,
               })}
             </span>
           )}
@@ -756,7 +759,7 @@ export default function DistillReviewPanel({
         filter={filter}
         onSelect={setFilter}
         counts={sectionCounts}
-        allCount={allCount}
+        allCount={allCountLabel}
       />
 
       {queue.decisionsTruncated && (

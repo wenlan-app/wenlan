@@ -42,6 +42,11 @@ pub struct ListRefinementsQuery {
     pub space: Option<String>,
     pub action: Option<String>,
     pub limit: Option<usize>,
+    /// Also list what Wenlan found and did not apply (anything that is not a
+    /// decision, see `queue_lists`). Off by default: the queue is the person's
+    /// decisions. Activity turns it on.
+    #[serde(default)]
+    pub include_found: bool,
 }
 
 pub async fn handle_list_refinements(
@@ -77,13 +82,18 @@ pub async fn handle_list_refinements(
         .get_pending_refinements()
         .await
         .map_err(ServerError::from)?;
+    let bound_repair_reviews = if q.action.is_none() && !q.include_found {
+        bound_repair_review_ids(&state).await
+    } else {
+        std::collections::HashSet::new()
+    };
 
     let proposals: Vec<RefinementProposalSummary> = pending
         .into_iter()
         .filter(|p| p.status == "awaiting_review")
         .filter(|p| match &q.action {
             Some(a) => &p.action == a,
-            None => true,
+            None => q.include_found || queue_lists(&p.action, &p.id, &bound_repair_reviews),
         })
         .filter_map(|p| {
             let action = match parse_action(&p.action) {
@@ -282,6 +292,48 @@ pub(crate) fn parse_action(s: &str) -> Option<ProposalAction> {
     }
 }
 
+pub(crate) use wenlan_types::responses::is_review_decision;
+
+/// Whether the default queue lists this row: a decision, or the Source repair
+/// review a pending repair manifest is bound to (the only way to finish an
+/// interrupted repair).
+pub(crate) fn queue_lists(
+    action: &str,
+    id: &str,
+    bound_repair_reviews: &std::collections::HashSet<String>,
+) -> bool {
+    is_review_decision(action)
+        || (action == "lint_repair_review" && bound_repair_reviews.contains(id))
+}
+
+/// Review ids that a repair manifest awaiting verification is bound to. A
+/// repair store that cannot be read counts as none: the row is then found,
+/// not applied, rather than a failed listing.
+pub(crate) async fn bound_repair_review_ids(
+    state: &Arc<RwLock<ServerState>>,
+) -> std::collections::HashSet<String> {
+    let root = state.read().await.repair_root.clone();
+    let Some(root) = root else {
+        return Default::default();
+    };
+    let store = wenlan_core::repair::RepairArtifactStore::new(root);
+    let ids = match store.pending_verification_manifest_ids() {
+        Ok(ids) => ids,
+        Err(error) => {
+            tracing::warn!(%error, "refinery: repair store unreadable, no repair review is pending");
+            return Default::default();
+        }
+    };
+    ids.iter()
+        .filter_map(|id| store.load_manifest(id).ok())
+        .filter_map(|m| {
+            m.source()
+                .review_binding()
+                .map(|b| b.review_id().to_string())
+        })
+        .collect()
+}
+
 fn parse_accept_decision(body: &[u8]) -> Result<RefinementDecision, ServerError> {
     if body.is_empty() {
         return Ok(RefinementDecision::Accept { notes: None });
@@ -350,6 +402,36 @@ fn parse_payload_for_proposal(
 #[cfg(test)]
 mod parse_payload_tests {
     use super::*;
+
+    #[test]
+    fn queue_lists_decisions_and_only_a_bound_repair_review() {
+        use std::collections::HashSet;
+        let none = HashSet::new();
+        for decision in [
+            "detect_contradiction",
+            "relation_conflict",
+            "page_merge",
+            "page_keep_or_archive",
+            "source_classification",
+            "research_dispute",
+        ] {
+            assert!(queue_lists(decision, "x", &none), "{decision}");
+        }
+        for found in [
+            "entity_merge",
+            "vocab_promote",
+            "suggest_entity",
+            "dedup_merge",
+            "cross_space_discovery",
+            "lint_repair_review",
+        ] {
+            assert!(!queue_lists(found, "x", &none), "{found}");
+        }
+        let bound: HashSet<String> = ["lint_review_1".to_string()].into();
+        assert!(queue_lists("lint_repair_review", "lint_review_1", &bound));
+        assert!(!queue_lists("lint_repair_review", "lint_review_2", &bound));
+        assert!(!queue_lists("entity_merge", "lint_review_1", &bound));
+    }
 
     #[test]
     fn parses_entity_merge() {

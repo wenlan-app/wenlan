@@ -127,7 +127,7 @@ async function installHandoffMock(page: Page): Promise<void> {
               ],
               everyday: { job: "everyday", lane: "on_device", model: "Qwen3 4B", mode: "auto", available: true },
               synthesis: { job: "synthesis", lane: "on_device", model: "Qwen3 4B", mode: "auto", available: true },
-              refinement: { ready_for_review: 0, not_ready: 0, groups: [] },
+              refinement: { ready_for_review: 0, not_ready: 0, found_not_applied: 0, groups: [] },
             }
           : {
               // The fixture begins up to date; the Activity rail renders its
@@ -141,7 +141,7 @@ async function installHandoffMock(page: Page): Promise<void> {
               ],
               everyday: { job: "everyday", lane: "on_device", model: "Qwen3 4B", mode: "auto", available: true },
               synthesis: { job: "synthesis", lane: "on_device", model: "Qwen3 4B", mode: "auto", available: true },
-              refinement: { ready_for_review: 0, not_ready: 0, groups: [] },
+              refinement: { ready_for_review: 0, not_ready: 0, found_not_applied: 0, groups: [] },
             };
       }
 

@@ -1812,6 +1812,26 @@ pub enum ProposalAction {
     Unknown,
 }
 
+/// Whether a queue action is the person's own decision. Everything else
+/// Wenlan finds (fuzzy duplicate merges, new vocabulary terms, entity and
+/// memory-duplicate suggestions, cross-space links, source repair) is found,
+/// not applied: no decision, no safe Undo today. The one rule behind the
+/// daemon's review queue, Activity's "ready for review" and the AI-tool
+/// listing. (A Source repair review a pending repair is bound to is a decision
+/// too; the daemon adds it, as only it can see the repair store.) The app's
+/// `reviewDisposition.ts` pins its own copy of this list to this one.
+pub fn is_review_decision(action: &str) -> bool {
+    matches!(
+        action,
+        "detect_contradiction"
+            | "relation_conflict"
+            | "page_merge"
+            | "page_keep_or_archive"
+            | "source_classification"
+            | "research_dispute"
+    )
+}
+
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum RefinementCardAction {

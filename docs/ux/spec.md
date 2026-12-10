@@ -4161,6 +4161,39 @@ and wait for evidence that people need them.
   still kept under its own number; only the list is shorter.
   原文：把短時間內連續的存檔合成一個版本？「都可以」（2026-11-09 20:46）
 
+## Review
+
+- **UX-REVIEW-1** `planned` Review lists only real decisions: two sources
+  that disagree, a page to merge, keep or archive, a classification or research
+  dispute, and a Source repair a person must finish (the one a repair in
+  progress is bound to). Everything else Wenlan finds (fuzzy duplicate entity
+  merges, new vocabulary terms, entity and memory-duplicate suggestions,
+  cross-space links, other source repair) is not a decision and has no safe Undo
+  today, so it is not applied and not asked. Activity lists it as "found, not
+  applied", with a filter by kind (Duplicates, New terms, Source repair,
+  Related) and a search on what was found, where the person can dismiss each.
+  Wenlan applying it itself, with Undo, comes later and needs an Undo that
+  works first. One daemon rule decides which is which (`is_review_decision`).
+  Maintainer 2026-12-09 18:03Z: "fix the second". Summary (not his words): move
+  the housekeeping out of Review into Activity, apply nothing automatically.
+- **UX-REVIEW-2** `planned` Every count of what the person has to decide is
+  the same number: the Review header "N to decide", the "All" chip, and
+  Activity's "ready for review" count (also in Settings and Diagnostics). It
+  counts the decisions, pending memory and note revisions, and notes whose
+  source note changed. Known gap, not yet equal: pages to refresh and notes
+  whose code changed count in Review only (the first comes from a distill run
+  the Review screen starts and is cut at a cap, the second re-reads the files
+  behind every code basis and depends on the everyday model, so Activity cannot
+  count them without doing that work on every refresh). The AI-tool listing
+  (`list_refinements`) lists only the proposals waiting for a decision; it does
+  not include memory or note revisions, notes with a changed source or code, or
+  pages to refresh, and it leaves what Wenlan found out unless `action` names it. There is no terminal
+  listing of the queue and no sidebar count. The dialog's "3 of N" counts only
+  the items the dialog walks, so it is lower by the notes with a changed source,
+  which are decided on the note.
+  Summary of the maintainer's 2026-12-09 ask (not his words): the same number
+  everywhere on one screen.
+
 ## Working in the background
 
 - **UX-QUIET-1** `shipped` Wenlan does its own work only when the computer

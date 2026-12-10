@@ -935,6 +935,8 @@ export interface ActivityRefinementGroup {
 export interface ActivityRefinement {
   ready_for_review: number;
   not_ready: number;
+  /** Housekeeping found and not applied; Activity lists it, Review does not. */
+  found_not_applied: number;
   groups: ActivityRefinementGroup[];
 }
 
@@ -949,7 +951,7 @@ export interface ActivityResponse {
 
 /** `/api/activity` as sent: a daemon from before `refinement` omits it. */
 type ActivityWire = Omit<ActivityResponse, "refinement"> & {
-  refinement?: ActivityRefinement;
+  refinement?: Omit<ActivityRefinement, "found_not_applied"> & { found_not_applied?: number };
 };
 
 export async function getActivity(): Promise<ActivityResponse> {
@@ -961,7 +963,11 @@ export async function getActivity(): Promise<ActivityResponse> {
   // fills zeros through its serde default.
   return {
     ...response,
-    refinement: response.refinement ?? { ready_for_review: 0, not_ready: 0, groups: [] },
+    refinement: {
+      ...(response.refinement ?? { ready_for_review: 0, not_ready: 0, groups: [] }),
+      // A daemon from before housekeeping moved out of Review omits it.
+      found_not_applied: response.refinement?.found_not_applied ?? 0,
+    },
   };
 }
 
@@ -5123,8 +5129,11 @@ export interface RejectRefinementResponse {
   id: string;
 }
 
-export async function listRefinements(limit?: number): Promise<ListRefinementsResponse> {
-  return invoke("list_refinements", { limit: limit ?? null });
+/** The queue lists what a person decides. `includeFound` adds the housekeeping
+ * Wenlan found and did not apply (duplicate merges, new terms, source repair),
+ * which Activity shows. */
+export async function listRefinements(limit?: number, includeFound = false): Promise<ListRefinementsResponse> {
+  return invoke("list_refinements", { limit: limit ?? null, includeFound });
 }
 
 export async function acceptRefinement(id: string, space?: string): Promise<AcceptRefinementResponse> {

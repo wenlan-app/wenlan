@@ -725,7 +725,7 @@ function suggestionStatusLabel(t: TFunction, status: string): string {
 
 function SuggestionsBlock({ activity }: { activity: ActivityResponse }) {
   const { t } = useTranslation();
-  const { ready_for_review: ready, not_ready: notReady, groups } = activity.refinement;
+  const { ready_for_review: ready, not_ready: notReady, found_not_applied: found, groups } = activity.refinement;
   const headerStyle = {
     fontFamily: "var(--mem-font-body)",
     fontSize: "var(--mem-text-sm)",
@@ -740,6 +740,7 @@ function SuggestionsBlock({ activity }: { activity: ActivityResponse }) {
         {(
           [
             ["ready", t("settings.diagnostics.readyForReview"), ready],
+            ["found", t("settings.diagnostics.foundNotApplied"), found],
             ["not-ready", t("settings.diagnostics.notReady"), notReady],
           ] as const
         ).map(([id, label, count]) => (

@@ -146,5 +146,7 @@ describe("DistillReviewPanel source updates", () => {
 
     await screen.findByRole("region", { name: "Code changed" });
     expect(screen.getByRole("button", { name: /^All\s*3$/ })).toBeInTheDocument();
+    // The header says the same number as the chip.
+    expect(screen.getByText("3 to decide")).toBeInTheDocument();
   });
 });

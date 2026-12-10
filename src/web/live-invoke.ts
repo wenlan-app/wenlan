@@ -1713,7 +1713,7 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
   get_pending_contradictions: () =>
     get("/api/memory/contradictions").then((r) => r.contradictions ?? r),
   get_nurture_cards_cmd: () => get("/api/memory/nurture").then((r) => r.cards ?? r),
-  list_refinements: () => get("/api/refinery/queue"),
+  list_refinements: a => get(`/api/refinery/queue${qs({include_found:a?.includeFound ? "true" : undefined})}`),
   // Review-only pass: POST /api/distill with an empty body never creates pages.
   distill_review: () => post("/api/distill", {}),
   list_new_material: () => get("/api/steep/new?limit=200"),
