@@ -1,5 +1,11 @@
 #!/usr/bin/env python3
-"""Fail closed when deciding whether PR CI may omit duplicate platform tests."""
+"""Fail closed when deciding whether PR CI may omit duplicate platform tests.
+
+The Release PR may omit the base tree's duplicate debug/test lanes only when
+the exact base main commit already has a successful push CI run. When that run
+is still pending or failed, the candidate is classified untrusted at once, so
+it runs the complete matrix on its own tree instead of waiting on main.
+"""
 
 from __future__ import annotations
 
@@ -18,8 +24,37 @@ VALIDATOR = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(VALIDATOR)
 
 
+def _load_promotion():
+    path = Path(__file__).with_name("release-promotion.py")
+    spec = importlib.util.spec_from_file_location("release_promotion", path)
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    # dataclasses resolve their module through sys.modules while loading, and
+    # release-promotion.py imports its sibling helpers by plain name.
+    sys.modules.setdefault(spec.name, module)
+    scripts = str(path.parent)
+    if scripts not in sys.path:
+        sys.path.insert(0, scripts)
+    spec.loader.exec_module(module)
+    return module
+
+
+def base_main_ci_succeeded(api: object, repository: str, base_sha: str) -> None:
+    """Raise unless the exact base main commit's push CI already succeeded.
+
+    No waiting: a pending or failed main run means the candidate runs the full
+    matrix itself rather than holding the Release PR for main.
+    """
+    _load_promotion().verify_main_ci(api, repository, base_sha, wait_seconds=0)
+
+
 def classify(
-    *, event_name: str, event: object, api: object, repository: str
+    *,
+    event_name: str,
+    event: object,
+    api: object,
+    repository: str,
+    main_ci=None,
 ) -> tuple[bool, str]:
     if event_name != "pull_request":
         return False, "event is not pull_request"
@@ -31,6 +66,15 @@ def classify(
         )
     except Exception as error:
         return False, f"{type(error).__name__}: {error}"
+    if main_ci is not None:
+        base_sha = event["pull_request"]["base"]["sha"]
+        try:
+            main_ci(api, repository, base_sha)
+        except Exception as error:
+            return False, (
+                f"base main CI at {base_sha} has not succeeded "
+                f"({type(error).__name__}: {error}); running the complete matrix here"
+            )
     return True, f"trusted release candidate {version} at {head_sha}"
 
 
@@ -53,6 +97,7 @@ def main(argv: list[str]) -> int:
             event=event,
             api=api,
             repository=args.repository,
+            main_ci=base_main_ci_succeeded,
         )
     except Exception as error:
         trusted = False

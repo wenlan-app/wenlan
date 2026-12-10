@@ -301,6 +301,69 @@ def _source_run(
     return matches[0]
 
 
+BASE_PROOF_JOB = "release base main CI proof"
+# A lane only the complete matrix runs on a Release PR: present and green means
+# the candidate did not rely on base main CI for its platform tests.
+FULL_MATRIX_EVIDENCE_JOB = "macos-nextest archive"
+MAX_JOB_PAGES = 5
+
+
+def _source_run_jobs(api: PromotionApi, repository: str, source_run: dict) -> list[dict]:
+    run_id = _positive_int(source_run.get("id"), "candidate CI run id")
+    attempt = _positive_int(source_run.get("run_attempt"), "candidate CI run attempt")
+    jobs: list[dict] = []
+    expected: int | None = None
+    for page in range(1, MAX_JOB_PAGES + 1):
+        payload = _mapping(
+            api.get_json(
+                f"/repos/{repository}/actions/runs/{run_id}/attempts/{attempt}/jobs",
+                params={"per_page": 100, "page": page},
+            ),
+            f"candidate CI jobs page {page}",
+        )
+        values = _array(payload.get("jobs"), f"candidate CI jobs page {page}")
+        total = payload.get("total_count")
+        if not isinstance(total, int) or isinstance(total, bool) or total < 0:
+            raise PromotionError("candidate CI job total_count is invalid")
+        if expected is None:
+            expected = total
+        elif total != expected:
+            raise PromotionError("candidate CI job total_count changed during pagination")
+        jobs.extend(_mapping(job, "candidate CI job") for job in values)
+        if len(jobs) >= expected or not values:
+            break
+    if expected is None or len(jobs) != expected:
+        raise PromotionError("candidate CI job inventory is incomplete")
+    return jobs
+
+
+def _require_base_proof_or_full_matrix(
+    api: PromotionApi, repository: str, source_run: dict, base_sha: str
+) -> str:
+    """Return which evidence covers the omitted lanes, or raise.
+
+    "main-ci": the candidate's base proof passed, and base main CI is
+    revalidated now. "full-matrix": the candidate was classified untrusted
+    (base main pending or red), skipped the proof and ran every lane itself.
+    """
+    jobs = _source_run_jobs(api, repository, source_run)
+    proofs = [job for job in jobs if job.get("name") == BASE_PROOF_JOB]
+    if len(proofs) != 1:
+        raise PromotionError(f"candidate CI has {len(proofs)} base proof jobs")
+    conclusion = proofs[0].get("conclusion")
+    if conclusion == "success":
+        verify_main_ci(api, repository, base_sha)
+        return "main-ci"
+    if conclusion != "skipped":
+        raise PromotionError(f"candidate base proof concluded {conclusion!r}")
+    evidence = [job for job in jobs if job.get("name") == FULL_MATRIX_EVIDENCE_JOB]
+    if len(evidence) != 1 or evidence[0].get("conclusion") != "success":
+        raise PromotionError(
+            "candidate skipped the base proof but did not run the complete matrix"
+        )
+    return "full-matrix"
+
+
 def _artifact_pages(api: PromotionApi, repository: str, name: str) -> list[dict]:
     artifacts: list[dict] = []
     expected_total: int | None = None
@@ -703,9 +766,9 @@ def verify_queue(
         source_run = _source_run(
             api, repository, repository_id, head_sha, check_suite_id
         )
-        # Revalidate the base too: a prior successful candidate alone is not a
-        # substitute for the independent successful main backstop it relied on.
-        verify_main_ci(api, repository, base_sha)
+        # A candidate that omitted lanes relied on base main CI: revalidate it.
+        # A candidate that ran the complete matrix itself needs no main proof.
+        _require_base_proof_or_full_matrix(api, repository, source_run, base_sha)
         receipt, artifact = _find_receipt(
             api, repository, repository_id, source_run, number,
             head_sha, tree_sha, temp_root,

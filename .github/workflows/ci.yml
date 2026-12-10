@@ -1434,6 +1434,8 @@ jobs:
   # A semantic Release PR may omit the base tree's duplicate debug/test lanes
   # only when the exact current-main base has its own successful push CI. The
   # immutable base owns this control-plane check; candidate code is not run.
+  # The classifier already requires that success (no waiting); a pending or red
+  # base makes the candidate untrusted, so it runs the complete matrix itself.
   release-base-proof:
     name: release base main CI proof
     needs: [detect-changes]

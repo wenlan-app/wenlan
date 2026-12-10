@@ -37,6 +37,16 @@ class FakeApi:
         return self.responses[key]
 
 
+def candidate_jobs(proof: str, archive: str = "skipped") -> dict:
+    jobs = [
+        {"name": "detect-changes", "conclusion": "success"},
+        {"name": PROMOTION.BASE_PROOF_JOB, "conclusion": proof},
+        {"name": PROMOTION.FULL_MATRIX_EVIDENCE_JOB, "conclusion": archive},
+        {"name": "conclusion", "conclusion": "success"},
+    ]
+    return {"total_count": len(jobs), "jobs": jobs}
+
+
 class ReleasePromotionTests(unittest.TestCase):
     ASSET_NAME = "wenlan-test.zip"
     ASSET_BYTES = b"exact validated release asset"
@@ -59,6 +69,8 @@ class ReleasePromotionTests(unittest.TestCase):
             (f"/repos/{REPOSITORY}", ()): {"id": 2, "full_name": REPOSITORY},
             (f"/repos/{REPOSITORY}/git/ref/heads/main", ()): {
                 "object": {"type": "commit", "sha": base_sha}},
+            (f"/repos/{REPOSITORY}/actions/runs/100/attempts/1/jobs",
+             (("page", 1), ("per_page", 100))): candidate_jobs("success"),
         })
         return api, event, pr
 
@@ -87,6 +99,44 @@ class ReleasePromotionTests(unittest.TestCase):
         main.assert_called_once_with(api, REPOSITORY, event["merge_group"]["base_sha"])
         self.assertEqual(receipt.call_args.args[4:7], (1020, HEAD_SHA, "4" * 40))
         self.assertIsNone(result.main_run_id)  # A queue result is never a main promotion plan.
+
+    def test_release_queue_accepts_a_full_matrix_candidate_without_main_ci(self):
+        api, event, pr = self._queue_fixture()
+        key = (f"/repos/{REPOSITORY}/actions/runs/100/attempts/1/jobs",
+               (("page", 1), ("per_page", 100)))
+        api.responses[key] = candidate_jobs("skipped", archive="success")
+        result, candidate, main, receipt = self._queue_proof(api, event)
+        self.assertEqual(result.state, "validated", result.reason)
+        main.assert_not_called()
+
+    def test_release_queue_rejects_a_skipped_proof_without_the_full_matrix(self):
+        for proof, archive, reason in (
+            ("skipped", "skipped", "did not run the complete matrix"),
+            ("skipped", "failure", "did not run the complete matrix"),
+            ("failure", "success", "base proof concluded 'failure'"),
+            ("cancelled", "success", "base proof concluded 'cancelled'"),
+        ):
+            with self.subTest(proof=proof, archive=archive):
+                api, event, pr = self._queue_fixture()
+                key = (f"/repos/{REPOSITORY}/actions/runs/100/attempts/1/jobs",
+                       (("page", 1), ("per_page", 100)))
+                api.responses[key] = candidate_jobs(proof, archive=archive)
+                result, candidate, main, receipt = self._queue_proof(api, event)
+                self.assertEqual(result.state, "blocked")
+                self.assertIn(reason, result.reason)
+                main.assert_not_called()
+
+    def test_release_queue_rejects_an_incomplete_job_inventory(self):
+        api, event, pr = self._queue_fixture()
+        key = (f"/repos/{REPOSITORY}/actions/runs/100/attempts/1/jobs",
+               (("page", 1), ("per_page", 100)))
+        jobs = candidate_jobs("success")
+        jobs["total_count"] = 250
+        api.responses[key] = jobs
+        api.responses[(key[0], (("page", 2), ("per_page", 100)))] = {"total_count": 250, "jobs": []}
+        result, candidate, main, receipt = self._queue_proof(api, event)
+        self.assertEqual(result.state, "blocked")
+        self.assertIn("inventory is incomplete", result.reason)
 
     def test_ordinary_queue_keeps_matrix_without_reading_release_evidence(self):
         api, event, pr = self._queue_fixture()
@@ -168,6 +218,8 @@ class ReleasePromotionTests(unittest.TestCase):
             def get_json(self, path, *, params=None):
                 if path.endswith(f"/git/commits/{queue_sha}"):
                     return {"tree": {"sha": fixtures.HEAD_TREE_SHA}}
+                if path.endswith("/actions/runs/100/attempts/1/jobs"):
+                    return candidate_jobs("success")
                 return base_api.get_json(path, params=params)
         with tempfile.TemporaryDirectory() as raw, mock.patch.object(
             PROMOTION, "_conclusion_check_suite", return_value=11,
@@ -287,6 +339,8 @@ class ReleasePromotionTests(unittest.TestCase):
                         }]}
                     if route == f"{prefix}/actions/workflows/ci.yml/runs":
                         return {"total_count": 1, "workflow_runs": [source if params["event"] == "pull_request" else main]}
+                    if route == f"{prefix}/actions/runs/100/attempts/1/jobs":
+                        return candidate_jobs("success")
                     if route == f"{prefix}/actions/runs/200":
                         return main
                     if route in [f"{prefix}/actions/workflows/9", f"{prefix}/actions/workflows/10"]:
