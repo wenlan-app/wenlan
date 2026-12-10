@@ -183,3 +183,22 @@ fn ux_skill_53_a_preview_does_not_wait_for_the_rules_lock() {
         "{preview:?}"
     );
 }
+
+/// A newer save from the same AI tool replaces its card after the tool's copy
+/// was folded beside it: the copy stays on the card that remains.
+#[test]
+fn ux_skill_53_a_folded_tool_copy_stays_when_a_newer_save_replaces_the_card() {
+    let f = real_shapes();
+    save(&f, "kimi", "Hand job 99 to a helper.\n");
+    let muse = pending(&f)
+        .into_iter()
+        .find(|card| card.name == MUSE)
+        .unwrap();
+    let own = muse
+        .other_versions
+        .iter()
+        .filter(|version| version.made_by() == VersionMaker::Tool(SavedSkillTool::OpenCode))
+        .count();
+    assert_eq!(own, 1, "{muse:#?}");
+    assert_eq!(pending(&f).len(), 2);
+}

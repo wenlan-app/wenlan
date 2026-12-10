@@ -1633,10 +1633,13 @@ fn one_stored_skill_failing_its_checks_still_lists_every_held_name() {
     .unwrap();
     // The snapshot for delivery refuses as a whole ...
     assert!(personal_sources(tmp.path()).is_err());
-    // ... but both are still held, so a copy of either is not a new skill.
-    let names = stored_skill_names(tmp.path()).unwrap();
+    // ... but both are still held, so a copy of either is not a new skill,
+    // and the one that passes keeps its files to compare a copy with.
+    let held = held_personal_sources(tmp.path()).unwrap();
     assert_eq!(
-        names.iter().map(String::as_str).collect::<Vec<_>>(),
+        held.keys().map(String::as_str).collect::<Vec<_>>(),
         ["broken-one", "fine-one"]
     );
+    assert!(held["broken-one"].is_empty());
+    assert!(held["fine-one"].contains_key(std::path::Path::new("SKILL.md")));
 }

@@ -1446,6 +1446,24 @@ impl SkillState<Vec<u8>> {
                 }
             }
             keep.sort_by(|a, b| (b.0, &b.1).cmp(&(a.0, &a.1)));
+            // A tool's copy folded beside any save of this skill stays beside
+            // the card that remains, also when a newer save replaced its card.
+            let group: Vec<&String> = std::iter::once(&card)
+                .chain(&dropped)
+                .chain(keep.iter().map(|(_, id, _)| id))
+                .collect();
+            let mut copies: Vec<String> = Vec::new();
+            for id in group {
+                for other in self.saved.get(id).into_iter().flat_map(|note| &note.others) {
+                    let is_copy = self
+                        .parked
+                        .get(other)
+                        .is_some_and(|draft| matches!(draft.source, Candidate::Tool { .. }));
+                    if is_copy && !copies.contains(other) {
+                        copies.push(other.clone());
+                    }
+                }
+            }
             for id in &dropped {
                 self.proposals.remove(id);
                 self.parked.remove(id);
@@ -1460,18 +1478,6 @@ impl SkillState<Vec<u8>> {
                     self.parked.insert(id.clone(), draft);
                 }
             }
-            let copies: Vec<String> = self
-                .saved
-                .get(&card)
-                .into_iter()
-                .flat_map(|note| &note.others)
-                .filter(|id| {
-                    self.parked
-                        .get(*id)
-                        .is_some_and(|draft| matches!(draft.source, Candidate::Tool { .. }))
-                })
-                .cloned()
-                .collect();
             let note = self.saved.entry(card).or_default();
             note.others = keep
                 .into_iter()
