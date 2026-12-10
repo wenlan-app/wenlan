@@ -30,7 +30,7 @@ fi
 
 attempt=1
 # A hung mirror once held a release build for 57 min; each try is capped.
-until "${sudo_cmd[@]}" timeout 300 apt-get update -q; do
+until "${sudo_cmd[@]}" timeout -k 30 300 apt-get update -q; do
   if [[ "$attempt" -ge 3 ]]; then
     echo "error: apt-get update failed after $attempt attempts" >&2
     exit 1
@@ -40,11 +40,13 @@ until "${sudo_cmd[@]}" timeout 300 apt-get update -q; do
 done
 
 attempt=1
-until "${sudo_cmd[@]}" timeout 600 env DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends "${packages[@]}"; do
+until "${sudo_cmd[@]}" timeout -k 30 600 env DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends "${packages[@]}"; do
   if [[ "$attempt" -ge 3 ]]; then
     echo "error: installing the Linux desktop build packages failed after $attempt attempts" >&2
     exit 1
   fi
+  # A killed install can leave dpkg half-configured; finish it before retrying.
+  "${sudo_cmd[@]}" env DEBIAN_FRONTEND=noninteractive dpkg --configure -a || true
   sleep $((15 * attempt))
   attempt=$((attempt + 1))
 done

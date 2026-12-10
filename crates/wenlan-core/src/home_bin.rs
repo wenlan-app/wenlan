@@ -1468,17 +1468,38 @@ mod tests {
         host: DesktopHost,
     ) -> Vec<EntryAction> {
         let bundle_version = version("0.20.7");
-        sync_home_bin(
-            &SyncRequest {
-                home,
-                bundle_dir,
-                bundle_version: &bundle_version,
-                host,
-                mode,
-                stamp: "t",
-            },
-            &mut text_version,
-        )
+        sync_until_lock_free(|| {
+            sync_home_bin(
+                &SyncRequest {
+                    home,
+                    bundle_dir,
+                    bundle_version: &bundle_version,
+                    host,
+                    mode,
+                    stamp: "t",
+                },
+                &mut text_version,
+            )
+        })
+    }
+
+    /// Other tests can spawn a child while this process has the refresh lock
+    /// open. On Unix, the child may briefly retain that open file description
+    /// before exec closes it, so a sync here sees "another binary refresh".
+    /// Retry only that explicit lock-contention result; every other outcome is
+    /// returned as is. (Flaked on 12-01 in native-platform-contracts.)
+    fn sync_until_lock_free(mut sync: impl FnMut() -> Vec<EntryAction>) -> Vec<EntryAction> {
+        let mut actions = sync();
+        for _ in 0..100 {
+            if !matches!(&actions[..], [EntryAction::Failed { detail, .. }]
+                if detail.contains("another binary refresh"))
+            {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+            actions = sync();
+        }
+        actions
     }
 
     #[cfg(unix)]
@@ -1547,20 +1568,7 @@ mod tests {
         let first = sync_fixture(&home, &bundle_dir, LinkMode::Symlink, host);
         fs::remove_file(&entry).unwrap();
         write_runnable(&entry, "0.18.10\n");
-        let mut second = sync_fixture(&home, &bundle_dir, LinkMode::Symlink, host);
-        // Other tests can spawn a child while this process has the lock open.
-        // On Unix, the child may briefly retain that open file description
-        // before exec closes it. Retry only an explicit lock-contention result;
-        // every other failure still reaches the backup assertions below.
-        for _ in 0..100 {
-            if !matches!(&second[..], [EntryAction::Failed { detail, .. }]
-                if detail.contains("another binary refresh"))
-            {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(10));
-            second = sync_fixture(&home, &bundle_dir, LinkMode::Symlink, host);
-        }
+        let second = sync_fixture(&home, &bundle_dir, LinkMode::Symlink, host);
         let bin = home_bin_dir(&home);
         let backups: Vec<_> = fs::read_dir(&bin)
             .unwrap()
@@ -1696,17 +1704,20 @@ mod tests {
             fs::create_dir_all(&next).unwrap();
             bundle(&next, host, release);
             let stamp = format!("t{n}");
-            sync_home_bin(
-                &SyncRequest {
-                    home: &home,
-                    bundle_dir: &next,
-                    bundle_version: &version(release.trim()),
-                    host,
-                    mode: LinkMode::CopyAll,
-                    stamp: &stamp,
-                },
-                &mut text_version,
-            );
+            let bundle_version = version(release.trim());
+            sync_until_lock_free(|| {
+                sync_home_bin(
+                    &SyncRequest {
+                        home: &home,
+                        bundle_dir: &next,
+                        bundle_version: &bundle_version,
+                        host,
+                        mode: LinkMode::CopyAll,
+                        stamp: &stamp,
+                    },
+                    &mut text_version,
+                )
+            });
         }
         for name in ["wenlan", "wenlan-server", "wenlan-mcp", "wenlan-tray"] {
             let backups: Vec<String> = fs::read_dir(&bin)
@@ -1931,7 +1942,7 @@ mod tests {
                 b"0.18.10\n"
             );
         }
-        let again = sync_home_bin(&request, &mut text_version);
+        let again = sync_until_lock_free(|| sync_home_bin(&request, &mut text_version));
         assert!(again
             .iter()
             .all(|action| matches!(action, EntryAction::AlreadyCurrent { .. })));
@@ -1944,7 +1955,18 @@ mod tests {
             let root = PathBuf::from(root);
             let home = root.join("home");
             let bundle_dir = root.join("bundle");
-            let actions = sync_fixture(&home, &bundle_dir, LinkMode::Copy, DesktopHost::current());
+            // No retry: this child exists to see the parent's lock held.
+            let actions = sync_home_bin(
+                &SyncRequest {
+                    home: &home,
+                    bundle_dir: &bundle_dir,
+                    bundle_version: &version("0.20.7"),
+                    host: DesktopHost::current(),
+                    mode: LinkMode::Copy,
+                    stamp: "t",
+                },
+                &mut text_version,
+            );
             assert!(
                 matches!(&actions[..], [EntryAction::Failed { original_kept: true, detail, .. }]
                 if detail.contains("another binary refresh")),
