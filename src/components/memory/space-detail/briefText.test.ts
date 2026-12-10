@@ -83,5 +83,6 @@ describe("readableBriefText", () => {
     expect(r("Tiles shipped in \u2013, done")).toBe("Tiles, done");
     expect(r("Tiles opened: at, done")).toBe("Tiles, done");
     expect(r("It was pushed at a1b2c3d4 on main")).toBe("It was pushed on main");
+    expect(r("Released at \u2014, then rolled back.")).toBe("then rolled back.");
   });
 });

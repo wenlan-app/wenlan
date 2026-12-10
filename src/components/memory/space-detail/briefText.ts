@@ -76,7 +76,7 @@ function dropIds(text: string): string {
  */
 export function readableBriefText(text: string, firstSentenceOnly = false): string {
   // Clean first, then take the first sentence: an id is never half kept.
-  const cleaned = dropDanglingVerbs(dropIds(dropVerbRefs(text)));
+  const cleaned = dropDanglingVerbs(dropIds(dropVerbRefs(text))).replace(/^[\s,;:.-]+/, "");
   const first = firstSentenceOnly ? (cleaned.trim().split(SENTENCE_END)[0] ?? cleaned) : cleaned;
   return first
     // Only names that look like ids: the name after "on branch" or "in
