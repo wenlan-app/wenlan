@@ -1667,7 +1667,7 @@ Arguments:
 
 ### `wenlan sources`
 
-Manage folders and files Wenlan should learn from (add, save, read).
+Manage folders and files Wenlan should learn from (add, save, read, remove).
 
 ```text
 wenlan sources [OPTIONS] <COMMAND>
@@ -1706,6 +1706,22 @@ Arguments:
 Options:
 
 - `--type <SOURCE_TYPE>`: Kind of source. `okf` imports an OKF bundle (for example an OpenWiki folder). Pass --space to put the pages in one Space. Possible values: `directory` (A folder or single file of documents), `okf` (An OKF knowledge bundle). Default: `directory`.
+
+#### `wenlan sources remove`
+
+Stop reading a folder or file source (what it already brought in stays), or delete Wenlan's saved copy of a link. Asks first.
+
+```text
+wenlan sources remove [OPTIONS] <SOURCE>
+```
+
+Arguments:
+
+- `<SOURCE>`: The source's folder or file path, or its name; or a saved link.
+
+Options:
+
+- `-y, --yes`: Do not ask.
 
 #### `wenlan sources save`
 
@@ -1763,7 +1779,7 @@ Arguments:
 
 ### `wenlan spaces`
 
-Manage Spaces, the separate sets of pages Wenlan keeps (list, add, default, show).
+Manage Spaces, the separate sets of pages Wenlan keeps (list, add, default, show, delete).
 
 ```text
 wenlan spaces [OPTIONS] <COMMAND>
@@ -1808,6 +1824,22 @@ Arguments:
 Options:
 
 - `--clear`: Clear the daemon-owned default save space.
+
+#### `wenlan spaces delete`
+
+Delete a Space. The pages in it stay. Asks first.
+
+```text
+wenlan spaces delete [OPTIONS] <NAME>
+```
+
+Arguments:
+
+- `<NAME>`: Space name, as `wenlan spaces list` prints it.
+
+Options:
+
+- `-y, --yes`: Do not ask.
 
 #### `wenlan spaces show`
 

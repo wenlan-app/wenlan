@@ -192,7 +192,7 @@ enum Commands {
         #[arg(long, requires = "query", conflicts_with = "resolve_id")]
         print: bool,
     },
-    /// Manage folders and files Wenlan should learn from (add, save, read).
+    /// Manage folders and files Wenlan should learn from (add, save, read, remove).
     Sources {
         #[command(subcommand)]
         command: commands::ingest::SourcesCommand,
@@ -235,7 +235,7 @@ enum Commands {
         #[command(subcommand)]
         cmd: commands::agents::AgentsCmd,
     },
-    /// Manage Spaces, the separate sets of pages Wenlan keeps (list, add, default, show).
+    /// Manage Spaces, the separate sets of pages Wenlan keeps (list, add, default, show, delete).
     Spaces {
         #[command(subcommand)]
         cmd: commands::space::SpaceCmd,

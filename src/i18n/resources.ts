@@ -286,7 +286,12 @@ const en = {
     "supportedFiles": "Supported files: PDF, Markdown and TXT.",
     "noMatches": "No matching sources",
     "noMatchesBody": "Try another search or show all source types.",
-    "clearFilters": "Clear search and filters"
+    "clearFilters": "Clear search and filters",
+    "remove": "Remove",
+    "actionsFor": "More for {{name}}",
+    "deleteLinkConfirm": "Delete Wenlan’s saved copy of {{name}}? The link itself is not touched, and the copy can’t be brought back.",
+    "deleteLinkFailed": "Couldn’t delete the saved copy. Try again.",
+    "deleteLink": "Delete"
   },
   common: {
     close: "Close",
@@ -775,6 +780,7 @@ const en = {
       rename: "Rename",
       delete: "Delete",
       deleteQuestion: "Delete “{{name}}”? The pages in it stay.",
+      deleteHostedQuestion: "Delete “{{name}}”? The pages in it stay. Your teammates lose access to the Space.",
       actionsFor: "Actions for {{name}}",
       dragSpace: "Drag to reorder {{name}}",
       card: {
@@ -1691,7 +1697,6 @@ const en = {
     cancel: "Cancel",
     confirmDeleteSpace: "Confirm delete space",
     deleteSpace: "Delete space",
-    deleteWarning: "Memories keep their current space tag after this daemon removes the space.",
     descriptionPlaceholder: "Add a description...",
     discard: "Discard",
     editDescription: "Edit description",
@@ -3146,6 +3151,10 @@ const en = {
     filterConnections: "Filter connections",
     moreConnections: "Show more",
     openDetails: "Open details",
+    topicArchived: "{{name}} archived",
+    undo: "Undo",
+    undoFailed: "Couldn’t put it back. Find it under View archived topics.",
+    archiveFailed: "Couldn’t archive this topic. Try again.",
     openMindMap: "Mind map",
 
     searchPlaceholder: "Filter nodes",
@@ -4630,7 +4639,12 @@ const zhHans = {
     "supportedFiles": "支持的文件：PDF、Markdown 和 TXT。",
     "noMatches": "没有匹配的来源",
     "noMatchesBody": "试试其他搜索词，或显示所有来源类型。",
-    "clearFilters": "清除搜索与筛选"
+    "clearFilters": "清除搜索与筛选",
+    "remove": "移除",
+    "actionsFor": "{{name}} 的更多操作",
+    "deleteLinkConfirm": "删除文澜保存的 {{name}} 副本吗？链接本身不受影响，副本无法恢复。",
+    "deleteLinkFailed": "没能删除这个链接的副本，请再试一次。",
+    "deleteLink": "删除"
   },
   common: {
     close: "关闭",
@@ -5103,6 +5117,7 @@ const zhHans = {
       rename: "重命名",
       delete: "删除",
       deleteQuestion: "删除「{{name}}」？里面的页面会留着。",
+      deleteHostedQuestion: "删除「{{name}}」？里面的页面会留着。你的队友将无法再访问这个空间。",
       actionsFor: "{{name}} 的操作",
       dragSpace: "拖动以排序 {{name}}",
       card: {
@@ -6019,7 +6034,6 @@ const zhHans = {
     cancel: "取消",
     confirmDeleteSpace: "确认删除空间",
     deleteSpace: "删除空间",
-    deleteWarning: "删除此空间后，记忆仍保留当前的空间标签。",
     descriptionPlaceholder: "添加描述...",
     discard: "丢弃",
     editDescription: "编辑描述",
@@ -7454,6 +7468,10 @@ const zhHans = {
     filterConnections: "筛选关联",
     moreConnections: "显示更多",
     openDetails: "打开详情",
+    topicArchived: "已归档“{{name}}”",
+    undo: "撤销",
+    undoFailed: "没能恢复。请在“查看已归档主题”里找到它。",
+    archiveFailed: "没能归档这个主题，请再试一次。",
     openMindMap: "思维导图",
 
     searchPlaceholder: "筛选节点",
@@ -8913,7 +8931,12 @@ const zhHant = {
     "supportedFiles": "支援的檔案：PDF、Markdown 與 TXT。",
     "noMatches": "沒有符合的來源",
     "noMatchesBody": "試試其他搜尋詞，或顯示所有來源類型。",
-    "clearFilters": "清除搜尋與篩選"
+    "clearFilters": "清除搜尋與篩選",
+    "remove": "移除",
+    "actionsFor": "{{name}} 的更多操作",
+    "deleteLinkConfirm": "刪除文瀾儲存的 {{name}} 副本嗎？連結本身不受影響，副本無法復原。",
+    "deleteLinkFailed": "沒能刪除這個連結的副本，請再試一次。",
+    "deleteLink": "刪除"
   },
   common: {
     close: "關閉",
@@ -9386,6 +9409,7 @@ const zhHant = {
       rename: "重新命名",
       delete: "刪除",
       deleteQuestion: "刪除「{{name}}」？裡面的頁面會留著。",
+      deleteHostedQuestion: "刪除「{{name}}」？裡面的頁面會留著。你的隊友將無法再存取這個空間。",
       actionsFor: "{{name}} 的操作",
       dragSpace: "拖曳以排序 {{name}}",
       card: {
@@ -10302,7 +10326,6 @@ const zhHant = {
     cancel: "取消",
     confirmDeleteSpace: "確認刪除空間",
     deleteSpace: "刪除空間",
-    deleteWarning: "刪除此空間後，記憶仍保留目前的空間標籤。",
     descriptionPlaceholder: "新增描述...",
     discard: "捨棄",
     editDescription: "編輯描述",
@@ -11737,6 +11760,10 @@ const zhHant = {
     filterConnections: "篩選關聯",
     moreConnections: "顯示更多",
     openDetails: "開啟詳情",
+    topicArchived: "已歸檔「{{name}}」",
+    undo: "復原",
+    undoFailed: "沒能復原。請在「查看已歸檔主題」裡找到它。",
+    archiveFailed: "沒能歸檔這個主題，請再試一次。",
     openMindMap: "心智圖",
 
     searchPlaceholder: "篩選節點",
