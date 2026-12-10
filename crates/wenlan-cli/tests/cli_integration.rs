@@ -146,7 +146,7 @@ fn stop_leaves_an_old_icon_registration_alone_and_asks_its_helper_to_quit() {
         .args(["stop"])
         .assert()
         .success()
-        .stdout("Wenlan is stopped. It starts again with `wenlan open` or at your next login.\nThere is no tray icon in this session.\n");
+        .stdout("Wenlan is stopped. It starts again with `wenlan open`.\nThere is no tray icon in this session.\n");
     server.join().unwrap();
     assert_eq!(
         fs::read(&registration).unwrap(),
@@ -2742,7 +2742,7 @@ fn background_off_without_registration_is_a_successful_noop() {
         .assert()
         .success()
         .stdout(
-            "Wenlan was already stopped. It starts again with `wenlan open` or at your next login.\nThere is no menu bar icon in this session.\n",
+            "Wenlan was already stopped. It starts again with `wenlan open`.\nThere is no menu bar icon in this session.\n",
         );
 
     assert!(!runtime.service_unit_path().exists());
@@ -2769,13 +2769,13 @@ fn stop_says_what_is_true_of_the_icon() {
 
     assert_eq!(
         stop(&runtime),
-        "Wenlan was already stopped. It starts again with `wenlan open` or at your next login.\nMenu bar icon is off.\n"
+        "Wenlan was already stopped. It starts again with `wenlan open`.\nMenu bar icon is off.\n"
     );
 
     let _app = hold_icon_lock(&runtime, "tray-app.lock");
     assert_eq!(
         stop(&runtime),
-        "Wenlan was already stopped. It starts again with `wenlan open` or at your next login.\nThe Wenlan app still shows its own menu bar icon while it is open.\n"
+        "Wenlan was already stopped. It starts again with `wenlan open`.\nThe Wenlan app still shows its own menu bar icon while it is open.\n"
     );
 }
 
