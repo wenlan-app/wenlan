@@ -230,6 +230,13 @@ fn answer(f: &Fixture, id: &str, action: SkillReviewAction) {
 /// The maintainer's real shape: Wenlan holds `eli5`, and Claude Code and the
 /// shared folder Codex reads both carry the same edit of it.
 fn same_edit_in_two_tools() -> Fixture {
+    same_edit_in_two_tools_as("in at most 100 words")
+}
+
+/// [`same_edit_in_two_tools`] with its own edit. A card Wenlan could not
+/// take is not tried again in the same process, so a test that leaves one
+/// uses an edit no other test makes.
+fn same_edit_in_two_tools_as(edit: &str) -> Fixture {
     let f = Fixture::new();
     fs::create_dir_all(f.setup.home.join(".agents/skills")).unwrap();
     // OpenCode also holds the skill, as Wenlan gave it.
@@ -242,7 +249,7 @@ fn same_edit_in_two_tools() -> Fixture {
         skills::share_tool_skills(&f.setup, vec!["eli5".into()], fixture_skill_renderer);
     assert_eq!(shared.imported, ["eli5"], "{shared:?}");
     assert!(f.sync_with("").blocked.is_empty());
-    let edited = ELI5.replace("{}", "in at most 100 words");
+    let edited = ELI5.replace("{}", edit);
     write_copy(&f, ".claude/skills", "eli5", &edited);
     write_copy(&f, ".agents/skills", "eli5", &edited);
     // As on the maintainer's Mac, the Codex folder has its own file modes.
@@ -392,5 +399,24 @@ fn ux_skill_53_an_edit_every_tool_already_has_leaves_no_card() {
     let synced = f.sync_with("");
     assert!(synced.blocked.is_empty(), "{synced:?}");
     assert!(pending(&f).is_empty(), "{:#?}", pending(&f));
+    assert!(skills::sent_edit_lines(&f.setup.data).unwrap().is_empty());
+}
+
+/// A tool that holds a different edit still leaves the card: only copies
+/// that all read the same settle by themselves.
+#[test]
+fn ux_skill_53_an_edit_one_tool_holds_differently_stays_a_card() {
+    let f = same_edit_in_two_tools_as("in few words");
+    write_copy(
+        &f,
+        ".config/opencode/skills",
+        "eli5",
+        &ELI5.replace("{}", "in one line"),
+    );
+    f.sync_with("");
+    let before = pending(&f).len();
+    assert!(before >= 1);
+    skills::send_tool_edits(&f.setup, fixture_skill_renderer).unwrap();
+    assert_eq!(pending(&f).len(), before, "{:#?}", pending(&f));
     assert!(skills::sent_edit_lines(&f.setup.data).unwrap().is_empty());
 }

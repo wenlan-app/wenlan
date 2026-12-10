@@ -374,7 +374,8 @@ fn send(
 
 /// Every connected tool other than `own` that holds `name` already has
 /// `after` in its folder (each keeping its own blank lines), and there is at
-/// least one such tool.
+/// least one such tool. File modes are not compared here: a holder whose
+/// copy differs in what can run is refused earlier, by the plan's checks.
 fn others_already_have(
     setup: &Setup,
     connected: &BTreeSet<SavedSkillTool>,
