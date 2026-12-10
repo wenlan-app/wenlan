@@ -3667,6 +3667,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@3c5f7ea28cd621ae0bf5283f0e981fb97b8a7af9 # master 2026-05-13
         with:
           toolchain: 1.95.0
+          components: clippy
       - uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
         with:
           shared-key: app-linux-compile
@@ -3680,8 +3681,10 @@ jobs:
           for bin in wenlan wenlan-server wenlan-mcp wenlan-tray; do
             touch "app/binaries/$bin-x86_64-unknown-linux-gnu"
           done
-      - name: Compile the app and its tests
-        run: cargo check -p wenlan-app --all-targets --locked
+      # Clippy compiles everything `cargo check` does and also holds the
+      # Linux code paths to app-check's lint bar.
+      - name: Compile and lint the app and its tests
+        run: cargo clippy -p wenlan-app --all-targets --locked -- -D warnings
 
   # Browser/TypeScript checks need no native app. Run them beside the macOS
   # compile; the genuine .app build and verification remain in app-check.

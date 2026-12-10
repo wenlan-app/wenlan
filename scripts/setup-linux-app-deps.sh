@@ -29,7 +29,8 @@ if [[ "$(id -u)" -ne 0 ]]; then
 fi
 
 attempt=1
-until "${sudo_cmd[@]}" apt-get update -q; do
+# A hung mirror once held a release build for 57 min; each try is capped.
+until "${sudo_cmd[@]}" timeout 300 apt-get update -q; do
   if [[ "$attempt" -ge 3 ]]; then
     echo "error: apt-get update failed after $attempt attempts" >&2
     exit 1
@@ -39,7 +40,7 @@ until "${sudo_cmd[@]}" apt-get update -q; do
 done
 
 attempt=1
-until "${sudo_cmd[@]}" env DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends "${packages[@]}"; do
+until "${sudo_cmd[@]}" timeout 600 env DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends "${packages[@]}"; do
   if [[ "$attempt" -ge 3 ]]; then
     echo "error: installing the Linux desktop build packages failed after $attempt attempts" >&2
     exit 1
