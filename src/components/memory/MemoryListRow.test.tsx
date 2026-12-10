@@ -76,6 +76,17 @@ describe("MemoryListRow reading and operations", () => {
     expect(screen.getByRole("menuitem", { name: "Confirm memory" })).toBeInTheDocument();
   });
 
+  it("marks a held memory with a short On hold label, its reason on hover, and offers Confirm", async () => {
+    const user = userEvent.setup();
+    render(
+      <MemoryListRow memory={makeMemory({ confirmed: true, stability: "confirmed", on_hold: "Codex remembers it differently: releases are manual." })} {...callbacks()} />,
+    );
+    const label = screen.getByText("On hold");
+    expect(label).toHaveAttribute("title", expect.stringContaining("Codex remembers it differently: releases are manual. Your AI tools"));
+    await user.click(screen.getByRole("button", { name: "Memory actions" }));
+    expect(screen.getByRole("menuitem", { name: "Confirm memory" })).toBeInTheDocument();
+  });
+
   it("does not add placeholder metadata when no space is present", () => {
     const { container } = render(<MemoryListRow memory={makeMemory({ domain: null })} {...callbacks()} />);
     expect(container.querySelector(".memory-list-row-context")).toBeNull();

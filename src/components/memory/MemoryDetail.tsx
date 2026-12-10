@@ -568,7 +568,7 @@ export default function MemoryDetail({
       <section className="memory-detail-reading reading-surface" aria-label={t("memoryDetail.readingLabel")}>
         <h2 className="sr-only">{title}</h2>
 
-        {memory.on_hold && <p role="status">{t("memoryDetail.onHold")}</p>}
+        {memory.on_hold && <p role="status" className="memory-detail-on-hold">{t("memoryDetail.onHold", { reason: memory.on_hold.replace(/[.。]\s*$/, "") })}</p>}
         {memory.memory_type === "recap" ? (
           <div className="memory-detail-body-text"><ContentRenderer content={memory.content} structuredFields={memory.structured_fields} variant="detail" /></div>
         ) : (

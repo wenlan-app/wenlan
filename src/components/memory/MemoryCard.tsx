@@ -332,7 +332,7 @@ export default function MemoryCard({
               })()}
             </p>
 
-            {memory.on_hold && <p role="status">{t("memoryDetail.onHold", { reason: memory.on_hold })}</p>}
+            {memory.on_hold && <span className="memory-list-row-archived" title={t("memoryDetail.onHold", { reason: memory.on_hold.replace(/[.。]\s*$/, "") })}>{t("memoryList.onHold")}</span>}
             {/* Metadata line */}
             {variant === "insight" ? (
               <div

@@ -2249,7 +2249,7 @@ const en = {
     retry: "Retry",
   },
   memoryDetail: {
-    onHold: "On hold: another AI tool remembers this differently, so your AI tools are not given it until you decide. Confirm it to keep it, save a correction, or forget it.",
+    onHold: "On hold: {{reason}}. Your AI tools are not given it until you decide: confirm it to keep it, or correct or forget it.",
     dossierLabel: "Memory dossier",
     information: "Memory information",
     actions: "Memory actions",
@@ -2318,6 +2318,7 @@ const en = {
     loadFailedBody: "Wenlan could not load this memory right now. Go back and try again.",
   },
   memoryList: {
+    onHold: "On hold",
     label: "Memory list",
     // An imported chat turn is stored as the conversation's original text (UX-ADD-4).
     conversationText: "Conversation",
@@ -6634,7 +6635,7 @@ const zhHans = {
     retry: "重试",
   },
   memoryDetail: {
-    onHold: "已搁置：另一个 AI 工具的记录不同，你决定之前不会交给 AI 工具。确认即保留，也可以保存修正或忘记它。",
+    onHold: "已搁置：{{reason}}。你决定之前不会交给 AI 工具：确认即保留，也可以修正或忘记它。",
     dossierLabel: "记忆档案",
     information: "记忆信息",
     actions: "记忆操作",
@@ -6703,6 +6704,7 @@ const zhHans = {
     loadFailedBody: "文澜现在无法载入这条记忆。请返回后再试一次。",
   },
   memoryList: {
+    onHold: "已搁置",
     label: "记忆列表",
     conversationText: "对话",
     filterLabel: "筛选记忆",
@@ -10985,7 +10987,7 @@ const zhHant = {
     retry: "重試",
   },
   memoryDetail: {
-    onHold: "已擱置：另一個 AI 工具的紀錄不同，你決定之前不會交給 AI 工具。確認即保留，也可以儲存修正或忘記它。",
+    onHold: "已擱置：{{reason}}。你決定之前不會交給 AI 工具：確認即保留，也可以修正或忘記它。",
     dossierLabel: "記憶檔案",
     information: "記憶資訊",
     actions: "記憶操作",
@@ -11054,6 +11056,7 @@ const zhHant = {
     loadFailedBody: "文瀾現在無法載入這則記憶。請返回後再試一次。",
   },
   memoryList: {
+    onHold: "已擱置",
     label: "記憶列表",
     conversationText: "對話",
     filterLabel: "篩選記憶",

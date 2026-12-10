@@ -147,11 +147,13 @@ export default function MemoryListRow({
               variant="card"
             />
           </button>
-          {memory.on_hold && <p role="status">{t("memoryDetail.onHold", { reason: memory.on_hold })}</p>}
           {/* Archive-superseded: kept visible but muted, so say why. Opacity
               alone is overloaded here, so the row needs words too. */}
-          {(isConversationText || memory.domain || memory.pinned || memory.is_archived) && (
+          {(isConversationText || memory.domain || memory.pinned || memory.is_archived || memory.on_hold) && (
             <div className="memory-list-row-context">
+              {memory.on_hold && (
+                <span className="memory-list-row-archived" title={t("memoryDetail.onHold", { reason: memory.on_hold.replace(/[.。]\s*$/, "") })}>{t("memoryList.onHold")}</span>
+              )}
               {isConversationText && (
                 <span data-testid="memory-list-row-conversation-text">{t("memoryList.conversationText")}</span>
               )}
