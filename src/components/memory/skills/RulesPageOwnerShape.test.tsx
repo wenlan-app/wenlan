@@ -1406,7 +1406,7 @@ describe("UX-RULE-SHARE-1, UX-RULE-SHARE-2: the team owner shares a rule from it
     mountTabs(hosting([{ space: "everyone", markdown: DELEGATION }],
       (command) => command === "rules_setup_apply_personal_plan" ? { team: said } : undefined));
     const list = await needList();
-    await userEvent.click(within(row(list, "Claude Code proposes new rules")).getByRole("button", { name: "Apply" }));
+    await userEvent.click(within(row(list, "An AI tool suggests new rules")).getByRole("button", { name: "Apply" }));
     expect(await screen.findByText(said.join(" "))).toHaveAttribute("role", "status");
   });
 
