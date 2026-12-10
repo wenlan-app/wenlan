@@ -35,7 +35,7 @@ function isIdPart(part: string): boolean {
 
 const VERBS = "built|pushed|shipped|merged|opened|landed|committed|deployed|released|based|rebased|branched|created";
 const VERB_REF = new RegExp(`\\s*\\b(?:${VERBS})\\s+(?:on|in|to|from)\\s+([\\w.@-]+/[\\w./@-]*[\\w@-])(?:\\s+/)?`, "gi");
-const VERB_DANGLING = new RegExp(`\\s*\\b(?:${VERBS}):?\\s+(?:at|in|on|to)\\b\\s*[\\u2013\\u2014-]?(?:\\s*([,;.)])|\\s*$)`, "gi");
+const VERB_DANGLING = new RegExp(`\\s*\\b(?:${VERBS})(?:\\s+(?:at|in|on|to)\\s*[\\u2013\\u2014-]|:\\s*(?:(?:at|in|on|to)\\b)?)\\s*([,;.)])`, "gi");
 
 /** "built on claude/tile-states" and its leftovers ("shipped in –,", "pushed at on main"). */
 function dropVerbRefs(text: string): string {
@@ -45,7 +45,7 @@ function dropVerbRefs(text: string): string {
 }
 
 function dropDanglingVerbs(text: string): string {
-  return text.replace(VERB_DANGLING, "$1").replace(/\bat\s+on\b/gi, "on");
+  return text.replace(VERB_DANGLING, "$1");
 }
 
 /** PR and issue numbers, commit ids, session ids, and the branch, worktree and path lists an AI tool put in brackets. */
@@ -58,7 +58,7 @@ function dropIds(text: string): string {
     })
     // "worktree ~/dir/name" and "branch C:\\dir": the keyword and its path go together.
     .replace(/(^|[\s(])(?:(?:on|in)\s+)?(?:the\s+)?(?:branch|worktree|session)[:\s]+(?:~|[A-Za-z]:)?(?:[\\/][^\s,;)\]]+)+/gi, "$1")
-    .replace(/\b(?:(?:head|commit)\s+)?[0-9a-f]{7,40}\b/gi, (m) => (HEX_ID.test(m.split(/\s+/).pop() ?? "") ? "" : m))
+    .replace(/\b(?:(?:at|in|on|to)\s+)?(?:(?:head|commit)\s+)?[0-9a-f]{7,40}\b/gi, (m) => (HEX_ID.test(m.split(/\s+/).pop() ?? "") ? "" : m))
     .replace(/\b(?:PRs?|pull\s+requests?|issues?)\s*#\d+|#\d{2,}\b/gi, "")
     .replace(/\(\s*[,;:]*\s*\)/g, "")
     .replace(/\(\s*[,;]\s*/g, "(")

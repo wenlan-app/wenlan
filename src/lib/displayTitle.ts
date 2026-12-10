@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-const COMMIT_ID = /(?:\s*\(\s*|\s+|^)(?:(?:commit|head)\s+)?(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}\b\)?/gi;
+const COMMIT_ID = /(?:\s*\(\s*|\s+|^)(?:(?:commit|head)\s+)?(?!\d{4})(?![a-f]+\d{4,}\b)(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}\b\)?/gi;
 
 /** A title as a person reads it: a copy of a brought-in file can carry the
  *  chunker's label ("Runbook (section_h1)"), and a suggested title can carry a

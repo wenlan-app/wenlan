@@ -29,4 +29,12 @@ describe("joinChunks", () => {
     expect(joinChunks(["First part.", "Second part."])).toBe("First part.\n\nSecond part.");
     expect(joinChunks([])).toBe("");
   });
+
+  it("keeps a capitalised or CJK line start that repeats nothing", () => {
+    const a = "Notes.\n\nRemember: back up every day.";
+    const b = "Again: back up every day.\n\nNext.";
+    expect(joinChunks([a, b])).toContain("Again: back up every day.");
+    const c = "前面的内容在这里结束，请注意备份。";
+    expect(joinChunks([c, "重要"])).toBe(`${c}\n\n重要`);
+  });
 });

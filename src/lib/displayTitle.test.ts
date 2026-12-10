@@ -20,4 +20,10 @@ describe("displayTitle", () => {
     expect(displayTitle("Decade of defaced pages")).toBe("Decade of defaced pages");
     expect(displayTitle("2026-12-09 notes")).toBe("2026-12-09 notes");
   });
+
+  it("keeps words and dates that only look like hex", () => {
+    expect(displayTitle("decade2025 retro")).toBe("decade2025 retro");
+    expect(displayTitle("Cafe 2024abc menu")).toBe("Cafe 2024abc menu");
+    expect(displayTitle("Fix a1b2c3d")).toBe("Fix");
+  });
 });

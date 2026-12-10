@@ -180,7 +180,8 @@ struct SetAsideEntry {
 
 impl SetAsideEntry {
     fn is_from_before(&self) -> bool {
-        self.from_before || self.name.trim().is_empty()
+        self.from_before
+            || (self.name.trim().is_empty() && self.reason == SteepSetAsideReason::Other)
     }
 }
 

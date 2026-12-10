@@ -370,6 +370,23 @@ async fn a_stored_record_without_the_marker_reads_unnamed_groups_as_from_before_
     assert!(groups[1].from_before);
 }
 
+#[tokio::test]
+async fn an_unnamed_too_short_group_is_not_from_before() {
+    let (db, _dir) = test_db().await;
+    let now = chrono::Utc::now().timestamp();
+    row(&db, "fb_1", BREAD_1, "claude-code", now).await;
+    let stored = serde_json::json!({"groups": [
+        {"name": "", "reason": "too_short", "set_aside_at": now,
+         "items": [{"item_id": "fb_1", "last_modified": now}]},
+    ]});
+    db.set_app_metadata(super::SET_ASIDE_KEY, &stored.to_string())
+        .await
+        .unwrap();
+    let groups = set_aside_groups(&db, &ReadScope::Global).await.unwrap();
+    assert_eq!(groups.len(), 1);
+    assert!(!groups[0].from_before);
+}
+
 #[test]
 fn the_group_reply_is_read_by_short_or_full_id() {
     let item = |id: &str| crate::steep_new::NewMaterial {

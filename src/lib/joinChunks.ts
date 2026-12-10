@@ -30,7 +30,7 @@ export function joinChunks(chunks: string[]): string {
     let joined: string | null = null;
     // Offsets to try: the passage as it is, then past a leading word fragment.
     const starts = [0];
-    const fragment = /^\S{1,12}(?:\s+)/.exec(raw);
+    const fragment = /^[a-z]{1,12}\s+/.exec(raw);
     if (fragment && fragment[0].trimEnd().length <= MAX_FRAGMENT) starts.push(fragment[0].length);
     for (const start of starts) {
       const next = raw.slice(start);

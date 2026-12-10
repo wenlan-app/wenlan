@@ -8971,3 +8971,30 @@ async fn ux_skill_50_the_save_route_keeps_one_card_and_refuses_during_a_hold() {
     assert_eq!(waiting.len(), 1);
     assert_eq!(waiting[0].id, card);
 }
+
+#[test]
+fn fold_tool_rows_keeps_real_tools_and_names_orphan_sessions() {
+    let row = |id: &str, connected: bool, rules: usize| {
+        rulesync_delivery_row(id.to_string(), None, connected, None, rules)
+    };
+    let session = "01a10ab0-1111-2222-3333-444455556666";
+    let ids = |rows: Vec<ToolRulesDelivery>| rows.into_iter().map(|r| r.id).collect::<Vec<_>>();
+    // A session of a listed tool folds away.
+    let rows = fold_tool_rows(vec![
+        row("codex", true, 2),
+        row(&format!("codex:{session}"), true, 0),
+    ]);
+    assert_eq!(ids(rows), ["codex"]);
+    // With no base row, the session row becomes the tool's own row.
+    let rows = fold_tool_rows(vec![row(&format!("codex:{session}"), true, 0)]);
+    assert_eq!(rows[0].id, "codex");
+    assert_eq!(rows[0].display_name, plain_tool_name("codex"));
+    // A connected or ruled helper of a known tool stays; an empty one folds.
+    let rows = fold_tool_rows(vec![
+        row("cursor", true, 1),
+        row("cursor-agent", true, 0),
+        row("cursor-ruled", false, 3),
+        row("cursor-idle", false, 0),
+    ]);
+    assert_eq!(ids(rows), ["cursor", "cursor-agent", "cursor-ruled"]);
+}

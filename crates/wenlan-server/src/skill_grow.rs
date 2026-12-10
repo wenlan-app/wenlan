@@ -2438,24 +2438,39 @@ fn plain_tool_name(id: &str) -> String {
         .join(" ")
 }
 
-/// One row per tool: a session's own name, and a helper of a tool that is
-/// already listed (`codex-ulw-loop` beside `codex`) with nothing of its own to
-/// show, fold into that tool's row.
-fn fold_tool_rows(mut tools: Vec<ToolRulesDelivery>) -> Vec<ToolRulesDelivery> {
+/// One row per tool: a session's own name (`codex:<session>`) folds into its
+/// tool's row, or becomes that tool's row when none is listed; a helper of a
+/// tool that is already listed (`codex-ulw-loop` beside `codex`) folds in only
+/// when it has nothing to show (not connected, no rules).
+fn fold_tool_rows(tools: Vec<ToolRulesDelivery>) -> Vec<ToolRulesDelivery> {
     let ids: Vec<String> = tools.iter().map(|tool| tool.id.clone()).collect();
-    tools.retain(|tool| {
+    let mut out: Vec<ToolRulesDelivery> = Vec::new();
+    for mut tool in tools {
         if is_session_agent(&tool.id) {
-            return false;
+            let base = tool
+                .id
+                .rsplit_once(':')
+                .map_or(tool.id.as_str(), |(base, _)| base)
+                .to_string();
+            if ids.contains(&base) || out.iter().any(|other| other.id == base) {
+                continue;
+            }
+            tool.display_name = plain_tool_name(&base);
+            tool.id = base;
         }
-        let helper = tool.path.is_none()
+        let empty = !tool.connected && tool.rule_count == 0 && tool.space_rule_count == 0;
+        let helper = empty
+            && tool.path.is_none()
             && wenlan_core::db::known_client_display_name(&tool.id).is_none()
             && ids.iter().any(|other| {
                 wenlan_core::db::known_client_display_name(other).is_some()
                     && tool.id.strip_prefix(&format!("{other}-")).is_some()
             });
-        !helper
-    });
-    tools
+        if !helper {
+            out.push(tool);
+        }
+    }
+    out
 }
 
 fn rulesync_delivery_row(
