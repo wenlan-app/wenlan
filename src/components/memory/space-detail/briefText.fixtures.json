@@ -17,5 +17,15 @@
   ["Look at on-call rotation first", "Look at on-call rotation first"],
   ["Works on (macOS/Windows) now, read/write and/or more.", "Works on (macOS/Windows) now, read/write and/or more."],
   ["在 wenlan 里修好了。下一步合并。", "在 wenlan 里修好了。下一步合并。"],
-  ["Check session #3 notes, talked in session 2 about it.", "Check session #3 notes, talked in session 2 about it."]
+  ["Check session #3 notes, talked in session 2 about it.", "Check session #3 notes, talked in session 2 about it."],
+  ["PR #12 merged; turn it on.", "turn it on."],
+  ["PR 12 merged, then log in", "then log in"],
+  ["Merged PR #12, which is what we wanted to build on.", "which is what we wanted to build on."],
+  ["Review open PRs today.", "Review open PRs today."],
+  ["Supports client-side/server-side rendering.", "Supports client-side/server-side rendering."],
+  ["Builds for x86_64/aarch64 now.", "Builds for x86_64/aarch64 now."],
+  ["在PR 1590里修好了。", "在PR 1590里修好了。"],
+  ["修了#1588的问题。", "修了#1588的问题。"],
+  ["Note: PR #12 merged.", "Note: merged."],
+  ["Next: PR #12 review", "Next: review"]
 ]

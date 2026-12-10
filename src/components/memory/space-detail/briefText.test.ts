@@ -100,6 +100,8 @@ describe("clause level cleaning", () => {
       const out = r(raw);
       if (out === raw) continue;
       expect(out).not.toMatch(/\bPR\b|#\d|\(\s*\)|,\s*,|\(\s|\s\)/);
+      // A clause kept as the writer wrote it ends the line as it did before.
+      if (raw.trimEnd().endsWith(out)) continue;
       expect(out).not.toMatch(/\b(?:is|was|on|in|at|to|not|which|and|of)[.,;:]*$/i);
     }
   });

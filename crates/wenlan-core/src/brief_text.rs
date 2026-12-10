@@ -8,8 +8,13 @@
 use regex::{Captures, Regex};
 use std::sync::LazyLock;
 
+/// `\b` and `\w` are ASCII here, as in the web copy (briefText.ts): a reference
+/// next to CJK text is then seen the same way by both.
 fn re(pattern: &str) -> Regex {
-    Regex::new(pattern).expect("brief text pattern")
+    let pattern = pattern
+        .replace(r"\b", r"(?-u:\b)")
+        .replace(r"\w", "a-zA-Z0-9_");
+    Regex::new(&pattern).expect("brief text pattern")
 }
 
 static UUID: LazyLock<Regex> =
@@ -56,6 +61,38 @@ static VERB_DANGLING: LazyLock<Regex> = LazyLock::new(|| {
 });
 static EMPTY_PAREN: LazyLock<Regex> = LazyLock::new(|| re(r"\(\s*[,;:]*\s*\)"));
 
+fn is_cjk(c: char) -> bool {
+    matches!(c, '\u{3040}'..='\u{30ff}' | '\u{3400}'..='\u{4dbf}' | '\u{4e00}'..='\u{9fff}' | '\u{ac00}'..='\u{d7af}')
+}
+
+/// Whether the nearest non-space character on either side of a match is CJK.
+/// A reference inside CJK text is left as written: taking it out would leave
+/// "在里修好了" and no rule of ours can mend that sentence.
+fn touches_cjk(text: &str, start: usize, end: usize) -> bool {
+    text[..start]
+        .chars()
+        .rev()
+        .find(|c| !c.is_whitespace())
+        .is_some_and(is_cjk)
+        || text[end..]
+            .chars()
+            .find(|c| !c.is_whitespace())
+            .is_some_and(is_cjk)
+}
+
+/// `re`'s matches taken out of `text`, except those that touch CJK text.
+fn drop_unless_cjk(re: &Regex, text: &str) -> String {
+    re.replace_all(text, |caps: &Captures| {
+        let m = caps.get(0).expect("whole match");
+        if touches_cjk(text, m.start(), m.end()) {
+            m.as_str().to_string()
+        } else {
+            String::new()
+        }
+    })
+    .into_owned()
+}
+
 fn is_hex_id(token: &str) -> bool {
     (7..=40).contains(&token.len())
         && token.chars().all(|c| c.is_ascii_hexdigit())
@@ -77,6 +114,43 @@ fn looks_like_ref_name(name: &str) -> bool {
             .any(|c| c.is_ascii_digit() || matches!(c, '/' | '-' | '_'))
 }
 
+const ARCHES: &[&str] = &[
+    "x86_64", "x86-64", "x86", "aarch64", "arm64", "amd64", "i386", "i686", "armv7", "armv8",
+    "ppc64le", "s390x", "riscv64", "wasm32",
+];
+
+/// Branch prefixes people and tools use; a name after one is a branch.
+const BRANCH_PREFIXES: &[&str] = &[
+    "claude",
+    "codex",
+    "fix",
+    "feat",
+    "feature",
+    "chore",
+    "ux",
+    "hotfix",
+    "bugfix",
+    "refactor",
+    "docs",
+    "test",
+    "tests",
+    "release",
+    "dependabot",
+    "renovate",
+];
+
+fn is_arch(segment: &str) -> bool {
+    ARCHES.contains(&segment.to_ascii_lowercase().as_str())
+}
+
+/// A hyphenated plain word: "client-side", "server-side".
+fn is_hyphenated_word(segment: &str) -> bool {
+    segment.contains('-')
+        && segment
+            .split('-')
+            .all(|w| !w.is_empty() && w.chars().all(|c| c.is_ascii_alphabetic()))
+}
+
 /// "owner/name" that is a reference, not a pair of words ("macOS/Windows",
 /// "read/write", "and/or"): a segment has a digit, "-" or "_", or there are
 /// two or more slashes.
@@ -92,6 +166,10 @@ fn looks_like_slash_ref(part: &str) -> bool {
         .iter()
         .all(|s| s.chars().all(|c| c.is_ascii_digit()))
     {
+        return false;
+    }
+    // "client-side/server-side" and "x86_64/aarch64" are pairs of words.
+    if segments.iter().all(|s| is_hyphenated_word(s)) || segments.iter().any(|s| is_arch(s)) {
         return false;
     }
     segments.iter().any(|s| {
@@ -179,7 +257,7 @@ fn strip_ids(text: &str) -> String {
             }
         })
         .into_owned();
-    out = PR_NUMBER.replace_all(&out, "").into_owned();
+    out = drop_unless_cjk(&PR_NUMBER, &out);
     out = EMPTY_PAREN.replace_all(&out, "").into_owned();
     out = VERB_DANGLING.replace_all(&out, "$1").into_owned();
     // Punctuation the removals left behind.
@@ -198,7 +276,9 @@ fn strip_ids(text: &str) -> String {
 // Keep in step with `clauses` in src/components/memory/space-detail/briefText.ts.
 
 static LABEL_REF: LazyLock<Regex> = LazyLock::new(|| {
-    re(r"\bPRs?\b(?:\s*#?(?:\d+|[A-Z]\b))?|(?i:\b(?:issues?|pull\s+requests?)\s*#\d+)|#\d{2,}\b")
+    re(
+        r"\bPR\b(?:\s*#?(?:\d+|[A-Z]\b))?|\bPRs\s*#?\d+\b|(?i:\b(?:issues?|pull\s+requests?)\s*#\d+)|#\d{2,}\b",
+    )
 });
 static KEYWORD_REF: LazyLock<Regex> = LazyLock::new(|| {
     re(r"(?i)\b((?:on\s+|in\s+)?)(branch|worktree|session|head|commit)[:\s]+(?:(`)[^`]+`|(\S+))")
@@ -254,13 +334,16 @@ fn keyword_is_ref(caps: &Captures) -> bool {
 /// Whether a clause holds a PR or issue label, a number reference, a branch,
 /// worktree or session name, or an owner/name reference.
 fn has_code_ref(clause: &str) -> bool {
-    if LABEL_REF.is_match(clause) {
+    if LABEL_REF
+        .find_iter(clause)
+        .any(|m| !touches_cjk(clause, m.start(), m.end()))
+    {
         return true;
     }
-    if KEYWORD_REF
-        .captures_iter(clause)
-        .any(|caps| keyword_is_ref(&caps))
-    {
+    if KEYWORD_REF.captures_iter(clause).any(|caps| {
+        let m = caps.get(0).expect("whole match");
+        keyword_is_ref(&caps) && !touches_cjk(clause, m.start(), m.end())
+    }) {
         return true;
     }
     clause.split_whitespace().any(|token| {
@@ -278,17 +361,28 @@ fn looks_like_branch(token: &str) -> bool {
     let extension = token.rsplit_once('.').is_some_and(|(_, ext)| {
         (1..=5).contains(&ext.len()) && ext.chars().all(|c| c.is_ascii_alphabetic())
     });
-    token.split('/').count() == 2 && !extension && looks_like_slash_ref(token)
+    if token.split('/').count() != 2 || extension || !looks_like_slash_ref(token) {
+        return false;
+    }
+    // Outside the "claude/" prefix and keyword contexts a slash word is a
+    // branch only with a stronger signal: a known prefix ("fix/x"), or a digit
+    // together with a "-" or "_" ("7xuanlu/low-disk-stop").
+    let first = token.split('/').next().unwrap_or("").to_ascii_lowercase();
+    BRANCH_PREFIXES.contains(&first.as_str())
+        || (token.chars().any(|c| c.is_ascii_digit())
+            && token.chars().any(|c| matches!(c, '-' | '_')))
 }
 
 /// The text with every reference taken out of it, word by word. Used when a
 /// whole sentence is references.
 fn strip_refs(text: &str) -> String {
-    let mut out = LABEL_REF.replace_all(&strip_ids(text), "").into_owned();
-    out = BARE_NUMBER_REF.replace_all(&out, "").into_owned();
+    let mut out = drop_unless_cjk(&LABEL_REF, &strip_ids(text));
+    out = drop_unless_cjk(&BARE_NUMBER_REF, &out);
+    let before = out.clone();
     out = KEYWORD_REF
-        .replace_all(&out, |caps: &Captures| {
-            let is_ref = keyword_is_ref(caps);
+        .replace_all(&before, |caps: &Captures| {
+            let m = caps.get(0).expect("whole match");
+            let is_ref = keyword_is_ref(caps) && !touches_cjk(&before, m.start(), m.end());
             if is_ref {
                 String::new()
             } else {
@@ -397,16 +491,22 @@ fn split_clauses(body: &str) -> (Vec<Clause>, String) {
     (clauses, lead)
 }
 
-/// A kept clause without the words it cannot end on; empty when nothing is left.
-fn trim_dangling(clause: &str) -> String {
+/// A kept clause for the output. A clause of only dangling words says nothing
+/// and goes. With `trim_end` (the clause sits right before a dropped one, or
+/// the text was already changed) it also loses the words it cannot end on;
+/// otherwise it is real prose and stays as written.
+fn trim_dangling(clause: &str, trim_end: bool) -> String {
     let mut words: Vec<&str> = clause.split_whitespace().collect();
-    while words.last().is_some_and(|w| is_dangling_word(w)) {
+    if words.iter().all(|w| is_dangling_word(w)) {
+        return String::new();
+    }
+    while trim_end && words.last().is_some_and(|w| is_dangling_word(w)) {
         words.pop();
     }
     while words.first().is_some_and(|w| {
         matches!(
             trim_word(w).to_lowercase().as_str(),
-            "and" | "or" | "but" | "which" | "so"
+            "and" | "or" | "but" | "so"
         )
     }) && words.len() > 1
     {
@@ -439,21 +539,25 @@ fn render_lead(lead: &str, open: &mut usize) -> String {
 
 /// One sentence's clauses with the ones holding a code reference dropped and
 /// the rest joined with natural punctuation. `None` when no clause holds one.
-fn clean_sentence(body: &str, only_unreadable: bool) -> Option<String> {
+/// With `trim_all` (the text was already changed by `strip_refs`) every kept
+/// clause is trimmed; otherwise only the one right before a dropped clause.
+fn clean_sentence(body: &str, trim_all: bool) -> Option<String> {
     let (clauses, tail) = split_clauses(body);
     let flagged: Vec<bool> = clauses.iter().map(|c| has_code_ref(&c.text)).collect();
-    if !flagged.iter().any(|f| *f) && !only_unreadable {
+    if !flagged.iter().any(|f| *f) && !trim_all {
         return None;
     }
     let mut out = String::new();
     let mut open = 0usize;
     let mut dropped_since = false;
     let mut dropped_lead = String::new();
-    for (clause, flag) in clauses.iter().zip(&flagged) {
+    let mut kept_clauses: Vec<usize> = Vec::new();
+    for (index, (clause, flag)) in clauses.iter().zip(&flagged).enumerate() {
+        let before_dropped = flagged.get(index + 1).copied().unwrap_or(false);
         let kept = if *flag {
             String::new()
         } else {
-            trim_dangling(&clause.text)
+            trim_dangling(&clause.text, trim_all || before_dropped)
         };
         if kept.is_empty() {
             if !dropped_since {
@@ -487,8 +591,20 @@ fn clean_sentence(body: &str, only_unreadable: bool) -> Option<String> {
             out.push_str(&kept);
         }
         dropped_since = false;
+        kept_clauses.push(index);
     }
     let _ = tail;
+    // "Note: PR #12 merged." must not shrink to a bare label "Note.".
+    if !trim_all && kept_clauses.len() == 1 {
+        let index = kept_clauses[0];
+        let one_word = clauses[index].text.split_whitespace().count() == 1;
+        let label = clauses
+            .get(index + 1)
+            .is_some_and(|c| c.lead.starts_with(':'));
+        if one_word && label {
+            return Some(String::new());
+        }
+    }
     out.push_str(&")".repeat(open));
     let out = out.split_whitespace().collect::<Vec<_>>().join(" ");
     Some(out.replace(" ,", ","))

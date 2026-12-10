@@ -156,7 +156,7 @@ export default function ActivityDiscoveries() {
         {groupHeading(PageIcon, t("activityDiscoveries.candidates"), candidates.length)}
         <ul>{candidates.map((item) => <li className="mem-activity-discovery-row" key={item.id}>
           <div className="mem-activity-discovery-row-copy">
-            <h4>{displayTitle(readableBriefText(item.title))}</h4>
+            <h4>{displayTitle(readableBriefText(item.title) || item.title)}</h4>
             <p className="mem-activity-discovery-hint">{t("activityDiscoveries.notGenerated")} · {t("activityDiscoveries.sourceCount", { count: item.cluster.source_ids.length })}</p>
             {firstSourceExcerpt(item.cluster.contents) && <p className="mem-activity-discovery-excerpt">{firstSourceExcerpt(item.cluster.contents)}</p>}
             {readableContents(item.cluster.contents).length > 0 && <details className="mem-activity-source-preview"><summary>{t("knowledgeContext.sources")}</summary><ul>{readableContents(item.cluster.contents).map((content, i) => <li key={i} className="mem-activity-discovery-source">{content}</li>)}</ul></details>}

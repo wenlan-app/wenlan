@@ -4,6 +4,32 @@
 // CJK marks need no space after them.
 const SENTENCE_END = /(?<!\b(?:e\.g\.|i\.e\.))(?<=[.!?])\s+|(?<=[。！？])\s*|\n/i;
 
+const CJK = /[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af]/;
+
+/**
+ * Whether the nearest non-space character on either side of a match is CJK. A
+ * reference inside CJK text is left as written: taking it out would leave
+ * "在里修好了" and no rule of ours can mend that sentence.
+ */
+function touchesCjk(text: string, start: number, end: number): boolean {
+  const before = text.slice(0, start).trimEnd().slice(-1);
+  const after = text.slice(end).trimStart().slice(0, 1);
+  return (before !== "" && CJK.test(before)) || (after !== "" && CJK.test(after));
+}
+
+/** `re`'s matches (a global regex) replaced by `replace`, except those touching CJK text. */
+function replaceUnlessCjk(text: string, re: RegExp, replace: (m: RegExpMatchArray) => string = () => ""): string {
+  let out = "";
+  let last = 0;
+  for (const m of text.matchAll(re)) {
+    const start = m.index ?? 0;
+    const end = start + m[0].length;
+    out += text.slice(last, start) + (touchesCjk(text, start, end) ? m[0] : replace(m));
+    last = end;
+  }
+  return out + text.slice(last);
+}
+
 /** A path to its last folder or file name: /Users/me/Repos/wenlan -> wenlan. */
 function shortPath(path: string): string {
   const parts = path.replace(/[\\/]+$/, "").split(/[\\/]/).filter(Boolean);
@@ -19,12 +45,28 @@ function looksLikeRefName(name: string): boolean {
   return !/^\d+$/.test(name) && /[\d/_-]/.test(name);
 }
 
+const ARCHES = new Set([
+  "x86_64", "x86-64", "x86", "aarch64", "arm64", "amd64", "i386", "i686", "armv7", "armv8", "ppc64le", "s390x", "riscv64", "wasm32",
+]);
+/** Branch prefixes people and tools use; a name after one is a branch. */
+const BRANCH_PREFIXES = new Set([
+  "claude", "codex", "fix", "feat", "feature", "chore", "ux", "hotfix", "bugfix", "refactor",
+  "docs", "test", "tests", "release", "dependabot", "renovate",
+]);
+
+/** A hyphenated plain word: "client-side", "server-side". */
+function isHyphenatedWord(segment: string): boolean {
+  return segment.includes("-") && segment.split("-").every((w) => /^[A-Za-z]+$/.test(w));
+}
+
 /** "owner/name" that is a reference, not a pair of words ("macOS/Windows", "read/write", "and/or"). */
 function looksLikeSlashRef(part: string): boolean {
   if (!SLASH_PART.test(part)) return false;
   const segments = part.split("/");
   if (segments.length > 2) return true;
   if (segments.every((s) => /^\d*$/.test(s))) return false;
+  // "client-side/server-side" and "x86_64/aarch64" are pairs of words.
+  if (segments.every(isHyphenatedWord) || segments.some((s) => ARCHES.has(s.toLowerCase()))) return false;
   return segments.some((s) => /[\d_-]/.test(s));
 }
 
@@ -50,7 +92,7 @@ function dropDanglingVerbs(text: string): string {
 
 /** PR and issue numbers, commit ids, session ids, and the branch, worktree and path lists an AI tool put in brackets. */
 function dropIds(text: string): string {
-  return text
+  const withoutHex = text
     .replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, "")
     .replace(/\(([^()]*)\)/g, (_all, inner: string) => {
       const kept = inner.split(",").filter((part) => part.trim() && !isIdPart(part.trim()) && !HEX_ID.test(part.trim()));
@@ -58,8 +100,8 @@ function dropIds(text: string): string {
     })
     // "worktree ~/dir/name" and "branch C:\\dir": the keyword and its path go together.
     .replace(/(^|[\s(])(?:(?:on|in)\s+)?(?:the\s+)?(?:branch|worktree|session)[:\s]+(?:~|[A-Za-z]:)?(?:[\\/][^\s,;)\]]+)+/gi, "$1")
-    .replace(/\b(?:(?:at|in|on|to)\s+)?(?:(?:head|commit)\s+)?[0-9a-f]{7,40}\b/gi, (m) => (HEX_ID.test(m.split(/\s+/).pop() ?? "") ? "" : m))
-    .replace(/\b(?:PRs?|pull\s+requests?|issues?)\s*#\d+|#\d{2,}\b/gi, "")
+    .replace(/\b(?:(?:at|in|on|to)\s+)?(?:(?:head|commit)\s+)?[0-9a-f]{7,40}\b/gi, (m) => (HEX_ID.test(m.split(/\s+/).pop() ?? "") ? "" : m));
+  return replaceUnlessCjk(withoutHex, PR_NUMBER_RE)
     .replace(/\(\s*[,;:]*\s*\)/g, "")
     .replace(/\(\s*[,;]\s*/g, "(")
     .replace(/\s*[,;]\s*\)/g, ")")
@@ -67,13 +109,16 @@ function dropIds(text: string): string {
     .replace(/^[\s,;:.-]+/, "");
 }
 
+const PR_NUMBER_RE = /\b(?:PRs?|pull\s+requests?|issues?)\s*#\d+|#\d{2,}\b/gi;
+
 // ---- Clause level cleaning --------------------------------------------------
 // Keep in step with `clauses` in crates/wenlan-core/src/brief_text.rs; both are
 // tested against briefText.fixtures.json.
 
-const PR_LABEL = "\\bPRs?\\b(?:\\s*#?(?:\\d+|[A-Z]\\b))?";
+const PR_LABEL = "\\bPR\\b(?:\\s*#?(?:\\d+|[A-Z]\\b))?|\\bPRs\\s*#?\\d+\\b";
 const PR_LABEL_RE = new RegExp(PR_LABEL, "g");
 const NUMBER_LABEL_RE = /\b(?:issues?|pull\s+requests?)\s*#\d+|#\d{2,}\b/gi;
+const BARE_NUMBER_RE = /#\d+\b/g;
 const KEYWORD_REF_SOURCE = "\\b((?:on\\s+|in\\s+)?)(branch|worktree|session|head|commit)[:\\s]+(?:(`)[^`]+`|(\\S+))";
 const SLASH_TOKEN = /[\w.@-]+\/[\w./@-]*[\w@-]/g;
 const LOOSE_PUNCT = /^[,;:.!?()]+|[,;:.!?()]+$/g;
@@ -84,7 +129,7 @@ const DANGLING = new Set([
   "of", "the", "a", "an", "and", "or", "but", "for", "with", "by", "from", "as", "into", "see",
   "also", "then", "so", "if", "via", "than", "it", "its", "this", "there",
 ]);
-const LEADING_FILLER = new Set(["and", "or", "but", "which", "so"]);
+const LEADING_FILLER = new Set(["and", "or", "but", "so"]);
 
 function trimWord(word: string): string {
   return word.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "");
@@ -116,9 +161,15 @@ function keywordIsRef(match: RegExpMatchArray): boolean {
 }
 
 function hasCodeRef(clause: string): boolean {
-  if (new RegExp(PR_LABEL).test(clause) || new RegExp(NUMBER_LABEL_RE.source, "i").test(clause)) return true;
+  for (const re of [PR_LABEL_RE, NUMBER_LABEL_RE]) {
+    for (const m of clause.matchAll(new RegExp(re.source, re.flags.includes("g") ? re.flags : `${re.flags}g`))) {
+      const start = m.index ?? 0;
+      if (!touchesCjk(clause, start, start + m[0].length)) return true;
+    }
+  }
   for (const match of clause.matchAll(new RegExp(KEYWORD_REF_SOURCE, "gi"))) {
-    if (keywordIsRef(match)) return true;
+    const start = match.index ?? 0;
+    if (keywordIsRef(match) && !touchesCjk(clause, start, start + match[0].length)) return true;
   }
   return clause.split(/\s+/).some((raw) => {
     const token = raw.replace(/^[,;:.!?()[\]"']+|[,;:.!?()[\]"']+$/g, "");
@@ -130,20 +181,20 @@ function hasCodeRef(clause: string): boolean {
 function looksLikeBranch(token: string): boolean {
   if (/^claude\//i.test(token)) return true;
   const segments = token.split("/");
-  return segments.length === 2 && !/\.[A-Za-z]{1,5}$/.test(token) && looksLikeSlashRef(token);
+  if (segments.length !== 2 || /\.[A-Za-z]{1,5}$/.test(token) || !looksLikeSlashRef(token)) return false;
+  // Outside the "claude/" prefix and keyword contexts a slash word is a branch
+  // only with a stronger signal: a known prefix ("fix/x"), or a digit together
+  // with a "-" or "_" ("7xuanlu/low-disk-stop").
+  return BRANCH_PREFIXES.has((segments[0] as string).toLowerCase()) || (/\d/.test(token) && /[-_]/.test(token));
 }
 
 /** The text with every reference taken out of it, word by word. */
 function stripRefs(text: string): string {
-  const out = baseClean(text)
-    .replace(PR_LABEL_RE, "")
-    .replace(NUMBER_LABEL_RE, "")
-    .replace(/#\d+\b/g, "")
-    .replace(new RegExp(KEYWORD_REF_SOURCE, "gi"), (...args) => {
-      const match = args.slice(0, 5) as unknown as RegExpMatchArray;
-      return keywordIsRef(match) ? "" : String(args[0]);
-    })
-    .replace(SLASH_TOKEN, (token) => (looksLikeBranch(token) ? "" : token));
+  let out = replaceUnlessCjk(baseClean(text), PR_LABEL_RE);
+  out = replaceUnlessCjk(out, new RegExp(NUMBER_LABEL_RE.source, "gi"));
+  out = replaceUnlessCjk(out, BARE_NUMBER_RE);
+  out = replaceUnlessCjk(out, new RegExp(KEYWORD_REF_SOURCE, "gi"), (m) => (keywordIsRef(m) ? "" : m[0]));
+  out = out.replace(SLASH_TOKEN, (token) => (looksLikeBranch(token) ? "" : token));
   return baseClean(out);
 }
 
@@ -213,10 +264,16 @@ function splitClauses(body: string): Clause[] {
   return clauses;
 }
 
-/** A kept clause without the words it cannot end on; empty when nothing is left. */
-function trimDangling(clause: string): string {
+/**
+ * A kept clause for the output. A clause of only dangling words says nothing
+ * and goes. With `trimEnd` (the clause sits right before a dropped one, or the
+ * text was already changed) it also loses the words it cannot end on;
+ * otherwise it is real prose and stays as written.
+ */
+function trimDangling(clause: string, trimEnd: boolean): string {
   const words = clause.split(/\s+/).filter(Boolean);
-  while (words.length > 0 && isDanglingWord(words[words.length - 1] as string)) words.pop();
+  if (words.every(isDanglingWord)) return "";
+  while (trimEnd && words.length > 0 && isDanglingWord(words[words.length - 1] as string)) words.pop();
   while (words.length > 1 && LEADING_FILLER.has(trimWord(words[0] as string).toLowerCase())) words.shift();
   return words.join(" ");
 }
@@ -239,17 +296,23 @@ function renderLead(lead: string, open: { n: number }): string {
   return out;
 }
 
-/** One sentence's clauses with the ones holding a code reference dropped; null when none does (and `all` is off). */
-function cleanSentence(body: string, all: boolean): string | null {
+/**
+ * One sentence's clauses with the ones holding a code reference dropped; null
+ * when none does (and `trimAll` is off). `trimAll` is for text `stripRefs`
+ * already changed: every kept clause is trimmed, not only the one right before
+ * a dropped clause.
+ */
+function cleanSentence(body: string, trimAll: boolean): string | null {
   const clauses = splitClauses(body);
   const flagged = clauses.map((c) => hasCodeRef(c.text));
-  if (!flagged.some(Boolean) && !all) return null;
+  if (!flagged.some(Boolean) && !trimAll) return null;
   let out = "";
   const open = { n: 0 };
   let droppedSince = false;
   let droppedLead = "";
+  const keptClauses: number[] = [];
   clauses.forEach((clause, index) => {
-    const kept = flagged[index] ? "" : trimDangling(clause.text);
+    const kept = flagged[index] ? "" : trimDangling(clause.text, trimAll || flagged[index + 1] === true);
     if (kept === "") {
       if (!droppedSince) droppedLead = clause.lead;
       droppedSince = true;
@@ -274,7 +337,14 @@ function cleanSentence(body: string, all: boolean): string | null {
       out += kept;
     }
     droppedSince = false;
+    keptClauses.push(index);
   });
+  // "Note: PR #12 merged." must not shrink to a bare label "Note.".
+  if (!trimAll && keptClauses.length === 1) {
+    const index = keptClauses[0] as number;
+    const oneWord = (clauses[index] as Clause).text.split(/\s+/).filter(Boolean).length === 1;
+    if (oneWord && clauses[index + 1]?.lead.startsWith(":")) return "";
+  }
   out += ")".repeat(open.n);
   return out.split(/\s+/).filter(Boolean).join(" ").replace(/ ,/g, ",");
 }
