@@ -1576,7 +1576,14 @@ impl SkillState<Vec<u8>> {
             else {
                 continue;
             };
-            if draft.twin.is_some()
+            // A copy that runs something keeps its own card, the way a twin
+            // does, so what it lets run is shown for that tool.
+            let runs = snapshot.modes().files.values().any(|mode| mode.can_run())
+                || snapshot.files().iter().any(|(path, bytes)| {
+                    skill_registry::is_runnable(&path.to_string_lossy(), bytes)
+                });
+            if runs
+                || draft.twin.is_some()
                 || self.quiet.contains(id)
                 || self.review_holds.contains_key(&draft.name)
                 || !(changes.is_some()
@@ -2568,6 +2575,46 @@ pub(crate) fn keep_for_test(
     store.state.keep(name, scope, files, SkillModes::default());
     store.save()?;
     Ok(())
+}
+
+/// Store each tool copy folded into a card as a card of its own again, the
+/// way cards were stored before the fold, for tests.
+#[cfg(test)]
+pub(crate) fn unfold_same_for_test(setup: &Setup) -> Result<usize> {
+    let _lock = setup.lock()?;
+    let mut store = SkillStore::open(&setup.data)?;
+    let scanning = SkillHome::open(&setup.home)?;
+    let mut split = Vec::new();
+    for draft in store.state.proposals.values_mut() {
+        let Candidate::Tool { changes, .. } = &draft.source else {
+            continue;
+        };
+        let changes = changes.clone();
+        for copy in std::mem::take(&mut draft.same) {
+            let snapshot = scanning
+                .package(&copy.folder, copy.tool)?
+                .context("the copy is gone")?;
+            split.push(Draft {
+                name: draft.name.clone(),
+                scope: SavedSkillScope::Tool { tool: copy.tool },
+                base: draft.base.clone(),
+                source: Candidate::Tool {
+                    folder: copy.folder,
+                    snapshot,
+                    changes: changes.clone(),
+                },
+                web: None,
+                twin: None,
+                same: Vec::new(),
+            });
+        }
+    }
+    let count = split.len();
+    for draft in split {
+        store.state.proposals.insert(fingerprint(&draft)?, draft);
+    }
+    store.save()?;
+    Ok(count)
 }
 
 /// Propose a skill as an AI tool's `save_skill` would, for tests.

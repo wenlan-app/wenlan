@@ -298,3 +298,46 @@ fn ux_skill_53_leaving_out_the_same_edit_leaves_it_out_in_both_tools() {
     f.sync_with("");
     assert!(pending(&f).is_empty(), "{:#?}", pending(&f));
 }
+
+/// Two cards stored before the same change became one card are one card
+/// from the first read, and its answer still covers both tools.
+#[test]
+fn ux_skill_53_cards_stored_before_the_fold_are_one_card_on_read() {
+    let f = same_edit_in_two_tools();
+    f.sync_with("");
+    assert_eq!(skills::unfold_same_for_test(&f.setup).unwrap(), 1);
+    let [card] = pending(&f).try_into().unwrap();
+    assert_eq!(card.same_in, [SavedSkillTool::Codex], "{card:#?}");
+    assert_eq!(skills::skill_proposal_ids(&f.setup.data).unwrap().len(), 1);
+    assert_eq!(
+        super::review_list::local_queue(&f.setup)
+            .unwrap()
+            .items
+            .len(),
+        1
+    );
+    answer(&f, &card.id, SkillReviewAction::Accept);
+    let synced = f.sync_with("");
+    assert!(synced.blocked.is_empty(), "{synced:?}");
+    assert!(pending(&f).is_empty(), "{:#?}", pending(&f));
+}
+
+/// A copy that lets a file run keeps its own card, so what it lets run is
+/// shown for that tool.
+#[cfg(unix)]
+#[test]
+fn ux_skill_53_the_same_edit_that_lets_a_file_run_in_one_tool_is_not_folded() {
+    use std::os::unix::fs::PermissionsExt;
+    let f = same_edit_in_two_tools();
+    for dir in [".claude/skills", ".agents/skills"] {
+        f.write(&format!("{dir}/eli5/notes.txt"), "Plain notes.\n");
+    }
+    let notes = f.setup.home.join(".agents/skills/eli5/notes.txt");
+    fs::set_permissions(&notes, fs::Permissions::from_mode(0o755)).unwrap();
+    f.sync_with("");
+    let cards = pending(&f);
+    assert!(
+        cards.iter().all(|card| card.same_in.is_empty()),
+        "{cards:#?}"
+    );
+}
