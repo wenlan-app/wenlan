@@ -34,7 +34,7 @@ export function RuleLinesShared({ lines }: { readonly lines: readonly RuleLinesS
       const waiting = taken?.waiting ?? [];
       const reached = taken ? [taken.to, ...taken.tools].filter((tool) => !waiting.includes(tool)) : [];
       const message = !waiting.length ? t("rulesSetup.need.sharedLineUndone", { rule })
-        : t(reached.length ? "rulesSetup.need.sharedLineUndoneWaiting" : "rulesSetup.need.sharedLineUndoneNowhere", { rule, tools: names(reached), waiting: names(waiting) });
+        : t(reached.length ? "rulesSetup.need.sharedLineUndoneWaiting" : "rulesSetup.need.sharedLineUndoneNowhere", { rule, tools: names(reached), waiting: names(waiting), count: waiting.length });
       setNote(undo ? { failed: false, message } : null);
       await refreshRulesSetup(client, true);
     } catch (error) {

@@ -1036,10 +1036,10 @@ pub struct SharedRulesProposalRequest {
 pub const NOTHING_NEW_TO_ADOPT_NOTE: &str =
     "No additional tools, commands, subagents or settings found.";
 
-/// A confirmed shared edit is based on a superseded approved revision.
 /// The `code` of the refusal when a shared rule line is no longer listed
 /// (undone, kept, or past its days). A screen words it in the person's
 /// language; the terminal shows the `error` text.
 pub const RULE_LINE_NO_LONGER_LISTED_CODE: &str = "rule_line_no_longer_listed";
+/// A confirmed shared edit is based on a superseded approved revision.
 pub const SHARED_EDIT_STALE_REVISION_CODE: &str = "shared_edit_stale_revision";
 pub const SHARED_EDIT_STALE_REVISION_MESSAGE: &str = "The team's rules changed since this edit. Run `wenlan rules sync`, then confirm it again with `wenlan rules shared-edits`.";
