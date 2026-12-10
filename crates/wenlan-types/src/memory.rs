@@ -664,7 +664,7 @@ mod tests {
 /// app. Worded for any reader, so an AI tool never takes the decision as its own.
 pub fn on_hold_line(reason: &str, id: &str) -> String {
     format!(
-        "On hold: {}. Wenlan gives it to no AI tool until the person decides: in their own terminal, `wenlan memories confirm {id}` keeps it; correcting or forgetting it also settles it.",
+        "On hold: {}. Wenlan gives it to no AI tool until the person decides: in their own terminal, `wenlan memories confirm {id}` keeps it, or they can correct or forget it.",
         reason.trim().trim_end_matches('.')
     )
 }

@@ -56,7 +56,9 @@ export default function MemoryCard({
   const isRecap = memory.is_recap === true;
   const tier = STABILITY_TIERS[facetType] ?? "ephemeral";
   const confidence = memory.confidence ?? 0;
-  const isConfirmed = memory.stability === "confirmed" || (!memory.stability && memory.confirmed);
+  // A memory on hold waits for the person's yes, so it offers Confirm even
+  // when it was confirmed before.
+  const isConfirmed = !memory.on_hold && (memory.stability === "confirmed" || (!memory.stability && memory.confirmed));
   const stability = memory.stability ?? (memory.confirmed ? "confirmed" : "new");
 
   // Fetch pending revision for Protected confirmed memories

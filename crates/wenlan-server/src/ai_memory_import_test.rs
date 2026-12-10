@@ -2218,13 +2218,14 @@ async fn the_persons_own_correction_settles_a_hold_and_a_tools_does_not() {
     };
     let mut tool = axum::http::HeaderMap::new();
     tool.insert("x-agent-name", "codex".parse().unwrap());
-    let _ = crate::memory_routes::handle_update_memory(
+    crate::memory_routes::handle_update_memory(
         axum::extract::State(state.clone()),
         tool,
         axum::extract::Path("mem_release".into()),
         axum::Json(edit("Releases are manual now.")),
     )
-    .await;
+    .await
+    .unwrap();
     assert!(held().await, "a tool's edit never settles a hold");
     let mut person = axum::http::HeaderMap::new();
     person.insert(
@@ -2242,4 +2243,40 @@ async fn the_persons_own_correction_settles_a_hold_and_a_tools_does_not() {
     .await
     .unwrap();
     assert!(!held().await);
+}
+
+#[tokio::test]
+async fn a_confirmed_memory_with_no_type_can_still_be_held() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let db = db_with_a_point(dir.path()).await;
+    db.upsert_documents(vec![wenlan_core::sources::RawDocument {
+        source: "memory".into(),
+        source_id: "mem_plain".into(),
+        title: "Releases".into(),
+        content: "Releases go out only through the merge queue.".into(),
+        last_modified: chrono::Utc::now().timestamp(),
+        memory_type: None,
+        source_agent: Some("codex".into()),
+        ..Default::default()
+    }])
+    .await
+    .unwrap();
+    db.set_stability("mem_plain", "confirmed").await.unwrap();
+    db.hold_ai_memory_conflict(
+        "codex\t\tplain",
+        "note.md",
+        "mem_plain",
+        "Codex remembers it differently",
+        100,
+    )
+    .await
+    .unwrap();
+    assert!(db
+        .get_memory_detail("mem_plain")
+        .await
+        .unwrap()
+        .unwrap()
+        .on_hold
+        .is_some());
 }

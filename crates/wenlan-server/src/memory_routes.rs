@@ -2382,10 +2382,14 @@ pub(crate) async fn record_served_points(
         .as_ref()
         .map(|s| s.tool.clone())
         .unwrap_or(fallback_agent);
-    // A team member's tool is named `tool@member`; the tool is what matters.
+    // A teammate's tool (`tool@team.member`) is not this computer's tool, so
+    // serving it says nothing about this computer's notes.
+    if agent.contains("@team.") {
+        return;
+    }
     let tool = agent.split('@').next().unwrap_or(&agent);
     let normalized = match tool.to_ascii_lowercase().as_str() {
-        "claude" | "claude code" | "claude_code" | "claude-code" => "claude-code",
+        "claude code" | "claude_code" | "claude-code" => "claude-code",
         "codex" | "codex-cli" | "codex-mcp-client" => "codex",
         _ => tool,
     };

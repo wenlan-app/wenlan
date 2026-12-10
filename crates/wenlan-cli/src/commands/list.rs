@@ -110,7 +110,7 @@ mod tests {
         }]}))
         .unwrap();
         let text = table_text(&one, true);
-        assert!(text.contains("On hold: Codex remembers it differently: use npm. Wenlan gives it to no AI tool until the person decides: in their own terminal, `wenlan memories confirm mem_1` keeps it"));
+        assert!(text.contains("On hold: Codex remembers it differently: use npm. Wenlan gives it to no AI tool until the person decides: in their own terminal, `wenlan memories confirm mem_1` keeps it, or they can correct or forget it."));
         assert!(
             text.ends_with("There are more. Add --limit <number> to see more of them.\n"),
             "{text}"

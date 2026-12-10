@@ -47,7 +47,9 @@ export default function MemoryListRow({
   const isConversationText = memory.conversation_text === true;
   const facetType = isConversationText ? "fact" : (memory.memory_type ?? "fact");
   const tier = STABILITY_TIERS[facetType] ?? "ephemeral";
-  const isConfirmed = memory.stability === "confirmed" || (!memory.stability && memory.confirmed);
+  // A memory on hold waits for the person's yes, so it offers Confirm even
+  // when it was confirmed before.
+  const isConfirmed = !memory.on_hold && (memory.stability === "confirmed" || (!memory.stability && memory.confirmed));
   const rowTitle = memory.title || memory.content || t("memoryList.untitledMemory");
   const handleOpen = () => onClick?.(memory.source_id);
   const handleKeyDown = (event: React.KeyboardEvent<HTMLElement>) => {
