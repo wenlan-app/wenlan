@@ -70,3 +70,20 @@ jobs:
             gh api --method POST "repos/$GITHUB_REPOSITORY/issues" -f title="$title" -F body=@"$RUNNER_TEMP/body.md" --jq .html_url
           fi
           exit 1
+      # A day back under every limit closes the issue, so an open issue always
+      # means CI is over budget now. The next passed limit reopens a new one.
+      - name: Close the issue once back under budget
+        if: steps.compare.outputs.status == '0'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          title="CI is over its time budget"
+          number="$(gh api --method GET "repos/$GITHUB_REPOSITORY/issues" -f state=open -f per_page=100 \
+            --jq "[.[] | select(.title == \"$title\" and (.pull_request | not))][0].number // empty")"
+          if [ -z "$number" ]; then exit 0; fi
+          { echo "Back under every limit today, so this closes. A new issue opens if a limit is passed again."; \
+            echo; cat "$RUNNER_TEMP/report.md"; printf '\n%s\n' "$RUN_URL"; } > "$RUNNER_TEMP/body.md"
+          gh api --method POST "repos/$GITHUB_REPOSITORY/issues/$number/comments" -F body=@"$RUNNER_TEMP/body.md" --jq .html_url
+          gh api --method PATCH "repos/$GITHUB_REPOSITORY/issues/$number" -f state=closed -f state_reason=completed --jq .html_url

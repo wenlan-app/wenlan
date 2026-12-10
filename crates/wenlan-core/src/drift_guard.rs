@@ -4522,14 +4522,16 @@ fn macos_archive_contract_violations(ci_workflow: &str, planner: &str) -> Vec<St
     {
         violations.push("macOS archive producer does not fail closed on the platform plan".into());
     }
+    // Its own cache key: sharing `test` let the 5-minute test (macos-15) job
+    // save first, so this build could never save and rebuilt cold every run.
     let producer_cache = job_step_using(&ci, "macos-nextest-build", "Swatinem/rust-cache");
-    if producer_cache.and_then(|step| step["with"]["shared-key"].as_str()) != Some("test")
+    if producer_cache.and_then(|step| step["with"]["shared-key"].as_str()) != Some("macos-nextest")
         || producer_cache.and_then(|step| step["with"]["cache-targets"].as_str()) != Some("true")
         || producer_cache.and_then(|step| step["with"]["save-if"].as_str())
             != Some("${{ github.ref == 'refs/heads/main' }}")
     {
         violations
-            .push("macOS archive producer does not reuse the native test target cache".into());
+            .push("macOS archive producer does not keep its own main-saved target cache".into());
     }
 
     let publish = job_step(
