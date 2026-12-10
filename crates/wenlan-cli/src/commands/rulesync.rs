@@ -843,6 +843,12 @@ fn personal_rule_version(version: &wenlan_types::personal_rules::PersonalRuleVer
     output
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum WeeklyState {
+    On,
+    Off,
+}
+
 #[derive(Debug, Subcommand)]
 pub enum RulesSetupCmd {
     /// Confirm or decline edits to team and project rule sections.
@@ -851,6 +857,13 @@ pub enum RulesSetupCmd {
     On,
     /// Turn off personal tool sync without restoring files.
     Off,
+    /// Learn from the week: once a week, at night, what you told your tools
+    /// more than once becomes a rule. Wenlan tells you after, with Undo.
+    /// With no answer it says whether this is on.
+    Weekly {
+        #[arg(value_enum)]
+        state: Option<WeeklyState>,
+    },
     /// Bring in your personal AI-tool setup and preview the changes.
     Adopt {
         /// Preview the changes, or list the installed files while offline.
@@ -999,6 +1012,23 @@ async fn run_inner(
     explicit_session: Option<&str>,
 ) -> Result<()> {
     let session = wenlan_types::session_context::resolve_session_from_env(explicit_session);
+    if let RulesSetupCmd::Weekly { state } = command {
+        let client =
+            WenlanClient::for_local_rules_with_identity(agent_name, session.session.as_ref())?;
+        if let Some(state) = state {
+            ensure!(
+                agent_name.is_none() && session.session.is_none(),
+                "Only you can change this. Run it from your own terminal outside an AI session."
+            );
+            client
+                .set_weekly_rules(*state == WeeklyState::On)
+                .await
+                .map_err(terminal_error)?;
+        }
+        let on = client.weekly_rules().await.map_err(terminal_error)?;
+        println!("{}", weekly_state_line(on));
+        return Ok(());
+    }
     if matches!(command, RulesSetupCmd::On | RulesSetupCmd::Off) {
         ensure!(
             agent_name.is_none() && session.session.is_none(),
@@ -1123,6 +1153,7 @@ async fn run_inner(
     let report = match command {
         RulesSetupCmd::SharedEdits => unreachable!(),
         RulesSetupCmd::On | RulesSetupCmd::Off => unreachable!(),
+        RulesSetupCmd::Weekly { .. } => unreachable!(),
         RulesSetupCmd::UseSharedAgain { .. } => unreachable!(),
         RulesSetupCmd::Adopt {
             confirm: confirmed, ..
@@ -1534,6 +1565,10 @@ fn applied_line<'a>(review: &'a RulesReviewList, id: &str) -> Option<&'a Applied
 
 /// `3 rules added from your pages`, `2 rules taken out of your tools: no evidence`.
 fn applied_result_line(line: &AppliedChangeLine) -> String {
+    // The weekly pass says what it did in plain words, with no number.
+    if let (Some(words), false) = (line.from.weekly_line(), line.waiting) {
+        return words.to_owned();
+    }
     let rules = plural(line.count, "rule");
     match (line.kind, line.waiting) {
         (_, true) => format!("{rules} wait until a tool's rule file is reviewed"),
@@ -1541,6 +1576,15 @@ fn applied_result_line(line: &AppliedChangeLine) -> String {
         (AppliedChangeKind::TakenOut, _) => {
             format!("{rules} taken out of your tools: no evidence")
         }
+    }
+}
+
+/// What `wenlan rules weekly` says, in the app's words.
+fn weekly_state_line(on: bool) -> String {
+    if on {
+        "Learn from the week is on. Once a week, at night, what you told your tools more than once becomes a rule, and Wenlan tells you after, with Undo. Turn it off with `wenlan rules weekly off`.".to_owned()
+    } else {
+        "Learn from the week is off. Turn it on with `wenlan rules weekly on`.".to_owned()
     }
 }
 
@@ -3805,6 +3849,7 @@ mod tests {
         let line = |kind, count, waiting| AppliedChangeLine {
             id: "abc123".into(),
             kind,
+            from: Default::default(),
             count,
             at: 1,
             waiting,
@@ -3830,6 +3875,58 @@ mod tests {
         assert!(applied_line(&review, "abc").is_some());
         assert!(applied_line(&review, "zzz").is_none());
         assert!(review_for_a_person(&review).contains("Done by Wenlan"));
+    }
+
+    /// UX-SKILL-54: the same switch as the app's "Learn from the week", from
+    /// the terminal: `wenlan rules weekly [on|off]`, plain words, no ids.
+    #[test]
+    fn ux_skill_54_weekly_switch_parses_and_speaks_plainly() {
+        use clap::Parser;
+        #[derive(Parser)]
+        struct Cli {
+            #[command(subcommand)]
+            command: RulesSetupCmd,
+        }
+        for (args, expected) in [
+            (vec!["wenlan", "weekly"], None),
+            (vec!["wenlan", "weekly", "on"], Some(WeeklyState::On)),
+            (vec!["wenlan", "weekly", "off"], Some(WeeklyState::Off)),
+        ] {
+            let cli = Cli::try_parse_from(&args).expect("parses");
+            let RulesSetupCmd::Weekly { state } = cli.command else {
+                panic!("not the weekly switch: {args:?}");
+            };
+            assert_eq!(state, expected);
+        }
+        assert!(weekly_state_line(true).starts_with("Learn from the week is on."));
+        assert!(weekly_state_line(false).contains("wenlan rules weekly on"));
+    }
+
+    /// UX-SKILL-54: the weekly pass is said in plain words with no number,
+    /// in `wenlan rules` and in the review list, with the way to undo it.
+    #[test]
+    fn ux_skill_54_weekly_result_lines_have_no_number() {
+        use super::*;
+        use wenlan_types::rulesync::AppliedChangeFrom;
+        for from in [
+            AppliedChangeFrom::WeeklyPreferences,
+            AppliedChangeFrom::WeeklyLessons,
+        ] {
+            let line = AppliedChangeLine {
+                id: "abc123".into(),
+                kind: AppliedChangeKind::Added,
+                from,
+                count: 7,
+                at: 1,
+                waiting: false,
+                texts: vec![],
+            };
+            let out = applied_for_a_person(&[line]);
+            let words = out.split("  Undo:").next().unwrap();
+            assert!(!words.chars().any(|c| c.is_ascii_digit()), "{out}");
+            assert!(words.contains("more than once"), "{out}");
+            assert!(out.contains("rules review abc123 undo"), "{out}");
+        }
     }
 
     #[test]

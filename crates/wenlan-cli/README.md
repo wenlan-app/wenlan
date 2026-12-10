@@ -722,6 +722,18 @@ Turn off personal tool sync without restoring files.
 wenlan rules off [OPTIONS]
 ```
 
+#### `wenlan rules weekly`
+
+Learn from the week: once a week, at night, what you told your tools more than once becomes a rule. Wenlan tells you after, with Undo. With no answer it says whether this is on.
+
+```text
+wenlan rules weekly [OPTIONS] [STATE]
+```
+
+Arguments:
+
+- `[STATE]` Possible values: `on`, `off`.
+
 #### `wenlan rules adopt`
 
 Bring in your personal AI-tool setup and preview the changes.

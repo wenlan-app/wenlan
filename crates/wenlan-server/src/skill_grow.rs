@@ -3229,6 +3229,7 @@ async fn apply_space_lines_by_wenlan(
             generated,
             applied::AutoRequest {
                 caller: wenlan_core::rule_auto::AutoCaller::SpaceNight,
+                target: wenlan_core::rule_auto::AutoTarget::Shared,
                 op: wenlan_core::rule_auto::AutoOp::Add,
                 lines,
                 waiting_id: None,

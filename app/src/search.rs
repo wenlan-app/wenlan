@@ -283,6 +283,12 @@ pub async fn set_skills_from_library(
 }
 
 #[tauri::command]
+pub async fn set_weekly_rules(state: tauri::State<'_, State>, on: bool) -> Result<(), String> {
+    let client = { state.read().await.client.clone() };
+    client.set_weekly_rules(on).await
+}
+
+#[tauri::command]
 pub async fn set_background_ai_enabled(
     state: tauri::State<'_, State>,
     enabled: bool,
@@ -4339,6 +4345,14 @@ pub async fn get_skills_from_library_enabled(
     let client = daemon_client(&state).await;
     let config: responses::ConfigResponse = client.get_json("/api/config").await?;
     Ok(config.skills_from_library)
+}
+
+/// The weekly pass that turns repeats into rules (UX-SKILL-54), on or off.
+#[tauri::command]
+pub async fn get_weekly_rules_enabled(state: tauri::State<'_, State>) -> Result<bool, String> {
+    let client = daemon_client(&state).await;
+    let config: responses::ConfigResponse = client.get_json("/api/config").await?;
+    Ok(config.weekly_rules_enabled)
 }
 
 /// Pending one-time asks for Spaces. The route itself requires the person

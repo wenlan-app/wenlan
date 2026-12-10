@@ -11,7 +11,7 @@ use crate::rulesync_routes::personal_rules::applied::{
 use crate::rulesync_routes::personal_rules::{PageRuleSnapshot, PageRulesState};
 use crate::skill_grow::tests::{create_person_page, Scratch};
 use std::collections::BTreeSet;
-use wenlan_core::rule_auto::{AutoCaller, AutoOp, AutoState};
+use wenlan_core::rule_auto::{AutoCaller, AutoOp, AutoState, AutoTarget};
 use wenlan_core::rule_evidence::Evidence;
 use wenlan_types::rulesync::{AppliedChangeKind, PullbackAction};
 
@@ -29,6 +29,7 @@ fn add(f: &Fixture, rules: Vec<super::PageRule>, waiting_id: Option<String>) -> 
             &crate::skill_grow::tfl(&["One rule.".to_string()]),
             AutoRequest {
                 caller: AutoCaller::SpaceNight,
+                target: AutoTarget::Shared,
                 op: AutoOp::Add,
                 lines,
                 waiting_id,
@@ -48,6 +49,7 @@ fn remove(f: &Fixture, rules: &[super::PageRule]) -> AutoOutcome {
             &crate::skill_grow::tfl(&["One rule.".to_string()]),
             AutoRequest {
                 caller: AutoCaller::SpaceNight,
+                target: AutoTarget::Shared,
                 op: AutoOp::Remove,
                 lines: rules
                     .iter()
@@ -388,6 +390,7 @@ fn undo_of_an_addition_blocks_the_preference_and_the_text_not_a_plain_memory() {
         &crate::skill_grow::tfl(&["One rule.".to_string()]),
         AutoRequest {
             caller: AutoCaller::SpaceNight,
+            target: AutoTarget::Shared,
             op: AutoOp::Add,
             lines: vec![auto_line(&second, &evidence)],
             waiting_id: None,
@@ -1142,4 +1145,268 @@ fn holding_lines_back_says_no_without_a_setup_to_record_it() {
         .setup
         .hold_back_blocking(vec![auto_line(&rule, &Evidence::default())])
         .unwrap());
+}
+
+// ---- UX-SKILL-54: the weekly pass --------------------------------------
+
+use wenlan_core::weekly_retro::{RetroKind, RetroMemory, LESSONS_RULE};
+
+fn retro(id: &str, kind: RetroKind, text: &str, sessions: &[&str]) -> RetroMemory {
+    let conversation = |name: &&str| ("claude-code".to_string(), (*name).to_string());
+    RetroMemory {
+        id: id.into(),
+        kind,
+        text: text.into(),
+        first: sessions.first().map(conversation),
+        again: sessions.iter().skip(1).map(conversation).collect(),
+        confirmed: false,
+        forgotten: false,
+    }
+}
+
+/// Apply what the weekly pass earns from `rows`, as the daemon does.
+fn weekly(f: &Fixture, rows: &[RetroMemory]) -> Vec<AutoOutcome> {
+    crate::weekly_rules::requests(wenlan_core::weekly_retro::retro_lines(rows))
+        .into_iter()
+        .map(|request| {
+            f.setup
+                .apply_by_wenlan_blocking(
+                    &crate::skill_grow::tfl(&["One rule.".to_string()]),
+                    request,
+                    &fixture_rule_renderer,
+                )
+                .unwrap()
+        })
+        .collect()
+}
+
+fn item_text(f: &Fixture) -> Option<String> {
+    manifest(f)
+        .master
+        .read_when_needed
+        .get(LESSONS_RULE)
+        .map(|item| item.document())
+}
+
+fn lessons_origin(f: &Fixture, text: &str) -> wenlan_types::personal_rules::PersonalRuleOrigin {
+    let manifest = manifest(f);
+    let layer = super::PersonalRuleLayer::ReadWhenNeeded {
+        name: LESSONS_RULE.into(),
+    };
+    let document = item_text(f).unwrap();
+    let records = super::origin_lines(&manifest, &layer, &document).unwrap();
+    document
+        .split_inclusive('\n')
+        .zip(records)
+        .find(|(line, _)| line.contains(text))
+        .and_then(|(_, origin)| origin)
+        .expect("a record for the lesson")
+}
+
+/// UX-SKILL-54: a preference seen in two separate conversations goes into the
+/// shared rules and a lesson seen in two into a read-when-needed rule, both
+/// recorded as Wenlan's with a plain result line; one conversation is not
+/// enough, and what the person confirmed or forgot is not touched.
+#[test]
+fn ux_skill_54_repeats_become_rules_applied_by_wenlan() {
+    let f = page_rules_moved_fixture();
+    let mut confirmed = retro(
+        "mem_c",
+        RetroKind::Preference,
+        "Keep it short.",
+        &["a", "b"],
+    );
+    confirmed.confirmed = true;
+    let mut forgotten = retro("mem_f", RetroKind::Lesson, "Forgotten thing.", &["a", "b"]);
+    forgotten.forgotten = true;
+    let outcomes = weekly(
+        &f,
+        &[
+            retro(
+                "mem_p",
+                RetroKind::Preference,
+                "Answer in plain words.",
+                &["a", "b"],
+            ),
+            retro("mem_once", RetroKind::Preference, "Only said once.", &["a"]),
+            retro(
+                "mem_l",
+                RetroKind::Lesson,
+                "The proxy needs the registry setting.",
+                &["c", "d"],
+            ),
+            retro(
+                "mem_l1",
+                RetroKind::Lesson,
+                "A lesson from one chat.",
+                &["c"],
+            ),
+            confirmed,
+            forgotten,
+        ],
+    );
+    assert!(
+        outcomes
+            .iter()
+            .all(|outcome| matches!(outcome, AutoOutcome::Applied { count: 1, .. })),
+        "{outcomes:?}"
+    );
+    assert_eq!(outcomes.len(), 2);
+    let after = manifest(&f);
+    assert!(after.master.shared.contains("Answer in plain words."));
+    for left_out in ["Only said once.", "Keep it short."] {
+        assert!(!after.master.shared.contains(left_out), "{left_out}");
+    }
+    let origin = origin_of_shared_line(&f, "Answer in plain words.");
+    assert_eq!(origin.confirmer.as_deref(), Some("wenlan"));
+    assert_eq!(origin.author, None);
+    let item = item_text(&f).expect("the lessons rule exists");
+    assert!(
+        item.contains("- The proxy needs the registry setting."),
+        "{item}"
+    );
+    for left_out in ["A lesson from one chat.", "Forgotten thing."] {
+        assert!(!item.contains(left_out), "{left_out}");
+    }
+    let origin = lessons_origin(&f, "The proxy needs the registry setting.");
+    assert_eq!(origin.confirmer.as_deref(), Some("wenlan"));
+    assert_eq!(origin.author, None);
+    // The lesson reaches the tools by a pointer, not in their always-read file.
+    assert!(!f
+        .text(CLAUDE)
+        .contains("The proxy needs the registry setting."));
+    assert!(f.text(CLAUDE).contains(LESSONS_RULE));
+    // Told after, in plain words with no number, with Undo.
+    let lines = applied::changes_of(&after).changes;
+    assert_eq!(lines.len(), 2);
+    let froms: BTreeSet<_> = lines
+        .iter()
+        .map(|line| format!("{:?}", line.from))
+        .collect();
+    assert_eq!(
+        froms,
+        BTreeSet::from(["WeeklyLessons".to_string(), "WeeklyPreferences".to_string()])
+    );
+    assert!(lines
+        .iter()
+        .all(|line| line.kind == AppliedChangeKind::Added));
+    assert!(after.auto_changes.iter().all(
+        |change| change.caller == AutoCaller::WeeklyRetro && change.state == AutoState::Applied
+    ));
+    // A second week with the same evidence changes nothing.
+    let again = weekly(
+        &f,
+        &[
+            retro(
+                "mem_p",
+                RetroKind::Preference,
+                "Answer in plain words.",
+                &["a", "b"],
+            ),
+            retro(
+                "mem_l",
+                RetroKind::Lesson,
+                "The proxy needs the registry setting.",
+                &["c", "d"],
+            ),
+        ],
+    );
+    assert_eq!(again, [AutoOutcome::Nothing, AutoOutcome::Nothing]);
+    assert_eq!(manifest(&f).auto_changes.len(), 2);
+}
+
+/// UX-SKILL-54: what the person undid is never put back by a later week, and
+/// Undo of the only lessons removes the rule it created.
+#[test]
+fn ux_skill_54_what_the_person_undid_is_not_added_again() {
+    let f = page_rules_moved_fixture();
+    let rows = [
+        retro(
+            "mem_p",
+            RetroKind::Preference,
+            "Answer in plain words.",
+            &["a", "b"],
+        ),
+        retro(
+            "mem_l",
+            RetroKind::Lesson,
+            "The proxy needs the registry setting.",
+            &["c", "d"],
+        ),
+    ];
+    weekly(&f, &rows);
+    let ids: Vec<String> = manifest(&f)
+        .auto_changes
+        .iter()
+        .map(|change| change.id.clone())
+        .collect();
+    assert_eq!(ids.len(), 2);
+    for id in &ids {
+        f.setup
+            .undo_applied_blocking(
+                id,
+                &crate::skill_grow::tfl(&["One rule.".to_string()]),
+                &fixture_rule_renderer,
+            )
+            .unwrap();
+    }
+    let undone = manifest(&f);
+    assert!(!undone.master.shared.contains("Answer in plain words."));
+    assert!(item_text(&f).is_none(), "the rule it created is gone");
+    assert!(undone.auto_undone.contains("preference:mem_p"));
+    assert!(applied::changes_of(&undone).changes.is_empty());
+    // The next week, with the same evidence and more of it, adds nothing.
+    let next = weekly(
+        &f,
+        &[
+            retro(
+                "mem_p",
+                RetroKind::Preference,
+                "Answer in plain words.",
+                &["a", "b", "z"],
+            ),
+            retro(
+                "mem_l",
+                RetroKind::Lesson,
+                "The proxy needs the registry setting.",
+                &["c", "d", "z"],
+            ),
+        ],
+    );
+    assert_eq!(next, [AutoOutcome::Nothing, AutoOutcome::Nothing]);
+    let last = manifest(&f);
+    assert!(!last.master.shared.contains("Answer in plain words."));
+    assert!(item_text(&f).is_none());
+    // Reworded memory, same words undone: still not put back.
+    let reworded = weekly(
+        &f,
+        &[retro(
+            "mem_new",
+            RetroKind::Preference,
+            "answer in  plain words",
+            &["a", "b"],
+        )],
+    );
+    assert_eq!(reworded, [AutoOutcome::Nothing]);
+}
+
+/// UX-SKILL-54: a line the persons own line already says adds nothing, and
+/// lines the person wrote in the lessons rule stay when Wenlan adds to it
+/// and when the person undoes.
+#[test]
+fn ux_skill_54_the_persons_own_lines_are_never_changed() {
+    let f = page_rules_moved_fixture();
+    // "One rule." is the person's (moved with their yes): the same words
+    // seen twice add nothing.
+    let outcomes = weekly(
+        &f,
+        &[retro(
+            "mem_x",
+            RetroKind::Preference,
+            "One rule.",
+            &["a", "b"],
+        )],
+    );
+    assert_eq!(outcomes, [AutoOutcome::Nothing]);
+    assert_eq!(shared(&f).matches("One rule.").count(), 1);
 }

@@ -144,6 +144,7 @@ pub mod truth_manifest;
 pub mod tuning;
 pub mod vault_notes;
 pub mod vocab;
+pub mod weekly_retro;
 
 // Re-exports for convenience.
 pub use error::WenlanError;

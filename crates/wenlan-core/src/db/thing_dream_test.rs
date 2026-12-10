@@ -1800,3 +1800,53 @@ async fn seen_again_counts_distinct_other_conversations_only() {
         .unwrap());
     assert_eq!(count(ReadScope::Global).await, 0);
 }
+
+/// UX-SKILL-54: the weekly pass reads kept items that happened again, with
+/// every separate conversation behind each, and nothing forgotten.
+#[tokio::test]
+async fn weekly_retro_reads_repeats_with_their_separate_conversations() {
+    let (db, _dir) = test_db().await;
+    let now = chrono::Utc::now().timestamp();
+    let (site, notes) = two_things(&db, now).await;
+    let due = db.things_to_dream(now, 10).await.unwrap();
+    let conversation = |thing: &str| {
+        due.iter()
+            .find(|d| d.thing_id == thing)
+            .unwrap()
+            .conversations[0]
+            .clone()
+    };
+    let (first, second) = (conversation(&site), conversation(&notes));
+    for (id, kind) in [
+        ("keep_pref", "preference"),
+        ("gone_pref", "preference"),
+        ("keep_lesson", "lesson"),
+        ("once_lesson", "lesson"),
+    ] {
+        remember(&db, id, &format!("Text of {id}."), kind, None).await;
+        db.attach_dream_working(id, &first.session_id, None)
+            .await
+            .unwrap();
+    }
+    for id in ["keep_pref", "gone_pref", "keep_lesson"] {
+        assert!(db.record_seen_again(id, &second, now).await.unwrap());
+    }
+    db.forget_memory("gone_pref", "person", "forgot preference")
+        .await
+        .unwrap();
+    let rows = db.weekly_retro_memories().await.unwrap();
+    let mut ids: Vec<_> = rows.iter().map(|row| row.id.as_str()).collect();
+    ids.sort_unstable();
+    // Never seen again: not read at all. Forgotten: gone.
+    assert_eq!(ids, ["keep_lesson", "keep_pref"]);
+    let lines = crate::weekly_retro::retro_lines(&rows);
+    assert_eq!(lines.preferences.len(), 1);
+    assert_eq!(lines.lessons.len(), 1);
+    assert_eq!(
+        lines.preferences[0].session_ids,
+        [
+            format!("{}:{}", first.tool, first.external_id),
+            format!("{}:{}", second.tool, second.external_id)
+        ]
+    );
+}

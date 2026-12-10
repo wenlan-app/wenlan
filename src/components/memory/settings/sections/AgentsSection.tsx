@@ -23,6 +23,7 @@ import {
 } from "../../../../lib/agents";
 import { RemoteAccessPanel } from "../../RemoteAccessPanel";
 import { HowIWorkSetting } from "../../skills/HowIWorkSetting";
+import { WeeklyRulesSetting } from "../../skills/WeeklyRulesSetting";
 import { AppOnlyNote, Button, Card, ConfirmActionButton, SectionHeader, Select, Toggle } from "../primitives";
 import { isWebBuild } from "../../../../web/runtime";
 import ClientSetupList from "../../../connect/ClientSetupList";
@@ -280,6 +281,7 @@ export default function AgentsSection({
       </section>
 
       <HowIWorkSetting />
+      <WeeklyRulesSetting />
 
       {web ? (
         <AppOnlySection label={t("connectMatrix.notConnectedTitle")} />
