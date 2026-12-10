@@ -49,8 +49,7 @@ export function SpaceBrief({ spaceName }: { readonly spaceName: string }) {
           <h2 className="space-brief-heading">{t("spaceDetail.brief.inProgress")}</h2>
           <ul>
             {shown.map((item) => {
-              const text = readableBriefText(item.line, item.raw);
-              if (text === "") return null;
+              const text = readableBriefText(item.line, item.raw) || item.line;
               return (
                 <li key={item.id}>
                   {text}

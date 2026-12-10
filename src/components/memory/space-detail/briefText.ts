@@ -294,14 +294,39 @@ function cleanCjk(body: string): string {
   return out === body ? body : tidy(out);
 }
 
+/** A label run joined by "and" or "&" to other content: one item of a list, so the sentence stays. */
+function labelIsListItem(body: string): boolean {
+  for (const m of body.matchAll(LABEL_RUN_RE)) {
+    const end = (m.index ?? 0) + m[0].length;
+    if (/^\s*(?:,\s*)?(?:and|&)\s+\S/i.test(body.slice(end))) return true;
+    if (/\S\s*(?:,\s*)?(?:and|&)\s+$/i.test(body.slice(0, m.index ?? 0))) return true;
+  }
+  return false;
+}
+
+/** A clause (sentence start, or after ";" or ":") whose first word went and now starts in lowercase has lost its subject. */
+function lostSubject(body: string): boolean {
+  return body.split(/(?<=[;:])(?=\s)/).some((clause) => {
+    const original = trimWord(clause.trim().split(/\s+/)[0] ?? "");
+    const cleaned = tidy(dropEmptyClauses(removeRefs(clause.trim())));
+    const first = trimWord(cleaned.split(/\s+/)[0] ?? "");
+    const letter = first[0] ?? "";
+    return cleaned !== "" && first !== original && letter !== "" && letter !== letter.toUpperCase();
+  });
+}
+
 function cleanSentence(body: string): string {
   const original = shortenPaths(body.trim());
-  if (CJK.test(body)) return shortenPaths(cleanCjk(body.trim()));
+  if (CJK.test(body)) return shortenPaths(cleanCjk(body.trim())) || original;
   const removed = removeRefs(body.trim());
   if (removed === body.trim()) return original;
   const cleaned = shortenPaths(tidy(dropEmptyClauses(removed)));
+  // Cleaning that would leave nothing keeps the line as written.
+  if (cleaned.trim() === "") return original;
   // "merge A first" means nothing once "PR A" is gone: the sentence stays.
   if (/\bPR\s+[A-Z]\b/.test(body) && /\b[A-HJ-Z]\b/.test(body.replace(LABEL_RUN_RE, ""))) return original;
+  // A clause that lost its subject, or one item of a list: the sentence stays.
+  if (lostSubject(body.trim()) || labelIsListItem(body)) return original;
   // The writer's own holes do not count, and a label like "PR A" is not an article.
   return holeCount(cleaned) > holeCount(body.replace(LABEL_RUN_RE, "REF")) ? original : cleaned;
 }

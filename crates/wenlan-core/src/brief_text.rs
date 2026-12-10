@@ -500,19 +500,68 @@ fn clean_cjk(body: &str) -> String {
     }
 }
 
+static LIST_AFTER: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^\s*(?:,\s*)?(?:and|&)\s+\S"));
+static LIST_BEFORE: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)\S\s*(?:,\s*)?(?:and|&)\s+$"));
+
+/// A label run joined by "and" or "&" to other content: one item of a list,
+/// so the sentence stays.
+fn label_is_list_item(body: &str) -> bool {
+    LABEL_RUN
+        .find_iter(body)
+        .any(|m| LIST_AFTER.is_match(&body[m.end()..]) || LIST_BEFORE.is_match(&body[..m.start()]))
+}
+
+/// A clause (sentence start, or after ";" or ":") whose first word went and
+/// now starts in lowercase has lost its subject.
+fn lost_subject(body: &str) -> bool {
+    let mut clauses = Vec::new();
+    let mut start = 0;
+    let bytes: Vec<(usize, char)> = body.char_indices().collect();
+    for (k, &(i, c)) in bytes.iter().enumerate() {
+        if matches!(c, ';' | ':') && bytes.get(k + 1).is_some_and(|n| n.1.is_whitespace()) {
+            clauses.push(&body[start..i + 1]);
+            start = i + 1;
+        }
+    }
+    clauses.push(&body[start..]);
+    clauses.into_iter().any(|clause| {
+        let clause = clause.trim();
+        let original = trim_word(clause.split_whitespace().next().unwrap_or(""));
+        let cleaned = tidy(&drop_empty_clauses(&remove_refs(clause)));
+        let first = trim_word(cleaned.split_whitespace().next().unwrap_or(""));
+        let letter = first.chars().next();
+        !cleaned.is_empty()
+            && first != original
+            && letter.is_some_and(|c| c.to_uppercase().next() != Some(c))
+    })
+}
+
 fn clean_sentence(body: &str) -> String {
     let body = body.trim();
-    if body.chars().any(is_cjk) {
-        return shorten_paths(&clean_cjk(body));
-    }
     let original = shorten_paths(body);
+    if body.chars().any(is_cjk) {
+        let cleaned = shorten_paths(&clean_cjk(body));
+        return if cleaned.trim().is_empty() {
+            original
+        } else {
+            cleaned
+        };
+    }
     let removed = remove_refs(body);
     if removed == body {
         return original;
     }
     let cleaned = shorten_paths(&tidy(&drop_empty_clauses(&removed)));
+    // Cleaning that would leave nothing keeps the line as written.
+    if cleaned.trim().is_empty() {
+        return original;
+    }
     // "merge A first" means nothing once "PR A" is gone: the sentence stays.
     if LETTER_LABEL.is_match(body) && LETTER_WORD.is_match(&LABEL_RUN.replace_all(body, "")) {
+        return original;
+    }
+    // A clause that lost its subject, or one item of a list: the sentence stays.
+    if lost_subject(body) || label_is_list_item(body) {
         return original;
     }
     // The writer's own holes do not count, and a label like "PR A" is not an article.
@@ -688,11 +737,13 @@ mod tests {
     #[test]
     fn a_clause_goes_only_when_nothing_but_function_words_is_left() {
         assert_eq!(clean("Merged PR #12, then PR #13, done."), "Merged, done.");
-        assert_eq!(
-            clean("Remaining: PR 12, PR 13, and the docs page."),
-            "Remaining: the docs page."
-        );
-        assert_eq!(clean("PR #12 merged; turn it on."), "merged; turn it on.");
+        // One item of a list, or a clause left without its subject: as written.
+        for keep in [
+            "Remaining: PR 12, PR 13, and the docs page.",
+            "PR #12 merged; turn it on.",
+        ] {
+            assert_eq!(clean(keep), keep);
+        }
     }
 
     #[test]

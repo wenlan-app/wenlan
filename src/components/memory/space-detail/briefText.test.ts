@@ -91,8 +91,9 @@ describe("readableBriefText", () => {
 
   it("drops a clause only when nothing but function words is left of it", () => {
     expect(r("Merged PR #12, then PR #13, done.")).toBe("Merged, done.");
-    expect(r("Remaining: PR 12, PR 13, and the docs page.")).toBe("Remaining: the docs page.");
-    expect(r("PR #12 merged; turn it on.")).toBe("merged; turn it on.");
+    // One item of a list, or a clause left without its subject: as written.
+    expect(r("Remaining: PR 12, PR 13, and the docs page.")).toBe("Remaining: PR 12, PR 13, and the docs page.");
+    expect(r("PR #12 merged; turn it on.")).toBe("PR #12 merged; turn it on.");
   });
 });
 
