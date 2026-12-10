@@ -765,12 +765,13 @@ enum Operation {
     Review(PullbackDecision),
 }
 
-#[derive(Default, Debug)]
+#[derive(Default, Debug, Clone)]
 pub(crate) struct PlainEditsSent {
     pub(crate) answered: bool,
     pub(crate) written: Vec<String>,
-    /// What was done, in words for the person, for the terminal's report.
-    pub(crate) notes: Vec<String>,
+    /// What was done, in words for the person, for the terminal's report,
+    /// each with how to undo it (left out for an AI tool's report).
+    pub(crate) notes: Vec<(String, String)>,
 }
 
 impl PlainEditsSent {
@@ -900,6 +901,7 @@ async fn execute(
                 };
                 let first = setup.sync_for_caller(&generated, caller)?;
                 let report = sync_then_send(
+                    caller == SyncCaller::Agent,
                     first,
                     || setup.send_plain_edits(&generated),
                     || setup.sync_for_caller(&generated, caller),
@@ -928,6 +930,7 @@ async fn execute(
 /// fails leaves its report standing, and one that works keeps what the first
 /// wrote and said. Either way the report names the files the send wrote.
 fn sync_then_send(
+    for_agent: bool,
     mut report: RulesSyncReport,
     send: impl FnOnce() -> PlainEditsSent,
     again: impl FnOnce() -> Result<RulesSyncReport>,
@@ -943,9 +946,14 @@ fn sync_then_send(
                 report.written = merge_written_paths(report.written, sent.written, Vec::new());
             }
         }
-        for note in sent.notes {
+        // Only the person undoes: an AI tool's report leaves out the way.
+        for (said, undo) in sent.notes {
             report.message.push('\n');
-            report.message.push_str(&note);
+            report.message.push_str(&said);
+            if !for_agent {
+                report.message.push(' ');
+                report.message.push_str(&undo);
+            }
         }
     }
     report
@@ -12290,12 +12298,28 @@ mod tests {
         assert!(sent.answered);
         assert_eq!(sent.notes.len(), 1, "{sent:?}");
         assert!(
-            sent.notes[0].contains("Claude Code added \u{201c}Use pnpm, not npm.\u{201d}"),
+            sent.notes[0].0
+                == "Claude Code added a rule: \u{201c}Use pnpm, not npm.\u{201d} Wenlan shared it with Codex.",
             "{sent:?}"
         );
         assert!(
-            sent.notes[0].contains("wenlan rules review sent:rule:"),
+            sent.notes[0].1.contains("wenlan rules review sent:rule:"),
             "{sent:?}"
+        );
+        // The person's report names how to undo; an AI tool's does not.
+        let report = |for_agent| {
+            let mut first = f.sync_with("");
+            first.blocked = vec!["x".into()];
+            sync_then_send(for_agent, first, || sent.clone(), || Ok(f.sync_with("")))
+        };
+        assert!(report(false)
+            .message
+            .contains("To undo: `wenlan rules review sent:rule:"));
+        let agent = report(true).message;
+        assert!(agent.contains("Wenlan shared it with Codex."), "{agent}");
+        assert!(
+            !agent.contains("undo") && !agent.contains("sent:rule"),
+            "{agent}"
         );
         assert!(f.text(CODEX).contains("- Use pnpm, not npm.\n"));
         let settled = f.sync_with("");

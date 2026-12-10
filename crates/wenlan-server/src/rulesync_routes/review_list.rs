@@ -648,6 +648,12 @@ pub(super) async fn dismiss_update(
     Json(request): Json<DismissSkillUpdate>,
 ) -> Result<Json<()>, ServerError> {
     require_personal_rules_writer(&headers)?;
+    if super::rule_line_share::is_shared(&request.id) {
+        // Keep the rule, stop naming it: the notice goes, and with it Undo.
+        let id = request.id;
+        on_disk(move || Setup::system()?.dismiss_shared_rule_lines(&id)).await?;
+        return Ok(Json(()));
+    }
     let (offer, source) = existing_update_check()
         .await?
         .into_iter()

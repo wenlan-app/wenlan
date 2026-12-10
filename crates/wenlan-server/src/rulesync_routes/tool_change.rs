@@ -506,6 +506,7 @@ mod tests {
         let blocked = f.sync_with("");
         assert!(!blocked.blocked.is_empty(), "{blocked:?}");
         let synced = super::super::sync_then_send(
+            false,
             blocked,
             || skills::send_tool_edits(&f.setup, fixture_skill_renderer).unwrap(),
             || Ok(f.sync_with("")),

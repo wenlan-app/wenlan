@@ -2043,9 +2043,11 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   list line (`- Use pnpm, not npm.`) added by hand to one tool's own rules file
   goes to every tool by itself, with no card: it appears in rule history as
   that tool's hand edit, and the Rules page and `wenlan rules review` say so
-  afterwards with a one-step Undo (no typed yes) that takes the line out of
-  every tool. Only a list line that adds to the file counts, and only when it
-  is plain words (no hidden comment, no code block), no other tool changed the
+  afterwards with an Undo that takes the line out of every tool. Only the
+  person undoes (one press on the page; `wenlan rules review <id>` asks one
+  question). Only a list line that adds to the file counts, and only when it
+  is plain words (no hidden comment, code block, tag, `@` import or invisible
+  character, and no longer than one rule line), no other tool changed the
   same lines, and the file holds no key; a line of prose is a fact, not a
   rule, and is not spread. A deletion, or an edit to a shared line, still asks
   once whether to use it in all tools or only that tool. When Wenlan cannot
@@ -2726,8 +2728,9 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   confirmation.
   Tool-only edits with a known overlay skip this card, and so does a plain
   list line added to a tool's own rules file: it goes to every tool with Undo
-  (UX-SKILL-10). Only a deletion, an edit to a shared line, a line of prose
-  and a conflict still raise the card.
+  (UX-SKILL-10). Anything else (a deletion, an edit to a shared line, a line of
+  prose, a heading, a code block, a file that holds a key, a tool set up alone,
+  a conflict) still raises the card.
   An open scope card does not stop a personal rule change: the plan keeps
   that tool's edit, every tool gets the change, and the card stays open with
   both choices. A change to the same lines is refused and names the card; a

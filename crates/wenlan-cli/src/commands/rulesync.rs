@@ -1309,9 +1309,15 @@ async fn run_inner(
                     )
                 });
             }
+            if answer.is_none() {
+                refuse_mixed_id(&review, id)?;
+            }
             if let Some(line) = shared_line(&review, id).filter(|_| answer.is_none()) {
-                // One step: the line was added without a question, so taking
-                // it back asks none either.
+                // Only the person undoes: one question, as for the other
+                // lines Wenlan took without asking.
+                if !confirm(&shared_undo_question(line))? {
+                    return Ok(());
+                }
                 let undone = client.undo_rules_skill_update(&line.id).await?;
                 return show(format, quiet, &undone, |undone| {
                     format!(
@@ -1782,6 +1788,49 @@ fn removed_line<'a>(
     let mut found = review.removed.iter().filter(|line| line.id.starts_with(id));
     let line = found.next()?;
     (line.id == id || found.next().is_none()).then_some(line)
+}
+
+/// The one question before shared rule lines leave every tool.
+fn shared_undo_question(line: &wenlan_types::rulesync::RuleLinesSharedLine) -> String {
+    let rule = line
+        .lines
+        .iter()
+        .map(|line| one_line(line.trim().trim_start_matches(['-', '*', '+']).trim()))
+        .collect::<Vec<_>>()
+        .join("; ");
+    format!(
+        "Take \u{201c}{rule}\u{201d} out of every tool, {} included?",
+        one_line(&line.tool)
+    )
+}
+
+/// Refuses a start of an ID that names lines of more than one kind (an
+/// update, a sent edit, shared rule lines), so a short ID never undoes the
+/// wrong one.
+fn refuse_mixed_id(review: &RulesReviewList, id: &str) -> Result<()> {
+    if id.is_empty() || review.items.iter().any(|item| item.id.starts_with(id)) {
+        return Ok(());
+    }
+    let ids: Vec<&str> = review
+        .updated
+        .iter()
+        .map(|line| line.id.as_str())
+        .chain(review.sent.iter().map(|line| line.id.as_str()))
+        .chain(review.shared_lines.iter().map(|line| line.id.as_str()))
+        .chain(review.removed.iter().map(|line| line.id.as_str()))
+        .filter(|line| line.starts_with(id))
+        .collect();
+    if ids.len() > 1 && !ids.contains(&id) {
+        bail!(
+            "More than one item starts with {}: {}. Type more of the ID.",
+            one_line(id),
+            ids.iter()
+                .map(|id| one_line(id))
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+    }
+    Ok(())
 }
 
 /// The rule lines Wenlan shared that a person named, as [`sent_line`] finds
@@ -5845,6 +5894,44 @@ mod tests {
         );
         assert!(shared_line(&review, "").is_none());
         assert!(sent_line(&review, "sent:rule:a").is_none());
+        // Only the person undoes: the CLI asks once before it does.
+        assert_eq!(
+            shared_undo_question(shared_line(&review, "sent:rule:a").unwrap()),
+            "Take \u{201c}Use pnpm, not npm.\u{201d} out of every tool, Claude Code included?"
+        );
+    }
+
+    /// A start of an ID that names a sent edit and shared lines is refused,
+    /// not guessed.
+    #[test]
+    fn ux_skill_10_a_short_id_naming_two_kinds_of_line_is_ambiguous() {
+        let review = RulesReviewList {
+            shared_lines: vec![wenlan_types::rulesync::RuleLinesSharedLine {
+                id: "sent:rule:abc".into(),
+                tool: "Claude Code".into(),
+                tools: vec!["Codex".into()],
+                lines: vec!["- Use pnpm.".into()],
+                at: 0,
+            }],
+            sent: vec![wenlan_types::rulesync::ToolChangeSentLine {
+                id: "sent:skill:xyz".into(),
+                name: "check".into(),
+                tool: "Codex".into(),
+                tools: vec!["Cursor".into()],
+                at: 0,
+            }],
+            ..RulesReviewList::default()
+        };
+        let error = refuse_mixed_id(&review, "sent:").unwrap_err().to_string();
+        assert!(
+            error.contains("More than one item starts with sent:")
+                && error.contains("sent:rule:abc")
+                && error.contains("sent:skill:xyz")
+                && error.contains("Type more of the ID."),
+            "{error}"
+        );
+        assert!(refuse_mixed_id(&review, "sent:rule:").is_ok());
+        assert!(refuse_mixed_id(&review, "sent:rule:abc").is_ok());
     }
 
     /// UX-SKILL-43: an update Wenlan took is a line with its undo, not an
