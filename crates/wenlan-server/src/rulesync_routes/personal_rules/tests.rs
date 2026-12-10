@@ -6,6 +6,7 @@ use super::super::tests::{
 use super::*;
 use wenlan_types::personal_rules::{PersonalRuleEdit, PersonalRuleLayer};
 
+mod applied;
 mod real_shapes;
 mod stuck_tool;
 
@@ -90,6 +91,9 @@ fn page_rule(text: &str, id: &str, line: usize) -> PageRule {
         rule_id: format!("{id}:{line}"),
         author: None,
         proposer: None,
+        person_made: false,
+        source_page_id: format!("source-{id}"),
+        source_quote: text.into(),
     }
 }
 
@@ -104,6 +108,9 @@ fn preference_rule(text: &str, memory: &str, line: usize) -> PageRule {
         rule_id: format!("preference:{memory}"),
         author: None,
         proposer: None,
+        person_made: true,
+        source_page_id: String::new(),
+        source_quote: String::new(),
     }
 }
 
@@ -5950,6 +5957,24 @@ fn ai_tool_answer(plan: &PersonalRulePlan) -> AiToolAnswerRequest {
     }
 }
 
+/// UX-RULE-SHARE-1: only the person's yes in Wenlan itself (the apply
+/// route, which refuses AI callers) changes the team's copies; a yes the AI
+/// tool relayed never does.
+#[test]
+fn ux_rule_share_1_only_a_yes_in_wenlan_changes_the_team_copy() {
+    assert!(super::Answer::default().changes_team());
+    let in_wenlan = super::Answer {
+        with_also: true,
+        via: None,
+    };
+    assert!(in_wenlan.changes_team());
+    let in_ai_tool = super::Answer {
+        with_also: true,
+        via: Some(AnsweredVia::AiTool),
+    };
+    assert!(!in_ai_tool.changes_team());
+}
+
 /// UX-CHAT-17: a yes relayed from the AI tool applies the page move through
 /// the person's own apply, is recorded as answered in the AI tool, and
 /// counts once.
@@ -6532,6 +6557,7 @@ fn the_same_proposal_again_returns_the_held_plan() {
             layers: Vec::new(),
         },
         rules: Vec::new(),
+        team: Vec::new(),
     };
     let restored = propose_with_origin(
         &fixture,

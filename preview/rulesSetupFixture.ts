@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import type {
   AdoptedSkillUpdate, PullbackCard, PullbackDecision, RulesAdoptionPlan,
-  RulesReviewItem, RulesSetupStatus, RulesSyncReport, ToolRulesDelivery,
+  RulesReviewItem, RulesSetupStatus, RulesSyncReport, TeamRulesHostProposal, TeamRulesReceived, TeamRulesShared, ToolRulesDelivery,
 } from "../src/lib/tauri";
-import { createOwnerRulesFixture } from "./rulesOwnerFixture";
+import { createOwnerRulesFixture, HOSTED_TEAM_STATUS, hostedTeamRules, ownerOffers, ownerOwnChange, teammateReceivedRules } from "./rulesOwnerFixture";
 
 export const rulesSetupStates = [
   { id: "synced", label: "In sync" },
@@ -11,6 +11,10 @@ export const rulesSetupStates = [
   { id: "ownerclear", label: "Real-shape setup · nothing waiting" },
   { id: "ownerskills", label: "Real-shape setup · Skills page" },
   { id: "ownerwait", label: "Real-shape setup · rules wait on a skill" },
+  { id: "owneroffers", label: "Team owner · teammates offer changes" },
+  { id: "teammate", label: "Teammate · team rules received" },
+  { id: "teammatesyncoff", label: "Teammate · team rules received, tool sync off" },
+  { id: "teammateunreachable", label: "Teammate · a team server not reached" },
   { id: "scope", label: "Rule-line review" },
   { id: "conflict", label: "Conflict review" },
   { id: "moves", label: "Tool-only line moves" },
@@ -155,9 +159,41 @@ export function createRulesSetupFixture() {
   let adoptionChanged: boolean | undefined;
   const owner = createOwnerRulesFixture();
   const ownerWait = createOwnerRulesFixture({ skillWait: true });
+  let received: TeamRulesReceived | undefined;
+  let offers: TeamRulesHostProposal[] | undefined;
+  let hosted: TeamRulesShared | undefined;
   return (command: string, args: Record<string, unknown> | undefined, state: string | null): unknown => {
     if (state === "owner" || state === "ownerclear" || state === "ownerskills") return owner(command, args, state === "ownerclear");
     if (state === "ownerwait") return ownerWait(command, args, false);
+    if (state === "owneroffers") {
+      // The team owner's computer: an answer changes only this page's copy.
+      if (command === "team_status") return HOSTED_TEAM_STATUS;
+      if (command === "team_rules_shared") return hosted ??= hostedTeamRules();
+      if (command === "team_rules_proposals") return offers ??= [...ownerOffers(), ownerOwnChange()];
+      if (command === "team_rules_decide") {
+        const current = offers ??= [...ownerOffers(), ownerOwnChange()];
+        const offer = current.find((item) => item.id === args?.id);
+        if (!offer) throw new Error(`HTTP POST /api/team/rules/proposals/x/decision returned 404: ${JSON.stringify({ error: "That change is no longer waiting." })}`);
+        offers = current.filter((item) => item !== offer);
+        if (args?.accept) {
+          const team: TeamRulesShared = hosted ??= hostedTeamRules();
+          hosted = { ...team, scopes: team.scopes.map((scope) => scope.space === offer.space ? { ...scope, markdown: offer.markdown, head: `head-${offer.id}` } : scope) };
+        }
+        return { space: offer.space, accepted: !!args?.accept };
+      }
+      return owner(command, args, true);
+    }
+    if (state === "teammate" || state === "teammatesyncoff" || state === "teammateunreachable") {
+      // A teammate's computer: the switch changes only this page's copy.
+      const first = () => teammateReceivedRules({ toolSyncOff: state === "teammatesyncoff", unreachable: state === "teammateunreachable" });
+      if (command === "team_rules_received") return received ??= first();
+      if (command === "team_rules_everywhere") {
+        const current: TeamRulesReceived = received ??= first();
+        received = { ...current, teams: current.teams.map((team) => team.url === args?.team ? { ...team, everywhere_off: !args?.on } : team) };
+        return { team: received.teams.find((team) => team.url === args?.team)?.team ?? null, url: args?.team, on: !!args?.on, tool_sync_off: state === "teammatesyncoff" || undefined };
+      }
+      return owner(command, args, true);
+    }
     const cards = (state === "merged" ? [scope, conflict] : state === "scope" ? [scope]
       : state === "conflict" ? [conflict] : state === "moves" ? [moves] : []).filter((card) => !resolved.has(card.id));
     const reviewTools = Object.fromEntries(cards.map((card) => [card.files[0], cursor]));

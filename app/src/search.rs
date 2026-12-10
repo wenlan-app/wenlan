@@ -283,6 +283,12 @@ pub async fn set_skills_from_library(
 }
 
 #[tauri::command]
+pub async fn set_weekly_rules(state: tauri::State<'_, State>, on: bool) -> Result<(), String> {
+    let client = { state.read().await.client.clone() };
+    client.set_weekly_rules(on).await
+}
+
+#[tauri::command]
 pub async fn set_background_ai_enabled(
     state: tauri::State<'_, State>,
     enabled: bool,
@@ -4050,6 +4056,51 @@ pub async fn team_rules_shared(
     daemon_client(&state).await.team_rules_shared().await
 }
 
+/// The team Rules this computer received, on a teammate's computer.
+#[tauri::command]
+pub async fn team_rules_received(
+    state: tauri::State<'_, State>,
+) -> Result<wenlan_types::team::TeamRulesReceived, String> {
+    daemon_client(&state).await.team_rules_received().await
+}
+
+/// Keeps one team's Everywhere rules in this computer's AI tools, or out.
+#[tauri::command]
+pub async fn team_rules_everywhere(
+    state: tauri::State<'_, State>,
+    team: String,
+    on: bool,
+) -> Result<wenlan_types::team::TeamRulesEverywhereAnswer, String> {
+    daemon_client(&state)
+        .await
+        .team_rules_everywhere(&wenlan_types::team::TeamRulesEverywhereRequest {
+            team: Some(team),
+            on,
+        })
+        .await
+}
+
+/// The changes waiting on the team's Rules this computer hosts.
+#[tauri::command]
+pub async fn team_rules_proposals(
+    state: tauri::State<'_, State>,
+) -> Result<Vec<wenlan_types::team::TeamRulesHostProposal>, String> {
+    daemon_client(&state).await.team_rules_proposals().await
+}
+
+/// Accepts or sets aside one waiting change, as the person.
+#[tauri::command]
+pub async fn team_rules_decide(
+    state: tauri::State<'_, State>,
+    id: String,
+    accept: bool,
+) -> Result<wenlan_types::team::TeamRulesHostDecision, String> {
+    daemon_client(&state)
+        .await
+        .team_rules_decide(&id, accept)
+        .await
+}
+
 #[tauri::command]
 pub async fn team_rules_share(
     state: tauri::State<'_, State>,
@@ -4317,6 +4368,14 @@ pub async fn get_skills_from_library_enabled(
     Ok(config.skills_from_library)
 }
 
+/// The weekly pass that turns repeats into rules (UX-SKILL-54), on or off.
+#[tauri::command]
+pub async fn get_weekly_rules_enabled(state: tauri::State<'_, State>) -> Result<bool, String> {
+    let client = daemon_client(&state).await;
+    let config: responses::ConfigResponse = client.get_json("/api/config").await?;
+    Ok(config.weekly_rules_enabled)
+}
+
 /// Pending one-time asks for Spaces. The route itself requires the person
 /// marker because only the app's review surface may show or act on them.
 #[tauri::command]
@@ -4581,18 +4640,18 @@ pub async fn rules_setup_apply_personal_plan(
     plan_id: String,
     expected_plan: Option<wenlan_types::personal_rules::PersonalRulePlan>,
     with_also: Option<bool>,
-) -> Result<(), String> {
+) -> Result<wenlan_types::personal_rules::PersonalRuleVersion, String> {
     let request = wenlan_types::personal_rules::PersonalRuleApplyRequest {
         plan_id,
         // Sent when the person saw the plan's "Also does" steps (UX-SKILL-40).
         with_also: with_also.unwrap_or(false),
         expected_plan,
     };
-    let _: wenlan_types::personal_rules::PersonalRuleVersion = daemon_client(&state)
+    // The version says what the change did to the team's copies (`team`).
+    daemon_client(&state)
         .await
         .post_json_as_person("/api/rules/personal/apply", &request)
-        .await?;
-    Ok(())
+        .await
 }
 
 #[tauri::command]
@@ -4687,6 +4746,21 @@ pub async fn rules_setup_undo_update(
     daemon_client(&state)
         .await
         .post_json_as_person("/api/rules/setup/review/undo-update", &request)
+        .await
+}
+
+/// The person's undo of a rule change Wenlan made by itself (UX-SKILL-51).
+#[tauri::command]
+pub async fn rules_applied_undo(
+    state: tauri::State<'_, State>,
+    id: String,
+) -> Result<wenlan_types::rulesync::AppliedChangeUndone, String> {
+    daemon_client(&state)
+        .await
+        .post_json_as_person(
+            &format!("/api/rules/personal/applied/{id}/undo"),
+            &serde_json::json!({}),
+        )
         .await
 }
 

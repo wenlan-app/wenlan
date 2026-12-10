@@ -4,7 +4,6 @@ export type SpaceDetailCopy = {
   readonly cancel: string;
   readonly confirmDeleteSpace: string;
   readonly deleteSpace: string;
-  readonly deleteWarning: string;
   readonly descriptionPlaceholder: string;
   readonly discard: string;
   readonly editDescription: string;
@@ -49,7 +48,6 @@ export const SPACE_DETAIL_KEY_COPY: SpaceDetailCopy = {
   cancel: "spaceDetail.cancel",
   confirmDeleteSpace: "spaceDetail.confirmDeleteSpace",
   deleteSpace: "spaceDetail.deleteSpace",
-  deleteWarning: "spaceDetail.deleteWarning",
   descriptionPlaceholder: "spaceDetail.descriptionPlaceholder",
   discard: "spaceDetail.discard",
   editDescription: "spaceDetail.editDescription",

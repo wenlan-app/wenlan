@@ -163,6 +163,27 @@ describe("NoteReviewNotice", () => {
     view.unmount();
   });
 
+  it("offers the existing Update from sources action when a source changed", async () => {
+    const onUpdateFromSources = vi.fn();
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+    render(<QueryClientProvider client={client}><NoteReviewNotice
+      page={{ ...basePage, stale_reason: "source_updated" }} onReview={vi.fn()} onShowSources={vi.fn()}
+      basis={{ actions: {} as never, onEditToConfirm: vi.fn(), onUpdateFromSources }}
+    /></QueryClientProvider>);
+    fireEvent.click(await screen.findByRole("button", { name: "Update from sources" }));
+    expect(onUpdateFromSources).toHaveBeenCalledOnce();
+  });
+
+  it("leaves Update from sources out when there is nothing to update from", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+    render(<QueryClientProvider client={client}><NoteReviewNotice
+      page={{ ...basePage, stale_reason: "source_updated" }} onReview={vi.fn()} onShowSources={vi.fn()}
+      basis={{ actions: {} as never, onEditToConfirm: vi.fn(), onUpdateFromSources: vi.fn(), canUpdateFromSources: false }}
+    /></QueryClientProvider>);
+    await screen.findByRole("button", { name: "View details" });
+    expect(screen.queryByRole("button", { name: "Update from sources" })).not.toBeInTheDocument();
+  });
+
   it("does not repeat generic source-updated copy when a page revision is pending", async () => {
     vi.mocked(listPendingRevisions).mockResolvedValue([revision("page-1", "page")]);
     vi.mocked(listRefinements).mockResolvedValue({ proposals: [] });
@@ -203,7 +224,7 @@ describe("NoteReviewNotice", () => {
     const onReview = vi.fn();
     renderNotice(basePage, { onReview });
 
-    expect(await screen.findByText("Only part of the review list was checked.")).toBeInTheDocument();
+    expect(await screen.findByText("Too many review items to show at once. Some are left out.")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Review changes" })).toBeNull();
     expect(screen.queryByText("1 item needs review")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Open review queue" }));

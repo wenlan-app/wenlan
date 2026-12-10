@@ -333,6 +333,8 @@ pub async fn look_once(
             if let Some(group) = group_model(shared).await {
                 crate::skill_grow::spawn_nightly_if_idle(shared.clone(), group);
             }
+            // The weekly pass needs no model: it only reads what was kept.
+            crate::weekly_rules::spawn_if_due(shared.clone());
         }
         return Ok((handoffs_filled > 0).then_some(LookReport {
             found: found.len(),
@@ -389,6 +391,8 @@ pub async fn look_once(
     }
     if NIGHT_HOURS.contains(&local_hour) && still_quiet() {
         crate::skill_grow::spawn_nightly_if_idle(shared.clone(), models.group.clone());
+        // After the night's own work, once a week, when the person turned it on.
+        crate::weekly_rules::spawn_if_due(shared.clone());
     }
     Ok(Some(report))
 }

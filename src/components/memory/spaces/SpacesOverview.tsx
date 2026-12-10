@@ -1,3 +1,4 @@
+import { useHostedSpaceNames } from "./useHostedSpaces";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
@@ -103,9 +104,12 @@ export function SpacesOverview(props: SpacesOverviewProps) {
     queryKey: ["spaces-page-counts"],
     queryFn: listAllActivePages,
   });
+  const hostedSpaces = useHostedSpaceNames();
   const pageCounts = useMemo(() => {
+    // Until the list has loaded there is no count to show: null, never a wrong 0.
+    if (pagesQuery.data === undefined) return null;
     const counts = new Map<string, number>();
-    for (const page of pagesQuery.data ?? []) {
+    for (const page of pagesQuery.data) {
       const spaceName = page.space === undefined ? page.domain?.trim() : page.space?.trim();
       if (spaceName === undefined || spaceName.length === 0) continue;
       // Space names are case-sensitive: "wenlan" and "Wenlan" are two Spaces,
@@ -275,6 +279,7 @@ export function SpacesOverview(props: SpacesOverviewProps) {
           <div className={teamGroups.length > 0 || hasJoinedTeams ? "spaces-team-group" : undefined}>
             {teamGroups.length > 0 || hasJoinedTeams ? <h2 className="spaces-group-title">{t("team.groupMine")}</h2> : null}
           <ConfirmedSpaces
+            hostedSpaces={hostedSpaces}
             spaces={ownConfirmed}
             readOnly={readOnlyMember}
             allSpaces={allSpaces}
@@ -297,6 +302,7 @@ export function SpacesOverview(props: SpacesOverviewProps) {
             <div key={group.key} className="spaces-team-group">
               <h2 className="spaces-group-title">{teamLabel(t, group.team)}</h2>
           <ConfirmedSpaces
+            hostedSpaces={hostedSpaces}
             spaces={group.spaces}
             readOnly={readOnlyMember}
             allSpaces={allSpaces}

@@ -731,8 +731,11 @@ fn parse_api_error_reason(bytes: &[u8]) -> Option<String> {
 
     let body: ApiErrorBody = serde_json::from_slice(bytes).ok()?;
     let reason = body.error.or(body.reason)?;
-    // Fixed personal-rule waits hold no submitted text or paths.
-    if wenlan_types::personal_rules::refusal::is_fixed(&reason) {
+    // Fixed personal-rule waits, and the fixed refusals of choosing a team,
+    // hold no submitted text or paths.
+    if wenlan_types::personal_rules::refusal::is_fixed(&reason)
+        || wenlan_types::team::team_choice::is_fixed(&reason)
+    {
         return Some(reason);
     }
     // A "needs review first" refusal keeps only its opening: tool names and

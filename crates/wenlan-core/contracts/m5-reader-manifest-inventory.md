@@ -735,6 +735,8 @@ load-bearing: the shape gate holds even when this one is bypassed.
 | `GET` | `/api/team/joined/library` | main | yes | automatic | `none` | `handle_joined_library` | JoinedTeamLibraries contains remote team page titles and publisher metadata; unreachable teams carry only a typed reason. |
 | `GET` | `/api/team/joined/{team_id}/pages/{page_id}` | main | yes | automatic | `none` | `handle_joined_page` | JoinedTeamPage contains the selected team page body and server-filtered sources; private citations carry no source text. |
 | `GET` | `/api/team/library/draft` | main | yes | automatic | `none` | `draft` | The person-key-gated draft contains the selected personal page or memory text and its reviewable cited personal sources. |
+| `POST` | `/api/team/rules/offer` | main | yes | automatic | `none` | `shared_space::offer_team_rules` | receipt for a teammate's offer to a team's Rules; an out-of-date offer carries the page's received text now |
+| `POST` | `/api/team/rules/offer/{id}/withdraw` | main | no | not_applicable | `none` | — | receipt for taking back a teammate's own offer to a team's Rules; no rule text |
 | `PUT` | `/api/team/rules/everywhere` | main | no | not_applicable | `none` | — | status only: the team's name and address and whether its Everywhere rules are on here; no rule text |
 | `GET` | `/api/team/rules/received` | main | yes | automatic | `none` | `shared_space::received_rules_at` | team Rules pages this teammate's computer received, with where each applies |
 | `GET` | `/api/team/rules/shared` | main | yes | automatic | `none` | `rulesync_team::host_shared_rules` | approved text of the team host's own Rules pages, team-wide and per Space |
@@ -790,7 +792,8 @@ load-bearing: the shape gate holds even when this one is bypassed.
 | `POST` | `/api/skills/registry/share/undo` | main | no | not_applicable | `none` | — | SkillShareUndoResult: skill name and original tool only; no skill text or Page prose |
 | `POST` | `/api/skills/registry/share/dismiss` | main | no | not_applicable | `none` | — | Unit response: no skill text or Page prose |
 | `POST` | `/api/skills/registry/install` | main | no | not_applicable | `none` | — | SkillInstallResult: the installed skill's record and the folders it was copied to |
-| `POST` | `/api/skills/registry/remove` | main | no | not_applicable | `none` | — | SkillRemoveResponse: the removed skill's name only |
+| `POST` | `/api/skills/registry/remove` | main | no | not_applicable | `none` | — | SkillRemoveResponse: removed skill name, exact folders moved out of tool homes and undo id when available; no library text |
+| `POST` | `/api/skills/registry/remove/preview` | main | no | not_applicable | `none` | `handle_registry_remove_preview` | SkillRemovePreview: exact tool folders for taken-in or tool-only removal; person only, no library text |
 | `POST` | `/api/person/browser-pass` | main | no | not_applicable | `none` | — | BrowserPassResponse: a one-time pass for wenlan open; never the person key, no page text |
 | `GET` | `/api/person/here` | main | no | not_applicable | `none` | — | PersonHereResponse: whether the asking tab counts as the person; a yes or no, no page text |
 | `GET` | `/api/fs/folder-check` | main | no | not_applicable | `none` | — | FolderCheckResponse: whether a typed path is there and is a folder, and its full path; person only, no page text |
@@ -957,6 +960,8 @@ load-bearing: the shape gate holds even when this one is bypassed.
 | `POST` | `/api/rules/personal/apply` | main | no | not_applicable | `none` | — | person-confirmed local personal rule version; no Page records |
 | `GET` | `/api/rules/personal/ai-tool/waiting` | main | no | not_applicable | `none` | — | waiting page-move offer ids, rule counts, tool names and fingerprints for the local AI tool; no page text |
 | `POST` | `/api/rules/personal/ai-tool/answer` | main | no | not_applicable | `none` | — | person-answered local personal rule version summary relayed by the AI tool; no Page records |
+| `GET` | `/api/rules/personal/applied` | main | no | not_applicable | `none` | — | local record of rule changes Wenlan made by itself; no Page records |
+| `POST` | `/api/rules/personal/applied/{id}/undo` | main | no | not_applicable | `none` | — | takes back a rule change Wenlan made by itself; no Page records |
 | `GET` | `/api/rules/personal/history` | main | no | not_applicable | `none` | — | local personal rule version summaries; no Page records |
 | `GET` | `/api/rules/personal/history/{id}` | main | no | not_applicable | `none` | — | local personal rule history snapshot; no Page records |
 | `POST` | `/api/rules/personal/history/{id}/propose` | main | no | not_applicable | `none` | — | local personal rule restore preview; no Page records |
@@ -1090,6 +1095,7 @@ must be demoted individually with a recorded reason. **Every MCP tool is
 | `read_space_rules` | yes | automatic | `none` | tool handler |
 | `read_personal_rules` | no | not_applicable | `none` | local personal master; no Page records |
 | `read_skill` | no | not_applicable | `none` | held personal, saved and passed registry skills; no Page records |
+| `offer_team_rule_change` | yes | automatic | `none` | POST /api/team/rules/offer uses shared_space::offer_team_rules; an out-of-date offer carries the page's received text now |
 | `propose_personal_rules` | yes | automatic | `none` | GET /api/rules/personal/merge-pages uses the eligible page reader |
 | `save_skill` | no | not_applicable | `none` | proposal receipt and preview of the submitted skill files; no Page prose |
 | `report_space_rule_use` | no | not_applicable | `none` | structured rule id and fixed changed_plan outcome only; no Page prose |
@@ -1115,7 +1121,6 @@ the projection-directory reader.
 | `wenlan init` | yes | automatic | `none` | subcommand renderer |
 | `wenlan start` | yes | automatic | `none` | subcommand renderer |
 | `wenlan stop` | yes | automatic | `none` | subcommand renderer |
-| `wenlan icon` | yes | automatic | `none` | subcommand renderer |
 | `wenlan tool` | yes | automatic | `none` | subcommand renderer |
 | `wenlan background` | yes | automatic | `none` | subcommand renderer |
 | `wenlan restart` | yes | automatic | `none` | subcommand renderer |
@@ -1452,7 +1457,7 @@ carrying the authority of agreement.
 | `core/db.rs::search_memory_cross_rerank_cued` | `pub` | no | no | — | `core/db.rs::search_memory_with_cue` |
 | `core/db.rs::search_memory_expanded` | `pub` | no | no | — | `core/db.rs::search_memory_with_cue` |
 | `core/db.rs::search_memory_temporal` | `pub` | no | no | — | `core/db.rs::search_memory_with_cue` |
-| `core/db.rs::set_page_citations` | `pub` | no | no | — | `core/db/sentence_history.rs::stamp_page_citations` |
+| `core/db.rs::set_page_citations` | `pub` | no | **yes** | `server/rulesync_routes/personal_rules/tests/applied.rs::ai_page` | `core/db/sentence_history.rs::stamp_page_citations` |
 | `core/db.rs::set_page_citations_with_changelog` | `pub` | no | no | — | `core/db/sentence_history.rs::stamp_page_citations` |
 | `core/db.rs::set_page_citations_with_changelog_at_version` | `pub` | no | no | — | `core/db/sentence_history.rs::stamp_page_citations` |
 | `core/db.rs::try_update_page_content` | `private` | no | no | — | `core/db/sentence_history.rs::stamp_page_citations` |
@@ -1588,7 +1593,7 @@ carrying the authority of agreement.
 | `server/routes.rs::handle_distill_inner` | `private` | no | no | `server/routes.rs::handle_distill` | `core/db.rs::list_stale_pages_scoped`, `core/db.rs::load_page_source_index` |
 | `server/routes.rs::handle_recent_retrievals` | `pub` | no | no | — | `core/db.rs::list_recent_retrievals_scoped` |
 | `server/session_routes.rs::handle_get_session` | `pub` | no | no | — | `core/db/sessions.rs::get_session_detail` |
-| `server/skill_grow.rs::accept_space` | `private` | no | no | `server/skill_grow.rs::handle_accept_space_rules`, `server/skill_grow.rs::process_space` | `core/db.rs::list_pages_by_space` |
+| `server/skill_grow.rs::accept_space` | `private` | no | no | `server/skill_grow.rs::accept_unseen_space`, `server/skill_grow.rs::handle_accept_space_rules` | `core/db.rs::list_pages_by_space` |
 | `server/skill_grow.rs::pages_for_space` | `private` | no | no | `server/skill_grow.rs::refresh_unlocked` | `core/db.rs::list_pages_by_space` |
 | `server/team_library_routes.rs::migrate` | `pub(super)` | yes | no | — | `core/db/scoped_pages.rs::shared_folder_pages` |
 | `server/team_routes.rs::hosted_folder_pages` | `private` | no | no | `server/team_routes.rs::team_file`, `server/team_routes.rs::team_files` | `core/db/scoped_pages.rs::shared_folder_pages` |
@@ -1636,7 +1641,7 @@ carrying the authority of agreement.
 | `core/db.rs::try_update_page_content_with_changelog_at_versions` | `pub` | no | no | — | `core/db.rs::try_update_page_content` |
 | `core/db.rs::try_update_page_growth_at_versions` | `pub` | no | no | — | `core/db.rs::try_update_page_content` |
 | `core/db.rs::try_user_forced_page_content_at_source_revision` | `pub(crate)` | no | no | — | `core/db.rs::try_update_page_content` |
-| `core/db.rs::update_page_content` | `pub` | no | no | — | `core/db.rs::try_update_page_content` |
+| `core/db.rs::update_page_content` | `pub` | no | **yes** | `server/rulesync_routes/personal_rules/tests/applied.rs::ai_page`, `server/rulesync_routes/personal_rules/tests/applied.rs::thirty_seven_lines_mixed_evidence_three_pass_rest_one_removed_line` | `core/db.rs::try_update_page_content` |
 | `core/db.rs::upsert_documents_at_optional_page_fence` | `private` | no | no | — | `core/db/citation_sources.rs::guard_on`, `core/db/page_export.rs::capture_pending_on` |
 | `core/db/citation_provenance.rs::apply_on` | `pub(super)` | yes | no | — | `core/db/citation_provenance.rs::preserved_on` |
 | `core/db/citation_provenance.rs::capture_detached_on` | `pub(super)` | no | no | — | `core/db/citation_provenance.rs::capture_kind_on` |
@@ -1807,9 +1812,10 @@ carrying the authority of agreement.
 | `server/routes.rs::handle_distill` | `pub` | no | no | — | `server/routes.rs::handle_distill_inner` |
 | `server/routes.rs::handle_recent_page_changes` | `pub` | no | no | — | `core/db/scoped_pages.rs::list_recent_changes_scoped`, `core/db/scoped_pages.rs::list_recent_shared_page_changes` |
 | `server/routes.rs::handle_search_inner` | `private` | no | no | `server/routes.rs::handle_search` | `core/db.rs::search_memory` |
+| `server/rulesync_routes/personal_rules/tests/applied.rs::ai_page` | `private` | no | no | `server/rulesync_routes/personal_rules/tests/applied.rs::thirty_seven_lines_mixed_evidence_three_pass_rest_one_removed_line` | `core/db.rs::set_page_citations` |
 | `server/scheduler.rs::fire_maintenance_stage_safe` | `private` | no | no | `server/scheduler.rs::spawn_scheduler` | `core/maintenance.rs::run_maintenance_stage_slice` |
+| `server/skill_grow.rs::accept_unseen_space` | `private` | no | no | `server/skill_grow.rs::process_space`, `server/skill_grow.rs::settle_waiting_spaces` | `server/skill_grow.rs::accept_space` |
 | `server/skill_grow.rs::handle_accept_space_rules` | `pub` | no | no | — | `server/skill_grow.rs::accept_space` |
-| `server/skill_grow.rs::process_space` | `private` | no | no | `server/skill_grow.rs::refresh_unlocked` | `server/skill_grow.rs::accept_space` |
 | `server/skill_grow.rs::refresh_unlocked` | `private` | no | no | `server/skill_grow.rs::refresh_with` | `server/skill_grow.rs::pages_for_space` |
 | `server/source_lifecycle_routes.rs::read` | `private` | yes | no | — | `core/db/citation_provenance.rs::source_lifecycle` |
 | `server/steep_new_routes.rs::handle_steep_new_commit_inner` | `private` | no | no | `server/steep_new_routes.rs::handle_steep_new_commit` | `core/onboarding.rs::check_first_page`, `core/steep_new.rs::commit_new` |
@@ -1841,7 +1847,7 @@ carrying the authority of agreement.
 | `core/db.rs::create_documents_with_write_spaces` | `pub` | no | **yes** | `server/ingest_routes.rs::handle_ingest_webpage_inner` | `core/db.rs::upsert_documents_at_optional_page_fence` |
 | `core/db.rs::delete_by_source_id_in_transaction` | `private` | no | no | — | `core/db/citation_provenance.rs::capture_detached_on` |
 | `core/db.rs::delete_page` | `pub` | yes | no | — | `core/db.rs::delete_page_recorded` |
-| `core/db.rs::delete_space` | `pub` | no | **yes** | `server/spaces_routes.rs::handle_delete_space` | `core/db/page_basis.rs::refresh_basis_all` |
+| `core/db.rs::delete_space` | `pub` | yes | no | — | `core/db/page_basis.rs::refresh_basis_all` |
 | `core/db.rs::find_page_by_source_memory` | `pub` | no | no | — | `core/db.rs::get_page` |
 | `core/db.rs::insert_page` | `pub(crate)` | yes | no | — | `core/db.rs::insert_page_with_kind` |
 | `core/db.rs::link_page_source` | `pub` | no | no | — | `core/db.rs::link_page_sources_with_citation_snapshot` |
@@ -1935,7 +1941,7 @@ carrying the authority of agreement.
 | `core/repair_plan/deterministic.rs::resolve_page_projections` | `private` | no | no | — | `core/repair.rs::capture_page_projection_rollback` |
 | `core/sentence_fix.rs::ask_ai_to_fix` | `pub` | no | **yes** | `server/sentence_routes.rs::spawn_ai_fix` | `core/sentences.rs::source_states` |
 | `core/sentences.rs::load_page` | `private` | no | no | — | `core/db.rs::get_page` |
-| `core/sentences.rs::page_sentences` | `pub` | no | **yes** | `server/sentence_routes.rs::handle_get_page_sentences`, `server/skill_grow.rs::of`, `server/things_read_pages.rs::check_page` | `core/sentences.rs::source_states` |
+| `core/sentences.rs::page_sentences` | `pub` | no | **yes** | `server/sentence_routes.rs::handle_get_page_sentences`, `server/things_read_pages.rs::check_page` | `core/sentences.rs::source_states` |
 | `core/sentences.rs::unit_citations` | `private` | no | no | — | `core/sentences.rs::source_states` |
 | `core/shared_space/library.rs::main_jobs` | `pub(super)` | no | no | — | `core/shared_space/library.rs::write_copy` |
 | `core/shared_space/mod.rs::apply_create` | `private` | no | no | — | `core/shared_space/mod.rs::apply_create_untitled_body`, `core/shared_space/mod.rs::apply_sources`, `core/shared_space/mod.rs::free_title` |
@@ -2006,6 +2012,7 @@ carrying the authority of agreement.
 | `server/routes.rs::handle_context` | `pub` | no | no | — | `server/brief_routes.rs::handle_read_brief` |
 | `server/routes.rs::handle_recent_pages` | `pub` | no | no | — | `core/db/scoped_pages.rs::list_recent_pages_with_badges_scoped`, `core/db/scoped_pages.rs::list_recent_shared_pages` |
 | `server/routes.rs::handle_search` | `pub` | no | no | — | `server/routes.rs::handle_search_inner` |
+| `server/rulesync_routes/personal_rules/tests/applied.rs::thirty_seven_lines_mixed_evidence_three_pass_rest_one_removed_line` | `private` | no | no | — | `core/db.rs::update_page_content`, `server/rulesync_routes/personal_rules/tests/applied.rs::ai_page` |
 | `server/scheduler.rs::fire_steep_phase` | `private` | no | no | `server/scheduler.rs::fire_steep_phase_safe` | `core/refinery/mod.rs::run_periodic_steep_phase_with_api` |
 | `server/scheduler.rs::spawn_scheduler` | `pub` | no | **yes** | `server/main.rs::run_daemon` | `core/trust_scan.rs::run_and_store`, `server/scheduler.rs::fire_maintenance_stage_safe` |
 | `server/scheduler/ambient.rs::run_ambient_job` | `pub(super)` | no | no | `server/scheduler/ambient.rs::run_ambient_job_safe` | `core/post_ingest.rs::run_page_growth_slice` |
@@ -2013,8 +2020,10 @@ carrying the authority of agreement.
 | `server/sentence_routes.rs::require_visible_page` | `private` | no | no | `server/sentence_routes.rs::handle_accept_sentence_proposal`, `server/sentence_routes.rs::handle_flag_sentence`, `server/sentence_routes.rs::handle_get_page_sentences`, `server/sentence_routes.rs::handle_propose_sentence`, `server/sentence_routes.rs::handle_recheck_sentence`, `server/sentence_routes.rs::handle_reject_sentence_proposal`, `server/sentence_routes.rs::handle_revert_sentences` | `core/db.rs::get_page` |
 | `server/skill_grow.rs::handle_undo_space_rules` | `pub` | no | no | — | `core/db.rs::get_page` |
 | `server/skill_grow.rs::load_rules_folders` | `private` | no | no | `server/skill_grow.rs::load` | `core/db.rs::get_page` |
+| `server/skill_grow.rs::process_space` | `private` | no | no | `server/skill_grow.rs::refresh_unlocked` | `server/skill_grow.rs::accept_unseen_space` |
 | `server/skill_grow.rs::readable_rules_page` | `private` | no | no | `server/skill_grow.rs::read_personal_rules_for_space`, `server/skill_grow/page_rules.rs::snapshot` | `core/db.rs::get_page` |
 | `server/skill_grow.rs::refresh_with` | `private` | no | no | `server/skill_grow.rs::handle_refresh`, `server/skill_grow.rs::run_nightly_if_due` | `server/skill_grow.rs::refresh_unlocked` |
+| `server/skill_grow.rs::settle_waiting_spaces` | `private` | no | no | `server/skill_grow.rs::handle_accept_space_rules` | `server/skill_grow.rs::accept_unseen_space` |
 | `server/skill_grow.rs::source_line_is_eligible` | `private` | no | no | `server/skill_grow.rs::eligible_lines` | `core/db.rs::get_page` |
 | `server/skill_grow.rs::write_maintained_rules_page` | `private` | no | no | `server/skill_grow.rs::process_space` | `core/db.rs::get_page`, `core/db.rs::try_update_page_content_with_changelog_at_version_and_basis` |
 | `server/skill_grow/page_rules.rs::pending_space_rules` | `pub(super)` | no | no | `server/skill_grow.rs::handle_accept_space_rules` | `core/db.rs::get_page` |

@@ -156,6 +156,22 @@ describe("DiagnosticsSection", () => {
   });
 
   describe("compact overview", () => {
+    it("leaves out the AI-tool check in the owner's web build, which cannot read this computer's tool settings", async () => {
+      vi.stubGlobal("__WENLAN_WEB__", true);
+      try {
+        renderDiagnosticsOverview();
+        const overview = await screen.findByTestId("diagnostics-overview");
+        await within(overview).findByTestId("diagnostics-overview-background");
+        expect(within(overview).queryByTestId("diagnostics-overview-integration")).not.toBeInTheDocument();
+        expect(overview).not.toHaveTextContent("Wenlan app");
+        fireEvent.click(screen.getByTestId("diagnostics-details-toggle"));
+        expect(screen.queryByText("AI-tool integration")).not.toBeInTheDocument();
+        expect(document.body).not.toHaveTextContent("Open the Wenlan app");
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    });
+
     it("shows three concise checks without paths, versions, routine counts, or detail tables", async () => {
       vi.mocked(getWireState).mockResolvedValue({
         ...wireFixture,
@@ -244,6 +260,20 @@ describe("DiagnosticsSection", () => {
       expect(summary).not.toHaveTextContent("143 memories");
       fireEvent.click(within(summary).getByRole("button", { name: "View Activity" }));
       expect(onOpenActivity).toHaveBeenCalledTimes(1);
+    });
+
+    it("says waiting, not blocked, when no model is set up at all", async () => {
+      vi.mocked(getActivity).mockResolvedValue(activity({
+        state: "blocked",
+        everyday: { ...activity().everyday, mode: "unconfigured", lane: "none", model: null, available: false },
+      }));
+      renderDiagnosticsOverview();
+      fireEvent.click(screen.getByTestId("diagnostics-details-toggle"));
+
+      const summary = await screen.findByTestId("diagnostics-activity-summary");
+      expect(summary).toHaveTextContent("Waiting");
+      expect(summary).not.toHaveTextContent("Blocked");
+      expect(summary).not.toHaveTextContent("Some background work is blocked.");
     });
 
     it("reports On demand as a mode, not as blocked or off", async () => {

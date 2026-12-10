@@ -647,10 +647,6 @@ fn gather_with(with_disk: bool) -> anyhow::Result<(Vec<HeldSkill>, Vec<String>)>
     Ok((held, tools))
 }
 
-async fn gathered(headers: &HeaderMap) -> Result<Vec<HeldSkill>, ServerError> {
-    gathered_with(headers, false).await.map(|(held, _)| held)
-}
-
 async fn gathered_with(
     headers: &HeaderMap,
     with_disk: bool,
@@ -698,7 +694,8 @@ pub(super) async fn read(
     headers: HeaderMap,
     Json(request): Json<HeldSkillReadRequest>,
 ) -> Result<Json<HeldSkillRead>, ServerError> {
-    let skills = gathered(&headers).await?;
+    let (skills, _) =
+        gathered_with(&headers, crate::memory_routes::caller_is_person(&headers)).await?;
     read_held(&skills, request).map(Json)
 }
 

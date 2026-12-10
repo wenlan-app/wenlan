@@ -313,7 +313,7 @@ fn skill_paths(skill: &AdoptedSkill) -> BTreeSet<PathBuf> {
     paths
 }
 
-fn remove_skill_paths(manifest: &mut Manifest, paths: &BTreeSet<PathBuf>) {
+pub(super) fn remove_skill_paths(manifest: &mut Manifest, paths: &BTreeSet<PathBuf>) {
     let belongs = |path: &Path| paths.iter().any(|folder| path.starts_with(folder));
     manifest.backup.retain(|path, _| !belongs(path));
     manifest.delivered.retain(|path, record| {
@@ -782,6 +782,8 @@ fn map_contents<From, To>(
         sent_tool_changes,
         kept_share_rules: manifest.kept_share_rules.clone(),
         kept_shared_duplicates: manifest.kept_shared_duplicates.clone(),
+        auto_changes: manifest.auto_changes.clone(),
+        auto_undone: manifest.auto_undone.clone(),
         credentials: manifest.credentials.clone(),
         delivery_issues: manifest.delivery_issues.clone(),
         keys: manifest.keys.clone(),

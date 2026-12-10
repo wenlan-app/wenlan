@@ -52,6 +52,17 @@ pub(crate) struct PageRule {
     /// Who proposed the line, when not the pages themselves: the tool a
     /// confirmed preference came from.
     pub proposer: Option<String>,
+    /// The person wrote, saved or edited this line themselves, or it is a
+    /// preference they confirmed: it needs no evidence check (UX-SKILL-51).
+    #[serde(default)]
+    pub person_made: bool,
+    /// The page the line was taken from, and what it quotes there: the
+    /// evidence is judged on these, as the nightly pass does. Empty for a
+    /// line saved before they were kept.
+    #[serde(default)]
+    pub source_page_id: String,
+    #[serde(default)]
+    pub source_quote: String,
 }
 
 impl PageRule {
@@ -450,7 +461,7 @@ pub(crate) fn page_rules_unanswered() -> Result<bool, ServerError> {
     Ok(page_rules_state()?.is_unanswered())
 }
 
-fn page_rules_state() -> Result<PageRulesState, ServerError> {
+pub(super) fn page_rules_state() -> Result<PageRulesState, ServerError> {
     let setup = data_only_setup();
     if !setup
         .data

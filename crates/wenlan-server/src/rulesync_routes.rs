@@ -81,6 +81,12 @@ mod share_rules;
 mod skill_ai_tool_tests;
 #[cfg(test)]
 mod skill_flow_tests;
+mod skill_remove;
+#[cfg(test)]
+mod skill_twin_tests;
+pub(crate) use skill_remove::is_skill_name;
+pub(crate) use skill_remove::validate_expected_skill_folders;
+pub(crate) use skill_remove::RemoveRefused;
 mod skill_update;
 mod storage;
 mod tool_change;
@@ -156,6 +162,14 @@ pub(crate) fn register(router: TrackedRouter<SharedState>) -> TrackedRouter<Shar
         .route(
             "/api/rules/personal/ai-tool/answer",
             post(personal_rules::ai_tool::answer),
+        )
+        .route(
+            "/api/rules/personal/applied",
+            get(personal_rules::applied::list),
+        )
+        .route(
+            "/api/rules/personal/applied/{id}/undo",
+            post(personal_rules::applied::undo),
         )
         .route("/api/rules/personal/history", get(personal_rules::history))
         .route(
@@ -1712,6 +1726,8 @@ impl Setup {
         let root = self.home_files()?;
         let mut stale_key_receipt = false;
         let mut affected = BTreeSet::new();
+        // Why each tool needs review, for the first source that marked it.
+        let mut why = BTreeMap::new();
         for share in &manifest.keys.shares {
             if !self.key_share_receipt_matches_live(&root, share)? {
                 stale_key_receipt = true;
@@ -1731,6 +1747,7 @@ impl Setup {
                     .map_or("the receiving tool", |target| target.tool.display_name());
                 if let Some(target) = location.and_then(|location| personal_target(location.tool)) {
                     affected.insert(target.tool);
+                    why.entry(target.tool).or_insert(Code::KeyShareChanged);
                 }
                 let note = format!(
                     "{name} in {destination_tool} was removed or changed since sharing. Review both tools before syncing."
@@ -1879,16 +1896,13 @@ impl Setup {
             .map(|target| target.id)
             .collect();
         let skill_reviews = rulesync_registry::pending_skill_reviews(self, &enrolled)?;
+        // A skill proposal for one tool marks that tool. One for every tool
+        // (a shared skill an AI saved) is a row on the Skills list: it is not
+        // a rule file of any tool, so it marks none (UX-SKILL-19).
         for proposal in &skill_reviews {
             if let Some(tool) = review_list::proposal_tool(proposal) {
                 affected.insert(tool);
-            } else {
-                affected.extend(
-                    PERSONAL_TARGETS
-                        .iter()
-                        .filter(|target| manifest.master.enrolls_target(target.id))
-                        .map(|target| target.tool),
-                );
+                why.entry(tool).or_insert(Code::SkillWaiting);
             }
         }
         status.in_sync &= skill_reviews.is_empty()
@@ -1916,12 +1930,10 @@ impl Setup {
                         Snapshot::Absent
                     ) => {}
                 Kind::Rule { source, .. } => {
-                    row.counts.rules += source
-                        .lines()
-                        .filter(|line| {
-                            !line.trim().is_empty() && !line.trim_start().starts_with(['#', '<'])
-                        })
-                        .count()
+                    row.counts.rules += rulesync_team::rule_groups(source)
+                        .iter()
+                        .map(|group| group.rules)
+                        .sum::<usize>()
                 }
                 Kind::PersonalFile => match location_of(path).map(|location| location.feature) {
                     Some(PersonalFeature::Commands) => row.counts.commands += 1,
@@ -1941,6 +1953,7 @@ impl Setup {
                     let current = root.read(path, false)?;
                     if current != delivery.delivered {
                         affected.insert(target.tool);
+                        why.entry(target.tool).or_insert(Code::SettingsChanged);
                         status.in_sync = false;
                         // Cards name a settings file by its parts joined with "/".
                         let shown = path
@@ -1980,19 +1993,43 @@ impl Setup {
                 }
             }
         }
-        affected.extend(
-            blocked
-                .keys()
-                .chain(manifest.pending.iter().map(|entry| &entry.path))
-                .chain(manifest.stages.keys())
-                .chain(manifest.delivery_issues.keys())
-                .chain(drafts.iter().map(|draft| &draft.path))
-                .filter_map(|path| tool_for_path(path).map(|target| target.tool)),
-        );
+        // Each source names its own reason, so a tool never needs review
+        // for no stated reason.
+        let sources: [(Vec<&PathBuf>, Option<Code>); 4] = [
+            (blocked.keys().collect(), None),
+            (
+                manifest
+                    .pending
+                    .iter()
+                    .map(|entry| &entry.path)
+                    .chain(manifest.stages.keys())
+                    .collect(),
+                Some(Code::WriteInterrupted),
+            ),
+            (
+                manifest.delivery_issues.keys().collect(),
+                Some(Code::DeliveryFailed),
+            ),
+            (
+                drafts.iter().map(|draft| &draft.path).collect(),
+                Some(Code::ToolEditWaiting),
+            ),
+        ];
+        for (paths, code) in sources {
+            for path in paths {
+                if let Some(target) = tool_for_path(path) {
+                    affected.insert(target.tool);
+                    if let Some(code) = code {
+                        why.entry(target.tool).or_insert(code);
+                    }
+                }
+            }
+        }
         for file in status.proposals.iter().flat_map(|card| &card.files) {
             let path = Path::new(file);
             if let Some(target) = tool_for_path(path) {
                 affected.insert(target.tool);
+                why.entry(target.tool).or_insert(Code::ToolEditWaiting);
                 status.review_tools.insert(file.clone(), tool_label(target));
             }
         }
@@ -2006,6 +2043,7 @@ impl Setup {
                 .find(|row| row.tool.id == target.agent)
             {
                 row.state = RulesToolState::NeedsReview;
+                row.reason_code = why.get(&target.tool).copied();
             }
         }
         // A tool that keeps its own rule file is still managed: it needs no
@@ -2056,6 +2094,7 @@ impl Setup {
                 .notes
                 .extend(dead_pointer_notes(&self.home, &manifest));
         }
+        status.applied = personal_rules::applied::result_lines(&manifest);
         status.waiting_plans = personal_rules::pending_page_plans(self)?
             .into_iter()
             .map(|plan| wenlan_types::rulesync::WaitingRulePlan {
@@ -2854,6 +2893,16 @@ struct Manifest<Content = Vec<u8>> {
     /// survive sync so Undo does not immediately repeat the cleanup.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     kept_shared_duplicates: BTreeMap<String, BTreeSet<String>>,
+    /// Changes Wenlan made to the person's rules by itself, newest last, the
+    /// last 50. Saved at the same checkpoint as the rules they changed
+    /// (UX-SKILL-51).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    auto_changes: Vec<wenlan_core::rule_auto::AutoChange>,
+    /// What the person undid, so no pass does it again: each rule's words
+    /// (case, spacing and punctuation taken out) and each memory
+    /// (`preference:<id>`).
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    auto_undone: BTreeSet<String>,
     /// Locations we can report without retaining the original text or its hash.
     #[serde(default, skip_serializing_if = "CredentialLocations::is_empty")]
     credentials: CredentialLocations,
@@ -2969,6 +3018,8 @@ impl Manifest {
             sent_tool_changes: Vec::new(),
             kept_share_rules: BTreeSet::new(),
             kept_shared_duplicates: BTreeMap::new(),
+            auto_changes: Vec::new(),
+            auto_undone: BTreeSet::new(),
             credentials: CredentialLocations::default(),
             keys: key_shares::KeyState::default(),
         }
@@ -3223,15 +3274,35 @@ pub(crate) fn lock_within(lock: &fs::File, wait: std::time::Duration) -> Result<
     }
 }
 
-/// The person's own shared rules, read under their rules lock; empty when
-/// their rules were never set up.
-pub(crate) fn shared_rules_text() -> anyhow::Result<String> {
+/// The person's own rules as a share reads them: the shared rules every
+/// tool uses, and each tool's own lines by the tool's display name.
+pub(crate) struct OwnRules {
+    pub(crate) shared: String,
+    pub(crate) tools: Vec<(&'static str, String)>,
+}
+
+/// [`OwnRules`], read under the person's rules lock; empty when their rules
+/// were never set up.
+pub(crate) fn own_rules() -> anyhow::Result<OwnRules> {
     let setup = Setup::system()?;
     let _lock = setup.lock_quick()?;
-    Ok(setup
-        .load_if_present()?
-        .map(|manifest| manifest.master.shared)
-        .unwrap_or_default())
+    let Some(manifest) = setup.load_if_present()? else {
+        return Ok(OwnRules {
+            shared: String::new(),
+            tools: Vec::new(),
+        });
+    };
+    let tools = PERSONAL_TARGETS
+        .iter()
+        .filter_map(|target| {
+            let text = manifest.master.overlays.get(target.id)?;
+            Some((target.tool.display_name(), text.clone()))
+        })
+        .collect();
+    Ok(OwnRules {
+        shared: manifest.master.shared,
+        tools,
+    })
 }
 
 pub(crate) struct Setup {
@@ -3291,7 +3362,7 @@ impl Setup {
             } else {
                 wenlan_core::config::may_write_tool_files()
             },
-            "this daemon has no isolated AI-tool home"
+            "this daemon has no isolated AI-tool home. A scratch daemon (its own WENLAN_DATA_DIR) writes AI-tool files only when WENLAN_DEV_STATE_DIR is set too; its tool home is then $WENLAN_DEV_STATE_DIR/ai-tools/home, and HOME must be that folder for the AI tools to read them"
         );
         system_home()
     }
@@ -6205,6 +6276,9 @@ impl Setup {
                 .map(|review| scope_card(manifest, &self.home, review)),
         );
         for (path, (code, reason)) in &blocked {
+            if skills.covered.contains(path) {
+                continue;
+            }
             block_path(result, path, *code, format!("{}: {reason}", path.display()));
         }
         // Report paths omitted from adoption without turning them into review
@@ -8276,7 +8350,14 @@ fn record_originals(
         {
             continue;
         }
+        // A skill Wenlan creates restores to nothing; a copy a tool already
+        // kept there and the person let Wenlan replace (UX-SKILL-53) restores
+        // to the text it had.
+        let replaces_own_copy = matches!(kind, Kind::RegistrySkill { .. })
+            && matches!(op.seen, Snapshot::File { .. })
+            && op.seen != op.desired;
         let original = if !adopting
+            && !replaces_own_copy
             && matches!(
                 kind,
                 Kind::RegistryDirectory { .. }
@@ -9991,10 +10072,10 @@ mod tests {
     fn status_counts_gemini_and_antigravity_deliveries_separately() {
         let f = Fixture::new();
         fs::create_dir_all(f.setup.home.join(".gemini/config")).unwrap();
-        f.write(".gemini/GEMINI.md", "Gemini instruction.\n");
+        f.write(".gemini/GEMINI.md", "- Gemini instruction.\n");
         f.write(
             ".gemini/config/GEMINI.md",
-            "Antigravity instruction.\nAnother instruction.\n",
+            "- Antigravity instruction.\n- Another instruction.\n",
         );
         f.adopt_from_plan();
         f.sync_with("");
@@ -10019,14 +10100,44 @@ mod tests {
             let Kind::Rule { source, .. } = &manifest.delivered[Path::new(path)].kind else {
                 panic!("missing rule delivery")
             };
-            let count = source
-                .lines()
-                .filter(|line| {
-                    !line.trim().is_empty() && !line.trim_start().starts_with(['#', '<'])
-                })
-                .count();
+            let count: usize = rulesync_team::rule_groups(source)
+                .iter()
+                .map(|group| group.rules)
+                .sum();
             assert!(count > 0);
             assert_eq!(row.counts.rules, count);
+        }
+    }
+
+    #[derive(serde::Deserialize)]
+    struct GroupCase {
+        name: String,
+        text: String,
+        groups: Vec<wenlan_core::rulesync_team::RuleGroup>,
+    }
+
+    /// The count a tool row shows is the Rules page's count, on the cases both
+    /// readers are held to.
+    #[test]
+    fn status_counts_rules_like_the_rules_page_cases() {
+        let cases: Vec<GroupCase> = serde_json::from_str(include_str!(
+            "../../wenlan-core/tests/fixtures/rule_groups/cases.json"
+        ))
+        .expect("cases parse");
+        for case in cases {
+            let f = Fixture::new();
+            fs::create_dir_all(f.setup.home.join(".gemini")).unwrap();
+            f.write(".gemini/GEMINI.md", &case.text);
+            f.adopt_from_plan();
+            f.sync_with("");
+            let status = f.setup.status().unwrap();
+            let row = status
+                .tools
+                .iter()
+                .find(|row| row.tool.id == "gemini-cli")
+                .unwrap();
+            let expected: usize = case.groups.iter().map(|group| group.rules).sum();
+            assert_eq!(row.counts.rules, expected, "{}", case.name);
         }
     }
 
@@ -10554,6 +10665,35 @@ mod tests {
 
         pub(super) fn write(&self, path: &str, text: &str) {
             fs::write(self.setup.home.join(path), text).unwrap();
+        }
+
+        /// Every entry under `path` in the home, relative to it, links read
+        /// as links: what it is, its bytes or link target, and permissions.
+        #[cfg(unix)]
+        pub(super) fn entries(&self, path: &str) -> BTreeMap<PathBuf, (char, Vec<u8>, u32)> {
+            use std::os::unix::{ffi::OsStrExt as _, fs::PermissionsExt as _};
+            fn walk(top: &Path, at: &Path, out: &mut BTreeMap<PathBuf, (char, Vec<u8>, u32)>) {
+                let Ok(meta) = fs::symlink_metadata(at) else {
+                    return;
+                };
+                let mode = meta.permissions().mode() & 0o7777;
+                let key = at.strip_prefix(top).unwrap().to_path_buf();
+                if meta.file_type().is_symlink() {
+                    let target = fs::read_link(at).unwrap();
+                    out.insert(key, ('l', target.as_os_str().as_bytes().to_vec(), 0));
+                } else if meta.is_dir() {
+                    out.insert(key, ('d', Vec::new(), mode));
+                    for entry in fs::read_dir(at).unwrap() {
+                        walk(top, &entry.unwrap().path(), out);
+                    }
+                } else {
+                    out.insert(key, ('f', fs::read(at).unwrap(), mode));
+                }
+            }
+            let top = self.setup.home.join(path);
+            let mut out = BTreeMap::new();
+            walk(&top, &top, &mut out);
+            out
         }
     }
 

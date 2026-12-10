@@ -61,6 +61,7 @@ pub mod lint;
 pub mod llm_provider;
 pub mod maintenance;
 pub mod member_view;
+pub mod menubar;
 pub mod migrate_rename;
 pub mod migrations;
 pub mod narrative;
@@ -100,6 +101,8 @@ pub mod repo_wiki_github;
 pub mod reranker;
 pub(crate) mod retrieval;
 pub mod router;
+pub mod rule_auto;
+pub mod rule_evidence;
 pub mod rulesync_adopt;
 pub mod rulesync_personal;
 pub mod rulesync_personal_files;
@@ -141,6 +144,7 @@ pub mod truth_manifest;
 pub mod tuning;
 pub mod vault_notes;
 pub mod vocab;
+pub mod weekly_retro;
 
 // Re-exports for convenience.
 pub use error::WenlanError;

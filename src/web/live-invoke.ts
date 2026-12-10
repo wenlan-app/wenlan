@@ -718,6 +718,10 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
   team_rules_shared: () => get("/api/team/rules/shared", AS_PERSON),
   team_rules_share: (a) => post("/api/team/rules/share", { space: a.space, heading: a.heading, head: a.head ?? null, text: a.text }, AS_PERSON),
   team_rules_unshare: (a) => post("/api/team/rules/unshare", { space: a.space, heading: a.heading, head: a.head ?? null }, AS_PERSON),
+  team_rules_received: () => get("/api/team/rules/received", AS_PERSON),
+  team_rules_proposals: () => post("/api/team/rules/proposals", {}, AS_PERSON),
+  team_rules_decide: (a) => post(`/api/team/rules/proposals/${enc(String(a.id))}/decision`, { accept: a.accept === true }, AS_PERSON),
+  team_rules_everywhere: (a) => http("PUT", "/api/team/rules/everywhere", { team: a.team, on: a.on }, AS_PERSON),
   team_memberships: () => get("/api/team/membership", AS_PERSON),
   team_library_spaces: () => teamRequest("spaces", get("/api/team/library/spaces", AS_PERSON)),
   team_library_sent: (a) => teamRequest(
@@ -1480,6 +1484,8 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
   get_space: async (a) => (await listPreviewSpaces()).find(space => space.name === a.name) ?? null,
   get_skills_from_library_enabled: () =>
     get("/api/config").then((config) => config?.skills_from_library === true),
+  get_weekly_rules_enabled: () =>
+    get("/api/config").then((config) => config?.weekly_rules_enabled === true),
   list_space_rules_suggestions: () =>
     get("/api/skills/spaces/suggestions", AS_PERSON),
   accept_space_rules: (a) => {
@@ -1533,6 +1539,7 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
   rules_setup_dismiss_update: (a) => post("/api/rules/setup/review/dismiss-update", { id: a.id }, AS_PERSON),
   rules_setup_update_plan: (a) => post("/api/rules/setup/review/update-plan", { id: a.id }, AS_PERSON),
   rules_setup_take_update: (a) => post("/api/rules/setup/review/take-update", { id: a.id, token: a.token }, AS_PERSON),
+  rules_applied_undo: (a) => post(`/api/rules/personal/applied/${enc(String(a.id))}/undo`, {}, AS_PERSON),
   rules_setup_undo_update: (a) => post("/api/rules/setup/review/undo-update", { id: a.id }, AS_PERSON),
   rules_setup_read_held_skill: (a) => post("/api/rules/personal/skills/read", a.file ? { name: a.name, file: a.file } : { name: a.name }, AS_PERSON),
   // One personal-rule plan, applied only as the person (the daemon checks it).
@@ -1571,7 +1578,11 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
   },
   skills_remove: (a) => {
     requireSourcePreview();
-    return daemonSentence(() => post("/api/skills/registry/remove", { name: a.name }, AS_PERSON)).then(() => undefined);
+    return daemonSentence(() => post("/api/skills/registry/remove", { name: a.name, ...(a.tool ? { tool: a.tool } : {}), shared: a.shared === true, ...(Array.isArray(a.expectedFolders) ? { expectedFolders: a.expectedFolders } : {}) }, AS_PERSON));
+  },
+  skills_remove_preview: (a) => {
+    requireSourcePreview();
+    return daemonSentence(() => post("/api/skills/registry/remove/preview", { name: a.name, ...(a.tool ? { tool: a.tool } : {}) }, AS_PERSON));
   },
   create_space: (a) => { requireSourcePreview(); return post("/api/spaces", { name: a.name, description: a.description }); },
   delete_space: (a) => del(`/api/spaces/${encodeURIComponent(a.name)}`).then(() => undefined),
@@ -1890,6 +1901,11 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
     const updated = await put("/api/config", { skills_from_library: a.on });
     if (updated?.skills_from_library !== a.on) throw new Error("The daemon does not support the how-I-work setting yet");
   },
+  set_weekly_rules: async (a) => {
+    if (typeof a?.on !== "boolean") throw new Error("Invalid weekly rules setting");
+    const updated = await put("/api/config", { weekly_rules_enabled: a.on });
+    if (updated?.weekly_rules_enabled !== a.on) throw new Error("The daemon does not support the weekly rules setting yet");
+  },
   set_space_folders: async (a) => {
     if (typeof a?.on !== "boolean") throw new Error("Invalid Space folders setting");
     const updated = await put("/api/config", { space_folders: a.on });
@@ -2050,8 +2066,7 @@ export const DEFAULTS: Record<string, unknown> = {
 const PREVIEW_ONLY_HANDLERS = new Set([
   "add_source", "approve_remote_pairing", "attach_bytes_to_page",
   "attach_image_url_to_page", "configure_remote_access", "deny_remote_pairing",
-  "download_on_device_model", "get_on_device_model", "import_theme_image",
-  "inspect_remote_pairing", "lookup_remote_pairing", "on_device_model_download_bytes",
+  "import_theme_image", "inspect_remote_pairing", "lookup_remote_pairing",
   "open_themes_folder", "problem_report", "reconnect_remote_access",
   "renew_remote_access", "repair_apply", "repair_cancel", "repair_lint",
   "repair_operation_status", "repair_plan", "repair_plan_entries", "repair_prepare",
@@ -2101,6 +2116,28 @@ const NATIVE_ONLY_COMMANDS = new Set([
  */
 const optional = (value: unknown) => (value === undefined ? null : value);
 export const WEB_HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
+  // The model on this computer and the Anthropic key go through the daemon,
+  // as the app's commands do. The daemon never hands a key back, so a saved
+  // one shows as dots; the download has no byte count to read from a browser.
+  get_on_device_model: () => get("/api/on-device-model"),
+  download_on_device_model: async (a) => { await post("/api/on-device-model/download", { model_id: a.modelId }); },
+  on_device_model_download_bytes: async () => null,
+  // Web access: see it and stop it. Turning it on pairs an app, which only
+  // the app on this computer does.
+  // The daemon says "retrying" while it reconnects; the app shows that as starting.
+  get_remote_access_status: async () => {
+    const status = await get("/api/remote-link/status", AS_PERSON);
+    return status?.status === "retrying" ? { status: "starting", retry_reason: status.retry_reason } : status;
+  },
+  toggle_remote_access: async (a) => {
+    if (a.enabled) throw unsupportedWebCommand("toggle_remote_access");
+    return post("/api/remote-link/stop", {}, AS_PERSON);
+  },
+  get_api_key: async () => ((await get("/api/setup/status")).anthropic_key_configured ? "••••••••" : null),
+  set_api_key: async (a) => {
+    const key = String(a.key ?? "").trim();
+    await (key ? put("/api/setup/anthropic-key", { api_key: key }) : del("/api/setup/anthropic-key"));
+  },
   quick_capture: async (a) => {
     const req = a.req as { content: string; title?: string; tags?: string[]; domain?: string; memory_type?: string };
     const firstLine = req.content.split(/\r?\n/).map((line) => line.trim()).find(Boolean) ?? "Untitled";

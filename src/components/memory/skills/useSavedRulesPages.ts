@@ -17,6 +17,12 @@ function savedRulesPageIds(rules: SpaceRulesResponse): ReadonlySet<string> {
  *  when it cannot (an older daemon, a team member's browser): such a page
  *  is then listed as the ordinary page its file is. */
 export function useSavedRulesPageIds(): ReadonlySet<string> {
+  return useSavedRulesPages().ids;
+}
+
+/** Same as {@link useSavedRulesPageIds}, plus whether the daemon has
+ *  answered (or failed to), so a count that depends on it can wait. */
+export function useSavedRulesPages(): { readonly ids: ReadonlySet<string>; readonly settled: boolean } {
   const exampleWiki = useExampleWikiActive();
   const told = useQuery({
     queryKey: SAVED_RULES_PAGES_QUERY_KEY,
@@ -26,5 +32,5 @@ export function useSavedRulesPageIds(): ReadonlySet<string> {
     staleTime: 30_000,
     retry: false,
   });
-  return told.data ?? NO_SAVED_RULES_PAGES;
+  return { ids: told.data ?? NO_SAVED_RULES_PAGES, settled: exampleWiki || !told.isPending };
 }

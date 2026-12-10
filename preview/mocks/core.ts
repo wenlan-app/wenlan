@@ -183,9 +183,14 @@ export async function invoke(
   }
   // Fixture pages never inherit a team or import state from whichever daemon
   // happens to be running on the developer's machine.
+  const previewParams = new URLSearchParams(window.location.search);
+  // A fixture state may host a team itself (the team owner's Rules page).
+  if (cmd === "team_status" && previewParams.get("mode") === "rules-setup") {
+    const hosted = rulesSetupInvoke(cmd, args, previewParams.get("state") ?? "synced");
+    if (hosted !== undefined) return hosted;
+  }
   if (cmd === "team_status") return { team: null, members: [], spaces: [], everyone: [], listening: null, url: null, suggested_urls: [], remote: null };
   if (cmd === "get_ai_memory_import") return { found: [], ready: false, import: null };
-  const previewParams = new URLSearchParams(window.location.search);
   const setupState = previewParams.get("mode") === "rules-setup" ? previewParams.get("state") ?? "synced" : null;
   const setupAnswer = rulesSetupInvoke(cmd, args, setupState);
   if (setupAnswer !== undefined) return setupAnswer;

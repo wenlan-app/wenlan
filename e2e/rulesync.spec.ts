@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { expect, test, type Page } from "@playwright/test";
 import type { RulesSetupState } from "../preview/rulesSetupFixture";
-import { openSection } from "./helpers/wikiWorkspace";
+import { openSection, sectionList } from "./helpers/wikiWorkspace";
 import { collectBrowserErrors, installTauriMock } from "./tauriMock";
 
 test.use({ screenshot: "off", trace: "off" });
@@ -132,7 +132,7 @@ test("UX-SKILL-19, UX-SKILL-25 a real-shape setup: one list, the plan's Apply ta
   await expect(setup.getByRole("button", { name: "Sync now" })).toHaveCount(0);
   await expect(plan.getByRole("button")).toHaveText(["See changes", "Apply", "No"]);
   const spaces = rows.filter({ hasText: "New rules from your pages, in 20 Spaces" });
-  await expect(spaces).toContainText("Each set applies only in its own Space, except rules marked Every Space.");
+  await expect(spaces).toContainText("Rules apply only in their own Space unless tagged Every Space.");
   await expect(spaces.getByRole("button", { name: "Accept all" })).toBeVisible();
   await spaces.getByRole("button", { name: "Go through them" }).click();
   const spaceTiles = spaces.locator(".skills-list-tiles > .skills-list-tile");
@@ -247,4 +247,26 @@ test("UX-SKILL-42 Rules says once that it waits on a skill answer and opens Skil
 test("UX-SKILL-19 setup stays hidden with the feature off", async ({ page }) => {
   const setup = await openSetup(page, "off");
   await expect(setup).toHaveCount(0);
+});
+
+test("UX-HOME-8 a refresh keeps Rules, Skills and an open skill instead of going to Docs", async ({ page }) => {
+  const errors = collectBrowserErrors(page);
+  await installTauriMock(page, { locale: "en", rawActions: [], rulesSetup: "ownerskills" });
+  await page.goto("/");
+  await openSection(page, "rules");
+  await page.reload();
+  await expect(sectionList(page, "rules")).toBeVisible();
+  await expect(sectionList(page, "docs")).toHaveCount(0);
+
+  const skills = await openSection(page, "skills");
+  await page.reload();
+  await expect(sectionList(page, "skills")).toBeVisible();
+
+  const tile = skills.locator(".skills-list-tile[data-skill] .skills-tile-button").first();
+  const name = (await tile.locator(".skills-tile-title").innerText()).trim();
+  await tile.click();
+  await expect(page.getByRole("heading", { level: 1, name })).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole("heading", { level: 1, name })).toBeVisible();
+  expect(errors.pageErrors).toEqual([]);
 });

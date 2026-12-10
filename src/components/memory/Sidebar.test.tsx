@@ -101,6 +101,44 @@ describe("Sidebar workspace", () => {
     expect(onOpenSpace).toHaveBeenCalledWith("s1", "Wenlan renamed");
   });
 
+  it("shows no Rules count while the rules load, then the final one once", async () => {
+    let answer: (overview: unknown) => void = () => {};
+    vi.mocked(invoke).mockImplementation(async (command) => {
+      if (command === "rules_setup_personal_overview") return new Promise((resolve) => { answer = resolve; });
+      if (command === "get_space_rules") return { space_id: "", space_name: "", rules_page_id: null, lines: [], saved_rules_page_ids: [] };
+      return undefined;
+    });
+    renderSidebar();
+    const rules = await screen.findByRole("button", { name: /Rules/ });
+    const docs = screen.getByRole("button", { name: /Docs/ });
+    // Docs has its number once its own lists answer; Rules waits for its rules.
+    await vi.waitFor(() => expect(docs.querySelector(".notes-primary-count")?.textContent).toBe("0"));
+    expect(rules.querySelector(".notes-primary-count")).toBeNull();
+    const shown: string[] = [];
+    const watch = new MutationObserver(() => shown.push(rules.querySelector(".notes-primary-count")?.textContent ?? ""));
+    watch.observe(rules, { childList: true, subtree: true, characterData: true });
+    answer({ shared: "## Git\n\n- Small commits.\n- Clear titles.\n", tools: [], read_when_needed: [] });
+    await vi.waitFor(() => expect(rules.querySelector(".notes-primary-count")?.textContent).toBe("2"));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    watch.disconnect();
+    expect(shown.filter(Boolean)).toEqual(["2"]);
+  });
+
+  it("shows no Rules count while the saved rules load", async () => {
+    let answer: (rules: unknown) => void = () => {};
+    vi.mocked(invoke).mockImplementation(async (command) => {
+      if (command === "rules_setup_personal_overview") return { shared: "## Git\n\n- Small commits.\n", tools: [], read_when_needed: [] };
+      if (command === "get_space_rules") return new Promise((resolve) => { answer = resolve; });
+      return undefined;
+    });
+    renderSidebar();
+    const rules = await screen.findByRole("button", { name: /Rules/ });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(rules.querySelector(".notes-primary-count")).toBeNull();
+    answer({ space_id: "", space_name: "", rules_page_id: null, lines: [], saved_rules_page_ids: [] });
+    await vi.waitFor(() => expect(rules.querySelector(".notes-primary-count")?.textContent).toBe("1"));
+  });
+
   it("UX-SKILL-2: lists each Space's pinned How I work page with its Space, so two are never confused", () => {
     pinPage({ id: "rules-a", title: "How I work — Wenlan" });
     pinPage({ id: "rules-b", title: "How I work — Client" });

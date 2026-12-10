@@ -1036,6 +1036,9 @@ mod ambient_live_daemon {
             .env("WENLAN_BIND_ADDR", "127.0.0.1:0")
             .env("WENLAN_DATA_DIR", &data_dir)
             .env("WENLAN_PORT_FILE", &port_file)
+            // The daemon starts the menu bar icon of its own accord; a live
+            // test must never put one on the developer's screen.
+            .env("WENLAN_NO_AUTOSTART", "1")
             .env(
                 "RUST_LOG",
                 "info,hyper=warn,reqwest=warn,wenlan_server::scheduler=debug",

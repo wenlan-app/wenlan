@@ -1174,6 +1174,42 @@ impl WenlanClient {
         self.get_json_as_person("/api/team/rules/shared").await
     }
 
+    pub async fn team_rules_received(
+        &self,
+    ) -> Result<wenlan_types::team::TeamRulesReceived, String> {
+        self.get_json_as_person("/api/team/rules/received").await
+    }
+
+    pub async fn team_rules_everywhere(
+        &self,
+        request: &wenlan_types::team::TeamRulesEverywhereRequest,
+    ) -> Result<wenlan_types::team::TeamRulesEverywhereAnswer, String> {
+        self.put_json_as_person("/api/team/rules/everywhere", request)
+            .await
+    }
+
+    pub async fn team_rules_proposals(
+        &self,
+    ) -> Result<Vec<wenlan_types::team::TeamRulesHostProposal>, String> {
+        self.post_json_as_person("/api/team/rules/proposals", &())
+            .await
+    }
+
+    pub async fn team_rules_decide(
+        &self,
+        id: &str,
+        accept: bool,
+    ) -> Result<wenlan_types::team::TeamRulesHostDecision, String> {
+        self.post_json_as_person(
+            &format!(
+                "/api/team/rules/proposals/{}/decision",
+                percent_encode_path_segment(id)
+            ),
+            &wenlan_types::team::TeamRulesDecisionRequest { accept },
+        )
+        .await
+    }
+
     pub async fn team_rules_share(
         &self,
         action: &str,
@@ -3029,6 +3065,18 @@ impl WenlanClient {
         Ok(())
     }
 
+    /// "Learn from the week" (UX-SKILL-54): the weekly pass that turns
+    /// repeats into rules.
+    pub async fn set_weekly_rules(&self, on: bool) -> Result<(), String> {
+        let mut req = empty_update();
+        req.weekly_rules_enabled = Some(on);
+        let updated = self.update_config(req).await?;
+        if updated.weekly_rules_enabled != on {
+            return Err("The daemon does not support the weekly rules setting yet".into());
+        }
+        Ok(())
+    }
+
     /// Each Space's pages in a folder of its own: `None` = not asked yet.
     pub async fn space_folders(&self) -> Result<Option<bool>, String> {
         Ok(self.get_config().await?.space_folders)
@@ -3377,6 +3425,7 @@ fn empty_update() -> wenlan_types::requests::UpdateConfigRequest {
         page_map_auto_suggest: None,
         chat_check_enabled: None,
         skills_from_library: None,
+        weekly_rules_enabled: None,
         space_folders: None,
         only_if_unset: None,
         // Tri-state (Option<Option<_>>): outer None = omit from JSON =

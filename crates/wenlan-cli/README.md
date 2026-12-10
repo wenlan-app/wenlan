@@ -227,7 +227,7 @@ wenlan setup --anthropic-api-key-env ANTHROPIC_API_KEY
 
 **`wenlan background <on|off>` and `wenlan restart`**
 
-Start or stop the per-user background runtime. `wenlan stop` stops the current daemon while preserving its login registration and writes `<data root>/autostart.off`, so recovery will not start it again. Run `wenlan start` to remove the marker and start it again; it waits up to 10 s for the daemon to answer before saying "started" and, on macOS, reports an error the daemon logged during this start (never one left over from an earlier run). Most users run `wenlan start` once after setup and `wenlan restart` after upgrades installed outside `wenlan setup`.
+Start or stop the per-user background runtime. `wenlan open` is the everyday command: it starts Wenlan if it is off, then opens it. `wenlan start` keeps Wenlan running without opening anything (servers, login) and prints `Wenlan is running at <address>`; it waits up to 10 s for the daemon to answer before saying so and, on macOS, reports an error the daemon logged during this start (never one left over from an earlier run). `wenlan stop` stops the current daemon and its menu bar icon while preserving its login registration, and writes `<data root>/autostart.off`, so recovery will not start it again. Run `wenlan start` to remove the marker and start it again. The daemon runs the icon (a menu bar icon on macOS, a tray icon elsewhere) as its own child, so `wenlan start` shows it and `wenlan stop` ends it. `wenlan start --no-menubar` starts without the icon and keeps it hidden until a plain `wenlan start`. Most users run `wenlan start` once after setup and `wenlan restart` after upgrades installed outside `wenlan setup`.
 
 ```bash
 wenlan start
@@ -348,37 +348,11 @@ This section is generated from the same definitions that produce `wenlan --help`
 - `--space <SPACE>`: Use one registered Space for scope-aware reads and writes.
 - `--all-spaces`: Read across every Space. Invalid for writes and strict WENLAN_SPACE pins.
 
-**Start**
-
-### `wenlan setup`
-
-Set Wenlan up and connect the AI tools on this computer; optionally a local model or an Anthropic key.
-
-```text
-wenlan setup [OPTIONS]
-```
-
-Options:
-
-- `--basic`: Set up without a model or API key.
-- `--model <MODEL_ID>`: Download and select a local model, for example qwen3.5-4b.
-- `--anthropic-api-key-env <ENV_VAR>`: Read an Anthropic key from this environment variable.
-- `-y, --yes`: Skip confirmation prompts where possible.
-- `--details`: Show the full Codex hooks preview and share details.
-- `--keep-rule <N[,N]>`: Keep numbered rule lines in their own tools during sharing.
-- `--config-only`: Write the settings only: connect no AI tool and ask nothing.
-
-### `wenlan init`
-
-Set this repository up: a Space named after it, tied to it, and your AI tools connected.
-
-```text
-wenlan init [OPTIONS]
-```
+**Daily**
 
 ### `wenlan open`
 
-Open Wenlan in your browser.
+Start Wenlan if it is off, then open it.
 
 ```text
 wenlan open [OPTIONS]
@@ -387,16 +361,7 @@ wenlan open [OPTIONS]
 Options:
 
 - `--target <TARGET>`: Open a specific page, review, search, or capture.
-
-### `wenlan status`
-
-Check whether Wenlan is running, and which Space this folder uses.
-
-```text
-wenlan status [OPTIONS]
-```
-
-**Daily**
+- `--default <WHERE>`: Choose where the menu bar icon opens Wenlan: auto, app or web. Possible values: `app`, `web`, `auto`.
 
 ### `wenlan capture`
 
@@ -757,6 +722,18 @@ Turn off personal tool sync without restoring files.
 wenlan rules off [OPTIONS]
 ```
 
+#### `wenlan rules weekly`
+
+Learn from the week: once a week, at night, what you told your tools more than once becomes a rule. Wenlan tells you after, with Undo. With no answer it says whether this is on.
+
+```text
+wenlan rules weekly [OPTIONS] [STATE]
+```
+
+Arguments:
+
+- `[STATE]` Possible values: `on`, `off`.
+
 #### `wenlan rules adopt`
 
 Bring in your personal AI-tool setup and preview the changes.
@@ -811,7 +788,7 @@ wenlan rules review [OPTIONS] [ID] [ANSWER]
 Arguments:
 
 - `[ID]`: The ID shown by `wenlan rules review`, or its start.
-- `[ANSWER]` Possible values: `tool-only` (Keep the change in that tool only (`keep-removed` for a removed file, `keep-own-version` for a file that no longer holds the shared rules)), `all-tools` (Use the change in all tools (`update` for an AI tool's change to a skill Wenlan holds)), `revert` (Put the tool back to the earlier version (`put-back` for a removed file, or to put the shared rules back in a file)).
+- `[ANSWER]` Possible values: `tool-only` (Keep the change in that tool only (`keep-removed` for a removed file, `keep-own-version` for a file that no longer holds the shared rules)), `all-tools` (Use the change in all tools (`update` for an AI tool's change to a skill Wenlan holds)), `revert` (Put the tool back to the earlier version (`put-back` for a removed file, or to put the shared rules back in a file)), `undo` (Take back a change Wenlan made by itself (UX-SKILL-51)), `accept` (`spaces` only: say yes to the new rules of one Space), `accept-all` (`spaces` only: say yes for the whole library), `no` (`spaces` only: leave the new rules out).
 
 Options:
 
@@ -852,7 +829,7 @@ wenlan pages [OPTIONS] [QUERY]
 
 Arguments:
 
-- `[QUERY]`: Title/filename substring. Omit to list pages newest-first.
+- `[QUERY]`: Title/filename substring. Omit (or say `list`) to list pages newest-first. For a page titled "list", add --print or --resolve-id.
 
 Options:
 
@@ -992,6 +969,42 @@ wenlan pages links [OPTIONS] <PAGE>
 Arguments:
 
 - `<PAGE>`: The page's title, part of it, or its id.
+
+**Start**
+
+### `wenlan setup`
+
+Set Wenlan up and connect the AI tools on this computer; optionally a local model or an Anthropic key.
+
+```text
+wenlan setup [OPTIONS]
+```
+
+Options:
+
+- `--basic`: Set up without a model or API key.
+- `--model <MODEL_ID>`: Download and select a local model, for example qwen3.5-4b.
+- `--anthropic-api-key-env <ENV_VAR>`: Read an Anthropic key from this environment variable.
+- `-y, --yes`: Skip confirmation prompts where possible.
+- `--details`: Show the full Codex hooks preview and share details.
+- `--keep-rule <N[,N]>`: Keep numbered rule lines in their own tools during sharing.
+- `--config-only`: Write the settings only: connect no AI tool and ask nothing.
+
+### `wenlan init`
+
+Set this repository up: a Space named after it, tied to it, and your AI tools connected.
+
+```text
+wenlan init [OPTIONS]
+```
+
+### `wenlan status`
+
+Check whether Wenlan is running, and which Space this folder uses.
+
+```text
+wenlan status [OPTIONS]
+```
 
 **Team**
 
@@ -1342,10 +1355,10 @@ wenlan team rules proposals [OPTIONS] [COMMAND]
 
 ###### `wenlan team rules proposals decide`
 
-Show one change, then accept or reject it after you type yes.
+Show one change, then accept it or set it aside (not now) after you type yes.
 
 ```text
-wenlan team rules proposals decide [OPTIONS] <--accept|--reject> <ID>
+wenlan team rules proposals decide [OPTIONS] <--accept|--not-now> <ID>
 ```
 
 Arguments:
@@ -1355,7 +1368,25 @@ Arguments:
 Options:
 
 - `--accept`: Make this text the Space's Rules.
-- `--reject`: Keep the current Rules and record the refusal.
+- `--not-now`: Keep the current Rules and set the change aside.
+
+##### `wenlan team rules offer`
+
+Offer a change to one of a team's Rules pages: the team's owner decides. Or take back your offer while it waits, with --withdraw.
+
+```text
+wenlan team rules offer [OPTIONS] <FILE|--withdraw <ID>>
+```
+
+Arguments:
+
+- `[FILE]`: A Markdown file with the whole new Rules text, or `-` to read it from standard input.
+
+Options:
+
+- `--space <NAME>`: The Space whose Rules change, or `everyone` for the team-wide (Everywhere) Rules.
+- `--team <NAME>`: The team's name or address; needed when you are on more than one team.
+- `--withdraw <ID>`: Take back your offer with this ID while it waits (see the IDs with `wenlan team rules received`).
 
 ##### `wenlan team rules propose`
 
@@ -1420,17 +1451,23 @@ Options:
 
 - `--repair`: Point older ~/.wenlan/bin copies at the app bundle. The previous file is renamed aside, not deleted.
 
+**Background**
+
 ### `wenlan start`
 
-Start Wenlan now and keep it running in the background after login.
+Keep Wenlan running without opening anything (servers, login).
 
 ```text
 wenlan start [OPTIONS]
 ```
 
+Options:
+
+- `--no-menubar`: Start without the menu bar icon. It stays hidden until a plain `wenlan start`.
+
 ### `wenlan stop`
 
-Stop Wenlan. It stays off until `wenlan start`.
+Stop Wenlan and its menu bar icon.
 
 ```text
 wenlan stop [OPTIONS]
@@ -1443,62 +1480,6 @@ Restart the Wenlan background process. Required after an update.
 ```text
 wenlan restart [OPTIONS]
 ```
-
-### `wenlan icon`
-
-Turn the menu bar or system tray icon on or off.
-
-```text
-wenlan icon [OPTIONS] <COMMAND>
-```
-
-#### `wenlan icon open-in`
-
-Choose where links from the icon open: the app, web, or the automatic default.
-
-```text
-wenlan icon open-in [OPTIONS] [TARGET]
-```
-
-Arguments:
-
-- `[TARGET]`: Omit to show the current destination. Possible values: `app`, `web`, `auto`.
-
-#### `wenlan icon on`
-
-Show the icon.
-
-```text
-wenlan icon on [OPTIONS]
-```
-
-#### `wenlan icon off`
-
-Hide the icon.
-
-```text
-wenlan icon off [OPTIONS]
-```
-
-#### `wenlan icon status`
-
-Show whether the icon is enabled.
-
-```text
-wenlan icon status [OPTIONS]
-```
-
-#### `wenlan icon cleanup`
-
-Remove this executable's Windows login task without changing icon preference.
-
-```text
-wenlan icon cleanup [OPTIONS] <EXECUTABLE>
-```
-
-Arguments:
-
-- `<EXECUTABLE>`
 
 **More**
 
@@ -1544,7 +1525,7 @@ wenlan skills show [OPTIONS] <SKILL>
 
 Arguments:
 
-- `<SKILL>`: The skill as search prints it: owner/repo/skill.
+- `<SKILL>`: A name from `wenlan skills list` (the copy Wenlan holds), or owner/repo/skill as search prints it (the latest on skills.sh).
 
 #### `wenlan skills scan`
 
@@ -1584,7 +1565,7 @@ Options:
 
 #### `wenlan skills remove`
 
-Remove a skill from Wenlan and from the AI tools it was copied to. Asks you first.
+Remove a skill Wenlan holds, took in, or only an AI tool has. Asks you first.
 
 ```text
 wenlan skills remove [OPTIONS] <NAME>
@@ -1592,7 +1573,11 @@ wenlan skills remove [OPTIONS] <NAME>
 
 Arguments:
 
-- `<NAME>`: The skill's name as `wenlan skills list` prints it.
+- `<NAME>`: The skill's name as `wenlan skills list` or `wenlan skills scan` prints it.
+
+Options:
+
+- `--tool <TOOL>`: Delete a skill only one AI tool has from this tool only, for example `codex` or `muse-code`. Needed when more than one tool has it.
 
 #### `wenlan skills save`
 
@@ -1612,6 +1597,24 @@ Options:
 - `--body <FILE>`: Markdown file containing the SKILL.md body without YAML front matter.
 - `--extra <PATH>`: A UTF-8 file relative to the body file's folder. Repeat for each extra file.
 - `--tool <TOOL>`: Use the skill for one tool. Omit to share across tools. Possible values: `claude-code`, `codex`, `gemini-cli`, `antigravity`, `copilot-cli`, `cursor`, `opencode`, `muse-code`.
+
+#### `wenlan skills review`
+
+List the skills your AI tools proposed, or accept or dismiss one.
+
+```text
+wenlan skills review [OPTIONS] [ID] [ACTION]
+```
+
+Arguments:
+
+- `[ID]`: A proposal from the list. Omit to see what is waiting.
+- `[ACTION]`: What to do with it: accept it into Wenlan, or dismiss it. Possible values: `accept`, `dismiss`.
+
+Options:
+
+- `--tool <TOOL>`: Keep an accepted skill for one tool. Possible values: `claude-code`, `codex`, `gemini-cli`, `antigravity`, `copilot-cli`, `cursor`, `opencode`, `muse-code`.
+- `--shared`: Share an accepted skill across tools.
 
 ### `wenlan memories`
 
@@ -1682,7 +1685,7 @@ Arguments:
 
 ### `wenlan sources`
 
-Manage folders and files Wenlan should learn from (add, save, read).
+Manage folders and files Wenlan should learn from (add, save, read, remove).
 
 ```text
 wenlan sources [OPTIONS] <COMMAND>
@@ -1721,6 +1724,22 @@ Arguments:
 Options:
 
 - `--type <SOURCE_TYPE>`: Kind of source. `okf` imports an OKF bundle (for example an OpenWiki folder). Pass --space to put the pages in one Space. Possible values: `directory` (A folder or single file of documents), `okf` (An OKF knowledge bundle). Default: `directory`.
+
+#### `wenlan sources remove`
+
+Stop reading a folder or file source (what it already brought in stays), or delete Wenlan's saved copy of a link. Asks first.
+
+```text
+wenlan sources remove [OPTIONS] <SOURCE>
+```
+
+Arguments:
+
+- `<SOURCE>`: The source's folder or file path, or its name; or a saved link.
+
+Options:
+
+- `-y, --yes`: Do not ask.
 
 #### `wenlan sources save`
 
@@ -1778,7 +1797,7 @@ Arguments:
 
 ### `wenlan spaces`
 
-Manage Spaces, the separate sets of pages Wenlan keeps (list, add, default, show).
+Manage Spaces, the separate sets of pages Wenlan keeps (list, add, default, show, delete).
 
 ```text
 wenlan spaces [OPTIONS] <COMMAND>
@@ -1824,6 +1843,22 @@ Options:
 
 - `--clear`: Clear the daemon-owned default save space.
 
+#### `wenlan spaces delete`
+
+Delete a Space. The pages in it stay. Asks first.
+
+```text
+wenlan spaces delete [OPTIONS] <NAME>
+```
+
+Arguments:
+
+- `<NAME>`: Space name, as `wenlan spaces list` prints it.
+
+Options:
+
+- `-y, --yes`: Do not ask.
+
 #### `wenlan spaces show`
 
 Show detail for a space — name, description, memory count, entity count, default + starred flags.
@@ -1838,7 +1873,7 @@ Arguments:
 
 ### `wenlan repo`
 
-Put this Space's code pages into its git repository as a pull request. `wenlan wiki` is the earlier name and still works.
+Put this Space's code pages into its git repository as a pull request.
 
 ```text
 wenlan repo [OPTIONS] <COMMAND>
@@ -1904,7 +1939,7 @@ wenlan repo rules-review [OPTIONS] <ID> <ACTION>
 
 Arguments:
 
-- `<ID>`: The proposal ID from `wenlan wiki rules-proposals`.
+- `<ID>`: The proposal ID from `wenlan repo rules-proposals`.
 - `<ACTION>` Possible values: `accept`, `dismiss`.
 
 #### `wenlan repo rules-checkout`

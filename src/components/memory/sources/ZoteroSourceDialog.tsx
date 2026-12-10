@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { addZoteroSource, createSpace, listSpaces, listZoteroCollections, listZoteroItems, syncRegisteredSource, type SyncStats } from "../../../lib/tauri";
+import { isZoteroUnreachable } from "../../../lib/zoteroError";
 import SourceDialog from "./SourceDialog";
 import "./ZoteroSourceDialog.css";
 
@@ -63,7 +64,9 @@ export default function ZoteroSourceDialog({ onClose, fixedSpace }: { onClose: (
         client.invalidateQueries({ queryKey: ["indexedFiles"] }),
       ]);
     },
-    onError: (cause) => setError(cause instanceof Error ? cause.message : String(cause)),
+    onError: (cause) => setError(isZoteroUnreachable(cause)
+      ? `${t("zoteroSource.offline")} ${t("zoteroSource.offlineStepOpen")}`
+      : cause instanceof Error ? cause.message : String(cause)),
   });
   const ready = !!collectionKey && (needsNewSpace ? !!newSpace : !!space) && !connect.isPending &&
     (!chooseArticles || (authoritative && selectedItems.length > 0 && selectedItems.every(key => items.data?.items.some(item => item.key === key))));

@@ -3,18 +3,21 @@
 //! this computer keeps for its team: the team-wide page (`everyone`) and
 //! each Space's page. On a teammate's computer, `received` shows the team
 //! Rules it got, and `everywhere on|off` keeps one team's Everywhere rules
-//! in or out of the AI tools' files there. Only a person at their own
-//! terminal; no AI tool.
+//! in or out of the AI tools' files there, and `offer` sends the team's
+//! owner a change to one of the team's Rules pages. Only a person at their
+//! own terminal, except `offer`: an AI tool may offer too, and the owner
+//! still decides.
 
 use std::io::{self, IsTerminal};
 use std::path::PathBuf;
 
-use anyhow::{ensure, Result};
+use anyhow::{bail, ensure, Result};
 use clap::Subcommand;
 use wenlan_core::skill_registry::printable;
 use wenlan_types::team::{
-    TeamRulesEverywhereAnswer, TeamRulesHostProposal, TeamRulesPlace, TeamRulesReceived,
-    TeamRulesRefusal, TeamRulesRepository,
+    TeamRulesEverywhereAnswer, TeamRulesHostProposal, TeamRulesOfferAnswer, TeamRulesOfferCode,
+    TeamRulesOfferOutcome, TeamRulesOfferState, TeamRulesOwnOffer, TeamRulesPlace,
+    TeamRulesReceived, TeamRulesRefusal, TeamRulesRepository,
 };
 
 use crate::client::WenlanClient;
@@ -59,6 +62,33 @@ pub enum TeamRulesCmd {
         #[command(subcommand)]
         command: Option<TeamRulesProposalsCmd>,
     },
+    /// Offer a change to one of a team's Rules pages: the team's owner
+    /// decides. Or take back your offer while it waits, with --withdraw.
+    #[command(group(
+        clap::ArgGroup::new("offer").required(true).args(["file", "withdraw"])
+    ))]
+    Offer {
+        /// The Space whose Rules change, or `everyone` for the team-wide
+        /// (Everywhere) Rules.
+        #[arg(
+            long,
+            value_name = "NAME",
+            required_unless_present = "withdraw",
+            conflicts_with = "withdraw"
+        )]
+        space: Option<String>,
+        /// The team's name or address; needed when you are on more than one team.
+        #[arg(long, value_name = "NAME")]
+        team: Option<String>,
+        /// A Markdown file with the whole new Rules text, or `-` to read it
+        /// from standard input.
+        #[arg(value_name = "FILE")]
+        file: Option<PathBuf>,
+        /// Take back your offer with this ID while it waits (see the IDs with
+        /// `wenlan team rules received`).
+        #[arg(long, value_name = "ID", conflicts_with = "file")]
+        withdraw: Option<String>,
+    },
     /// Propose new text for a Rules page this team host keeps.
     Propose {
         /// The Space whose Rules change, or `everyone` for the team-wide Rules.
@@ -78,9 +108,10 @@ pub enum EverywhereSwitch {
 
 #[derive(Subcommand)]
 pub enum TeamRulesProposalsCmd {
-    /// Show one change, then accept or reject it after you type yes.
+    /// Show one change, then accept it or set it aside (not now) after you
+    /// type yes.
     #[command(group(
-        clap::ArgGroup::new("answer").required(true).args(["accept", "reject"])
+        clap::ArgGroup::new("answer").required(true).args(["accept", "not_now"])
     ))]
     Decide {
         /// The change's ID, from `wenlan team rules proposals`.
@@ -88,9 +119,9 @@ pub enum TeamRulesProposalsCmd {
         /// Make this text the Space's Rules.
         #[arg(long)]
         accept: bool,
-        /// Keep the current Rules and record the refusal.
-        #[arg(long)]
-        reject: bool,
+        /// Keep the current Rules and set the change aside.
+        #[arg(long = "not-now", alias = "reject")]
+        not_now: bool,
     },
 }
 
@@ -100,12 +131,21 @@ impl TeamRulesCmd {
     pub fn names_a_space(&self) -> bool {
         matches!(
             self,
-            Self::Propose { .. } | Self::Share { .. } | Self::Unshare { .. }
+            Self::Propose { .. } | Self::Share { .. } | Self::Unshare { .. } | Self::Offer { .. }
         )
+    }
+
+    /// `offer` may come from an AI tool: it changes nothing until the team's
+    /// owner accepts, and the owner sees that the AI tool sent it.
+    pub fn open_to_ai_tools(&self) -> bool {
+        matches!(self, Self::Offer { .. })
     }
 
     /// Preflight before the CLI contacts the daemon.
     pub fn require_person(&self, is_ai_caller: bool) -> Result<()> {
+        if self.open_to_ai_tools() {
+            return Ok(());
+        }
         ensure!(
             !is_ai_caller,
             "Only you can review the team's Rules. Run this from your own terminal outside an AI session."
@@ -178,6 +218,41 @@ pub async fn run(
         TeamRulesCmd::Unshare { rule, space } => {
             change_share(client, format, &rule, &space, false).await
         }
+        TeamRulesCmd::Offer {
+            withdraw: Some(id),
+            team,
+            ..
+        } => {
+            let answer = client.team_rules_withdraw_offer(&id, team).await?;
+            finish_offer(format, quiet, &answer, None)
+        }
+        TeamRulesCmd::Offer {
+            space: Some(space),
+            team,
+            file: Some(file),
+            withdraw: None,
+        } => {
+            let markdown = if file.as_os_str() == "-" {
+                let mut text = String::new();
+                io::Read::read_to_string(&mut io::stdin().lock(), &mut text)?;
+                text
+            } else {
+                std::fs::read_to_string(&file)
+                    .map_err(|error| anyhow::anyhow!("Cannot read {}: {error}", file.display()))?
+            };
+            let again = offer_command(&space, team.as_deref(), &file.display().to_string());
+            let answer = client
+                .team_rules_offer(wenlan_types::team::TeamRulesOfferRequest {
+                    team,
+                    space,
+                    markdown,
+                })
+                .await?;
+            finish_offer(format, quiet, &answer, Some(&again))
+        }
+        TeamRulesCmd::Offer { .. } => {
+            bail!("Name the page and the file: wenlan team rules offer --space NAME FILE")
+        }
         TeamRulesCmd::Propose { space, file } => {
             let markdown = std::fs::read_to_string(file)?;
             let id = client
@@ -226,11 +301,16 @@ pub async fn run(
                         "No change to the team's Rules with that ID is waiting for review."
                     )
                 })?;
+            // Accepting a stale change fails with its note, so it is said once.
+            if accept && proposal.stale {
+                print!("{}", describe_change(&proposal));
+                bail!("{}", stale_note(&proposal));
+            }
             print!("{}", describe(&proposal));
             let question = if accept {
                 "Make this text the Rules?"
             } else {
-                "Reject this change and keep the current Rules?"
+                "Set this change aside and keep the current Rules?"
             };
             if !person_says_yes(&mut io::stdin().lock(), &mut io::stdout(), question)? {
                 println!("Nothing changed.");
@@ -249,7 +329,7 @@ pub async fn run(
                         );
                     } else {
                         println!(
-                            "Rejected. The Rules of {} did not change.",
+                            "Not now. The Rules of {} did not change.",
                             one_line(&decision.space)
                         );
                     }
@@ -271,16 +351,25 @@ async fn change_share(
     // The yes below is about the page as read now; the daemon refuses it
     // once the page moved on.
     let head = seen_head(&shared, space);
-    let personal = if share {
-        Some(client.personal_rules_overview().await?.shared)
+    let overview = if share {
+        Some(client.personal_rules_overview().await?)
     } else {
         None
     };
+    let mine = overview.as_ref().map(|overview| Mine {
+        shared: &overview.shared,
+        tools: overview
+            .tools
+            .iter()
+            .map(|tool| (tool_display_name(&tool.tool), tool.text.as_str()))
+            .collect(),
+        team_copy: team_copy(&shared, space, rule),
+    });
     println!("Team: {}", one_line(&shared.team));
     let Some(text) = ask_to_change(
         &mut io::stdin().lock(),
         &mut io::stdout(),
-        personal.as_deref(),
+        mine.as_ref(),
         rule,
         space,
     )?
@@ -293,7 +382,9 @@ async fn change_share(
     match format {
         ResolvedFormat::Json => print_json(&decision)?,
         ResolvedFormat::Table => {
-            if share {
+            if decision.replaced {
+                println!("{}", updated_sentence(rule, space));
+            } else if share {
                 println!("Shared \"{}\" with the team {place}.", one_line(rule));
             } else {
                 println!(
@@ -309,43 +400,122 @@ async fn change_share(
     Ok(())
 }
 
-/// Asks the person's one yes. A share (`personal` is the person's own rules)
+/// The person's own rules as a share reads them, and the team's copy of the
+/// rule there.
+struct Mine<'a> {
+    /// The rules every tool uses: only these can be shared.
+    shared: &'a str,
+    /// Each tool's own lines, by the tool's display name.
+    tools: Vec<(&'static str, &'a str)>,
+    /// The text of the team's rule with the same heading there, as its tile
+    /// shows it, when the team's page has it once.
+    team_copy: Option<String>,
+}
+
+/// The display name of a personal tool's agent id (`claude-code`).
+fn tool_display_name(agent: &str) -> &'static str {
+    wenlan_core::rulesync_personal::PERSONAL_TARGETS
+        .iter()
+        .find(|target| target.agent == agent)
+        .map_or("one tool", |target| target.tool.display_name())
+}
+
+/// The text of the team's rule `rule` on `space`'s page, when it is there
+/// once.
+fn team_copy(
+    shared: &wenlan_types::team::TeamRulesShared,
+    space: &str,
+    rule: &str,
+) -> Option<String> {
+    let scope = shared.scopes.iter().find(|scope| scope.space == space)?;
+    let mut there = wenlan_core::rulesync_team::rule_groups(&scope.markdown)
+        .into_iter()
+        .filter(|group| group.heading.as_deref() == Some(rule));
+    match (there.next(), there.next()) {
+        (Some(group), None) => Some(group.body),
+        _ => None,
+    }
+}
+
+/// What a share that put the person's text in place of the team's says.
+fn updated_sentence(rule: &str, space: &str) -> String {
+    if space == wenlan_core::rulesync_team::SPACE {
+        format!("Updated \"{}\" for the team.", one_line(rule))
+    } else {
+        format!(
+            "Updated \"{}\" for the team {}.",
+            one_line(rule),
+            where_on_team(space)
+        )
+    }
+}
+
+/// Asks the person's one yes. A share (`mine` holds the person's own rules)
 /// first prints the rule's text as it goes to the team, and the yes covers
 /// that text: what is returned is sent with the share, and the daemon
-/// refuses a rule that no longer reads so. `None` when the person did not
-/// say yes; `Some(None)` for a take-back, which sends no text.
+/// refuses a rule that no longer reads so. When the team already has a rule
+/// of that name there, the question says the person's text replaces it.
+/// `None` when the person did not say yes; `Some(None)` for a take-back,
+/// which sends no text.
 fn ask_to_change(
     input: &mut dyn io::BufRead,
     output: &mut dyn io::Write,
-    personal: Option<&str>,
+    mine: Option<&Mine>,
     rule: &str,
     space: &str,
 ) -> Result<Option<Option<String>>> {
     let place = where_on_team(space);
-    let Some(personal) = personal else {
+    let Some(mine) = mine else {
         let question = format!(
             "Take \"{}\" back off the team's Rules {place}?",
             one_line(rule)
         );
         return Ok(person_says_yes(input, output, &question)?.then_some(None));
     };
-    let Some(group) = wenlan_core::rulesync_team::rule_groups(personal)
+    let Some(group) = wenlan_core::rulesync_team::rule_groups(mine.shared)
         .into_iter()
         .find(|group| group.heading.as_deref() == Some(rule))
     else {
+        let only_in: Vec<&str> = mine
+            .tools
+            .iter()
+            .filter(|(_, text)| wenlan_core::rulesync_team::has_rule_group(text, rule))
+            .map(|(tool, _)| *tool)
+            .collect();
+        if !only_in.is_empty() {
+            anyhow::bail!(
+                "{}",
+                wenlan_core::rulesync_team::only_in_tools_sentence(&one_line(rule), &only_in)
+            );
+        }
         anyhow::bail!(
             "\"{}\" is not one of your rules, or has no rules under it. Share a rule by the heading it has in your rules.",
             one_line(rule)
         );
     };
+    if mine.team_copy.as_deref() == Some(group.body.as_str()) {
+        writeln!(
+            output,
+            "The team's Rules {place} already have \"{}\" as your rules have it.",
+            one_line(rule)
+        )?;
+        return Ok(None);
+    }
     writeln!(output, "## {}\n", one_line(rule))?;
     for line in printable(&group.body).lines() {
         writeln!(output, "    {line}")?;
     }
-    let question = format!(
-        "Share \"{}\" from your rules with the team {place}, as shown above? It goes into the team's Rules right away, with no review step. Your own rule stays as it is.",
-        one_line(rule)
-    );
+    let question = if mine.team_copy.is_some() {
+        format!(
+            "Replace the team's \"{}\" {place} with your text, as shown above? It changes the team's Rules right away, with no review step. Your own rule stays as it is.",
+            one_line(rule)
+        )
+    } else {
+        format!(
+            "Share \"{}\" from your rules with the team {place}, as shown above? It goes into the team's Rules right away, with no review step. Your own rule stays as it is.",
+            one_line(rule)
+        )
+    };
     Ok(person_says_yes(input, output, &question)?.then_some(Some(group.body)))
 }
 
@@ -369,16 +539,112 @@ fn where_on_team(space: &str) -> String {
 }
 
 /// The daemon's refusal for a person who is not the team's owner on this
-/// computer is one generic sentence for every Rules action. Proposing is
-/// only open to the owner for now, so say that.
+/// computer is one generic sentence for every Rules action. A teammate
+/// offers the change to the owner instead, so say how.
 fn plain_propose_refusal(error: anyhow::Error) -> anyhow::Error {
     let generic = wenlan_core::rulesync_team::ReviewError::Forbidden.to_string();
     if error.to_string().contains(&generic) {
-        anyhow::anyhow!(
-            "Members cannot propose team rules yet. Ask the team owner to add the rule."
-        )
+        anyhow::anyhow!("{PROPOSE_ON_A_TEAMMATES_COMPUTER}")
     } else {
         error
+    }
+}
+
+const PROPOSE_ON_A_TEAMMATES_COMPUTER: &str = "This computer does not host the team, so its rules do not change here. Offer the change to the team's owner with: wenlan team rules offer --space NAME FILE";
+
+/// The command that offers the same change again.
+fn offer_command(space: &str, team: Option<&str>, file: &str) -> String {
+    let quoted = |text: &str| {
+        let text = one_line(text);
+        if text.is_empty() || text.contains(char::is_whitespace) {
+            format!("\"{}\"", text.replace('"', "\\\""))
+        } else {
+            text
+        }
+    };
+    let mut out = format!("wenlan team rules offer --space {}", quoted(space));
+    if let Some(team) = team {
+        out.push_str(&format!(" --team {}", quoted(team)));
+    }
+    out.push(' ');
+    out.push_str(&quoted(file));
+    out
+}
+
+/// Prints what happened to an offer, or fails with the refusal and its
+/// next step. `again` is the command that offers the same change again;
+/// `None` when an offer was taken back.
+fn finish_offer(
+    format: ResolvedFormat,
+    quiet: bool,
+    answer: &TeamRulesOfferAnswer,
+    again: Option<&str>,
+) -> Result<()> {
+    if let TeamRulesOfferOutcome::Refused { .. } = &answer.outcome {
+        if format == ResolvedFormat::Json && !quiet {
+            print_json(answer)?;
+        }
+        bail!(
+            "{}",
+            describe_offer(answer, again, format == ResolvedFormat::Json)
+        );
+    }
+    if !quiet {
+        match format {
+            ResolvedFormat::Json => print_json(answer)?,
+            ResolvedFormat::Table => print!("{}", describe_offer(answer, again, false)),
+        }
+    }
+    Ok(())
+}
+
+/// What an offer (or taking one back) did, in plain words, ending with
+/// the next step. `wenlan team rules received` is the person's own, so an
+/// AI tool's next step never needs it: an out-of-date refusal hands it the
+/// text now (in `current_markdown` with `json`, else after the words).
+fn describe_offer(answer: &TeamRulesOfferAnswer, again: Option<&str>, json: bool) -> String {
+    let owner = match &answer.team {
+        Some(team) => format!("{}'s owner", one_line(team)),
+        None => "The team's owner".to_string(),
+    };
+    let withdrawing = again.is_none();
+    let again = again.unwrap_or("wenlan team rules offer --space NAME FILE");
+    match &answer.outcome {
+        TeamRulesOfferOutcome::Sent { id, .. } => format!(
+            "Sent. {owner} decides; once accepted it reaches your tools with the team's rules.\nTake it back while it waits with: wenlan team rules offer --withdraw {}\n",
+            one_line(id)
+        ),
+        TeamRulesOfferOutcome::Withdrawn { .. } => {
+            "Taken back. The team's rules stay as they were.\n".to_string()
+        }
+        TeamRulesOfferOutcome::Refused {
+            code,
+            current_markdown,
+            ..
+        } if answer.by_ai_tool
+            && matches!(code, TeamRulesOfferCode::NotFound | TeamRulesOfferCode::Stale) =>
+        {
+            match (code, current_markdown) {
+                (TeamRulesOfferCode::NotFound, _) if withdrawing => {
+                    "No offer with that ID is waiting, so nothing changed. Use the ID printed when the offer was sent.".to_string()
+                }
+                (TeamRulesOfferCode::NotFound, _) => "The team has no rules page of that name for this person, so nothing was sent. Use everyone or a project named in the team rules in your rules file, then offer it again with: wenlan team rules offer --space NAME FILE".to_string(),
+                (_, Some(_)) if json => "The team's rules changed since this computer received them, so nothing was sent. Redraft your change on current_markdown, the text now, then offer it again.".to_string(),
+                (_, Some(text)) => format!("The team's rules changed since this computer received them, so nothing was sent. Redraft your change on the text now, below, then offer it again.\n\n{}", printable(text)),
+                (_, None) => "The team's rules changed since this computer received them, and the text now could not be read, so nothing was sent. Ask the person to check it with: wenlan team rules received".to_string(),
+            }
+        }
+        TeamRulesOfferOutcome::Refused { code, .. } => match code {
+            TeamRulesOfferCode::NotFound if withdrawing => {
+                "No offer of yours with that ID is waiting, so nothing changed. See your offers with: wenlan team rules received".to_string()
+            }
+            TeamRulesOfferCode::NotFound => "The team has no rules page of that name that you can see, so nothing was sent. See the pages you receive with: wenlan team rules received".to_string(),
+            TeamRulesOfferCode::Stale => "The team's rules changed since this computer received them, so nothing was sent. Redraft your change on the rules as they are now, then offer it again. Read the current text with: wenlan team rules received".to_string(),
+            TeamRulesOfferCode::SameText => format!("That is the team's rules text already, so nothing was sent. Change the text, then offer it again: {again}"),
+            TeamRulesOfferCode::LooksLikeKey => format!("A line looks like a password or key, so nothing was sent. Take it out, then offer it again: {again}"),
+            TeamRulesOfferCode::Unreadable => format!("The team server cannot read this page's newest version yet, so nothing was sent. Try again later: {again}"),
+            TeamRulesOfferCode::TooLarge => format!("The text is larger than one rules page may be, so nothing was sent. Make it shorter, then offer it again: {again}"),
+        },
     }
 }
 
@@ -462,9 +728,46 @@ fn describe_received(received: &TeamRulesReceived) -> String {
                 "\n  Not kept: {which}, because {why}. Ask the team owner to change them.\n"
             ));
         }
+        out.push_str(&describe_own_offers(&team.offers));
         out.push('\n');
     }
     out.push_str(PROJECT_RULES_GO);
+    out
+}
+
+/// The member's own offers to a team's Rules and where each stands, with
+/// how to take back one that waits. Nothing when there are none.
+fn describe_own_offers(offers: &[TeamRulesOwnOffer]) -> String {
+    if offers.is_empty() {
+        return String::new();
+    }
+    let mut out = String::from("\n  Your offers to the team's rules:\n");
+    for offer in offers {
+        let page = if offer.space == wenlan_core::rulesync_team::SPACE {
+            "Everywhere".to_string()
+        } else {
+            format!("In the project \"{}\"", one_line(&offer.space))
+        };
+        let state = match offer.state {
+            TeamRulesOfferState::Open => "waiting",
+            TeamRulesOfferState::Accepted => "accepted",
+            TeamRulesOfferState::NotNow => "not now",
+            TeamRulesOfferState::Stale => "out of date – offer again",
+        };
+        out.push_str(&format!(
+            "    {}  {page}  {state}  (offered {})\n",
+            one_line(&offer.id),
+            one_line(&offer.offered_at)
+        ));
+    }
+    if offers.iter().any(|offer| {
+        matches!(
+            offer.state,
+            TeamRulesOfferState::Open | TeamRulesOfferState::Stale
+        )
+    }) {
+        out.push_str("  Take back one that waits with: wenlan team rules offer --withdraw ID\n");
+    }
     out
 }
 
@@ -522,48 +825,115 @@ fn place(place: &TeamRulesPlace) -> String {
     }
 }
 
-/// The Space, who proposed it and when, then the whole text.
+/// Who offers the change and where, when, each group of rules it changes
+/// (before and after), and why it cannot be accepted when the team's
+/// rules moved on since.
 fn describe(proposal: &TeamRulesHostProposal) -> String {
-    let mut out = format!(
-        "{}  {}  proposed by {}  {}\n",
-        one_line(&proposal.proposal.id),
-        one_line(&proposal.space),
-        proposal
-            .author_name
-            .as_deref()
-            .map_or_else(|| "unknown".to_string(), one_line),
-        one_line(&proposal.proposal.proposed_at),
-    );
-    for line in printable(&proposal.proposal.markdown).lines() {
-        out.push_str("    ");
-        out.push_str(line);
-        out.push('\n');
+    let mut out = describe_change(proposal);
+    if proposal.stale {
+        out.push_str(&format!("  {}\n", stale_note(proposal)));
     }
     out
+}
+
+/// [`describe`] without the note on a stale change.
+fn describe_change(proposal: &TeamRulesHostProposal) -> String {
+    let place = if proposal.space == wenlan_core::rulesync_team::SPACE {
+        "Everywhere".to_string()
+    } else {
+        format!("\"{}\"", one_line(&proposal.space))
+    };
+    let what = if proposal.by_owner {
+        format!("Your change to {place}")
+    } else {
+        format!("{} a change to {place}", who_offers(proposal))
+    };
+    let mut out = format!(
+        "{}  {what}  {}\n",
+        one_line(&proposal.proposal.id),
+        one_line(&proposal.proposal.proposed_at),
+    );
+    let indented = |out: &mut String, text: &str, indent: &str| {
+        for line in printable(text).lines() {
+            out.push_str(indent);
+            out.push_str(line);
+            out.push('\n');
+        }
+    };
+    if proposal.changes.is_empty() {
+        indented(&mut out, &proposal.proposal.markdown, "    ");
+    }
+    for change in &proposal.changes {
+        let heading = change.heading.as_deref().map_or_else(
+            || "Rules without a heading".to_string(),
+            |h| format!("## {}", one_line(h)),
+        );
+        let what = match (change.before.is_empty(), change.after.is_empty()) {
+            (true, _) => " (new)",
+            (_, true) => " (taken away)",
+            _ => "",
+        };
+        out.push_str(&format!("  {heading}{what}\n"));
+        if !change.before.is_empty() {
+            out.push_str("    Before:\n");
+            indented(&mut out, &change.before, "      ");
+        }
+        if !change.after.is_empty() {
+            out.push_str("    After:\n");
+            indented(&mut out, &change.after, "      ");
+        }
+    }
+    out
+}
+
+/// "Amy offers", "Amy's AI tool offers", or "Someone offers" when no
+/// person is recorded (an edit made in a tool's rules file).
+fn who_offers(proposal: &TeamRulesHostProposal) -> String {
+    match (proposal.author_name.as_deref(), proposal.by_ai_tool) {
+        (Some(name), true) => format!("{}'s AI tool offers", one_line(name)),
+        (Some(name), false) => format!("{} offers", one_line(name)),
+        (None, true) => "An AI tool offers".to_string(),
+        (None, false) => "Someone offers".to_string(),
+    }
+}
+
+/// Why a stale change cannot be accepted, and what to do instead.
+fn stale_note(proposal: &TeamRulesHostProposal) -> String {
+    if proposal.by_owner {
+        return "The team's rules changed after you made this change: choose Not now and propose it again.".to_string();
+    }
+    let name = proposal
+        .author_name
+        .as_deref()
+        .map_or_else(|| "whoever offered it".to_string(), one_line);
+    format!(
+        "The team's rules changed after this was offered: choose Not now and ask {name} to offer again."
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use wenlan_types::team::TeamRulesProposal;
+    use wenlan_types::team::{TeamRuleGroupChange, TeamRulesProposal};
 
     #[test]
-    fn a_refused_proposal_says_members_cannot_propose_yet() {
+    fn a_refused_proposal_points_a_teammate_to_offer() {
         let generic = wenlan_core::rulesync_team::ReviewError::Forbidden.to_string();
         let said = plain_propose_refusal(anyhow::anyhow!("{generic}")).to_string();
-        assert_eq!(
-            said,
-            "Members cannot propose team rules yet. Ask the team owner to add the rule."
-        );
+        assert_eq!(said, PROPOSE_ON_A_TEAMMATES_COMPUTER);
+        assert!(said.ends_with("wenlan team rules offer --space NAME FILE"));
         let other = plain_propose_refusal(anyhow::anyhow!("no such Space")).to_string();
         assert_eq!(other, "no such Space");
     }
 
-    #[test]
-    fn a_proposal_without_a_recorded_person_shows_unknown() {
-        let mut proposal = TeamRulesHostProposal {
-            space: "Roadmap".into(),
+    fn offered(changes: Vec<TeamRuleGroupChange>) -> TeamRulesHostProposal {
+        TeamRulesHostProposal {
+            space: "everyone".into(),
             author_name: None,
+            by_ai_tool: false,
+            by_owner: false,
+            stale: false,
+            changes,
             proposal: TeamRulesProposal {
                 id: "abc".into(),
                 author: "member-1".into(),
@@ -571,13 +941,58 @@ mod tests {
                 base: "base".into(),
                 proposed_at: "2026-11-27T00:00:00Z".into(),
             },
-        };
+        }
+    }
+
+    #[test]
+    fn a_proposal_without_a_recorded_person_shows_someone() {
+        let mut proposal = offered(Vec::new());
         assert_eq!(
             describe(&proposal),
-            "abc  Roadmap  proposed by unknown  2026-11-27T00:00:00Z\n    Ship behind a flag.\n    Write the test first.\n"
+            "abc  Someone offers a change to Everywhere  2026-11-27T00:00:00Z\n    Ship behind a flag.\n    Write the test first.\n"
         );
         proposal.author_name = Some("Amy".into());
-        assert!(describe(&proposal).contains("proposed by Amy"));
+        assert!(describe(&proposal).contains("Amy offers a change to Everywhere"));
+        proposal.by_ai_tool = true;
+        proposal.space = "Roadmap".into();
+        assert!(describe(&proposal).contains("Amy's AI tool offers a change to \"Roadmap\""));
+    }
+
+    #[test]
+    fn the_owners_own_change_reads_your_change() {
+        let mut proposal = offered(Vec::new());
+        proposal.author_name = Some("Olivia".into());
+        proposal.by_owner = true;
+        assert!(describe(&proposal).starts_with("abc  Your change to Everywhere  "));
+        proposal.stale = true;
+        assert!(describe(&proposal).ends_with(
+            "  The team's rules changed after you made this change: choose Not now and propose it again.\n"
+        ));
+    }
+
+    #[test]
+    fn an_offer_shows_each_changed_group_and_says_when_it_is_stale() {
+        let mut proposal = offered(vec![
+            TeamRuleGroupChange {
+                heading: Some("Writing".into()),
+                before: "- Keep it short.".into(),
+                after: "- Keep it shorter.".into(),
+            },
+            TeamRuleGroupChange {
+                heading: Some("Review".into()),
+                before: String::new(),
+                after: "- Read the diff twice.".into(),
+            },
+        ]);
+        proposal.author_name = Some("Amy".into());
+        assert_eq!(
+            describe(&proposal),
+            "abc  Amy offers a change to Everywhere  2026-11-27T00:00:00Z\n  ## Writing\n    Before:\n      - Keep it short.\n    After:\n      - Keep it shorter.\n  ## Review (new)\n    After:\n      - Read the diff twice.\n"
+        );
+        proposal.stale = true;
+        assert!(describe(&proposal).ends_with(
+            "  The team's rules changed after this was offered: choose Not now and ask Amy to offer again.\n"
+        ));
     }
 }
 
@@ -635,6 +1050,12 @@ mod share_command_tests {
     #[test]
     fn the_share_question_shows_the_text_it_sends() {
         let personal = "# Mine\n\n## Writing\n- Keep it short. <!-- private -->\n\n## Review\n- Read the diff twice.\n";
+        let mine = Mine {
+            shared: personal,
+            tools: Vec::new(),
+            team_copy: None,
+        };
+        let personal = &mine;
         let mut out = Vec::new();
         let sent = ask_to_change(
             &mut io::Cursor::new("y\n"),
@@ -694,6 +1115,54 @@ mod share_command_tests {
                 .to_string()
                 .contains("\"Missing\" is not one of your rules"),
             "{error}"
+        );
+    }
+
+    /// `--not-now` sets a change aside; the older `--reject` still works
+    /// but is not shown; one answer is required, and only one.
+    #[test]
+    fn decide_takes_not_now_and_the_hidden_reject() {
+        for flag in ["--not-now", "--reject"] {
+            let cli = Cli::try_parse_from(["rules", "proposals", "decide", "abc", flag]).unwrap();
+            let TeamRulesCmd::Proposals {
+                command:
+                    Some(TeamRulesProposalsCmd::Decide {
+                        id,
+                        accept,
+                        not_now,
+                    }),
+            } = cli.command
+            else {
+                panic!("expected decide");
+            };
+            assert_eq!(
+                (id.as_str(), accept, not_now),
+                ("abc", false, true),
+                "{flag}"
+            );
+        }
+        assert!(Cli::try_parse_from(["rules", "proposals", "decide", "abc"]).is_err());
+        assert!(Cli::try_parse_from([
+            "rules",
+            "proposals",
+            "decide",
+            "abc",
+            "--accept",
+            "--not-now"
+        ])
+        .is_err());
+        let help = {
+            use clap::CommandFactory;
+            let mut command = Cli::command();
+            let decide = command
+                .find_subcommand_mut("proposals")
+                .and_then(|proposals| proposals.find_subcommand_mut("decide"))
+                .unwrap();
+            decide.render_long_help().to_string()
+        };
+        assert!(
+            help.contains("--not-now") && !help.contains("--reject"),
+            "{help}"
         );
     }
 
@@ -848,9 +1317,291 @@ mod share_command_tests {
         assert!(!off_here.contains(&sync_now), "{off_here}");
     }
 
+    /// A share of a rule the team already has there asks to replace the
+    /// team's copy; the same text asks nothing; a rule only in one tool's own
+    /// lines names that tool and the step that makes it every tool's rule.
+    #[test]
+    fn share_again_asks_to_replace_and_a_tool_only_rule_names_the_tool() {
+        let mine = Mine {
+            shared: "## Reviews\n- Ask for a second review on schema changes and migrations.\n",
+            tools: vec![("Claude Code", "## Only here\n- Claude only.\n")],
+            team_copy: Some("- Ask for a second review on schema changes.".into()),
+        };
+        let mut out = Vec::new();
+        let sent = ask_to_change(
+            &mut io::Cursor::new("y\n"),
+            &mut out,
+            Some(&mine),
+            "Reviews",
+            "everyone",
+        )
+        .unwrap();
+        let said = String::from_utf8(out).unwrap();
+        assert!(
+            said.contains(
+                "Replace the team's \"Reviews\" everywhere with your text, as shown above?"
+            ),
+            "{said}"
+        );
+        assert_eq!(
+            sent,
+            Some(Some(
+                "- Ask for a second review on schema changes and migrations.".to_string()
+            ))
+        );
+        assert_eq!(
+            updated_sentence("Reviews", "everyone"),
+            "Updated \"Reviews\" for the team."
+        );
+        assert_eq!(
+            updated_sentence("Reviews", "Roadmap"),
+            "Updated \"Reviews\" for the team in \"Roadmap\"."
+        );
+
+        let same = Mine {
+            team_copy: Some("- Ask for a second review on schema changes and migrations.".into()),
+            ..mine
+        };
+        let mut out = Vec::new();
+        let sent = ask_to_change(
+            &mut io::Cursor::new("y\n"),
+            &mut out,
+            Some(&same),
+            "Reviews",
+            "everyone",
+        )
+        .unwrap();
+        assert_eq!(sent, None);
+        assert!(String::from_utf8(out)
+            .unwrap()
+            .contains("already have \"Reviews\" as your rules have it"),);
+
+        let error = ask_to_change(
+            &mut io::Cursor::new("y\n"),
+            &mut Vec::new(),
+            Some(&same),
+            "Only here",
+            "everyone",
+        )
+        .unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "\"Only here\" is only in Claude Code, so it is not shared. Run `wenlan rules share` to use it in all your tools, then share it with the team."
+        );
+        assert_eq!(tool_display_name("claude-code"), "Claude Code");
+    }
+
     #[test]
     fn the_question_says_where() {
         assert_eq!(where_on_team("everyone"), "everywhere");
         assert_eq!(where_on_team("Roadmap"), "in \"Roadmap\"");
+    }
+
+    /// UX-RULE-SHARE-5: `offer` takes a page and a file (or `-`), or an ID
+    /// to take back; an AI tool may run it.
+    #[test]
+    fn ux_rule_share_5_offer_parses_and_is_open_to_an_ai_tool() {
+        let cli = Cli::try_parse_from([
+            "rules", "offer", "--space", "everyone", "--team", "Acme", "new.md",
+        ])
+        .unwrap();
+        let TeamRulesCmd::Offer {
+            space,
+            team,
+            file,
+            withdraw,
+        } = &cli.command
+        else {
+            panic!("offer");
+        };
+        assert_eq!(space.as_deref(), Some("everyone"));
+        assert_eq!(team.as_deref(), Some("Acme"));
+        assert_eq!(file.as_deref(), Some(std::path::Path::new("new.md")));
+        assert!(withdraw.is_none());
+        assert!(cli.command.names_a_space());
+        assert!(cli.command.require_person(true).is_ok());
+        let cli = Cli::try_parse_from(["rules", "offer", "--space", "Roadmap", "-"]).unwrap();
+        assert!(
+            matches!(&cli.command, TeamRulesCmd::Offer { file: Some(file), .. } if file.as_os_str() == "-")
+        );
+        let cli = Cli::try_parse_from(["rules", "offer", "--withdraw", "abc"]).unwrap();
+        assert!(
+            matches!(&cli.command, TeamRulesCmd::Offer { withdraw: Some(id), space: None, .. } if id == "abc")
+        );
+        for wrong in [
+            vec!["rules", "offer"],
+            vec!["rules", "offer", "new.md"],
+            vec!["rules", "offer", "--space", "everyone"],
+            vec!["rules", "offer", "--withdraw", "abc", "--space", "everyone"],
+            vec!["rules", "offer", "--withdraw", "abc", "new.md"],
+        ] {
+            assert!(Cli::try_parse_from(&wrong).is_err(), "{wrong:?}");
+        }
+    }
+
+    fn offer_answer(outcome: serde_json::Value) -> TeamRulesOfferAnswer {
+        let mut value = serde_json::json!({"team": "Acme", "url": "http://team.test:7879"});
+        value
+            .as_object_mut()
+            .unwrap()
+            .extend(outcome.as_object().unwrap().clone());
+        serde_json::from_value(value).unwrap()
+    }
+
+    /// UX-RULE-SHARE-5: a sent offer says who decides; each refusal ends
+    /// with the next command.
+    #[test]
+    fn ux_rule_share_5_offer_says_who_decides_and_each_refusal_the_next_step() {
+        let again = offer_command("everyone", Some("Fixture team"), "new.md");
+        assert_eq!(
+            again,
+            "wenlan team rules offer --space everyone --team \"Fixture team\" new.md"
+        );
+        let sent = describe_offer(
+            &offer_answer(serde_json::json!({"outcome": "sent", "id": "abc", "space": "everyone"})),
+            Some(&again),
+            false,
+        );
+        assert!(
+            sent.starts_with("Sent. Acme's owner decides; once accepted it reaches your tools with the team's rules.\n"),
+            "{sent}"
+        );
+        assert!(
+            sent.contains("wenlan team rules offer --withdraw abc"),
+            "{sent}"
+        );
+        for (code, ends_with) in [
+            (
+                "stale",
+                "Read the current text with: wenlan team rules received",
+            ),
+            (
+                "not_found",
+                "See the pages you receive with: wenlan team rules received",
+            ),
+            ("same_text", again.as_str()),
+            ("looks_like_key", again.as_str()),
+            ("unreadable", again.as_str()),
+            ("too_large", again.as_str()),
+        ] {
+            let said = describe_offer(
+                &offer_answer(
+                    serde_json::json!({"outcome": "refused", "code": code, "error": "x"}),
+                ),
+                Some(&again),
+                false,
+            );
+            assert!(said.contains("nothing was sent"), "{code}: {said}");
+            assert!(said.ends_with(ends_with), "{code}: {said}");
+        }
+        let gone = describe_offer(
+            &offer_answer(
+                serde_json::json!({"outcome": "refused", "code": "not_found", "error": "x"}),
+            ),
+            None,
+            false,
+        );
+        assert!(
+            gone.ends_with("See your offers with: wenlan team rules received"),
+            "{gone}"
+        );
+        let taken = describe_offer(
+            &offer_answer(
+                serde_json::json!({"outcome": "withdrawn", "id": "abc", "space": "everyone"}),
+            ),
+            None,
+            false,
+        );
+        assert_eq!(taken, "Taken back. The team's rules stay as they were.\n");
+    }
+
+    /// UX-RULE-SHARE-5: `received` lists the member's own offers and where
+    /// each stands.
+    #[test]
+    fn ux_rule_share_5_received_lists_your_offers() {
+        let received: TeamRulesReceived = serde_json::from_value(serde_json::json!({"teams": [
+            {"team": "Acme", "url": "http://team.test:7879", "reachable": true,
+             "fetched_at": "2026-12-09T10:00:00Z", "scopes": [],
+             "offers": [
+                {"id": "o1", "space": "everyone", "offered_at": "t1", "state": "open"},
+                {"id": "o2", "space": "Roadmap", "offered_at": "t2", "state": "accepted"},
+                {"id": "o3", "space": "everyone", "offered_at": "t3", "state": "not_now"},
+                {"id": "o4", "space": "everyone", "offered_at": "t4", "state": "stale"}
+             ]}
+        ]}))
+        .unwrap();
+        let said = describe_received(&received);
+        for expected in [
+            "  Your offers to the team's rules:\n",
+            "    o1  Everywhere  waiting  (offered t1)\n",
+            "    o2  In the project \"Roadmap\"  accepted  (offered t2)\n",
+            "    o3  Everywhere  not now  (offered t3)\n",
+            "    o4  Everywhere  out of date – offer again  (offered t4)\n",
+            "Take back one that waits with: wenlan team rules offer --withdraw ID",
+        ] {
+            assert!(said.contains(expected), "{expected:?} in\n{said}");
+        }
+    }
+    /// UX-RULE-SHARE-5: an AI tool's refusal never points it to the
+    /// person-only `received`: an out-of-date one hands it the text now.
+    #[test]
+    fn ux_rule_share_5_an_ai_tools_refusal_needs_no_person_only_command() {
+        let again = offer_command("everyone", None, "new.md");
+        let ai = |outcome: serde_json::Value| {
+            let mut answer = offer_answer(outcome);
+            answer.by_ai_tool = true;
+            answer
+        };
+        let stale = ai(
+            serde_json::json!({"outcome": "refused", "code": "stale", "error": "x",
+            "current_markdown": "- The owner's change.\n"}),
+        );
+        let said = describe_offer(&stale, Some(&again), false);
+        assert!(said.ends_with("- The owner's change.\n"), "{said}");
+        let said = describe_offer(&stale, Some(&again), true);
+        assert!(said.contains("current_markdown"), "{said}");
+        for (answer, again) in [
+            (stale.clone(), Some(again.as_str())),
+            (
+                ai(serde_json::json!({"outcome": "refused", "code": "not_found", "error": "x"})),
+                Some(again.as_str()),
+            ),
+            (
+                ai(serde_json::json!({"outcome": "refused", "code": "not_found", "error": "x"})),
+                None,
+            ),
+        ] {
+            for json in [false, true] {
+                let said = describe_offer(&answer, again, json);
+                assert!(!said.contains("rules received"), "{said}");
+                assert!(said.contains("nothing"), "{said}");
+            }
+        }
+        // The person's own words stay as they were.
+        let mut person = stale;
+        person.by_ai_tool = false;
+        assert!(describe_offer(&person, Some(&again), false)
+            .ends_with("Read the current text with: wenlan team rules received"));
+    }
+
+    /// "Take back one that waits" is said only when one waits.
+    #[test]
+    fn ux_rule_share_5_take_back_only_when_an_offer_waits() {
+        let offer = |state: &str| -> TeamRulesOwnOffer {
+            serde_json::from_value(serde_json::json!(
+                {"id": "o1", "space": "everyone", "offered_at": "t1", "state": state}
+            ))
+            .unwrap()
+        };
+        let said = describe_own_offers(&[offer("accepted"), offer("not_now")]);
+        assert!(said.contains("o1  Everywhere  accepted"), "{said}");
+        assert!(!said.contains("Take back"), "{said}");
+        for waiting in ["open", "stale"] {
+            let said = describe_own_offers(&[offer("accepted"), offer(waiting)]);
+            assert!(
+                said.contains("Take back one that waits"),
+                "{waiting}: {said}"
+            );
+        }
     }
 }

@@ -126,13 +126,21 @@ export default function Sidebar({
   const sections = useSectionPages();
   // Rules every tool gets live in the shared store, not in pages; count them
   // too so the sidebar never reads 0 while every tool has rules.
-  const rulesOverview = useRulesOverview(!teamMember).data;
-  const storeRules = storeRuleCount(rulesOverview);
+  const rulesQuery = useRulesOverview(!teamMember);
+  const rulesOverview = rulesQuery.data;
+  // Still loading: no number, rather than a count that grows when it arrives.
+  const storeRules = rulesQuery.isPending && rulesQuery.fetchStatus !== "idle" ? null : storeRuleCount(rulesOverview);
   const counts = sectionCounts(sections);
-  if (counts.rules !== undefined) counts.rules += storeRules;
+  if (counts.rules !== undefined) {
+    if (storeRules === null) delete counts.rules;
+    else counts.rules += storeRules;
+  }
   // A joined team's pages live on its server; Docs lists them, so count them.
   const joinedPages = useShownJoinedPageCount();
-  if (counts.docs !== undefined) counts.docs += joinedPages;
+  if (counts.docs !== undefined) {
+    if (joinedPages === null) delete counts.docs;
+    else counts.docs += joinedPages;
+  }
   // Count the skill tiles, including skills only an AI tool has.
   const exampleWiki = useExampleWikiActive();
   const held = useQuery({ queryKey: HELD_SKILLS_KEY, queryFn: listHeldSkills, enabled: !teamMember && !exampleWiki, retry: false });

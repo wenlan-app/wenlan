@@ -26,7 +26,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use wenlan_types::team::{
-    TeamMemberRulesScope, TeamRulesPlace, TeamRulesProject, TeamRulesReceived,
+    TeamMemberRulesScope, TeamRulesOwnOffer, TeamRulesPlace, TeamRulesProject, TeamRulesReceived,
     TeamRulesReceivedScope, TeamRulesReceivedTeam, TeamRulesRefusal, TeamRulesRefusedScope,
     TeamRulesRepository,
 };
@@ -66,6 +66,31 @@ pub(super) struct ReceivedRules {
     scopes: Vec<TeamMemberRulesScope>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     refused: Vec<RefusedScope>,
+    /// This member's own offers to the team's Rules, as last received.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    offers: Vec<TeamRulesOwnOffer>,
+}
+
+impl ReceivedRules {
+    /// The page for `space`, as last received.
+    pub(super) fn scope(&self, space: &str) -> Option<&TeamMemberRulesScope> {
+        self.scopes.iter().find(|scope| scope.space == space)
+    }
+
+    /// The Space names of the pages received, as the server names them.
+    pub(super) fn spaces(&self) -> impl Iterator<Item = &str> + Clone {
+        self.scopes.iter().map(|scope| scope.space.as_str())
+    }
+
+    /// The member these were received as.
+    pub(super) fn member_id(&self) -> &str {
+        &self.member_id
+    }
+
+    /// Whether the member's own offer `id` is among those last received.
+    pub(super) fn has_offer(&self, id: &str) -> bool {
+        self.offers.iter().any(|offer| offer.id == id)
+    }
 }
 
 /// A page kept out: where it applies and why, never its text.
@@ -162,36 +187,7 @@ pub fn set_everywhere(
                 teams.push((host.url.clone(), Some(layer.name.clone())));
             }
         }
-        let chosen = match team.map(str::trim) {
-            None | Some("") if teams.len() == 1 => Ok(teams[0].clone()),
-            None | Some("") if teams.is_empty() => Err(WenlanError::Validation(
-                "This computer is on no team.".into(),
-            )),
-            None | Some("") => Err(WenlanError::Validation(
-                "This computer is on more than one team. Name one with --team.".into(),
-            )),
-            Some(wanted) => {
-                let matches: Vec<_> = teams
-                    .iter()
-                    .filter(|(url, name)| {
-                        url.trim_end_matches('/') == wanted.trim_end_matches('/')
-                            || name
-                                .as_deref()
-                                .is_some_and(|name| name.trim().eq_ignore_ascii_case(wanted))
-                    })
-                    .cloned()
-                    .collect();
-                match matches.len() {
-                    1 => Ok(matches[0].clone()),
-                    0 => Err(WenlanError::NotFound(
-                        "This computer is on no team of that name. See your teams with: wenlan team rules received".into(),
-                    )),
-                    _ => Err(WenlanError::Validation(
-                        "More than one team has that name. Name it by its address instead.".into(),
-                    )),
-                }
-            }
-        };
+        let chosen = choose_team(&teams, team);
         let (url, name) = match chosen {
             Ok(chosen) => chosen,
             Err(error) => return (false, Err(error)),
@@ -214,6 +210,40 @@ pub fn set_everywhere(
         })();
         (false, written)
     })?
+}
+
+/// The one team of `teams` (address, name) that `wanted` names by name or
+/// address; with no name, the only team. Several teams with the name are
+/// told apart by address.
+pub(super) fn choose_team(
+    teams: &[(String, Option<String>)],
+    wanted: Option<&str>,
+) -> Result<(String, Option<String>), WenlanError> {
+    use wenlan_types::team::team_choice;
+    match wanted.map(str::trim) {
+        None | Some("") if teams.len() == 1 => Ok(teams[0].clone()),
+        None | Some("") if teams.is_empty() => {
+            Err(WenlanError::Validation(team_choice::ON_NO_TEAM.into()))
+        }
+        None | Some("") => Err(WenlanError::Validation(team_choice::SEVERAL_TEAMS.into())),
+        Some(wanted) => {
+            let matches: Vec<_> = teams
+                .iter()
+                .filter(|(url, name)| {
+                    url.trim_end_matches('/') == wanted.trim_end_matches('/')
+                        || name
+                            .as_deref()
+                            .is_some_and(|name| name.trim().eq_ignore_ascii_case(wanted))
+                })
+                .cloned()
+                .collect();
+            match matches.len() {
+                1 => Ok(matches[0].clone()),
+                0 => Err(WenlanError::NotFound(team_choice::NO_SUCH_TEAM.into())),
+                _ => Err(WenlanError::Validation(team_choice::NAME_CLASH.into())),
+            }
+        }
+    }
 }
 
 /// Writes the off list in one step, or removes it when empty. Call only
@@ -241,7 +271,7 @@ fn write_everywhere_off(settings_path: &Path, off: &BTreeSet<String>) -> Result<
 }
 
 /// The id of the team this computer hosts, if it hosts one.
-fn hosted_team_id(settings_path: &Path) -> Option<String> {
+pub(super) fn hosted_team_id(settings_path: &Path) -> Option<String> {
     crate::team::read_team(&rulesync_team::team_path(settings_path))
         .ok()
         .and_then(|file| file.id)
@@ -368,7 +398,7 @@ pub fn project_layers(settings_path: &Path) -> Result<Vec<TeamRuleLayer>, Wenlan
 
 /// What this computer keeps from the team at `url`, if anything. A file
 /// that cannot be read as one is treated as none.
-fn load(settings_path: &Path, url: &str) -> Result<Option<ReceivedRules>, WenlanError> {
+pub(super) fn load(settings_path: &Path, url: &str) -> Result<Option<ReceivedRules>, WenlanError> {
     let file = file_for(settings_path, url);
     let text = match std::fs::read_to_string(&file) {
         Ok(text) => text,
@@ -489,8 +519,11 @@ fn keep_answer(
         reachable: false,
         scopes: Vec::new(),
         refused: Vec::new(),
+        offers: Vec::new(),
     };
-    let fresh = |etag: Option<String>, scopes: Vec<TeamMemberRulesScope>| {
+    let fresh = |etag: Option<String>,
+                 scopes: Vec<TeamMemberRulesScope>,
+                 offers: Vec<TeamRulesOwnOffer>| {
         let (scopes, refused) = screen(scopes);
         ReceivedRules {
             etag: etag.filter(|etag| is_plain_tag(etag)),
@@ -498,12 +531,13 @@ fn keep_answer(
             reachable: true,
             scopes,
             refused,
+            offers,
             ..empty()
         }
     };
     match answer {
-        Ok(RulesAnswer::Rules(rules)) => Some(fresh(Some(rules.etag), rules.scopes)),
-        Ok(RulesAnswer::NotServed) => Some(fresh(None, Vec::new())),
+        Ok(RulesAnswer::Rules(rules)) => Some(fresh(Some(rules.etag), rules.scopes, rules.offers)),
+        Ok(RulesAnswer::NotServed) => Some(fresh(None, Vec::new(), Vec::new())),
         Ok(RulesAnswer::Unchanged) => {
             // A 304 to a tag this computer no longer has: nothing to keep.
             let mut kept = before?.clone();
@@ -678,6 +712,10 @@ pub fn received_rules_at(
                 })
                 .collect(),
             everywhere_off: off.contains(&digest(url)),
+            offers: kept
+                .as_ref()
+                .map(|kept| kept.offers.clone())
+                .unwrap_or_default(),
         })
         .collect();
     // A team reached only through a Space linked to its server: its
@@ -705,6 +743,7 @@ pub fn received_rules_at(
             }],
             refused: Vec::new(),
             everywhere_off: off.contains(&digest(&url)),
+            offers: Vec::new(),
             url,
         });
     }

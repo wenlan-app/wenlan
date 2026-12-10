@@ -199,7 +199,8 @@
     "handoff": {
       "openai": {
         "display_name": "Wenlan Handoff",
-        "short_description": "End a Codex session with a typed Brief update"
+        "short_description": "Hand off to the next session with a typed Brief update, when asked",
+        "implicit": false
       },
       "replace": [
         {

@@ -9,7 +9,7 @@ import { useTranslation } from "react-i18next";
 import { useQueryClient } from "@tanstack/react-query";
 import { teamFirewallAllow, teamStop, type SharedStatus } from "../../../../lib/tauri";
 import { confirmAction } from "../../../../lib/confirmAction";
-import { AppOnlyNote, Button, SettingRow, Input, Field } from "../primitives";
+import { Button, SettingRow, Input, Field } from "../primitives";
 import { isWebBuild } from "../../../../web/runtime";
 import { SettingsGroup } from "../SettingsView";
 import { TEAM_FIREWALL_KEY, TEAM_KEY, prefillTeamUrl, rememberTeamUrl, useTeamFirewall, useTeamStatus } from "../../sharing/team";
@@ -178,12 +178,15 @@ export default function TeamSection() {
           {wall && !wall.open && (
             <SettingRow
               title={t("team.firewall.blockedTitle")}
-              description={declined
-                ? t("team.firewall.declined")
-                : wall.public_network ? t("team.firewall.blockedHintPublic") : t("team.firewall.blockedHint")}
-              // Allowing asks Windows on this computer; the owner's web build
-              // sends that to the app.
-              control={isWebBuild() ? <AppOnlyNote /> : <Button onClick={() => void allow()} disabled={allowing}>{allowing ? t("team.firewall.allowing") : t("team.firewall.allow")}</Button>}
+              description={isWebBuild()
+                ? t("team.firewall.blockedHintWeb")
+                : declined
+                  ? t("team.firewall.declined")
+                  : wall.public_network ? t("team.firewall.blockedHintPublic") : t("team.firewall.blockedHint")}
+              // Allowing asks Windows for an administrator on this computer, which a
+              // browser cannot do and no command does for the person: the web build
+              // says what to do in Windows instead of offering a button that fails.
+              control={isWebBuild() ? undefined : <Button onClick={() => void allow()} disabled={allowing}>{allowing ? t("team.firewall.allowing") : t("team.firewall.allow")}</Button>}
             />
           )}
           {listening && (

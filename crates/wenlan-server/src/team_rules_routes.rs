@@ -16,7 +16,8 @@ use wenlan_core::rulesync_team;
 use wenlan_core::shared_space;
 use wenlan_types::team::{
     TeamRulesDecisionRequest, TeamRulesEverywhereAnswer, TeamRulesEverywhereRequest,
-    TeamRulesHostDecision, TeamRulesHostProposal, TeamRulesHostProposeRequest, TeamRulesReceived,
+    TeamRulesHostDecision, TeamRulesHostProposal, TeamRulesHostProposeRequest,
+    TeamRulesOfferAnswer, TeamRulesOfferRequest, TeamRulesOfferWithdrawRequest, TeamRulesReceived,
     TeamRulesShareRequest, TeamRulesShared, TeamRulesSharedScope,
 };
 
@@ -147,6 +148,73 @@ pub(super) fn everywhere_at(
     })
 }
 
+/// POST /api/team/rules/offer — on a teammate's computer: offers the whole
+/// new text of one of a team's Rules pages to the team's owner, with this
+/// computer's member key. The person or their AI tool may send it: it
+/// changes nothing until the owner accepts (UX-RULE-SHARE-5). A request
+/// that is not the person's own goes as their AI tool, and the owner sees
+/// it so. Tool sync need not be on. On the computer that hosts the team the
+/// Rules change there instead.
+pub(super) async fn offer(
+    headers: HeaderMap,
+    Json(request): Json<TeamRulesOfferRequest>,
+) -> Result<Json<TeamRulesOfferAnswer>, ServerError> {
+    let by_ai_tool = crate::rulesync_routes::require_local_person(&headers).is_err();
+    let settings = shared_space::settings_path();
+    let answer = shared_space::offer_team_rules(
+        &settings,
+        request.team.as_deref(),
+        &request.space,
+        &request.markdown,
+        by_ai_tool,
+    )
+    .await;
+    offer_answer(settings, answer).await
+}
+
+/// POST /api/team/rules/offer/{id}/withdraw — on a teammate's computer:
+/// takes back the member's own offer that still waits for the owner.
+pub(super) async fn withdraw_offer(
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    request: Option<Json<TeamRulesOfferWithdrawRequest>>,
+) -> Result<Json<TeamRulesOfferAnswer>, ServerError> {
+    let by_ai_tool = crate::rulesync_routes::require_local_person(&headers).is_err();
+    let team = request.and_then(|Json(request)| request.team);
+    let settings = shared_space::settings_path();
+    let answer =
+        shared_space::withdraw_team_offer(&settings, team.as_deref(), &id, by_ai_tool).await;
+    offer_answer(settings, answer).await
+}
+
+/// An offer's answer. The core refuses an offer to the team this computer
+/// hosts; a host that is also on another team offers there. A host on no
+/// other team is told its Rules change here (by `propose`), even when its
+/// team list names no team yet.
+async fn offer_answer(
+    settings: std::path::PathBuf,
+    answer: Result<TeamRulesOfferAnswer, WenlanError>,
+) -> Result<Json<TeamRulesOfferAnswer>, ServerError> {
+    let error = match answer {
+        Ok(answer) => return Ok(Json(answer)),
+        Err(error) => error,
+    };
+    let on_no_team = matches!(
+        &error,
+        WenlanError::Validation(reason) if reason == wenlan_types::team::team_choice::ON_NO_TEAM
+    );
+    if on_no_team
+        && tokio::task::spawn_blocking(move || hosts_here(&settings))
+            .await
+            .map_err(|error| ServerError::Internal(error.to_string()))?
+    {
+        return Err(ServerError::ValidationError(
+            shared_space::OFFER_ON_THE_HOST.into(),
+        ));
+    }
+    Err(ServerError::from(error))
+}
+
 /// Whether this computer is a team's server: it then has no membership of
 /// its own team to receive Rules through.
 fn hosts_here(settings: &FilePath) -> bool {
@@ -174,9 +242,9 @@ pub(super) async fn share(
     let decision = tokio::task::spawn_blocking({
         let settings = settings.clone();
         move || {
-            let personal = crate::rulesync_routes::shared_rules_text()
+            let own = crate::rulesync_routes::own_rules()
                 .map_err(|error| ServerError::Internal(format!("{error:#}")))?;
-            share_at(&settings, &personal, &request)
+            share_own_at(&settings, &own.shared, &own.tools, &request)
         }
     })
     .await
@@ -259,6 +327,32 @@ pub(super) fn share_at(
         seen_text,
     )
     .map_err(|error| share_error(settings, &request.space, error))
+}
+
+/// [`share_at`] for the person's own rules: a rule kept only in some tools'
+/// own lines (`tools`, by display name) is refused with the step that makes
+/// it a rule every tool uses, not as missing.
+pub(super) fn share_own_at(
+    settings: &FilePath,
+    shared: &str,
+    tools: &[(&str, String)],
+    request: &TeamRulesShareRequest,
+) -> Result<TeamRulesHostDecision, ServerError> {
+    if !rulesync_team::has_rule_group(shared, &request.heading) {
+        let only_in: Vec<&str> = tools
+            .iter()
+            .filter(|(_, text)| rulesync_team::has_rule_group(text, &request.heading))
+            .map(|(tool, _)| *tool)
+            .collect();
+        if !only_in.is_empty() {
+            return Err(coded(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "only_in_a_tool",
+                rulesync_team::only_in_tools_sentence(&request.heading, &only_in),
+            ));
+        }
+    }
+    share_at(settings, shared, request)
 }
 
 pub(super) fn unshare_at(

@@ -1087,6 +1087,9 @@ pub struct ConfigResponse {
     /// Whether the opt-in Space working-rules experiment is enabled.
     #[serde(default)]
     pub skills_from_library: bool,
+    /// Whether the weekly pass that turns repeats into rules is on.
+    #[serde(default)]
+    pub weekly_rules_enabled: bool,
     /// Each Space's pages in a folder of its own: `None` = not asked yet.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub space_folders: Option<bool>,

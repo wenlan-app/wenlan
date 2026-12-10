@@ -474,11 +474,9 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     let client = reqwest::blocking::Client::builder()
         .timeout(Duration::from_secs(2))
         .build()?;
-    let status = MenuItem::new(
-        wenlan_tray::status_text(healthy(&client, &host)),
-        false,
-        None,
-    );
+    // No health check before the icon exists: a slow daemon must not hold
+    // the icon back. The poll thread below reports health right away.
+    let status = MenuItem::new(wenlan_tray::CHECKING_TEXT, false, None);
     let open = MenuItem::with_id("open", "Open Wenlan", true, None);
     let quit = MenuItem::with_id("quit", "Quit Wenlan", true, None);
     menu.append_items(&[&status, &open, &quit])?;
@@ -490,15 +488,17 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(any(target_os = "macos", target_os = "windows"))]
     let mut tray_panel: Option<panel::TrayPanel> = None;
     #[cfg(any(target_os = "macos", target_os = "windows"))]
-    let mut last_health = healthy(&client, &host);
+    let mut last_health = false;
     let quitting = Arc::new(AtomicBool::new(false));
     let poll_quitting = Arc::clone(&quitting);
     let proxy = event_loop.create_proxy();
     let poll_root = root.clone();
     let poll_host = host.clone();
+    let owned_by_daemon = wenlan_tray::owned_by_daemon();
     #[cfg(any(target_os = "macos", target_os = "windows"))]
     let panel_proxy = event_loop.create_proxy();
     std::thread::spawn(move || {
+        let mut missed = wenlan_tray::MissedHealth::default();
         loop {
             // No break: an Exit dropped while a Quit was stopping Wenlan is
             // sent again on the next round if that Quit failed. The loop ends
@@ -510,6 +510,15 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                 return;
             }
             let healthy = healthy(&client, &poll_host);
+            // A daemon that crashed cannot stop its icon; the icon goes when
+            // the daemon has stayed away. The daemon starts a new one if it
+            // comes back.
+            if missed.observe(healthy, owned_by_daemon)
+                && !poll_quitting.load(Ordering::SeqCst)
+                && proxy.send_event(Message::Exit).is_err()
+            {
+                return;
+            }
             if proxy.send_event(Message::Tick(healthy)).is_err() {
                 return;
             }

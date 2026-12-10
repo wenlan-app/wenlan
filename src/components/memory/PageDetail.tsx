@@ -180,6 +180,8 @@ interface PageDetailProps {
   onOpenReview?: (itemId?: string) => void;
   onDismissAttachedPageNotice?: () => void;
   onPageLoaded?: (page: Pick<Page, "id" | "status" | "title">) => void;
+  /** The page could not be loaded, so its tab can stop waiting for a name. */
+  onPageLoadFailed?: (pageId: string) => void;
   onSavePendingChange?: (pending: boolean) => void;
   onEditDirtyChange?: (dirty: boolean) => void;
   onRegisterFlush?: (flush: (() => Promise<boolean>) | null) => void;
@@ -343,6 +345,7 @@ export default function PageDetail({
   onOpenReview,
   onDismissAttachedPageNotice,
   onPageLoaded,
+  onPageLoadFailed,
   onSavePendingChange,
   onEditDirtyChange,
   onRegisterFlush,
@@ -2287,6 +2290,8 @@ export default function PageDetail({
     };
   }, [actionMenuOpen]);
 
+  useEffect(() => { if (pageLoadFailed && !page) onPageLoadFailed?.(pageId); }, [pageLoadFailed, page == null, pageId, onPageLoadFailed]);
+
   if (isLoading && !page) return null;
 
   if (pageLoadFailed && !page) {
@@ -3082,6 +3087,7 @@ export default function PageDetail({
             actions: basisActions,
             onEditToConfirm: startConfirmEdit,
             onUpdateFromSources: () => { void requestStoredPageAction("redistill"); },
+            canUpdateFromSources: canUpdateFromSources && page.status === "active",
             updateFromSourcesDisabled: !canUpdateFromSources || storedActionBlocked || redistillMutation.isPending,
           }}
           codeBasis={{ actions: codeBasisActions, onEditToConfirm: startCodeConfirmEdit }}

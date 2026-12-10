@@ -21,6 +21,7 @@ export const enSourceContainer = {
   "notChecked": "Not checked yet",
   "folderChecks": "Checked for changes about every 30 seconds.",
   "importedOnce": "Later changes wait until you Refresh.",
+  "fileChecks": "Checked for changes about every 30 seconds.",
   "followChanges": "Keep in sync",
   "followFailed": "Could not change this setting.",
   "oneWay": "Wenlan reads files from this location. Changes in Wenlan are not written back to the source files.",
@@ -80,6 +81,11 @@ export const enSourceContainer = {
   "loading": "Loading folder…",
   "containerList": "Folder contents",
   "fileType": "File",
+  "rowFiles_one": "{{n}} file",
+  "rowFiles_other": "{{n}} files",
+  "rowMemories_one": "{{n}} memory",
+  "rowMemories_other": "{{n}} memories",
+  "rowSyncing": "Syncing…",
 } as const;
 
 type SourceContainerMessages = Record<keyof typeof enSourceContainer, string>;
@@ -106,6 +112,7 @@ export const hantSourceContainer: SourceContainerMessages = {
   "notChecked": "尚未檢查",
   "folderChecks": "此資料夾約每 30 秒檢查一次變更。",
   "importedOnce": "之後的變更，按「重新整理」才會讀入。",
+  "fileChecks": "此檔案約每 30 秒檢查一次變更。",
   "followChanges": "持續同步",
   "followFailed": "無法變更此設定。",
   "oneWay": "Wenlan 會讀取此位置的檔案。你在 Wenlan 中的變更不會寫回來源檔案。",
@@ -165,6 +172,11 @@ export const hantSourceContainer: SourceContainerMessages = {
   "loading": "正在載入資料夾…",
   "containerList": "資料夾內容",
   "fileType": "檔案",
+  "rowFiles_one": "{{n}} 個檔案",
+  "rowFiles_other": "{{n}} 個檔案",
+  "rowMemories_one": "{{n}} 則記憶",
+  "rowMemories_other": "{{n}} 則記憶",
+  "rowSyncing": "同步中…",
 };
 
 export const hansSourceContainer: SourceContainerMessages = {
@@ -189,6 +201,7 @@ export const hansSourceContainer: SourceContainerMessages = {
   "notChecked": "尚未检查",
   "folderChecks": "此文件夹约每 30 秒检查一次更改。",
   "importedOnce": "之后的更改，点「刷新」才会读入。",
+  "fileChecks": "此文件约每 30 秒检查一次更改。",
   "followChanges": "持续同步",
   "followFailed": "无法更改此设置。",
   "oneWay": "Wenlan 会读取此位置的文件。你在 Wenlan 中的更改不会写回源文件。",
@@ -248,4 +261,9 @@ export const hansSourceContainer: SourceContainerMessages = {
   "loading": "正在加载文件夹…",
   "containerList": "文件夹内容",
   "fileType": "文件",
+  "rowFiles_one": "{{n}} 个文件",
+  "rowFiles_other": "{{n}} 个文件",
+  "rowMemories_one": "{{n}} 条记忆",
+  "rowMemories_other": "{{n}} 条记忆",
+  "rowSyncing": "同步中…",
 };

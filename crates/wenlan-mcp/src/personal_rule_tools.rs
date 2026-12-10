@@ -363,7 +363,11 @@ impl WenlanMcpServer {
             .post::<_, PersonalRuleShow>("/api/rules/personal/show", &request)
             .await
         {
-            Ok(value) => query_success(value),
+            Ok(value) => {
+                let mut result = query_success(value)?;
+                self.add_applied_changes(&mut result).await;
+                Ok(result)
+            }
             // Avoid relaying daemon response text, which could contain rule
             // contents or credential-shaped text.
             Err(error) => Ok(CallToolResult::error(vec![
@@ -372,6 +376,22 @@ impl WenlanMcpServer {
                     "Wenlan could not read that personal-rules layer. No rule text was returned.",
                 )),
             ])),
+        }
+    }
+
+    /// "Changes Wenlan made": the rules it added or took out by itself, so the
+    /// AI tool does not treat them as the person's own words (UX-SKILL-51).
+    /// Best effort: a read that cannot list them still returns the rules.
+    async fn add_applied_changes(&self, result: &mut CallToolResult) {
+        let Ok(changes) = self
+            .client
+            .get::<wenlan_types::rulesync::AppliedChanges>("/api/rules/personal/applied")
+            .await
+        else {
+            return;
+        };
+        if let Some(text) = applied_changes_text(&changes) {
+            result.content.push(rmcp::model::ContentBlock::text(text));
         }
     }
 
@@ -1379,6 +1399,124 @@ mod tests {
                 serde_json::json!({"layer": value}),
             );
             assert!(parsed.is_ok(), "{value}");
+        }
+    }
+}
+
+/// The note listing what Wenlan changed by itself, with no Undo (an AI tool
+/// cannot undo it); `None` when there is nothing to say.
+pub(crate) fn applied_changes_text(
+    changes: &wenlan_types::rulesync::AppliedChanges,
+) -> Option<String> {
+    use wenlan_types::rulesync::AppliedChangeKind;
+    let done: Vec<_> = changes
+        .changes
+        .iter()
+        .filter(|line| !line.waiting)
+        .collect();
+    if done.is_empty() {
+        return None;
+    }
+    let mut out = String::from("Changes Wenlan made:");
+    for line in done {
+        let rules = if line.count == 1 { "rule" } else { "rules" };
+        let what = if let Some(words) = line.from.weekly_line() {
+            // The weekly pass is said in plain words, with no number.
+            words.to_owned()
+        } else {
+            match line.kind {
+                AppliedChangeKind::Added => {
+                    format!("{} {rules} added from the person's pages", line.count)
+                }
+                AppliedChangeKind::TakenOut => {
+                    format!(
+                        "{} {rules} taken out of the person's tools: no evidence",
+                        line.count
+                    )
+                }
+            }
+        };
+        out.push_str(&format!("\n- {what}"));
+        for text in &line.texts {
+            out.push_str(&format!("\n  - {}", text.trim()));
+        }
+        // The id sits only in the command, never in the sentence above.
+        out.push_str(&format!(
+            "\n  To undo, the person can press Undo in Wenlan or run `wenlan rules review {} undo`.",
+            line.id
+        ));
+    }
+    Some(out)
+}
+
+#[cfg(test)]
+mod applied_tests {
+    use super::*;
+    use wenlan_types::rulesync::{AppliedChangeKind, AppliedChangeLine, AppliedChanges};
+
+    fn line(kind: AppliedChangeKind, texts: &[&str], waiting: bool) -> AppliedChangeLine {
+        AppliedChangeLine {
+            id: "c0ffee".into(),
+            kind,
+            from: Default::default(),
+            count: texts.len(),
+            at: 1,
+            waiting,
+            texts: texts.iter().map(|t| t.to_string()).collect(),
+        }
+    }
+
+    /// UX-SKILL-51: `read_personal_rules` lists what Wenlan changed, with the
+    /// next step, and says nothing when there is nothing.
+    #[test]
+    fn ux_skill_51_read_personal_rules_lists_changes_wenlan_made() {
+        assert_eq!(applied_changes_text(&AppliedChanges::default()), None);
+        let text = applied_changes_text(&AppliedChanges {
+            changes: vec![
+                line(AppliedChangeKind::Added, &["Check the build."], false),
+                line(AppliedChangeKind::TakenOut, &["Say hi."], false),
+                line(AppliedChangeKind::Added, &["Held back."], true),
+            ],
+            ..Default::default()
+        })
+        .unwrap();
+        assert!(text.starts_with("Changes Wenlan made:"), "{text}");
+        assert!(text.contains("1 rule added from the person's pages\n  - Check the build."));
+        assert!(text.contains("1 rule taken out of the person's tools: no evidence"));
+        assert!(!text.contains("Held back."), "{text}");
+        assert!(
+            text.contains("1 rule added from the person's pages\n  - Check the build.\n  To undo, the person can press Undo in Wenlan or run `wenlan rules review c0ffee undo`.")
+        );
+        // The summary sentence carries no id.
+        assert!(!text
+            .lines()
+            .any(|line| line.starts_with("- ") && line.contains("c0ffee")));
+    }
+
+    /// UX-SKILL-54: a change of the weekly pass is said in plain words, with
+    /// no number, and still lists its rules and the way to undo it.
+    #[test]
+    fn ux_skill_54_weekly_changes_are_said_without_a_number() {
+        for from in [
+            wenlan_types::rulesync::AppliedChangeFrom::WeeklyPreferences,
+            wenlan_types::rulesync::AppliedChangeFrom::WeeklyLessons,
+        ] {
+            let mut weekly = line(
+                AppliedChangeKind::Added,
+                &["Keep replies short.", "Use pnpm."],
+                false,
+            );
+            weekly.from = from;
+            let text = applied_changes_text(&AppliedChanges {
+                changes: vec![weekly],
+                ..Default::default()
+            })
+            .unwrap();
+            let first = text.lines().nth(1).unwrap();
+            assert!(!first.chars().any(|c| c.is_ascii_digit()), "{first}");
+            assert!(first.contains("more than once"), "{first}");
+            assert!(text.contains("  - Keep replies short."), "{text}");
+            assert!(text.contains("wenlan rules review c0ffee undo"), "{text}");
         }
     }
 }

@@ -2658,7 +2658,16 @@ class NativePlatformContractTests(unittest.TestCase):
         start = source.split("pub fn start_registered(", 1)[1].split("pub fn is_installed", 1)[0]
         self.assertLess(start.index("verify_registered_stopped()?"), start.index("run_schtasks("))
         stop = source.split("async fn stop()", 1)[1].split("pub async fn restart()", 1)[0]
-        self.assertLess(stop.index("verify_registered_stopped()?"), stop.index("write_autostart_off_marker()?"))
+        # The stays-off marker is written before the daemon is asked to shut
+        # down, so it cannot follow verify_registered_stopped(), which refuses
+        # while the job still runs. The icon's Quit item runs `wenlan stop` in
+        # the daemon's own systemd group on Linux, and systemd may end that
+        # group the moment the daemon exits. What the order still guards:
+        # ownership is proven before any change, the stop is proven stopped,
+        # and a stop that is refused or not proven gives the marker back.
+        self.assertLess(stop.index("verify_registered_root()?"), stop.index("write_autostart_off_marker()?"))
+        self.assertLess(stop.index("write_autostart_off_marker()?"), stop.index("verify_registered_stopped()?"))
+        self.assertIn("remove_autostart_off_marker()", stop)
 
     def test_native_behavior_lane_is_required_on_all_supported_host_families(self) -> None:
         root = Path(__file__).resolve().parents[1]

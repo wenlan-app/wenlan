@@ -16,7 +16,10 @@ Cy's AI tool     ──┘   /team/v1, /mcp  └── team-spaces/<Space>/
 - **Team-library members** read published pages live from the team server. They
   see those pages in their app right after joining; they do not wait for a sync
   loop or keep a writable copy locally. The library is read-only for pages.
-  Members cannot propose team rules from the CLI or app yet; the owner adds them.
+  A member who may read a team Rules page can offer a change to it; the owner
+  accepts it or says not now (see *Team rules*, below). A member offers from
+  their terminal (`wenlan team rules offer`) or their AI tool
+  (`offer_team_rule_change`); offering from the app comes in a later step.
 - **AI-tool-only members** (no Wenlan installed) open their invite link in a
   browser. It shows the server address and setup for Claude Code, Codex and
   Cursor. What their AI tool changes is recorded as theirs ("Cy's AI tool").
@@ -40,7 +43,10 @@ It serves only:
 | `GET /team/v1/me` | who the key belongs to and their Spaces |
 | `/team/v1/admin…` | the owner only (403 for anyone else): the team's people, name, invites and new Spaces, for an owner who manages a server nobody sits at from their own computer |
 | `GET /team/v1/spaces/{space}/files`, `…/file?path=` | the Space's page versions |
-| `PUT /team/v1/spaces/{space}/versions/{page}/{sha}.wlv` | refused for members once the team library is on; Rules proposals still go through |
+| `GET /team/v1/library/rules` | the team's approved Rules pages the member can read, and where each of their own offers stands |
+| `POST /team/v1/library/rules/offers` | a member offers new text for one of those Rules pages; it waits for the owner |
+| `POST /team/v1/library/rules/offers/{id}/withdraw` | a member takes back their own offer still waiting |
+| `PUT /team/v1/spaces/{space}/versions/{page}/{sha}.wlv` | refused for members once the team library is on; Rules proposals for a hosted Space still go through (the older way; team-library members offer changes with the route above) |
 | `/mcp`, `/mcp/{space}` | MCP for AI tools, pinned to that Space |
 | `/app`, `/auth/…`, `/team/v1/account/…` | with sign-in on (see *Sign in with Google or GitHub*): the team's pages in a browser, signing in, a member's own AI tools |
 
@@ -48,7 +54,12 @@ Every request except `/health`, `/join` and signing in needs a member key
 (`Authorization: Bearer <key>`) or, in a browser, a signed-in session.
 A member can only see the Spaces given to them and can read the published pages
 the team library opens to them. Page uploads through the legacy versions route
-are refused once the team library is on; Rules proposals still go through.
+are refused once the team library is on; Rules proposals for a hosted Space
+still go through. Team-library members offer Rules changes through
+`/team/v1/library/rules/offers` instead. A member key may change nothing in
+the team library except sending those offers and taking one back; every
+other team-library change needs a person's signed-in browser session, and an
+AI tool's own key reaches no team-library route.
 The daemon's own routes (settings, other Spaces, memories, shutdown) are never
 served on the team listener.
 
@@ -278,6 +289,51 @@ it applies: everywhere, or one project and whether this computer has that
 project's repository. On the computer that hosts the team it says so and
 points to `wenlan team rules shared`, since the host receives nothing from
 its own team.
+
+A member can offer a change to a team Rules page they can read (read access
+is enough): the team-wide page with access to the whole team library, a
+team Space's page with access to that Space
+(`POST /team/v1/library/rules/offers` with the Space, the page's version
+they read, and the whole new text). Nothing changes until the team's owner
+accepts it. The server refuses, and writes nothing, when the page is not
+there or the member may not read it (the same "not found" for both), when
+the page's Rules changed since that version (it answers the version now),
+when the text is already the Rules (empty text on a page with no Rules yet
+counts), when a line looks like a password or key, when the change is larger
+than a team Rules page may be (make it shorter), or when part of the page is
+not on the team server yet (try again in a minute). Offering the same text again answers the same offer; a newer offer by
+the same member on the same page replaces their earlier one still waiting.
+A member's own key may send an offer and take one back, and so may their
+signed-in browser session on the team's web page (see *Sign in with Google
+or GitHub*), which always counts as the person. A member key may send
+nothing else to the team library. An offer sent with the member key may say
+the member's AI tool wrote it (`by_ai_tool`); the owner then sees "Amy's AI
+tool offers a change". That label is the member's own word, not a proof, and
+the offer still changes nothing until the owner accepts it. An AI tool's own
+key (one made with `wenlan team keys`) is refused.
+
+On the member's computer, `wenlan team rules offer --space NAME [--team
+NAME] FILE` sends the whole new text of a page (`everyone` for the team-wide
+page; `-` reads it from standard input), on the version that computer last
+received, and `wenlan team rules offer --withdraw ID` takes one back. The
+person's AI tool sends the same with the MCP tool `offer_team_rule_change`;
+it goes as their AI tool. When the page changed since, the computer reads
+the team's Rules once more and the refusal carries the text now, to redraft
+on. `wenlan team rules received` lists the member's own offers and where
+each stands. On the computer that hosts the team, change its Rules with
+`wenlan team rules propose` instead; that computer can still offer changes
+to another team it is a member of.
+The member takes back an offer still waiting with
+`POST /team/v1/library/rules/offers/{id}/withdraw`, and sees where each of
+their offers stands (waiting, accepted, not now, or out of date) in
+`GET /team/v1/library/rules`.
+
+On the host, `wenlan team rules proposals` lists each waiting change: who
+offers it and where ("Amy offers a change to Everywhere"), each group of
+rules it changes, before and after, and when the team's Rules changed after
+it was offered, that it can no longer be accepted ("choose Not now and ask
+Amy to offer again"). `wenlan team rules proposals decide ID --accept` makes
+it the Rules; `--not-now` sets it aside and leaves the Rules as they are.
 
 Where the received Rules go on a teammate's computer:
 

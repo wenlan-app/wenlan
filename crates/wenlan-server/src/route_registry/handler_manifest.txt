@@ -391,6 +391,8 @@ main|put|/api/team/rules/everywhere|wenlan_server::team_routes::rules::everywher
 main|get|/api/team/rules/shared|wenlan_server::team_routes::rules::shared
 main|post|/api/team/rules/share|wenlan_server::team_routes::rules::share
 main|post|/api/team/rules/unshare|wenlan_server::team_routes::rules::unshare
+main|post|/api/team/rules/offer|wenlan_server::team_routes::rules::offer
+main|post|/api/team/rules/offer/{id}/withdraw|wenlan_server::team_routes::rules::withdraw_offer
 main|post|/api/team/rules/proposals|wenlan_server::team_routes::rules::proposals
 main|post|/api/team/rules/proposals/{id}/decision|wenlan_server::team_routes::rules::decide
 main|post|/api/team/rules/propose|wenlan_server::team_routes::rules::propose
@@ -432,6 +434,8 @@ main|get|/api/rules/personal/plan/{id}|wenlan_server::rulesync_routes::personal_
 main|post|/api/rules/personal/apply|wenlan_server::rulesync_routes::personal_rules::apply
 main|get|/api/rules/personal/ai-tool/waiting|wenlan_server::rulesync_routes::personal_rules::ai_tool::waiting
 main|post|/api/rules/personal/ai-tool/answer|wenlan_server::rulesync_routes::personal_rules::ai_tool::answer
+main|get|/api/rules/personal/applied|wenlan_server::rulesync_routes::personal_rules::applied::list
+main|post|/api/rules/personal/applied/{id}/undo|wenlan_server::rulesync_routes::personal_rules::applied::undo
 main|get|/api/rules/personal/history|wenlan_server::rulesync_routes::personal_rules::history
 main|get|/api/rules/personal/history/{id}|wenlan_server::rulesync_routes::personal_rules::history_version
 main|post|/api/rules/personal/history/{id}/propose|wenlan_server::rulesync_routes::personal_rules::propose_restore
@@ -475,6 +479,7 @@ main|post|/api/skills/registry/share/undo|wenlan_server::skill_registry_routes::
 main|post|/api/skills/registry/share/dismiss|wenlan_server::skill_registry_routes::handle_registry_share_dismiss
 main|post|/api/skills/registry/install|wenlan_server::skill_registry_routes::handle_registry_install
 main|post|/api/skills/registry/remove|wenlan_server::skill_registry_routes::handle_registry_remove
+main|post|/api/skills/registry/remove/preview|wenlan_server::skill_registry_routes::handle_registry_remove_preview
 main|post|/api/person/browser-pass|wenlan_server::person_key::handle_browser_pass
 main|get|/api/person/here|wenlan_server::person_key::handle_person_here
 main|get|/api/remote-link/status|wenlan_server::remote_link_routes::status

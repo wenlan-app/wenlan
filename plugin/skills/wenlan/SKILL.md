@@ -52,7 +52,7 @@ Match the request to one row. Old command words count as their row.
 | Look something up | recall | `/wenlan 我們上次怎麼決定資料庫` |
 | Catch up on the project | brief | `/wenlan 上次做到哪`, `/wenlan where did I leave off?` |
 | Start a team on this computer, invite someone, join with an invite link, see or leave a team | team: follow [references/team.md](references/team.md) | `/wenlan 邀請 Amy 加入團隊`, `/wenlan join this team: <link>`, `/wenlan team` |
-| End the session | handoff | `/wenlan 收工`, `/wenlan wrap up`, `/wenlan handoff` |
+| Hand off, only when the person asks | handoff | `/wenlan 收工`, `/wenlan wrap up`, `/wenlan handoff` |
 | What Wenlan can do, where data lives, how to read pages without the app | answer from "Reference" below | `/wenlan help`, `/wenlan 資料存在哪` |
 
 Rules:

@@ -73,6 +73,20 @@ beforeEach(async () => {
 });
 
 describe("UX-SKILL-42: the Skills page", () => {
+  it("ux_skill_42_builtin_skill_origin_names_wenlan", async () => {
+    const owner = createOwnerRulesFixture();
+    mountTab("hooks-setup", async (command, args, clear) => {
+      const answer = await owner(command, args, clear);
+      if (command !== "rules_setup_held_skills") return answer;
+      const held = answer as { skills: { name: string; store?: string }[] };
+      return {
+        ...held,
+        skills: held.skills.map((skill) => skill.name === "hooks-setup" ? { ...skill, store: "builtin" } : skill),
+      };
+    });
+    expect(await screen.findByText("Installed from Wenlan.")).toBeInTheDocument();
+  });
+
   it("ux_skill_42_shared_count_matches_the_filtered_tiles_and_nonshared_tiles_name_the_reason", async () => {
     const owner = createOwnerRulesFixture();
     const reason = "Kept in Claude Code because the person chose to keep this tool's copy.";
@@ -92,6 +106,34 @@ describe("UX-SKILL-42: the Skills page", () => {
     expect(skillTiles().getAllByRole("button", { name: /^Open / })).toHaveLength(27);
     await userEvent.click(skillTiles().getByRole("button", { name: "All · 39" }));
     expect(within(openSkill("hooks-setup").closest("li") as HTMLElement).getByText(reason)).toBeInTheDocument();
+  });
+
+  it("ux_skill_42_daemon_shared_flag_wins_over_a_non_delivery_tool_filter", async () => {
+    const owner = createOwnerRulesFixture();
+    mount(async (command, args, clear) => {
+      if (command === "skills_installed") return [];
+      if (command === "skills_scan_local") return [];
+      const answer = await owner(command, args, clear);
+      if (command !== "rules_setup_held_skills") return answer;
+      return {
+        ...(answer as object),
+        tools: ["claudecode", "kimi-desktop"],
+        sharedCount: 1,
+        skills: [
+          { name: "custom-shared", description: "Shared everywhere.", store: "personal", scope: { kind: "every" }, shared: true, delivered: ["claudecode"] },
+          { name: "custom-kept", description: "Kept in one tool.", store: "personal", scope: { kind: "every" }, shared: false, reason: "Kept in Claude Code.", delivered: ["claudecode"] },
+        ],
+      };
+    });
+
+    await screen.findByRole("heading", { level: 1, name: /^Skills · \d+$/ });
+    await userEvent.click(skillTiles().getByRole("button", { name: "Shared · 1" }));
+    expect(skillTiles().getAllByRole("button", { name: /^Open / })).toHaveLength(1);
+    expect(openSkill("custom-shared")).toBeInTheDocument();
+    expect(skillTiles().queryByRole("button", { name: "Open custom-kept" })).toBeNull();
+
+    await userEvent.click(skillTiles().getByRole("button", { name: "All · 2" }));
+    expect(skillTiles().getByRole("button", { name: "Only some tools · 1" })).toBeInTheDocument();
   });
 
   it("ux_skill_42_auto_shared_line_offers_one_step_undo_and_remembers_keep_only", async () => {
@@ -798,7 +840,9 @@ describe("UX-SKILL-42: skills on this computer and a skill opened in place", () 
       if (!found) throw new Error("no line");
       return found;
     });
-    expect(within(quiet).queryByRole("button")).toBeNull();
+    // The tile still opens as a tab; only the press is not offered.
+    expect(within(quiet).queryByRole("button", { name: /^Use .* in all tools$/ })).toBeNull();
+    expect(within(quiet).getByRole("button", { name: "Open remotion-best-practices" })).toBeInTheDocument();
   });
 
   it("UX-SKILL-42: when Wenlan cannot see the tools' folders, the press says only that the skill is in Wenlan", async () => {
@@ -821,8 +865,8 @@ describe("UX-SKILL-42: skills on this computer and a skill opened in place", () 
     });
     const row = await localLine("last30days");
     expect(row).toHaveTextContent(/Only in Claude Code · too large|Too large for Wenlan/);
-    expect(within(row).queryByRole("button")).toBeNull();
-    expect(within(await localLine("remotion-best-practices")).getByRole("button")).toBeInTheDocument();
+    expect(within(row).queryByRole("button", { name: /^Use .* in all tools$/ })).toBeNull();
+    expect(within(await localLine("remotion-best-practices")).getByRole("button", { name: "Use remotion-best-practices in all tools" })).toBeInTheDocument();
   });
 
   it("UX-SKILL-12, UX-SKILL-42: a skill refused for size says why and is not offered again; another refusal is named", async () => {
@@ -836,7 +880,7 @@ describe("UX-SKILL-42: skills on this computer and a skill opened in place", () 
     await userEvent.click(within(large).getByRole("button", { name: "Use last30days in all tools" }));
     expect(await within(large).findByText("last30days is too large for Wenlan, so it stays only in this tool.")).toBeInTheDocument();
     expect(large).not.toHaveTextContent("65536");
-    expect(within(large).queryByRole("button")).toBeNull();
+    expect(within(large).queryByRole("button", { name: /^Use .* in all tools$/ })).toBeNull();
     const other = await localLine("remotion-best-practices");
     await userEvent.click(within(other).getByRole("button", { name: "Use remotion-best-practices in all tools" }));
     expect(await within(other).findByText("Couldn’t add remotion-best-practices to your other tools.")).toBeInTheDocument();
@@ -884,8 +928,8 @@ describe("UX-SKILL-42: skills on this computer and a skill opened in place", () 
     expect(tab.querySelector("pre")).toBeNull();
     expect(tab).not.toHaveTextContent(/^---|name: orca-cli|# orca-cli|\*\*/m);
     expect(tab).toHaveTextContent("It has 1 more file.");
-    // A skill from the tools has no Remove here; nothing was downloaded to show it.
-    expect(within(tab).queryByRole("button", { name: "Remove" })).toBeNull();
+    // A skill taken in from the tools has Remove too (UX-SKILL-42); nothing was downloaded to show it.
+    expect(within(tab).getByRole("button", { name: "Remove" })).toBeInTheDocument();
     expect(calls("rules_setup_read_held_skill")).toEqual([["rules_setup_read_held_skill", { name: "orca-cli" }]]);
     // No panel: nothing to close. Opening it puts it under Recent (UX-FIND-4).
     expect(screen.queryByRole("button", { name: "Close" })).toBeNull();
@@ -901,12 +945,18 @@ describe("UX-SKILL-42: skills on this computer and a skill opened in place", () 
   });
 
   it("UX-SKILL-42: an installed skill opens with the person's additions and Remove, which asks first", async () => {
-    mountTab("frontend-design");
+    const owner = createOwnerRulesFixture();
+    mountTab("frontend-design", (command, args, clear) => {
+      if (command === "skills_remove_preview") throw new Error("This managed registry skill does not use a folder preflight.");
+      return owner(command, args, clear);
+    });
     const detail = (await screen.findByRole("heading", { level: 1, name: "frontend-design" })).closest(".tile-tab") as HTMLElement;
     expect(await within(detail).findByText("Installed from anthropics/skills.")).toBeInTheDocument();
     expect(within(detail).getByRole("textbox")).toBeInTheDocument();
     await userEvent.click(within(detail).getByRole("button", { name: "Remove" }));
-    await waitFor(() => expect(mock).toHaveBeenCalledWith("skills_remove", { name: "frontend-design" }));
+    await waitFor(() => expect(mock).toHaveBeenCalledWith("skills_remove", { name: "frontend-design", shared: false }));
+    expect(mock.mock.calls.some(([command]) => command === "skills_remove_preview")).toBe(false);
+    expect(mock.mock.calls.some(([command]) => command === "skills_remove_preview")).toBe(false);
   });
 
   it("UX-SKILL-13, UX-SKILL-42: a refused removal says why, and a reason Wenlan has no words for comes through as it is", async () => {

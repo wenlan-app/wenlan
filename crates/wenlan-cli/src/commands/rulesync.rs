@@ -11,11 +11,12 @@ use clap::{Subcommand, ValueEnum};
 use serde::Serialize;
 use wenlan_core::{rulesync_personal, skill_registry::printable};
 use wenlan_types::rulesync::{
-    AdoptPreviewRequest, AdoptRequest, AdoptionPlan, AdoptionSkillOutcome, PullbackAction,
-    PullbackCard, PullbackDecision, PullbackKind, RulesReviewContent, RulesReviewItem,
-    RulesReviewList, RulesSetupCode, RulesSetupStatus, RulesSetupTool, RulesSyncReport,
-    RulesToolState, SharePreviewRequest, ShareRequest, SharingPlan, SkillUpdateStatus,
-    SkillUpstream, UseSharedAgainPreviewRequest, UseSharedAgainRequest, TO_REVIEW_COMMAND,
+    AdoptPreviewRequest, AdoptRequest, AdoptionPlan, AdoptionSkillOutcome, AppliedChangeKind,
+    AppliedChangeLine, PullbackAction, PullbackCard, PullbackDecision, PullbackKind,
+    RulesReviewContent, RulesReviewItem, RulesReviewList, RulesSetupCode, RulesSetupStatus,
+    RulesSetupTool, RulesSyncReport, RulesToolState, SharePreviewRequest, ShareRequest,
+    SharingPlan, SkillUpdateStatus, SkillUpstream, UseSharedAgainPreviewRequest,
+    UseSharedAgainRequest, TO_REVIEW_COMMAND,
 };
 use wenlan_types::rulesync_settings::{SettingsApplyRequest, SettingsPlan, SettingsPreviewRequest};
 use wenlan_types::skills::{RulesDeliveryState, ToolRulesDelivery};
@@ -375,6 +376,9 @@ async fn confirm_and_apply_personal_plan(
     request.with_also = answer == Some(PlanAnswer::Yes) && !plan.also_does.is_empty();
     let version = client.apply_personal_rule_plan(&request).await?;
     println!("Applied as personal rule version {}.", version.summary.id);
+    for line in &version.team {
+        println!("{}", one_line(line));
+    }
     print!(
         "{}",
         skipped_tools_block(&plan.skipped_after(!request.with_also))
@@ -520,7 +524,10 @@ fn shared_edit_answer(
     output: &mut dyn io::Write,
     layer_name: &str,
 ) -> Result<Option<bool>> {
-    write!(output, "Send this edit to {layer_name} for review? Type yes to send, no to discard it (the next sync puts the approved lines back), or press Enter to decide later: ")?;
+    write!(
+        output,
+        "Send this edit to {layer_name} for review? Type yes to send, no to discard it (the next sync puts the approved lines back), or press Enter to decide later: "
+    )?;
     output.flush()?;
     let mut answer = String::new();
     input.read_line(&mut answer)?;
@@ -839,6 +846,12 @@ fn personal_rule_version(version: &wenlan_types::personal_rules::PersonalRuleVer
     output
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum WeeklyState {
+    On,
+    Off,
+}
+
 #[derive(Debug, Subcommand)]
 pub enum RulesSetupCmd {
     /// Confirm or decline edits to team and project rule sections.
@@ -847,6 +860,13 @@ pub enum RulesSetupCmd {
     On,
     /// Turn off personal tool sync without restoring files.
     Off,
+    /// Learn from the week: once a week, at night, what you told your tools
+    /// more than once becomes a rule. Wenlan tells you after, with Undo.
+    /// With no answer it says whether this is on.
+    Weekly {
+        #[arg(value_enum)]
+        state: Option<WeeklyState>,
+    },
     /// Bring in your personal AI-tool setup and preview the changes.
     Adopt {
         /// Preview the changes, or list the installed files while offline.
@@ -931,28 +951,41 @@ pub enum ReviewAction {
     ToolOnly,
     /// Use the change in all tools (`update` for an AI tool's change to a
     /// skill Wenlan holds).
-    #[value(alias = "update")]
+    #[value(aliases = ["update", "newer"])]
     AllTools,
     /// Leave this out (`skip` for a skill's new version, `leave-out` for an
     /// AI tool's change to a skill Wenlan holds).
-    #[value(hide = true, aliases = ["skip", "leave-out"])]
+    #[value(hide = true, aliases = ["skip", "leave-out", "keep"])]
     Dismiss,
     /// Put the tool back to the earlier version (`put-back` for a removed
     /// file, or to put the shared rules back in a file).
     #[value(alias = "put-back")]
     Revert,
+    /// Take back a change Wenlan made by itself (UX-SKILL-51).
+    Undo,
+    /// `spaces` only: say yes to the new rules of one Space.
+    Accept,
+    /// `spaces` only: say yes for the whole library.
+    AcceptAll,
+    /// `spaces` only: leave the new rules out.
+    No,
 }
 
-impl From<ReviewAction> for PullbackAction {
-    fn from(action: ReviewAction) -> Self {
-        match action {
-            ReviewAction::ToolOnly => Self::ToolOnly,
-            ReviewAction::AllTools => Self::AllTools,
-            ReviewAction::Dismiss => Self::Dismiss,
-            ReviewAction::Revert => Self::Revert,
+impl ReviewAction {
+    /// The answer for an item that waits for one, when this word is one.
+    fn pullback(self) -> Option<PullbackAction> {
+        match self {
+            Self::ToolOnly => Some(PullbackAction::ToolOnly),
+            Self::AllTools => Some(PullbackAction::AllTools),
+            Self::Dismiss => Some(PullbackAction::Dismiss),
+            Self::Revert => Some(PullbackAction::Revert),
+            Self::Undo | Self::Accept | Self::AcceptAll | Self::No => None,
         }
     }
 }
+
+/// The word `spaces` stands for in `wenlan rules review spaces <answer>`.
+const SPACES_ID: &str = "spaces";
 
 pub async fn run(
     command: &RulesSetupCmd,
@@ -982,8 +1015,28 @@ async fn run_inner(
     explicit_session: Option<&str>,
 ) -> Result<()> {
     let session = wenlan_types::session_context::resolve_session_from_env(explicit_session);
+    if let RulesSetupCmd::Weekly { state } = command {
+        let client =
+            WenlanClient::for_local_rules_with_identity(agent_name, session.session.as_ref())?;
+        if let Some(state) = state {
+            ensure!(
+                agent_name.is_none() && session.session.is_none(),
+                "Only you can change this. Run it from your own terminal outside an AI session."
+            );
+            client
+                .set_weekly_rules(*state == WeeklyState::On)
+                .await
+                .map_err(terminal_error)?;
+        }
+        let on = client.weekly_rules().await.map_err(terminal_error)?;
+        println!("{}", weekly_state_line(on));
+        return Ok(());
+    }
     if matches!(command, RulesSetupCmd::On | RulesSetupCmd::Off) {
-        ensure!(agent_name.is_none() && session.session.is_none(), "Only you can change your personal tool setup. Run this from your own terminal outside an AI session.");
+        ensure!(
+            agent_name.is_none() && session.session.is_none(),
+            "Only you can change your personal tool setup. Run this from your own terminal outside an AI session."
+        );
         let on = matches!(command, RulesSetupCmd::On);
         rulesync_personal::set_enabled(on)?;
         println!("Tool sync is {}.", if on { "on" } else { "off" });
@@ -1065,15 +1118,23 @@ async fn run_inner(
     if matches!(command, RulesSetupCmd::Adopt { confirm: None, .. })
         && (agent_name.is_some() || session.session.is_some())
     {
-        bail!("Only you can change your personal tool setup. Run this from your own terminal outside an AI session. From an AI tool: show the person `wenlan rules adopt --dry-run`, and after they say yes run `wenlan rules adopt --confirm <plan id>`.");
+        bail!(
+            "Only you can change your personal tool setup. Run this from your own terminal outside an AI session. From an AI tool: show the person `wenlan rules adopt --dry-run`, and after they say yes run `wenlan rules adopt --confirm <plan id>`."
+        );
     }
     if matches!(command, RulesSetupCmd::Share { confirm: None, .. })
         && (agent_name.is_some() || session.session.is_some())
     {
-        bail!("Only you can change your personal tool setup. Run this from your own terminal outside an AI session. From an AI tool: show the person `wenlan rules share --dry-run`, and after they say yes run `wenlan rules share --confirm <plan id>`.");
+        bail!(
+            "Only you can change your personal tool setup. Run this from your own terminal outside an AI session. From an AI tool: show the person `wenlan rules share --dry-run`, and after they say yes run `wenlan rules share --confirm <plan id>`."
+        );
     }
     ensure!(
-        confirmed_adopt || matches!(command, RulesSetupCmd::Status { .. } | RulesSetupCmd::Review { id: None, .. })
+        confirmed_adopt
+            || matches!(
+                command,
+                RulesSetupCmd::Status { .. } | RulesSetupCmd::Review { id: None, .. }
+            )
             || (agent_name.is_none() && session.session.is_none()),
         "Only you can change your personal tool setup. Run this from your own terminal outside an AI session."
     );
@@ -1095,6 +1156,7 @@ async fn run_inner(
     let report = match command {
         RulesSetupCmd::SharedEdits => unreachable!(),
         RulesSetupCmd::On | RulesSetupCmd::Off => unreachable!(),
+        RulesSetupCmd::Weekly { .. } => unreachable!(),
         RulesSetupCmd::UseSharedAgain { .. } => unreachable!(),
         RulesSetupCmd::Adopt {
             confirm: confirmed, ..
@@ -1104,7 +1166,10 @@ async fn run_inner(
             };
             let plan = client.preview_adoption_as_person(&expected).await?;
             if let Some(id) = confirmed {
-                ensure!(plan.plan_id == *id && !id.is_empty(), "The setup changed since that preview. Run `wenlan rules adopt --dry-run` again and show the person the new list.");
+                ensure!(
+                    plan.plan_id == *id && !id.is_empty(),
+                    "The setup changed since that preview. Run `wenlan rules adopt --dry-run` again and show the person the new list."
+                );
             } else {
                 // The person must see the same plan even with --quiet or --format json.
                 println!("{}", plan_for_a_person(&plan));
@@ -1210,8 +1275,10 @@ async fn run_inner(
             let review = client.rules_setup_review().await?;
             let Some(id) = id else {
                 let size = review_list_size(agent_name.is_some() || session.session.is_some());
+                // New rules from pages wait as one item, as in the web app.
+                let spaces = client.space_rules_suggestions().await.unwrap_or_default();
                 return show(format, quiet, &review, |review| {
-                    review_list_for_a_person(review, size)
+                    with_spaces_item(review_list_for_a_person(review, size), review, &spaces)
                 });
             };
             if let Some(line) = updated_line(&review, id).filter(|_| answer.is_none()) {
@@ -1267,6 +1334,41 @@ async fn run_inner(
                     )
                 });
             }
+            if id == SPACES_ID && review.items.iter().all(|item| !item.id.starts_with(id)) {
+                return answer_spaces(&client, format, quiet, *answer).await;
+            }
+            if let Some(line) = applied_line(&review, id) {
+                ensure!(
+                    matches!(answer, None | Some(ReviewAction::Undo)),
+                    "That change is already done. Take it back with `{TO_REVIEW_COMMAND} {} undo`.",
+                    one_line(&line.id)
+                );
+                if answer.is_none() {
+                    return show(format, quiet, &review.applied, |_| {
+                        format!(
+                            "{}\nTake it back with `{TO_REVIEW_COMMAND} {} undo`.\n",
+                            applied_result_line(line),
+                            one_line(&line.id)
+                        )
+                    });
+                }
+                let undone = client.undo_rules_applied(&line.id).await?;
+                return show(format, quiet, &undone, undone_message);
+            }
+            if let Some(line) = removed_line(&review, id).filter(|_| answer.is_none()) {
+                let tools = removed_from(&line.tools);
+                if !confirm(&format!("Put {} back in {tools}?", one_line(&line.name)))? {
+                    return Ok(());
+                }
+                let undone = client.undo_rules_skill_update(&line.id).await?;
+                return show(format, quiet, &undone, |undone| {
+                    format!(
+                        "Put {} back in {}.\n",
+                        one_line(&undone.name),
+                        removed_from(&undone.tools)
+                    )
+                });
+            }
             let tools = review.review_tools;
             let item = review_item(review.items, id)?;
             if shows_item_without_answer(
@@ -1283,7 +1385,17 @@ async fn run_inner(
                     review_items_with_limit(list, None)
                 });
             }
-            return match review_step(item, (*answer).map(Into::into), file.as_deref())? {
+            let answer = match answer {
+                None => None,
+                Some(word) => Some(word.pullback().with_context(|| {
+                    format!(
+                        "That answer is not for this item. Answer it with `{TO_REVIEW_COMMAND} {} <answer>`: {}.",
+                        one_line(&item.id),
+                        item_answers(&item)
+                    )
+                })?),
+            };
+            return match review_step(item, answer, file.as_deref())? {
                 ReviewStep::Plan(plan) => {
                     print!("{}", personal_rule_plan(&plan));
                     confirm_and_apply_personal_plan(&client, &plan).await
@@ -1443,6 +1555,149 @@ fn updated_line<'a>(
     (line.id == id || found.next().is_none()).then_some(line)
 }
 
+/// The change Wenlan made by itself that a person named, as [`updated_line`]
+/// finds an update. A change shown in the list is found by the start of its ID.
+fn applied_line<'a>(review: &'a RulesReviewList, id: &str) -> Option<&'a AppliedChangeLine> {
+    if id.is_empty() || review.items.iter().any(|item| item.id.starts_with(id)) {
+        return None;
+    }
+    let mut found = review.applied.iter().filter(|line| line.id.starts_with(id));
+    let line = found.next()?;
+    (line.id == id || found.next().is_none()).then_some(line)
+}
+
+/// `3 rules added from your pages`, `2 rules taken out of your tools: no evidence`.
+fn applied_result_line(line: &AppliedChangeLine) -> String {
+    // The weekly pass says what it did in plain words, with no number.
+    if let (Some(words), false) = (line.from.weekly_line(), line.waiting) {
+        return words.to_owned();
+    }
+    let rules = plural(line.count, "rule");
+    match (line.kind, line.waiting) {
+        (_, true) => format!("{rules} wait until a tool's rule file is reviewed"),
+        (AppliedChangeKind::Added, _) => format!("{rules} added from your pages"),
+        (AppliedChangeKind::TakenOut, _) => {
+            format!("{rules} taken out of your tools: no evidence")
+        }
+    }
+}
+
+/// What `wenlan rules weekly` says, in the app's words.
+fn weekly_state_line(on: bool) -> String {
+    if on {
+        "Learn from the week is on. Once a week, at night, what you told your tools more than once becomes a rule, and Wenlan tells you after, with Undo. Turn it off with `wenlan rules weekly off`.".to_owned()
+    } else {
+        "Learn from the week is off. Turn it on with `wenlan rules weekly on`.".to_owned()
+    }
+}
+
+fn applied_for_a_person(applied: &[AppliedChangeLine]) -> String {
+    let mut out = String::new();
+    for line in applied {
+        writeln!(
+            out,
+            "{}.  Undo: {TO_REVIEW_COMMAND} {} undo",
+            applied_result_line(line),
+            one_line(&line.id)
+        )
+        .unwrap();
+    }
+    out
+}
+
+/// What an Undo of a change Wenlan made says, in the web app's words.
+fn undone_message(undone: &wenlan_types::rulesync::AppliedChangeUndone) -> String {
+    let mut out = match undone.kind {
+        // Every line stayed: nothing was taken out, so it says nothing was.
+        AppliedChangeKind::Added if undone.count == 0 => String::new(),
+        AppliedChangeKind::Added => format!(
+            "Took {} out of your tools. Wenlan won't add {} again.\n",
+            plural(undone.count, "rule"),
+            if undone.count == 1 { "it" } else { "them" }
+        ),
+        AppliedChangeKind::TakenOut => format!(
+            "Put {} back in your tools. Wenlan won't take {} out again.\n",
+            plural(undone.count, "rule"),
+            if undone.count == 1 { "it" } else { "them" }
+        ),
+    };
+    if undone.kept > 0 {
+        out.push_str(&format!(
+            "{} stayed because {} yours now.\n",
+            plural(undone.kept, "rule"),
+            if undone.kept == 1 {
+                "it is"
+            } else {
+                "they are"
+            }
+        ));
+    }
+    out
+}
+
+/// `wenlan rules review spaces [accept-all|no]`: the new rules of each Space
+/// that waits, answered for the person at their own terminal.
+async fn answer_spaces(
+    client: &WenlanClient,
+    format: ResolvedFormat,
+    quiet: bool,
+    answer: Option<ReviewAction>,
+) -> Result<()> {
+    let spaces = client.space_rules_suggestions().await?;
+    let Some(answer) = answer else {
+        return show(format, quiet, &spaces, |spaces| {
+            if spaces.is_empty() {
+                return "No new rules from your pages wait for you.\n".to_string();
+            }
+            let mut out = String::new();
+            for space in spaces {
+                writeln!(
+                    out,
+                    "{}: {}",
+                    one_line(&space.space_name),
+                    plural(space.lines.len(), "new rule")
+                )
+                .unwrap();
+            }
+            out.push_str(&format!(
+                "Answer with `{TO_REVIEW_COMMAND} {SPACES_ID} accept-all` (all Spaces, now and later), `accept` (these, each Space on its own) or `no`.\n"
+            ));
+            out
+        });
+    };
+    if spaces.is_empty() {
+        // The library's one yes is recorded with the first Space it covers;
+        // with none waiting there is nothing to answer and nothing recorded.
+        return show(format, quiet, &0usize, |_| {
+            "Nothing is waiting for an answer, so nothing was accepted or recorded.\n".to_string()
+        });
+    }
+    let (accept, library) = match answer {
+        ReviewAction::AcceptAll => (true, true),
+        ReviewAction::Accept => (true, false),
+        ReviewAction::No => (false, false),
+        _ => bail!("Answer `{SPACES_ID}` with accept-all, accept or no."),
+    };
+    let mut done = 0;
+    for space in &spaces {
+        client
+            .answer_space_rules(&space.space_id, accept, library)
+            .await?;
+        done += 1;
+    }
+    show(format, quiet, &done, |done| {
+        format!(
+            "{} answered{}.\n",
+            plural(*done, "Space"),
+            if library {
+                " for the whole library"
+            } else {
+                ""
+            }
+        )
+    })
+}
+
 /// The tool edit Wenlan sent on by itself that a person named, as
 /// [`updated_line`] finds an update.
 fn sent_line<'a>(
@@ -1457,8 +1712,21 @@ fn sent_line<'a>(
     (line.id == id || found.next().is_none()).then_some(line)
 }
 
+/// The skill removal a person named, as [`updated_line`] finds an update.
+fn removed_line<'a>(
+    review: &'a RulesReviewList,
+    id: &str,
+) -> Option<&'a wenlan_types::rulesync::SkillRemovedLine> {
+    if id.is_empty() || review.items.iter().any(|item| item.id.starts_with(id)) {
+        return None;
+    }
+    let mut found = review.removed.iter().filter(|line| line.id.starts_with(id));
+    let line = found.next()?;
+    (line.id == id || found.next().is_none()).then_some(line)
+}
+
 /// `Codex`, `Codex and Cursor`, `Codex, Cursor and OpenCode`.
-fn tool_names(tools: &[String]) -> String {
+pub(super) fn tool_names(tools: &[String]) -> String {
     match tools {
         [] => "no tool".into(),
         [only] => one_line(only),
@@ -1624,6 +1892,10 @@ async fn answer_item(
         }
         RulesReviewContent::SkillProposal { proposal } => {
             let (choice, scope) = match action {
+                // The newer copy goes to the tools that hold the skill.
+                PullbackAction::AllTools if proposal.twin.is_some() => {
+                    (SkillReviewChoice::Accept, Some(proposal.scope))
+                }
                 PullbackAction::AllTools => {
                     (SkillReviewChoice::Accept, Some(SavedSkillScope::Shared))
                 }
@@ -1679,6 +1951,13 @@ fn answer_label(item: &RulesReviewItem, answer: PullbackAction) -> &'static str 
     // An AI tool's change to a skill Wenlan holds is an update to leave out,
     // the words its card uses (UX-SKILL-50).
     if let RulesReviewContent::SkillProposal { proposal } = &item.content {
+        if proposal.twin.is_some() {
+            match answer {
+                PullbackAction::AllTools => return "newer",
+                PullbackAction::Dismiss => return "keep",
+                _ => {}
+            }
+        }
         if super::skills::is_held_change(proposal) {
             match answer {
                 PullbackAction::AllTools => return "update",
@@ -1880,7 +2159,10 @@ async fn share_with_person(
     let expected = share_request(keep_rule)?;
     let plan = client.preview_share_as_person(&expected).await?;
     let include_keys = if let Some(id) = confirmed {
-        ensure!(plan.plan_id == id && !id.is_empty(), "The setup changed after the preview. Run `wenlan rules share --dry-run` again and show the person the new list.");
+        ensure!(
+            plan.plan_id == id && !id.is_empty(),
+            "The setup changed after the preview. Run `wenlan rules share --dry-run` again and show the person the new list."
+        );
         false
     } else {
         // The person must see the plan even with --quiet or --format json.
@@ -2412,11 +2694,11 @@ pub(super) async fn adopt_during_setup(format: ResolvedFormat) -> bool {
 }
 
 pub(super) async fn share_during_setup(details: bool, keep_rule: &[usize]) {
-    let result = async {
-        let client = WenlanClient::for_local_rules_with_identity(None, None)?;
-        share_with_person(&client, details, keep_rule, None, true).await
-    }
-    .await;
+    let client = WenlanClient::for_local_rules_with_identity(None, None);
+    let result = match &client {
+        Ok(client) => share_with_person(client, details, keep_rule, None, true).await,
+        Err(error) => Err(anyhow::anyhow!("{error:#}")),
+    };
     match result {
         Ok(ShareResult::Cancelled) => {
             println!("\nRun wenlan rules share to copy skills to your other tools.");
@@ -2430,8 +2712,18 @@ pub(super) async fn share_during_setup(details: bool, keep_rule: &[usize]) {
                     plural(report.blocked.len(), "item")
                 ));
             }
-            if !report.proposals.is_empty() {
-                let count = report.proposals.len();
+            // The count is what `wenlan rules review` lists, which also holds
+            // skills, settings and page rules, not only the edits in this report.
+            // If the list cannot be read, no number is better than another one.
+            let waiting = match &client {
+                Ok(client) => client
+                    .rules_setup_review()
+                    .await
+                    .ok()
+                    .map(|list| list.items.len()),
+                Err(_) => None,
+            };
+            if let Some(count) = waiting.filter(|count| *count > 0) {
                 text.push_str(&format!(
                     "{} {} review. Run `wenlan rules review`.\n",
                     plural(count, "item"),
@@ -2796,6 +3088,89 @@ fn sent_for_a_person(review: &RulesReviewList) -> String {
     out
 }
 
+/// The Spaces whose new rules wait, as one review item with the answers; they
+/// count as one item, like the Spaces row in the web app.
+fn with_spaces_item(
+    list: String,
+    review: &RulesReviewList,
+    spaces: &[wenlan_types::skills::SpaceRulesSuggestion],
+) -> String {
+    if spaces.is_empty() {
+        return list;
+    }
+    let names = spaces
+        .iter()
+        .map(|space| {
+            format!(
+                "{}: {}",
+                one_line(&space.space_name),
+                plural(space.lines.len(), "new rule")
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    let item = format!(
+        "\n{SPACES_ID}  New rules from your pages, in {}\n  {names}\n  Your answer is remembered for all Spaces.\n  `{TO_REVIEW_COMMAND} {SPACES_ID} accept-all` | `{TO_REVIEW_COMMAND} {SPACES_ID} no`\n",
+        plural(spaces.len(), "Space")
+    );
+    if review.items.is_empty() {
+        let rest = list.strip_prefix("Nothing to review.\n").unwrap_or(&list);
+        format!("To review\n{item}{rest}")
+    } else {
+        // Before the sections that follow the items ("Updated by itself"...).
+        let at = list
+            .find("\nUpdated by itself")
+            .or_else(|| list.find("\nSent to your other tools"))
+            .or_else(|| list.find("\nDone by Wenlan"))
+            .unwrap_or(list.len());
+        format!("{}{item}{}", &list[..at], &list[at..])
+    }
+}
+
+/// The skills the person removed lately: nothing to answer, each can be
+/// undone.
+fn removed_skills_for_a_person(review: &RulesReviewList) -> String {
+    let mut out = String::new();
+    if review.removed.is_empty() {
+        return out;
+    }
+    out.push_str("\nRemoved by you\n");
+    for line in &review.removed {
+        if line.recovery_pending {
+            writeln!(
+                out,
+                "  {} removal needs recovery; your files are preserved.  Retry Undo: {TO_REVIEW_COMMAND} {}",
+                one_line(&line.name),
+                one_line(&line.id)
+            )
+            .unwrap();
+        } else {
+            writeln!(
+                out,
+                "  {} removed from {}.  Undo: {TO_REVIEW_COMMAND} {}",
+                one_line(&line.name),
+                removed_from(&line.tools),
+                one_line(&line.id)
+            )
+            .unwrap();
+        }
+        for folder in &line.folders {
+            writeln!(out, "    {}", one_line(folder)).unwrap();
+        }
+    }
+    out
+}
+
+/// The tools a removal took a copy from; a skill with no tool copy left
+/// only Wenlan.
+fn removed_from(tools: &[String]) -> String {
+    if tools.is_empty() {
+        "Wenlan".into()
+    } else {
+        tool_names(tools)
+    }
+}
+
 fn review_for_a_person(review: &RulesReviewList) -> String {
     review_list_for_a_person(review, None)
 }
@@ -2804,7 +3179,17 @@ fn review_list_for_a_person(review: &RulesReviewList, size: Option<ReviewListSiz
     let mut out = review_items_with_limit(review, size);
     out.push_str(&updated_for_a_person(review));
     out.push_str(&sent_for_a_person(review));
+    out.push_str(&applied_section(&review.applied));
+    out.push_str(&removed_skills_for_a_person(review));
     out
+}
+
+fn applied_section(applied: &[AppliedChangeLine]) -> String {
+    if applied.is_empty() {
+        String::new()
+    } else {
+        format!("\nDone by Wenlan\n{}", applied_for_a_person(applied))
+    }
 }
 
 // Keep review lists readable while the individual view remains complete.
@@ -3149,6 +3534,27 @@ fn skill_update_changes(plan: &wenlan_types::rulesync::SkillUpdatePlan) -> Strin
     out
 }
 
+/// Why a tool needs review, in the web app's words (`rulesSetup.messages` in
+/// `src/i18n/resources.ts`; a test keeps the two in step).
+fn tool_reason_text(code: RulesSetupCode) -> Option<&'static str> {
+    use RulesSetupCode as C;
+    Some(match code {
+        C::KeyShareChanged => "A key Wenlan shared between your tools was removed or changed since.",
+        C::WriteInterrupted => "A write to this tool’s files was interrupted. A sync finishes it.",
+        C::DeliveryFailed => "Wenlan couldn’t finish writing to this tool’s files. A sync tries again.",
+        C::ToolEditWaiting => "An edit you made in this tool waits for your answer.",
+        C::SettingsChanged => "This tool’s settings file changed since Wenlan wrote it.",
+        C::SkillWaiting => "A skill’s change for this tool waits for your answer.",
+        C::RuleFileUnreadable => "This rules file can’t be read, so Wenlan doesn’t change it. Make it a regular file you can open, then sync again.",
+        C::RuleFileCredential => "This rules file holds text that looks like a key, so Wenlan doesn’t change it. Take the key out, then sync again.",
+        C::RuleFileLinked => "This file now points to another file elsewhere on your computer, so Wenlan doesn’t change it. To have Wenlan update it again, put a regular file back in its place.",
+        C::RuleEncoding => "Wenlan can’t read this rule, so it stays as is.",
+        C::ReadFailed => "A file couldn’t be read safely.",
+        C::ReviewNeeded => "Changes need your approval.",
+        _ => return None,
+    })
+}
+
 fn status_for_a_person(status: &RulesSetupStatus, on_request: &[ToolRulesDelivery]) -> String {
     if !status.enabled {
         return format!("{}\n", rulesync_personal::SYNC_OFF);
@@ -3181,6 +3587,7 @@ fn status_for_a_person(status: &RulesSetupStatus, on_request: &[ToolRulesDeliver
     for note in &status.notes {
         writeln!(out, "{}", one_line(note)).unwrap();
     }
+    out.push_str(&applied_for_a_person(&status.applied));
     for plan in &status.waiting_plans {
         writeln!(
             out,
@@ -3223,6 +3630,12 @@ fn status_for_a_person(status: &RulesSetupStatus, on_request: &[ToolRulesDeliver
             plural(counts.mcp, "MCP server")
         )
         .unwrap();
+        // The reason the web app shows for this tool, in the same words.
+        if row.state == RulesToolState::NeedsReview {
+            if let Some(reason) = row.reason_code.and_then(tool_reason_text) {
+                writeln!(out, "  {reason}").unwrap();
+            }
+        }
     }
     // A tool with its own row above is not listed twice.
     for tool in on_request
@@ -3406,6 +3819,197 @@ mod tests {
             }],
             ..RulesReviewList::default()
         }
+    }
+
+    /// UX-SKILL-51: `wenlan rules review <id> undo` takes back what Wenlan did
+    /// by itself, `accept-all` records the library's yes, and neither word
+    /// answers an item that waits for a tool-edit answer.
+    #[test]
+    fn ux_skill_51_review_answers_undo_and_accept_all_parse() {
+        use super::*;
+        use clap::ValueEnum;
+        assert!(matches!(
+            ReviewAction::from_str("undo", true),
+            Ok(ReviewAction::Undo)
+        ));
+        assert!(matches!(
+            ReviewAction::from_str("accept-all", true),
+            Ok(ReviewAction::AcceptAll)
+        ));
+        assert!(ReviewAction::Undo.pullback().is_none());
+        assert!(ReviewAction::AcceptAll.pullback().is_none());
+        assert_eq!(
+            ReviewAction::Revert.pullback(),
+            Some(PullbackAction::Revert)
+        );
+    }
+
+    /// UX-SKILL-51: the status and the review list print the result line with
+    /// the way to undo it, in the same words as the app.
+    #[test]
+    fn ux_skill_51_result_lines_name_the_count_and_the_undo() {
+        use super::*;
+        let line = |kind, count, waiting| AppliedChangeLine {
+            id: "abc123".into(),
+            kind,
+            from: Default::default(),
+            count,
+            at: 1,
+            waiting,
+            texts: vec![],
+        };
+        let out = applied_for_a_person(&[
+            line(AppliedChangeKind::Added, 3, false),
+            line(AppliedChangeKind::TakenOut, 1, false),
+        ]);
+        assert!(
+            out.contains("3 rules added from your pages.  Undo:"),
+            "{out}"
+        );
+        assert!(
+            out.contains("1 rule taken out of your tools: no evidence."),
+            "{out}"
+        );
+        assert!(out.contains("rules review abc123 undo"), "{out}");
+        let review = RulesReviewList {
+            applied: vec![line(AppliedChangeKind::Added, 2, false)],
+            ..RulesReviewList::default()
+        };
+        assert!(applied_line(&review, "abc").is_some());
+        assert!(applied_line(&review, "zzz").is_none());
+        assert!(review_for_a_person(&review).contains("Done by Wenlan"));
+    }
+
+    /// UX-SKILL-54: the same switch as the app's "Learn from the week", from
+    /// the terminal: `wenlan rules weekly [on|off]`, plain words, no ids.
+    #[test]
+    fn ux_skill_54_weekly_switch_parses_and_speaks_plainly() {
+        use clap::Parser;
+        #[derive(Parser)]
+        struct Cli {
+            #[command(subcommand)]
+            command: RulesSetupCmd,
+        }
+        for (args, expected) in [
+            (vec!["wenlan", "weekly"], None),
+            (vec!["wenlan", "weekly", "on"], Some(WeeklyState::On)),
+            (vec!["wenlan", "weekly", "off"], Some(WeeklyState::Off)),
+        ] {
+            let cli = Cli::try_parse_from(&args).expect("parses");
+            let RulesSetupCmd::Weekly { state } = cli.command else {
+                panic!("not the weekly switch: {args:?}");
+            };
+            assert_eq!(state, expected);
+        }
+        assert!(weekly_state_line(true).starts_with("Learn from the week is on."));
+        assert!(weekly_state_line(false).contains("wenlan rules weekly on"));
+    }
+
+    /// UX-SKILL-54: the weekly pass is said in plain words with no number,
+    /// in `wenlan rules` and in the review list, with the way to undo it.
+    #[test]
+    fn ux_skill_54_weekly_result_lines_have_no_number() {
+        use super::*;
+        use wenlan_types::rulesync::AppliedChangeFrom;
+        for from in [
+            AppliedChangeFrom::WeeklyPreferences,
+            AppliedChangeFrom::WeeklyLessons,
+        ] {
+            let line = AppliedChangeLine {
+                id: "abc123".into(),
+                kind: AppliedChangeKind::Added,
+                from,
+                count: 7,
+                at: 1,
+                waiting: false,
+                texts: vec![],
+            };
+            let out = applied_for_a_person(&[line]);
+            let words = out.split("  Undo:").next().unwrap();
+            assert!(!words.chars().any(|c| c.is_ascii_digit()), "{out}");
+            assert!(words.contains("more than once"), "{out}");
+            assert!(out.contains("rules review abc123 undo"), "{out}");
+        }
+    }
+
+    #[test]
+    fn ux_skill_52_status_names_why_a_tool_needs_review_in_the_web_apps_words() {
+        let web = include_str!("../../../../src/i18n/resources.ts");
+        for (code, key) in [
+            (RulesSetupCode::KeyShareChanged, "key_share_changed"),
+            (RulesSetupCode::WriteInterrupted, "write_interrupted"),
+            (RulesSetupCode::DeliveryFailed, "delivery_failed"),
+            (RulesSetupCode::ToolEditWaiting, "tool_edit_waiting"),
+            (RulesSetupCode::SettingsChanged, "settings_changed"),
+            (RulesSetupCode::SkillWaiting, "skill_waiting"),
+            (RulesSetupCode::RuleFileUnreadable, "rule_file_unreadable"),
+            (RulesSetupCode::RuleFileCredential, "rule_file_credential"),
+            (RulesSetupCode::RuleFileLinked, "rule_file_linked"),
+            (RulesSetupCode::RuleEncoding, "rule_encoding"),
+            (RulesSetupCode::ReadFailed, "read_failed"),
+            (RulesSetupCode::ReviewNeeded, "review_needed"),
+        ] {
+            let text = tool_reason_text(code).expect(key);
+            assert!(
+                web.contains(&format!("      {key}: \"{text}\",")),
+                "{key} differs from the web app"
+            );
+        }
+    }
+
+    fn space_suggestion(name: &str, lines: usize) -> wenlan_types::skills::SpaceRulesSuggestion {
+        let line = serde_json::json!({"id": "l", "kind": "rule", "text": "t", "source_page_id": "p",
+            "source_page_title": "P", "source_revision": 1, "source_revision_at": 1, "source_quote": "q"});
+        serde_json::from_value(serde_json::json!({
+            "space_id": name, "space_name": name, "lines": vec![line; lines]
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn ux_skill_52_review_lists_waiting_space_rules_as_one_item() {
+        let empty = RulesReviewList::default();
+        let spaces = vec![
+            space_suggestion("Reading", 2),
+            space_suggestion("Design", 1),
+        ];
+        let text = with_spaces_item(review_for_a_person(&empty), &empty, &spaces);
+        assert_eq!(
+            text,
+            "To review\n\nspaces  New rules from your pages, in 2 Spaces\n  Reading: 2 new rules, Design: 1 new rule\n  Your answer is remembered for all Spaces.\n  `wenlan rules review spaces accept-all` | `wenlan rules review spaces no`\n"
+        );
+        assert_eq!(
+            with_spaces_item(review_for_a_person(&empty), &empty, &[]),
+            "Nothing to review.\n"
+        );
+    }
+
+    #[test]
+    fn ux_skill_51_undo_says_what_happened_in_the_web_apps_words() {
+        use wenlan_types::rulesync::AppliedChangeUndone;
+        let undone = |kind, count, kept| AppliedChangeUndone {
+            id: "abc".into(),
+            kind,
+            count,
+            kept,
+        };
+        assert_eq!(
+            undone_message(&undone(AppliedChangeKind::Added, 2, 0)),
+            "Took 2 rules out of your tools. Wenlan won't add them again.\n"
+        );
+        assert_eq!(
+            undone_message(&undone(AppliedChangeKind::TakenOut, 1, 0)),
+            "Put 1 rule back in your tools. Wenlan won't take it out again.\n"
+        );
+        // Every line stayed: nothing is said to be taken out.
+        assert_eq!(
+            undone_message(&undone(AppliedChangeKind::Added, 0, 1)),
+            "1 rule stayed because it is yours now.\n"
+        );
+        assert_eq!(
+            undone_message(&undone(AppliedChangeKind::Added, 1, 2)),
+            "Took 1 rule out of your tools. Wenlan won't add it again.\n2 rules stayed because they are yours now.\n"
+        );
     }
 
     #[test]
@@ -3623,7 +4227,10 @@ mod tests {
     #[test]
     fn ux_cli_11_a_short_review_list_is_unchanged() {
         let text = super::review_for_a_person(&bounded_review("Removed".into(), "- old\n".into()));
-        assert_eq!(text, "To review\n\nc1  Removed\n- old\n  keep-removed | put-back\n\nAnswer with `wenlan rules review <id> <answer>`.\n");
+        assert_eq!(
+            text,
+            "To review\n\nc1  Removed\n- old\n  keep-removed | put-back\n\nAnswer with `wenlan rules review <id> <answer>`.\n"
+        );
     }
 
     /// UX-SKILL-39: a reason that opens with the tool's rule file is printed
@@ -3812,8 +4419,18 @@ mod tests {
 
     #[test]
     fn personal_rule_apply_refuses_ai_identity_and_piped_input_or_output() {
-        assert_eq!(require_personal_rule_confirmation(true, true, true).unwrap_err().to_string(), "Only you can confirm personal rule changes. Run this from your own terminal outside an AI session.");
-        assert_eq!(require_personal_rule_confirmation(false, false, true).unwrap_err().to_string(), "Only you can confirm personal rule changes: run this in a terminal and type yes yourself. There is no flag or piped approval.");
+        assert_eq!(
+            require_personal_rule_confirmation(true, true, true)
+                .unwrap_err()
+                .to_string(),
+            "Only you can confirm personal rule changes. Run this from your own terminal outside an AI session."
+        );
+        assert_eq!(
+            require_personal_rule_confirmation(false, false, true)
+                .unwrap_err()
+                .to_string(),
+            "Only you can confirm personal rule changes: run this in a terminal and type yes yourself. There is no flag or piped approval."
+        );
         assert!(require_personal_rule_confirmation(true, true, true).is_err());
         assert!(require_personal_rule_confirmation(false, false, true).is_err());
         assert!(require_personal_rule_confirmation(false, true, false).is_err());
@@ -3849,6 +4466,64 @@ mod tests {
                 expected
             );
         }
+    }
+
+    /// UX-SKILL-53: tools that keep their own different copy of a skill are one
+    /// item, answered `newer` or `keep`, and listed as one line.
+    #[test]
+    fn ux_skill_53_a_twin_skill_is_one_item_answered_newer_or_keep() {
+        use wenlan_types::rulesync_skill::{
+            SavedSkillScope, SavedSkillTool, SkillProposal, SkillProposalOrigin, SkillTwin,
+        };
+        let proposal = SkillProposal {
+            id: "0123456789abcdef".repeat(4),
+            name: "eli5".into(),
+            origin: SkillProposalOrigin::Tool {
+                tool: SavedSkillTool::ClaudeCode,
+            },
+            scope: SavedSkillScope::Tool {
+                tool: SavedSkillTool::ClaudeCode,
+            },
+            files: Vec::new(),
+            changes: None,
+            base_changed: false,
+            base_conflict: false,
+            reaches_tools: Vec::new(),
+            also_saved_by: Vec::new(),
+            other_versions: Vec::new(),
+            from_web: false,
+            twin: Some(SkillTwin {
+                newer: SavedSkillTool::ClaudeCode,
+                older: vec![SavedSkillTool::Codex],
+            }),
+            hold: None,
+        };
+        let item = RulesReviewItem {
+            id: proposal.id.clone(),
+            answers: vec![PullbackAction::AllTools, PullbackAction::Dismiss],
+            content: RulesReviewContent::SkillProposal { proposal },
+        };
+        assert_eq!(answer_label(&item, PullbackAction::AllTools), "newer");
+        assert_eq!(answer_label(&item, PullbackAction::Dismiss), "keep");
+        assert_eq!(review_answers_for_test(&item), "newer, keep");
+        assert!(matches!(
+            ReviewAction::from_str("newer", true),
+            Ok(ReviewAction::AllTools)
+        ));
+        assert!(matches!(
+            ReviewAction::from_str("keep", true),
+            Ok(ReviewAction::Dismiss)
+        ));
+        let listed = review_for_a_person(&RulesReviewList {
+            items: vec![item],
+            ..Default::default()
+        });
+        assert!(
+            listed.contains("Eli5 differs between Claude Code and Codex"),
+            "{listed}"
+        );
+        assert!(listed.contains("Claude Code's copy is newer."), "{listed}");
+        assert_eq!(listed.matches("Eli5").count(), 1, "{listed}");
     }
 
     #[test]
@@ -3955,7 +4630,10 @@ mod tests {
                 file: None,
             };
             let mut output = Vec::new();
-            assert!(review_confirmation(&mut &b"y\n"[..], &mut output, &decision, &target, "plan").unwrap());
+            assert!(
+                review_confirmation(&mut &b"y\n"[..], &mut output, &decision, &target, "plan")
+                    .unwrap()
+            );
             let output = String::from_utf8(output).unwrap();
             assert!(output.contains(question), "{output}");
         }
@@ -4181,14 +4859,27 @@ mod tests {
                 shared_edit_answer(&mut typed.as_bytes(), &mut output, "Design").unwrap(),
                 expected
             );
-            assert_eq!(String::from_utf8(output).unwrap(), "Send this edit to Design for review? Type yes to send, no to discard it (the next sync puts the approved lines back), or press Enter to decide later: ");
+            assert_eq!(
+                String::from_utf8(output).unwrap(),
+                "Send this edit to Design for review? Type yes to send, no to discard it (the next sync puts the approved lines back), or press Enter to decide later: "
+            );
         }
     }
 
     #[test]
     fn rulesync_shared_edits_refuses_ai_or_pipes_before_request() {
-        assert_eq!(require_shared_edit_confirmation(true, true, true).unwrap_err().to_string(), "Only you can confirm team or project rule edits. Run this from your own terminal outside an AI session.");
-        assert_eq!(require_shared_edit_confirmation(false, false, true).unwrap_err().to_string(), "Only you can confirm team or project rule edits: run this in a terminal and type yes yourself. There is no flag or piped approval.");
+        assert_eq!(
+            require_shared_edit_confirmation(true, true, true)
+                .unwrap_err()
+                .to_string(),
+            "Only you can confirm team or project rule edits. Run this from your own terminal outside an AI session."
+        );
+        assert_eq!(
+            require_shared_edit_confirmation(false, false, true)
+                .unwrap_err()
+                .to_string(),
+            "Only you can confirm team or project rule edits: run this in a terminal and type yes yourself. There is no flag or piped approval."
+        );
         for (ai, stdin, stdout) in [
             (true, true, true),
             (false, false, true),
@@ -4523,6 +5214,15 @@ mod tests {
             "{own}"
         );
         assert!(!own.contains("2 rules"), "{own}");
+        // A tool that needs review says why, as the web app does.
+        status.tools[1].state = RulesToolState::NeedsReview;
+        status.tools[1].reason_code = Some(RulesSetupCode::ToolEditWaiting);
+        let why = status_for_a_person(&status, &[]);
+        assert!(
+            why.contains("needs review — 2 rules")
+                && why.contains("\n  An edit you made in this tool waits for your answer.\n"),
+            "{why}"
+        );
     }
 
     #[test]
@@ -4697,7 +5397,9 @@ mod tests {
         );
         assert_eq!(
             review_item(items(), "zz").unwrap_err().to_string(),
-            format!("Nothing waiting for review has the ID zz. Run `{TO_REVIEW_COMMAND}` to see what is waiting.")
+            format!(
+                "Nothing waiting for review has the ID zz. Run `{TO_REVIEW_COMMAND}` to see what is waiting."
+            )
         );
         assert!(review_item(items(), "").is_err());
     }
@@ -4722,7 +5424,9 @@ mod tests {
         };
         let text = status_for_a_person(&status, &[cursor]);
         assert!(
-            text.contains("Cursor — on request — no file is written; it gets your rules when it asks Wenlan\n"),
+            text.contains(
+                "Cursor — on request — no file is written; it gets your rules when it asks Wenlan\n"
+            ),
             "{text}"
         );
     }
@@ -4841,6 +5545,53 @@ mod tests {
         assert!(sent_line(&review, "").is_none());
         assert!(updated_line(&review, "sent:a").is_none());
         assert_eq!(tool_names(&["Codex".into()]), "Codex");
+    }
+
+    /// UX-SKILL-42: a skill the person removed is a line with its undo, and
+    /// its ID finds it.
+    #[test]
+    fn ux_skill_42_a_removed_skill_is_listed_with_its_undo() {
+        let line = |id: &str, tools: &[&str], recovery_pending: bool| {
+            wenlan_types::rulesync::SkillRemovedLine {
+                id: id.into(),
+                name: "forget".into(),
+                tools: tools.iter().map(|tool| tool.to_string()).collect(),
+                folders: Vec::new(),
+                at: 0,
+                recovery_pending,
+            }
+        };
+        let mut first = line("removed:skill:2-b", &["Muse Code"], false);
+        first.folders = vec![
+            "/home/me/.agents/skills/forget".into(),
+            "/home/me/.codex/skills/forget".into(),
+        ];
+        let mut recovery = line("removed:skill:3-c", &["Codex"], true);
+        recovery.folders = vec!["/home/me/.agents/skills/forget".into()];
+        let review = RulesReviewList {
+            removed: vec![first, line("removed:skill:1-a", &[], false), recovery],
+            ..RulesReviewList::default()
+        };
+        assert_eq!(
+            review_for_a_person(&review),
+            "Nothing to review.\n\nRemoved by you\n\
+             \x20 forget removed from Muse Code.  Undo: wenlan rules review removed:skill:2-b\n\
+             \x20\x20\x20\x20/home/me/.agents/skills/forget\n\
+             \x20\x20\x20\x20/home/me/.codex/skills/forget\n\
+             \x20 forget removed from Wenlan.  Undo: wenlan rules review removed:skill:1-a\n\
+             \x20 forget removal needs recovery; your files are preserved.  Retry Undo: wenlan rules review removed:skill:3-c\n\
+             \x20\x20\x20\x20/home/me/.agents/skills/forget\n"
+        );
+        assert_eq!(
+            removed_line(&review, "removed:skill:2").unwrap().id,
+            "removed:skill:2-b"
+        );
+        assert!(
+            removed_line(&review, "removed:skill:").is_none(),
+            "two share the start"
+        );
+        assert!(removed_line(&review, "").is_none());
+        assert!(sent_line(&review, "removed:skill:2").is_none());
     }
 
     /// UX-SKILL-41: one question, and the files as a short list.

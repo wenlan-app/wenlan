@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { describe, expect, it } from "vitest";
-import { isNoteView, isTabView, matchesNote, noteId, noteReadingKey, promoteNoteTab, reorderNoteTab, upsertNoteTab } from "./noteTabState";
+import { isNoteView, isTabView, matchesNote, noteId, noteReadingKey, keepNoteTab, openPreviewNoteTab, promoteNoteTab, reorderNoteTab, upsertNoteTab } from "./noteTabState";
 describe("note tab identities", () => {
  it("deduplicates repeated canonical opens and preserves label", () => {
   const first=upsertNoteTab([], {kind:"page",pageId:"a"}).map(tab=>({...tab,title:"A"}));
@@ -60,5 +60,18 @@ describe("stable tab drop ordering", () => {
   expect(isTabView({kind:"pages"})).toBe(false);
   // They reorder like any tab.
   expect(reorderNoteTab(tabs,"rule:tool-codex","note:ship").map(tab=>tab.key)).toEqual(["rule:tool-codex","note:ship","skill:ship"]);
+ });
+});
+
+describe("preview tabs", () => {
+ it("a click replaces the preview tab in place and leaves kept tabs alone", () => {
+  const a=openPreviewNoteTab([],{kind:"page",pageId:"a"},"A");
+  const b=openPreviewNoteTab(a,{kind:"page",pageId:"b"},"B");
+  expect(b.map(tab=>tab.key)).toEqual(["note:b"]);expect(b[0].title).toBe("B");expect(b[0].preview).toBe(true);
+  const kept=keepNoteTab(b,"note:b");expect(kept[0].preview).toBe(false);
+  const c=openPreviewNoteTab(kept,{kind:"page",pageId:"c"});
+  expect(c.map(tab=>tab.key)).toEqual(["note:b","note:c"]);
+  expect(openPreviewNoteTab(c,{kind:"page",pageId:"d"}).map(tab=>tab.key)).toEqual(["note:b","note:d"]);
+  expect(openPreviewNoteTab(c,{kind:"page",pageId:"b"})).toHaveLength(2);
  });
 });

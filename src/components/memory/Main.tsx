@@ -67,6 +67,7 @@ import { SectionListPage } from "./pages/SectionListPage";
 import { RuleTabView, SkillTabView } from "./skills/TileTabView";
 import { TileListMemoryContext, type TileListMemory } from "./skills/tileListMemory";
 import { useHomeRetired } from "./pages/homeRetired";
+import { readCurrentView, rememberCurrentView } from "../../lib/currentView";
 import { ActivityAsks, useActivityNeedsYou } from "./activity/ActivityAsks";
 import { folderSection, pageSection, spaceLayout, type PageSection } from "./pages/pageSections";
 import { SPACE_FOLDERS_QUERY_KEY } from "./pages/SpaceFoldersPrompt";
@@ -77,7 +78,7 @@ import { WIKI_DIRECTORY_ID, WikiDirectory, type WikiInventoryMode } from "./page
 import { useLibraryInventory } from "./pages/useLibraryInventory";
 import { SecondaryNoteGroup, type SecondaryNoteGroupHandle } from "./pages/SecondaryNoteGroup";
 import { NoteTabs } from "./pages/NoteTabs";
-import { isNoteView, isTabView, isTileView, matchesNote, noteId, noteReadingKey, noteReadingPositionsFor, promoteNoteTab, reorderNoteTab, tileTabKey, upsertNoteTab, type NoteTab, type NoteView, type PageTab, type TabView, type TileView } from "./pages/noteTabState";
+import { isNoteView, isTabView, isTileView, matchesNote, noteId, noteReadingKey, keepNoteTab, noteReadingPositionsFor, openPreviewNoteTab, promoteNoteTab, reorderNoteTab, tileTabKey, upsertNoteTab, type NoteTab, type NoteView, type PageTab, type TabView, type TileView } from "./pages/noteTabState";
 import { EntitiesView } from "./entities/EntitiesView";
 import {
   PageDraftEditor,
@@ -333,9 +334,14 @@ export default function Main({
   const [view, setView] = useState<View>(
     initialMemoryId ? { kind: "memory", sourceId: initialMemoryId }
     : initialPageId ? { kind: "page", pageId: initialPageId }
-    // The example wiki is a wiki to browse, so it opens on its pages.
-    : initialView ?? (exampleWikiActive() ? { kind: "pages" } : { kind: "home" }),
+    : initialView
+    // The example wiki is a wiki to browse, so it opens on its pages; a refresh
+    // elsewhere opens the screen this browser tab showed.
+    ?? (exampleWikiActive() ? { kind: "pages" } : readCurrentView() ?? { kind: "home" }),
   );
+  useEffect(() => {
+    if (!exampleWikiActive()) rememberCurrentView(view);
+  }, [view]);
   const [noteTabs, setNoteTabs] = useState<NoteTab[]>(() => isTabView(view) ? upsertNoteTab([], view) : []);
   const noteTabsRef = useRef(noteTabs);
   const primaryDraftIdentityByTab = useRef(new Map<string, string>());
@@ -347,6 +353,7 @@ export default function Main({
   // workspace's own column when the sidebar has no room for it.
   const [workspaceDirectoryHost, setWorkspaceDirectoryHost] = useState<HTMLDivElement | null>(null);
   const updateNoteTabs = (next: NoteTab[]) => { noteTabsRef.current = next; setNoteTabs(next); };
+  const keepTab = (key: string) => updateNoteTabs(keepNoteTab(noteTabsRef.current, key));
   const findPrimaryNoteTab = (next: TabView) => noteTabsRef.current.find(tab =>
     matchesNote(tab, next)
     || (next.kind === "page-draft" && !!next.draftId && primaryDraftIdentityByTab.current.get(tab.key) === next.draftId)
@@ -402,7 +409,8 @@ export default function Main({
   };
   const openSearchRef = useRef(openSearch);
   openSearchRef.current = openSearch;
-  const showView = (next: View, dismissSearchOverlay = true) => {
+  // `preview`: a page opened by one click (the tree, a list, Back) takes the preview tab's place instead of adding a tab.
+  const showView = (next: View, dismissSearchOverlay = true, preview?: { title?: string }) => {
     // The example wiki is read-only: no draft opens inside it.
     if (exampleWikiActive() && next.kind === "page-draft") { showExampleWikiReadOnly(); return; }
     // A team member writes a new page only in a Space they may write in.
@@ -420,6 +428,7 @@ export default function Main({
     if (isTabView(next)) {
       const existing = findPrimaryNoteTab(next);
       if (existing) next = existing.view;
+      else if (next.kind === "page" && preview) updateNoteTabs(openPreviewNoteTab(noteTabsRef.current, next, preview.title));
       else updateNoteTabs(upsertNoteTab(noteTabsRef.current, next));
     }
     const currentView = viewRef.current;
@@ -456,7 +465,15 @@ export default function Main({
   const [aboutOpen, setAboutOpen] = useState(false);
   const [pageSavePending, setPageSavePending] = useState(false);
   const [pageEditDirty, setPageEditDirty] = useState(false);
-  const reportPageDirty = useCallback((value: boolean) => { pageEditDirtyRef.current = value; setPageEditDirty(value); }, []);
+  const reportPageDirty = useCallback((value: boolean) => {
+    pageEditDirtyRef.current = value; setPageEditDirty(value);
+    // An edited page is kept: the next click no longer replaces its tab.
+    const current = viewRef.current;
+    if (value && current.kind === "page") {
+      const open = noteTabsRef.current.find(tab => matchesNote(tab, current));
+      if (open?.preview) updateNoteTabs(keepNoteTab(noteTabsRef.current, open.key));
+    }
+  }, []);
   const reportPageSaving = useCallback((value: boolean) => { pageSavePendingRef.current = value; setPageSavePending(value); }, []);
   const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
   const [webCaptureOpen, setWebCaptureOpen] = useState(false);
@@ -764,7 +781,7 @@ export default function Main({
     const space = here && scope.teamWritable.includes(here) ? here : scope.teamWritable[0];
     return space ? { ...next, space } : next;
   };
-  const navigateTo = (requested: View, onRefused?: () => void) => {
+  const navigateTo = (requested: View, onRefused?: () => void, preview?: { title?: string }) => {
     let next = onSide(requested);
     if (movingNoteRef.current) return;
     if (exampleWikiActive() && next.kind === "page-draft") { showExampleWikiReadOnly(); onRefused?.(); return; }
@@ -798,7 +815,7 @@ export default function Main({
       // Allocate only after the current editor's save guard succeeds.
       showView(existingTab?.view ?? (next.kind === "page-draft" && next.sessionKey == null
         ? { ...next, sessionKey: ++nextDraftSessionRef.current }
-        : next));
+        : next), true, preview);
     }, onRefused, !isTabView(next) && next.kind !== "pages" && next.kind !== "home");
   };
 
@@ -831,15 +848,15 @@ export default function Main({
     if (active) afterNavigationGuards(close);
     else close();
   };
-  const openWikiNote = (next: NoteView) => {
+  const openWikiNote = (next: NoteView, preview?: { title?: string }) => {
     if (movingNoteRef.current) return;
     if (findPrimaryNoteTab(next)) {
       if (secondaryOpen && focusedGroup.current === "secondary") {
         setOwnershipNotice({ side: "primary", note: next });
-      } else { focusPrimaryGroup(); navigateTo(next); }
+      } else { focusPrimaryGroup(); navigateTo(next, undefined, preview); }
     }
     else if (secondaryOpen && focusedGroup.current === "secondary") void secondaryGroupRef.current?.open(next);
-    else navigateTo(next);
+    else navigateTo(next, undefined, preview);
   };
   const moveToSecondary = (tab: NoteTab, beforeKey?: string | null) => {
     // A skill or Rules tab is not a page: the second group holds pages only.
@@ -905,7 +922,7 @@ export default function Main({
   };
   const noteTabStrip = <NoteTabs tabs={noteTabs}
     activeKey={isTabView(view) ? noteTabs.find(tab => matchesNote(tab, view))?.key : undefined}
-    onSelect={tab => { focusPrimaryGroup(); navigateTo(tab.view); }} onClose={closeNoteTab}
+    onSelect={tab => { focusPrimaryGroup(); navigateTo(tab.view); }} onClose={closeNoteTab} onKeep={tab => keepTab(tab.key)}
     onHome={noHome ? undefined : () => { focusPrimaryGroup(); navigateHome(); }} homeActive={view.kind === "home"}
     onMoveToOtherGroup={moveToSecondary} moveLabel={t("pages.groups.moveToRight")}
     onCreate={exampleWiki || (teamAccess.member && teamAccess.writable.length === 0) ? undefined : () => navigateTo({
@@ -977,7 +994,8 @@ export default function Main({
       return;
     }
     updateHistory(past.slice(0, -1), sourceStillExists ? [...viewForwardRef.current, sourceView] : viewForwardRef.current);
-    showView(past[past.length - 1]);
+    const back = past[past.length - 1];
+    showView(back, true, back.kind === "page" ? {} : undefined);
   };
   const navigateBack = () => {
     if (movingNoteRef.current) return;
@@ -992,7 +1010,8 @@ export default function Main({
       const forward = viewForwardRef.current;
       if (!forward.length) return;
       updateHistory([...viewHistoryRef.current, sourceView], forward.slice(0, -1));
-      showView(forward[forward.length - 1]);
+      const ahead = forward[forward.length - 1];
+      showView(ahead, true, ahead.kind === "page" ? {} : undefined);
     }, undefined, (() => { const next = viewForwardRef.current[viewForwardRef.current.length - 1]; return !!next && !isTabView(next) && next.kind !== "pages" && next.kind !== "home"; })());
   };
 
@@ -1148,7 +1167,8 @@ export default function Main({
   // There is no home here (UX-HOME-8). The first time this run arrives at
   // it, the app opens the page read last; later (Back, the last tab closed)
   // it goes to Docs, never reopening a page the person just left.
-  const openedWhereLeftOffRef = useRef(false);
+  // A start that already opened a screen (a refresh) counts as having arrived.
+  const openedWhereLeftOffRef = useRef(view.kind !== "home");
   const leaveHome = (pages: readonly Page[]) => {
     if (viewRef.current.kind !== "home") return;
     const first = !openedWhereLeftOffRef.current;
@@ -1170,7 +1190,7 @@ export default function Main({
   const openWikiPage = (page: Page) => openWikiNote({
     kind: "page", pageId: page.id, mode: page.status === "archived" ? "read" : undefined,
     inventoryScope: retainWikiScope ? view.inventoryScope : undefined,
-  });
+  }, { title: page.title });
   // The menu bar panel hands over here once it has shown this window: a page
   // from its recent list, or the review list for an AI edit waiting on the
   // user. "Open Wenlan" sends Home, which keeps whatever was open.
@@ -1268,6 +1288,11 @@ export default function Main({
     const next = noteTabsRef.current.map(tab => noteId(tab.view) === page.id ? { ...tab, title: page.title } : tab);
     if (next.some((tab, index) => tab.title !== noteTabsRef.current[index].title)) updateNoteTabs(next);
   }, []);
+  // A page that never loads names its tab "couldn't be loaded" (the failure may be a stopped daemon, not a deleted page) instead of staying blank.
+  const handlePageLoadFailed = useCallback((pageId: string) => {
+    const next = noteTabsRef.current.map(tab => noteId(tab.view) === pageId && !tab.title ? { ...tab, title: t("pages.editor.loadError") } : tab);
+    if (next.some((tab, index) => tab !== noteTabsRef.current[index])) updateNoteTabs(next);
+  }, [t]);
   const handlePageDeleted = useCallback((pageId: string) => {
     deletedPageIdsRef.current.add(pageId);
     forgetRecentPage(pageId);
@@ -1539,7 +1564,7 @@ export default function Main({
     : `${searchActionLabel} (${t("main.searchShortcut", { modifier: keyboardShortcutModifier })})`;
   const globalActions = (
           <div className="workspace-header-actions relative z-[1] flex items-center gap-1 shrink-0">
-            {(view.kind === "connect-agent" || sidebarLayout === "zero" || (responsiveSidebar.presentation === "overlay" && !responsiveSidebar.open)) && (
+            {!(isSettingsView && noHome) && (view.kind === "connect-agent" || sidebarLayout === "zero" || (responsiveSidebar.presentation === "overlay" && !responsiveSidebar.open)) && (
               <button
                 aria-expanded={isSettingsView ? undefined : mobileSearchOpen}
                 aria-label={searchActionLabel}
@@ -1818,6 +1843,7 @@ export default function Main({
                 onOpenRule={openRuleTile}
                 onCreationFolderPathChange={setWikiCreationFolderPath}
                 onOpenTeamPage={(teamId, pageId) => navigateTo({ kind: "team-page", teamId, pageId })}
+                onAddSource={() => navigateTo({ kind: "sources" })}
                 onBrowseArchived={noHome ? () => {
                   setWikiInventoryMode("archived");
                   setWikiDirectoryOpenRequest(request => request + 1);
@@ -2030,6 +2056,7 @@ export default function Main({
               onMemoryClick={(sid) => navigateTo({ kind: "memory", sourceId: sid })}
               onOpenGraph={(pageId) => navigateTo({ kind: "graph", focusPageId: pageId })}
               onPageLoaded={handlePageLoaded}
+              onPageLoadFailed={handlePageLoadFailed}
               onPageClick={(id) => navigateTo({ kind: "page", pageId: id })}
               onReplacePage={replacePageInTab}
               onEntityClick={handleEntityClick}
@@ -2062,7 +2089,7 @@ export default function Main({
             >
               {view.kind === "skill-tile"
                 ? <SkillTabView key={view.name} name={view.name} onBackToList={() => leaveTile(view)} onTitle={(title) => handleTileTitle(tileTabKey(view), title)} />
-                : <RuleTabView key={view.key} tileKey={view.key} title={view.title} onBackToList={() => leaveTile(view)} onTitle={(title) => handleTileTitle(tileTabKey(view), title)} />}
+                : <RuleTabView key={view.key} tileKey={view.key} title={view.title} onBackToList={() => leaveTile(view)} onTitle={(title) => handleTileTitle(tileTabKey(view), title)} onOpenTile={openRuleTile} />}
             </WikiWorkspace>
           ) : view.kind === "distill-review" ? (
             <DistillReviewPanel
@@ -2226,7 +2253,7 @@ export default function Main({
           conceptResults={pageResultsOnSide}
           archivedResults={archivedResults}
           conversationHits={onTeamSide ? [] : conversationHits}
-          conversationsLoading={conversationSearchLoading}
+          conversationsLoading={!onTeamSide && conversationSearchLoading}
           sourceResults={sourceResults}
           entityResults={onTeamSide ? [] : entityResults}
           loading={searchLoading}

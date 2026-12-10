@@ -119,6 +119,19 @@ pub struct SkillProposal {
     /// on by itself: the check that stopped it (UX-SKILL-50).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hold: Option<SkillHold>,
+    /// Two or more tools hold their own copy of this skill and the texts
+    /// differ: one card, the newest copy as its text (UX-SKILL-53).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub twin: Option<SkillTwin>,
+}
+
+/// The tools that each keep their own, different copy of one skill.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SkillTwin {
+    /// The tool whose copy was changed last.
+    pub newer: SavedSkillTool,
+    /// The tools whose copy differs from it, newest first.
+    pub older: Vec<SavedSkillTool>,
 }
 
 /// The check that stopped an AI tool's save from going to the tools by itself.

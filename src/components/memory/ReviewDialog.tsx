@@ -28,6 +28,7 @@ import { PageMergeStripOff, usePageMergeEvidence } from "./ReviewPageMerge";
 import { MemoryRevisionChain, PageRevisionChain } from "./ReviewHistory";
 import SourceRepairReview from "./SourceRepairReview";
 import MarkdownDiff from "./MarkdownDiff";
+import { displayTitle } from "../../lib/displayTitle";
 import { useActivity } from "../../lib/useActivity";
 import { SteepNeedsAiToolError } from "../../lib/steepMode";
 import { useAskAiCommand } from "./askAi/AskAiHint";
@@ -220,6 +221,14 @@ function revisionReasonText(
   }
 }
 
+/** The daemon writes some issue lines for developers ("AddPageEvidence proposed
+ *  for ... at 9900 basis points", "2 verified, 1 unverified, 16 unevaluated;
+ *  ... lifecycle requires review"). A person reads the plain next step instead. */
+const DEVELOPER_ISSUE = /basis points|lifecycle requires review|\d+ unevaluated|\b[A-Z][a-z]+[A-Z]\w+ proposed for\b/;
+function plainIssue(t: TFunction, issue: string): string {
+  return DEVELOPER_ISSUE.test(issue) ? t("sourceRepair.reviewHint") : issue;
+}
+
 function sourceRepairHint(t: TFunction, item: Extract<ReviewItem, { kind: "refinement" }>): string {
   if (item.payload?.action !== "lint_repair_review") return t("sourceRepair.reviewHint");
   switch (item.payload.check_id) {
@@ -229,7 +238,7 @@ function sourceRepairHint(t: TFunction, item: Extract<ReviewItem, { kind: "refin
     case "kg.semantic.entity_relations": return t("sourceRepair.relationHint");
     case "pages.semantic.provenance_adequacy": return t("sourceRepair.provenanceHint");
     case "pages.semantic.faithfulness": return t("sourceRepair.faithfulnessHint");
-    default: return item.payload.issue;
+    default: return plainIssue(t, item.payload.issue);
   }
 }
 
@@ -303,7 +312,7 @@ async function fetchReviewName(
 ): Promise<{ name: string | null; text: string | null }> {
   if (lookup === "page") {
     const page = await getPage(id);
-    return { name: page?.title ?? null, text: page?.content ?? null };
+    return { name: displayTitle(page?.title), text: page?.content ?? null };
   }
   if (lookup === "entity") {
     const detail = await getEntityDetail(id);
@@ -453,7 +462,7 @@ export function useReviewItemSummary(item: ReviewItem | null): {
         break;
     }
   }
-  return { title: title ?? reviewKindLabel(t, item), reason, delta };
+  return { title: displayTitle(title) ?? reviewKindLabel(t, item), reason, delta };
 }
 
 // A clear green and red, the same strength in both themes: the sage accent
@@ -1142,7 +1151,8 @@ export default function ReviewDialog({
           position: "relative",
           width: "min(760px, 100%)",
           maxHeight: "86vh",
-          overflowY: item?.kind === "refinement" && item.action === "lint_repair_review" ? "hidden" : "auto",
+          // The body scrolls inside; the header and the action buttons stay in view.
+          overflowY: !done && item ? "hidden" : "auto",
           backgroundColor: "var(--mem-surface)",
           border: "1px solid var(--mem-border)",
           borderRadius: "var(--mem-r-16)",
@@ -1295,9 +1305,7 @@ export default function ReviewDialog({
           </div>
         ) : item ? (
           <>
-            <div style={{ padding: "20px 22px 8px", ...(item.kind === "refinement" && item.action === "lint_repair_review" ? {
-              minHeight: 0, flex: 1, overflowY: "auto" as const,
-            } : {}) }}>
+            <div style={{ padding: "20px 22px 8px", minHeight: 0, flex: 1, overflowY: "auto" as const }}>
               <h3
                 style={{
                   fontFamily: "var(--mem-font-heading)",
@@ -1888,10 +1896,8 @@ export default function ReviewDialog({
                 padding: "14px 20px 16px",
                 borderTop: "1px solid var(--mem-detail-divider)",
                 marginTop: 14,
-                ...(item.kind === "refinement" && item.action === "lint_repair_review" ? {
-                  flexShrink: 0,
-                  backgroundColor: "var(--mem-surface)",
-                } : {}),
+                flexShrink: 0,
+                backgroundColor: "var(--mem-surface)",
               }}
             >
               {!reviewDismissBlocked(item) && (

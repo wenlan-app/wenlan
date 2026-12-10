@@ -13,7 +13,7 @@
 // skills on the computer that Wenlan doesn't hold yet.
 import type {
   HeldSkill, InstalledSkill, LocalSkill, Page, PersonalRulePlan, RulesReviewItem, RulesReviewList, RulesSetupStatus,
-  SkillLine, SkillUpdatePlan, SpaceRulesSuggestion, ToolRulesDelivery,
+  SkillLine, SkillUpdatePlan, SpaceRulesSuggestion, TeamRulesHostProposal, TeamRulesReceived, TeamRulesShared, ToolRulesDelivery,
 } from "../src/lib/tauri";
 
 const TOOLS = [
@@ -181,6 +181,10 @@ const describe = (name: string) => `Use when the work calls for ${name.replace(/
 /** The managed tools, by Wenlan's tool ids, as the daemon lists them. */
 const MANAGED = ["claudecode", "codexcli", "copilotcli", "cursor", "geminicli", "antigravity-ide", "opencode", "musecode"];
 const TARGET: Readonly<Record<string, string>> = { "claude-code": "claudecode", codex: "codexcli", "gemini-cli": "geminicli" };
+const SKILL_ROOT: Readonly<Record<string, string>> = {
+  claudecode: ".claude/skills", codexcli: ".agents/skills", copilotcli: ".copilot/skills", cursor: ".cursor/skills",
+  geminicli: ".gemini/skills", "antigravity-ide": ".gemini/config/skills", opencode: ".config/opencode/skills", musecode: ".config/muse/skills",
+};
 /** Kept for every tool but on disk in only some of them. */
 const PARTLY: Readonly<Record<string, string[]>> = { "orca-cli": ["claudecode", "codexcli"], orchestration: ["codexcli"] };
 export const OWNER_SKILLS: HeldSkill[] = [
@@ -282,6 +286,25 @@ export function createOwnerRulesFixture({ keepWrites = false, skillWait = false 
   const removedSkills = new Set<string>();
   const applied = new Set<string>();
   const answeredSpaces = new Set<string>();
+  const previewRemoval = (name: string, tool?: string) => {
+    // Managed registry/saved skills are removed from Wenlan's store, not from
+    // the tool folders that supplied their content. The server returns no
+    // folder candidates for them, even if a stale local scan still lists one.
+    if (!tool && ([...OWNER_INSTALLED, ...takenIn].some((skill) => skill.name === name))) {
+      return { folders: [] as string[], shared: false };
+    }
+    const held = OWNER_SKILLS.find((skill) => skill.name === name);
+    if (held) {
+      const delivered = sharedHeld.has(name) ? MANAGED : held.delivered ?? [];
+      const folders = delivered.filter((id) => !tool || id === tool)
+        .map((id) => SKILL_ROOT[id] ? `~/${SKILL_ROOT[id]}/${name}` : undefined)
+        .filter((path): path is string => path !== undefined);
+      return { folders, shared: folders.some((path) => path === `~/.agents/skills/${name}`) };
+    }
+    const local = [...OWNER_LOCAL, ...HELD_IN_ONE_TOOL].find((skill) => skill.name === name && (!tool || skill.tool === tool));
+    const folders = local ? [local.path] : [];
+    return { folders, shared: folders.some((path) => path === `~/.agents/skills/${name}`) };
+  };
   return (command: string, args: Record<string, unknown> | undefined, clear: boolean): unknown => {
     const items = clear ? [] : reviewItems(skillWait).filter((item) => !resolved.has(item.id)
       // Apply puts back the Codex file too, so its card goes with the plan;
@@ -321,9 +344,10 @@ export function createOwnerRulesFixture({ keepWrites = false, skillWait = false 
       case "rules_setup_held_skills": return { skills: [...OWNER_SKILLS.map((skill) => sharedHeld.has(skill.name) ? { ...skill, delivered: MANAGED } : skill), ...takenIn.map((skill): HeldSkill => ({
         name: skill.name, description: skill.description, store: "registry", scope: { kind: "every" }, delivered: MANAGED }))], tools: MANAGED };
       case "skills_installed": return [...OWNER_INSTALLED, ...takenIn].filter((skill) => !removedSkills.has(skill.name));
+      case "skills_remove_preview": return previewRemoval(String(args?.name), args?.tool as string | undefined);
       case "skills_remove":
         removedSkills.add(String(args?.name));
-        return null;
+        return { removed: String(args?.name), folders: previewRemoval(String(args?.name), args?.tool as string | undefined).folders };
       case "skills_scan_local": return [...OWNER_LOCAL, ...HELD_IN_ONE_TOOL];
       case "skills_import_local": {
         const names = (args?.names as string[] | undefined) ?? [];
@@ -361,6 +385,7 @@ export function createOwnerRulesFixture({ keepWrites = false, skillWait = false 
       case "get_rules_delivery": return { tools: TOOLS.map(([id, display_name]): ToolRulesDelivery => (
         { id, display_name, connected: true, method: "file", state: "delivered", rule_count: 87 })) };
       case "get_skills_from_library_enabled": return true;
+      case "get_weekly_rules_enabled": return false;
       case "list_space_rules_suggestions": return clear ? [] : OWNER_SPACES.filter((space) => !answeredSpaces.has(space.space_id));
       case "accept_space_rules":
       case "decline_space_rules":
@@ -390,7 +415,71 @@ export function createOwnerRulesFixture({ keepWrites = false, skillWait = false 
       case "knowledge_folders_list":
         return { folders: [{ path: "Rules", name: "Rules", parent_path: "" }, { path: "Skills", name: "Skills", parent_path: "" }], truncated: false };
       case "get_space_folders": return false;
+      // This computer is on no team: it received no team rules.
+      case "team_rules_received": return { teams: [] };
+      // No teammate offers a change to rules hosted here.
+      case "team_rules_proposals": return [];
       default: return undefined;
     }
   };
+}
+
+/** A teammate's computer (UX-RULE-SHARE-3): two teams' rules it received.
+ *  Acme's Everywhere rules are on, Fixture team's are switched off here, and
+ *  Acme's Roadmap project has no copy of its repository on this computer.
+ *  `unreachable`: Acme's server did not answer; its rules are two days old. */
+export function teammateReceivedRules({ toolSyncOff = false, unreachable = false, now = Date.now() }: {
+  toolSyncOff?: boolean; unreachable?: boolean; now?: number;
+} = {}): TeamRulesReceived {
+  const daysAgo = (days: number) => new Date(now - days * 86_400_000).toISOString();
+  return {
+    tool_sync_off: toolSyncOff || undefined,
+    teams: [
+      { team: "Acme", url: "https://acme.example.test", fetched_at: daysAgo(unreachable ? 2 : 0), reachable: !unreachable, scopes: [
+        { place: { kind: "everywhere" }, approved_at: daysAgo(3), markdown: "## Reviews\n\n- Ask for a second review on schema changes.\n- Keep pull requests small.\n" },
+        { place: { kind: "project", space: "Roadmap", repository: "not_here" }, approved_at: daysAgo(1), markdown: "## Roadmap releases\n\n- Tag a release only from main.\n" },
+      ] },
+      { team: "Fixture team", url: "https://fixture.example.test", fetched_at: daysAgo(0), reachable: true, everywhere_off: true, scopes: [
+        { place: { kind: "everywhere" }, approved_at: daysAgo(5), markdown: "## Writing\n\n- Say the main point first.\n" },
+      ] },
+    ],
+  };
+}
+
+/** The team this computer hosts, as `team_status` reads it. */
+export const HOSTED_TEAM_STATUS = { team: { id: "acme", name: "Acme" }, members: [], spaces: ["Roadmap"], everyone: [], listening: "127.0.0.1:7879", url: null, suggested_urls: [], remote: null };
+
+/** Acme's Rules, hosted on the owner's computer. */
+export function hostedTeamRules(): TeamRulesShared {
+  return { team: "Acme", scopes: [
+    { space: "everyone", head: "head-everyone", markdown: "## Reviews\n\n- Ask for a second review on schema changes.\n\n## Writing\n\n- Say the main point first.\n" },
+    { space: "Roadmap", head: "head-roadmap", markdown: "## Roadmap releases\n\n- Tag a release only from main.\n" },
+  ] };
+}
+
+/** The owner's computer with three open offers (UX-RULE-SHARE-4): Amy's own
+ *  change to Reviews, her AI tool's new Roadmap group, and an offer on
+ *  Writing made before the team's rules changed (stale). */
+export function ownerOffers(now = Date.now()): TeamRulesHostProposal[] {
+  const at = (hours: number) => new Date(now - hours * 3_600_000).toISOString();
+  return [
+    { id: "offer-amy-reviews", space: "everyone", author: "member-amy", author_name: "Amy", by_ai_tool: false, stale: false, base: "head-everyone", proposed_at: at(3),
+      markdown: "## Reviews\n\n- Ask for a second review on schema changes.\n- Keep pull requests small.\n\n## Writing\n\n- Say the main point first.\n",
+      changes: [{ heading: "Reviews", before: "- Ask for a second review on schema changes.", after: "- Ask for a second review on schema changes.\n- Keep pull requests small." }] },
+    { id: "offer-amy-ai-roadmap", space: "Roadmap", author: "member-amy", author_name: "Amy", by_ai_tool: true, stale: false, base: "head-roadmap", proposed_at: at(2),
+      markdown: "## Roadmap releases\n\n- Tag a release only from main.\n\n## Release notes\n\n- Write one line per change, in plain words.\n",
+      changes: [{ heading: "Release notes", before: "", after: "- Write one line per change, in plain words." }] },
+    { id: "offer-amy-writing", space: "everyone", author: "member-amy", author_name: "Amy", by_ai_tool: false, stale: true, base: "head-older", proposed_at: at(30),
+      markdown: "## Reviews\n\n- Ask for a second review on schema changes.\n\n## Writing\n\n- Say the main point first.\n- Use short sentences.\n",
+      changes: [{ heading: "Writing", before: "- Say the main point first.", after: "- Say the main point first.\n- Use short sentences." }] },
+  ];
+}
+
+/** The owner's own waiting change (`wenlan team rules propose`), on the
+ *  Roadmap page: the owner's to accept, not a teammate's offer. */
+export function ownerOwnChange(now = Date.now()): TeamRulesHostProposal {
+  return { id: "change-owner-roadmap", space: "Roadmap", author: "member-owner", author_name: "Sam", by_ai_tool: false, by_owner: true, stale: false, base: "head-roadmap",
+    proposed_at: new Date(now - 3_600_000).toISOString(),
+    markdown: "## Roadmap releases\n\n- Tag a release only from main, after CI passes.\n",
+    changes: [{ heading: "Roadmap releases", before: "- Tag a release only from main.", after: "- Tag a release only from main, after CI passes." }] };
 }

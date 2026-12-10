@@ -17,7 +17,6 @@
 .wiki-folder-lenses button:hover { background:var(--mem-hover); }
 .wiki-folder-lenses button:focus-visible,.wiki-child-folder:focus-visible { outline:2px solid var(--mem-accent-page);outline-offset:2px; }
 @media (max-width:639px) { .wiki-folder-lenses button { width:44px;height:44px; } }
-.wiki-empty-directory { align-items:flex-start;display:flex;flex-direction:column;gap:5px; }
 .wiki-child-folders { display:flex;flex-direction:column;gap:8px;margin-bottom:20px; }
 .wiki-child-folders--cards { display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr)); }
 .wiki-child-folder { display:flex;align-items:center;gap:10px;padding:14px 16px;border:0;border-radius:var(--mem-r-6);background:var(--mem-surface);color:var(--mem-text-secondary);font:13px var(--mem-font-body);text-align:left;cursor:pointer; }

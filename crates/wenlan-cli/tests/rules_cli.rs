@@ -356,6 +356,18 @@ fn setup_fixture_with(
     plan: &AdoptionPlan,
     unmanaged: &[&str],
 ) -> (Command, std::sync::mpsc::Receiver<(String, String)>) {
+    setup_fixture_routes(state, status_adopted, plan, unmanaged, vec![])
+}
+
+#[cfg(unix)]
+/// `extra` are more daemon routes the setup run may ask for.
+fn setup_fixture_routes(
+    state: &Path,
+    status_adopted: bool,
+    plan: &AdoptionPlan,
+    unmanaged: &[&str],
+    extra: Vec<(&'static str, String)>,
+) -> (Command, std::sync::mpsc::Receiver<(String, String)>) {
     fs::create_dir_all(state.join("unused-data-root")).unwrap();
     fs::write(state.join("unused-data-root/person.key"), "a".repeat(64)).unwrap();
     let tools: Vec<_> = plan
@@ -385,6 +397,7 @@ fn setup_fixture_with(
         ("POST /api/rules/setup/adopt", report.to_string()),
         ("POST /api/rules/setup/sync", report.to_string()),
     ]);
+    routes.extend(extra);
     let (base, requests) = spawn_stub(routes);
     let empty_path = state.join("no-tools");
     fs::create_dir_all(&empty_path).unwrap();
@@ -2299,4 +2312,111 @@ fn ux_cli_11_one_item_view_is_for_the_persons_own_terminal() {
             .stdout(predicate::str::is_empty())
             .stderr(predicate::str::contains(refusal));
     }
+}
+
+/// Setup's "N items need review" is the list `wenlan rules review` shows, which
+/// holds a skill update and a settings change, not only the edits in the share
+/// report. Needs a terminal: setup asks the person before sharing.
+#[cfg(target_os = "linux")]
+#[test]
+fn setup_share_review_count_is_what_rules_review_lists() {
+    use std::io::Write;
+    use std::process::Stdio;
+    use wenlan_types::rulesync::{
+        AdoptedSkillUpdate, RulesReviewContent, RulesReviewItem, RulesReviewList,
+        SkillUpdateStatus, SkillUpstream,
+    };
+    let state = tempfile::tempdir().unwrap();
+    let plan = setup_home(state.path());
+    let review = RulesReviewList {
+        items: vec![
+            RulesReviewItem {
+                id: "update1".into(),
+                answers: vec![],
+                content: RulesReviewContent::SkillUpdate {
+                    update: AdoptedSkillUpdate {
+                        name: "example".into(),
+                        upstream: SkillUpstream::GitHub {
+                            repository: "acme/skills".into(),
+                            directory: String::new(),
+                            revision: None,
+                            checkout: None,
+                        },
+                        status: SkillUpdateStatus::Current,
+                    },
+                    can_update: false,
+                },
+            },
+            RulesReviewItem {
+                id: "update2".into(),
+                answers: vec![],
+                content: RulesReviewContent::SkillUpdate {
+                    update: AdoptedSkillUpdate {
+                        name: "other".into(),
+                        upstream: SkillUpstream::GitHub {
+                            repository: "acme/other".into(),
+                            directory: String::new(),
+                            revision: None,
+                            checkout: None,
+                        },
+                        status: SkillUpdateStatus::Current,
+                    },
+                    can_update: false,
+                },
+            },
+        ],
+        ..RulesReviewList::default()
+    };
+    let waiting = review.items.len();
+    let share_plan = json!({
+        "plan_id": "0123456789ab", "token": "t",
+        "tools": [{"tool": "Codex", "skills": [], "commands": ["hello"], "subagents": [], "mcp_servers": []}],
+        "stays": [], "already_there": 0, "key_servers": [], "key_tools": [],
+        "rules": [], "rule_stays": []
+    });
+    // The share report has no edit of its own: the old count would say 0.
+    let applied = json!({"written": [], "blocked": [], "proposals": [], "message": "shared"});
+    let health = json!({"status":"ok","db_initialized":true,"version":"test"}).to_string();
+    let mut extra = vec![("GET /api/health", health); 6];
+    extra.extend([
+        (
+            "POST /api/rules/setup/share/preview",
+            share_plan.to_string(),
+        ),
+        ("POST /api/rules/setup/share", applied.to_string()),
+        (
+            "GET /api/rules/setup/review?with_also=true",
+            serde_json::to_string(&review).unwrap(),
+        ),
+    ]);
+    let (cmd, _requests) = setup_fixture_routes(state.path(), true, &plan, &[], extra);
+    let quote = |text: &std::ffi::OsStr| format!("'{}'", text.to_string_lossy());
+    let mut line = String::new();
+    for (key, value) in cmd.get_envs() {
+        if let Some(value) = value {
+            line.push_str(&format!("{}={} ", key.to_string_lossy(), quote(value)));
+        }
+    }
+    line.push_str(&quote(cmd.get_program()));
+    for arg in cmd.get_args() {
+        line.push(' ');
+        line.push_str(&quote(arg));
+    }
+    let mut child = std::process::Command::new("script")
+        .args(["-qec", &line, "/dev/null"])
+        .current_dir(state.path())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(b"y\n\n").unwrap();
+    let output = child.wait_with_output().unwrap();
+    let text = String::from_utf8_lossy(&output.stdout).into_owned();
+    assert!(
+        text.contains(&format!(
+            "{waiting} items need review. Run `wenlan rules review`."
+        )),
+        "{text}"
+    );
 }

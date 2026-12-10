@@ -9,10 +9,9 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import {
-  LOCAL_SKILL_SOURCE, importLocalSkills, undoSkillShare, dismissSkillShare, removeSkill, setSkillAdditions,
+  LOCAL_SKILL_SOURCE, importLocalSkills, undoSkillShare, dismissSkillShare, setSkillAdditions,
   type HeldSkill, type InstalledSkill, type LocalSkill,
 } from "../../../lib/tauri";
-import { confirmAction } from "../../../lib/confirmAction";
 import { isWebBuild } from "../../../web/runtime";
 import { HELD_SKILLS_KEY, INSTALLED_SKILLS_KEY, LOCAL_SKILLS_KEY, refusalText } from "./FindSkillsView";
 import { targetDisplayName } from "./RulesToolsHeader";
@@ -25,7 +24,7 @@ import { toolList } from "./rulesSetupText";
 import { dropAnswered, readHealth, refreshRulesSetup, useRulesSetupReview } from "./useRulesSetup";
 import { isSkillItem } from "./RulesNeedYou";
 import { reviewItemTitle } from "./RulesSetupReviews";
-import { TileUpdate } from "./SkillsNeedYou";
+import { TileRemoved, TileUpdate, useRemovedNote } from "./SkillsNeedYou";
 import "./findSkills.css";
 
 /** The skill names a waiting answer is about: a new skill, a new version of it, or the skills a tool's edit touched. */
@@ -124,6 +123,16 @@ export function SkillsList({ onOpen, held, local = [], shareable = [], canUse = 
   // What Wenlan did by itself for a skill: a new version taken, or an edit sent to the other tools.
   const done: readonly import("./SkillsNeedYou").DoneLine[] = [...data?.updated ?? [], ...data?.sent ?? []];
   const updated = (name: string) => done.filter((line) => line.name === name).sort((a, b) => b.at - a.at)[0];
+  // What the person just removed, then what the review list still holds Undo for (a skill that is back has no line).
+  const removedNote = useRemovedNote();
+  // A skill removed from one tool may still be in another: its line goes only once it is back where it was removed from.
+  const removedLines = [
+    ...removedNote.map((note) => ({ id: JSON.stringify(note.undoId ? ["undo", note.undoId] : ["note", note.name, note.tool ?? null]), name: note.name, undoId: note.undoId, kept: note.kept, folders: note.folders, tools: note.tool ? [targetDisplayName(note.tool)] : [], undoUnavailable: note.undoUnavailable, recoveryPending: !!data?.removed?.find((line) => line.id === note.undoId)?.recovery_pending })),
+    ...(data?.removed ?? []).filter((line) => !removedNote.some((note) => note.undoId === line.id)).map((line) => ({ id: JSON.stringify(["undo", line.id]), name: line.name, undoId: line.id, kept: [] as readonly string[], folders: line.folders, tools: line.tools, undoUnavailable: false, recoveryPending: !!line.recovery_pending })),
+  ].filter((line) => line.tools.length === 0
+    ? line.recoveryPending || !held.some((skill) => skill.name === line.name)
+    : line.recoveryPending || (!local.some((skill) => skill.name === line.name && !!skill.tool && line.tools.includes(targetDisplayName(skill.tool)))
+      && !held.some((skill) => skill.name === line.name && toolNames(skill).some((tool) => line.tools.includes(tool)))));
   const toolIds = new Map<string, string>();
   for (const skill of held) {
     const where = placed(skill);
@@ -162,6 +171,7 @@ export function SkillsList({ onOpen, held, local = [], shareable = [], canUse = 
   // unless a chip emptied the tiles: then the line stays, with its Clear search.
   const describe = (name: string) => held.find((skill) => skill.name === name)?.description ?? local.find((skill) => skill.name === name)?.description;
   const cardMatches = !!query.trim() && !shownFilter && shownPlace.kind === "all" && !!data && data.items.some((item) => isSkillItem(item) && reviewItemMatches(query, reviewItemTitle(t, item, data), item, describe));
+  const openTile = (name: string) => onOpen(name);
   const usedNotes = used.flatMap((name) => {
     const skill = held.find((item) => item.name === name);
     return skill ? [<p key={name} className="find-skills-muted skills-list-used" role="status">{usedNoteText(t, i18n.resolvedLanguage, skill)}</p>] : [];
@@ -169,6 +179,7 @@ export function SkillsList({ onOpen, held, local = [], shareable = [], canUse = 
   return (
     <><section className="skills-list" aria-label={t("sidebar.skills")}>
       {usedNotes}
+      {removedLines.map((line) => <TileRemoved key={line.id} name={line.name} undoId={line.undoId} kept={line.kept} folders={line.folders} undoUnavailable={line.undoUnavailable} recoveryPending={!!line.recoveryPending} onNote={setNote} />)}
       {note && <p className="rules-setup-note" role={note.failed ? "alert" : "status"}>{note.message}</p>}
       <TileSearch value={query} onChange={setQuery} label={t("rulesSetup.skillList.search")} />
       <ToolFilterChips all={entries.length} active={shownFilter} onChange={setFilter} label={t("rulesSetup.where.placeLabel")} toolsLabel={t("rulesSetup.skillList.filterLabel")}
@@ -179,7 +190,7 @@ export function SkillsList({ onOpen, held, local = [], shareable = [], canUse = 
         {visible.map((entry) => entry.kind === "held"
           ? <SkillItem key={`held-${entry.skill.name}`} skill={entry.skill} autoShared={autoShared.find((receipt) => receipt.name === entry.skill.name)} onOpen={() => onOpen(entry.skill.name)} waiting={waiting(entry.skill.name)} updated={updated(entry.skill.name)} onNote={setNote}
             source={canUse ? shareable.find((skill) => skill.name === entry.skill.name && !skill.tooLarge) : undefined} onUsed={() => setUsed((names) => [...names, entry.skill.name])} />
-          : <LocalSkillItem key={`local-${entry.skill.name}-${entry.skill.tool ?? ""}`} skill={entry.skill} waiting={waiting(entry.skill.name)} canUse={canUse} onUsed={() => setUsed((names) => [...names, entry.skill.name])} />)}
+          : <LocalSkillItem key={`local-${entry.skill.name}-${entry.skill.tool ?? ""}`} skill={entry.skill} onOpen={() => openTile(entry.skill.name)} waiting={waiting(entry.skill.name)} canUse={canUse} onUsed={() => setUsed((names) => [...names, entry.skill.name])} />)}
       </ul>
       {visible.length === 0 && entries.length > 0 && !cardMatches && <p className="skills-list-none" role="status">{query.trim() ? t("rulesSetup.skillList.searchNone", { query: query.trim() }) : t("rulesSetup.where.none")}{query.trim() && <> <button type="button" className="rules-need-link" onClick={() => setQuery("")}>{t("rulesSetup.where.clearSearch")}</button></>}</p>}
       {after}
@@ -327,21 +338,23 @@ export function AutoShareNotice({ name, onlyTool, receipt }: { readonly name: st
   </>;
 }
 
-function LocalSkillItem({ skill, canUse, onUsed, waiting }: { readonly skill: LocalSkill; readonly canUse: boolean; readonly onUsed: () => void; readonly waiting?: import("../../../lib/tauri").RulesReviewItem }) {
+function LocalSkillItem({ skill, onOpen, canUse, onUsed, waiting }: { readonly skill: LocalSkill; readonly onOpen: () => void; readonly canUse: boolean; readonly onUsed: () => void; readonly waiting?: import("../../../lib/tauri").RulesReviewItem }) {
   const { t } = useTranslation();
+  const detailId = useId();
   const use = useInAllTools(skill.name, onUsed);
   const { refused, refusedForSize, refusedForKey } = use;
   const tooLarge = skill.tooLarge === true || refusedForSize;
   return (
     <li className="skills-list-tile skills-tile-local" data-skill={skill.name} data-local data-reach={reachOf(undefined, !!skill.tool)}>
-      <div className="skills-tile-content">
+      <button type="button" className="skills-tile-button"
+        aria-label={t("rulesSetup.skillList.open", { name: skill.name })} aria-describedby={`${skill.description ? `${detailId}-description ` : ""}${detailId}-tag`} onClick={onOpen}>
         <span className="skills-tile-title" title={skill.name}>{skill.name}</span>
-        {skill.description && <span className="skills-tile-description" title={skill.description}>{skill.description}</span>}
-        <span className="skills-tile-tags">{!tooLarge && skill.tool ? <ToolMarks tools={[{ id: skill.tool, name: targetDisplayName(skill.tool) }]} /> : <span className="skills-tile-tag">{tooLarge ? (skill.tool ? t("rulesSetup.skillList.tagTooLargeTool", { name: targetDisplayName(skill.tool) }) : t("rulesSetup.skillList.tagTooLarge")) : t("rulesSetup.skillList.tagNone")}</span>}</span>
-        {canUse && !tooLarge && !refusedForKey && <button type="button" className="find-skills-link-button skills-list-use" disabled={use.isPending}
-          aria-label={t("rulesSetup.skillList.useInAllToolsNamed", { name: skill.name })} onClick={() => use.mutate()}>
-          {t(use.isPending ? "rulesSetup.skillList.usingInAllTools" : "rulesSetup.skillList.useInAllTools")}</button>}
-      </div>
+        {skill.description && <span id={`${detailId}-description`} className="skills-tile-description" title={skill.description}>{skill.description}</span>}
+        <span id={`${detailId}-tag`} className="skills-tile-tags">{!tooLarge && skill.tool ? <ToolMarks tools={[{ id: skill.tool, name: targetDisplayName(skill.tool) }]} /> : <span className="skills-tile-tag">{tooLarge ? (skill.tool ? t("rulesSetup.skillList.tagTooLargeTool", { name: targetDisplayName(skill.tool) }) : t("rulesSetup.skillList.tagTooLarge")) : t("rulesSetup.skillList.tagNone")}</span>}</span>
+      </button>
+      {canUse && !tooLarge && !refusedForKey && <button type="button" className="find-skills-link-button skills-list-use" disabled={use.isPending}
+        aria-label={t("rulesSetup.skillList.useInAllToolsNamed", { name: skill.name })} onClick={() => use.mutate()}>
+        {t(use.isPending ? "rulesSetup.skillList.usingInAllTools" : "rulesSetup.skillList.useInAllTools")}</button>}
       {waiting && <TileWaiting name={skill.name} item={waiting} />}
       {refused && <p className="find-skills-note" role="alert">{t(refusedForKey ? "rulesSetup.skillList.useHoldsKey" : refusedForSize ? "rulesSetup.skillList.useTooLarge" : "rulesSetup.skillList.useFailed", { name: skill.name })}</p>}
       {use.isError && <p className="find-skills-note" role="alert">{t("rulesSetup.skillList.useRefused", { message: refusalText(use.error, t) })}</p>}
@@ -353,12 +366,13 @@ function LocalSkillItem({ skill, canUse, onUsed, waiting }: { readonly skill: Lo
 export function skillOrigin(t: TFunction, skill: HeldSkill, installed: InstalledSkill | undefined): string {
   if (skill.store === "personal") return t("rulesSetup.skillList.fromTools");
   if (skill.store === "saved") return t("rulesSetup.skillList.fromSaved");
+  if (skill.store === "builtin") return t("rulesSetup.skillList.fromSource", { source: "Wenlan" });
   if (installed?.source === LOCAL_SKILL_SOURCE) return t("rulesSetup.skillList.fromComputer");
   return installed ? t("rulesSetup.skillList.fromSource", { source: installed.source }) : t("rulesSetup.skillList.fromInstalled");
 }
 
-/** The person's additions and Remove, for a skill Wenlan installed or took in. */
-export function InstalledParts({ skill, onRemoved }: { readonly skill: InstalledSkill; readonly onRemoved: () => void }) {
+/** The person's additions, for a skill Wenlan installed. Remove is the tab's own (RemoveSkill). */
+export function InstalledParts({ skill }: { readonly skill: InstalledSkill }) {
   const { t } = useTranslation();
   const client = useQueryClient();
   const [text, setText] = useState(skill.additions);
@@ -367,19 +381,6 @@ export function InstalledParts({ skill, onRemoved }: { readonly skill: Installed
     mutationFn: () => setSkillAdditions(skill.name, text),
     onSuccess: () => { setSaved(true); void client.invalidateQueries({ queryKey: INSTALLED_SKILLS_KEY }); void client.invalidateQueries({ queryKey: HELD_SKILLS_KEY }); },
   });
-  const remove = useMutation({
-    mutationFn: () => removeSkill(skill.name),
-    onSuccess: () => {
-      void client.invalidateQueries({ queryKey: INSTALLED_SKILLS_KEY });
-      void client.invalidateQueries({ queryKey: LOCAL_SKILLS_KEY });
-      onRemoved();
-    },
-  });
-  const local = skill.source === LOCAL_SKILL_SOURCE;
-  const askRemove = async () => {
-    const question = local ? t("findSkills.removeLocalConfirm", { name: skill.name }) : t("findSkills.removeConfirm", { name: skill.name });
-    if (await confirmAction(question, { confirm: t("findSkills.remove"), cancel: t("common.cancel") })) remove.mutate();
-  };
   return (
     <>
       {/* The browser has nowhere to save additions: it shows them and offers no box. */}
@@ -401,10 +402,6 @@ export function InstalledParts({ skill, onRemoved }: { readonly skill: Installed
           </div>
         </>
       )}
-      <div className="find-skills-installed-actions">
-        <button type="button" className="find-skills-link-button" disabled={remove.isPending} onClick={() => void askRemove()}>{t("findSkills.remove")}</button>
-      </div>
-      {remove.isError && <p role="alert" className="find-skills-note">{t("findSkills.removeFailed", { message: refusalText(remove.error, t) })}</p>}
     </>
   );
 }

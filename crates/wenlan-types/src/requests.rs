@@ -831,6 +831,9 @@ pub struct UpdateConfigRequest {
     /// present = set. Defaults off in the daemon config.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub skills_from_library: Option<bool>,
+    /// "Learn from the week" (UX-SKILL-54). Omitted = preserve; present = set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub weekly_rules_enabled: Option<bool>,
     /// Keep each Space's pages in a folder of its own. Omitted = preserve.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub space_folders: Option<bool>,

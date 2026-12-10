@@ -344,7 +344,7 @@ fn manifest_counts_match_the_spec() {
     // suggestions and actions, and Space-filtered borrowing records).
     // Then 378 after GET `/api/skills/delivery` (how the rules reach each AI
     // tool: names, file paths, states and a count; no rule or page text).
-    // Then 385 after the seven `/api/skills/registry/*` routes (search,
+    // Then 386 after the eight `/api/skills/registry/*` routes (search,
     // preview, the held skills, the scan of this computer, and the three
     // person-only changes: other people's SKILL.md folders, no page text).
     // Then 387 after saving and removing a rule the person asked for
@@ -389,19 +389,24 @@ fn manifest_counts_match_the_spec() {
     // person-key Remote Link status, reload, stop, test and notice routes bring it to 463.
     // The team owner's shared Rules read, share and take back bring it to 466.
     // The team Rules a teammate's computer received bring it to 467, and
-    // its switch for one team's Everywhere rules to 468. Three personal skill
-    // share/Undo/dismiss receipts and one Bring in rule Undo bring it to 472.
+    // its switch for one team's Everywhere rules to 468.
+    // The skill-removal preflight reader brings it to 469. The list of rule
+    // changes Wenlan made by itself and Undo of one (UX-SKILL-51) bring it
+    // to 471. A teammate's offer to a team's Rules and taking one back bring
+    // it to 473.
+    // Three personal skill share/Undo/dismiss receipts and one Bring in rule
+    // Undo bring the merged registry to 477.
     assert_eq!(
         HTTP_READERS.len(),
-        472,
+        477,
         "registered (method, path, handler) triples"
     );
     // 61 tools with the read-only `list_skills` and `search_skills`; 63
     // with `add_rule` and `remove_rule`, 64 with `save_skill`, and 65 with
     // the canonical `handoff` Brief writer, 67 with personal rule read and propose,
     // and 68 with `read_skill`; 70 with `ask_to_sync_rules` and the card's
-    // `answer_rule_plan`.
-    assert_eq!(MCP_READERS.len(), 70, "#[tool( declarations");
+    // `answer_rule_plan`; 71 with `offer_team_rule_change`.
+    assert_eq!(MCP_READERS.len(), 71, "#[tool( declarations");
     // No hand-bumped CLI count here: `wenlan-cli`'s
     // `catalog_tests::truth_manifest_cli_rows_match_clap_subcommands` derives
     // the expected set from clap's `Commands` enum, which this crate cannot see.
@@ -409,7 +414,7 @@ fn manifest_counts_match_the_spec() {
     let entries: Vec<_> = runtime_entries().collect();
     assert_eq!(
         entries.len(),
-        484, // Previous 480 plus three personal skill share/Undo/dismiss routes and one Bring in rule Undo.
+        489, // Main registry 485 plus three personal share receipts and one Bring in undo route.
         "(builder, method, path) runtime entries"
     );
     assert_eq!(
@@ -417,7 +422,7 @@ fn manifest_counts_match_the_spec() {
             .iter()
             .filter(|(b, _, _)| *b == Builder::Main)
             .count(),
-        467, // Previous 463 plus three personal skill share/Undo/dismiss routes and one Bring in rule Undo.
+        472, // Main builder 468 plus three personal share receipts and one Bring in undo route.
         "main builder entries"
     );
     assert_eq!(
@@ -447,7 +452,9 @@ fn manifest_counts_match_the_spec() {
     // +1: POST `/api/team/rules/proposals` (the proposed Rules text).
     // +1: GET `/api/team/rules/shared` (the approved Rules text).
     // +1: GET `/api/team/rules/received` (the received Rules text).
-    assert_eq!(bearing, 119, "page-bearing HTTP routes");
+    // +1: POST `/api/team/rules/offer` (an out-of-date offer carries the
+    // received Rules text).
+    assert_eq!(bearing, 120, "page-bearing HTTP routes");
 }
 
 #[test]
@@ -631,7 +638,7 @@ fn marker_shape_allowlist_is_fail_closed() {
             .iter()
             .filter(|r| r.marker_shape == MarkerShape::None)
             .count(),
-        462 // Previous 458 plus three personal skill share/Undo/dismiss receipts and one Bring in rule Undo. No page markers.
+        467 // Main no-marker count 463 plus the four branch routes; these routes carry no page markers.
     );
 }
 

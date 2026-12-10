@@ -398,6 +398,8 @@ fn ux_chat_17_copy_has_no_ids_paths_json_or_host_talk() {
         copy::TURNED_ON.to_string(),
         copy::ONLY_THE_PERSON.to_string(),
         copy::CHANGE_APPLIED.to_string(),
+        copy::CHANGE_APPLIED_TEAM_LEFT.to_string(),
+        copy::TURNED_ON_TEAM_LEFT.to_string(),
         copy::CHANGE_LEFT_WAITING.to_string(),
     ];
     for literal in [
@@ -485,6 +487,10 @@ fn proposed_plan_body() -> Value {
 /// A daemon holding the proposed change as a waiting change the AI tool may
 /// ask about, and the sync offer next to it.
 async fn daemon_with_proposed_change(answers: u64) -> MockServer {
+    daemon_with_proposed_change_replying(answers, summary_body()).await
+}
+
+async fn daemon_with_proposed_change_replying(answers: u64, reply: Value) -> MockServer {
     let daemon = MockServer::start().await;
     Mock::given(method("POST"))
         .and(path("/api/rules/personal/propose"))
@@ -514,7 +520,7 @@ async fn daemon_with_proposed_change(answers: u64) -> MockServer {
         .and(body_json(
             json!({"plan_id": CHANGE_ID, "fingerprint": FINGERPRINT, "source": "host_prompt"}),
         ))
-        .respond_with(ResponseTemplate::new(200).set_body_json(summary_body()))
+        .respond_with(ResponseTemplate::new(200).set_body_json(reply))
         .expect(answers)
         .mount(&daemon)
         .await;
@@ -563,6 +569,28 @@ async fn ux_chat_19_a_proposed_change_is_shown_whole_and_applied_on_the_persons_
         "Change your rules?\n\nShared rules\n  after: Keep answers short.\n  remove: Old shared rule.\n  add: New shared rule.\nOnly you can answer this."
     );
     assert!(text_of(&reply).contains(crate::tools::rule_answer_tool::CHANGE_APPLIED));
+    assert!(
+        !card_waits(&reply),
+        "an applied change is not shown as waiting"
+    );
+}
+
+/// UX-RULE-SHARE-1: a yes in the AI tool changes the person's own rules
+/// only. When a team copy of a changed rule was left, the reply says so
+/// plainly and how to change it too.
+#[tokio::test]
+async fn ux_rule_share_1_a_yes_in_the_ai_tool_says_the_team_copy_was_left() {
+    let mut reply = summary_body();
+    reply["team_copy_left"] = json!(true);
+    let daemon = daemon_with_proposed_change_replying(1, reply).await;
+    let (reply, _) = propose_answering(&daemon, Some("accept")).await;
+    let said = text_of(&reply);
+    assert!(
+        said.contains(crate::tools::rule_answer_tool::CHANGE_APPLIED_TEAM_LEFT),
+        "{said}"
+    );
+    assert!(said.contains("was not changed"), "{said}");
+    assert!(said.contains("`wenlan team rules share`"), "{said}");
     assert!(
         !card_waits(&reply),
         "an applied change is not shown as waiting"
