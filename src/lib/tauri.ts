@@ -3832,6 +3832,17 @@ function pageDraftErrorText(error: unknown): string {
  * transport failures.
  */
 export function daemonErrorMessage(error: unknown): string | null {
+  const message = daemonErrorField(error, "error");
+  return message !== null && message.trim() !== "" ? message : null;
+}
+
+/** The stable `code` a daemon refusal carries beside its English `error`
+ * text, for a screen to word in the person's own language. */
+export function daemonErrorCode(error: unknown): string | null {
+  return daemonErrorField(error, "code");
+}
+
+function daemonErrorField(error: unknown, field: "error" | "code"): string | null {
   const text = pageDraftErrorText(error);
   const objectStart = text.indexOf("{");
   if (objectStart < 0) return null;
@@ -3842,8 +3853,8 @@ export function daemonErrorMessage(error: unknown): string | null {
     return null;
   }
   if (typeof payload !== "object" || payload === null) return null;
-  const message = Reflect.get(payload, "error");
-  return typeof message === "string" && message.trim() !== "" ? message : null;
+  const value = Reflect.get(payload, field);
+  return typeof value === "string" ? value : null;
 }
 
 /** True when the daemon refused a page revision card because the page moved

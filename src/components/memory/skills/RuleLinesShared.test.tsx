@@ -92,3 +92,39 @@ it("UX-SKILL-10: a line that reached no tool says so", async () => {
   mount([{ ...line, tools: [], waiting: ["Codex"] }]);
   expect(screen.getByRole("status")).toHaveTextContent("Claude Code added a rule: “Use pnpm, not npm.” An edit is waiting for review in Codex, so Wenlan does not change that file until it is answered.");
 });
+
+it.each([
+  ["zh-Hans", /Codex。Gemini CLI和Cursor 有一处/u],
+  ["zh-Hant", /Codex。Gemini CLI和Cursor 有一處/u],
+])("UX-SKILL-10: no stray space joins the waiting sentence in %s", async (locale, joined) => {
+  await i18n.changeLanguage(locale);
+  mount([{ ...line, tools: ["Codex"], waiting: ["Gemini CLI", "Cursor"] }]);
+  expect(screen.getByRole("status").textContent).toMatch(joined);
+});
+
+it("UX-SKILL-10: two tools waiting read in the plural", async () => {
+  await i18n.changeLanguage("en");
+  mount([{ ...line, tools: [], waiting: ["Codex", "Cursor"] }]);
+  expect(screen.getByRole("status")).toHaveTextContent("Edits are waiting for review in Codex and Cursor, so Wenlan does not change those files until they are answered.");
+});
+
+it("UX-SKILL-10: Undo and Keep sit in one unbreakable group", async () => {
+  await i18n.changeLanguage("en");
+  mount([line]);
+  const undoButton = screen.getByRole("button", { name: /Undo sharing/u });
+  expect(undoButton.parentElement).toBe(screen.getByRole("button", { name: /Keep Use pnpm/u }).parentElement);
+  expect(undoButton.parentElement).toHaveStyle({ whiteSpace: "nowrap" });
+});
+
+it.each([
+  ["en", "This notice is out of date."],
+  ["zh-Hans", "此提示已过期。"],
+  ["zh-Hant", "此通知已過期。"],
+])("UX-SKILL-10: an out-of-date notice says so in the person's language in %s", async (locale, said) => {
+  await i18n.changeLanguage(locale);
+  undo.mockRejectedValue(new Error('409 {"error":"This is no longer listed: it was undone or kept, or is older than 14 days. Run `wenlan rules review` to see what is.","code":"rule_line_no_longer_listed"}'));
+  mount([line]);
+  await userEvent.click(screen.getByRole("button", { name: /Undo sharing|撤销把|復原把/u }));
+  expect(await screen.findByRole("alert")).toHaveTextContent(said);
+  expect(screen.queryByText(/no longer listed/u)).not.toBeInTheDocument();
+});

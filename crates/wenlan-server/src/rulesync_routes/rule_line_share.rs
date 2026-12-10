@@ -6,7 +6,7 @@
 
 use std::collections::BTreeSet;
 
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::sync::Mutex;
 use wenlan_core::{rulesync_personal::personal_target, rulesync_team::rule_groups};
@@ -46,6 +46,31 @@ const ID: &str = "sent:rule:";
 /// Said when no record of the lines is left. Undo, Keep and the 14 days all
 /// take the record off the list, so this names none of them as the cause.
 const NO_LONGER_LISTED: &str = "This is no longer listed: it was undone or kept, or is older than 14 days. Run `wenlan rules review` to see what is.";
+
+/// The refusal for [`NO_LONGER_LISTED`]; `server_error` answers it with a
+/// stable code so a screen can word it in the person's language.
+#[derive(Debug)]
+pub(crate) struct NoLongerListed;
+
+impl std::fmt::Display for NoLongerListed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(NO_LONGER_LISTED)
+    }
+}
+
+impl std::error::Error for NoLongerListed {}
+
+impl NoLongerListed {
+    pub(crate) fn reply(&self) -> crate::error::ServerError {
+        crate::error::ServerError::Structured {
+            status: axum::http::StatusCode::CONFLICT,
+            body: serde_json::json!({
+                "error": NO_LONGER_LISTED,
+                "code": wenlan_types::rulesync::RULE_LINE_NO_LONGER_LISTED_CODE,
+            }),
+        }
+    }
+}
 const CHANGED_SINCE: &str =
     "This rule was changed since it was shared, so it can no longer be undone here. Edit your rules to remove it.";
 /// The longest list line that still counts as one plain rule. Measured on the
@@ -404,7 +429,18 @@ fn waiting_now(setup: &Setup) -> Vec<String> {
 /// having the line or as keeping it behind an edit waiting for review, read
 /// afresh.
 pub(super) fn listed(setup: &Setup, manifest: &Manifest) -> Vec<RuleLinesSharedLine> {
-    if manifest.shared_rule_lines.is_empty() {
+    // Only lines that will be shown need the tools read: most polls find
+    // none, or only records past their days.
+    let now = now();
+    let shown = |shared: &&Shared| {
+        now.saturating_sub(shared.at) < super::tool_change::LISTED_FOR
+            && without_lines(&manifest.master.shared, &shared.lines).is_some()
+    };
+    if !manifest
+        .shared_rule_lines
+        .iter()
+        .any(|shared| shown(&shared))
+    {
         return Vec::new();
     }
     let state = setup.lock_quick().ok().and_then(|_lock| {
@@ -593,14 +629,14 @@ impl Setup {
             .shared_rule_lines
             .iter()
             .position(|shared| shared.id == id)
-            .context(NO_LONGER_LISTED)?;
+            .ok_or(NoLongerListed)?;
         let shared = manifest.shared_rule_lines[at].clone();
         let before = manifest.clone();
         let held_before = held_by(&shared, &tool_state(self, &root, &manifest)?);
         let next = without_lines(&manifest.master.shared, &shared.lines).context(CHANGED_SINCE)?;
         // Past the days it is listed for, Undo is not offered either.
         if now().saturating_sub(shared.at) >= super::tool_change::LISTED_FOR {
-            bail!(NO_LONGER_LISTED);
+            return Err(NoLongerListed.into());
         }
         // Each tool's record of lines it once added forgets the ones taken
         // out, or its next added line would meet a shared rule of unclear
@@ -778,6 +814,16 @@ mod tests {
         let said = undo(&f, &id).unwrap_err().to_string();
         assert!(said.starts_with("This is no longer listed"), "{said}");
         assert!(!said.contains("already undone") && said.contains("wenlan rules review"));
+        // The daemon answers with a stable code for a screen to word itself;
+        // the terminal keeps the English text.
+        match crate::rulesync_routes::personal_rules::server_error(undo(&f, &id).unwrap_err()) {
+            crate::error::ServerError::Structured { status, body } => {
+                assert_eq!(status, axum::http::StatusCode::CONFLICT);
+                assert_eq!(body["code"], "rule_line_no_longer_listed");
+                assert_eq!(body["error"], NO_LONGER_LISTED);
+            }
+            other => panic!("{other:?}"),
+        }
 
         // Keep deletes the record while the line is in every tool: the same
         // words, not a claim that it was undone.
@@ -849,6 +895,11 @@ mod tests {
             (now[0].tools.as_slice(), now[0].waiting.len()),
             (["Codex".to_owned()].as_slice(), 0)
         );
+
+        // A record past its days is not listed.
+        let mut old = f.setup.load().unwrap().unwrap();
+        old.shared_rule_lines[0].at = 1;
+        assert!(super::listed(&f.setup, &old).is_empty());
 
         // It got the line after its edit was answered; a new edit waiting
         // there is named as keeping it, and Undo does not claim it.

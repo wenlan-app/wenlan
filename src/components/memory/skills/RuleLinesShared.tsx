@@ -7,7 +7,7 @@
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { daemonErrorMessage, dismissRulesSkillUpdate, undoRulesSkillUpdate, type RuleLinesSharedLine } from "../../../lib/tauri";
+import { daemonErrorCode, daemonErrorMessage, dismissRulesSkillUpdate, undoRulesSkillUpdate, type RuleLinesSharedLine } from "../../../lib/tauri";
 import { isRulesBusy, refreshRulesSetup } from "./useRulesSetup";
 
 /** A rule line as people read it: without its list mark. */
@@ -23,6 +23,7 @@ export function RuleLinesShared({ lines }: { readonly lines: readonly RuleLinesS
   const [note, setNote] = useState<{ failed: boolean; message: string } | null>(null);
   const names = (tools: readonly string[]) => new Intl.ListFormat(i18n.language, { style: "long", type: "conjunction" }).format(tools);
   const plain = (line: RuleLinesSharedLine) => line.lines.map(ruleText).join("; ");
+  const gone = (error: unknown) => daemonErrorCode(error) === "rule_line_no_longer_listed";
   const failure = (error: unknown) => isRulesBusy(error) ? t("rulesSetup.busyNothingChanged") : daemonErrorMessage(error) ?? t("rulesSetup.changeFailed");
   async function answer(line: RuleLinesSharedLine, undo: boolean) {
     const rule = plain(line);
@@ -37,7 +38,13 @@ export function RuleLinesShared({ lines }: { readonly lines: readonly RuleLinesS
       setNote(undo ? { failed: false, message } : null);
       await refreshRulesSetup(client, true);
     } catch (error) {
-      setNote({ failed: true, message: t(undo ? "rulesSetup.need.sharedLineUndoFailed" : "rulesSetup.need.sharedLineKeepFailed", { rule, message: failure(error) }) });
+      // The notice is out of date: say so, plainly, and show the list as it is now.
+      if (gone(error)) {
+        setNote({ failed: true, message: t("rulesSetup.need.sharedLineGone") });
+        await refreshRulesSetup(client, true).catch(() => undefined);
+      } else {
+        setNote({ failed: true, message: t(undo ? "rulesSetup.need.sharedLineUndoFailed" : "rulesSetup.need.sharedLineKeepFailed", { rule, message: failure(error) }) });
+      }
     } finally {
       setBusy(null);
     }
@@ -51,9 +58,8 @@ export function RuleLinesShared({ lines }: { readonly lines: readonly RuleLinesS
       <span>{line.tools.length
         ? t("rulesSetup.need.sharedLineAdded", { count: line.lines.length, tool: line.tool, rule: quoted, tools: names(line.tools) })
         : t("rulesSetup.need.sharedLineAddedAlone", { count: line.lines.length, tool: line.tool, rule: quoted })}
-      {line.waiting?.length ? ` ${t("rulesSetup.need.sharedLineWaiting", { tools: names(line.waiting) })}` : ""}</span>
-      <button type="button" className="rules-need-link" disabled={busy !== null} aria-label={t("rulesSetup.need.sharedLineUndoNamed", { rule })} onClick={() => void answer(line, true)}>{t("rulesSetup.need.undoUpdate")}</button>
-      <button type="button" className="rules-need-link" disabled={busy !== null} aria-label={t("rulesSetup.need.sharedLineKeepNamed", { rule })} onClick={() => void answer(line, false)}>{t("rulesSetup.need.sharedLineKeep")}</button>
+      {line.waiting?.length ? t("rulesSetup.need.sharedLineWaiting", { count: line.waiting.length, tools: names(line.waiting) }) : ""}</span>
+      <span style={{ display: "inline-flex", gap: 10, whiteSpace: "nowrap" }}><button type="button" className="rules-need-link" disabled={busy !== null} aria-label={t("rulesSetup.need.sharedLineUndoNamed", { rule })} onClick={() => void answer(line, true)}>{t("rulesSetup.need.undoUpdate")}</button><button type="button" className="rules-need-link" disabled={busy !== null} aria-label={t("rulesSetup.need.sharedLineKeepNamed", { rule })} onClick={() => void answer(line, false)}>{t("rulesSetup.need.sharedLineKeep")}</button></span>
     </p>;
   };
   return <>

@@ -1105,6 +1105,9 @@ pub(super) fn rendering_setup() -> Result<Setup> {
 }
 
 pub(crate) fn server_error(error: anyhow::Error) -> ServerError {
+    if let Some(gone) = error.downcast_ref::<super::rule_line_share::NoLongerListed>() {
+        return gone.reply();
+    }
     if let Some(credential) =
         error.downcast_ref::<wenlan_core::rulesync_rule_plan::PersonalRuleCredential>()
     {
