@@ -317,6 +317,7 @@ async fn create_relation_successful_preflight_maps_source_into_post() {
         .respond_with(
             ResponseTemplate::new(200).set_body_json(MemoryDetailResponse {
                 memory: Some(sample_memory(source_id)),
+                also_from: Vec::new(),
             }),
         )
         .mount(&mock)

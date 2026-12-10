@@ -224,6 +224,39 @@ impl MemoryDB {
         .unwrap_or(false)
     }
 
+    /// Resolve a tool memory's working folder without falling back to a default.
+    pub async fn derived_folder_space(&self, facts: &SpaceFacts, cwd: &Path) -> Option<String> {
+        let facts_copy = facts.clone();
+        let path = cwd.to_path_buf();
+        let candidates = tokio::task::spawn_blocking(move || {
+            let root = crate::conversation_intake::repo_root_of(&path.to_string_lossy());
+            let binding = root.as_ref().and_then(|root| {
+                facts_copy
+                    .bindings
+                    .iter()
+                    .find(|(bound, _)| same_path(bound, Path::new(root)))
+                    .map(|(_, name)| name.clone())
+            });
+            let hint = wenlan_types::folder_space::folder_space_hint(
+                &path,
+                facts_copy.spaces_file.as_deref(),
+                facts_copy.home.as_deref(),
+            );
+            [binding, hint.mapped, hint.repository]
+        })
+        .await
+        .ok()?;
+        for name in candidates.into_iter().flatten() {
+            if let Ok(Some(space)) = self.get_space_without_private_counts(&name).await {
+                return self
+                    .space_allowed(facts, &space.name, cwd.to_str())
+                    .await
+                    .then_some(space.name);
+            }
+        }
+        None
+    }
+
     /// The Space of a new memory a night keeps from a conversation (a point,
     /// a tool problem, a lesson), and the Space it names, if any. Never
     /// `Inherit`.

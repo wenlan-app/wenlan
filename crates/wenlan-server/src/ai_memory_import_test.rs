@@ -139,6 +139,22 @@ impl PointWriter for Keep<'_> {
     }
 }
 
+async fn follow(
+    db: &MemoryDB,
+    model: Option<&dyn LlmProvider>,
+    writer: &dyn PointWriter,
+    seen: Seen,
+) -> Result<AiMemoryImport, String> {
+    follow_with_facts(
+        db,
+        model,
+        writer,
+        seen,
+        &wenlan_core::db::derived_space::SpaceFacts::nothing_shared(),
+    )
+    .await
+}
+
 /// A pass runs one at a time in a process; so do the tests that run it.
 static ONE_AT_A_TIME: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
@@ -146,8 +162,10 @@ fn memory_in(file: &str, text: &str) -> FoundMemory {
     FoundMemory {
         tool: MemoryTool::ClaudeCode,
         project_dir: None,
+        cwd: None,
         path: format!("/nowhere/memory/{file}").into(),
         text: text.into(),
+        sensitive: false,
     }
 }
 
@@ -662,6 +680,50 @@ fn scanning_leaves_the_tools_files_as_they_were() {
 /// store's quality checks do.
 struct Parts<'a>(Keep<'a>);
 
+struct DeduplicatingKeep<'a>(Keep<'a>);
+
+impl PointWriter for DeduplicatingKeep<'_> {
+    fn write(&self, request: StoreMemoryRequest) -> crate::things_intake::Written<'_> {
+        Box::pin(async move {
+            if !self.0 .2.lock().unwrap().is_empty() {
+                return Err("Duplicate: a memory with this content already exists".into());
+            }
+            self.0.write(request).await
+        })
+    }
+}
+
+#[tokio::test]
+async fn same_pass_duplicate_from_another_tool_is_attributed_to_point() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let db = MemoryDB::new(dir.path(), Arc::new(NoopEmitter))
+        .await
+        .unwrap();
+    on(&db).await;
+    let claude = memory("Lore must check the license before borrowing outside code.");
+    let mut codex = claude.clone();
+    codex.tool = MemoryTool::Codex;
+    let key = gates::memory_key(&codex);
+    let writer = DeduplicatingKeep(keep(&db));
+    let result = follow(
+        &db,
+        Some(Judge::new(false).as_ref()),
+        &writer,
+        seen(vec![claude, codex]),
+    )
+    .await
+    .unwrap();
+    assert_eq!((result.counts.added, result.counts.already), (1, 1));
+    assert!(db.ai_memory_ledger().await.unwrap().iter().any(
+        |row| row.key == key && matches!(&row.decided, Decided::Same { id } if id == "aimem_0")
+    ));
+    assert_eq!(
+        db.ai_memory_also_from("aimem_0").await.unwrap(),
+        vec!["claude-code", "codex"]
+    );
+}
+
 impl PointWriter for Parts<'_> {
     fn write(&self, mut request: StoreMemoryRequest) -> crate::things_intake::Written<'_> {
         Box::pin(async move {
@@ -791,4 +853,309 @@ async fn a_duplicate_memory_is_already_held_and_does_not_stop_the_pass() {
             .any(|r| r.key == key && r.decided == Decided::Already),
         "the duplicate's row is Already"
     );
+}
+
+#[tokio::test]
+async fn old_nonempty_ledger_is_refused_without_changes() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let db = MemoryDB::new(dir.path(), Arc::new(NoopEmitter))
+        .await
+        .unwrap();
+    let old = AiMemoryImport {
+        at: 42,
+        ..Default::default()
+    };
+    db.record_ai_memory_import(&old).await.unwrap();
+    db.set_ai_memory_decided("codex\t\told", "old.md", &Decided::Already)
+        .await
+        .unwrap();
+    let before = db.ai_memory_ledger().await.unwrap();
+    let error = start(&db).await.unwrap_err();
+    assert!(error.contains("older ledger"));
+    assert_eq!(db.ai_memory_import().await.unwrap(), Some(old.clone()));
+    assert_eq!(db.ai_memory_ledger().await.unwrap(), before);
+    let error = follow(&db, None, &keep(&db), seen(vec![]))
+        .await
+        .unwrap_err();
+    assert!(error.contains("older ledger"));
+    assert_eq!(db.ai_memory_import().await.unwrap(), Some(old));
+    assert_eq!(db.ai_memory_ledger().await.unwrap(), before);
+}
+
+#[tokio::test]
+async fn newer_ledger_is_refused_without_changes() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let db = MemoryDB::new(dir.path(), Arc::new(NoopEmitter))
+        .await
+        .unwrap();
+    let newer = AiMemoryImport {
+        at: 42,
+        version: 3,
+        ..Default::default()
+    };
+    db.record_ai_memory_import(&newer).await.unwrap();
+    assert!(start(&db).await.unwrap_err().contains("newer Wenlan"));
+    let error = follow(&db, None, &keep(&db), seen(vec![]))
+        .await
+        .unwrap_err();
+    assert!(error.contains("newer Wenlan"));
+    assert_eq!(db.ai_memory_import().await.unwrap(), Some(newer));
+    assert!(db.ai_memory_ledger().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn undo_route_refuses_newer_ledger_without_changes() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Arc::new(
+        MemoryDB::new(dir.path(), Arc::new(NoopEmitter))
+            .await
+            .unwrap(),
+    );
+    let record = AiMemoryImport {
+        at: 42,
+        version: 3,
+        ..Default::default()
+    };
+    db.record_ai_memory_import(&record).await.unwrap();
+    db.set_ai_memory_decided("codex\t\tnew", "new.md", &Decided::Already)
+        .await
+        .unwrap();
+    let before = db.ai_memory_ledger().await.unwrap();
+    let state = Arc::new(tokio::sync::RwLock::new(crate::state::ServerState {
+        db: Some(db.clone()),
+        ..Default::default()
+    }));
+    let mut headers = axum::http::HeaderMap::new();
+    headers.insert(
+        wenlan_types::requests::CALLER_HEADER,
+        wenlan_types::requests::PERSON_CALLER_VALUE.parse().unwrap(),
+    );
+    let result = handle_undo(axum::extract::State(state), headers).await;
+    assert!(
+        matches!(result, Err(crate::error::ServerError::ValidationError(message)) if message == NEWER_LEDGER)
+    );
+    assert_eq!(db.ai_memory_import().await.unwrap(), Some(record));
+    assert_eq!(db.ai_memory_ledger().await.unwrap(), before);
+}
+
+#[tokio::test]
+async fn uncut_sensitive_flag_is_recorded_as_sensitive() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let db = MemoryDB::new(dir.path(), Arc::new(NoopEmitter))
+        .await
+        .unwrap();
+    on(&db).await;
+    let mut item = memory("A sufficiently long memory with a secret beyond the cut.");
+    item.sensitive = true;
+    let key = gates::memory_key(&item);
+    follow(
+        &db,
+        Some(Judge::new(false).as_ref()),
+        &keep(&db),
+        seen(vec![item]),
+    )
+    .await
+    .unwrap();
+    assert!(db
+        .ai_memory_ledger()
+        .await
+        .unwrap()
+        .iter()
+        .any(|row| row.key == key && matches!(&row.decided, Decided::Sensitive)));
+}
+
+#[tokio::test]
+async fn also_from_includes_original_and_deduplicates_same_sources() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = MemoryDB::new(dir.path(), Arc::new(NoopEmitter))
+        .await
+        .unwrap();
+    db.upsert_documents(vec![wenlan_core::sources::RawDocument {
+        source: "memory".into(),
+        source_id: "shared".into(),
+        content: "A sufficiently long stored memory about our project.".into(),
+        source_agent: Some("person".into()),
+        ..Default::default()
+    }])
+    .await
+    .unwrap();
+    for key in [
+        "codex\tproject\tone",
+        "codex\tproject\ttwo",
+        "claude-code\tproject\tthree",
+    ] {
+        db.set_ai_memory_decided(
+            key,
+            "memory.md",
+            &Decided::Same {
+                id: "shared".into(),
+            },
+        )
+        .await
+        .unwrap();
+    }
+    assert_eq!(
+        db.ai_memory_also_from("shared").await.unwrap(),
+        vec!["claude-code", "codex", "person"]
+    );
+    // A point no other tool's note matched lists no sources at all.
+    assert!(db.ai_memory_also_from("other").await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn empty_old_ledger_upgrades_and_unknown_folder_is_uncategorized() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let db = MemoryDB::new(dir.path(), Arc::new(NoopEmitter))
+        .await
+        .unwrap();
+    db.record_ai_memory_import(&AiMemoryImport {
+        at: 42,
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    let writer = keep(&db);
+    let mut item = memory("Lore has a durable lesson about checking licenses.");
+    item.cwd = Some(dir.path().join("unknown"));
+    let record = follow(
+        &db,
+        Some(Judge::new(false).as_ref()),
+        &writer,
+        seen(vec![item]),
+    )
+    .await
+    .unwrap();
+    assert_eq!(record.version, 2);
+    assert!(matches!(
+        writer.2.lock().unwrap()[0].space,
+        WriteSpaceTarget::Uncategorized
+    ));
+}
+
+#[tokio::test]
+async fn mapped_folder_matches_only_in_its_space_and_detail_reports_sources() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let db = Arc::new(
+        MemoryDB::new(dir.path(), Arc::new(NoopEmitter))
+            .await
+            .unwrap(),
+    );
+    db.create_space("orchard", None, false).await.unwrap();
+    let cwd = dir.path().join("project");
+    std::fs::create_dir_all(&cwd).unwrap();
+    let mapping = dir.path().join("spaces.toml");
+    std::fs::write(
+        &mapping,
+        format!(
+            "[[mapping]]\nprefix = {:?}\nspace = \"orchard\"\n",
+            cwd.to_string_lossy()
+        ),
+    )
+    .unwrap();
+    let facts = wenlan_core::db::derived_space::SpaceFacts::read(
+        &dir.path().join("sharing.json"),
+        &dir.path().join("bindings.json"),
+        Some(&mapping),
+        Some(dir.path()),
+    );
+    db.upsert_documents(vec![wenlan_core::sources::RawDocument {
+        source: "memory".into(),
+        source_id: "existing".into(),
+        title: "Releases".into(),
+        content: "Releases go out only through the merge queue.".into(),
+        source_agent: Some("person".into()),
+        space: Some("orchard".into()),
+        ..Default::default()
+    }])
+    .await
+    .unwrap();
+    on(&db).await;
+    let mut item = memory("Releases only go out through the merge queue, never by hand.");
+    item.cwd = Some(cwd.clone());
+    let key = gates::memory_key(&item);
+    let mut new_item = memory("Lore requires checking licenses before borrowing outside code.");
+    new_item.cwd = Some(cwd);
+    let writer = keep(&db);
+    let model = Judge::new(false);
+    let pass = follow_with_facts(
+        &db,
+        Some(model.as_ref()),
+        &writer,
+        seen(vec![item, new_item]),
+        &facts,
+    )
+    .await
+    .unwrap();
+    assert_eq!(pass.counts.already, 1);
+    assert_eq!(pass.counts.added, 1);
+    assert_eq!(
+        writer.2.lock().unwrap()[0].space,
+        WriteSpaceTarget::Named("orchard".into())
+    );
+    assert!(db
+        .ai_memory_ledger()
+        .await
+        .unwrap()
+        .iter()
+        .any(|row| row.key == key
+            && matches!(&row.decided, Decided::Same { id } if id == "existing")));
+
+    let state = crate::state::ServerState {
+        db: Some(db),
+        ..Default::default()
+    };
+    let state = Arc::new(tokio::sync::RwLock::new(state));
+    let axum::Json(response) = crate::memory_detail_routes::handle_get_memory_detail(
+        axum::extract::State(state),
+        crate::space_header::SpaceHeader(Some("orchard".into())),
+        axum::extract::Path("existing".into()),
+    )
+    .await
+    .unwrap();
+    assert_eq!(response.also_from, vec!["claude-code", "person"]);
+    let json = serde_json::to_value(response).unwrap();
+    assert_eq!(
+        json["also_from"],
+        serde_json::json!(["claude-code", "person"])
+    );
+}
+
+#[tokio::test]
+async fn run_route_reports_old_ledger_before_starting_background_work() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Arc::new(
+        MemoryDB::new(dir.path(), Arc::new(NoopEmitter))
+            .await
+            .unwrap(),
+    );
+    let old = AiMemoryImport {
+        at: 42,
+        ..Default::default()
+    };
+    db.record_ai_memory_import(&old).await.unwrap();
+    db.set_ai_memory_decided("codex\t\told", "old.md", &Decided::Already)
+        .await
+        .unwrap();
+    let before = db.ai_memory_ledger().await.unwrap();
+    let state = crate::state::ServerState {
+        db: Some(db.clone()),
+        ..Default::default()
+    };
+    let state = Arc::new(tokio::sync::RwLock::new(state));
+    let mut headers = axum::http::HeaderMap::new();
+    headers.insert(
+        wenlan_types::requests::CALLER_HEADER,
+        wenlan_types::requests::PERSON_CALLER_VALUE.parse().unwrap(),
+    );
+    let result = handle_run(axum::extract::State(state), headers).await;
+    assert!(
+        matches!(result, Err(crate::error::ServerError::ValidationError(message)) if message.contains("older ledger"))
+    );
+    assert_eq!(db.ai_memory_import().await.unwrap(), Some(old));
+    assert_eq!(db.ai_memory_ledger().await.unwrap(), before);
 }

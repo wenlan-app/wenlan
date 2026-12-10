@@ -154,9 +154,9 @@ fn keep_trusts_neither_of_two_answers_for_one_memory() {
 }
 
 #[test]
-fn keep_prompt_lists_every_memory_on_one_line() {
+fn keep_prompt_preserves_every_memory() {
     let prompt = keep_prompt(&["first\nline", "second"]);
-    assert!(prompt.contains("M0: first line\n"));
+    assert!(prompt.contains("M0: first\nline\n"));
     assert!(prompt.contains("M1: second"));
     assert!(prompt.contains("\"useful\": false"));
 }
@@ -252,8 +252,10 @@ fn a_memory_keeps_its_identity_across_files_but_not_across_words_or_tools() {
     let at = |tool, path: &str, text: &str| FoundMemory {
         tool,
         project_dir: None,
+        cwd: None,
         path: path.into(),
         text: text.into(),
+        sensitive: false,
     };
     let a = memory_key(&at(
         MemoryTool::ClaudeCode,
@@ -295,7 +297,7 @@ fn only_a_tool_whose_memory_folder_is_here_counts_as_present() {
 }
 
 #[test]
-fn scan_keeps_a_long_claude_code_memory_whole_and_the_prompt_cuts_it() {
+fn scan_caps_a_long_memory_once_and_prompt_keeps_it() {
     let tmp = tempfile::tempdir().unwrap();
     let memory = tmp.path().join(".claude/projects/p/memory");
     let body = "The release queue lands pull requests one at a time. ".repeat(60);
@@ -307,14 +309,17 @@ fn scan_keeps_a_long_claude_code_memory_whole_and_the_prompt_cuts_it() {
     let found = scan(&roots(tmp.path()));
     assert_eq!(found.len(), 1);
     let text = &found[0].text;
-    assert!(text.chars().count() > 3_000);
+    // Cut back to a word boundary at or before the cap, so no token is split.
+    let n = text.chars().count();
+    assert!(n <= 3_000 && n > 2_900, "{n}");
+    assert!(!text.ends_with(' '));
     assert!(!text.contains('…'));
-    assert_eq!(text.as_str(), body.trim());
+    assert!(body.starts_with(text));
 
     let prompt = keep_prompt(&[text.as_str()]);
     let line = prompt.lines().find(|l| l.starts_with("M0: ")).unwrap();
     assert!(line.chars().count() <= PROMPT_MEMORY_CHARS + 10);
-    assert!(line.ends_with('…'));
+    assert_eq!(line.strip_prefix("M0: "), Some(text.as_str()));
 }
 
 #[test]
@@ -354,4 +359,163 @@ fn split_items_strips_trailing_task_markers() {
             "Keep [Task 3] markers that are not at the end intact.",
         ]
     );
+}
+
+#[test]
+fn topic_lists_split_but_narratives_stay_together() {
+    let list = "---\ndescription: Storage lessons\n---\n- First fact has enough detail.\n  Continued here.\n- Second fact has enough detail.\n- Third fact has enough detail.\n";
+    let parts = topic_memories(list);
+    assert_eq!(parts.len(), 3);
+    assert_eq!(
+        parts[0],
+        "Storage lessons\nFirst fact has enough detail.\nContinued here."
+    );
+    assert_eq!(
+        topic_memories(&format!("{list}\n**Why:** context")).len(),
+        1
+    );
+    assert_eq!(
+        topic_memories(&format!("# One\n{list}\n# Two\nmore")).len(),
+        1
+    );
+    assert_eq!(
+        topic_memories("- Only one sufficiently long fact.\n- Another sufficiently long fact.")
+            .len(),
+        1
+    );
+}
+
+#[test]
+fn scan_tracks_cwd_per_heading_and_validates_claude_project() {
+    let tmp = tempfile::tempdir().unwrap();
+    let project = tmp.path().join(".claude/projects/-work-repo");
+    write(
+        &project.join("memory/one.md"),
+        "A sufficiently long project memory.",
+    );
+    write(
+        &project.join("one.jsonl"),
+        "{\"cwd\":\"/wrong/repo\"}\n{\"cwd\":\"/work/repo\"}\n",
+    );
+    write(&tmp.path().join(".codex/memories/MEMORY.md"), "# First\ncwd: /work/first\n- A sufficiently long first fact.\n## Child\n- A sufficiently long child fact.\n# Second\napplies_to: cwd=/work/second\n- A sufficiently long second fact.\n# No folder\n- A sufficiently long third fact.\n");
+    let found = scan(&roots(tmp.path()));
+    assert_eq!(found[0].cwd.as_deref(), Some(Path::new("/work/repo")));
+    assert_eq!(found[1].cwd.as_deref(), Some(Path::new("/work/first")));
+    assert_eq!(found[2].cwd.as_deref(), Some(Path::new("/work/first")));
+    assert_eq!(found[3].cwd.as_deref(), Some(Path::new("/work/second")));
+    assert_eq!(found[4].cwd, None);
+}
+
+#[test]
+fn full_stored_memory_is_in_both_prompts() {
+    let tmp = tempfile::tempdir().unwrap();
+    let text = format!("{} END", "word ".repeat(1000));
+    write(
+        &tmp.path().join(".codex/memories/MEMORY.md"),
+        &format!("- {text}"),
+    );
+    let found = scan(&roots(tmp.path()));
+    let stored = &found[0].text;
+    assert!(stored.chars().count() <= MAX_MEMORY_CHARS);
+    assert!(keep_prompt(&[stored]).contains(stored));
+    assert!(match_prompt(&[MatchItem {
+        memory: stored,
+        candidates: &[]
+    }])
+    .contains(stored));
+    assert_eq!(KEEP_BATCH, 10);
+}
+
+#[test]
+fn sensitive_list_item_does_not_hide_safe_siblings() {
+    let parts = topic_memories("---\ndescription: Deployment notes\n---\n- The deployment uses a staged queue.\n- Token ghp_abcdefghijklmnopqrstuvwxyz0123456789 is private.\n- Rollbacks keep the previous build available.\n");
+    assert_eq!(parts.len(), 3);
+    assert!(!looks_sensitive(&parts[0]));
+    assert!(looks_sensitive(&parts[1]));
+    assert!(!looks_sensitive(&parts[2]));
+}
+
+#[test]
+fn fenced_codex_metadata_does_not_change_group() {
+    let items = codex_items("# Personal\ncwd: /work/personal\n```\ncwd: /work/team\n# Fake heading\n```\n- A sufficiently long personal fact.\n", &HashSet::new());
+    assert!(items
+        .iter()
+        .any(|(text, cwd)| text.contains("personal fact")
+            && cwd.as_deref() == Some(Path::new("/work/personal"))));
+}
+
+#[test]
+fn ambiguous_claude_project_has_no_cwd() {
+    let tmp = tempfile::tempdir().unwrap();
+    let project = tmp.path().join("-work-a-b");
+    write(&project.join("one.jsonl"), "{\"cwd\":\"/work/a-b\"}\n");
+    write(&project.join("two.jsonl"), "{\"cwd\":\"/work/a/b\"}\n");
+    assert_eq!(claude_cwd(&project), None);
+}
+
+#[test]
+fn cut_removes_partial_token_and_scan_flags_secret_beyond_cap() {
+    let token = "ghp_abcdefghijklmnopqrstuvwxyz0123456789";
+    let text = format!("{} {token}", "a".repeat(MAX_MEMORY_CHARS - 10));
+    assert!(!cut(&text, MAX_MEMORY_CHARS).contains("ghp_"));
+    let tmp = tempfile::tempdir().unwrap();
+    write(
+        &tmp.path().join(".codex/memories/MEMORY.md"),
+        &format!("- {} {token}", "word ".repeat(700)),
+    );
+    let found = scan(&roots(tmp.path()));
+    assert!(found[0].sensitive);
+    assert!(!found[0].text.contains(token));
+}
+
+#[test]
+fn numbered_topics_and_nested_items_are_split_correctly() {
+    let parts = topic_memories("1) First sufficiently long fact.\n\n  - Nested detail stays here.\n2) Second sufficiently long fact.\n3) Third sufficiently long fact.\n");
+    assert_eq!(parts.len(), 3);
+    assert!(parts[0].contains("Nested detail"));
+    for marker in ["**How to apply:** context", "_Why:_ context"] {
+        assert_eq!(
+            topic_memories(&format!(
+                "- First long fact.\n- Second long fact.\n- Third long fact.\n{marker}"
+            ))
+            .len(),
+            1
+        );
+    }
+}
+
+#[test]
+fn claude_key_is_stable_when_transcript_disappears() {
+    let mut item = FoundMemory {
+        tool: MemoryTool::ClaudeCode,
+        project_dir: Some("/encoded/project".into()),
+        cwd: Some("/work/project".into()),
+        path: "a.md".into(),
+        text: "A sufficiently long memory.".into(),
+        sensitive: false,
+    };
+    let key = memory_key(&item);
+    item.cwd = None;
+    assert_eq!(key, memory_key(&item));
+}
+
+#[test]
+fn scan_preserves_same_fact_from_both_tools() {
+    let tmp = tempfile::tempdir().unwrap();
+    let fact = "A sufficiently long shared memory fact.";
+    write(
+        &tmp.path().join(".claude/projects/-work-repo/memory/a.md"),
+        fact,
+    );
+    write(
+        &tmp.path().join(".claude/projects/-work-repo/one.jsonl"),
+        "{\"cwd\":\"/work/repo\"}\n",
+    );
+    write(
+        &tmp.path().join(".codex/memories/MEMORY.md"),
+        &format!("# Project\ncwd: /work/repo\n{fact}"),
+    );
+    let found = scan(&roots(tmp.path()));
+    assert_eq!(found.len(), 2);
+    assert_ne!(found[0].tool, found[1].tool);
 }
