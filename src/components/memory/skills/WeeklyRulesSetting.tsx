@@ -9,7 +9,7 @@ export const WEEKLY_RULES_QUERY_KEY = ["weekly-rules-enabled"] as const;
 
 /** The one switch for "Learn from the week" (UX-SKILL-54): once a week, at
  *  night, Wenlan turns what the person told their tools more than once into
- *  rules and tells them after, with Undo. Off until they turn it on. */
+ *  rules and tells them after, with Undo. On by default. */
 export function WeeklyRulesSetting() {
   const { t } = useTranslation();
   const titleId = useId();

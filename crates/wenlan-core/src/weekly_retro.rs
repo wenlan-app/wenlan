@@ -22,7 +22,7 @@ pub const LESSONS_RULE: &str = "lessons-from-past-work";
 
 /// When the AI reads it: one plain line, never a count.
 pub const LESSONS_WHEN: &str =
-    "You start work, or a tool or a step fails in a way that may have gone wrong before.";
+    "When you start work, or a tool or a step fails in a way that may have gone wrong before.";
 
 /// When to read the rule `name`, for a rule the pass has to create. `None`
 /// for any rule the pass does not own.

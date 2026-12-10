@@ -12,8 +12,8 @@
 //!   AI reads only when needed.
 //!
 //! Everything that is the person's, undone or already covered is left alone
-//! by the shared path (`wenlan_core::rule_auto::decide`). Off until the
-//! person turns it on (`weekly_rules_enabled`). A failure is quiet and the
+//! by the shared path (`wenlan_core::rule_auto::decide`). On by default;
+//! the person can turn it off (`weekly_rules_enabled`). A failure is quiet and the
 //! next night tries again.
 
 use std::collections::BTreeSet;

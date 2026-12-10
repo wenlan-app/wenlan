@@ -385,7 +385,7 @@ export function createOwnerRulesFixture({ keepWrites = false, skillWait = false 
       case "get_rules_delivery": return { tools: TOOLS.map(([id, display_name]): ToolRulesDelivery => (
         { id, display_name, connected: true, method: "file", state: "delivered", rule_count: 87 })) };
       case "get_skills_from_library_enabled": return true;
-      case "get_weekly_rules_enabled": return false;
+      case "get_weekly_rules_enabled": return true;
       case "list_space_rules_suggestions": return clear ? [] : OWNER_SPACES.filter((space) => !answeredSpaces.has(space.space_id));
       case "accept_space_rules":
       case "decline_space_rules":

@@ -813,6 +813,22 @@ fn scrub_paths(text: &str, homes: &[&str]) -> String {
 mod tests {
     use super::*;
 
+    /// UX-SKILL-54: the pointer to the weekly pass's lessons rule is one the
+    /// tools follow, so rewording its when-line cannot turn it into text.
+    #[test]
+    fn the_lessons_rule_pointer_is_followed() {
+        let line = crate::rulesync_personal::read_when_needed_pointer(
+            crate::weekly_retro::LESSONS_WHEN,
+            std::path::Path::new("/home/me/.wenlan/rules/lessons-from-past-work.md"),
+        );
+        let found = found(&line);
+        assert_eq!(found.len(), 1, "{line}");
+        assert_eq!(
+            found[0].1,
+            "/home/me/.wenlan/rules/lessons-from-past-work.md"
+        );
+    }
+
     fn found(line: &str) -> Vec<(&str, &str, &str)> {
         pointers(line)
             .into_iter()

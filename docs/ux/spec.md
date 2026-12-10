@@ -3946,7 +3946,7 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   Qi-Xuan chose "changes flow by themselves; ask only when two tools changed
   the same thing differently, and one card for one thing", 2026-12-09.
   Tests named `ux_skill_53_*` and `UX-SKILL-53: …`.
-- **UX-SKILL-54** `planned` Once a week, in the night, Wenlan turns repeats
+- **UX-SKILL-54** `shipped` Once a week, in the night, Wenlan turns repeats
   into rules by itself and tells the person after, with Undo (UX-SKILL-51); it
   asks nothing. It looks only at what the nights already kept, after the
   night's own work and while the computer is quiet, and runs at most once in 7
@@ -3977,10 +3977,10 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   One switch, "Learn from the week" in Settings beside the one for how-I-work
   rules, and `wenlan rules weekly [on|off]` in the terminal, which says whether
   it is on when given no answer; the same in both. The terminal switch refuses
-  an AI session. It is off until the person turns it on; it stays
-  `planned` until it is turned on by default, after a walk on the maintainer's
-  real setup.
+  an AI session. It is on by default (turned on after a walk on a copy of the
+  maintainer's real setup, 2026-12-10).
   Tests `ux_skill_54_repeats_become_rules_applied_by_wenlan`,
+  `learn_from_the_week_is_on_unless_the_person_turned_it_off`,
   `ux_skill_54_what_the_person_undid_is_not_added_again`,
   `ux_skill_54_the_persons_own_lines_are_never_changed`,
   `ux_skill_54_an_undone_lesson_is_remembered_by_its_memory`,

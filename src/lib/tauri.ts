@@ -1158,7 +1158,7 @@ export async function skillsFromLibraryEnabled(): Promise<boolean> {
   return invoke("get_skills_from_library_enabled");
 }
 
-/** The Settings switch "Learn from the week" (UX-SKILL-54). Off until turned on. */
+/** The Settings switch "Learn from the week" (UX-SKILL-54). On by default. */
 export async function setWeeklyRulesEnabled(on: boolean): Promise<void> {
   return invoke("set_weekly_rules", { on });
 }
