@@ -163,6 +163,7 @@ fn memory_in(file: &str, text: &str) -> FoundMemory {
         tool: MemoryTool::ClaudeCode,
         project_dir: None,
         cwd: None,
+        cwd_unclear: false,
         path: format!("/nowhere/memory/{file}").into(),
         text: text.into(),
         sensitive: false,
@@ -872,13 +873,13 @@ async fn old_nonempty_ledger_is_refused_without_changes() {
         .unwrap();
     let before = db.ai_memory_ledger().await.unwrap();
     let error = start(&db).await.unwrap_err();
-    assert!(error.contains("older ledger"));
+    assert!(error.contains("older Wenlan"));
     assert_eq!(db.ai_memory_import().await.unwrap(), Some(old.clone()));
     assert_eq!(db.ai_memory_ledger().await.unwrap(), before);
     let error = follow(&db, None, &keep(&db), seen(vec![]))
         .await
         .unwrap_err();
-    assert!(error.contains("older ledger"));
+    assert!(error.contains("older Wenlan"));
     assert_eq!(db.ai_memory_import().await.unwrap(), Some(old));
     assert_eq!(db.ai_memory_ledger().await.unwrap(), before);
 }
@@ -1192,10 +1193,121 @@ async fn run_route_reports_old_ledger_before_starting_background_work() {
         wenlan_types::requests::CALLER_HEADER,
         wenlan_types::requests::PERSON_CALLER_VALUE.parse().unwrap(),
     );
+    // The status says so too, since the hourly pass fails out of sight.
+    let status = handle_status(axum::extract::State(state.clone()))
+        .await
+        .unwrap();
+    assert!(status
+        .problem
+        .as_deref()
+        .is_some_and(|p| p.contains("older Wenlan")));
     let result = handle_run(axum::extract::State(state), headers).await;
     assert!(
-        matches!(result, Err(crate::error::ServerError::ValidationError(message)) if message.contains("older ledger"))
+        matches!(result, Err(crate::error::ServerError::ValidationError(message)) if message.contains("older Wenlan"))
     );
     assert_eq!(db.ai_memory_import().await.unwrap(), Some(old));
     assert_eq!(db.ai_memory_ledger().await.unwrap(), before);
+}
+
+#[tokio::test]
+async fn facts_split_from_one_list_with_a_long_intro_are_not_repeats_of_each_other() {
+    let intro = "Before tagging any release of the desktop app and the background service, check each of these, in this order, because the signed build and the notes are both made from whatever is on main at that moment:";
+    let raw = format!(
+        "---\ndescription: Release checklist the team agreed on after the November rollback\n---\n{intro}\n- Run the whole release check on main first.\n- Write the notes from the merged changes only.\n- Wait for the signed build to finish before tagging.\n"
+    );
+    let facts = gates::topic_memories(&raw);
+    assert_eq!(facts.len(), 3);
+    let dir = tempfile::tempdir().unwrap();
+    let db = MemoryDB::new(dir.path(), Arc::new(NoopEmitter))
+        .await
+        .unwrap();
+    // Stored one by one, none reads to the store as one already held.
+    for (n, fact) in facts.iter().enumerate() {
+        assert!(!db.has_memory_content(fact).await.unwrap(), "fact {n}");
+        db.upsert_documents(vec![wenlan_core::sources::RawDocument {
+            source: "memory".into(),
+            source_id: format!("aimem_{n}"),
+            title: fact.lines().next().unwrap_or_default().into(),
+            content: fact.clone(),
+            last_modified: chrono::Utc::now().timestamp(),
+            ..Default::default()
+        }])
+        .await
+        .unwrap();
+        assert!(
+            db.has_memory_content(fact).await.unwrap(),
+            "fact {n} stored"
+        );
+    }
+    // Each title is the fact's own first line, never the shared intro.
+    let titles: std::collections::HashSet<_> =
+        facts.iter().map(|f| f.lines().next().unwrap()).collect();
+    assert_eq!(titles.len(), 3);
+}
+
+#[tokio::test]
+async fn a_project_whose_conversations_name_two_folders_is_never_guessed_into_a_space() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let db = Arc::new(
+        MemoryDB::new(dir.path(), Arc::new(NoopEmitter))
+            .await
+            .unwrap(),
+    );
+    db.create_space("orchard", None, false).await.unwrap();
+    let cwd = dir.path().join("project");
+    std::fs::create_dir_all(&cwd).unwrap();
+    let mapping = dir.path().join("spaces.toml");
+    std::fs::write(
+        &mapping,
+        format!(
+            "[[mapping]]\nprefix = {:?}\nspace = \"orchard\"\n",
+            cwd.to_string_lossy()
+        ),
+    )
+    .unwrap();
+    let facts = wenlan_core::db::derived_space::SpaceFacts::read(
+        &dir.path().join("sharing.json"),
+        &dir.path().join("bindings.json"),
+        Some(&mapping),
+        Some(dir.path()),
+    );
+    on(&db).await;
+    let project: String = cwd
+        .to_string_lossy()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect();
+    let project = dir.path().join("claude-projects").join(project);
+    // No conversation left: the one folder set up for it stands in.
+    let mut known = memory("Lore: the orchard build runs its checks before every push.");
+    known.project_dir = Some(project.clone());
+    // Conversations name two folders: which one is unknown, so no Space.
+    let mut unclear = memory("Lore: the scratch copy keeps its own key and never the real one.");
+    unclear.project_dir = Some(project);
+    unclear.cwd_unclear = true;
+    let writer = keep(&db);
+    let model = Judge::new(false);
+    follow_with_facts(
+        &db,
+        Some(model.as_ref()),
+        &writer,
+        seen(vec![known, unclear]),
+        &facts,
+    )
+    .await
+    .unwrap();
+    let written = writer.2.lock().unwrap();
+    let space_of = |words: &str| {
+        written
+            .iter()
+            .find(|r| r.content.contains(words))
+            .map(|r| r.space.clone())
+            .unwrap()
+    };
+    assert_eq!(
+        space_of("orchard build"),
+        WriteSpaceTarget::Named("orchard".into())
+    );
+    assert_eq!(space_of("scratch copy"), WriteSpaceTarget::Uncategorized);
 }

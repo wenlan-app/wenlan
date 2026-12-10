@@ -2733,6 +2733,8 @@ export interface AiMemoryStatus {
   /** A model to read them with is set up. */
   ready: boolean;
   import: AiMemoryFollow | null;
+  /** Why following, though on, cannot read the tools now, and what to do. */
+  problem?: string;
 }
 
 /** What AI tools remember on this computer, and following, if it is on. */

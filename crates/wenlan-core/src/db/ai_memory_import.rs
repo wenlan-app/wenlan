@@ -144,9 +144,9 @@ impl MemoryDB {
         Ok(out)
     }
 
-    /// Every tool that reported this point: its first author, then each tool
-    /// whose own note matched it. Empty when no tool's note matched, so a point
-    /// only ever written once shows no source list.
+    /// Every tool that reported this point, in name order: its first author and
+    /// each tool whose own note matched it. Empty when no other tool matched it,
+    /// so a point only ever written once shows no source list.
     pub async fn ai_memory_also_from(&self, id: &str) -> Result<Vec<String>, WenlanError> {
         let matched: Vec<String> = self
             .ai_memory_ledger()

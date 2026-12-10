@@ -100,6 +100,7 @@ struct Kept {
 /// The ledger shape this build writes: one row per fact, keyed by tool,
 /// project folder and text.
 const LEDGER_VERSION: u32 = 2;
+const OLD_LEDGER: &str = "Following was set up by an older Wenlan and has stopped reading your AI tools. Stop following, then start it again to read them afresh.";
 const NEWER_LEDGER: &str =
     "AI memory following was set up by a newer Wenlan; update Wenlan to keep following";
 
@@ -130,10 +131,7 @@ async fn ensure_compatible(db: &MemoryDB, record: &AiMemoryImport) -> Result<(),
             .await
             .map_err(|e| e.to_string())?
     {
-        return Err(
-            "AI memory following uses an older ledger; undo following, then turn it on again to start over"
-                .into(),
-        );
+        return Err(OLD_LEDGER.into());
     }
     Ok(())
 }
@@ -192,10 +190,7 @@ async fn follow_with_facts(
     }
     if record.version < LEDGER_VERSION {
         if db.ai_memory_ledger_nonempty().await.map_err(err)? {
-            return Err(
-                "AI memory following uses an older ledger; undo following, then turn it on again to start over"
-                    .into(),
-            );
+            return Err(OLD_LEDGER.into());
         }
         record.version = LEDGER_VERSION;
         db.record_ai_memory_import(&record).await.map_err(err)?;
@@ -276,8 +271,10 @@ async fn follow_with_facts(
     let known = facts.known_folders();
     let mut kept = Vec::new();
     for (f, personal) in knowledge {
+        // Known folders stand in only when no conversation names one: when
+        // two folders are named, guessing could put a fact in the wrong Space.
         let cwd = f.memory.cwd.clone().or_else(|| {
-            (f.memory.tool == MemoryTool::ClaudeCode)
+            (f.memory.tool == MemoryTool::ClaudeCode && !f.memory.cwd_unclear)
                 .then_some(f.memory.project_dir.as_deref())
                 .flatten()
                 .and_then(|project| gates::claude_cwd_from_known(project, &known))
@@ -654,11 +651,18 @@ pub async fn handle_status(
         .await
         .map_err(crate::error::ServerError::ValidationError)?;
     let ready = crate::things_intake::models(&state).await.is_some();
+    let record = db.ai_memory_import().await?;
+    // A pass that cannot run fails in the background, so say so here too.
+    let problem = match &record {
+        Some(record) => ensure_compatible(&db, record).await.err(),
+        None => None,
+    };
     Ok(axum::Json(
         wenlan_types::ai_memory_import::AiMemoryImportStatus {
             found: tool_counts(&count_by_tool(&seen.found)),
             ready,
-            import: db.ai_memory_import().await?.as_ref().map(summary),
+            import: record.as_ref().map(summary),
+            problem,
         },
     ))
 }

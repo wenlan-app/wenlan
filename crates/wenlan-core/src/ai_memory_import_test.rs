@@ -9,6 +9,33 @@ fn roots(dir: &Path) -> TranscriptRoots {
     }
 }
 
+/// An absolute folder on this platform: `/work/<rel>`, or `C:\work\<rel>`
+/// on Windows, where a path starting `/` is not absolute.
+fn abs(rel: &str) -> PathBuf {
+    if cfg!(windows) {
+        PathBuf::from(format!(r"C:\work\{}", rel.replace('/', "\\")))
+    } else {
+        PathBuf::from(format!("/work/{rel}"))
+    }
+}
+
+/// The folder name Claude Code keeps a project's memory under.
+fn claude_name(folder: &Path) -> String {
+    folder
+        .to_string_lossy()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect()
+}
+
+/// One conversation log line held in `folder`.
+fn cwd_line(folder: &Path) -> String {
+    format!(
+        "{{\"cwd\":{}}}\n",
+        serde_json::to_string(&folder.to_string_lossy()).unwrap()
+    )
+}
+
 fn write(path: &Path, text: &str) {
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     fs::write(path, text).unwrap();
@@ -253,6 +280,7 @@ fn a_memory_keeps_its_identity_across_files_but_not_across_words_or_tools() {
         tool,
         project_dir: None,
         cwd: None,
+        cwd_unclear: false,
         path: path.into(),
         text: text.into(),
         sensitive: false,
@@ -368,7 +396,7 @@ fn topic_lists_split_but_narratives_stay_together() {
     assert_eq!(parts.len(), 3);
     assert_eq!(
         parts[0],
-        "Storage lessons\nFirst fact has enough detail.\nContinued here."
+        "First fact has enough detail.\nContinued here.\n(Storage lessons)"
     );
     assert_eq!(
         topic_memories(&format!("{list}\n**Why:** context")).len(),
@@ -388,21 +416,24 @@ fn topic_lists_split_but_narratives_stay_together() {
 #[test]
 fn scan_tracks_cwd_per_heading_and_validates_claude_project() {
     let tmp = tempfile::tempdir().unwrap();
-    let project = tmp.path().join(".claude/projects/-work-repo");
+    let repo = abs("repo");
+    let project = tmp.path().join(".claude/projects").join(claude_name(&repo));
     write(
         &project.join("memory/one.md"),
         "A sufficiently long project memory.",
     );
     write(
         &project.join("one.jsonl"),
-        "{\"cwd\":\"/wrong/repo\"}\n{\"cwd\":\"/work/repo\"}\n",
+        &format!("{}{}", cwd_line(&abs("wrong/elsewhere")), cwd_line(&repo)),
     );
-    write(&tmp.path().join(".codex/memories/MEMORY.md"), "# First\ncwd: /work/first\n- A sufficiently long first fact.\n## Child\n- A sufficiently long child fact.\n# Second\napplies_to: cwd=/work/second\n- A sufficiently long second fact.\n# No folder\n- A sufficiently long third fact.\n");
+    let (first, second) = (abs("first"), abs("second"));
+    write(&tmp.path().join(".codex/memories/MEMORY.md"), &format!("# First\ncwd: {}\n- A sufficiently long first fact.\n## Child\n- A sufficiently long child fact.\n# Second\napplies_to: cwd={}\n- A sufficiently long second fact.\n# No folder\n- A sufficiently long third fact.\n", first.display(), second.display()));
     let found = scan(&roots(tmp.path()));
-    assert_eq!(found[0].cwd.as_deref(), Some(Path::new("/work/repo")));
-    assert_eq!(found[1].cwd.as_deref(), Some(Path::new("/work/first")));
-    assert_eq!(found[2].cwd.as_deref(), Some(Path::new("/work/first")));
-    assert_eq!(found[3].cwd.as_deref(), Some(Path::new("/work/second")));
+    assert_eq!(found[0].cwd.as_deref(), Some(repo.as_path()));
+    assert!(!found[0].cwd_unclear);
+    assert_eq!(found[1].cwd.as_deref(), Some(first.as_path()));
+    assert_eq!(found[2].cwd.as_deref(), Some(first.as_path()));
+    assert_eq!(found[3].cwd.as_deref(), Some(second.as_path()));
     assert_eq!(found[4].cwd, None);
 }
 
@@ -437,20 +468,31 @@ fn sensitive_list_item_does_not_hide_safe_siblings() {
 
 #[test]
 fn fenced_codex_metadata_does_not_change_group() {
-    let items = codex_items("# Personal\ncwd: /work/personal\n```\ncwd: /work/team\n# Fake heading\n```\n- A sufficiently long personal fact.\n", &HashSet::new());
+    let personal = abs("personal");
+    let items = codex_items(&format!("# Personal\ncwd: {}\n```\ncwd: {}\n# Fake heading\n```\n- A sufficiently long personal fact.\n", personal.display(), abs("team").display()), &HashSet::new());
     assert!(items
         .iter()
         .any(|(text, cwd)| text.contains("personal fact")
-            && cwd.as_deref() == Some(Path::new("/work/personal"))));
+            && cwd.as_deref() == Some(personal.as_path())));
 }
 
 #[test]
 fn ambiguous_claude_project_has_no_cwd() {
     let tmp = tempfile::tempdir().unwrap();
-    let project = tmp.path().join("-work-a-b");
-    write(&project.join("one.jsonl"), "{\"cwd\":\"/work/a-b\"}\n");
-    write(&project.join("two.jsonl"), "{\"cwd\":\"/work/a/b\"}\n");
-    assert_eq!(claude_cwd(&project), None);
+    let project = tmp
+        .path()
+        .join(".claude/projects")
+        .join(claude_name(&abs("a-b")));
+    write(&project.join("one.jsonl"), &cwd_line(&abs("a-b")));
+    write(&project.join("two.jsonl"), &cwd_line(&abs("a/b")));
+    write(
+        &project.join("memory/one.md"),
+        "A sufficiently long project memory.",
+    );
+    assert!(matches!(claude_cwd(&project), LoggedCwd::Several));
+    let found = scan(&roots(tmp.path()));
+    assert_eq!(found[0].cwd, None);
+    assert!(found[0].cwd_unclear);
 }
 
 #[test]
@@ -490,6 +532,7 @@ fn claude_key_is_stable_when_transcript_disappears() {
         tool: MemoryTool::ClaudeCode,
         project_dir: Some("/encoded/project".into()),
         cwd: Some("/work/project".into()),
+        cwd_unclear: false,
         path: "a.md".into(),
         text: "A sufficiently long memory.".into(),
         sensitive: false,
@@ -503,17 +546,13 @@ fn claude_key_is_stable_when_transcript_disappears() {
 fn scan_preserves_same_fact_from_both_tools() {
     let tmp = tempfile::tempdir().unwrap();
     let fact = "A sufficiently long shared memory fact.";
-    write(
-        &tmp.path().join(".claude/projects/-work-repo/memory/a.md"),
-        fact,
-    );
-    write(
-        &tmp.path().join(".claude/projects/-work-repo/one.jsonl"),
-        "{\"cwd\":\"/work/repo\"}\n",
-    );
+    let repo = abs("repo");
+    let project = tmp.path().join(".claude/projects").join(claude_name(&repo));
+    write(&project.join("memory/a.md"), fact);
+    write(&project.join("one.jsonl"), &cwd_line(&repo));
     write(
         &tmp.path().join(".codex/memories/MEMORY.md"),
-        &format!("# Project\ncwd: /work/repo\n{fact}"),
+        &format!("# Project\ncwd: {}\n{fact}", repo.display()),
     );
     let found = scan(&roots(tmp.path()));
     assert_eq!(found.len(), 2);
@@ -525,11 +564,15 @@ fn codex_cwd_stops_at_a_separator_and_counts_before_any_heading() {
     let tmp = tempfile::tempdir().unwrap();
     write(
         &tmp.path().join(".codex/memories/MEMORY.md"),
-        "cwd: /work/root\n- A sufficiently long root fact.\n# Tagged\napplies_to: cwd=/work/my repo; reuse_rule=same folder\n- A sufficiently long tagged fact.\n",
+        &format!(
+            "cwd: {}\n- A sufficiently long root fact.\n# Tagged\napplies_to: cwd={}; reuse_rule=same folder\n- A sufficiently long tagged fact.\n",
+            abs("root").display(),
+            abs("my repo").display()
+        ),
     );
     let found = scan(&roots(tmp.path()));
-    assert_eq!(found[0].cwd.as_deref(), Some(Path::new("/work/root")));
-    assert_eq!(found[1].cwd.as_deref(), Some(Path::new("/work/my repo")));
+    assert_eq!(found[0].cwd, Some(abs("root")));
+    assert_eq!(found[1].cwd, Some(abs("my repo")));
 }
 
 #[test]
@@ -540,21 +583,22 @@ fn topic_list_items_keep_the_lines_that_introduce_them() {
     assert_eq!(parts.len(), 3);
     assert!(parts
         .iter()
-        .all(|part| part.starts_with("Before tagging a release:\n")));
+        .all(|part| part.ends_with("\n(Before tagging a release:)")));
+    // Each item's own words come first, so siblings never share a start.
+    assert!(parts[0].starts_with("Run the whole release check"));
 }
 
 #[test]
 fn claude_project_without_conversations_matches_a_known_folder_exactly() {
-    let project = Path::new("/home/me/.claude/projects/-work-repo");
-    let known = vec![PathBuf::from("/work/repo"), PathBuf::from("/work/other")];
-    assert_eq!(
-        claude_cwd_from_known(project, &known),
-        Some(PathBuf::from("/work/repo"))
-    );
+    let projects = Path::new("claude-projects");
+    let project = projects.join(claude_name(&abs("repo")));
+    let known = vec![abs("repo"), abs("other")];
+    assert_eq!(claude_cwd_from_known(&project, &known), Some(abs("repo")));
     // Two different folders that encode the same way pick nothing.
-    let ambiguous = vec![PathBuf::from("/work/repo"), PathBuf::from("/work-repo")];
-    assert_eq!(claude_cwd_from_known(project, &ambiguous), None);
-    assert_eq!(claude_cwd_from_known(project, &[]), None);
+    let project = projects.join(claude_name(&abs("my-repo")));
+    let ambiguous = vec![abs("my-repo"), abs("my/repo")];
+    assert_eq!(claude_cwd_from_known(&project, &ambiguous), None);
+    assert_eq!(claude_cwd_from_known(&project, &[]), None);
 }
 
 #[test]
@@ -568,6 +612,10 @@ fn a_windows_canonical_folder_matches_the_claude_project_it_names() {
         project,
         Path::new(r"C:\Users\me\work\repo")
     ));
+    assert!(is_claude_project_of(
+        Path::new("--srv-share-repo"),
+        Path::new(r"\\?\UNC\srv\share\repo")
+    ));
 }
 
 #[test]
@@ -578,7 +626,9 @@ fn a_heading_before_a_topic_list_is_not_copied_into_each_item() {
     assert!(parts.iter().all(|part| !part.contains("# Release")));
     assert!(parts
         .iter()
-        .all(|part| part.starts_with("Before tagging a release:\n")));
+        .all(|part| part.ends_with("\n(Before tagging a release:)")));
+    // Each item's own words come first, so siblings never share a start.
+    assert!(parts[0].starts_with("Run the whole release check"));
 }
 
 #[test]

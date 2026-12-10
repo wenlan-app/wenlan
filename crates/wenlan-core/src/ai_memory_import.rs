@@ -84,6 +84,9 @@ pub struct FoundMemory {
     /// Codex, whose memory is not per project.
     pub project_dir: Option<PathBuf>,
     pub cwd: Option<PathBuf>,
+    /// The project's conversations name more than one folder for it, so its
+    /// folder is not guessed, from the folders the person set up either.
+    pub cwd_unclear: bool,
     pub path: PathBuf,
     /// The memory's text, as the tool wrote it, up to [`MAX_MEMORY_CHARS`].
     pub text: String,
@@ -169,7 +172,11 @@ fn read_folder(
         .iter()
         .filter_map(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
         .collect();
-    let project_cwd = project.and_then(claude_cwd);
+    let (project_cwd, cwd_unclear) = match project.map(claude_cwd) {
+        Some(LoggedCwd::One(cwd)) => (Some(cwd), false),
+        Some(LoggedCwd::Several) => (None, true),
+        Some(LoggedCwd::None) | None => (None, false),
+    };
     for path in files {
         let Ok(raw) = std::fs::read_to_string(&path) else {
             continue;
@@ -180,14 +187,14 @@ fn read_folder(
         // Claude Code keeps one fact per file under a short header, with
         // MEMORY.md as the index; Codex and an index hold many facts per
         // file, one per list item or paragraph.
-        let texts = if tool == MemoryTool::ClaudeCode && !index {
-            topic_memories(&raw)
-        } else {
-            split_items(&raw, &names)
-        };
         let items = if tool == MemoryTool::Codex {
             codex_items(&raw, &names)
         } else {
+            let texts = if index {
+                split_items(&raw, &names)
+            } else {
+                topic_memories(&raw)
+            };
             texts
                 .into_iter()
                 .map(|text| (text, project_cwd.clone()))
@@ -201,6 +208,7 @@ fn read_folder(
                     tool,
                     project_dir: project.map(Path::to_path_buf),
                     cwd,
+                    cwd_unclear,
                     path: path.clone(),
                     text,
                     sensitive,
@@ -227,7 +235,7 @@ pub fn one_file_memory(raw: &str) -> String {
 }
 
 /// Split list-shaped topic files while keeping narrative notes together.
-fn topic_memories(raw: &str) -> Vec<String> {
+pub fn topic_memories(raw: &str) -> Vec<String> {
     let (header, body) = split_front_matter(raw);
     let headings = body
         .lines()
@@ -280,17 +288,21 @@ fn topic_memories(raw: &str) -> Vec<String> {
         .collect::<Vec<_>>()
         .join("\n");
     let list = body.lines().skip(first).collect::<Vec<_>>().join("\n");
+    // The item's own words come first: they are what tells one fact from its
+    // siblings (its title, and the store's check for a repeat, read the
+    // start), and the shared context follows it.
     split_items(&list, &HashSet::new())
         .into_iter()
         .map(|item| {
-            let item = if intro.is_empty() || item.contains(&intro) {
+            let context: Vec<&str> = description
+                .into_iter()
+                .chain((!intro.is_empty()).then_some(intro.as_str()))
+                .filter(|c| !item.contains(c))
+                .collect();
+            if context.is_empty() {
                 item
             } else {
-                format!("{intro}\n{item}")
-            };
-            match description {
-                Some(d) if !item.contains(d) => format!("{d}\n{item}"),
-                _ => item,
+                format!("{item}\n({})", context.join("; "))
             }
         })
         .collect()
@@ -328,10 +340,22 @@ pub fn claude_cwd_from_known(project: &Path, known: &[PathBuf]) -> Option<PathBu
     found.all(|other| other == first).then(|| first.clone())
 }
 
-fn claude_cwd(project: &Path) -> Option<PathBuf> {
+/// The folder a Claude Code project's conversations were held in.
+enum LoggedCwd {
+    /// No conversation names one (none left, or none readable).
+    None,
+    One(PathBuf),
+    /// Two folders that Claude Code names the same way (`my_app` and
+    /// `my-app`): which one a memory came from is unknown.
+    Several,
+}
+
+fn claude_cwd(project: &Path) -> LoggedCwd {
     use std::io::{BufRead, BufReader};
-    let mut files: Vec<_> = std::fs::read_dir(project)
-        .ok()?
+    let Ok(entries) = std::fs::read_dir(project) else {
+        return LoggedCwd::None;
+    };
+    let mut files: Vec<_> = entries
         .flatten()
         .filter(|e| e.path().extension().is_some_and(|x| x == "jsonl"))
         .collect();
@@ -359,10 +383,13 @@ fn claude_cwd(project: &Path) -> Option<PathBuf> {
             }
         }
     }
-    if cwds.len() == 1 {
-        cwds.into_iter().next()
-    } else {
-        None
+    match cwds.len() {
+        0 => LoggedCwd::None,
+        1 => cwds
+            .into_iter()
+            .next()
+            .map_or(LoggedCwd::None, LoggedCwd::One),
+        _ => LoggedCwd::Several,
     }
 }
 
@@ -654,16 +681,16 @@ pub fn looks_sensitive(text: &str) -> bool {
     crate::privacy::redact_pii(text) != text || TOKENS.is_match(text)
 }
 
-/// The prompt that asks the six keep questions about each memory. The
-/// questions and what counts follow the conversation intake's exclusion list
-/// (what an assistant did, how it should work, where files are, problems
-/// with tools, where a pull request stands): those are not kept there either.
 /// A memory's later lines, indented under its `M<n>:` line, so a line of
 /// the memory never reads as the start of another one.
 fn indented(text: &str) -> String {
     text.lines().collect::<Vec<_>>().join("\n    ")
 }
 
+/// The prompt that asks the six keep questions about each memory. The
+/// questions and what counts follow the conversation intake's exclusion list
+/// (what an assistant did, how it should work, where files are, problems
+/// with tools, where a pull request stands): those are not kept there either.
 pub fn keep_prompt(memories: &[&str]) -> String {
     let list = memories
         .iter()

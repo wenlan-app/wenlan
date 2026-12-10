@@ -63,6 +63,9 @@ pub struct AiMemoryImportStatus {
     /// A model to read the memories with is set up.
     pub ready: bool,
     pub import: Option<AiMemoryImportSummary>,
+    /// Why following, though on, cannot read the tools now, and what to do.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub problem: Option<String>,
 }
 
 /// `POST /api/import/ai-memory/undo`: following turned off and what it
