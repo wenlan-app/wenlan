@@ -4,7 +4,9 @@ import { X } from "@phosphor-icons/react";
 import type { TFunction } from "i18next";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { getPersonalRulesOverview, teamRulesShared, teamRulesShare, teamRulesUnshare, TEAM_RULES_EVERYONE, TeamRulesShareError, type PersonalRulesOverview, type Page, type RulesSetupStatus, type TeamRulesShared } from "../../../lib/tauri";
+import { getPersonalRulesOverview, teamRulesReceived, teamRulesShared, teamRulesShare, teamRulesUnshare, TEAM_RULES_EVERYONE, TeamRulesShareError, type PersonalRulesOverview, type Page, type RulesSetupStatus, type TeamRulesReceived, type TeamRulesReceivedTeam, type TeamRulesShared } from "../../../lib/tauri";
+import { relativeTime } from "../../../lib/relativeTime";
+import { CommandText } from "../../../web/CommandText";
 import { useExampleWikiActive } from "../../../lib/exampleWiki/mode";
 import { useScope } from "../team/scope";
 import { targetAgentId, targetDisplayName, toolDisplayName } from "./RulesToolsHeader";
@@ -215,6 +217,94 @@ function teamRuleKeys(space: string, groups: readonly RuleGroup[]): string[] {
 }
 
 export const TEAM_RULES_SHARED_QUERY_KEY = ["team-rules-shared"] as const;
+export const TEAM_RULES_RECEIVED_QUERY_KEY = ["team-rules-received"] as const;
+
+/** The team Rules this computer received from the teams it is on, read only
+ *  while the store shows. A computer on no team answers with none. */
+export function useReceivedTeamRules(showStore: boolean): { received: TeamRulesReceived | undefined; settled: boolean; failed: boolean } {
+  const query = useQuery({ queryKey: TEAM_RULES_RECEIVED_QUERY_KEY, queryFn: teamRulesReceived, enabled: showStore, retry: false, staleTime: 30_000 });
+  return {
+    received: showStore ? query.data ?? undefined : undefined,
+    settled: !showStore || query.data !== undefined || query.isError,
+    failed: showStore && query.isError && query.data === undefined,
+  };
+}
+
+/** True when the received team Rules hold at least one rule tile. */
+export function receivedHasRules(received: TeamRulesReceived | undefined): boolean {
+  return (received?.teams ?? []).some((team) => team.scopes.some((scope) => ruleGroups(scope.markdown).length > 0));
+}
+
+/** "Last updated 3d ago" from a time the daemon sent; nothing when it is
+ *  missing or cannot be read, never "NaNd ago". */
+export function receivedUpdated(t: TFunction, language: string | undefined, at: string | null | undefined): string | undefined {
+  const when = receivedWhen(t, language, at);
+  return when ? t("rulesSetup.store.teamReceived.updated", { when }) : undefined;
+}
+
+/** "3d ago" from a time the daemon sent; nothing when it cannot be read. */
+function receivedWhen(t: TFunction, language: string | undefined, at: string | null | undefined): string | undefined {
+  if (!at) return undefined;
+  const ms = Date.parse(at);
+  if (!Number.isFinite(ms)) return undefined;
+  return relativeTime(ms / 1000, t, language ?? "en");
+}
+
+/** Another received team has the same name (the daemon matches names
+ *  without case): then only the team's address names it to the switch. */
+export function receivedNameClashes(received: TeamRulesReceived | undefined, team: TeamRulesReceivedTeam): boolean {
+  const name = team.team?.trim().toLowerCase();
+  return !!name && (received?.teams ?? []).some((other) => other.url !== team.url && other.team?.trim().toLowerCase() === name);
+}
+
+/** The terminal command that turns tool sync on (`wenlan rules on`). */
+export const TOOL_SYNC_ON_COMMAND = "wenlan rules on";
+
+/** The plain lines over received team rules (UX-RULE-SHARE-3): tool sync is
+ *  off, with the command that turns it on as text (nothing here turns it on),
+ *  and each team whose server could not be reached, with how old its rules
+ *  are. `teams` names the teams (by address) whose rules show. */
+export function ReceivedStateLines({ received, teams }: { readonly received: TeamRulesReceived; readonly teams: ReadonlySet<string> }) {
+  const { t, i18n } = useTranslation();
+  const unreachable = received.teams.filter((team) => teams.has(team.url) && !team.reachable);
+  return <>
+    {received.tool_sync_off && <CommandText className="rules-received-line" i18nKey="rulesSetup.store.teamReceived.syncOff" command={TOOL_SYNC_ON_COMMAND} />}
+    {unreachable.map((team) => {
+      const name = team.team?.trim() || t("rulesSetup.store.teamReceived.theTeam");
+      const when = receivedWhen(t, i18n.resolvedLanguage, team.fetched_at);
+      return <p key={team.url} className="rules-received-line">{when
+        ? t("rulesSetup.store.teamReceived.unreachable", { team: name, when })
+        : t("rulesSetup.store.teamReceived.unreachableNoTime", { team: name })}</p>;
+    })}
+  </>;
+}
+
+/** The tiles the team Rules this computer received make: one per group,
+ *  with the team chip saying where it applies, and tags only where true.
+ *  "Last updated" is said in the tab only, so a tile carries at most two tags. */
+export function receivedRuleEntries(received: TeamRulesReceived, t: TFunction): RuleTile[] {
+  const entries: RuleTile[] = [];
+  for (const team of received.teams) {
+    for (const scope of team.scopes) {
+      const everywhere = scope.place.kind === "everywhere";
+      const space = scope.place.kind === "project" ? scope.place.space : "";
+      const name = team.team?.trim();
+      const chip = everywhere
+        ? name ? t("rulesSetup.store.teamReceived.chipEverywhere", { team: name }) : t("rulesSetup.store.teamReceived.chipEverywhereNoName")
+        : name ? t("rulesSetup.store.teamReceived.chipSpace", { team: name, space }) : t("rulesSetup.store.teamReceived.chipSpaceNoName", { space });
+      const tags: string[] = [];
+      if (everywhere && team.everywhere_off) tags.push(t("rulesSetup.store.teamReceived.off"));
+      if (scope.place.kind === "project" && scope.place.repository === "not_here") tags.push(t("rulesSetup.store.teamReceived.noRepository"));
+      const groups = ruleGroups(scope.markdown);
+      const keys = sharedRuleKeys(groups).map((key) => `received-${team.url}-${everywhere ? TEAM_RULES_EVERYONE : `p:${space}`}-${key.slice("shared-".length)}`);
+      for (const [index, group] of groups.entries()) {
+        entries.push({ key: keys[index], title: group.heading ?? t("rulesSetup.store.general"), body: group.body,
+          where: undefined, tag: chip, moreTags: tags, tools: [], rules: group.rules, received: { team, everywhere, updatedAt: scope.approved_at ?? team.fetched_at } });
+      }
+    }
+  }
+  return entries;
+}
 
 /** The rule tiles the shared store makes, by key, each with its heading
  *  (null for the general group), so Recent can tell whether a rule it lists
@@ -308,7 +398,21 @@ export type RuleTile = { key: string; title: string; body: string; where: Where 
   /** That team group is one of the owner's own rules, heading and text:
    *  the owner's text; null when it is not theirs; unset while their own
    *  rules are not read. */
-  ownRule?: string | null };
+  ownRule?: string | null;
+  /** A rule on a team's Rules this computer received (a teammate's
+   *  computer): read only, the team's own. */
+  received?: ReceivedTile;
+  /** More tags after the tile's own: only what is true of it here. */
+  moreTags?: readonly string[] };
+
+/** What a received team rule's tile knows of its team and place. */
+export type ReceivedTile = { readonly team: TeamRulesReceivedTeam; readonly everywhere: boolean;
+  /** When the page was approved, or else last received; said in the tab only. */
+  readonly updatedAt?: string | null };
+
+/** A tile from a team's Rules, hosted here or received: an exception that
+ *  shows under All only and adds nothing to the counts. */
+export const isTeamTile = (entry: RuleTile) => entry.teamSpace !== undefined || entry.received !== undefined;
 
 /** The tiles the shared rules store makes: the shared groups, each tool's own lines and what is read when needed.
  *  With the team's Rules this computer hosts, a shared group says where on them it already is. */
@@ -581,6 +685,7 @@ export function RulesStoreList({ showStore, spacePages, pages, toolIds = [], wai
   const overview = useRulesOverview(showStore);
   const teamShare = useTeamRuleShare(showStore);
   const team = teamShare.team;
+  const { received } = useReceivedTeamRules(showStore);
   const list = useTileListState("rules");
   const { filter, place, query } = list;
   // A search or a filter changes what the page shows: the notice about an earlier step goes.
@@ -598,11 +703,13 @@ export function RulesStoreList({ showStore, spacePages, pages, toolIds = [], wai
     entries.push({ key: `page-${page.id}`, title: label, body: page.content, where: space, tag: null, tools: [], page, waitingSpaceId });
   }
   for (const { page, label } of pages) entries.push({ key: `page-${page.id}`, title: label, body: page.content, where: page.space || undefined, tag: page.space ? null : t("rulesSetup.store.tilePage"), tools: [], page });
+  // The team rules this computer received come after the person's own rules and pages.
+  if (received) entries.push(...receivedRuleEntries(received, t));
   // A rules page with no Space is only known to be a page: it carries no where chip.
   const matches = (entry: RuleTile, name: string) => entry.tools === null || entry.tools.includes(name);
   // Chips count the person's own rules, as the title and the sidebar do; a rules
   // page counts as one. A team tile is a copy that no tool here reads, so it adds none.
-  const ruleTotal = (list: readonly RuleTile[]) => list.reduce((sum, entry) => sum + (entry.teamSpace === undefined ? entry.rules ?? 1 : 0), 0);
+  const ruleTotal = (list: readonly RuleTile[]) => list.reduce((sum, entry) => sum + (isTeamTile(entry) ? 0 : entry.rules ?? 1), 0);
   // Only in some tools: a tool's own rules, or a read-when-needed item for some tools.
   const isSome = isSomeTools;
   // The search reads a tile's title, its tag and every rule in it.
@@ -617,7 +724,7 @@ export function RulesStoreList({ showStore, spacePages, pages, toolIds = [], wai
   // The same for a chosen tool that no longer has a chip.
   const shownFilter = filter !== null && tools.has(filter) ? filter : null;
   const visible = (shownFilter ? entries.filter((entry) => matches(entry, shownFilter)) : entries)
-    .filter((entry) => shownPlace.kind === "all" || (entry.teamSpace === undefined && inPlace(shownPlace, entry.where, isSome(entry))))
+    .filter((entry) => shownPlace.kind === "all" || (!isTeamTile(entry) && inPlace(shownPlace, entry.where, isSome(entry))))
     .filter((entry) => matchesQuery(query, entry.title, entry.where === null ? t("rulesSetup.where.everywhere") : entry.where, entry.tag, entry.body));
   const status = showStore && health === "ok" && overview.data === undefined && !overview.isError
     ? <p className="section-list-state" role="status">{t("rulesSetup.loadingRules")}</p>
@@ -625,7 +732,10 @@ export function RulesStoreList({ showStore, spacePages, pages, toolIds = [], wai
       ? <RulesReadState health={health} retry={() => void overview.refetch()} className="section-list-state" failed={t("rulesSetup.store.loadFailed")} /> : null;
   // With only the team's tiles (none of the person's own) the chips would all
   // read 0 and filter nothing the team tiles show under: they are left out.
-  const ownTiles = entries.some((entry) => entry.teamSpace === undefined);
+  const ownTiles = entries.some((entry) => !isTeamTile(entry));
+  // While received tiles show, plain lines above them say what holds them
+  // back: tool sync off, or a team server that could not be reached.
+  const shownTeams = new Set(visible.flatMap((entry) => entry.received ? [entry.received.team.url] : []));
   return <>
     {status}
     {teamShare.noticeView}
@@ -635,6 +745,7 @@ export function RulesStoreList({ showStore, spacePages, pages, toolIds = [], wai
         everywhere={ruleTotal(entries.filter((entry) => entry.where === null))} some={ruleTotal(entries.filter(isSome))} pages={ruleTotal(entries.filter(isPageOnly))} place={shownPlace} onPlace={setPlace}
         spaces={spaceNames.map((name) => ({ name, count: ruleTotal(entries.filter((entry) => entry.where === name)) }))}
         tools={[...tools].sort(([a], [b]) => a.localeCompare(b)).map(([name, id]) => ({ name, id, count: ruleTotal(entries.filter((entry) => matches(entry, name))) }))} />}
+      {received && shownTeams.size > 0 && <ReceivedStateLines received={received} teams={shownTeams} />}
       <ul className="skills-list-tiles">
         {visible.map((entry) => {
           const preview = entry.page ? pageRulePreview(entry.page) : rulePreview(entry.body);
@@ -662,7 +773,8 @@ const isPageOnly = (entry: RuleTile) => entry.where === undefined && !isSomeTool
 function RuleTileTag({ entry }: { readonly entry: RuleTile }) {
   const { t } = useTranslation();
   const marks = entry.toolIds && entry.tools ? <ToolMarks tools={entry.toolIds.map((id, index) => ({ id, name: entry.tools![index] }))} /> : null;
-  if (!marks) return entry.tag ? <span className="skills-tile-tag" data-team={entry.teamSpace !== undefined || undefined}>{entry.tag}</span> : null;
+  if (!marks) return entry.tag ? <><span className="skills-tile-tag" data-team={isTeamTile(entry) || undefined}>{entry.tag}</span>
+    {entry.moreTags?.map((tag) => <span key={tag} className="skills-tile-tag">{tag}</span>)}</> : null;
   return entry.key.startsWith("read-") ? <><span className="skills-tile-tag">{t("rulesSetup.store.readWhenNeeded")}</span>{marks}</> : marks;
 }
 
@@ -672,7 +784,7 @@ function FragmentTile({ entry, title, preview, open, openPage, openMenu }: {
 }) {
   const { t } = useTranslation();
   return <>
-    <li className="skills-list-tile" data-reach={reachOf(entry.where, isSomeTools(entry))} data-team={entry.teamSpace !== undefined || undefined} data-page-id={entry.page?.id} data-rule-key={entry.page ? undefined : entry.key}>
+    <li className="skills-list-tile" data-reach={reachOf(entry.where, isSomeTools(entry))} data-team={isTeamTile(entry) || undefined} data-received={entry.received !== undefined || undefined} data-page-id={entry.page?.id} data-rule-key={entry.page ? undefined : entry.key}>
       <button type="button" className="skills-tile-button"
         onClick={() => entry.page ? openPage(entry.page) : open()}
         onContextMenu={(event) => { if (!entry.page) return; event.preventDefault(); openMenu(entry.page, event.currentTarget, event.clientX, event.clientY); }}

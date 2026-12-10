@@ -13,7 +13,7 @@
 // skills on the computer that Wenlan doesn't hold yet.
 import type {
   HeldSkill, InstalledSkill, LocalSkill, Page, PersonalRulePlan, RulesReviewItem, RulesReviewList, RulesSetupStatus,
-  SkillLine, SkillUpdatePlan, SpaceRulesSuggestion, ToolRulesDelivery,
+  SkillLine, SkillUpdatePlan, SpaceRulesSuggestion, TeamRulesReceived, ToolRulesDelivery,
 } from "../src/lib/tauri";
 
 const TOOLS = [
@@ -414,7 +414,31 @@ export function createOwnerRulesFixture({ keepWrites = false, skillWait = false 
       case "knowledge_folders_list":
         return { folders: [{ path: "Rules", name: "Rules", parent_path: "" }, { path: "Skills", name: "Skills", parent_path: "" }], truncated: false };
       case "get_space_folders": return false;
+      // This computer is on no team: it received no team rules.
+      case "team_rules_received": return { teams: [] };
       default: return undefined;
     }
+  };
+}
+
+/** A teammate's computer (UX-RULE-SHARE-3): two teams' rules it received.
+ *  Acme's Everywhere rules are on, Fixture team's are switched off here, and
+ *  Acme's Roadmap project has no copy of its repository on this computer.
+ *  `unreachable`: Acme's server did not answer; its rules are two days old. */
+export function teammateReceivedRules({ toolSyncOff = false, unreachable = false, now = Date.now() }: {
+  toolSyncOff?: boolean; unreachable?: boolean; now?: number;
+} = {}): TeamRulesReceived {
+  const daysAgo = (days: number) => new Date(now - days * 86_400_000).toISOString();
+  return {
+    tool_sync_off: toolSyncOff || undefined,
+    teams: [
+      { team: "Acme", url: "https://acme.example.test", fetched_at: daysAgo(unreachable ? 2 : 0), reachable: !unreachable, scopes: [
+        { place: { kind: "everywhere" }, approved_at: daysAgo(3), markdown: "## Reviews\n\n- Ask for a second review on schema changes.\n- Keep pull requests small.\n" },
+        { place: { kind: "project", space: "Roadmap", repository: "not_here" }, approved_at: daysAgo(1), markdown: "## Roadmap releases\n\n- Tag a release only from main.\n" },
+      ] },
+      { team: "Fixture team", url: "https://fixture.example.test", fetched_at: daysAgo(0), reachable: true, everywhere_off: true, scopes: [
+        { place: { kind: "everywhere" }, approved_at: daysAgo(5), markdown: "## Writing\n\n- Say the main point first.\n" },
+      ] },
+    ],
   };
 }
