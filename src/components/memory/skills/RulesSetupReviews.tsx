@@ -228,8 +228,20 @@ export function planTitle(t: TFunction, plan: PersonalRulePlan, row = false): st
   if (plan.removes_heading) return t("rulesSetup.removeHeadingTitle");
   if (single && singleWhen) return t(`rulesSetup.readWhenNeededTitle.${single}`, { when: singleWhen });
   // On its row, a plan an AI tool made says which tool; the card says it under its title.
-  if (row && plan.proposer) return t("rulesSetup.need.proposes", { tool: toolDisplayName(plan.proposer) });
+  // No tool brand: the tools it reaches are named under the title (UX-SKILL-54).
+  if (row && plan.proposer) {
+    const changes = sharedChangeCount(plan);
+    return changes > 0 ? t("rulesSetup.need.suggestsShared", { count: changes }) : t("rulesSetup.need.suggests");
+  }
   return t("rulesSetup.reviewPersonalRule");
+}
+
+/** How many rules a plan changes when every change is to the shared rules, else 0. */
+export function sharedChangeCount(plan: PersonalRulePlan): number {
+  if (plan.page_merge || plan.removes_heading || !plan.changes.length) return 0;
+  if (!plan.changes.every(({ layer }) => !layer || layer.kind === "shared")) return 0;
+  const counts = plan.changes.reduce((sum, change) => addCounts(sum, ruleLineCounts(change.diff)), NO_COUNTS);
+  return counts.updated + counts.added + counts.removed;
 }
 
 /** The yes and no of a plan, named for what it does. */
@@ -379,7 +391,8 @@ function answeredWithPlan(plan: PersonalRulePlan, apply: boolean, item: RulesRev
     && item.card.files.every((file) => putsBackFile(plan, file, list.review_tools[file]?.id));
 }
 
-export function usePlanAnswer(plan: PersonalRulePlan) {
+/** `same`: other waiting plans that say exactly the same; they are left out with the answer. */
+export function usePlanAnswer(plan: PersonalRulePlan, same: readonly string[] = []) {
   const client = useQueryClient();
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<"rulesSetup.skippedChangedAfterPreview" | "rulesSetup.changeFailed" | "rulesSetup.busyNothingChanged" | false>(false);
@@ -389,6 +402,8 @@ export function usePlanAnswer(plan: PersonalRulePlan) {
     try {
       if (apply) await applyPersonalRulePlan(plan, true);
       else await declinePageRuleMerge(plan.id);
+      // The same proposal made again is answered with it, so it does not come back.
+      for (const id of same) await declinePageRuleMerge(id).catch(() => undefined);
       // Answered: the row leaves now, not after the next read.
       await dropAnswered(client, (item, list) => answeredWithPlan(plan, apply, item, list));
     } catch (error) {

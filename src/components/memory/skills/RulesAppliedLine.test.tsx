@@ -53,6 +53,17 @@ describe("rules applied line", () => {
     expect(api.refresh).toHaveBeenCalled();
   });
 
+  it("Undo of a change that still waits says it will not be sent, not that rules were taken out", async () => {
+    api.undo.mockResolvedValueOnce({ id: "c3", kind: "added", count: 3, waiting: true });
+    const onUndone = vi.fn();
+    const client = new QueryClient();
+    render(<QueryClientProvider client={client}><RulesAppliedLine lines={[{ ...added, id: "c3", waiting: true }]} onUndone={onUndone} /></QueryClientProvider>);
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    expect(await screen.findByText("Wenlan won't send these 3 rules.")).toBeTruthy();
+    expect(screen.queryByText(/Took/u)).toBeNull();
+    expect(onUndone).toHaveBeenCalled();
+  });
+
   it("Undo of a taken-out change says in the past tense that the rules were put back", async () => {
     api.undo.mockResolvedValueOnce({ id: "c2", kind: "taken_out", count: 1 });
     renderLine([out]);
@@ -73,9 +84,9 @@ describe("rules applied line", () => {
     expect(second.container.textContent).not.toMatch(/Took/u);
   });
 
-  it("a change held for a tool's file review shows no Undo", () => {
+  it("UX-SKILL-54: a change held for a tool's file review shows Undo too", () => {
     renderLine([{ ...added, waiting: true }]);
     expect(screen.getByText("3 rules wait: a tool's rule file needs your review first")).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Undo" })).toBeTruthy();
   });
 });

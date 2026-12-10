@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { resources, supportedAppLocales } from "./resources";
+import { latinGap } from "../components/memory/skills/rulesSetupText";
 
 function flattenKeys(value: unknown, prefix = ""): string[] {
   if (!value || typeof value !== "object") {
@@ -23,6 +24,18 @@ describe("translation resources", () => {
     ]);
     for (const locale of supportedAppLocales) {
       expect(Object.keys(resources[locale].translation.rulesSetup.store.teamShare.refused).sort()).toEqual(codes);
+    }
+  });
+
+  it("puts a space only after a Latin Space name, never after Chinese words, on the Spaces card", () => {
+    expect(latinGap("zh-Hans", "writing、Wenlan")).toBe("writing、Wenlan ");
+    expect(latinGap("zh-Hant", "writing、Wenlan 和另外 18 個")).toBe("writing、Wenlan 和另外 18 個");
+    expect(latinGap("en", "writing")).toBe("writing");
+    for (const locale of ["zh-Hans", "zh-Hant"] as const) {
+      const need = resources[locale].translation.rulesSetup.need as unknown as Record<string, string>;
+      for (const key of Object.keys(need).filter(name => name.startsWith("spacesLine_"))) {
+        expect(need[key], `${locale} ${key}`).toMatch(/^\{\{names\}\}[\u4e00-\u9fff]/);
+      }
     }
   });
 

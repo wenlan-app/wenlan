@@ -413,3 +413,5 @@
 /* The line Wenlan leaves after it changed rules by itself (UX-SKILL-51): quiet, not a row. */
 .rules-applied { display: grid; gap: 2px; margin: 0 0 12px; }
 .rules-applied p { margin: 0; }
+/* The answer note right under it needs no extra gap. */
+.rules-applied:has(+ .rules-setup-note) { margin-bottom: 4px; }

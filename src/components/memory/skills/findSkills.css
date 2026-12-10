@@ -129,12 +129,7 @@ button.skills-tile-state { cursor: pointer; }
 .skills-list-tiles[data-place="some"] .skills-list-use { opacity: 1; }
 @media (hover: none) { .skills-list-tile .skills-list-use { opacity: 1; } }
 @container (max-width: 520px) { .skills-list-tiles { grid-template-columns: 1fr; } .skills-list-tile .skills-list-use { opacity: 1; } }
-/* On a phone the tool chips are one row that scrolls sideways, so the tiles start near the top. */
-@media (max-width: 640px) {
-  .skills-list-filters { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
-  .skills-list-filters::-webkit-scrollbar { display: none; }
-  .skills-list-filters button { flex: none; }
-}
+/* On a phone the chips wrap onto more lines, so none is cut off without a hint (UX-SKILL-54). */
 /* Share a rule with the team: where it goes. */
 .share-rule-choices { display: grid; gap: 10px; }
 .share-rule-fieldset { display: grid; gap: 8px; margin: 0; padding: 0; border: 0; min-width: 0; }

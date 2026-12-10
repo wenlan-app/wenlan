@@ -379,6 +379,7 @@ impl Setup {
             kind: kind_of(&change),
             count: change.lines.len(),
             kept: 0,
+            waiting: change.state == AutoState::Waiting,
         };
         let mut undo = AutoUpdate {
             by_wenlan: false,

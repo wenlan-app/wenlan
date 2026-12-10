@@ -661,7 +661,8 @@ describe("section list page", () => {
     const handlers = setup({ section: "rules" });
     const user = userEvent.setup();
     const list = await screen.findByRole("region", { name: "To review" });
-    const row = (await within(list).findByText("New rules from your pages, in 1 Space")).closest("li")!;
+    const row = (await within(list).findByText("New rules from your pages")).closest("li")!;
+    expect(within(row).getByText("Wenlan has 1 new rule.")).toBeInTheDocument();
     expect(within(row).getByText("Rules apply only in their own Space.")).toBeInTheDocument();
     expect(within(row).getByRole("button", { name: "Accept all" })).toBeInTheDocument();
     await user.click(within(row).getByRole("button", { name: "Go through them" }));
@@ -670,10 +671,8 @@ describe("section list page", () => {
     expect(tile).toHaveTextContent("Thank the customer first");
     expect(within(tile).getByRole("button", { name: "Accept the rules for Wenlan" })).toBeInTheDocument();
     expect(within(tile).getByRole("button", { name: "No to the rules for Wenlan" })).toHaveTextContent("Skip");
-    await user.click(within(tile).getByRole("button", { name: "See the rules for Wenlan" }));
-    // Open, the rule shows once, in full: the one-line preview steps aside.
+    // The rule shows once, in full, with no See rules step.
     expect(within(tile).getAllByText("Thank the customer first")).toHaveLength(1);
-    expect(within(tile).getByText("Thank the customer first").closest(".skills-list-expanded")).not.toBeNull();
     expect(handlers.onOpenPageId).not.toHaveBeenCalled();
   });
 
@@ -688,10 +687,11 @@ describe("section list page", () => {
     setup({ section: "rules" });
     const user = userEvent.setup();
     const list = await screen.findByRole("region", { name: "To review" });
-    const row = (await within(list).findByText("New rules from your pages, in 2 Spaces")).closest("li")!;
+    const row = (await within(list).findByText("New rules from your pages")).closest("li")!;
     await user.click(within(row).getByRole("button", { name: "Accept all" }));
     await waitFor(() => expect(invoke).toHaveBeenCalledWith("accept_space_rules", { spaceId: "s2", thisSpaceOnly: false }));
-    expect(invoke).toHaveBeenCalledWith("accept_space_rules", { spaceId: "s1", thisSpaceOnly: false });
+    // Each Space shown is the person's own yes for itself; the last gives the library's.
+    expect(invoke).toHaveBeenCalledWith("accept_space_rules", { spaceId: "s1", thisSpaceOnly: true });
   });
 
 });

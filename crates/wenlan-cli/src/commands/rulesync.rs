@@ -1243,8 +1243,10 @@ async fn run_inner(
                 let size = review_list_size(agent_name.is_some() || session.session.is_some());
                 // New rules from pages wait as one item, as in the web app.
                 let spaces = client.space_rules_suggestions().await.unwrap_or_default();
-                return show(format, quiet, &review, |review| {
-                    with_spaces_item(review_list_for_a_person(review, size), review, &spaces)
+                // The same Spaces item is in the JSON list, as one more item.
+                let listed = review_json_with_spaces(&review, &spaces)?;
+                return show(format, quiet, &listed, |_| {
+                    with_spaces_item(review_list_for_a_person(&review, size), &review, &spaces)
                 });
             };
             if let Some(line) = updated_line(&review, id).filter(|_| answer.is_none()) {
@@ -1536,7 +1538,10 @@ fn applied_line<'a>(review: &'a RulesReviewList, id: &str) -> Option<&'a Applied
 fn applied_result_line(line: &AppliedChangeLine) -> String {
     let rules = plural(line.count, "rule");
     match (line.kind, line.waiting) {
-        (_, true) => format!("{rules} wait until a tool's rule file is reviewed"),
+        (_, true) => format!(
+            "{rules} {}: a tool's rule file needs your review first",
+            if line.count == 1 { "waits" } else { "wait" }
+        ),
         (AppliedChangeKind::Added, _) => format!("{rules} added from your pages"),
         (AppliedChangeKind::TakenOut, _) => {
             format!("{rules} taken out of your tools: no evidence")
@@ -1561,6 +1566,9 @@ fn applied_for_a_person(applied: &[AppliedChangeLine]) -> String {
 /// What an Undo of a change Wenlan made says, in the web app's words.
 fn undone_message(undone: &wenlan_types::rulesync::AppliedChangeUndone) -> String {
     let mut out = match undone.kind {
+        // Nothing was written yet, so nothing was taken out or put back.
+        _ if undone.waiting && undone.count == 1 => "Wenlan won't send this rule.\n".to_string(),
+        _ if undone.waiting => format!("Wenlan won't send these {} rules.\n", undone.count),
         // Every line stayed: nothing was taken out, so it says nothing was.
         AppliedChangeKind::Added if undone.count == 0 => String::new(),
         AppliedChangeKind::Added => format!(
@@ -1632,9 +1640,12 @@ async fn answer_spaces(
         _ => bail!("Answer `{SPACES_ID}` with accept-all, accept or no."),
     };
     let mut done = 0;
-    for space in &spaces {
+    for (at, space) in spaces.iter().enumerate() {
+        // Each Space is answered as itself; the library's yes comes with the
+        // last one, so no Space the person was shown waits to be judged by
+        // the evidence bar in between.
         client
-            .answer_space_rules(&space.space_id, accept, library)
+            .answer_space_rules(&space.space_id, accept, library && at + 1 == spaces.len())
             .await?;
         done += 1;
     }
@@ -2673,7 +2684,7 @@ pub(super) async fn share_during_setup(details: bool, keep_rule: &[usize]) {
                     .rules_setup_review()
                     .await
                     .ok()
-                    .map(|list| list.items.len()),
+                    .map(|list| distinct_review_items(&list.items).len()),
                 Err(_) => None,
             };
             if let Some(count) = waiting.filter(|count| *count > 0) {
@@ -3041,6 +3052,36 @@ fn sent_for_a_person(review: &RulesReviewList) -> String {
     out
 }
 
+/// The Spaces card's line, in the web app's words: who has how many new rules,
+/// and where they apply. Up to three Spaces are named, then "and N more".
+fn spaces_card_line(spaces: &[wenlan_types::skills::SpaceRulesSuggestion]) -> String {
+    let names: Vec<String> = spaces
+        .iter()
+        .map(|space| one_line(&space.space_name))
+        .collect();
+    let named = match names.as_slice() {
+        [one] => one.clone(),
+        [a, b] => format!("{a} and {b}"),
+        [a, b, c] => format!("{a}, {b} and {c}"),
+        [a, b, rest @ ..] => format!("{a}, {b} and {} more", rest.len()),
+        [] => String::new(),
+    };
+    let rules: usize = spaces.iter().map(|space| space.lines.len()).sum();
+    let every = spaces
+        .iter()
+        .any(|space| space.lines.iter().any(|line| line.general));
+    format!(
+        "{named} {} {}. {}",
+        if names.len() == 1 { "has" } else { "have" },
+        plural(rules, "new rule"),
+        if every {
+            "Rules apply only in their own Space unless tagged Every Space."
+        } else {
+            "Rules apply only in their own Space."
+        }
+    )
+}
+
 /// The Spaces whose new rules wait, as one review item with the answers; they
 /// count as one item, like the Spaces row in the web app.
 fn with_spaces_item(
@@ -3051,20 +3092,9 @@ fn with_spaces_item(
     if spaces.is_empty() {
         return list;
     }
-    let names = spaces
-        .iter()
-        .map(|space| {
-            format!(
-                "{}: {}",
-                one_line(&space.space_name),
-                plural(space.lines.len(), "new rule")
-            )
-        })
-        .collect::<Vec<_>>()
-        .join(", ");
     let item = format!(
-        "\n{SPACES_ID}  New rules from your pages, in {}\n  {names}\n  Your answer is remembered for all Spaces.\n  `{TO_REVIEW_COMMAND} {SPACES_ID} accept-all` | `{TO_REVIEW_COMMAND} {SPACES_ID} no`\n",
-        plural(spaces.len(), "Space")
+        "\n{SPACES_ID}  New rules from your pages\n  {}\n  `{TO_REVIEW_COMMAND} {SPACES_ID} accept-all` | `{TO_REVIEW_COMMAND} {SPACES_ID} no`\n",
+        spaces_card_line(spaces)
     );
     if review.items.is_empty() {
         let rest = list.strip_prefix("Nothing to review.\n").unwrap_or(&list);
@@ -3078,6 +3108,29 @@ fn with_spaces_item(
             .unwrap_or(list.len());
         format!("{}{item}{}", &list[..at], &list[at..])
     }
+}
+
+/// The review list as JSON, with the Spaces whose new rules wait as one more
+/// item (id `spaces`), as the terminal list and the web app show them.
+fn review_json_with_spaces(
+    review: &RulesReviewList,
+    spaces: &[wenlan_types::skills::SpaceRulesSuggestion],
+) -> Result<serde_json::Value> {
+    let mut value = serde_json::to_value(review)?;
+    if !spaces.is_empty() {
+        if let Some(items) = value
+            .get_mut("items")
+            .and_then(|items| items.as_array_mut())
+        {
+            items.push(serde_json::json!({
+                "id": SPACES_ID,
+                "answers": ["accept_all", "accept", "no"],
+                "kind": "spaces",
+                "spaces": spaces,
+            }));
+        }
+    }
+    Ok(value)
 }
 
 /// The skills the person removed lately: nothing to answer, each can be
@@ -3245,12 +3298,31 @@ fn more_lines_note(hidden: usize, id: &str) -> String {
     format!("  … {hidden} more {lines}. `{TO_REVIEW_COMMAND} {id}` shows all of it.")
 }
 
+/// The items the person answers: a rule suggestion that two tools made with
+/// the same text is one item, as it is one row in the web app (UX-SKILL-54).
+fn distinct_review_items(items: &[RulesReviewItem]) -> Vec<&RulesReviewItem> {
+    let mut seen = std::collections::HashSet::new();
+    items
+        .iter()
+        .filter(|item| match &item.content {
+            RulesReviewContent::PersonalPlan { plan } if plan.page_merge.is_none() => seen.insert(
+                plan.changes
+                    .iter()
+                    .map(|change| (format!("{:?}", change.layer), change.diff.clone()))
+                    .collect::<Vec<_>>(),
+            ),
+            _ => true,
+        })
+        .collect()
+}
+
 fn review_items_with_limit(review: &RulesReviewList, limited: Option<ReviewListSize>) -> String {
-    if review.items.is_empty() {
+    let items = distinct_review_items(&review.items);
+    if items.is_empty() {
         return "Nothing to review.\n".into();
     }
     let mut out = String::from("To review\n");
-    for item in &review.items {
+    for item in items {
         let answers = item
             .answers
             .iter()
@@ -3823,6 +3895,16 @@ mod tests {
             "{out}"
         );
         assert!(out.contains("rules review abc123 undo"), "{out}");
+        // A change that waits for a tool's file review says what the web app says, with its Undo.
+        let waiting = applied_for_a_person(&[line(AppliedChangeKind::Added, 3, true)]);
+        assert!(
+            waiting.contains("3 rules wait: a tool's rule file needs your review first.  Undo:"),
+            "{waiting}"
+        );
+        let web = include_str!("../../../../src/i18n/resources.ts");
+        assert!(web.contains(
+            "appliedWaiting_other: \"{{count}} rules wait: a tool's rule file needs your review first\""
+        ));
         let review = RulesReviewList {
             applied: vec![line(AppliedChangeKind::Added, 2, false)],
             ..RulesReviewList::default()
@@ -3867,6 +3949,25 @@ mod tests {
     }
 
     #[test]
+    fn ux_skill_52_review_json_lists_the_waiting_spaces_item_too() {
+        let empty = RulesReviewList::default();
+        let none = review_json_with_spaces(&empty, &[]).unwrap();
+        assert_eq!(none["items"], serde_json::json!([]));
+        let spaces = vec![
+            space_suggestion("Reading", 2),
+            space_suggestion("Design", 1),
+        ];
+        let json = review_json_with_spaces(&empty, &spaces).unwrap();
+        let items = json["items"].as_array().unwrap();
+        assert_eq!(items.len(), 1, "the same one item the terminal shows");
+        assert_eq!(items[0]["id"], "spaces");
+        assert_eq!(items[0]["kind"], "spaces");
+        assert_eq!(items[0]["spaces"][0]["space_name"], "Reading");
+        // Everything else stays as it was.
+        assert!(json.get("review_tools").is_some());
+    }
+
+    #[test]
     fn ux_skill_52_review_lists_waiting_space_rules_as_one_item() {
         let empty = RulesReviewList::default();
         let spaces = vec![
@@ -3876,8 +3977,19 @@ mod tests {
         let text = with_spaces_item(review_for_a_person(&empty), &empty, &spaces);
         assert_eq!(
             text,
-            "To review\n\nspaces  New rules from your pages, in 2 Spaces\n  Reading: 2 new rules, Design: 1 new rule\n  Your answer is remembered for all Spaces.\n  `wenlan rules review spaces accept-all` | `wenlan rules review spaces no`\n"
+            "To review\n\nspaces  New rules from your pages\n  Reading and Design have 3 new rules. Rules apply only in their own Space.\n  `wenlan rules review spaces accept-all` | `wenlan rules review spaces no`\n"
         );
+        // The same words as the web app's Spaces card.
+        let web = include_str!("../../../../src/i18n/resources.ts");
+        for words in [
+            "spacesCardTitle: \"New rules from your pages\"",
+            "spacesLine_manySpaces_manyRules: \"{{names}} have {{rules}} new rules.\"",
+            "spacesLine_oneSpace_oneRule: \"{{names}} has 1 new rule.\"",
+            "whySpacesEvery: \"Rules apply only in their own Space unless tagged Every Space.\"",
+            "spacesReviewLine: \"Rules apply only in their own Space.\"",
+        ] {
+            assert!(web.contains(words), "{words} differs from the web app");
+        }
         assert_eq!(
             with_spaces_item(review_for_a_person(&empty), &empty, &[]),
             "Nothing to review.\n"
@@ -3892,6 +4004,7 @@ mod tests {
             kind,
             count,
             kept,
+            waiting: false,
         };
         assert_eq!(
             undone_message(&undone(AppliedChangeKind::Added, 2, 0)),
@@ -3905,6 +4018,22 @@ mod tests {
         assert_eq!(
             undone_message(&undone(AppliedChangeKind::Added, 0, 1)),
             "1 rule stayed because it is yours now.\n"
+        );
+        // A change that was still waiting wrote nothing, so nothing is "taken out".
+        let waiting = AppliedChangeUndone {
+            waiting: true,
+            ..undone(AppliedChangeKind::Added, 3, 0)
+        };
+        assert_eq!(
+            undone_message(&waiting),
+            "Wenlan won't send these 3 rules.\n"
+        );
+        assert_eq!(
+            undone_message(&AppliedChangeUndone {
+                count: 1,
+                ..waiting
+            }),
+            "Wenlan won't send this rule.\n"
         );
         assert_eq!(
             undone_message(&undone(AppliedChangeKind::Added, 1, 2)),
