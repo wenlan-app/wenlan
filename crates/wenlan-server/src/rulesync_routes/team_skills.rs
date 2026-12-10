@@ -453,6 +453,31 @@ fn changed_here(
     Ok(false)
 }
 
+/// The team skill folders Wenlan placed that are still exactly as placed,
+/// by the same check that guards their removal. A folder that was changed,
+/// is gone, or cannot be read is not in the set.
+pub(super) fn unchanged_team_skill_folders(
+    root: &FileRoot,
+    manifest: &Manifest,
+) -> BTreeSet<PathBuf> {
+    let ours: BTreeMap<PathBuf, Delivery> = manifest
+        .active_deliveries()
+        .filter(|(_, record)| matches!(record.kind, Kind::TeamSkill { .. }))
+        .map(|(path, record)| (path.clone(), record.clone()))
+        .collect();
+    ours.iter()
+        .filter(|(path, record)| {
+            record.delivered.is_directory() && team_folder(path, &ours) == **path
+        })
+        .filter(|(folder, _)| {
+            let placed = placed_under(&ours, folder);
+            matches!(changed_here(root, &ours, &placed), Ok(false))
+                && matches!(all_gone(root, &placed), Ok(false))
+        })
+        .map(|(path, _)| path.clone())
+        .collect()
+}
+
 /// Whether every path Wenlan placed is gone: the folder was taken away
 /// whole, and the team's copy is put back.
 fn all_gone(root: &FileRoot, placed: &[PathBuf]) -> Result<bool> {

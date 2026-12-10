@@ -5,7 +5,7 @@
 //! [`super::real_setup_home`].
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use wenlan_types::team::{
     TeamInfo, TeamMe, TeamMemberRules, TeamMemberRulesScope, TeamMemberSkillScope,
@@ -372,7 +372,9 @@ fn ux_skill_share_3_the_tool_scan_leaves_out_only_folders_placed_for_a_team() {
             .setup
             .load()
             .unwrap()
-            .map(|manifest| super::team_skill_folders_in(&manifest))
+            .map(|manifest| {
+                super::team_skill_folders_in(&fixture.setup.home_files().unwrap(), &manifest)
+            })
             .unwrap_or_default();
         crate::rulesync_registry::scan_sources(registry.path(), &home, &folders)
             .into_iter()
@@ -407,4 +409,76 @@ fn ux_skill_share_3_the_tool_scan_leaves_out_only_folders_placed_for_a_team() {
     .map(|skill| skill.name)
     .collect();
     assert!(unfiltered.contains(&"ship".to_string()), "{unfiltered:?}");
+}
+
+/// UX-SKILL-SHARE-3: a placed team skill folder the person then edited is
+/// theirs to keep, so the tool scan lists it and Bring in can take it.
+#[test]
+fn ux_skill_share_3_the_tool_scan_lists_a_placed_team_skill_the_person_edited() {
+    let fixture = Fixture::new();
+    let home = fixture.setup.home.clone();
+    let adopted = fixture.adopt_from_plan();
+    assert!(adopted.blocked.is_empty(), "{adopted:?}");
+    fixture.sync_generated(&[]);
+    receive(&fixture, vec![skill("ship", SHIP)], Vec::new());
+    let synced = fixture.sync_generated(&[]);
+    assert!(synced.blocked.is_empty(), "{synced:?}");
+    let registry = tempfile::tempdir().unwrap();
+    let scan = || tool_scan(&fixture, registry.path());
+    assert!(!scan().contains(&"ship".to_string()), "{:?}", scan());
+
+    let edited = home.join(".claude/skills/ship/SKILL.md");
+    let text = std::fs::read_to_string(&edited).unwrap();
+    std::fs::write(&edited, format!("{text}My own step.\n")).unwrap();
+    assert!(scan().contains(&"ship".to_string()), "{:?}", scan());
+    // The next sync keeps the edit and still holds the folder on record;
+    // the scan keeps listing it.
+    let synced = fixture.sync_generated(&[]);
+    assert_eq!(synced.blocked.len(), 1, "{synced:?}");
+    assert!(std::fs::read_to_string(&edited)
+        .unwrap()
+        .ends_with("My own step.\n"));
+    assert!(scan().contains(&"ship".to_string()), "{:?}", scan());
+}
+
+/// UX-SKILL-SHARE-3: the person's own skill put back at the path of a placed
+/// team skill folder is listed by the tool scan, not hidden as the team's.
+#[test]
+fn ux_skill_share_3_the_tool_scan_lists_own_skill_put_at_a_placed_path() {
+    let fixture = Fixture::new();
+    let home = fixture.setup.home.clone();
+    let adopted = fixture.adopt_from_plan();
+    assert!(adopted.blocked.is_empty(), "{adopted:?}");
+    fixture.sync_generated(&[]);
+    receive(&fixture, vec![skill("ship", SHIP)], Vec::new());
+    let synced = fixture.sync_generated(&[]);
+    assert!(synced.blocked.is_empty(), "{synced:?}");
+    let registry = tempfile::tempdir().unwrap();
+    let scan = || tool_scan(&fixture, registry.path());
+    assert!(!scan().contains(&"ship".to_string()), "{:?}", scan());
+
+    std::fs::remove_dir_all(home.join(".claude/skills/ship")).unwrap();
+    shapes::put(
+        &home,
+        ".claude/skills/ship/SKILL.md",
+        &shapes::skill_md("ship", "Mine", "My own release steps.\n"),
+    );
+    assert!(scan().contains(&"ship".to_string()), "{:?}", scan());
+}
+
+/// The names the tool scan lists, leaving out the team folders the manifest
+/// holds as placed and unchanged.
+fn tool_scan(fixture: &Fixture, registry: &Path) -> Vec<String> {
+    let folders = fixture
+        .setup
+        .load()
+        .unwrap()
+        .map(|manifest| {
+            super::team_skill_folders_in(&fixture.setup.home_files().unwrap(), &manifest)
+        })
+        .unwrap_or_default();
+    crate::rulesync_registry::scan_sources(registry, &fixture.setup.home, &folders)
+        .into_iter()
+        .map(|skill| skill.name)
+        .collect()
 }

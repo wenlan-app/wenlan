@@ -1793,26 +1793,27 @@ pub(crate) fn team_skills_held() -> BTreeMap<String, wenlan_types::team::TeamSki
         .unwrap_or_default()
 }
 
-/// The skill folders Wenlan placed in the AI tools for a team, by path under
-/// the tool home (UX-SKILL-SHARE-3). They are the team's, so the scan of the
-/// person's own tool skills leaves them out. Before the first sync that
-/// places one, or with no setup, nothing. Only reads.
+/// The skill folders Wenlan placed in the AI tools for a team that are
+/// still exactly as placed, by path under the tool home (UX-SKILL-SHARE-3).
+/// They are the team's, so the scan of the person's own tool skills leaves
+/// them out. A placed folder the person changed, or their own skill put back
+/// at that path, is theirs to bring in and is listed. Before the first sync
+/// that places one, or with no setup, nothing. Only reads.
 pub(crate) fn team_skill_folders() -> BTreeSet<PathBuf> {
-    Setup::system_read_only()
-        .ok()
-        .and_then(|setup| setup.load_if_present().ok().flatten())
-        .map(|manifest| team_skill_folders_in(&manifest))
-        .unwrap_or_default()
+    let Ok(setup) = Setup::system_read_only() else {
+        return BTreeSet::new();
+    };
+    let Ok(Some(manifest)) = setup.load_if_present() else {
+        return BTreeSet::new();
+    };
+    let Ok(root) = setup.home_files() else {
+        return BTreeSet::new();
+    };
+    team_skill_folders_in(&root, &manifest)
 }
 
-fn team_skill_folders_in(manifest: &Manifest) -> BTreeSet<PathBuf> {
-    manifest
-        .active_deliveries()
-        .filter(|(_, record)| {
-            matches!(record.kind, Kind::TeamSkill { .. }) && record.delivered.is_directory()
-        })
-        .map(|(path, _)| path.clone())
-        .collect()
+fn team_skill_folders_in(root: &FileRoot, manifest: &Manifest) -> BTreeSet<PathBuf> {
+    team_skills::unchanged_team_skill_folders(root, manifest)
 }
 
 /// The managed AI tools whose folder holds each named skill now, by the name
