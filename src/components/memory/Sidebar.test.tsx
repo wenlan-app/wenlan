@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, focusManager } from "@tanstack/react-query";
 import type { ComponentProps } from "react";
 import { useState } from "react";
 import { i18n } from "../../i18n";
@@ -138,6 +138,25 @@ describe("Sidebar workspace", () => {
     renderSidebar();
     const rules = await screen.findByRole("button", { name: /Rules/ });
     await vi.waitFor(() => expect(rules.querySelector(".notes-primary-count")?.textContent).toBe("0"));
+  });
+
+  it("reads the rules setup status without refetching it when the window regains focus", async () => {
+    vi.mocked(invoke).mockImplementation(async (command) => {
+      if (command === "rules_setup_status") return SYNCED_SETUP;
+      if (command === "rules_setup_personal_overview") return { shared: "## Git\n\n- Small commits.\n", tools: [], read_when_needed: [] };
+      if (command === "get_space_rules") return { space_id: "", space_name: "", rules_page_id: null, lines: [], saved_rules_page_ids: [] };
+      return undefined;
+    });
+    renderSidebar();
+    const rules = await screen.findByRole("button", { name: /Rules/ });
+    await vi.waitFor(() => expect(rules.querySelector(".notes-primary-count")?.textContent).toBeTruthy());
+    const statusReads = () => vi.mocked(invoke).mock.calls.filter(([command]) => command === "rules_setup_status").length;
+    const before = statusReads();
+    focusManager.setFocused(false);
+    focusManager.setFocused(true);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(statusReads()).toBe(before);
+    focusManager.setFocused(undefined);
   });
 
   it("shows no Rules count while the saved rules load", async () => {

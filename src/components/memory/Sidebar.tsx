@@ -129,8 +129,9 @@ export default function Sidebar({
   // too so the sidebar never reads 0 while every tool has rules.
   const rulesQuery = useRulesOverview(!teamMember);
   // The saved rules count only where the Rules page shows them (UX-SKILL-55).
-  const rulesSetup = useRulesSetup(!teamMember);
-  const rulesSetupRead = useRulesSetupRead(!teamMember);
+  // Quiet: the sidebar is on every screen, so it reads the status without polling it.
+  const rulesSetup = useRulesSetup(!teamMember, { quiet: true });
+  const rulesSetupRead = useRulesSetupRead(!teamMember, { quiet: true });
   const rulesOverview = rulesStoreReadable(rulesSetup) ? rulesQuery.data : undefined;
   const counts = sectionCounts(sections);
   // The same number as the Rules page's header and chips: every rule once.
