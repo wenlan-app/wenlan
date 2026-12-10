@@ -766,6 +766,7 @@ fn map_contents<From, To>(
         settings_batch: manifest.settings_batch.clone(),
         personal_settings: manifest.personal_settings.clone(),
         registry_skipped: manifest.registry_skipped.clone(),
+        team_skills_yours: manifest.team_skills_yours.clone(),
         unmanaged_skills: manifest.unmanaged_skills.clone(),
         unmanaged_personal_files: manifest.unmanaged_personal_files.clone(),
         worktree_writes: manifest.worktree_writes.clone(),

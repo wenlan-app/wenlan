@@ -6,6 +6,7 @@
 //! one group of their own rules onto one of these pages, and take it back:
 //! one yes proposes and accepts the change together.
 
+use std::collections::BTreeSet;
 use std::path::Path as FilePath;
 
 use axum::extract::{Path, State};
@@ -96,12 +97,33 @@ pub(super) async fn received(headers: HeaderMap) -> Result<Json<TeamRulesReceive
             shared_space::received_rules_at(&settings, &crate::rulesync_checkout::repos_here())?;
         received.hosts_team = hosts_here(&settings);
         received.tool_sync_off = !wenlan_core::rulesync_personal::enabled();
+        mark_yours_used(
+            &mut received,
+            &crate::rulesync_routes::team_skills_yours(),
+            &crate::rulesync_checkout::team_skills_yours_here(),
+        );
         Ok::<_, WenlanError>(received)
     })
     .await
     .map_err(|error| ServerError::Internal(error.to_string()))?
     .map(Json)
     .map_err(ServerError::from)
+}
+
+/// Marks each received skill the person's own skill of the same name wins
+/// over: `everywhere` in their AI tools, `project` in a copy of a
+/// repository here.
+pub(super) fn mark_yours_used(
+    received: &mut TeamRulesReceived,
+    everywhere: &BTreeSet<String>,
+    project: &BTreeSet<String>,
+) {
+    for skill in received.teams.iter_mut().flat_map(|team| &mut team.skills) {
+        skill.yours_used = match skill.place {
+            wenlan_types::team::TeamRulesPlace::Everywhere => everywhere.contains(&skill.name),
+            wenlan_types::team::TeamRulesPlace::Project { .. } => project.contains(&skill.name),
+        };
+    }
 }
 
 /// The refusal of the Everywhere switch to an AI tool, or any caller but

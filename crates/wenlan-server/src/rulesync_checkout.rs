@@ -69,6 +69,13 @@ struct Checkout {
     unresolved: Vec<PendingDelivery>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     shared_rule_proposals: BTreeMap<PathBuf, rulesync_layers::ProposalReceipts>,
+    /// The team's one-project skills Wenlan placed in the repository itself
+    /// (UX-SKILL-SHARE-2).
+    #[serde(
+        default,
+        skip_serializing_if = "crate::rulesync_checkout_skills::Placed::is_empty"
+    )]
+    team_skills: crate::rulesync_checkout_skills::Placed,
 }
 
 const CHECKOUT_FORMAT: u32 = 1;
@@ -561,6 +568,28 @@ pub(crate) fn repos_here() -> BTreeSet<String> {
         .collect()
 }
 
+/// The team skills a copy of a repository here kept out because the
+/// repository already has a skill of that name (UX-SKILL-SHARE-2).
+pub(crate) fn team_skills_yours_here() -> BTreeSet<String> {
+    let Ok(setup) = Setup::system() else {
+        return BTreeSet::new();
+    };
+    let Ok(entries) = std::fs::read_dir(setup.data.join("checkouts")) else {
+        return BTreeSet::new();
+    };
+    let Ok(root) = setup.data_files() else {
+        return BTreeSet::new();
+    };
+    entries
+        .filter_map(|entry| receipt_path(&entry.ok()?).ok().flatten())
+        .filter_map(|(_, state_path)| match root.read(&state_path, false) {
+            Ok(Snapshot::File { bytes, .. }) => read_checkout(&bytes).ok(),
+            _ => None,
+        })
+        .flat_map(|checkout| checkout.team_skills.yours)
+        .collect()
+}
+
 /// Whether the approved Rules of the team Space `space` (the team-wide page
 /// for [`rulesync_team::SPACE`]) go into a checkout this computer keeps a
 /// receipt for. It reads the receipts the way [`refresh`] does.
@@ -804,6 +833,24 @@ impl Job<'_> {
                 result.block(
                     Code::CheckoutNeedsReview,
                     format!("Checkout local revocation: {error:#}"),
+                );
+            }
+        }
+        if let Some(skills) = has_repo
+            .then(|| self.team_skills_for(repo_id.as_deref()))
+            .flatten()
+        {
+            let placed = crate::rulesync_checkout_skills::sync(
+                &checkout.repo,
+                &skills,
+                &mut checkout.team_skills,
+                &mut result,
+            );
+            record = self.save(state_path, &record, &checkout)?;
+            if let Err(error) = placed {
+                result.block(
+                    Code::CheckoutNeedsReview,
+                    format!("Checkout team skills: {error:#}"),
                 );
             }
         }
@@ -1074,6 +1121,30 @@ impl Job<'_> {
         report_blocks(&mut result, blocked);
         rulesync_layers::refresh_answers(&self.settings, &self.setup.data, &self.setup.home)?;
         Ok(result)
+    }
+
+    /// The skills the team shared in a Space linked to `repo_id`: none when
+    /// the repository is not one. `None` when the list cannot be read, so
+    /// nothing is added or taken out this time.
+    fn team_skills_for(
+        &self,
+        repo_id: Option<&str>,
+    ) -> Option<Vec<wenlan_core::shared_space::ReceivedSkill>> {
+        let Some(repo_id) = repo_id else {
+            return Some(Vec::new());
+        };
+        match shared_space::project_skills(&self.settings) {
+            Ok(skills) => Some(
+                skills
+                    .into_iter()
+                    .filter(|skill| skill.repo_id.as_deref() == Some(repo_id))
+                    .collect(),
+            ),
+            Err(error) => {
+                tracing::warn!(%error, "[rules setup] received team skills could not be read");
+                None
+            }
+        }
     }
 
     fn recover_pending(

@@ -1103,6 +1103,47 @@ pub struct TeamRulesReceivedTeam {
     /// as last received.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub offers: Vec<TeamRulesOwnOffer>,
+    /// The skills the team's owner shared, by name, and where each applies
+    /// (UX-SKILL-SHARE-2).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skills: Vec<TeamRulesReceivedSkill>,
+    /// Shared skills this computer did not take, with why; never their
+    /// files.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub refused_skills: Vec<TeamRulesRefusedSkill>,
+}
+
+/// One skill a team's owner shared that this computer received.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TeamRulesReceivedSkill {
+    pub name: String,
+    pub place: TeamRulesPlace,
+    /// The person has their own skill of this name, so theirs is used and
+    /// the team's is not put in their AI tools (or that project).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub yours_used: bool,
+}
+
+/// A shared skill this computer kept out, without its name or files.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TeamRulesRefusedSkill {
+    pub place: TeamRulesPlace,
+    pub reason: TeamSkillRefusal,
+}
+
+/// Why a received shared skill was kept out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TeamSkillRefusal {
+    /// A line, path or its name looks like a password or key.
+    KeyLike,
+    /// It is not plain text in the shared skill format (a file that can
+    /// run, settings beyond a name and description, a file that is not
+    /// .md or .txt, or one too large).
+    NotText,
+    /// The place already holds as many skills, or as much text, as one
+    /// place may share.
+    PlaceFull,
 }
 
 /// `PUT /api/team/rules/everywhere`: keep one team's Everywhere rules in
