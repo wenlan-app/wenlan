@@ -17,7 +17,8 @@ use wenlan_core::skill_registry::printable;
 use wenlan_types::team::{
     TeamRulesEverywhereAnswer, TeamRulesHostProposal, TeamRulesOfferAnswer, TeamRulesOfferCode,
     TeamRulesOfferOutcome, TeamRulesOfferState, TeamRulesOwnOffer, TeamRulesPlace,
-    TeamRulesReceived, TeamRulesRefusal, TeamRulesRepository,
+    TeamRulesReceived, TeamRulesReceivedTeam, TeamRulesRefusal, TeamRulesRepository,
+    TeamSkillRefusal,
 };
 
 use crate::client::WenlanClient;
@@ -682,7 +683,12 @@ fn describe_received(received: &TeamRulesReceived) -> String {
             } else {
                 "  The team server could not be reached yet; Wenlan tries again by itself.\n"
             });
-        } else if team.fetched_at.is_some() && team.scopes.is_empty() && team.refused.is_empty() {
+        } else if team.fetched_at.is_some()
+            && team.scopes.is_empty()
+            && team.refused.is_empty()
+            && team.skills.is_empty()
+            && team.refused_skills.is_empty()
+        {
             out.push_str("  The team has no rules for you yet.\n");
         }
         if team.everywhere_off {
@@ -728,10 +734,82 @@ fn describe_received(received: &TeamRulesReceived) -> String {
                 "\n  Not kept: {which}, because {why}. Ask the team owner to change them.\n"
             ));
         }
+        out.push_str(&describe_received_skills(team, received.tool_sync_off));
         out.push_str(&describe_own_offers(&team.offers));
         out.push('\n');
     }
     out.push_str(PROJECT_RULES_GO);
+    out
+}
+
+/// The skills a team shared, each with where it applies and whether it is
+/// in use here, then those this computer kept out and why (never their
+/// names). Nothing when the team shared none (UX-SKILL-SHARE-2).
+fn describe_received_skills(team: &TeamRulesReceivedTeam, tool_sync_off: bool) -> String {
+    if team.skills.is_empty() && team.refused_skills.is_empty() {
+        return String::new();
+    }
+    let mut out = String::from("\n  Skills the team shares:\n");
+    for skill in &team.skills {
+        let state = match &skill.place {
+            _ if skill.yours_used => {
+                "yours is used here: you have your own skill of that name".to_string()
+            }
+            TeamRulesPlace::Everywhere if team.everywhere_off => {
+                "off on this computer, like the team's Everywhere rules".to_string()
+            }
+            TeamRulesPlace::Everywhere if tool_sync_off => {
+                "not in your AI tools while tool sync is off".to_string()
+            }
+            TeamRulesPlace::Everywhere => "in your AI tools' own skills folders".to_string(),
+            TeamRulesPlace::Project { space, repository } => {
+                let at = match repository {
+                    TeamRulesRepository::Here => "in your copy of its repository, hidden from Git",
+                    TeamRulesRepository::NotHere => {
+                        "goes into a copy of its repository once one is on this computer"
+                    }
+                    TeamRulesRepository::NotLinked => {
+                        "waits until the team links a repository to it"
+                    }
+                };
+                format!("in the project \"{}\": {at}", one_line(space))
+            }
+        };
+        let place = match skill.place {
+            TeamRulesPlace::Everywhere => "Everywhere",
+            TeamRulesPlace::Project { .. } => "One project",
+        };
+        out.push_str(&format!(
+            "    {}  {place}  {state}\n",
+            one_line(&skill.name)
+        ));
+    }
+    for refused in &team.refused_skills {
+        let why = match refused.reason {
+            TeamSkillRefusal::KeyLike => "a line looks like a password or key",
+            TeamSkillRefusal::NotText => "it is not plain text in the shared skill format",
+            TeamSkillRefusal::PlaceFull => {
+                "the place already holds as many skills as one place may share"
+            }
+        };
+        let which = match &refused.place {
+            TeamRulesPlace::Everywhere => "a skill shared Everywhere".to_string(),
+            TeamRulesPlace::Project { space, .. } => {
+                format!("a skill for the project \"{}\"", one_line(space))
+            }
+        };
+        out.push_str(&format!(
+            "    Not kept: {which}, because {why}. Ask the team owner to change it.\n"
+        ));
+    }
+    if team.skills.iter().any(|skill| {
+        skill.place == TeamRulesPlace::Everywhere && !skill.yours_used && !team.everywhere_off
+    }) {
+        out.push_str(&format!(
+            "  The team's Everywhere skills follow the same switch as its Everywhere rules: wenlan team rules everywhere off --team {}\n",
+            command_name(team.team.as_deref(), &team.url)
+        ));
+    }
     out
 }
 
@@ -1217,6 +1295,38 @@ mod share_command_tests {
                 tool_sync_off: false,
             }),
             "This computer is on no team, so it has received no team rules.\n"
+        );
+    }
+
+    /// UX-SKILL-SHARE-2: each received skill says where it applies and
+    /// whether it is in use here; one kept out says why, never its name.
+    #[test]
+    fn received_lists_the_team_skills_and_where_they_apply() {
+        let received: TeamRulesReceived = serde_json::from_value(serde_json::json!({"teams": [
+            {"team": "Fixture team", "url": "http://team.test:7879",
+             "fetched_at": "2026-12-09T10:00:00Z", "reachable": true, "scopes": [],
+             "skills": [
+                {"name": "ship", "place": {"kind": "everywhere"}},
+                {"name": "review", "place": {"kind": "everywhere"}, "yours_used": true},
+                {"name": "draft", "place": {"kind": "project", "space": "Roadmap", "repository": "here"}}
+             ],
+             "refused_skills": [{"place": {"kind": "everywhere"}, "reason": "key_like"}]}
+        ]}))
+        .unwrap();
+        let said = describe_received(&received);
+        for expected in [
+            "Skills the team shares:\n",
+            "    ship  Everywhere  in your AI tools' own skills folders\n",
+            "    review  Everywhere  yours is used here: you have your own skill of that name\n",
+            "    draft  One project  in the project \"Roadmap\": in your copy of its repository, hidden from Git\n",
+            "Not kept: a skill shared Everywhere, because a line looks like a password or key.",
+            "follow the same switch as its Everywhere rules: wenlan team rules everywhere off --team \"Fixture team\"",
+        ] {
+            assert!(said.contains(expected), "{expected:?} in\n{said}");
+        }
+        assert!(
+            !said.contains("The team has no rules for you yet"),
+            "{said}"
         );
     }
 
