@@ -1951,6 +1951,7 @@ async fn weekly_retro_reads_only_what_the_night_kept_outside_spaces() {
     for (id, kind) in [
         ("kept_pref", "preference"),
         ("mcp_pref", "preference"),
+        ("mcp_lesson", "lesson"),
         ("kept_lesson", "lesson"),
         ("space_lesson", "lesson"),
         ("space_gotcha", "gotcha"),
@@ -1967,7 +1968,7 @@ async fn weekly_retro_reads_only_what_the_night_kept_outside_spaces() {
         let conn = db.conn.lock().await;
         conn.execute(
             "UPDATE memories SET source_agent = 'claude-code', session_id = ?1
-              WHERE source_id = 'mcp_pref'",
+              WHERE source_id IN ('mcp_pref', 'mcp_lesson')",
             libsql::params![first.session_id.as_str()],
         )
         .await
@@ -1983,6 +1984,7 @@ async fn weekly_retro_reads_only_what_the_night_kept_outside_spaces() {
     for id in [
         "kept_pref",
         "mcp_pref",
+        "mcp_lesson",
         "kept_lesson",
         "space_lesson",
         "space_gotcha",
@@ -1998,5 +2000,7 @@ async fn weekly_retro_reads_only_what_the_night_kept_outside_spaces() {
         .unwrap();
     let mut ids: Vec<_> = rows.iter().map(|row| row.id.as_str()).collect();
     ids.sort_unstable();
-    assert_eq!(ids, ["kept_lesson", "kept_pref"]);
+    // An AI's own lesson counts once a night sees it again; an AI's own
+    // preference never does.
+    assert_eq!(ids, ["kept_lesson", "kept_pref", "mcp_lesson"]);
 }

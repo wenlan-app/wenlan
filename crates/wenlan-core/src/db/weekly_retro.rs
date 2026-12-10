@@ -18,9 +18,10 @@ impl MemoryDB {
     /// Kept items that were seen again in at least one other conversation,
     /// with every conversation they showed in. Items that are forgotten,
     /// replaced, hidden or only proposed are left out, and so are items that
-    /// live in a Space (that Space's, not the person's) and items an AI saved
-    /// itself: only what a night kept from the person's conversations
-    /// (`source_agent = 'wenlan'`) counts. `undone` holds the `preference:<id>`
+    /// live in a Space (that Space's, not the person's). A preference must be
+    /// one a night kept from the person's own words (`source_agent =
+    /// 'wenlan'`), never one an AI saved itself; a tool problem or lesson an
+    /// AI saved counts once nights see it again in the person's conversations. `undone` holds the `preference:<id>`
     /// and `lesson:<id>` entries the person took back; an item a night
     /// tidied out of one of those into a new memory stays out too.
     pub async fn weekly_retro_memories(
@@ -35,7 +36,7 @@ impl MemoryDB {
                LEFT JOIN agent_sessions s ON s.id = m.session_id
               WHERE m.source = 'memory' AND m.chunk_index = 0
                 AND m.memory_type IN ('preference', 'gotcha', 'lesson')
-                AND m.source_agent = 'wenlan'
+                AND (m.memory_type != 'preference' OR m.source_agent = 'wenlan')
                 AND (m.space IS NULL OR m.space = '' OR m.space = '{UNFILED_SPACE_ID}')
                 AND COALESCE(m.pending_revision, 0) = 0
                 AND COALESCE(m.is_recap, 0) = 0

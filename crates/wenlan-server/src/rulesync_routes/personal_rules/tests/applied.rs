@@ -1495,15 +1495,14 @@ fn ux_skill_54_undo_of_a_line_that_is_gone_or_edited_is_still_recorded() {
     );
 }
 
-/// UX-SKILL-54: undoing the last Wenlan lesson removes the rule it made, but
-/// keeps one whose When line the person changed, and refuses with a reason.
+/// UX-SKILL-54: undoing the last Wenlan lesson removes the rule it made, also
+/// when the person changed its When line (an empty rule cannot stay), and the
+/// lesson is not added again the next week.
 #[test]
-fn ux_skill_54_undo_keeps_a_lessons_rule_the_person_changed() {
+fn ux_skill_54_undo_of_the_last_lesson_removes_the_rule_and_it_stays_out() {
     let f = page_rules_moved_fixture();
-    weekly(
-        &f,
-        &[lesson("mem_l", "The proxy needs the registry setting.")],
-    );
+    let rows = [lesson("mem_l", "The proxy needs the registry setting.")];
+    weekly(&f, &rows);
     let mut edited = manifest(&f);
     edited
         .master
@@ -1512,13 +1511,12 @@ fn ux_skill_54_undo_keeps_a_lessons_rule_the_person_changed() {
         .unwrap()
         .when = "Before any deploy.".into();
     f.setup.save(&edited).unwrap();
-    let error = undo(&f, &lesson_change_id(&f)).unwrap_err().to_string();
-    assert!(error.contains("changed when this rule is read"), "{error}");
-    let after = manifest(&f);
-    assert!(after.master.read_when_needed.contains_key(LESSONS_RULE));
-    assert!(item_text(&f)
-        .unwrap()
-        .contains("The proxy needs the registry setting."));
+    undo(&f, &lesson_change_id(&f)).unwrap();
+    assert!(!manifest(&f)
+        .master
+        .read_when_needed
+        .contains_key(LESSONS_RULE));
+    assert_eq!(weekly(&f, &rows), [AutoOutcome::Nothing]);
 }
 
 /// UX-SKILL-54: a lessons rule at its size limit takes no more lines; that

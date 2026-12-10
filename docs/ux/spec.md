@@ -3810,8 +3810,8 @@ and wait for evidence that people need them.
   already says adds nothing, and what the person undid is never put back, not
   by this pass and not by another (its words and its memory are remembered,
   and so is what a night's tidy made of it). Undo of a lesson whose line is
-  already gone or edited is still recorded, and it never removes a rule whose
-  When or Only line the person changed.
+  already gone or edited is still recorded; undoing the last lesson removes
+  the rule, since a rule with no lines cannot stay.
   The lines are recorded as done by Wenlan, never as the person's. One quiet
   line per change says it in plain words, with no number, in the app, in
   `wenlan rules status` and `wenlan rules review`, and in `read_personal_rules`:
@@ -3828,7 +3828,7 @@ and wait for evidence that people need them.
   `ux_skill_54_the_persons_own_lines_are_never_changed`,
   `ux_skill_54_an_undone_lesson_is_remembered_by_its_memory`,
   `ux_skill_54_undo_of_a_line_that_is_gone_or_edited_is_still_recorded`,
-  `ux_skill_54_undo_keeps_a_lessons_rule_the_person_changed`,
+  `ux_skill_54_undo_of_the_last_lesson_removes_the_rule_and_it_stays_out`,
   `ux_skill_54_a_full_lessons_rule_is_skipped_quietly`,
   `ux_skill_54_a_failed_pass_waits_for_the_next_night`,
   `weekly_retro_leaves_out_what_a_tidy_made_of_something_undone`,

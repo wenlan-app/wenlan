@@ -724,14 +724,10 @@ impl Setup {
                         remove: false,
                     }));
                 }
-                // Nothing of the person's text is left. The rule goes only
-                // when its When and Only lines are still Wenlan's own.
-                ensure!(
-                    Some(item.when.as_str())
-                        == wenlan_core::weekly_retro::when_to_read(&name)
-                        && item.only.is_empty(),
-                    "You changed when this rule is read, so Wenlan keeps it. Remove the lesson on the Rules page."
-                );
+                // No line is left. Its When and Only lines only said when to
+                // read lines that are now gone, so the rule goes, even if the
+                // person changed them: keeping an empty rule is not possible,
+                // and refusing would let the lesson come back next week.
                 Ok(Some(PersonalRuleEdit {
                     layer,
                     text: String::new(),
