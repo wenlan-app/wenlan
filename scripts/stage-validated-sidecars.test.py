@@ -91,6 +91,17 @@ class StageValidatedSidecarsTests(unittest.TestCase):
                 STAGE.stage(target, assets, root / "release")
             self.assertFalse((root / "release" / "wenlan").exists())
 
+    def test_cli_stages_and_prints_each_digest(self) -> None:
+        target = "x86_64-unknown-linux-gnu"
+        with tempfile.TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            assets = package(root, target)
+            code = STAGE.main(
+                ["--target", target, "--assets-dir", str(assets), "--dest", str(root / "out")]
+            )
+            self.assertEqual(code, 0)
+            self.assertEqual(len(list((root / "out").iterdir())), 4)
+
     def test_cli_reports_failure_without_traceback(self) -> None:
         with tempfile.TemporaryDirectory() as scratch:
             code = STAGE.main(

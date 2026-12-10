@@ -624,8 +624,9 @@ jobs:
       # of compiling them again here. Scripts come from this run's control
       # checkout, like promote-assets, so a recovery run of an older release
       # SHA uses today's staging. download-assets checks each archive's size
-      # and SHA-256 against the closed receipt; prepare-sidecars.sh then refuses
-      # to compile when WENLAN_SIDECARS_PREBUILT=1 and a binary is missing.
+      # and SHA-256 against the closed receipt; prepare-sidecars.sh (at SHAs
+      # that have WENLAN_SIDECARS_PREBUILT) then refuses to compile, and fails
+      # if a binary is missing.
       - name: Check out release control scripts
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -648,12 +649,12 @@ jobs:
           "$py" .release-control/scripts/release-promotion.py download-assets \
             --repository "$GITHUB_REPOSITORY" \
             --plan "$RUNNER_TEMP/promotion-plan/release-promotion-plan.json" \
-            --output-dir "$RUNNER_TEMP/validated-assets"
+            --output-dir "$RUNNER_TEMP/validated/assets"
           "$py" .release-control/scripts/stage-validated-sidecars.py \
             --target aarch64-apple-darwin \
-            --assets-dir "$RUNNER_TEMP/validated-assets" \
+            --assets-dir "$RUNNER_TEMP/validated/assets" \
             --dest "target/aarch64-apple-darwin/release"
-          rm -rf .release-control "$RUNNER_TEMP/validated-assets"
+          rm -rf .release-control "$RUNNER_TEMP/validated"
 
       - name: Build macOS desktop app bundle
         shell: bash
@@ -1255,8 +1256,9 @@ jobs:
       # of compiling them again here. Scripts come from this run's control
       # checkout, like promote-assets, so a recovery run of an older release
       # SHA uses today's staging. download-assets checks each archive's size
-      # and SHA-256 against the closed receipt; prepare-sidecars.sh then refuses
-      # to compile when WENLAN_SIDECARS_PREBUILT=1 and a binary is missing.
+      # and SHA-256 against the closed receipt; prepare-sidecars.sh (at SHAs
+      # that have WENLAN_SIDECARS_PREBUILT) then refuses to compile, and fails
+      # if a binary is missing.
       - name: Check out release control scripts
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -1279,12 +1281,12 @@ jobs:
           "$py" .release-control/scripts/release-promotion.py download-assets \
             --repository "$GITHUB_REPOSITORY" \
             --plan "$RUNNER_TEMP/promotion-plan/release-promotion-plan.json" \
-            --output-dir "$RUNNER_TEMP/validated-assets"
+            --output-dir "$RUNNER_TEMP/validated/assets"
           "$py" .release-control/scripts/stage-validated-sidecars.py \
             --target x86_64-pc-windows-msvc \
-            --assets-dir "$RUNNER_TEMP/validated-assets" \
+            --assets-dir "$RUNNER_TEMP/validated/assets" \
             --dest "target/x86_64-pc-windows-msvc/release"
-          rm -rf .release-control "$RUNNER_TEMP/validated-assets"
+          rm -rf .release-control "$RUNNER_TEMP/validated"
 
       # The hook builds sidecars in the same explicit target directory as the
       # app. TAURI_ENV_TARGET_TRIPLE alone selects the host directory for a
@@ -1702,8 +1704,9 @@ jobs:
       # of compiling them again here. Scripts come from this run's control
       # checkout, like promote-assets, so a recovery run of an older release
       # SHA uses today's staging. download-assets checks each archive's size
-      # and SHA-256 against the closed receipt; prepare-sidecars.sh then refuses
-      # to compile when WENLAN_SIDECARS_PREBUILT=1 and a binary is missing.
+      # and SHA-256 against the closed receipt; prepare-sidecars.sh (at SHAs
+      # that have WENLAN_SIDECARS_PREBUILT) then refuses to compile, and fails
+      # if a binary is missing.
       - name: Check out release control scripts
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -1726,12 +1729,12 @@ jobs:
           "$py" .release-control/scripts/release-promotion.py download-assets \
             --repository "$GITHUB_REPOSITORY" \
             --plan "$RUNNER_TEMP/promotion-plan/release-promotion-plan.json" \
-            --output-dir "$RUNNER_TEMP/validated-assets"
+            --output-dir "$RUNNER_TEMP/validated/assets"
           "$py" .release-control/scripts/stage-validated-sidecars.py \
             --target x86_64-unknown-linux-gnu \
-            --assets-dir "$RUNNER_TEMP/validated-assets" \
+            --assets-dir "$RUNNER_TEMP/validated/assets" \
             --dest "target/x86_64-unknown-linux-gnu/release"
-          rm -rf .release-control "$RUNNER_TEMP/validated-assets"
+          rm -rf .release-control "$RUNNER_TEMP/validated"
 
       - name: Build Linux desktop app bundle
         shell: bash

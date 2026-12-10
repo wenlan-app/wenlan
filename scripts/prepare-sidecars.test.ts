@@ -538,6 +538,29 @@ describe("prepare-sidecars backend discovery", () => {
     expect(() => statSync(cargoRan)).toThrow();
   });
 
+  itPosix("refuses --force-build together with prebuilt release sidecars", () => {
+    const base = makeTempRoot();
+    const appRoot = resolve(base, "wenlan-app");
+    const backendRoot = resolve(base, "wenlan");
+    const binRoot = resolve(base, "bin");
+    writeAppScripts(appRoot);
+    writeBackendRepo(backendRoot);
+    mkdirSync(binRoot, { recursive: true });
+    writeExecutable(
+      resolve(binRoot, "rustc"),
+      "#!/usr/bin/env bash\nprintf 'host: aarch64-apple-darwin\\n'\n",
+    );
+
+    const result = spawnSync("bash", ["scripts/prepare-sidecars.sh", "--release", "--force-build"], {
+      cwd: appRoot,
+      encoding: "utf8",
+      env: childEnv({ PATH: `${binRoot}:/usr/bin:/bin`, WENLAN_SIDECARS_PREBUILT: "1" }),
+    });
+
+    expect(result.status).toBe(2);
+    expect(result.stderr).toContain("contradict");
+  });
+
   itPosix("uses target-specific executable suffixes without copying host tools", () => {
     const base = makeTempRoot();
     const appRoot = resolve(base, "wenlan-app");
