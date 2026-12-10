@@ -1393,7 +1393,7 @@ describe("UX-RULE-SHARE-1, UX-RULE-SHARE-2: the team owner shares a rule from it
     expect(within(section).queryByRole("button", { name: /^Shared practice/ })).toBeNull();
   });
 
-  it("UX-RULE-SHARE-2: a team rule with the same heading but other text is not marked shared, and sharing again asks to replace it and updates it with no Undo", async () => {
+  it("UX-RULE-SHARE-1, UX-RULE-SHARE-2: a team rule with the same heading but other text is not marked shared, and sharing again asks to replace it and updates it with no Undo", async () => {
     const answer = (command: string) => command === "team_rules_share"
       ? { space: "everyone", accepted: true, replaced: true } : undefined;
     const replacing: TeamRuleReplace[] = [{ heading: "Delegation", text: DELEGATION_TEXT,
@@ -1429,7 +1429,7 @@ describe("UX-RULE-SHARE-1, UX-RULE-SHARE-2: the team owner shares a rule from it
     expect(screen.queryByRole("button", { name: /^Undo/ })).toBeNull();
   });
 
-  it("UX-RULE-SHARE-2: a replace with no accepted change names no one, and one with no read of its change is not offered", async () => {
+  it("UX-RULE-SHARE-1, UX-RULE-SHARE-2: a replace with no accepted change names no one, and one with no read of its change is not offered", async () => {
     const replacing: TeamRuleReplace[] = [{ heading: "Delegation", text: DELEGATION_TEXT, diff: "--- shared\n+++ shared\n@@ -1,1 +1,1 @@\n-- Cite every source.\n+- Delegation: rule 1.\n" }];
     mountTabs(hosting([{ space: "everyone", markdown: "## Delegation\n\n- Cite every source.\n", replacing }]));
     let tab = await openTile(await rulesTileSection(), OWN_DELEGATION);
