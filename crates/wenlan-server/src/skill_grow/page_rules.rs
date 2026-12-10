@@ -13,7 +13,7 @@ pub(crate) async fn merge_snapshot(state: &SharedState) -> Result<PageRuleSnapsh
     all(&db, root.as_deref()).await
 }
 
-pub(super) async fn all(
+pub(crate) async fn all(
     db: &MemoryDB,
     root: Option<&Path>,
 ) -> Result<PageRuleSnapshot, ServerError> {
@@ -154,6 +154,12 @@ fn add_rule(
             .then_some("person".to_owned())
             .filter(|_| page.is_some()),
         proposer: None,
+        person_made: line.hand_written
+            || line.saved_from.is_some()
+            || line.person_edited
+            || line.id.starts_with("preference:"),
+        source_page_id: line.source_page_id.clone(),
+        source_quote: line.source_quote.clone(),
     });
 }
 

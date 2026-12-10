@@ -416,6 +416,9 @@ pub(super) async fn review_saved_skill(
         skill_review_for_a_person(&proposal, delivery.as_ref())
     );
     let held_change = is_held_change(&proposal);
+    // What "Use the newer one everywhere" did, and how to undo it.
+    let twin_note = (accept && proposal.twin.is_some() && scope == Some(proposal.scope))
+        .then(|| twin_used_line(&proposal));
     let question = if accept {
         ensure!(
             complete_skill_proposal(&proposal),
@@ -427,7 +430,14 @@ pub(super) async fn review_saved_skill(
                 .is_none_or(|delivery| delivery.blocked.is_empty()),
             "Resolve the blocked paths and review this skill again."
         );
-        if is_held_change(&proposal) && scope.unwrap_or(proposal.scope) == SavedSkillScope::Shared {
+        if proposal.twin.is_some() {
+            format!(
+                "Use the newer {} in every tool that has it?",
+                one_line(&proposal.name)
+            )
+        } else if is_held_change(&proposal)
+            && scope.unwrap_or(proposal.scope) == SavedSkillScope::Shared
+        {
             format!("Update {} in all tools?", one_line(&proposal.name))
         } else {
             format!(
@@ -436,6 +446,8 @@ pub(super) async fn review_saved_skill(
                 saved_skill_scope_words(scope.unwrap_or(proposal.scope))
             )
         }
+    } else if proposal.twin.is_some() {
+        format!("Keep each tool's own {}?", one_line(&proposal.name))
     } else if is_held_change(&proposal) {
         format!("Leave out the change to {}?", one_line(&proposal.name))
     } else {
@@ -474,7 +486,32 @@ pub(super) async fn review_saved_skill(
             format!("Left out the change to {}.\n", one_line(name))
         });
     }
+    if let Some(note) = twin_note {
+        return show(format, quiet, &result, |_| note.clone());
+    }
     show(format, quiet, &result, saved_skill_result_for_a_person)
+}
+
+/// "Now using the newer Eli5 in Claude Code and Codex. Restore brings back the older one."
+fn twin_used_line(proposal: &SkillProposal) -> String {
+    let mut tools: Vec<&str> = proposal
+        .twin
+        .iter()
+        .map(|twin| twin.newer)
+        .map(|tool| tool.display_name())
+        .collect();
+    if let Some(twin) = &proposal.twin {
+        tools.extend(twin.older.iter().map(|tool| tool.display_name()));
+    }
+    let list = match tools.as_slice() {
+        [] => String::new(),
+        [only] => (*only).to_owned(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    };
+    format!(
+        "Now using the newer {} in {list}. Restore brings back the older one.\n",
+        human_name(&one_line(&proposal.name))
+    )
 }
 
 fn complete_skill_preview(files: &[SkillPreviewFile]) -> bool {
@@ -686,11 +723,33 @@ fn human_name(slug: &str) -> String {
         .join(" ")
 }
 
+/// "Eli5 differs between Codex and Claude Code", or "and 2 others".
+pub(super) fn twin_title(name: &str, twin: &wenlan_types::rulesync_skill::SkillTwin) -> String {
+    let second = match twin.older.as_slice() {
+        [only] => only.display_name().to_owned(),
+        others => format!("{} others", others.len()),
+    };
+    format!(
+        "{name} differs between {} and {second}",
+        twin.newer.display_name()
+    )
+}
+
 /// One plain line for a waiting skill, with the start of its ID: what the
 /// lists show. The changes and the text come with the ID, on request.
 pub(super) fn skill_proposal_line(proposal: &SkillProposal) -> String {
     let id: String = proposal.id.chars().take(8).collect();
     let name = human_name(&one_line(&proposal.name));
+    if let Some(twin) = &proposal.twin {
+        return format!(
+            "{}  {}\n  {}'s copy is newer. `wenlan rules review {}` shows the changes: answer `newer` to use it in {}, or `keep` to leave each tool's own.\n",
+            one_line(&id),
+            twin_title(&name, twin),
+            twin.newer.display_name(),
+            one_line(&id),
+            if twin.older.len() == 1 { twin.older[0].display_name().to_owned() } else { "the other tools".to_owned() },
+        );
+    }
     let what = match &proposal.origin {
         SkillProposalOrigin::Agent { .. } => {
             let (change, by) = (
@@ -2001,6 +2060,7 @@ mod tests {
             also_saved_by: Vec::new(),
             other_versions: Vec::new(),
             from_web: false,
+            twin: None,
             hold: None,
         };
         assert_eq!(
@@ -2048,6 +2108,7 @@ mod tests {
             also_saved_by: Vec::new(),
             other_versions: Vec::new(),
             from_web: false,
+            twin: None,
             hold: None,
         };
         let new = SkillProposal {
@@ -2088,6 +2149,7 @@ mod tests {
             also_saved_by: Vec::new(),
             other_versions: Vec::new(),
             from_web: false,
+            twin: None,
             hold: Some(SkillHold::RunsCommand),
         };
         assert_eq!(
@@ -2133,6 +2195,7 @@ mod tests {
             also_saved_by: Vec::new(),
             other_versions: Vec::new(),
             from_web: false,
+            twin: None,
             hold: None,
             changes: Some(SkillProposalChanges {
                 removed: vec!["examples/old.md".into()],

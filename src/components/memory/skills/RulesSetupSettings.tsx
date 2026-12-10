@@ -7,6 +7,7 @@ import {
   adoptRulesSetup, daemonErrorMessage, previewRulesAdoption, previewUseSharedAgain, restoreRulesSetup, applySharedRulesAgain, syncRulesSetup, getRulesDelivery,
   type RulesAdoptionPlan, type RulesSetupNotice, type RulesSetupStatus, type RulesSyncReport,
 } from "../../../lib/tauri";
+import { RulesAppliedLine } from "./RulesAppliedLine";
 import { RulesNeedYou, answerableRows, isSkillItem, needRows, skillAnswersHoldingRules, skillNeedRows, useSpaceRulesWaiting, type NeedRow, type NeedToolRow } from "./RulesNeedYou";
 import { RulesReadState } from "./RulesReadState";
 import { UpdatedLines } from "./SkillsNeedYou";
@@ -201,6 +202,7 @@ function EnabledRulesSetupSettings({ status, onSkills, menuSlot, onOpenPageId, o
   };
   const focused = useCallback(() => setFocusTool(null), []);
   const list = <>
+    {rulesPage && <RulesAppliedLine lines={reviewData?.applied ?? []} />}
     <RulesNeedYou rows={rows} review={reviewData} focusTool={focusTool} onFocused={focused}
       onOpenPage={onOpenPageId ?? (() => undefined)} skillTools={skillHold?.tools} />
     {!rulesPage && <UpdatedLines lines={reviewData?.updated ?? []} sent={reviewData?.sent ?? []} />}

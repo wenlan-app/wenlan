@@ -2,6 +2,7 @@
 //! Preview and commit personal shared and per-tool rule changes.
 
 pub(crate) mod ai_tool;
+pub(crate) mod applied;
 mod pages;
 #[cfg(test)]
 mod tests;
@@ -57,6 +58,10 @@ struct HeldPlan {
     signature: String,
     restore: Option<PersonalRuleVersion>,
     pages: Option<PagePlan>,
+    /// Set when Wenlan applies the change by itself (UX-SKILL-51), or undoes
+    /// one: what to record with it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    auto: Option<applied::AutoUpdate>,
 }
 
 struct Prepared {
@@ -75,6 +80,9 @@ struct PlanEdits<'a> {
     /// "Apply without these": a tool an "Also does" step would reach is
     /// skipped instead, as before the step existed.
     skip_also: bool,
+    /// Wenlan applies the page lines itself: their records say `wenlan`
+    /// confirmed them, never the person.
+    by_wenlan: bool,
 }
 
 /// `?with_also=true` is sent by a client that shows a plan's "Also does"
@@ -444,6 +452,7 @@ impl Setup {
                 pages: None,
                 restore: None,
                 skip_also: false,
+                by_wenlan: false,
             },
             generated,
             proposer,
@@ -488,7 +497,10 @@ impl Setup {
         let page_edit;
         let mut page_origins = None;
         let edits = if let Some(pages) = request.pages {
-            let (text, origins) = pages.prepare(manifest)?;
+            let (text, mut origins) = pages.prepare(manifest)?;
+            if request.by_wenlan {
+                applied::made_by_wenlan(&mut origins);
+            }
             page_origins = Some(origins);
             page_edit = [PersonalRuleEdit {
                 layer: PersonalRuleLayer::Shared,
@@ -1241,6 +1253,7 @@ pub(super) fn web_rule_plan(
             pages: None,
             restore: None,
             skip_also: false,
+            by_wenlan: false,
         },
         generated,
         Some(proposer),
@@ -1699,6 +1712,18 @@ impl Setup {
         proposer: Option<String>,
         render: &impl Fn(&str, &str) -> Result<SkillFiles>,
     ) -> Result<Prepared> {
+        self.prepare_page_plan_by(manifest, pages, generated, proposer, false, render)
+    }
+
+    fn prepare_page_plan_by(
+        &self,
+        manifest: &Manifest,
+        pages: &PagePlan,
+        generated: &crate::skill_grow::ToolFileLines,
+        proposer: Option<String>,
+        by_wenlan: bool,
+        render: &impl Fn(&str, &str) -> Result<SkillFiles>,
+    ) -> Result<Prepared> {
         self.prepare_plan(
             manifest,
             PlanEdits {
@@ -1706,6 +1731,7 @@ impl Setup {
                 pages: Some(pages),
                 restore: None,
                 skip_also: false,
+                by_wenlan,
             },
             generated,
             proposer,
@@ -1968,20 +1994,52 @@ impl Setup {
         change: PageChange,
         render: &impl Fn(&str, &str) -> Result<SkillFiles>,
     ) -> Result<PageRuleOutcome> {
+        self.change_page_rules_as(generated, change, applied::Extras::default(), render)
+    }
+
+    /// [`Self::change_page_rules`], when Wenlan applies the change itself
+    /// or the person undoes one of Wenlan's (`extras`).
+    fn change_page_rules_as(
+        &self,
+        generated: &crate::skill_grow::ToolFileLines,
+        change: PageChange,
+        extras: applied::Extras,
+        render: &impl Fn(&str, &str) -> Result<SkillFiles>,
+    ) -> Result<PageRuleOutcome> {
         let PageChange {
             snapshot,
             remove,
             confirmed,
             proposer,
         } = change;
+        let by_wenlan = extras.auto.as_ref().is_some_and(|auto| auto.by_wenlan);
         let _lock = self.lock()?;
         let manifest = self.load_if_present()?.unwrap_or_else(empty_manifest);
-        let pages = PagePlan::Change { snapshot, remove };
-        let prepared = self.prepare_page_plan(&manifest, &pages, generated, proposer, render)?;
+        if let Some(change) = &extras.undo_of_addition {
+            applied::recheck_undo(&manifest, change, extras.auto.as_ref())?;
+        }
+        let pages = if extras.merge {
+            PagePlan::Merge(snapshot)
+        } else {
+            PagePlan::Change { snapshot, remove }
+        };
+        let prepared =
+            self.prepare_page_plan_by(&manifest, &pages, generated, proposer, by_wenlan, render)?;
         if prepared.plan.changes.is_empty() {
+            // Nothing to write, but a record of what was decided still counts.
+            if extras.merge {
+                // The move itself is answered all the same, so it is done
+                // and its offers go: a later pass finds nothing to redo.
+                self.mark_merged_locked(extras.auto.and_then(|auto| auto.record))?;
+            } else if let Some(auto) = extras.auto {
+                self.record_auto(auto)?;
+            }
             return Ok(PageRuleOutcome::default());
         }
         let plan = remember_plan(self, prepared, Vec::new(), None, Some(pages), confirmed)?;
+        if let Some(auto) = extras.auto.clone() {
+            applied::attach(self, &plan.id, auto)?;
+        }
         if confirmed {
             let held = find_plan(self, &plan.id, false)?;
             // Applied at once, so nobody saw "Also does": its steps are left out.
@@ -2176,6 +2234,7 @@ fn remember_plan(
             signature: prepared.signature,
             restore,
             pages,
+            auto: None,
         },
     );
     save_plans(setup, &plans, &seen)?;
@@ -2249,6 +2308,7 @@ fn build_plan(
                 pages: None,
                 restore: restore.as_ref(),
                 skip_also,
+                by_wenlan: false,
             },
             generated,
             proposer.clone(),
@@ -2473,7 +2533,10 @@ fn safe_page_origins(origin: &PersonalRuleOrigin) -> bool {
             && safe_origin_value(Some(&page.rule_id))
             && safe_origin_value(page.author.as_deref())
             && proposer_fits(page)
-            && page.confirmer == "person"
+            && matches!(
+                page.confirmer.as_str(),
+                "person" | wenlan_core::rule_auto::WENLAN
+            )
     })
 }
 
@@ -2506,6 +2569,36 @@ pub(super) fn validate_personal_metadata(manifest: &Manifest) -> Result<()> {
             );
         }
     }
+    ensure!(
+        manifest.auto_changes.len() <= wenlan_core::rule_auto::KEEP_CHANGES
+            && manifest.auto_undone.len() <= 20_000,
+        "Invalid saved rule changes."
+    );
+    let plain = |text: &str| text.len() <= 4_000 && !text.chars().any(char::is_control);
+    let mut change_ids = BTreeSet::new();
+    for change in &manifest.auto_changes {
+        ensure!(
+            change.id.len() == 32
+                && change
+                    .id
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
+                && change_ids.insert(&change.id)
+                && change.lines.len() <= 2_000
+                && change.skipped_tools.iter().all(|tool| plain(tool))
+                && change.lines.iter().all(|line| {
+                    plain(&line.text)
+                        && plain(&line.source_text)
+                        && line.memory_ids.iter().all(|id| plain(id))
+                        && line.session_ids.iter().all(|id| plain(id))
+                }),
+            "Invalid saved rule changes."
+        );
+    }
+    ensure!(
+        manifest.auto_undone.iter().all(|entry| plain(entry)),
+        "Invalid saved rule changes."
+    );
     let mut ids = BTreeSet::new();
     for id in &manifest.personal_rule_history {
         history_path(id)?;
@@ -2716,6 +2809,8 @@ pub(super) struct RulePlanUpdate {
     history: Vec<String>,
     authored: Option<BTreeMap<PathBuf, restore_rules::AuthoredRules>>,
     merge_pages: bool,
+    /// What Wenlan did by itself, recorded with the same checkpoint.
+    auto: Option<applied::AutoUpdate>,
 }
 
 impl RulePlanUpdate {
@@ -2729,6 +2824,9 @@ impl RulePlanUpdate {
         }
         if let Some(authored) = self.authored {
             manifest.authored_rules = authored;
+        }
+        if let Some(auto) = self.auto {
+            auto.commit(manifest);
         }
     }
 }
@@ -2923,6 +3021,7 @@ fn stage_master_history_with_origin(
         history,
         authored: None,
         merge_pages: false,
+        auto: None,
     }))
 }
 
@@ -2994,7 +3093,11 @@ fn next_origins(
         for origin in lines.iter_mut().flatten() {
             if origin.time.is_none() && !origin.kept_shared && !origin.pages.is_empty() {
                 origin.time = Some(at);
-                if held.pages.as_ref().is_some_and(|pages| !pages.is_merge()) {
+                if held.pages.as_ref().is_some_and(|pages| !pages.is_merge()) && held.auto.is_none()
+                {
+                    // Not Wenlan's change, and not an Undo either: lines an
+                    // Undo puts back are confirmed by the person, not
+                    // written by them.
                     origin.author = Some("person".into());
                 }
             }
@@ -3162,6 +3265,7 @@ impl Setup {
                     pages: held.pages.as_ref(),
                     restore: held.restore.as_ref(),
                     skip_also,
+                    by_wenlan: held.auto.as_ref().is_some_and(|auto| auto.by_wenlan),
                 },
                 generated,
                 held.response.proposer.clone(),
@@ -3282,10 +3386,18 @@ impl Setup {
                 }
                 .into(),
                 time: Some(at),
-                author: (!held.pages.as_ref().is_some_and(PagePlan::is_merge))
-                    .then(|| "person".into()),
+                author: (!held.pages.as_ref().is_some_and(PagePlan::is_merge)
+                    && held.auto.is_none())
+                .then(|| "person".into()),
                 proposer: held.response.proposer.clone(),
-                confirmer: Some("person".into()),
+                confirmer: Some(
+                    if held.auto.as_ref().is_some_and(|auto| auto.by_wenlan) {
+                        wenlan_core::rule_auto::WENLAN
+                    } else {
+                        wenlan_core::rule_auto::PERSON
+                    }
+                    .into(),
+                ),
                 answered_via,
                 layers: held
                     .response
@@ -3321,6 +3433,7 @@ impl Setup {
             history,
             authored: Some(prepared.next_authored),
             merge_pages: held.pages.as_ref().is_some_and(PagePlan::is_merge),
+            auto: held.auto.clone(),
         };
         if prepared.operations.is_empty() {
             update.commit(&mut manifest);

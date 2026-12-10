@@ -132,7 +132,7 @@ test("UX-SKILL-19, UX-SKILL-25 a real-shape setup: one list, the plan's Apply ta
   await expect(setup.getByRole("button", { name: "Sync now" })).toHaveCount(0);
   await expect(plan.getByRole("button")).toHaveText(["See changes", "Apply", "No"]);
   const spaces = rows.filter({ hasText: "New rules from your pages, in 20 Spaces" });
-  await expect(spaces).toContainText("Each set applies only in its own Space, except rules marked Every Space.");
+  await expect(spaces).toContainText("Rules apply only in their own Space unless tagged Every Space.");
   await expect(spaces.getByRole("button", { name: "Accept all" })).toBeVisible();
   await spaces.getByRole("button", { name: "Go through them" }).click();
   const spaceTiles = spaces.locator(".skills-list-tiles > .skills-list-tile");

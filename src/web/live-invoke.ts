@@ -1531,6 +1531,7 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
   rules_setup_dismiss_update: (a) => post("/api/rules/setup/review/dismiss-update", { id: a.id }, AS_PERSON),
   rules_setup_update_plan: (a) => post("/api/rules/setup/review/update-plan", { id: a.id }, AS_PERSON),
   rules_setup_take_update: (a) => post("/api/rules/setup/review/take-update", { id: a.id, token: a.token }, AS_PERSON),
+  rules_applied_undo: (a) => post(`/api/rules/personal/applied/${enc(String(a.id))}/undo`, {}, AS_PERSON),
   rules_setup_undo_update: (a) => post("/api/rules/setup/review/undo-update", { id: a.id }, AS_PERSON),
   rules_setup_read_held_skill: (a) => post("/api/rules/personal/skills/read", a.file ? { name: a.name, file: a.file } : { name: a.name }, AS_PERSON),
   // One personal-rule plan, applied only as the person (the daemon checks it).

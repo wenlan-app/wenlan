@@ -1359,6 +1359,8 @@ export interface RulesSkillProposal {
   from_web?: boolean;
   /** Why an AI tool's save asks instead of going on by itself: the check that stopped it (UX-SKILL-50). */
   hold?: RulesSkillHold;
+  /** Several tools keep their own, different copy of this new skill: one card, the newest copy as its text (UX-SKILL-53). */
+  twin?: { newer: string; older: string[] };
 }
 
 export type RulesSkillHold = "runs_command" | "looks_like_key" | "hidden_text" | "file_added_or_removed" | "other_version"
@@ -1434,6 +1436,8 @@ export interface RulesReviewList {
   updated?: SkillUpdatedLine[];
   /** Edits made in one tool that Wenlan sent to the other tools by itself: nothing to answer, each can be undone. */
   sent?: ToolChangeSentLine[];
+  /** Rules Wenlan added or took out by itself (UX-SKILL-51): one quiet line each with Undo, never a row. */
+  applied?: AppliedChangeLine[];
   /** Skills the person removed lately: each can be undone. */
   removed?: SkillRemovedLine[];
 }
@@ -1448,6 +1452,18 @@ export interface SkillRemovedLine {
   at: number;
   /** The removal stopped before Wenlan could prove recovery is complete. */
   recovery_pending?: boolean;
+}
+export interface AppliedChangeLine {
+  /** Names this change for Undo. */
+  id: string;
+  kind: "added" | "taken_out";
+  count: number;
+  /** Seconds since 1970. */
+  at: number;
+  /** Held back until a tool's file is reviewed. */
+  waiting?: boolean;
+  /** The rules the change touched, in the person's words. */
+  texts?: string[];
 }
 export interface ToolChangeSentLine {
   /** Names this line for Undo. */
@@ -1586,6 +1602,10 @@ export interface SkillUpdateTaken { name: string; to: string; tools: string[] }
 export const planRulesSkillUpdate = (id: string) => invoke<SkillUpdatePlan>("rules_setup_update_plan", { id });
 export const takeRulesSkillUpdate = (id: string, token: string) => invoke<SkillUpdateTaken>("rules_setup_take_update", { id, token });
 /** Puts back the version an update Wenlan took by itself replaced, and leaves that update out. */
+/** Takes back rules Wenlan added or took out by itself, and remembers it so it does not do the same again. */
+/** `count` lines were taken out or put back; `kept` stayed because they are the person's now. */
+export interface AppliedUndone { id: string; kind: AppliedChangeLine["kind"]; count: number; kept?: number }
+export const undoRulesApplied = (id: string) => invoke<AppliedUndone>("rules_applied_undo", { id });
 export const undoRulesSkillUpdate = (id: string) => invoke<SkillUpdateTaken>("rules_setup_undo_update", { id });
 
 /** One held skill's text (its SKILL.md unless `file` names another). */

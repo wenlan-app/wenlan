@@ -517,6 +517,18 @@ pub async fn global_routes_enforce_scope_contracts() {
         ),
         (
             Method::Get,
+            "/api/rules/personal/applied",
+            "/api/rules/personal/applied",
+            None,
+        ),
+        (
+            Method::Post,
+            "/api/rules/personal/applied/missing/undo",
+            "/api/rules/personal/applied/{id}/undo",
+            None,
+        ),
+        (
+            Method::Get,
             "/api/rules/personal/history",
             "/api/rules/personal/history",
             None,

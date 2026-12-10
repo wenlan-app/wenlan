@@ -662,7 +662,7 @@ describe("section list page", () => {
     const user = userEvent.setup();
     const list = await screen.findByRole("region", { name: "To review" });
     const row = (await within(list).findByText("New rules from your pages, in 1 Space")).closest("li")!;
-    expect(within(row).getByText("Each one applies only inside its own Space.")).toBeInTheDocument();
+    expect(within(row).getByText("Rules apply only in their own Space.")).toBeInTheDocument();
     expect(within(row).getByRole("button", { name: "Accept all" })).toBeInTheDocument();
     await user.click(within(row).getByRole("button", { name: "Go through them" }));
     const tile = within(row).getByText("Wenlan", { selector: ".skills-tile-title" }).closest("li")!;
@@ -690,8 +690,8 @@ describe("section list page", () => {
     const list = await screen.findByRole("region", { name: "To review" });
     const row = (await within(list).findByText("New rules from your pages, in 2 Spaces")).closest("li")!;
     await user.click(within(row).getByRole("button", { name: "Accept all" }));
-    await waitFor(() => expect(invoke).toHaveBeenCalledWith("accept_space_rules", { spaceId: "s2", thisSpaceOnly: true }));
-    expect(invoke).toHaveBeenCalledWith("accept_space_rules", { spaceId: "s1", thisSpaceOnly: true });
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith("accept_space_rules", { spaceId: "s2", thisSpaceOnly: false }));
+    expect(invoke).toHaveBeenCalledWith("accept_space_rules", { spaceId: "s1", thisSpaceOnly: false });
   });
 
 });

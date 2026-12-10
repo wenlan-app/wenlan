@@ -1239,6 +1239,40 @@ impl WenlanClient {
         .await
     }
 
+    /// Take back a change Wenlan made by itself (`wenlan rules review <id> undo`).
+    pub(crate) async fn undo_rules_applied(
+        &self,
+        id: &str,
+    ) -> Result<wenlan_types::rulesync::AppliedChangeUndone> {
+        self.rules_request(&format!("/api/rules/personal/applied/{id}/undo"), true)
+            .await
+    }
+
+    /// The Spaces whose new rules wait for the person's answer.
+    pub(crate) async fn space_rules_suggestions(
+        &self,
+    ) -> Result<Vec<wenlan_types::skills::SpaceRulesSuggestion>> {
+        self.rules_request("/api/skills/spaces/suggestions", false)
+            .await
+    }
+
+    /// The person's answer for one Space. `library` also answers for the
+    /// other Spaces (the library-wide yes), as the Rules page does.
+    pub(crate) async fn answer_space_rules(
+        &self,
+        space_id: &str,
+        accept: bool,
+        library: bool,
+    ) -> Result<wenlan_types::skills::SpaceRulesActionResponse> {
+        let verb = if accept { "accept" } else { "decline" };
+        let scope = if library { "false" } else { "true" };
+        self.rules_request(
+            &format!("/api/skills/spaces/{space_id}/{verb}?this_space_only={scope}"),
+            true,
+        )
+        .await
+    }
+
     pub(crate) async fn undo_rules_skill_update(
         &self,
         id: &str,

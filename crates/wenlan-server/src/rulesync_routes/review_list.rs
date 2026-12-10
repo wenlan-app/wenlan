@@ -321,6 +321,7 @@ pub(super) async fn list(
             .map(|manifest| {
                 queue.updated = super::skill_update::updated_lines(&manifest);
                 queue.sent = super::tool_change::sent_lines(&manifest);
+                queue.applied = super::personal_rules::applied::result_lines(&manifest);
                 (manifest.master.skills, manifest.dismissed_skill_updates)
             })
             .unwrap_or_default();
@@ -471,6 +472,7 @@ pub(super) fn local_queue(setup: &Setup) -> Result<RulesReviewList> {
         review_tools: tools,
         updated: Vec::new(),
         sent: Vec::new(),
+        applied: Vec::new(),
         removed: Vec::new(),
     })
 }
@@ -546,6 +548,15 @@ pub(super) fn proposal_tool(
 }
 
 fn skill_review_item(proposal: SkillProposal) -> RulesReviewItem {
+    // Tools that keep their own copy: use the newer one, or keep each own
+    // (UX-SKILL-53). Nothing else is offered.
+    if proposal.twin.is_some() {
+        return RulesReviewItem {
+            id: proposal.id.clone(),
+            answers: vec![PullbackAction::AllTools, PullbackAction::Dismiss],
+            content: RulesReviewContent::SkillProposal { proposal },
+        };
+    }
     let mut answers = vec![PullbackAction::AllTools];
     if proposal_tool(&proposal).is_some() {
         answers.insert(0, PullbackAction::ToolOnly);
@@ -830,6 +841,7 @@ mod tests {
             also_saved_by: Vec::new(),
             other_versions: Vec::new(),
             from_web: false,
+            twin: None,
             hold: None,
             base_changed: false,
             base_conflict: false,

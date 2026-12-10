@@ -79,6 +79,7 @@ const OUTSIDE_THE_REVIEW_SURFACE: readonly string[] = [
   "rules_setup_update_plan",
   "rules_setup_take_update",
   "rules_setup_undo_update",
+  "rules_applied_undo",
   "rules_setup_read_held_skill",
   "rules_setup_review_preview",
   "rules_setup_review",

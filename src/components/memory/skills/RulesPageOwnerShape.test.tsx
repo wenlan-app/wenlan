@@ -170,19 +170,19 @@ describe("UX-SKILL-19, UX-SKILL-25: the Rules page on a real-shape setup", () =>
     ["en", [
       ["Claude Code proposes new rules", "Updates Claude Code, Codex, GitHub Copilot CLI, Cursor, Gemini CLI, Antigravity, and OpenCode"],
       ["Put back Muse Code’s missing rules file", "If you leave it, Muse Code gets no rules."],
-      ["New rules from your pages, in 20 Spaces", "Each set applies only in its own Space, except rules marked Every Space."],
+      ["New rules from your pages, in 20 Spaces", "Rules apply only in their own Space unless tagged Every Space."],
       ["Move 2 rules from pages to every tool", "From your pages and accepted Space rules."],
     ]],
     ["zh-Hans", [
       ["Claude Code 提议了新规则", "会更新 Claude Code、Codex、GitHub Copilot CLI、Cursor、Gemini CLI、Antigravity 和 OpenCode"],
       ["放回 Muse Code 里缺少的规则文件", "不放回的话，Muse Code 就收不到规则。"],
-      ["你的页面有新规则，涉及 20 个空间", "每组规则只用在自己的空间，标为“所有空间”的除外。"],
+      ["你的页面有新规则，涉及 20 个空间", "规则只在各自的空间生效，除非标为“所有空间”。"],
       ["把页面上的 2 条规则移到每个工具都会收到的规则", "来自你的页面和已接受的空间规则。"],
     ]],
     ["zh-Hant", [
       ["Claude Code 提議了新規則", "會更新 Claude Code、Codex、GitHub Copilot CLI、Cursor、Gemini CLI、Antigravity 和 OpenCode"],
       ["放回 Muse Code 裡缺少的規則檔", "不放回的話，Muse Code 就收不到規則。"],
-      ["你的頁面有新規則，涉及 20 個空間", "每組規則只用在自己的空間，標為「所有空間」的除外。"],
+      ["你的頁面有新規則，涉及 20 個空間", "規則只在各自的空間生效，除非標為「所有空間」。"],
       ["把頁面上的 2 條規則移到每個工具都會收到的規則", "來自你的頁面和已接受的空間規則。"],
     ]],
   ] as const)("UX-SKILL-25: every closed row says what yes does and, in one line, its outcome or where it came from, in %s", async (locale, expected) => {
@@ -320,7 +320,8 @@ describe("UX-SKILL-19, UX-SKILL-25: the Rules page on a real-shape setup", () =>
     mount();
     const user = userEvent.setup();
     const spaces = row(await needList(), "New rules from your pages, in 20 Spaces");
-    expect(within(spaces).getByText("Each set applies only in its own Space, except rules marked Every Space.")).toBeInTheDocument();
+    expect(within(spaces).getByText("Rules apply only in their own Space unless tagged Every Space.")).toBeInTheDocument();
+    expect(within(spaces).getByText("Your answer is remembered for all Spaces.")).toBeInTheDocument();
     expect(within(spaces).getByRole("button", { name: "Accept all" })).toBeInTheDocument();
     expect(within(spaces).getByRole("button", { name: "Go through them" })).toBeInTheDocument();
     expect(within(spaces).queryByRole("list")).toBeNull();
@@ -338,10 +339,10 @@ describe("UX-SKILL-19, UX-SKILL-25: the Rules page on a real-shape setup", () =>
     expect(within(writing).getByText("Read it aloud once.")).toBeInTheDocument();
     expect(within(writing).queryByText(/\*\*/u)).toBeNull();
     await user.click(within(writing).getByRole("button", { name: "Accept the rules for writing" }));
-    await waitFor(() => expect(mock).toHaveBeenCalledWith("accept_space_rules", { spaceId: "space-writing", thisSpaceOnly: true }));
+    await waitFor(() => expect(mock).toHaveBeenCalledWith("accept_space_rules", { spaceId: "space-writing", thisSpaceOnly: false }));
     await user.click(within(spaces).getByRole("button", { name: "Accept all" }));
     await waitFor(() => expect(mock.mock.calls.filter(([command]) => command === "accept_space_rules")).toHaveLength(20));
-    expect(mock).toHaveBeenCalledWith("accept_space_rules", { spaceId: "space-writing", thisSpaceOnly: true });
+    expect(mock).toHaveBeenCalledWith("accept_space_rules", { spaceId: "space-writing", thisSpaceOnly: false });
   });
 
   it("UX-SKILL-19: a shared rules tile opened as a tab shows its name, where it applies and its rules read as Markdown, laid out as a doc page", async () => {
@@ -767,6 +768,60 @@ describe("UX-SKILL-25: one tap answers on the Rules and Skills pages", () => {
     expect(within(writing).getByText("Read it aloud once.")).toBeInTheDocument();
     expect(within(writing).getByText("each answer").tagName).toBe("STRONG");
     expect(writing).not.toHaveTextContent("**");
+  });
+
+  it("UX-SKILL-1: after one Space's Accept the waiting Spaces are read again, so cards the server no longer returns go", async () => {
+    const owner = createOwnerRulesFixture();
+    let accepted = false;
+    mount(false, (command, args, clear) => {
+      if (command === "accept_space_rules") accepted = true;
+      if (command === "list_space_rules_suggestions" && accepted) return [];
+      return owner(command, args, clear);
+    });
+    const user = userEvent.setup();
+    const list = await needList();
+    const spaces = row(list, "New rules from your pages, in 20 Spaces");
+    await user.click(within(spaces).getByRole("button", { name: "Go through them" }));
+    const writing = within(spaces).getByText("writing", { selector: ".skills-tile-title" }).closest("li")!;
+    await user.click(within(writing).getByRole("button", { name: "Accept the rules for writing" }));
+    await waitFor(() => expect(within(list).queryByText(/New rules from your pages, in/)).toBeNull());
+  });
+
+  it("UX-SKILL-52: a rule tile whose rules Wenlan took out of the tools says so, and stays listed and counted", async () => {
+    const owner = createOwnerRulesFixture();
+    mount(false, (command, args, clear) => {
+      const answer = owner(command, args, clear);
+      if (command !== "rules_setup_review_list") return answer;
+      return { ...(answer as object), applied: [{ id: "c1", kind: "taken_out", count: 1, at: 1, texts: [1, 2, 3, 4, 5, 6].map((n) => (n === 2 ? "working together: RULE 2" : `Working together: rule ${n}.`)) }] };
+    });
+    const store = await screen.findByRole("region", { name: /rules/i }).catch(() => document.body);
+    const tile = (await within(store).findByText("Working together", { selector: ".skills-tile-title" })).closest("li")!;
+    await waitFor(() => expect(within(tile).getByText("Not sent to your tools")).toBeInTheDocument());
+    expect(tile).toHaveTextContent("6 rules");
+    // Only a tile all of whose rules were taken out is marked.
+    expect(screen.getAllByTestId("rule-not-sent")).toHaveLength(1);
+  });
+
+  it("UX-SKILL-52: a Space tile says which of its rules were taken out of the tools (all, some, none, undone)", () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const page = (id: string, content: string) => ({ id, title: `How I work — ${id}`, content, space: null }) as unknown as Page;
+    const applied = [
+      { id: "c1", kind: "taken_out", count: 3, at: 1, texts: ["Cite the source.", "Keep it short", "Plain words."] },
+      { id: "c2", kind: "taken_out", count: 1, at: 2, waiting: true, texts: ["Never sent: held back."] },
+    ];
+    const spaces = [
+      ["research", "- Cite the source.\n- Keep it short!"],
+      ["writing", "- Plain words.\n- Use active voice."],
+      ["design", "- Use a grid."],
+      ["held", "- Never sent: held back."],
+    ] as const;
+    render(<QueryClientProvider client={client}><RulesStoreList onOpen={() => {}} showStore={false} pages={[]} applied={applied as never}
+      spacePages={spaces.map(([space, body]) => ({ page: page(space, body), label: space, space }))} openPage={() => {}} openMenu={() => {}} /></QueryClientProvider>);
+    const tile = (id: string) => document.querySelector<HTMLElement>(`[data-page-id="${id}"]`)!;
+    expect(within(tile("research")).getByText("Not sent to your tools")).toBeInTheDocument();
+    expect(within(tile("writing")).getByText("1 not sent to your tools")).toBeInTheDocument();
+    expect(within(tile("design")).queryByText(/not sent/i)).toBeNull();
+    expect(within(tile("held")).queryByText(/not sent/i)).toBeNull();
   });
 
   it("UX-SKILL-1: Accept all says which Space it is on while it runs", async () => {
