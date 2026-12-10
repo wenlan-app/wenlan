@@ -961,6 +961,7 @@ fn undo_flowed(
         name: flowed.name,
         to: String::new(),
         tools: names(&flowed.tools),
+        waiting: Vec::new(),
     }))
 }
 

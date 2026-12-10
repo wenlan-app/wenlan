@@ -2313,6 +2313,7 @@ impl Setup {
                     name,
                     to,
                     tools: Vec::new(),
+                    waiting: Vec::new(),
                 });
             }
             return refuse(format!(
@@ -2334,6 +2335,7 @@ impl Setup {
             name: undone.name,
             to,
             tools: undone.tools,
+            waiting: Vec::new(),
         })
     }
 
@@ -3968,7 +3970,11 @@ mod tests {
     async fn ux_skill_42_an_ai_tool_cannot_undo_a_removal() {
         let mut headers = axum::http::HeaderMap::new();
         headers.insert("x-agent-name", "claude-code".parse().unwrap());
+        let state = std::sync::Arc::new(tokio::sync::RwLock::new(
+            crate::state::ServerState::default(),
+        ));
         let refused = super::super::skill_update::undo(
+            axum::extract::State(state),
             headers,
             axum::Json(wenlan_types::rulesync::DismissSkillUpdate {
                 id: format!("{ID}1-abc"),

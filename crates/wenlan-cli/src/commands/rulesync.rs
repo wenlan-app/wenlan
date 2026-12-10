@@ -6064,6 +6064,7 @@ mod tests {
                 name: "check".into(),
                 tool: "Codex".into(),
                 tools: vec!["Cursor".into()],
+                from_ai_tool: false,
                 at: 0,
             }],
             ..RulesReviewList::default()
