@@ -19,6 +19,13 @@
 //! ([`set_everywhere`], kept in [`EVERYWHERE_OFF`]). Each team Space's page
 //! ([`project_layers`]) goes into the local rule files Wenlan keeps for a
 //! copy of that Space's repository.
+//!
+//! The skills the team's owner shared come in the same answer. Those shared
+//! Everywhere ([`everywhere_skills`]) go into each AI tool's own skills
+//! folder under the same Everywhere switch; those shared in one team Space
+//! ([`project_skills`]) go into a copy of that Space's repository. A skill
+//! outside the shared text format, or with a line that looks like a key, is
+//! kept out with the reason and without its name or text.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -27,8 +34,9 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use wenlan_types::team::{
     TeamMemberRulesScope, TeamMemberSkillScope, TeamRulesOwnOffer, TeamRulesPlace,
-    TeamRulesProject, TeamRulesReceived, TeamRulesReceivedScope, TeamRulesReceivedTeam,
-    TeamRulesRefusal, TeamRulesRefusedScope, TeamRulesRepository,
+    TeamRulesProject, TeamRulesReceived, TeamRulesReceivedScope, TeamRulesReceivedSkill,
+    TeamRulesReceivedTeam, TeamRulesRefusal, TeamRulesRefusedScope, TeamRulesRefusedSkill,
+    TeamRulesRepository, TeamSharedSkill, TeamSkillRefusal,
 };
 
 use super::remote::{self, RulesAnswer, SyncError};
@@ -70,9 +78,12 @@ pub(super) struct ReceivedRules {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     offers: Vec<TeamRulesOwnOffer>,
     /// The skills the team's owner shared, by place, as last received and
-    /// checked: nothing here is written into an AI tool yet.
+    /// checked.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     skill_scopes: Vec<TeamMemberSkillScope>,
+    /// Shared skills kept out, with why; never their names or files.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    refused_skills: Vec<RefusedSkill>,
 }
 
 impl ReceivedRules {
@@ -106,6 +117,33 @@ struct RefusedScope {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     repo_id: Option<String>,
     reason: TeamRulesRefusal,
+}
+
+/// A shared skill kept out: where it applies and why, never its name or
+/// files.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct RefusedSkill {
+    space: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    space_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    repo_id: Option<String>,
+    reason: TeamSkillRefusal,
+}
+
+/// One shared skill to put on this computer, with the team it came from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReceivedSkill {
+    /// A digest of the team's address: which team placed it.
+    pub team: String,
+    /// The team's name, or its address before it is named.
+    pub team_name: String,
+    /// The team Space's name, or `everyone` for Everywhere.
+    pub space: String,
+    /// The repository a Space's skill goes to (by
+    /// [`rulesync_team::repo_identity`]); `None` for Everywhere.
+    pub repo_id: Option<String>,
+    pub skill: TeamSharedSkill,
 }
 
 fn now() -> String {
@@ -402,6 +440,58 @@ pub fn project_layers(settings_path: &Path) -> Result<Vec<TeamRuleLayer>, Wenlan
     Ok(layers)
 }
 
+/// The skills shared Everywhere by each team this computer is on and does
+/// not host, whose Everywhere switch is on here: they go into each AI
+/// tool's own skills folder. The same switch as the team's Everywhere rules
+/// covers them. A Space-only member receives none.
+pub fn everywhere_skills(settings_path: &Path) -> Result<Vec<ReceivedSkill>, WenlanError> {
+    let off = everywhere_off(settings_path)?;
+    let mut skills = Vec::new();
+    for (_, name, kept) in current_teams(settings_path)? {
+        if off.contains(&digest(&kept.url)) {
+            continue;
+        }
+        skills.extend(received_skills(&kept, name.as_deref(), true));
+    }
+    Ok(skills)
+}
+
+/// The skills shared in a team Space by each team this computer is on and
+/// does not host, whose Space the team linked to a repository: they go into
+/// a copy of that repository. The Everywhere switch does not apply to them.
+pub fn project_skills(settings_path: &Path) -> Result<Vec<ReceivedSkill>, WenlanError> {
+    let mut skills = Vec::new();
+    for (_, name, kept) in current_teams(settings_path)? {
+        skills.extend(
+            received_skills(&kept, name.as_deref(), false).filter(|skill| skill.repo_id.is_some()),
+        );
+    }
+    Ok(skills)
+}
+
+/// The skills of one team's places: Everywhere's, or every Space's.
+fn received_skills<'a>(
+    kept: &'a ReceivedRules,
+    team_name: Option<&'a str>,
+    everywhere: bool,
+) -> impl Iterator<Item = ReceivedSkill> + 'a {
+    let team = digest(&kept.url);
+    let team_name = team_name.map_or_else(|| format!("the team at {}", kept.url), str::to_string);
+    kept.skill_scopes
+        .iter()
+        .filter(move |place| place.space_id.is_none() == everywhere)
+        .flat_map(move |place| {
+            let (team, team_name) = (team.clone(), team_name.clone());
+            place.skills.iter().map(move |skill| ReceivedSkill {
+                team: team.clone(),
+                team_name: team_name.clone(),
+                space: place.space.clone(),
+                repo_id: place.repo_id.clone(),
+                skill: skill.clone(),
+            })
+        })
+}
+
 /// What this computer keeps from the team at `url`, if anything. A file
 /// that cannot be read as one is treated as none.
 pub(super) fn load(settings_path: &Path, url: &str) -> Result<Option<ReceivedRules>, WenlanError> {
@@ -527,12 +617,14 @@ fn keep_answer(
         refused: Vec::new(),
         offers: Vec::new(),
         skill_scopes: Vec::new(),
+        refused_skills: Vec::new(),
     };
     let fresh = |etag: Option<String>,
                  scopes: Vec<TeamMemberRulesScope>,
                  offers: Vec<TeamRulesOwnOffer>,
                  skill_scopes: Vec<TeamMemberSkillScope>| {
         let (scopes, refused) = screen(scopes);
+        let (skill_scopes, refused_skills) = screen_skills(skill_scopes);
         ReceivedRules {
             etag: etag.filter(|etag| is_plain_tag(etag)),
             fetched_at: Some(at.clone()),
@@ -540,7 +632,8 @@ fn keep_answer(
             scopes,
             refused,
             offers,
-            skill_scopes: screen_skills(skill_scopes),
+            skill_scopes,
+            refused_skills,
             ..empty()
         }
     };
@@ -644,9 +737,13 @@ fn screen(mut scopes: Vec<TeamMemberRulesScope>) -> (Vec<TeamMemberRulesScope>, 
 /// Keeps only the shared skills a team may send: text files, no key-like
 /// lines, within the limits, in a place that makes sense (Everywhere with
 /// no Space id, a Space with one, each place once) and whose name does not
-/// look like a key. One that is not is left out alone, by name in the log
-/// only; a place left with no skills is dropped.
-fn screen_skills(mut places: Vec<TeamMemberSkillScope>) -> Vec<TeamMemberSkillScope> {
+/// look like a key. One that is not is kept out alone, with the reason and
+/// without its name; a place left with no skills is dropped. One place
+/// holds at most as many skills, and as much text, as the team server lets
+/// one place share ([`rulesync_team::skills::PLACE_LIMITS`]).
+fn screen_skills(
+    mut places: Vec<TeamMemberSkillScope>,
+) -> (Vec<TeamMemberSkillScope>, Vec<RefusedSkill>) {
     places.sort_by(|a, b| {
         (a.space != rulesync_team::SPACE, &a.space, &a.space_id).cmp(&(
             b.space != rulesync_team::SPACE,
@@ -654,8 +751,10 @@ fn screen_skills(mut places: Vec<TeamMemberSkillScope>) -> Vec<TeamMemberSkillSc
             &b.space_id,
         ))
     });
+    let (most_skills, most_bytes) = rulesync_team::skills::PLACE_LIMITS;
     let mut seen = BTreeSet::new();
     let mut kept = Vec::new();
+    let mut refused = Vec::new();
     for mut place in places {
         let everywhere = place.space == rulesync_team::SPACE;
         if everywhere == place.space_id.is_some()
@@ -666,18 +765,48 @@ fn screen_skills(mut places: Vec<TeamMemberSkillScope>) -> Vec<TeamMemberSkillSc
             continue;
         }
         let mut names = BTreeSet::new();
-        place.skills.retain(|skill| {
-            let checked = rulesync_team::skills::check_received(skill);
-            if checked.is_err() {
-                log::warn!("[shared_space] a received team skill was left out: it is outside the shared text format");
+        let mut bytes = 0;
+        let mut taken = Vec::new();
+        for skill in std::mem::take(&mut place.skills) {
+            let reason = if rulesync_team::skills::received_looks_like_key(&skill) {
+                Some(TeamSkillRefusal::KeyLike)
+            } else {
+                match rulesync_team::skills::received_size(&skill) {
+                    Err(_) => Some(TeamSkillRefusal::NotText),
+                    Ok(_) if !names.insert(skill.name.clone()) => {
+                        log::warn!(
+                            "[shared_space] a received team skill repeats a name and was dropped"
+                        );
+                        continue;
+                    }
+                    Ok(size) if taken.len() == most_skills || bytes + size > most_bytes => {
+                        Some(TeamSkillRefusal::PlaceFull)
+                    }
+                    Ok(size) => {
+                        bytes += size;
+                        None
+                    }
+                }
+            };
+            match reason {
+                Some(reason) => {
+                    log::warn!("[shared_space] a received team skill was kept out: {reason:?}");
+                    refused.push(RefusedSkill {
+                        space: place.space.clone(),
+                        space_id: place.space_id.clone(),
+                        repo_id: place.repo_id.clone(),
+                        reason,
+                    });
+                }
+                None => taken.push(skill),
             }
-            checked.is_ok() && names.insert(skill.name.clone())
-        });
+        }
+        place.skills = taken;
         if !place.skills.is_empty() {
             kept.push(place);
         }
     }
-    kept
+    (kept, refused)
 }
 
 /// Removes what was received from the team at `url`; whether there was any.
@@ -770,6 +899,38 @@ pub fn received_rules_at(
                 .as_ref()
                 .map(|kept| kept.offers.clone())
                 .unwrap_or_default(),
+            skills: kept
+                .as_ref()
+                .map(|kept| kept.skill_scopes.as_slice())
+                .unwrap_or_default()
+                .iter()
+                .flat_map(|scope| {
+                    let place = place(&scope.space, scope.repo_id.as_deref());
+                    scope
+                        .skills
+                        .iter()
+                        .map(move |skill| TeamRulesReceivedSkill {
+                            name: skill.name.clone(),
+                            place: place.clone(),
+                            held: None,
+                            repo_id: scope.repo_id.clone(),
+                        })
+                })
+                .collect(),
+            refused_skills: kept
+                .as_ref()
+                .map(|kept| kept.refused_skills.as_slice())
+                .unwrap_or_default()
+                .iter()
+                .map(|scope| TeamRulesRefusedSkill {
+                    place: if scope.space_id.is_none() {
+                        TeamRulesPlace::Everywhere
+                    } else {
+                        place(&scope.space, scope.repo_id.as_deref())
+                    },
+                    reason: scope.reason,
+                })
+                .collect(),
         })
         .collect();
     // A team reached only through a Space linked to its server: its
@@ -798,6 +959,8 @@ pub fn received_rules_at(
             refused: Vec::new(),
             everywhere_off: off.contains(&digest(&url)),
             offers: Vec::new(),
+            skills: Vec::new(),
+            refused_skills: Vec::new(),
             url,
         });
     }

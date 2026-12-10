@@ -1069,11 +1069,14 @@ pub fn discover_additional_adoption(
         known_files,
         &BTreeMap::new(),
         &BTreeSet::new(),
+        &BTreeSet::new(),
     )
 }
 
 /// Discover additional tools while allowing a saved overlay to replace a
 /// differing restored file only when its exact original bytes are recognized.
+/// `team_skill_folders` are the skill folders Wenlan placed for a team: they
+/// are the team's, never brought in as the person's own.
 pub fn discover_additional_adoption_with_reenrollment(
     home: &Path,
     master: &PersonalMaster,
@@ -1081,6 +1084,7 @@ pub fn discover_additional_adoption_with_reenrollment(
     known_files: &BTreeSet<PathBuf>,
     restored_tool_file_fingerprints: &BTreeMap<String, String>,
     imported_rule_paths: &BTreeSet<PathBuf>,
+    team_skill_folders: &BTreeSet<PathBuf>,
 ) -> Result<Adoption> {
     let installed = additional_targets(home, master)?;
     let tools = master
@@ -1092,7 +1096,7 @@ pub fn discover_additional_adoption_with_reenrollment(
     let mut adoption = discover_targets(
         home,
         &installed,
-        Some((shared, imported_rule_paths)),
+        Some((shared, imported_rule_paths, team_skill_folders)),
         Some(files),
     )?;
     // An overlay saved before enrollment remains the person's authority.
@@ -1239,7 +1243,7 @@ fn new_file_unit(path: &Path) -> PathBuf {
 fn discover_targets(
     home: &Path,
     installed: &[&PersonalTarget],
-    saved_rules: Option<(&str, &BTreeSet<PathBuf>)>,
+    saved_rules: Option<(&str, &BTreeSet<PathBuf>, &BTreeSet<PathBuf>)>,
     personal_files: Option<rulesync_adopt::PersonalFileDiscovery>,
 ) -> Result<Adoption> {
     let targets: Vec<_> = installed
@@ -1255,8 +1259,14 @@ fn discover_targets(
                 })
         })
         .collect();
-    let mut adoption = if let Some((shared, imported_rule_paths)) = saved_rules {
-        rulesync_adopt::discover_with_shared(home, &targets, shared, imported_rule_paths)?
+    let mut adoption = if let Some((shared, imported_rule_paths, not_the_persons)) = saved_rules {
+        rulesync_adopt::discover_with_shared(
+            home,
+            &targets,
+            shared,
+            imported_rule_paths,
+            not_the_persons,
+        )?
     } else {
         rulesync_adopt::discover(home, &targets)?
     };

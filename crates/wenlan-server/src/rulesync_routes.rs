@@ -88,6 +88,9 @@ pub(crate) use skill_remove::validate_expected_skill_folders;
 pub(crate) use skill_remove::RemoveRefused;
 mod skill_update;
 mod storage;
+mod team_skills;
+#[cfg(test)]
+mod team_skills_test;
 mod tool_change;
 pub(super) mod watch;
 pub(crate) mod web_suggestions;
@@ -1780,6 +1783,16 @@ pub(crate) fn sync_registry_now() -> Result<RulesSyncReport> {
     Ok(result)
 }
 
+/// The team skills the last sync held back from the AI tools, and why
+/// (UX-SKILL-SHARE-2). Only reads.
+pub(crate) fn team_skills_held() -> BTreeMap<String, wenlan_types::team::TeamSkillHeld> {
+    Setup::system_read_only()
+        .ok()
+        .and_then(|setup| setup.load_if_present().ok().flatten())
+        .map(|manifest| manifest.team_skills_held)
+        .unwrap_or_default()
+}
+
 /// The managed AI tools whose folder holds each named skill now, by the name
 /// a person knows the tool by. Only reads; a name that is not one plain
 /// folder name, or a setup that cannot be read, gives nothing.
@@ -1930,6 +1943,13 @@ enum Kind {
     /// The full text of a read-when-needed rule, delivered under the home
     /// folder's `.wenlan/rules`. Tool rule files point to it.
     ReadWhenNeeded {
+        name: String,
+    },
+    /// A file or folder of a skill a team's owner shared Everywhere, placed
+    /// in a tool's skills folder on a teammate's computer
+    /// (UX-SKILL-SHARE-2). `team` is a digest of the team's address.
+    TeamSkill {
+        team: String,
         name: String,
     },
 }
@@ -2263,6 +2283,9 @@ struct Manifest<Content = Vec<u8>> {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     personal_settings: personal_settings::Source,
     registry_skipped: BTreeMap<String, BTreeSet<PathBuf>>,
+    /// Team skills not put in the tools, and why (UX-SKILL-SHARE-2).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    team_skills_held: BTreeMap<String, wenlan_types::team::TeamSkillHeld>,
     unmanaged_skills: BTreeSet<PathBuf>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     unmanaged_personal_files: BTreeMap<PathBuf, String>,
@@ -2377,6 +2400,7 @@ impl Manifest {
             settings_batch: None,
             personal_settings: BTreeMap::new(),
             registry_skipped: BTreeMap::new(),
+            team_skills_held: BTreeMap::new(),
             unmanaged_skills: BTreeSet::new(),
             unmanaged_personal_files: BTreeMap::new(),
             worktree_writes: BTreeMap::new(),
@@ -2682,7 +2706,7 @@ pub(crate) struct Setup {
 }
 
 impl Setup {
-    fn system_read_only() -> Result<Self> {
+    pub(crate) fn system_read_only() -> Result<Self> {
         Ok(Self::new(
             Self::tool_home()?,
             wenlan_core::config::data_root().join("rulesync"),
@@ -2880,6 +2904,11 @@ impl Setup {
                 &personal_files::known_paths(manifest),
                 &manifest.restored_tool_file_fingerprints,
                 &manifest.imported_rule_paths,
+                &manifest
+                    .active_deliveries()
+                    .filter(|(_, record)| matches!(record.kind, Kind::TeamSkill { .. }))
+                    .map(|(path, _)| path.clone())
+                    .collect(),
             )?
         } else {
             discover_adoption(&self.home)?
@@ -5272,6 +5301,9 @@ impl Setup {
         let saved = rulesync_registry::saved_skill_deliveries(&self.data)?;
         self.sync_skills(root, manifest, blocked, result, &saved, render_skills)?;
         self.sync_personal_settings(root, manifest, result, None)?;
+        // Before installed skills: a team skill gives way to one of the
+        // person's of the same name, which then goes in its place.
+        self.sync_team_skills(root, manifest, blocked, result, &saved)?;
         self.sync_registry(root, manifest, blocked, result, &saved, render_skills)?;
         Ok(())
     }
@@ -5438,6 +5470,13 @@ impl Setup {
     ) -> Result<BTreeSet<PathBuf>> {
         let skills = self.managed_skills(manifest);
         let mut unmanaged = manifest.unmanaged_skills.clone();
+        // A team's skill is the team's: never offered as the person's own.
+        unmanaged.extend(
+            manifest
+                .active_deliveries()
+                .filter(|(_, record)| matches!(record.kind, Kind::TeamSkill { .. }))
+                .map(|(path, _)| path.clone()),
+        );
         unmanaged.extend(
             PERSONAL_TARGETS
                 .iter()

@@ -1963,8 +1963,8 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   Teammates' computers receive the shared skills with the team's Rules:
   Everywhere ones only with access to the whole team library, a Space's
   only with access to that Space; stopping a share makes it gone for them.
-  Putting received skills into teammates' AI tools, the web tiles, and
-  teammates' offers come later (UX-RULE-SHARE-3..5 for rules). Tests
+  How they reach teammates' AI tools is UX-SKILL-SHARE-2; the web tiles
+  and teammates' offers come later (UX-RULE-SHARE-3..5 for rules). Tests
   `share_round_trip_reaches_members_and_stops`,
   `space_skills_reach_only_its_readers`,
   `a_skill_a_team_may_not_receive_is_refused`,
@@ -1978,6 +1978,43 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   `ux_skill_share_1_shared_says_where_and_what_changed`,
   `team_skills_share_needs_a_terminal`, and
   `team_skills_shared_reads_the_host_route`.
+- **UX-SKILL-SHARE-2** `shipped` On a teammate's computer the team's shared
+  skills reach the AI tools by themselves, with no review. Each round that
+  receives the team's Rules keeps its skills too, checked again: only text
+  skills in the shared format, within the same limits as sharing (32 skills
+  and 512 KB in one place); one with a line that looks like a password or
+  key, or outside the format, is kept out and listed as "Not kept" with the
+  reason, never by name. Everywhere skills go into each AI tool's own
+  skills folder, under the same per-team switch as the team's Everywhere
+  rules (`wenlan team rules everywhere off|on`, person-only): off takes
+  them out, on puts them back. One project's skills go into each copy of
+  the repository its Space is linked to, in `.claude/skills` and
+  `.agents/skills` (Claude Code and Codex), listed in the repository's own
+  local Git exclude so Git never sees them. The person's own skill of the
+  same name always wins: the team's is not put beside it, and `wenlan team
+  rules received` says "yours is used here". When the owner stops sharing
+  a skill, the switch is turned off, or the person leaves the team, Wenlan
+  takes out only the folders it placed and only when unchanged; a folder
+  the person changed stays theirs and the sync says so; one changed while
+  still shared is left as it is with the step to get the team's copy back.
+  Restore takes them out like every other delivery. Two teams (or two
+  team Spaces for one repository) sharing one name: neither is put there.
+  A linked or unreadable skills folder, or a placed file that became a
+  link, holds back only the skills it touches, reported as a read problem,
+  never as the person's own skill, and the rest of the sync goes on.
+  Bring in never takes a team's skill as the person's own. `wenlan team
+  rules received` lists each skill with where it applies and whether it is
+  in use here, or skipped and why (yours is used, the same name from
+  another team or Space, a folder that could not be read), for a project
+  skill by the repository it goes to. Tests
+  `received_skills_follow_the_switch_and_key_like_ones_are_kept_out`,
+  `team_skills_reach_each_tool_own_names_win_and_go_when_unshared_or_off`,
+  `team_skills_a_linked_path_holds_back_only_its_skill_and_one_name_from_two_teams_is_skipped`,
+  `rulesync_checkout_project_team_skills_are_placed_hidden_from_git_and_taken_out`,
+  `rulesync_checkout_team_skills_same_name_and_a_linked_folder_are_held_and_made_folders_go`,
+  `received_marks_a_held_project_skill_only_for_its_repository`,
+  `bring_in_leaves_out_a_team_skill_wenlan_placed`,
+  and `received_lists_the_team_skills_and_where_they_apply`.
 - **UX-SKILL-10** `shipped` A rule the person writes themselves counts at
   once, with no model and no accept. On a page in a folder named Rules (規則,
   规则; any depth, any app language), each top-level bullet the person wrote is

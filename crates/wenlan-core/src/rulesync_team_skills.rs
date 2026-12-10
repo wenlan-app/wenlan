@@ -799,14 +799,37 @@ pub(crate) fn member_skills(
 
 /// Checks one shared skill a teammate's computer received, as the team
 /// server checks it before sending.
+#[cfg(test)]
 pub(crate) fn check_received(skill: &TeamSharedSkill) -> Result<(), WenlanError> {
+    received_size(skill).map(|_| ())
+}
+
+/// [`check_received`], with the skill's size as the limit on one place's
+/// skills together counts it ([`project_sync::MAX_SHARED_BYTES`]).
+pub(crate) fn received_size(skill: &TeamSharedSkill) -> Result<usize, WenlanError> {
     project_sync::validate_one(&TeamProjectSkill {
         name: skill.name.clone(),
         files: skill.files.clone(),
     })
-    .map(|_| ())
     .map_err(|error| validation(error.to_string()))
 }
+
+/// Whether a received skill's name, a file's path or a line of its text
+/// looks like a password or key.
+pub(crate) fn received_looks_like_key(skill: &TeamSharedSkill) -> bool {
+    crate::rulesync_personal::reject_secret_lines(&skill.name).is_err()
+        || skill.files.iter().any(|file| {
+            crate::rulesync_personal::reject_secret_lines(&file.path).is_err()
+                || crate::rulesync_personal::reject_secret_lines(&file.text).is_err()
+        })
+}
+
+/// The most skills one team place shares, and bytes of them together
+/// (the project-skill limits, [`project_sync::MAX_SHARED_SKILLS`]).
+pub(crate) const PLACE_LIMITS: (usize, usize) = (
+    project_sync::MAX_SHARED_SKILLS,
+    project_sync::MAX_SHARED_BYTES,
+);
 
 #[cfg(test)]
 #[path = "rulesync_team_skills_test.rs"]

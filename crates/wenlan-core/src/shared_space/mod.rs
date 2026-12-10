@@ -97,8 +97,8 @@ mod team_offer;
 pub use received_rules::keep_received_for_test;
 pub(crate) use received_rules::project_layers as received_project_layers;
 pub use received_rules::{
-    everywhere_layers, everywhere_on, received_rules_at, set_everywhere, EverywhereSwitch,
-    EVERYWHERE_OFF,
+    everywhere_layers, everywhere_on, everywhere_skills, project_skills, received_rules_at,
+    set_everywhere, EverywhereSwitch, ReceivedSkill, EVERYWHERE_OFF,
 };
 pub use team_offer::{offer_team_rules, withdraw_team_offer, OFFER_ON_THE_HOST};
 

@@ -328,9 +328,32 @@ team-wide skills and those of each Space they can read; a member given only
 some Spaces gets only those Spaces'. A place with skills and no rules sends
 no Rules page, so a computer on an older Wenlan, which ignores
 `skill_scopes`, writes nothing for it. A received skill that fails the same
-checks is left out. In this version a teammate's
-computer keeps what it received but does not yet put shared skills into
-its AI tools' folders.
+checks is left out, and `wenlan team rules received` lists it as not kept
+with the reason, never by name.
+
+A teammate's computer puts the skills it received where the AI tools read
+them, with no review (UX-SKILL-SHARE-2):
+
+- Everywhere skills go into each AI tool's own skills folder (for example
+  `~/.claude/skills/ship` and `~/.agents/skills/ship`) through tool sync,
+  each file recorded as a team-skill delivery, so Restore takes them out
+  too. The same per-team switch as the Everywhere rules covers them:
+  `wenlan team rules everywhere off --team NAME` takes them out, `on` puts
+  them back. Nothing reaches the tools while tool sync is off.
+- One project's skills go into each copy of the repository the team linked
+  that Space to (a checkout Wenlan keeps rules for), in `.claude/skills` and
+  `.agents/skills`, and are listed in the repository's local Git exclude
+  (`.git/info/exclude`, between `# Wenlan team skills` lines).
+- The person's own skill of the same name always wins: the team's is not
+  put beside it, and `wenlan team rules received` says "yours is used here".
+  Two teams (or two Spaces for one repository) sharing one name: neither is
+  put there, and the list says why. A linked or unreadable skills folder
+  holds back only the skills it touches, as a read problem; Bring in never
+  takes a team's skill as the person's own.
+- When the owner stops sharing a skill, the switch goes off or the person
+  leaves the team, Wenlan takes out only what it placed and only when it is
+  unchanged. A copy the person changed stays as theirs; one changed while
+  still shared is left alone with the step to get the team's copy back.
 
 A member can offer a change to a team Rules page they can read (read access
 is enough): the team-wide page with access to the whole team library, a

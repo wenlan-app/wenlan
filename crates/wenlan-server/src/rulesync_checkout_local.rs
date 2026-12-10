@@ -741,7 +741,7 @@ fn review(
     )
 }
 
-fn git_common_dir(repo: &Path) -> Result<PathBuf> {
+pub(crate) fn git_common_dir(repo: &Path) -> Result<PathBuf> {
     let out = command(repo, &["rev-parse", "--git-common-dir"])?;
     ensure!(out.status.success(), "cannot find Git common directory");
     let value = String::from_utf8(out.stdout)?;
