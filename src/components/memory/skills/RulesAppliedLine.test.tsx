@@ -36,12 +36,23 @@ describe("rules applied line", () => {
   it("says what Wenlan did in plain words, with Undo, and shows nothing when nothing happened", () => {
     const { container, unmount } = renderLine([added, out]);
     expect(screen.getByText("3 rules added from your pages")).toBeTruthy();
-    expect(screen.getByText("1 rule taken out of your tools: no evidence")).toBeTruthy();
+    expect(screen.getByText("Wenlan stopped sending 1 rule an AI wrote without your say-so")).toBeTruthy();
     expect(screen.getAllByRole("button", { name: "Undo" })).toHaveLength(2);
     expect(container.textContent).not.toMatch(/c1|c2|\//u);
     expect(container.querySelector("li, [role='row']")).toBeNull();
     unmount();
     expect(renderLine([]).container.textContent).toBe("");
+  });
+
+  it("See them lists the rules Wenlan stopped sending, and Undo stays", () => {
+    renderLine([{ ...out, count: 2, texts: ["Cite the source.", "Keep it short."] }]);
+    expect(screen.queryByText("Cite the source.")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "See them" }));
+    expect(screen.getByText("Cite the source.")).toBeTruthy();
+    expect(screen.getByText("Keep it short.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Undo" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Hide them" }));
+    expect(screen.queryByText("Cite the source.")).toBeNull();
   });
 
   it("UX-SKILL-54 says what the weekly pass did in plain words with no number, and still offers Undo", () => {

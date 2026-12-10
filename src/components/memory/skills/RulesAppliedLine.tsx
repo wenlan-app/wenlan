@@ -22,6 +22,7 @@ export function RulesAppliedLine({ lines, onUndone }: { readonly lines: readonly
   const { t } = useTranslation();
   const client = useQueryClient();
   const [busy, setBusy] = useState<string | null>(null);
+  const [seen, setSeen] = useState<ReadonlySet<string>>(new Set());
   const [note, setNote] = useState<{ failed: boolean; message: string } | null>(null);
   if (!lines.length && !note) return null;
 
@@ -51,12 +52,21 @@ export function RulesAppliedLine({ lines, onUndone }: { readonly lines: readonly
   }
 
   return <div className="rules-applied" data-testid="rules-applied">
-    {lines.map((line) => <p key={line.id} className="find-skills-muted rules-applied-line">
-      <span>{t(appliedKey(line), { count: line.count })}</span>
-      {/* A change that still waits can be undone too, so nothing is ever sent after a no. */}
-      <span aria-hidden="true"> · </span>
-      <button type="button" className="rules-need-link" disabled={busy !== null} onClick={() => void undo(line)}>{t("rulesSetup.need.appliedUndo")}</button>
-    </p>)}
+    {lines.map((line) => <div key={line.id}>
+      <p className="find-skills-muted rules-applied-line">
+        <span>{t(appliedKey(line), { count: line.count })}</span>
+        {!line.waiting && !!line.texts?.length && <>
+          <span aria-hidden="true"> · </span>
+          <button type="button" className="rules-need-link" aria-expanded={seen.has(line.id)}
+            onClick={() => setSeen((now) => { const next = new Set(now); if (!next.delete(line.id)) next.add(line.id); return next; })}>
+            {t(seen.has(line.id) ? "rulesSetup.need.appliedHide" : "rulesSetup.need.appliedSee")}</button>
+        </>}
+        {/* A change that still waits can be undone too, so nothing is ever sent after a no. */}
+        <span aria-hidden="true"> · </span>
+        <button type="button" className="rules-need-link" disabled={busy !== null} onClick={() => void undo(line)}>{t("rulesSetup.need.appliedUndo")}</button>
+      </p>
+      {seen.has(line.id) && <ul className="find-skills-muted rules-applied-texts" dir="auto">{line.texts?.map((text, index) => <li key={index}>{text}</li>)}</ul>}
+    </div>)}
     {note && <p className="find-skills-muted" role={note.failed ? "alert" : "status"}>{note.message}</p>}
   </div>;
 }

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { i18n } from "../../../i18n";
 import type { RulesSkillProposal } from "../../../lib/tauri";
-import { skillProposalTitle, skillSavedLines } from "./RulesSetupReviews";
+import { skillProposalTitle, skillSavedLines, skillVersionMaker } from "./RulesSetupReviews";
 
 const proposal = (extra: Partial<RulesSkillProposal>): RulesSkillProposal => ({
   id: "abc", name: "muse-delegate", origin: { kind: "agent", agent: "wenlan-cli" }, scope: { kind: "shared" }, files: [], ...extra,
@@ -21,8 +21,20 @@ describe("UX-SKILL-50: a waiting skill is worded plainly", () => {
   });
   it("says another tool saved a different version", () => {
     expect(skillSavedLines(t, proposal({ also_saved_by: ["codex"] }))).toEqual([
-      "From an AI tool on this computer.", "Another AI tool saved a different version. See it below, or leave this one out to bring it up.",
+      "From an AI tool on this computer.", "Another version of this skill is waiting. See it below, or leave this one out to bring it up.",
     ]);
+  });
+  it("UX-SKILL-53: a tool's own different copy of a held skill is a copy that differs, and each other version says who made it", () => {
+    const copy = proposal({ origin: { kind: "tool", tool: "open_code" }, changes: { removed: [] } });
+    expect(skillProposalTitle(t, copy)).toBe("Muse delegate: OpenCode’s copy differs");
+    expect(skillVersionMaker(t, copy)).toBe("OpenCode’s own copy");
+    expect(skillVersionMaker(t, proposal({ origin: { kind: "agent", agent: "codex" } }))).toBe("Saved by Codex");
+    expect(skillVersionMaker(t, proposal({}))).toBe("Saved by an AI tool on this computer");
+    expect(skillVersionMaker(t, proposal({ from_web: true }))).toBe("Saved from a web AI app");
+  });
+  it("UX-SKILL-53: the same change in two tools' copies is one card naming both", () => {
+    const copy = proposal({ origin: { kind: "tool", tool: "claude_code" }, changes: { removed: [] }, same_in: ["codex"] });
+    expect(skillProposalTitle(t, copy)).toBe("Muse delegate: the copy in Claude Code and Codex differs");
   });
   it("counts the other versions kept on the card", () => {
     const other = proposal({});

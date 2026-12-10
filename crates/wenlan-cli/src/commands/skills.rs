@@ -13,8 +13,8 @@ use wenlan_types::rulesync::TO_REVIEW_COMMAND;
 use wenlan_types::rulesync_skill::{
     SaveSkillRequest, SaveSkillResult, SavedSkillFile, SavedSkillScope, SavedSkillTool,
     SkillDeliveryPreview, SkillHold, SkillProposal, SkillProposalChanges, SkillProposalOrigin,
-    SkillProposalsResponse, SkillReviewAction, SkillReviewRequest, MAX_SAVED_SKILL_BYTES,
-    MAX_SAVED_SKILL_FILES, MAX_SAVED_SKILL_FILE_BYTES,
+    SkillProposalsResponse, SkillReviewAction, SkillReviewRequest, VersionMaker,
+    MAX_SAVED_SKILL_BYTES, MAX_SAVED_SKILL_FILES, MAX_SAVED_SKILL_FILE_BYTES,
 };
 use wenlan_types::skill_registry::{
     InstalledSkillRow, InstalledSkillsResponse, LocalSkill, LocalSkillsResponse, Scope,
@@ -539,9 +539,12 @@ fn skill_review_for_a_person(
     if let Some(changes) = &proposal.changes {
         push_skill_changes(&mut out, changes);
     }
-    // Another AI tool's different version waits beside this one.
+    // Other versions wait beside this one, each said once with who made it.
+    if !proposal.other_versions.is_empty() {
+        out.push_str("\nOther versions\n");
+    }
     for other in &proposal.other_versions {
-        out.push_str("\nAnother AI tool saved a different version\n");
+        out.push_str(&format!("\n{}\n", version_maker_words(other)));
         push_skill_preview_files(&mut out, &other.files);
         if let Some(changes) = &other.changes {
             push_skill_changes(&mut out, changes);
@@ -612,7 +615,16 @@ fn skill_review_for_a_person(
         if !delivery.blocked.is_empty() {
             out.push_str("\nDelivery blocked\n");
             for reason in &delivery.blocked {
-                out.push_str(&format!("- {}\n", one_line(reason)));
+                let own = delivery.blocked_own_copy.contains(reason);
+                out.push_str(&format!(
+                    "- {}{}\n",
+                    one_line(reason),
+                    if own {
+                        " (this tool keeps its own, different copy of the skill, so this skill can only stay in the tool it came from or be left out)"
+                    } else {
+                        ""
+                    }
+                ));
             }
         }
     }
@@ -672,7 +684,18 @@ pub(super) fn skill_proposal_summary(proposal: &SkillProposal) -> String {
         "{}  {} ({})\nFrom {origin}\n{}",
         one_line(&proposal.id),
         one_line(&proposal.name),
-        saved_skill_scope_words(proposal.scope),
+        match proposal.scope {
+            // The same change in several tools: the answer covers them all.
+            SavedSkillScope::Tool { tool } if !proposal.same_in.is_empty() => {
+                let mut tools: Vec<&str> = std::iter::once(tool)
+                    .chain(proposal.same_in.iter().copied())
+                    .map(|tool| tool.display_name())
+                    .collect();
+                let last = tools.pop().unwrap_or_default();
+                format!("{} and {last} only", tools.join(", "))
+            }
+            scope => saved_skill_scope_words(scope),
+        },
         if proposal.changes.is_some() {
             "Changes since the last managed copy.\n"
         } else {
@@ -766,6 +789,18 @@ pub(super) fn skill_proposal_line(proposal: &SkillProposal) -> String {
                 format!("new skill suggested {by}")
             }
         }
+        SkillProposalOrigin::Tool { tool } if !proposal.same_in.is_empty() => {
+            // The same change in several tools is one item (UX-SKILL-53).
+            let mut tools: Vec<&str> = std::iter::once(*tool)
+                .chain(proposal.same_in.iter().copied())
+                .map(|tool| tool.display_name())
+                .collect();
+            let last = tools.pop().unwrap_or_default();
+            format!(
+                "changed the same way in the {} and {last} skills folders",
+                tools.join(", ")
+            )
+        }
         SkillProposalOrigin::Tool { tool } => {
             format!("changed in the {} skills folder", tool.display_name())
         }
@@ -784,10 +819,22 @@ pub(super) fn skill_proposal_line(proposal: &SkillProposal) -> String {
     }
     if !proposal.other_versions.is_empty() || !proposal.also_saved_by.is_empty() {
         line.push_str(
-            "  Another AI tool saved a different version: you choose. `wenlan rules review <id>` shows it; leaving this one out brings it up.\n",
+            "  Another version of this skill is waiting: you choose. `wenlan rules review <id>` shows it; leaving this one out brings it up.\n",
         );
     }
     line
+}
+
+/// Who made a version that waits beside a card, in plain words.
+fn version_maker_words(version: &SkillProposal) -> String {
+    match version.made_by() {
+        VersionMaker::Tool(tool) if matches!(version.origin, SkillProposalOrigin::Tool { .. }) => {
+            format!("{}'s own copy", tool.display_name())
+        }
+        VersionMaker::Tool(tool) => format!("Saved by {}", tool.display_name()),
+        VersionMaker::AiTool => "Saved by an AI tool on this computer".into(),
+        VersionMaker::WebApp => "Saved from a web AI app".into(),
+    }
 }
 
 fn pending_skills_for_a_person(pending: &SkillProposalsResponse) -> String {
@@ -2062,6 +2109,7 @@ mod tests {
             from_web: false,
             twin: None,
             hold: None,
+            same_in: Vec::new(),
         };
         assert_eq!(
             skill_proposal_line(&proposal),
@@ -2075,10 +2123,12 @@ mod tests {
         assert!(
             line.starts_with("01234567  Muse delegate: new skill suggested from a web AI app\n")
         );
-        assert!(line.contains("Another AI tool saved a different version"));
+        assert!(line.contains("Another version of this skill is waiting"));
         assert!(!line.contains("codex") && !line.contains("wenlan-cli"));
         let detail = skill_review_for_a_person(&proposal, None);
-        assert!(detail.contains("Another AI tool saved a different version\n"));
+        // One heading for the other versions, then who made each.
+        assert_eq!(detail.matches("Other versions\n").count(), 1);
+        assert!(detail.contains("Saved by an AI tool on this computer\n"));
         assert!(!detail.contains("codex"));
     }
 
@@ -2110,6 +2160,7 @@ mod tests {
             from_web: false,
             twin: None,
             hold: None,
+            same_in: Vec::new(),
         };
         let new = SkillProposal {
             changes: None,
@@ -2156,6 +2207,7 @@ mod tests {
             from_web: false,
             twin: None,
             hold: Some(SkillHold::RunsCommand),
+            same_in: Vec::new(),
         };
         assert_eq!(
             skill_proposal_line(&proposal),
@@ -2183,6 +2235,44 @@ mod tests {
     }
 
     #[test]
+    fn ux_skill_53_the_same_change_in_two_tools_is_one_line() {
+        let proposal = SkillProposal {
+            id: "0123456789".into(),
+            name: "eli5".into(),
+            origin: SkillProposalOrigin::Tool {
+                tool: SavedSkillTool::ClaudeCode,
+            },
+            scope: SavedSkillScope::Tool {
+                tool: SavedSkillTool::ClaudeCode,
+            },
+            files: Vec::new(),
+            base_changed: false,
+            base_conflict: false,
+            reaches_tools: Vec::new(),
+            also_saved_by: Vec::new(),
+            other_versions: Vec::new(),
+            from_web: false,
+            twin: None,
+            hold: None,
+            same_in: vec![SavedSkillTool::Codex],
+            changes: Some(SkillProposalChanges {
+                removed: Vec::new(),
+                permissions: Vec::new(),
+                oversized: Vec::new(),
+            }),
+        };
+        assert_eq!(
+            skill_proposal_line(&proposal),
+            "01234567  Eli5: changed the same way in the Claude Code and Codex skills folders\n"
+        );
+        assert!(
+            skill_proposal_summary(&proposal).contains("eli5 (Claude Code and Codex only)"),
+            "{}",
+            skill_proposal_summary(&proposal)
+        );
+    }
+
+    #[test]
     fn ux_skill_16_managed_delta_review_shows_deletions_without_skill_md() {
         let proposal = SkillProposal {
             id: "delta".into(),
@@ -2202,6 +2292,7 @@ mod tests {
             from_web: false,
             twin: None,
             hold: None,
+            same_in: Vec::new(),
             changes: Some(SkillProposalChanges {
                 removed: vec!["examples/old.md".into()],
                 permissions: Vec::new(),
@@ -2274,6 +2365,7 @@ mod tests {
                 },
             ],
             blocked: Vec::new(),
+            blocked_own_copy: Vec::new(),
             cleared_overrides: vec![SavedSkillTool::ClaudeCode],
         };
         let rendered = skill_review_for_a_person(&proposal, Some(&delivery));
@@ -2283,6 +2375,15 @@ mod tests {
         assert!(rendered.contains("- Remove .codex/skills/meeting-notes/examples (directory)\n"));
         assert!(rendered.contains("Replace the saved Claude Code version with the shared version."));
         assert!(rendered.contains("- Rename .claude/skills/meeting-notes/guide.md to .claude/skills/meeting-notes/Guide.md and update its contents"));
+        // A tool keeping its own, different copy says so and what is left (UX-SKILL-53).
+        let own = ".cursor/skills/meeting-notes".to_string();
+        let blocked = SkillDeliveryPreview {
+            blocked: vec![own.clone()],
+            blocked_own_copy: vec![own],
+            ..delivery
+        };
+        let rendered = skill_review_for_a_person(&proposal, Some(&blocked));
+        assert!(rendered.contains("- .cursor/skills/meeting-notes (this tool keeps its own, different copy of the skill, so this skill can only stay in the tool it came from or be left out)\n"), "{rendered}");
     }
 
     fn line(text: &str, title: &str, general: bool) -> SkillLine {

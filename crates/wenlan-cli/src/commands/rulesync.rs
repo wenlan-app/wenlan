@@ -1594,7 +1594,7 @@ fn applied_line<'a>(review: &'a RulesReviewList, id: &str) -> Option<&'a Applied
     (line.id == id || found.next().is_none()).then_some(line)
 }
 
-/// `3 rules added from your pages`, `2 rules taken out of your tools: no evidence`.
+/// `3 rules added from your pages`, `Wenlan stopped sending 2 rules an AI wrote without your say-so`.
 fn applied_result_line(line: &AppliedChangeLine) -> String {
     // The weekly pass says what it did in plain words, with no number.
     if let (Some(words), false) = (line.from.weekly_line(), line.waiting) {
@@ -1608,7 +1608,7 @@ fn applied_result_line(line: &AppliedChangeLine) -> String {
         ),
         (AppliedChangeKind::Added, _) => format!("{rules} added from your pages"),
         (AppliedChangeKind::TakenOut, _) => {
-            format!("{rules} taken out of your tools: no evidence")
+            format!("Wenlan stopped sending {rules} an AI wrote without your say-so")
         }
     }
 }
@@ -1632,6 +1632,10 @@ fn applied_for_a_person(applied: &[AppliedChangeLine]) -> String {
             one_line(&line.id)
         )
         .unwrap();
+        // The rules themselves, so the person sees which ones.
+        for text in &line.texts {
+            writeln!(out, "  - {}", one_line(text.trim())).unwrap();
+        }
     }
     out
 }
@@ -3998,8 +4002,16 @@ mod tests {
             "{out}"
         );
         assert!(
-            out.contains("1 rule taken out of your tools: no evidence."),
+            out.contains("Wenlan stopped sending 1 rule an AI wrote without your say-so."),
             "{out}"
+        );
+        let with_texts = applied_for_a_person(&[AppliedChangeLine {
+            texts: vec!["Cite the source.".into(), "Keep it short.".into()],
+            ..line(AppliedChangeKind::TakenOut, 2, false)
+        }]);
+        assert!(
+            with_texts.contains("  - Cite the source.\n  - Keep it short.\n"),
+            "{with_texts}"
         );
         assert!(out.contains("rules review abc123 undo"), "{out}");
         // A change that waits for a tool's file review says what the web app says, with its Undo.
@@ -4748,6 +4760,7 @@ mod tests {
                 older: vec![SavedSkillTool::Codex],
             }),
             hold: None,
+            same_in: Vec::new(),
         };
         let item = RulesReviewItem {
             id: proposal.id.clone(),

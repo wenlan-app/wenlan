@@ -3827,7 +3827,9 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   once. Wenlan adds a passing line and takes out one that fails, and records
   it as done by Wenlan, never as the person's. One quiet line above the Rules
   list says what happened in plain words: "3 rules added from your pages · Undo"
-  or "2 rules taken out of your tools: no evidence · Undo". It is not a row, is
+  or "Wenlan stopped sending 2 rules an AI wrote without your say-so · See them
+  · Undo" (See them lists the rules' own words; the terminal prints them under
+  the line, and `read_personal_rules` lists them too). It is not a row, is
   not counted in the pill, and goes away after Undo or 7 days. A change that
   still waits for a tool's rule file shows Undo too (UX-SKILL-55). Only the person
   can Undo (the app or `wenlan rules review <id> undo`; an AI tool is
@@ -3855,7 +3857,7 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   a Space is his own yes for the rules he was shown there only. The other
   waiting Spaces are settled at once: each keeps all its lines on its page, the
   tools get those that pass the evidence bar, and the rest are counted in the
-  one "taken out of your tools: no evidence" line, with one Undo, and their
+  one "stopped sending" line, with one Undo, and their
   tiles say "Not sent to your tools". No AI tool reads them from that page
   until Undo.
   Tests `ux_skill_51_a_line_wenlan_applies_is_recorded_as_wenlan_not_person`,
@@ -3880,8 +3882,9 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   preview and no ask, while the page rules are still unanswered. It runs even
   while an older move plan or its 24-hour offer is held; the offer is dropped.
   Lines that pass go into shared rules quietly (the tools already had them, so
-  no line says so). Lines that fail stay out: one line, "N rules taken out of
-  your tools: no evidence · Undo", covers all of them, and one Undo puts them
+  no line says so). Lines that fail stay out: one line, "Wenlan stopped sending
+  N rules an AI wrote without your say-so · See them · Undo", covers all of
+  them, and one Undo puts them
   all back. A Space the person accepted one at a time, with no library yes,
   gets the library yes recorded with the cleanup, and the old lines are judged
   once, not exempt for having been there. Lines for one Space only are not
@@ -3978,8 +3981,25 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   in `wenlan rules review`, answered `newer` or `keep`, and it counts as one
   in every "waiting" count. A copy that runs something or holds a key, a
   folder Wenlan cannot write (unreadable, a link elsewhere, a Git checkout)
-  and a skill Wenlan already holds keep their own questions and reasons
-  (UX-SKILL-42, UX-SKILL-46).
+  and a skill that has a stored copy failing its checks keep their own
+  questions and reasons (UX-SKILL-42, UX-SKILL-46). A skill has one card
+  whatever mix is behind it: when Wenlan already holds the skill, a tool's own
+  different copy is not "New skill" and joins the card an AI tool's save of
+  it already has, as one of its other versions ("Muse delegate: OpenCode's copy
+  differs" when no AI tool saved one). When two tools' copies of a skill
+  Wenlan holds carry exactly the same change, that is one card too ("Eli5:
+  the copy in Claude Code and Codex differs"; in the terminal "changed the
+  same way in the Claude Code and Codex skills folders"), and its answer
+  covers each of those copies. The card for copies in several tools
+  counts every tool that holds the skill, copies that read the same included
+  ("Eli5 differs between Codex and 2 others", the newer copy named first). One stored skill that
+  fails its checks never turns the other skills in the tools into new ones. A
+  card that cannot use the skill in a tool because that tool keeps its own,
+  different copy says so and what is left to do ("Use in all tools is off:
+  OpenCode keeps its own, different Eli5. Keep this one where it is, or leave
+  it out."), never that the folder cannot be written. The cards check
+  what they change side by side, so no answer waits behind another card's
+  check.
   Qi-Xuan chose "changes flow by themselves; ask only when two tools changed
   the same thing differently, and one card for one thing", 2026-12-09.
   Tests named `ux_skill_53_*` and `UX-SKILL-53: …`.

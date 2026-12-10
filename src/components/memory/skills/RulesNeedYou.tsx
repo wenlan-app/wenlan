@@ -16,7 +16,7 @@ import { FitText } from "./FitText";
 import { HOW_I_WORK_QUERY_KEYS } from "./howIWorkModel";
 import {
   AlsoDoesLines, PersonalRuleDetails, RulesSetupReviews, planAlsoTools, putsBackFile, planAnswers, planParts, planReachTools, reviewItemTitle, reviewItemTitles, reviewItemTools,
-  reviewItemWhy, sharedChangeCount, skillProposalTitle, skillSavedLines, usePlanAnswer, type ReviewNote,
+  reviewItemWhy, savedToolName, sharedChangeCount, skillProposalTitle, skillSavedLines, usePlanAnswer, type ReviewNote,
 } from "./RulesSetupReviews";
 import { ReviewToggle, Row } from "./NeedRow";
 import { RulesReadState } from "./RulesReadState";
@@ -458,13 +458,6 @@ function RemovedRow({ rowKey, item, review, onNote, skipped }: {
   );
 }
 
-/** Saved-skill tool ids (a skill's own versions) as people read them. */
-const SAVED_SKILL_TOOLS: Readonly<Record<string, string>> = {
-  claude_code: "claude-code", codex: "codex", gemini_cli: "gemini-cli", antigravity: "antigravity", copilot_cli: "copilot-cli",
-  cursor: "cursor", open_code: "opencode", muse_code: "muse-code",
-};
-const savedToolName = (id: string) => toolDisplayName(SAVED_SKILL_TOOLS[id] ?? id);
-
 /** A new skill's text as it reads: its front matter (name and description,
  *  already on the row) left out, every line kept and wrapped, never cut. */
 export const skillBodyText = (text: string) => text.replace(/\r\n?/gu, "\n").replace(/^\uFEFF?---\n[\s\S]*?\n---\n?/u, "").replace(/^\n+/u, "").trimEnd();
@@ -512,12 +505,15 @@ function SkillDeliveryFiles({ files }: { readonly files: SkillPreview["delivery"
 
 /** Why Use in all tools is off when the preview holds blocked destinations,
  *  naming the tools whose skills folder Wenlan can't write. */
-function skillBlockedLines(t: TFunction, language: string | undefined, blocked: readonly string[]): string[] {
-  const tools = [...new Set(blocked.flatMap((path) => {
+function skillBlockedLines(t: TFunction, language: string | undefined, blocked: readonly string[], ownCopy: readonly string[] = [], name = "", canKeep = false): string[] {
+  const toolsOf = (paths: readonly string[]) => [...new Set(paths.flatMap((path) => {
     const tool = skillPathTool(path);
     return tool ? [toolDisplayName(tool)] : [];
   }))];
+  const tools = toolsOf(blocked);
   if (!tools.length) return [t("rulesSetup.need.skillBlockedUnknown")];
+  // When every blocked tool already keeps its own, different copy, that is the reason; never a permission problem.
+  if (blocked.every((path) => ownCopy.includes(path))) return [`${t("rulesSetup.need.skillBlockedOwn", { count: tools.length, tools: toolList(language, tools), name })}${t("rulesSetup.need.sentenceGap")}${t(canKeep ? "rulesSetup.need.skillBlockedOwnKeep" : "rulesSetup.need.skillBlockedOwnLeave")}`];
   const list = toolList(language, tools);
   return [t("rulesSetup.need.skillBlocked", { count: tools.length, tools: list }), t("rulesSetup.need.skillBlockedShort", { count: tools.length, tools: list })];
 }
@@ -603,7 +599,10 @@ function SkillRow({ rowKey, item, review, open, onToggle, onNote }: {
   const client = useQueryClient();
   const { proposal } = item;
   const origin = proposal.origin.kind === "agent" ? undefined : proposal.origin.tool;
-  const tool = rulesSetupName(review.review_tools[item.id]?.name) || (origin ? toolDisplayName(origin) : t("rulesSetup.thisTool"));
+  const ownTool = rulesSetupName(review.review_tools[item.id]?.name) || (origin ? toolDisplayName(origin) : t("rulesSetup.thisTool"));
+  // The same change in several tools is one card: its answers name them all (UX-SKILL-53).
+  const sameIn = (proposal.same_in ?? []).map(toolDisplayName);
+  const tool = sameIn.length ? toolList(i18n.resolvedLanguage, [ownTool, ...sameIn]) : ownTool;
   const name = humanName(proposal.name);
   const offersAll = item.answers.includes("all_tools");
   const shared = useQuery({
@@ -614,7 +613,7 @@ function SkillRow({ rowKey, item, review, open, onToggle, onNote }: {
   const sharedFailed = readHealth(shared) === "failed";
   const data = shared.data;
   const loaded = isSkillPreview(data) && !sharedFailed ? data : undefined;
-  const blocked = loaded?.delivery.blocked.length ? skillBlockedLines(t, i18n.resolvedLanguage, loaded.delivery.blocked) : undefined;
+  const blocked = loaded?.delivery.blocked.length ? skillBlockedLines(t, i18n.resolvedLanguage, loaded.delivery.blocked, loaded.delivery.blocked_own_copy, name, item.answers.includes("tool_only") && !!origin) : undefined;
   const preview: SkillPreview | undefined = loaded && !blocked ? loaded : undefined;
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
@@ -651,7 +650,7 @@ function SkillRow({ rowKey, item, review, open, onToggle, onNote }: {
       await client.cancelQueries({ queryKey: [...SKILL_PREVIEW_KEY, proposal.id] });
       client.removeQueries({ queryKey: [...SKILL_PREVIEW_KEY, proposal.id] });
       await dropAnswered(client, (other) => other.id === item.id);
-      onNote({ failed: false, message: action === "dismiss" ? t("rulesSetup.need.skillLeftOut", { name, tool }) : t("rulesSetup.need.skillSaved", { name }) });
+      onNote({ failed: false, message: action === "dismiss" ? t(sameIn.length ? "rulesSetup.need.skillLeftOutSame" : "rulesSetup.need.skillLeftOut", { name, tool }) : t("rulesSetup.need.skillSaved", { name }) });
     } catch (error) {
       setKeep(null);
       setFailed(t(isRulesBusy(error) ? "rulesSetup.busyNothingChanged" : isSkillReviewStale(error) ? "rulesSetup.need.skillChanged" : "rulesSetup.changeFailed"));
@@ -665,7 +664,7 @@ function SkillRow({ rowKey, item, review, open, onToggle, onNote }: {
   // can't be known, Use in all tools stays off and the other answers work.
   const health = readHealth(shared);
   const loading = offersAll && shared.data === undefined && (health === "ok" || health === "busy");
-  const only = tool.length > SHORT_TOOL_NAME ? t("rulesSetup.need.skillOnlyThis") : t("rulesSetup.need.skillOnly", { tool });
+  const only = sameIn.length ? t("rulesSetup.need.skillOnlyThese") : tool.length > SHORT_TOOL_NAME ? t("rulesSetup.need.skillOnlyThis") : t("rulesSetup.need.skillOnly", { tool });
   // The three answers; on a row too narrow for them, "Use in all tools" and
   // "Claude Code only" read "All tools" and "This tool only".
   const answers = (allTools: string, toolOnly: string) => <>
@@ -696,7 +695,7 @@ function SkillRow({ rowKey, item, review, open, onToggle, onNote }: {
         <Button type="button" size="sm" variant="primary" disabled={busy} onClick={() => void answer("keep_confirmed")}>{only}</Button>
         <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => setKeep(null)}>{t("rulesSetup.cancel")}</Button>
       </> : answers(t("rulesSetup.allTools"), only)}
-      narrowActions={keep ? undefined : answers(t("rulesSetup.need.allToolsShort"), t("rulesSetup.need.skillOnlyThis"))}>
+      narrowActions={keep ? undefined : answers(t("rulesSetup.need.allToolsShort"), t(sameIn.length ? "rulesSetup.need.skillOnlyThese" : "rulesSetup.need.skillOnlyThis"))}>
       {/* The skill as it reads, not as a diff: the lines above already say
           what each tool gets, so they are not listed again. */}
       <RulesSetupDiffArea><article className="rules-setup-review is-embedded" aria-labelledby={titleId}>
