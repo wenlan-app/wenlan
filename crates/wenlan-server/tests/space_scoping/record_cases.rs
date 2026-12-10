@@ -623,7 +623,12 @@ pub async fn refinery_queue_research_payloads_are_scoped() {
     ] {
         let (status, bytes) = body_bytes(
             fixture
-                .send(HttpMethod::GET, "/api/refinery/queue", None, Some(space))
+                .send(
+                    HttpMethod::GET,
+                    "/api/refinery/queue?include_found=true",
+                    None,
+                    Some(space),
+                )
                 .await,
         )
         .await;
@@ -690,7 +695,12 @@ pub async fn refinery_queue_research_payloads_are_scoped() {
     );
     let (status, unscoped) = json_body(
         fixture
-            .send(HttpMethod::GET, "/api/refinery/queue", None, None)
+            .send(
+                HttpMethod::GET,
+                "/api/refinery/queue?include_found=true",
+                None,
+                None,
+            )
             .await,
     )
     .await;

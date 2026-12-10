@@ -8196,7 +8196,7 @@ impl WenlanMcpServer {
     }
 
     #[tool(
-        description = "Plan or prepare lint repairs from the reports this local MCP process cached for the exact lint_scope (never paste reports). With only lint_scope: open a new repair plan; returns the summary with source_reports, the first page of entries (up to 100), and next_offset. With plan_id, plan_digest and offset: read the next page; pages are byte-bounded, so follow next_offset until absent. With choice: turn exactly one Source repair review into one approval-gated manifest (reclassification needs complete General plus agent-assisted Deep). Planning and preparing write private immutable artifacts and never mutate canonical data. Do not retry a lost plan response: artifacts may already exist. Local stdio only.",
+        description = "Plan or prepare lint repairs from the reports this local MCP process cached for the exact lint_scope (never paste reports). With only lint_scope: open a new repair plan; returns the summary with source_reports, the first page of entries (up to 100), and next_offset. With plan_id, plan_digest and offset: read the next page; pages are byte-bounded, so follow next_offset until absent. With choice: turn one Source repair review into one approval-gated manifest (reclassification needs complete General plus agent-assisted Deep). Planning and preparing write private immutable artifacts and never mutate canonical data. Do not retry a lost plan response: artifacts may already exist. Local stdio only.",
         annotations(
             title = "Prepare lint repair",
             read_only_hint = false,
@@ -8314,7 +8314,7 @@ impl WenlanMcpServer {
     }
 
     #[tool(
-        description = "List the proposals that wait for the person's decision, only when the user explicitly asks to inspect or review the proposal/refinement queue; never poll this queue ambiently. Returns typed actions and payloads. What Wenlan found and did not apply (entity_merge, vocab_promote, suggest_entity, dedup_merge, cross_space_discovery, lint_repair_review) is no decision and is listed only when action names it; there is nothing to accept there. Filter by action and bound the result with limit. Only the person accepts a proposal, in the Wenlan app; use reject_refinement only after an unambiguous item-level user decision to turn one down.",
+        description = "List proposals waiting for the person's decision only when the user asks to inspect or review the proposal/refinement queue; never poll it ambiently. Returns typed actions and payloads. A found kind in action (vocab_promote, entity_merge) lists what Wenlan found and did not apply. Only the person accepts a proposal, in the Wenlan app; use reject_refinement only after an unambiguous item-level user decision to turn one down.",
         annotations(
             title = "List refinement proposals",
             read_only_hint = true,
@@ -8348,7 +8348,7 @@ impl WenlanMcpServer {
     }
 
     #[tool(
-        description = "Reject (dismiss) one listed refinement proposal, including something Wenlan found and did not apply, by id only after the user gives an unambiguous item-level reject decision. Rejecting marks the proposal dismissed and terminal, so it cannot be retried; this changes workflow state but does not delete or overwrite the underlying memory or page. Skip or cancel is a no-op. Not available over remote HTTP MCP transport (local stdio only).",
+        description = "Reject one listed refinement proposal by id only after the user gives an unambiguous item-level reject decision. Rejecting marks the proposal dismissed and terminal, so it cannot be retried; this changes workflow state but does not delete or overwrite the underlying memory or page. Skip or cancel is a no-op. Not available over remote HTTP MCP transport (local stdio only).",
         annotations(
             title = "Reject refinement proposal",
             read_only_hint = false,
