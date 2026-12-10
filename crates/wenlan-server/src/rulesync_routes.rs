@@ -1405,12 +1405,7 @@ impl Setup {
                         delivery.observed.as_ref().unwrap_or(&delivery.delivered),
                         Snapshot::Absent
                     ) => {}
-                Kind::Rule { source, .. } => {
-                    row.counts.rules += rulesync_team::rule_groups(source)
-                        .iter()
-                        .map(|group| group.rules)
-                        .sum::<usize>()
-                }
+                Kind::Rule { source, .. } => row.counts.rules += tool_rule_count(source),
                 Kind::PersonalFile => match location_of(path).map(|location| location.feature) {
                     Some(PersonalFeature::Commands) => row.counts.commands += 1,
                     Some(PersonalFeature::Subagents) => row.counts.subagents += 1,
@@ -1725,6 +1720,15 @@ pub(crate) fn share_tool_skills_now(
 /// setup already holds for some tools is copied to the rest (it stays one
 /// skill, so later edits flow); one saved for a single tool is refused, since
 /// taking it in again would hold it twice. Any other name is the caller's.
+/// The rules a tool's text hands out, as the Rules page counts them: a group
+/// with no list item (one plain sentence) is one rule, so every reader agrees.
+fn tool_rule_count(text: &str) -> usize {
+    rulesync_team::rule_groups(text)
+        .iter()
+        .map(|group| group.rules.max(1))
+        .sum()
+}
+
 fn share_held_skills(
     setup: &Setup,
     mut result: wenlan_types::skill_registry::SkillImportResult,
@@ -9351,10 +9355,7 @@ mod tests {
             let Kind::Rule { source, .. } = &manifest.delivered[Path::new(path)].kind else {
                 panic!("missing rule delivery")
             };
-            let count: usize = rulesync_team::rule_groups(source)
-                .iter()
-                .map(|group| group.rules)
-                .sum();
+            let count = tool_rule_count(source);
             assert!(count > 0);
             assert_eq!(row.counts.rules, count);
         }
@@ -9387,7 +9388,16 @@ mod tests {
                 .iter()
                 .find(|row| row.tool.id == "gemini-cli")
                 .unwrap();
-            let expected: usize = case.groups.iter().map(|group| group.rules).sum();
+            // The delivered file opens with the fixture's shared rules, two plain
+            // sentences: one rule of their own when the case starts at a heading,
+            // otherwise the case's first lines join them in one group.
+            let prelude = usize::from(case.text.starts_with("## "));
+            let expected: usize = prelude
+                + case
+                    .groups
+                    .iter()
+                    .map(|group| group.rules.max(1))
+                    .sum::<usize>();
             assert_eq!(row.counts.rules, expected, "{}", case.name);
         }
     }

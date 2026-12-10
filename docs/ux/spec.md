@@ -2625,8 +2625,8 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   returns to the list with its filter, search and place as they were. A tab
   whose rule is no longer there says so in one line, with a way back to
   the list, never a blank tab. A Space or page
-  tile opens its page. ("no panel at all", 2026-12-09, after "I want not just a dropdown when click in...") The header stays as before; the sidebar retains its
-  rule count (rules plus rules pages), not the number of tiles. A rule is a list item:
+  tile opens its page. ("no panel at all", 2026-12-09, after "I want not just a dropdown when click in...") The header, the sidebar, the chips and each tile count rules,
+  never tiles, and agree (UX-SKILL-55). A rule is a list item:
   "-", "*" or "+" bullets or numbered lines. Only a group with no text at
   all (an empty General) is left out, so prose with no list item still shows.
   A group whose whole text is one short label with no rule ("PR proof") is no
@@ -2751,8 +2751,8 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   400px wide no English line wraps: a tool list too long for the row
   shortens to "Claude Code, Codex and 5 more".
   One row per thing to answer, one open at a time, opening in place: a plan
-  an AI tool proposed ("Claude Code proposes new rules" · See changes ·
-  Apply · No): closed, one line names the tools it updates ("Updates Claude
+  an AI tool proposed ("An AI tool suggests 1 change to your shared rules", with no
+  tool brand · Apply · See changes · No, the order of every ask, UX-SKILL-55): closed, one line names the tools it updates ("Updates Claude
   Code, Codex, …"), short lines say what it changes, such as "Changes 3
   groups of the rules every tool gets", one line per "Also does" step and
   one line per reason for the tools it skips; See changes defaults to readable
@@ -2780,10 +2780,13 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   ("Claude Code changed the skill Harness retro", "Use it in all tools, keep
   it in Claude Code only, or undo it."); a settings change opens with Review,
   and its answer is then the one tap. All Spaces with
-  rules from pages are one row ("20 Spaces have rules from your pages" ·
-  Review), which opens every Space ("writing · 18 rules" · Accept · No) with
-  all its rules shown under it, and Accept all after them, which only runs
-  that Space's Accept for each listed Space. A plan's parts say what each
+  rules from pages are one plain card ("New rules from your pages", "Design
+  and Reading have 4 new rules. Rules apply only in their own Space unless
+  tagged Every Space." · Accept all · Go through them · No, UX-SKILL-55). Go
+  through them opens every Space ("writing · 18 rules") with all its rules
+  shown and Accept or Skip only; Accept all runs that Space's Accept for each
+  listed Space and is the person's own yes for every Space shown; No leaves
+  them all out. A plan's parts say what each
   part changes in counts ("Shared rules: 3 updated", "Claude Code and Codex
   only: 2 updated", "Read when needed: 4 added"). There is no "Move N rules" row:
   Wenlan moves them (UX-SKILL-52), and the Spaces row's Accept records the
@@ -3788,7 +3791,8 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   it as done by Wenlan, never as the person's. One quiet line above the Rules
   list says what happened in plain words: "3 rules added from your pages · Undo"
   or "2 rules taken out of your tools: no evidence · Undo". It is not a row, is
-  not counted in the pill, and goes away after Undo or 7 days. Only the person
+  not counted in the pill, and goes away after Undo or 7 days. A change that
+  still waits for a tool's rule file shows Undo too (UX-SKILL-55). Only the person
   can Undo (the app or `wenlan rules review <id> undo`; an AI tool is
   refused). Undo puts everything back at once and sticks: the words and the
   memories of what was undone are remembered, so no later pass adds that line
@@ -3807,9 +3811,8 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   your tools. Wenlan won't take them out again."). `wenlan rules status` prints
   that reason under a tool that needs review, as the web app does. A rule tile
   whose rules Wenlan took out of the tools and nobody put back says "Not sent to
-  your tools"; it stays listed and counted. The Spaces ask says "Your answer
-  is remembered for all Spaces." with "Rules apply only in their own Space
-  unless tagged Every Space." (an Accept answers for the whole library, and the
+  your tools"; it stays listed and counted. The Spaces ask says "Rules apply
+  only in their own Space unless tagged Every Space." (an Accept answers for the whole library, and the
   other Spaces' cards go at once); `wenlan rules review` lists the waiting
   Spaces as one item with the same line and `accept-all` or `no`. His Accept of
   a Space is his own yes for the rules he was shown there only. The other
@@ -4337,3 +4340,35 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   and Linux, 3 on Windows and Linux) the others still apply, and the gap is
   named, never treated as fine.
   原文：「我们当时加是因为了要就是确保说它不是用占用整个电脑的资源，让用户的就是整个电脑很烫，然后导致它的体验很糟」（2026-11-04）；選擇卡「写规格并补上缺口」（2026-11-04 18:02）；「如果它的电够的话，跑本地模型也没有问题啊」「读 AI 对话的那部分工作，你打字它也会跑，这很正常啊」（2026-11-04 19:50）；「能不能一些數字不要自己猜，看別人有沒有實測過的基準」（21:02）「那不能看其他開源項目怎麼決定？」（21:34）；選擇卡「拿掉,跟开源项目一样」（22:15）；「memory 要是太多会抢到其他原本正在做的事情…就会变得很卡」（22:16）
+
+- **UX-SKILL-55** `shipped` The Rules page asks little and reads plainly. Every
+  count on it counts rules, once each: the header "Rules · N", the sidebar, each
+  filter chip (the chips after All add up to All) and each tile's "N rules" are
+  the same number, from one count of the shared rules, each tool's own rules, the
+  read-when-needed rules and each rules page's own rules (a Space's page lists its
+  managed lines, any other page its list items, one prose rule counts one, an empty
+  page none). A rule shows once: a Space's rule that the shared rules already hold
+  (a rule for Every Space is in General) is left out of that Space's tile and
+  count; a Space whose rules are all shared has no tile. Every ask has the same buttons in
+  the same order: the yes (Apply, Accept all), the look (See changes, Go through
+  them) and No. The Spaces ask is one plain card, "New rules from your pages",
+  that names the Spaces and how many rules wait; Go through them gives each Space
+  Accept or Skip only, and each applies to that Space alone. The library-wide
+  yes is recorded only by Accept all, or once every Space shown has been
+  answered with at least one Accept. Accept all is the person's own yes for
+  every Space shown. An ask from an AI tool names no tool brand ("An AI tool
+  suggests 1 change to your shared rules"); the tools it reaches are named under
+  it. The same proposal made twice is one row, and an answer covers both. A change
+  that waits for a tool's rule file shows Undo like one that went through. On a
+  phone the filter chips wrap onto more lines; none is cut off. `wenlan rules
+  review` words the Spaces item and a waiting change as the web app does.
+  Tests `UX-SKILL-55: rule counts and de-duplication` (`rulesCount.test.tsx`),
+  `UX-SKILL-55: the same proposal made twice is one row, and No leaves both out`,
+  `UX-SKILL-55: No on the Spaces card leaves every Space's new rules out`,
+  `UX-SKILL-55: on a phone the filter chips wrap`, `UX-SKILL-55: a change held
+  for a tool's file review shows Undo too` and
+  `ux_skill_52_review_lists_waiting_space_rules_as_one_item`,
+  `accept_all_is_the_persons_yes_for_every_space_shown` and
+  `ux_skill_55_a_per_space_answer_is_for_that_space_only` and
+  `ux_skill_55_an_answer_in_the_terminal_covers_the_same_suggestion_made_twice`.
+  The maintainer, 2026-12-09: "the Rules and Skills pages ask me almost nothing".

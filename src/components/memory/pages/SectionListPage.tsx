@@ -19,7 +19,7 @@ import { HELD_SKILLS_KEY, LOCAL_SKILLS_KEY } from "../skills/FindSkillsView";
 import { useTileListState } from "../skills/tileListMemory";
 import { useRemovedNote } from "../skills/SkillsNeedYou";
 import { SkillsList } from "../skills/SkillsList";
-import { overviewHasRules, receivedHasRules, RulesStoreList, rulesStoreReadable, storeRuleCount, teamHasRules, useHostTeamRules, useReceivedTeamRules, useRulesOverview } from "../skills/RulesStoreList";
+import { overviewHasRules, receivedHasRules, RulesStoreList, rulesStoreReadable, rulesTotal, teamHasRules, useHostTeamRules, useReceivedTeamRules, useRulesOverview } from "../skills/RulesStoreList";
 import { reviewItemTools } from "../skills/RulesSetupReviews";
 import { targetAgentId } from "../skills/RulesToolsHeader";
 import { readHealth, useRulesSetup, useRulesSetupRead, useRulesSetupReview } from "../skills/useRulesSetup";
@@ -375,9 +375,9 @@ export function SectionListPage({
   } : undefined;
   const skillCount = ownSkills && heldSkills.isSuccess && sections.loaded ? heldRows.length + localLeft.length : null;
   // Skills · 37: the count the sidebar shows, once it is known.
-  // Rules count the same way as the sidebar: each rules page, plus every rule the shared store hands out.
+  // Rules count the same way as the sidebar and the chips: every rule once (rulesTotal).
   const ruleCount = section === "rules" && sections.settled && (!showStore || overview.data !== undefined)
-    ? sections.bySection.rules.length + storeRuleCount(overview.data) : null;
+    ? rulesTotal(overview.data, sections.bySection.rules) : null;
   const headerCount = skillCount || ruleCount;
   const title = folderName ?? (headerCount ? t("sections.titleCount", { title: sectionTitle, count: headerCount }) : sectionTitle);
   // A joined team's pages live on its server: Docs lists them on its side.

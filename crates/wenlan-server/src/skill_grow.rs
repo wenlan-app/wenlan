@@ -3934,8 +3934,10 @@ async fn state_and_space(
     Ok((state, space))
 }
 
-/// Whether an answer on one Space's ask covers the whole library (the
-/// default, checkbox ticked) or only that Space (checkbox cleared).
+/// Whether an answer on one Space's ask covers the whole library or only that
+/// Space. A per-Space Accept or Skip in the app is for that Space only: the
+/// library-wide yes is the person's own, given by Accept all, or once every
+/// Space shown has been answered with at least one Accept.
 #[derive(Debug, Default, serde::Deserialize)]
 pub struct SpaceAnswerScope {
     #[serde(default)]
@@ -3964,12 +3966,17 @@ pub async fn handle_accept_space_rules(
         )
     };
     let (mut rules, space) = state_and_space(&db, &id).await?;
-    if rules.status == SpaceRulesStatus::Accepted
-        && library_answered()
-        && rules.rules_page_id.is_some()
-    {
-        // The library's yes settled this Space already (an Accept all that
-        // reaches it after another Space's answer): say so, change nothing.
+    if rules.status == SpaceRulesStatus::Accepted && rules.rules_page_id.is_some() {
+        // This Space is accepted already (an Accept all that reaches it after
+        // another Space's answer): change nothing. When the person's last
+        // answer was a Skip, this carries the library-wide yes their earlier
+        // Accept earned.
+        if !scope.this_space_only && !library_answered() {
+            record_library_answer(true)?;
+            if let Err(error) = settle_waiting_spaces(&db, page_root.as_deref(), &id).await {
+                tracing::debug!(%error, "[rules] the other Spaces wait for the next night");
+            }
+        }
         return Ok(Json(SpaceRulesActionResponse {
             space_id: id,
             status: "accepted".into(),

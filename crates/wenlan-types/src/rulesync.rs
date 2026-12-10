@@ -824,6 +824,9 @@ pub struct AppliedChangeUndone {
     /// Lines of an addition left in place because they are the person's now.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub kept: usize,
+    /// The change had not been written yet: Undo only stops it from being sent.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub waiting: bool,
 }
 
 fn is_zero(count: &usize) -> bool {

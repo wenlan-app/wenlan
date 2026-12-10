@@ -117,11 +117,11 @@ it("shows a proposed personal rule with its proposer and diff in To review", asy
     return undefined;
   });
   mount(<RulesSetupSettings />);
-  const row = await needRow("Example assistant proposes new rules");
+  const row = await needRow("An AI tool suggests new rules");
   expect(await screen.findByText("1 needs you")).toBeInTheDocument();
   expect(screen.queryByRole("article")).toBeNull();
   await userEvent.click(within(row).getByRole("button", { name: "See changes" }));
-  const card = await screen.findByRole("article", { name: "Example assistant proposes new rules" });
+  const card = await screen.findByRole("article", { name: "An AI tool suggests new rules" });
   // The row's title names who proposed it; the details don't repeat it.
   expect(card).not.toHaveTextContent("Proposed by");
   expect(card).toHaveTextContent("After");
@@ -205,17 +205,17 @@ it("an AI-proposed rule change says what Apply does and goes away on No", async 
     return undefined;
   });
   mount(<RulesSetupSettings />);
-  const row = await needRow("Codex proposes new rules");
+  const row = await needRow("An AI tool suggests new rules");
   // Closed, the row names the tools Apply updates.
   expect(row).toHaveTextContent("Updates Claude Code and Codex");
   await userEvent.click(within(row).getByRole("button", { name: "See changes" }));
-  const card = await screen.findByRole("article", { name: "Codex proposes new rules" });
+  const card = await screen.findByRole("article", { name: "An AI tool suggests new rules" });
   expect(card).toHaveTextContent("Reply in my language.");
   expect(card).not.toHaveTextContent("Proposed by Codex");
   await userEvent.click(within(row).getByRole("button", { name: "No" }));
   expect(mock).toHaveBeenCalledWith("rules_setup_decline_page_merge", { planId: "ai-plan" });
   expect(mock).not.toHaveBeenCalledWith("rules_setup_apply_personal_plan", expect.anything());
-  await waitFor(() => expect(screen.queryByRole("article", { name: "Codex proposes new rules" })).toBeNull());
+  await waitFor(() => expect(screen.queryByRole("article", { name: "An AI tool suggests new rules" })).toBeNull());
 });
 
 it.each([
@@ -657,12 +657,12 @@ it("ux_skill_36_a_web_suggestion_card_names_the_app_and_shows_the_whole_change",
     return undefined;
   });
   mount(<RulesSetupSettings />);
-  const row = await needRow("Muse proposes new rules");
+  const row = await needRow("An AI tool suggests new rules");
   // The tools Apply updates, by name on the closed row, never "every AI tool".
   expect(row).toHaveTextContent("Updates Claude Code, Codex, and Cursor");
   expect(row).not.toHaveTextContent(/every AI tool/u);
   await userEvent.click(within(row).getByRole("button", { name: "See changes" }));
-  const card = await screen.findByRole("article", { name: "Muse proposes new rules" });
+  const card = await screen.findByRole("article", { name: "An AI tool suggests new rules" });
   expect(card).toHaveTextContent("Wenlan also changed since Muse last read it.");
   // The whole change shows, never a shortened one.
   expect(card).toHaveTextContent("Rule line 1.");

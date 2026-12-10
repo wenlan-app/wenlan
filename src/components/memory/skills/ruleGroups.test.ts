@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { ruleGroups } from "./RulesStoreList";
+import { ruleGroups, toolRuleCount } from "./RulesStoreList";
 
 // The same cases `rulesync_team::rule_groups` reads: a rule shared with the
 // team is exactly the group its tile shows.
@@ -13,5 +13,10 @@ describe("ruleGroups", () => {
   it("reads every shared fixture case as the team share does", () => {
     expect(cases.length).toBeGreaterThan(10);
     for (const { name, text, groups } of cases) expect(ruleGroups(text), name).toEqual(groups);
+  });
+
+  it("counts a plain sentence as one rule, as the server's tool count does", () => {
+    for (const { name, text, groups } of cases) expect(toolRuleCount(text), name).toBe(groups.reduce((sum, group) => sum + Math.max(group.rules, 1), 0));
+    expect(toolRuleCount("## Tone\nAlways answer in plain words.\n")).toBe(1);
   });
 });
