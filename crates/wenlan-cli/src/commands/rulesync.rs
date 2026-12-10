@@ -3342,14 +3342,16 @@ fn distinct_review_items(items: &[RulesReviewItem]) -> Vec<&RulesReviewItem> {
 
 /// What a rule suggestion changes; two with the same signature say the same
 /// thing. A page merge is its own question and has none.
-fn plan_signature(item: &RulesReviewItem) -> Option<Vec<(String, String)>> {
+fn plan_signature(item: &RulesReviewItem) -> Option<(Vec<(String, String)>, String)> {
     match &item.content {
-        RulesReviewContent::PersonalPlan { plan } if plan.page_merge.is_none() => Some(
+        // Steps it also takes count too, so a twin never takes a step nobody saw.
+        RulesReviewContent::PersonalPlan { plan } if plan.page_merge.is_none() => Some((
             plan.changes
                 .iter()
                 .map(|change| (format!("{:?}", change.layer), change.diff.clone()))
                 .collect(),
-        ),
+            format!("{:?}", plan.also_does),
+        )),
         _ => None,
     }
 }

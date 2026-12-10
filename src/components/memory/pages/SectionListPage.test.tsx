@@ -900,11 +900,12 @@ describe("rules every tool gets on the Rules page", () => {
     setup({ section: "rules" });
     // 3 dashed rules, 2 numbered, 1 "+" bullet.
     const list = await rulesTileSection();
-    // The empty General is not listed; prose with no list item still gets a tile without a count.
+    // The empty General is not listed; prose with no list item still gets a tile, counted as one rule.
     expect(within(list).getAllByRole("listitem")).toHaveLength(6);
     expect(within(list).getByRole("button", { name: /^Git2 rules/ })).toHaveTextContent("Rebase before merging.");
     expect(within(list).getByRole("button", { name: /^Tone/ })).toHaveTextContent("Write the way you talk.");
-    expect(within(list).getByRole("button", { name: /^Tone/ })).not.toHaveTextContent("rules");
+    // A plain sentence is one rule, as the server counts it (UX-SKILL-54).
+    expect(within(list).getByRole("button", { name: /^Tone/ })).toHaveTextContent("1 rule");
     // The plain sentence under Tone is one rule, as the server counts it (UX-SKILL-54).
     expect(storeRuleCount(store)).toBe(8);
     await userEvent.click(within(list).getByRole("button", { name: "Tools" }));
