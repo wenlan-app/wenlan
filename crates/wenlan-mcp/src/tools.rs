@@ -5446,12 +5446,25 @@ impl WenlanMcpServer {
                  to accept, and nothing changed. reject_refinement dismisses one when the person \
                  asks."
             )
+        } else if non_decision_action && decision_count > 0 && decision_count == count {
+            format!(
+                "{count} wait for the person's decision in the Wenlan app (a source repair in \
+                 progress)."
+            )
         } else if non_decision_action && decision_count > 0 {
+            let decision_ids = decisions.as_ref().map_or_else(String::new, |ids| {
+                resp.proposals
+                    .iter()
+                    .filter(|p| ids.contains(&p.id))
+                    .map(|p| p.id.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            });
             format!(
                 "{count} listed; {decision_count} of them wait for the person's decision in the \
-                 Wenlan app (a source repair in progress), and the rest were found by Wenlan and \
-                 not applied: nothing to accept for those. reject_refinement dismisses one when \
-                 the person asks."
+                 Wenlan app (a source repair in progress): {decision_ids}. The rest were found \
+                 by Wenlan and not applied: nothing to accept for those. reject_refinement \
+                 dismisses one when the person asks."
             )
         } else if count == 0 {
             "0 pending review proposals. Nothing waits for the person. What Wenlan found and did \
@@ -18815,6 +18828,7 @@ mod tests {
             listed.contains("wait for the person's decision"),
             "{listed}"
         );
+        assert!(!listed.contains("the rest"), "{listed}");
     }
 
     #[test]
