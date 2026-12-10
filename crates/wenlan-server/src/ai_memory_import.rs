@@ -273,9 +273,16 @@ async fn follow_with_facts(
     // is no new source, so a text that disagrees with Wenlan is a conflict to
     // tell that tool about, not a replacement of Wenlan's point.
     let mut spaces: HashMap<std::path::PathBuf, Option<String>> = HashMap::new();
+    let known = facts.known_folders();
     let mut kept = Vec::new();
     for (f, personal) in knowledge {
-        let space = match &f.memory.cwd {
+        let cwd = f.memory.cwd.clone().or_else(|| {
+            (f.memory.tool == MemoryTool::ClaudeCode)
+                .then_some(f.memory.project_dir.as_deref())
+                .flatten()
+                .and_then(|project| gates::claude_cwd_from_known(project, &known))
+        });
+        let space = match &cwd {
             _ if personal => None,
             Some(dir) => match spaces.get(dir) {
                 Some(space) => space.clone(),

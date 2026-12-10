@@ -173,6 +173,11 @@ impl MemoryDB {
         }
         tools.sort();
         tools.dedup();
+        // One tool alone (its own note matching its own point) is not a
+        // second source.
+        if tools.len() < 2 {
+            return Ok(Vec::new());
+        }
         Ok(tools)
     }
 

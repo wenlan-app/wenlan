@@ -1003,6 +1003,24 @@ async fn also_from_includes_original_and_deduplicates_same_sources() {
     );
     // A point no other tool's note matched lists no sources at all.
     assert!(db.ai_memory_also_from("other").await.unwrap().is_empty());
+    // A tool whose own note matches its own point is not a second source.
+    db.upsert_documents(vec![wenlan_core::sources::RawDocument {
+        source: "memory".into(),
+        source_id: "alone".into(),
+        content: "Another sufficiently long stored memory about the project.".into(),
+        source_agent: Some("codex-memory".into()),
+        ..Default::default()
+    }])
+    .await
+    .unwrap();
+    db.set_ai_memory_decided(
+        "codex\tproject\tfour",
+        "memory.md",
+        &Decided::Same { id: "alone".into() },
+    )
+    .await
+    .unwrap();
+    assert!(db.ai_memory_also_from("alone").await.unwrap().is_empty());
 }
 
 #[tokio::test]

@@ -519,3 +519,40 @@ fn scan_preserves_same_fact_from_both_tools() {
     assert_eq!(found.len(), 2);
     assert_ne!(found[0].tool, found[1].tool);
 }
+
+#[test]
+fn codex_cwd_stops_at_a_separator_and_counts_before_any_heading() {
+    let tmp = tempfile::tempdir().unwrap();
+    write(
+        &tmp.path().join(".codex/memories/MEMORY.md"),
+        "cwd: /work/root\n- A sufficiently long root fact.\n# Tagged\napplies_to: cwd=/work/my repo; reuse_rule=same folder\n- A sufficiently long tagged fact.\n",
+    );
+    let found = scan(&roots(tmp.path()));
+    assert_eq!(found[0].cwd.as_deref(), Some(Path::new("/work/root")));
+    assert_eq!(found[1].cwd.as_deref(), Some(Path::new("/work/my repo")));
+}
+
+#[test]
+fn topic_list_items_keep_the_lines_that_introduce_them() {
+    let parts = topic_memories(
+        "Before tagging a release:\n- Run the whole release check first.\n- Write the notes from the merged changes.\n- Wait for the signed build to finish.\n",
+    );
+    assert_eq!(parts.len(), 3);
+    assert!(parts
+        .iter()
+        .all(|part| part.starts_with("Before tagging a release:\n")));
+}
+
+#[test]
+fn claude_project_without_conversations_matches_a_known_folder_exactly() {
+    let project = Path::new("/home/me/.claude/projects/-work-repo");
+    let known = vec![PathBuf::from("/work/repo"), PathBuf::from("/work/other")];
+    assert_eq!(
+        claude_cwd_from_known(project, &known),
+        Some(PathBuf::from("/work/repo"))
+    );
+    // Two different folders that encode the same way pick nothing.
+    let ambiguous = vec![PathBuf::from("/work/repo"), PathBuf::from("/work-repo")];
+    assert_eq!(claude_cwd_from_known(project, &ambiguous), None);
+    assert_eq!(claude_cwd_from_known(project, &[]), None);
+}

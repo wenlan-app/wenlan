@@ -270,14 +270,56 @@ fn topic_memories(raw: &str) -> Vec<String> {
                     || strip_numbered(trimmed).is_some())
         })
         .unwrap_or(0);
+    // Lines before the list (e.g. "Before tagging a release:") give each item
+    // its meaning, so they travel with every item, like the description.
+    let intro = body
+        .lines()
+        .take(first)
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n");
     let list = body.lines().skip(first).collect::<Vec<_>>().join("\n");
     split_items(&list, &HashSet::new())
         .into_iter()
-        .map(|item| match description {
-            Some(d) if !item.contains(d) => format!("{d}\n{item}"),
-            _ => item,
+        .map(|item| {
+            let item = if intro.is_empty() || item.contains(&intro) {
+                item
+            } else {
+                format!("{intro}\n{item}")
+            };
+            match description {
+                Some(d) if !item.contains(d) => format!("{d}\n{item}"),
+                _ => item,
+            }
         })
         .collect()
+}
+
+/// Whether `project` is the folder Claude Code keeps for work in `cwd`:
+/// Claude Code names it after the path, every character other than an ASCII
+/// letter or digit turned into `-`.
+pub fn is_claude_project_of(project: &Path, cwd: &Path) -> bool {
+    let encoded: String = cwd
+        .to_string_lossy()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect();
+    project
+        .file_name()
+        .is_some_and(|name| name == encoded.as_str())
+}
+
+/// A Claude Code project whose conversations are gone (Claude Code removes
+/// old ones) still has its memory: its folder is matched exactly against the
+/// folders the person set up (repository bindings, `spaces.toml`), never
+/// guessed. `None` unless exactly one matches.
+pub fn claude_cwd_from_known(project: &Path, known: &[PathBuf]) -> Option<PathBuf> {
+    let mut found = known
+        .iter()
+        .filter(|folder| folder.is_absolute() && is_claude_project_of(project, folder));
+    let first = found.next()?;
+    found.all(|other| other == first).then(|| first.clone())
 }
 
 fn claude_cwd(project: &Path) -> Option<PathBuf> {
@@ -306,15 +348,7 @@ fn claude_cwd(project: &Path) -> Option<PathBuf> {
                 continue;
             };
             let path = PathBuf::from(cwd);
-            let encoded: String = cwd
-                .chars()
-                .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
-                .collect();
-            if path.is_absolute()
-                && project
-                    .file_name()
-                    .is_some_and(|name| name == encoded.as_str())
-            {
+            if path.is_absolute() && is_claude_project_of(project, &path) {
                 cwds.insert(path);
             }
         }
@@ -328,7 +362,8 @@ fn claude_cwd(project: &Path) -> Option<PathBuf> {
 
 fn codex_items(raw: &str, names: &HashSet<String>) -> Vec<(String, Option<PathBuf>)> {
     let (_, body) = split_front_matter(raw);
-    let mut groups: Vec<(usize, Option<PathBuf>)> = Vec::new();
+    // Level 0 is the part before any heading, so a `cwd:` line there counts.
+    let mut groups: Vec<(usize, Option<PathBuf>)> = vec![(0, None)];
     let mut section = String::new();
     let mut out = Vec::new();
     let mut fence: Option<(char, usize)> = None;
@@ -372,8 +407,8 @@ fn codex_items(raw: &str, names: &HashSet<String>) -> Vec<(String, Option<PathBu
         }
         let value = trimmed.strip_prefix("cwd:").map(str::trim).or_else(|| {
             trimmed.strip_prefix("applies_to:").and_then(|s| {
-                s.split_whitespace()
-                    .find_map(|word| word.strip_prefix("cwd="))
+                s.split_once("cwd=")
+                    .map(|(_, rest)| rest.split([';', ',']).next().unwrap_or("").trim())
             })
         });
         if let Some(value) = value {

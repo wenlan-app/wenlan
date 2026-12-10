@@ -100,6 +100,16 @@ impl SpaceFacts {
             .map(|shared| shared.contains_key(space))
     }
 
+    /// Every folder the person tied to a Space: repository bindings and
+    /// `spaces.toml` mappings.
+    pub fn known_folders(&self) -> Vec<PathBuf> {
+        self.bindings
+            .iter()
+            .map(|(folder, _)| folder.clone())
+            .chain(self.folder_mappings().into_iter().map(|(folder, _)| folder))
+            .collect()
+    }
+
     /// Every `spaces.toml` folder mapping, in the order defined: the folders
     /// that pick a Space before a repository's name does.
     pub fn folder_mappings(&self) -> Vec<(PathBuf, String)> {
@@ -242,16 +252,28 @@ impl MemoryDB {
                 facts_copy.spaces_file.as_deref(),
                 facts_copy.home.as_deref(),
             );
-            [binding, hint.mapped, hint.repository]
+            [
+                (binding, false),
+                (hint.mapped, true),
+                (hint.repository, false),
+            ]
         })
         .await
         .ok()?;
-        for name in candidates.into_iter().flatten() {
-            if let Ok(Some(space)) = self.get_space_without_private_counts(&name).await {
-                return self
-                    .space_allowed(facts, &space.name, cwd.to_str())
-                    .await
-                    .then_some(space.name);
+        for (name, mapping) in candidates {
+            let Some(name) = name else { continue };
+            match self.get_space_without_private_counts(&name).await {
+                Ok(Some(space)) => {
+                    return self
+                        .space_allowed(facts, &space.name, cwd.to_str())
+                        .await
+                        .then_some(space.name);
+                }
+                // The person's own mapping wins over a repository's name
+                // (`SpaceFacts::backs`): a mapping to a Space that is gone
+                // picks nothing rather than a Space it did not name.
+                _ if mapping => return None,
+                _ => {}
             }
         }
         None
