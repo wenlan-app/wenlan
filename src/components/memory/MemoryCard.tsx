@@ -286,7 +286,7 @@ export default function MemoryCard({
                   ? "color-mix(in srgb, var(--mem-accent-sage) 40%, transparent)"
                   : "transparent",
               }}
-              title={stability === "confirmed" ? "Unconfirm" : "Confirm this memory"}
+              title={isConfirmed ? "Unconfirm" : "Confirm this memory"}
             />
           )}
 
