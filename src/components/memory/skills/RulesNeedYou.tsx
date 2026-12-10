@@ -602,7 +602,7 @@ function SkillRow({ rowKey, item, review, open, onToggle, onNote }: {
   const ownTool = rulesSetupName(review.review_tools[item.id]?.name) || (origin ? toolDisplayName(origin) : t("rulesSetup.thisTool"));
   // The same change in several tools is one card: its answers name them all (UX-SKILL-53).
   const sameIn = (proposal.same_in ?? []).map(toolDisplayName);
-  const tool = sameIn.length ? t("rulesSetup.need.toolsAnd", { first: [ownTool, ...sameIn.slice(0, -1)].join(", "), last: sameIn[sameIn.length - 1] }) : ownTool;
+  const tool = sameIn.length ? toolList(i18n.resolvedLanguage, [ownTool, ...sameIn]) : ownTool;
   const name = humanName(proposal.name);
   const offersAll = item.answers.includes("all_tools");
   const shared = useQuery({
@@ -695,7 +695,7 @@ function SkillRow({ rowKey, item, review, open, onToggle, onNote }: {
         <Button type="button" size="sm" variant="primary" disabled={busy} onClick={() => void answer("keep_confirmed")}>{only}</Button>
         <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => setKeep(null)}>{t("rulesSetup.cancel")}</Button>
       </> : answers(t("rulesSetup.allTools"), only)}
-      narrowActions={keep ? undefined : answers(t("rulesSetup.need.allToolsShort"), t("rulesSetup.need.skillOnlyThis"))}>
+      narrowActions={keep ? undefined : answers(t("rulesSetup.need.allToolsShort"), t(sameIn.length ? "rulesSetup.need.skillOnlyThese" : "rulesSetup.need.skillOnlyThis"))}>
       {/* The skill as it reads, not as a diff: the lines above already say
           what each tool gets, so they are not listed again. */}
       <RulesSetupDiffArea><article className="rules-setup-review is-embedded" aria-labelledby={titleId}>

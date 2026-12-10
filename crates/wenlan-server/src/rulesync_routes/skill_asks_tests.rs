@@ -277,6 +277,16 @@ fn ux_skill_53_the_same_edit_in_two_tools_is_one_card() {
         let text = fs::read_to_string(f.setup.home.join(dir).join("eli5/SKILL.md")).unwrap();
         assert!(text.contains("at most 100 words"), "{dir}: {text}");
     }
+    // Codex's folder keeps its own file modes.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let codex = f.setup.home.join(".agents/skills/eli5");
+        let mode =
+            |path: std::path::PathBuf| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(codex.clone()), 0o700);
+        assert_eq!(mode(codex.join("SKILL.md")), 0o600);
+    }
 }
 
 #[test]

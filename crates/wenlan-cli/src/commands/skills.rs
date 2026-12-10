@@ -2260,6 +2260,11 @@ mod tests {
             skill_proposal_line(&proposal),
             "01234567  Eli5: changed the same way in the Claude Code and Codex skills folders\n"
         );
+        assert!(
+            skill_proposal_summary(&proposal).contains("eli5 (Claude Code and Codex only)"),
+            "{}",
+            skill_proposal_summary(&proposal)
+        );
     }
 
     #[test]

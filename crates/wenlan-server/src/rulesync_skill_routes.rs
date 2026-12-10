@@ -1585,13 +1585,20 @@ impl SkillState<Vec<u8>> {
             {
                 continue;
             }
+            let files = snapshot.files();
             // The same change: the same bytes from the same bytes. File
             // modes are left out; one tool's folder often has its own.
             let key = fingerprint(&(
                 &draft.name,
                 &draft.base,
-                snapshot.files(),
-                changes.as_ref().map(|changes| &changes.previous),
+                &files,
+                changes.as_ref().map(|changes| {
+                    changes
+                        .previous
+                        .iter()
+                        .filter(|(path, bytes)| files.get(*path) != Some(*bytes))
+                        .collect::<BTreeMap<_, _>>()
+                }),
             ))?;
             groups
                 .entry(key)
@@ -1882,6 +1889,8 @@ impl SkillState<Vec<u8>> {
             );
         }
         let mut written_in = None;
+        // Each tool holding the same change keeps its own file modes.
+        let mut same_modes: BTreeMap<SavedSkillTool, SkillModes> = BTreeMap::new();
         let (files, modes) = match &draft.source {
             Candidate::Delivery => {
                 ensure!(
@@ -1912,6 +1921,7 @@ impl SkillState<Vec<u8>> {
                 if interrupted.is_none() {
                     // The other tools' copies hold this same change: taken with it.
                     for (copy_folder, copy) in twin::unchanged_same(home, &draft.same)? {
+                        same_modes.insert(copy.tool, copy.modes());
                         self.ignored.remove(&copy_folder);
                         self.released.remove(&copy_folder);
                         self.approved_local.insert(copy_folder, copy);
@@ -1973,11 +1983,12 @@ impl SkillState<Vec<u8>> {
                     .flat_map(|draft| draft.same.iter().map(|copy| copy.tool)),
             );
             for other in others.into_iter().filter(|&other| other != tool) {
+                let modes = same_modes.get(&other).unwrap_or(&modes).clone();
                 self.keep(
                     &name,
                     SavedSkillScope::Tool { tool: other },
                     files.clone(),
-                    modes.clone(),
+                    modes,
                 );
             }
         }
@@ -2331,6 +2342,9 @@ impl SkillStore {
         // 0.23.0 stored one card for every save of the same skill, with no
         // save time: they become one card that asks.
         state.collapse_agent_drafts();
+        // Cards stored before the same change in several tools became one
+        // card are one card from the first read (UX-SKILL-53).
+        state.fold_same_tool_changes(&BTreeSet::new(), &mut BTreeSet::new())?;
         Ok(Self { root, seen, state })
     }
 
