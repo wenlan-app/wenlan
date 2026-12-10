@@ -181,7 +181,7 @@ Start directly with one plain paragraph, in everyday words, that states the poin
 Then write the body organized with short topical headers (## Header) and prose paragraphs under each, \
 like a Wikipedia article with sections. \
 Weave in specific facts (names, numbers, versions) naturally. \
-Use [[Topic Name]] wikilinks when referencing related topics. \
+Use [[wikilinks]] only around the real name of a related topic, for example [[Rust ownership]] on a page about memory safety; never around a number or a placeholder. Cite sources with single brackets like [1], never [[1]]. \
 Use bullet lists only for genuinely enumerable things (steps, lists of tools, etc.).\n\
 \n\
 ## Open Questions\n\

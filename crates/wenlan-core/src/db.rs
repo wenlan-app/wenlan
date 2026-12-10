@@ -668,6 +668,10 @@ pub fn entity_shadow_page_guard_message(entity_name: &str) -> String {
     format!("This page belongs to the entity '{entity_name}'. Archive or delete it from Entities")
 }
 
+/// How many out-of-date pages `/api/distill` lists. Review shows every one it
+/// counts, so this is a safety bound, not a page size (a real library had 49).
+pub const STALE_PAGES_LIST_CAP: usize = 200;
+
 /// How many entities one bulk archive/restore transaction covers.
 const ENTITY_BULK_CHUNK: usize = 500;
 
@@ -34972,7 +34976,9 @@ impl MemoryDB {
             files.push(IndexedFileInfo {
                 source_lifecycle: Default::default(),
                 source_id: row.get::<String>(0).unwrap_or_default(),
-                title: row.get::<String>(1).unwrap_or_default(),
+                title: crate::chunker::markdown::strip_section_label(
+                    &row.get::<String>(1).unwrap_or_default(),
+                ),
                 source: row.get::<String>(2).unwrap_or_default(),
                 url: row.get::<Option<String>>(3).unwrap_or(None),
                 chunk_count: row.get::<i64>(4).unwrap_or(0) as u64,
@@ -53736,7 +53742,9 @@ impl MemoryDB {
                     {
                         if let Ok(title) = trow.get::<String>(0) {
                             if !title.is_empty() {
-                                activity.memory_titles.push(title);
+                                activity
+                                    .memory_titles
+                                    .push(crate::chunker::markdown::strip_section_label(&title));
                             }
                         }
                     }
@@ -53868,7 +53876,9 @@ impl MemoryDB {
                 })? {
                     if let Ok(title) = row.get::<String>(0) {
                         if !title.is_empty() {
-                            activity.memory_titles.push(title);
+                            activity
+                                .memory_titles
+                                .push(crate::chunker::markdown::strip_section_label(&title));
                         }
                     }
                 }
@@ -55269,6 +55279,46 @@ impl MemoryDB {
             entity_name: row.get::<String>(1).unwrap_or_default(),
             entity_id: row.get::<Option<String>>(2).unwrap_or(None),
         }))
+    }
+
+    /// Names of the given pages (id to title), for lists that show page names
+    /// without fetching each page. Pages without a title are left out, and so
+    /// are entity shadow pages, archived pages and pages outside `scope`.
+    pub async fn page_titles_by_id(
+        &self,
+        ids: &[String],
+        scope: &crate::read_scope::ReadScope,
+    ) -> Result<std::collections::HashMap<String, String>, WenlanError> {
+        let mut titles = std::collections::HashMap::new();
+        if ids.is_empty() {
+            return Ok(titles);
+        }
+        let conn = self.conn.lock().await;
+        for chunk in ids.chunks(200) {
+            let placeholders = chunk.iter().map(|_| "?").collect::<Vec<_>>().join(",");
+            let sql = format!(
+                "SELECT id, title, workspace FROM pages WHERE id IN ({placeholders}) \
+                 AND kind != 'entity' AND status = 'active'"
+            );
+            let values = chunk.iter().cloned().map(libsql::Value::Text);
+            let mut rows = conn
+                .query(&sql, libsql::params_from_iter(values))
+                .await
+                .map_err(|e| WenlanError::VectorDb(format!("page_titles_by_id: {e}")))?;
+            while let Some(row) = rows
+                .next()
+                .await
+                .map_err(|e| WenlanError::VectorDb(format!("page_titles_by_id row: {e}")))?
+            {
+                let id = row.get::<String>(0).unwrap_or_default();
+                let title = row.get::<String>(1).unwrap_or_default();
+                let space = row.get::<Option<String>>(2).unwrap_or(None);
+                if !title.trim().is_empty() && scope.matches(space.as_deref()) {
+                    titles.insert(id, title);
+                }
+            }
+        }
+        Ok(titles)
     }
 
     /// Retrieve a page by id. Returns None if not found.
@@ -62449,7 +62499,9 @@ impl MemoryDB {
             sql.push_str(" AND space = ?");
             bind.push(libsql::Value::Text(d.to_string()));
         }
-        sql.push_str(" ORDER BY last_modified DESC LIMIT 10");
+        sql.push_str(&format!(
+            " ORDER BY last_modified DESC LIMIT {STALE_PAGES_LIST_CAP}"
+        ));
 
         let mut rows = conn
             .query(&sql, bind)
@@ -62464,6 +62516,41 @@ impl MemoryDB {
             result.push(Self::row_to_page(&row)?);
         }
         Ok(result)
+    }
+
+    /// Total active pages with the given stale_reason under the same scope as
+    /// `list_stale_pages_scoped`, without its row cap.
+    pub async fn count_stale_pages_scoped(
+        &self,
+        reason: &str,
+        entity_id_filter: Option<&str>,
+        domain_filter: Option<&str>,
+    ) -> Result<usize, WenlanError> {
+        let conn = self.conn.lock().await;
+        let mut sql = String::from(
+            "SELECT COUNT(*) FROM pages WHERE stale_reason = ?1 AND status = 'active' AND COALESCE(kind, 'concept') != 'entity'",
+        );
+        let mut bind: Vec<libsql::Value> = vec![libsql::Value::Text(reason.to_string())];
+        if let Some(eid) = entity_id_filter {
+            sql.push_str(" AND entity_id = ?");
+            bind.push(libsql::Value::Text(eid.to_string()));
+        }
+        if let Some(d) = domain_filter {
+            sql.push_str(" AND space = ?");
+            bind.push(libsql::Value::Text(d.to_string()));
+        }
+        let mut rows = conn
+            .query(&sql, bind)
+            .await
+            .map_err(|e| WenlanError::VectorDb(format!("count_stale_pages_scoped: {e}")))?;
+        let row = rows
+            .next()
+            .await
+            .map_err(|e| WenlanError::VectorDb(e.to_string()))?;
+        Ok(match row {
+            Some(r) => r.get::<i64>(0).unwrap_or(0).max(0) as usize,
+            None => 0,
+        })
     }
 
     /// Find archived pages that look like Mode B failures: large

@@ -583,13 +583,20 @@ export default function DistillReviewPanel({
   // Stale pages still offer a real refresh decision. Candidate/topic rows
   // remain in the distill result for Activity and never enter this sequence.
   const actionableItems = [...decisionItems, ...stalePageItems];
-  // "All" counts everything listed under it: the decisions, and the notes whose
-  // source note or code changed (their groups render below the decisions).
-  const allCount =
-    actionableItems.length + basisPending.entries.length + codeBasisPending.entries.length;
-  // One number for everything the person has to decide: the header and the
-  // "All" chip show the same value, with "+" when the queue was cut short.
-  const allCountLabel = queue.decisionsTruncated || lastResult?.stale_truncated === true ? `${allCount}+` : String(allCount);
+  // Out-of-date pages the daemon counted but did not list (it bounds its
+  // list). Only when the total is unknown does the count stay open with a "+".
+  const staleUnlisted =
+    lastResult?.stale_truncated === true && lastResult.stale_total != null
+      ? Math.max(0, lastResult.stale_total - lastResult.stale_pages.length)
+      : 0;
+  const countIsOpen =
+    queue.decisionsTruncated ||
+    (lastResult?.stale_truncated === true && lastResult.stale_total == null);
+  // Every number on this screen counts one set of rows. A chip counts all the
+  // rows its filter shows, "All" is the sum of the chips, and the header shows
+  // the same value as "All". Notes whose source note or code changed belong to
+  // Pages (they render under that filter); each section heading counts only
+  // its own rows.
   const sectionCounts = actionableItems.reduce<Partial<Record<ReviewSection, number>>>(
     (acc, item) => {
       const section = reviewItemSection(item);
@@ -598,6 +605,10 @@ export default function DistillReviewPanel({
     },
     {},
   );
+  const pagesExtra = staleUnlisted + basisPending.entries.length + codeBasisPending.entries.length;
+  if (pagesExtra > 0) sectionCounts.pages = (sectionCounts.pages ?? 0) + pagesExtra;
+  const allCount = Object.values(sectionCounts).reduce((sum, n) => sum + (n ?? 0), 0);
+  const allCountLabel = countIsOpen ? `${allCount}+` : String(allCount);
   const matchesFilter = (item: ReviewItem) =>
     filter === "all" || reviewItemSection(item) === filter;
   const dialogItems = actionableItems.filter(matchesFilter);
@@ -984,7 +995,7 @@ export default function DistillReviewPanel({
               {t("review.sectionStalePages")}
               {stalePageItems.length > 0 && (
                 <span aria-hidden="true" style={sectionCountStyle}>
-                  {stalePageItems.length}
+                  {stalePageItems.length + staleUnlisted}
                 </span>
               )}
             </h2>

@@ -11,6 +11,7 @@ import {
 } from "../../lib/tauri";
 import { resolveAgentDisplayName } from "../../lib/agents";
 import { relativeTime } from "../../lib/relativeTime";
+import { displayTitle } from "../../lib/displayTitle";
 import ActivityNow from "./activity/ActivityNow";
 import ActivityDiscoveries from "./activity/ActivityDiscoveries";
 import ActivitySetAside from "./activity/ActivitySetAside";
@@ -186,7 +187,7 @@ function naturalLanguage(item: AgentActivityItem, t: TFunction, language: string
     case "refine":
       if (count > 0) {
         const subject = item.memory_titles[0]
-          ? `"${truncate(item.memory_titles[0], 40)}"`
+          ? `"${truncate(displayTitle(item.memory_titles[0]), 40)}"`
           : t("activity.memory", { count: 1 });
         return t("activity.natural.refineTitle", { title: subject });
       }
@@ -899,7 +900,7 @@ function ActivityEntry({
                     (e.target as HTMLElement).style.color = "var(--mem-text-secondary)";
                   }}
                 >
-                  {truncate(title, 50)}
+                  {truncate(displayTitle(title), 50)}
                 </button>
               );
             })}

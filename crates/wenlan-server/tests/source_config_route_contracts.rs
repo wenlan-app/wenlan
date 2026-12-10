@@ -271,6 +271,54 @@ async fn okf_source_routes_register_sync_and_report_the_batch_position() {
     assert!(body.is_empty());
 }
 
+/// A single file added as a source is reported as a file, a folder as a
+/// folder, and a registration saved before the flag existed is read from its path.
+#[tokio::test]
+async fn directory_source_reports_whether_it_is_one_file() {
+    let _config_root = DataDirGuard::new().await;
+    let pages = tempfile::tempdir().unwrap();
+    wenlan_core::config::save_config(&wenlan_core::config::Config {
+        knowledge_path: Some(pages.path().to_path_buf()),
+        ..wenlan_core::config::Config::default()
+    })
+    .unwrap();
+    let (router, _db_tmp, _db) = common::test_app_no_gate().await;
+    let area = tempfile::tempdir().unwrap();
+    let file = area.path().join("plan.md");
+    std::fs::write(&file, "# Plan\n").unwrap();
+    let folder = area.path().join("notes");
+    std::fs::create_dir(&folder).unwrap();
+
+    for path in [&file, &folder] {
+        let add = AddSourceRequest {
+            source_type: "directory".to_string(),
+            path: path.to_string_lossy().into_owned(),
+            follow_changes: Some(false),
+        };
+        let (status, source): (StatusCode, Source) =
+            request_typed(&router, Method::POST, "/api/sources", json_body(&add)).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(source.is_file, path == &file);
+    }
+
+    // Saved by an older release: no flag in the file, the path decides.
+    let mut config = wenlan_core::config::load_config();
+    for source in &mut config.sources {
+        source.is_file = false;
+    }
+    wenlan_core::config::save_config(&config).unwrap();
+    let (_, sources): (StatusCode, Vec<Source>) =
+        request_typed(&router, Method::GET, "/api/sources", None).await;
+    let flags: Vec<(String, bool)> = sources.iter().map(|s| (s.id.clone(), s.is_file)).collect();
+    assert_eq!(
+        flags,
+        vec![
+            ("directory-planmd".to_string(), true),
+            ("directory-notes".to_string(), false)
+        ]
+    );
+}
+
 #[tokio::test]
 async fn moved_source_and_config_routes_preserve_typed_http_contracts() {
     let _config_root = DataDirGuard::new().await;

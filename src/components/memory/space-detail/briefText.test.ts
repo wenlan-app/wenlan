@@ -17,6 +17,13 @@ describe("readableBriefText", () => {
     "The worktree re-sync works.",
     "Check session #3 notes.",
     "Work on branch out of date code.",
+    "Works on (macOS/Windows) now.",
+    "Needs (read/write) access.",
+    "Fix (and/or) logic.",
+    "Fix the (head of line) block.",
+    "Turn on (branch protection) today.",
+    "Saved (session notes) for later.",
+    "Talked in session 2 about it.",
   ])("leaves normal text alone: %s", (text) => expect(r(text)).toBe(text));
 
   it("removes names that look like ids", () => {
@@ -24,6 +31,16 @@ describe("readableBriefText", () => {
     expect(r("Pushed on branch claude/project-thread-x today.")).toBe("Pushed today.");
     expect(r("Merged branch `my branch` today.")).toBe("Merged today.");
     expect(r("Started (session name-42) today.")).toBe("Started today.");
+  });
+
+  it("cleans the real hand-off shapes before cutting", () => {
+    expect(r("PR #1569 (7xuanlu/low-disk-stop, head 16e25880), 2026-12-09.", true)).toBe("2026-12-09.");
+    expect(r("PR #1444 (branch claude/import-only, worktree ~/Repos/wt-import-only): import flow split", true)).toBe("import flow split");
+    const c = r("in progress: rename sweep across crates, worktree ~/Repos/wenlan-rename-sweep-1209 holds the WIP", true);
+    expect(c).toMatch(/^in progress: rename sweep across crates/);
+    expect(c).not.toMatch(/1209|worktree|~/);
+    expect(r("Merged abc1234 and head deadbeef1, see #1444.")).toBe("Merged and, see.");
+    expect(r("A defaced page, issue 7")).toBe("A defaced page, issue 7");
   });
 
   it("shortens only absolute paths", () => {

@@ -149,4 +149,60 @@ describe("DistillReviewPanel source updates", () => {
     // The header says the same number as the chip.
     expect(screen.getByText("3 to decide")).toBeInTheDocument();
   });
+
+  it("shows one consistent set of numbers for a real-shaped library", async () => {
+    const refinement = (id: string, action: string, source_ids: string[], payload: object) => ({
+      id, action, source_ids, payload: { action, ...payload }, confidence: 0.8, created_at: "2026-12-01T00:00:00Z",
+    });
+    vi.mocked(listRefinements).mockResolvedValue({
+      proposals: [
+        refinement("contra", "detect_contradiction", ["mem-new", "mem-old"], {}),
+        ...Array.from({ length: 44 }, (_, i) =>
+          refinement(`merge-${i}`, "page_merge", [`l${i}`, `r${i}`], { left_page_id: `l${i}`, right_page_id: `r${i}` })),
+      ],
+    } as never);
+    vi.mocked(listPendingRevisions).mockResolvedValue([{
+      target_source_id: "mem_t", revision_source_id: "mem_t_rev", revision_content: "New text",
+      source_agent: "claude-code", last_modified: 1_760_000_000, target_kind: "memory",
+    }] as never);
+    vi.mocked(distillReview).mockResolvedValue({
+      ...empty,
+      stale_pages: Array.from({ length: 10 }, (_, i) => ({
+        page_id: `stale-${i}`, title: `Stale ${i}`, summary: null, source_memory_ids: [],
+        sources_updated_count: 1, stale_reason: "source_updated", user_edited: false,
+      })),
+      stale_truncated: true,
+      stale_total: 49,
+    });
+    vi.mocked(listBasisPending).mockResolvedValue(
+      Array.from({ length: 8 }, (_, i) => ({ ...pricing, basis_page_id: `b${i}`, title: `Basis ${i}` })),
+    );
+    renderPanel();
+    await screen.findByRole("region", { name: "Source updates" });
+
+    // 1 revision + 1 contradiction + (44 decisions + 49 stale + 8 source updates) pages.
+    await waitFor(() => expect(screen.getByText(/to decide$/).textContent).toBe("103 to decide"));
+    const chip = (name: string) => {
+      const el = screen.getByRole("button", { name: new RegExp(`^${name}\\s*\\d+\\+?$`) });
+      return el.textContent!.replace(name, "").trim();
+    };
+    const chipNumbers = ["Revisions", "Conflicts", "Pages"].map((n) => Number(chip(n)));
+    expect(chipNumbers).toEqual([1, 1, 101]);
+    expect(chip("All")).toBe("103");
+    expect(chipNumbers.reduce((a, b) => a + b, 0)).toBe(103);
+
+    // Each heading counts its own rows, and the Pages chip is their sum.
+    // The count span is aria-hidden, so the heading's name is its title alone.
+    const heading = (name: string) => {
+      const el = screen.getByRole("heading", { name });
+      return Number(el.textContent!.replace(name, "").trim());
+    };
+    expect(screen.getAllByRole("button", { name: "Review Page merge" })).toHaveLength(44);
+    expect(heading("Pages")).toBe(44);
+    expect(heading("Pages with new sources")).toBe(49);
+    expect(heading("Source updates")).toBe(8);
+    expect(44 + 49 + 8).toBe(chipNumbers[2]);
+    // No "+" anywhere: the daemon reported the true total.
+    expect(screen.queryByText(/\d+\+/)).toBeNull();
+  });
 });

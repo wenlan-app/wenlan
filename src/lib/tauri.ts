@@ -256,6 +256,8 @@ export interface RegisteredSource {
   queued_files?: number;
   /** okf sources: files not yet handed to the queue after the last sync. */
   waiting_files?: number;
+  /** A `directory` source that is one file, not a folder. */
+  is_file?: boolean;
 }
 
 export interface SyncStats {
@@ -423,6 +425,8 @@ export async function deleteUploadedFile(path: string): Promise<void> {
 export interface IndexedFileInfo {
   source: string;
   source_id: string;
+  /** Set when a note kept as several stored sections is shown as one row: the stored ids, in reading order. */
+  section_ids?: string[];
   title: string;
   url?: string | null;
   summary?: string;
@@ -3968,6 +3972,8 @@ export interface DistillReviewResponse {
   pending: DistillPendingCluster[];
   stale_pages: DistillStalePage[];
   stale_truncated: boolean;
+  /** True number of out-of-date pages; `stale_pages` may list fewer when the daemon bounds the list. */
+  stale_total?: number | null;
   orphan_topics: DistillOrphanTopic[];
 }
 
@@ -5082,6 +5088,9 @@ export type RefinementPayload =
       action: "page_merge";
       left_page_id: string;
       right_page_id: string;
+      /** Page names, filled in by the daemon so a card needs no per-page fetch. */
+      left_title?: string | null;
+      right_title?: string | null;
       source_overlap: number;
       source_overlap_ratio: number;
     }
@@ -5093,6 +5102,7 @@ export type RefinementPayload =
   | {
       action: "page_keep_or_archive";
       page_id: string;
+      page_title?: string | null;
       source_count: number;
       allowed_actions?: Array<"accept" | "dismiss" | "pick_space">;
     }

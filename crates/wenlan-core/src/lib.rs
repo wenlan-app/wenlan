@@ -13,6 +13,7 @@ pub mod ai_memory_import;
 pub mod attachments;
 pub mod authorship;
 pub mod brief_plain;
+pub mod brief_text;
 pub mod briefing;
 pub mod browser_open;
 pub mod cache;
