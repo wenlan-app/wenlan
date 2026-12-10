@@ -43,13 +43,13 @@ const MAX_PROJECTS: usize = 5_000;
 /// Memories read in one import, at most.
 pub const MAX_MEMORIES: usize = 20_000;
 /// Safety cap on the text kept from one memory.
-pub const MAX_MEMORY_CHARS: usize = 20_000;
+pub const MAX_MEMORY_CHARS: usize = 3_000;
 /// Text of one memory put into a model prompt.
-pub const PROMPT_MEMORY_CHARS: usize = 1_500;
+pub const PROMPT_MEMORY_CHARS: usize = MAX_MEMORY_CHARS;
 /// Shorter than this is a heading or a stray word, not something known.
 const MIN_MEMORY_CHARS: usize = 20;
 /// Memories asked about in one keep call.
-pub const KEEP_BATCH: usize = 20;
+pub const KEEP_BATCH: usize = 10;
 /// Memories asked about in one match call.
 pub const MATCH_BATCH: usize = 8;
 /// Existing points and pages shown with each memory.
@@ -83,9 +83,15 @@ pub struct FoundMemory {
     /// directory with every other character turned into `-`). `None` for
     /// Codex, whose memory is not per project.
     pub project_dir: Option<PathBuf>,
+    pub cwd: Option<PathBuf>,
+    /// The project's conversations name more than one folder for it, so its
+    /// folder is not guessed, from the folders the person set up either.
+    pub cwd_unclear: bool,
     pub path: PathBuf,
     /// The memory's text, as the tool wrote it, up to [`MAX_MEMORY_CHARS`].
     pub text: String,
+    /// Whether the full, uncut text contains sensitive data.
+    pub sensitive: bool,
 }
 
 /// Every memory the two tools keep on this computer, in a stable order:
@@ -107,10 +113,23 @@ pub fn scan(roots: &TranscriptRoots) -> Vec<FoundMemory> {
             read_folder(MemoryTool::Codex, None, &memory, &mut found);
         }
     }
-    let mut seen = HashSet::new();
-    found.retain(|m| seen.insert((m.project_dir.clone(), normalized(&m.text))));
-    found.truncate(MAX_MEMORIES);
-    found
+    let mut seen: std::collections::HashMap<_, usize> = std::collections::HashMap::new();
+    let mut unique: Vec<FoundMemory> = Vec::new();
+    for m in found {
+        let key = (
+            m.tool,
+            m.cwd.clone().or_else(|| m.project_dir.clone()),
+            normalized(&m.text),
+        );
+        if let Some(&index) = seen.get(&key) {
+            unique[index].sensitive |= m.sensitive;
+        } else {
+            seen.insert(key, unique.len());
+            unique.push(m);
+        }
+    }
+    unique.truncate(MAX_MEMORIES);
+    unique
 }
 
 fn sorted_dirs(root: &Path, limit: usize) -> Vec<PathBuf> {
@@ -153,6 +172,11 @@ fn read_folder(
         .iter()
         .filter_map(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
         .collect();
+    let (project_cwd, cwd_unclear) = match project.map(claude_cwd) {
+        Some(LoggedCwd::One(cwd)) => (Some(cwd), false),
+        Some(LoggedCwd::Several) => (None, true),
+        Some(LoggedCwd::None) | None => (None, false),
+    };
     for path in files {
         let Ok(raw) = std::fs::read_to_string(&path) else {
             continue;
@@ -163,19 +187,31 @@ fn read_folder(
         // Claude Code keeps one fact per file under a short header, with
         // MEMORY.md as the index; Codex and an index hold many facts per
         // file, one per list item or paragraph.
-        let texts = if tool == MemoryTool::ClaudeCode && !index {
-            vec![one_file_memory(&raw)]
+        let items = if tool == MemoryTool::Codex {
+            codex_items(&raw, &names)
         } else {
-            split_items(&raw, &names)
+            let texts = if index {
+                split_items(&raw, &names)
+            } else {
+                topic_memories(&raw)
+            };
+            texts
+                .into_iter()
+                .map(|text| (text, project_cwd.clone()))
+                .collect()
         };
-        for text in texts {
+        for (text, cwd) in items {
+            let sensitive = looks_sensitive(&text);
             let text = cut(text.trim(), MAX_MEMORY_CHARS);
             if text.chars().count() >= MIN_MEMORY_CHARS {
                 out.push(FoundMemory {
                     tool,
                     project_dir: project.map(Path::to_path_buf),
+                    cwd,
+                    cwd_unclear,
                     path: path.clone(),
                     text,
+                    sensitive,
                 });
             }
         }
@@ -196,6 +232,231 @@ pub fn one_file_memory(raw: &str) -> String {
         Some(d) if !body.contains(&d) => format!("{d}\n{body}"),
         _ => body.to_string(),
     }
+}
+
+/// Split list-shaped topic files while keeping narrative notes together.
+pub fn topic_memories(raw: &str) -> Vec<String> {
+    let (header, body) = split_front_matter(raw);
+    let headings = body
+        .lines()
+        .filter(|line| line.trim_start().starts_with('#'))
+        .count();
+    let bullets = body
+        .lines()
+        .filter(|line| {
+            let trimmed = line.trim_start();
+            line.len() - trimmed.len() < 2
+                && (trimmed.starts_with("- ")
+                    || trimmed.starts_with("* ")
+                    || strip_numbered(trimmed).is_some())
+        })
+        .count();
+    let narrative = body.lines().any(|line| {
+        let line = line.replace(['*', '_'], "");
+        let line = line.trim().trim_start_matches('#').trim().trim();
+        line.eq_ignore_ascii_case("why")
+            || line.eq_ignore_ascii_case("how")
+            || line.to_ascii_lowercase().starts_with("why:")
+            || line.to_ascii_lowercase().starts_with("how:")
+            || line.to_ascii_lowercase().starts_with("how to apply:")
+    });
+    if narrative || bullets < 3 || headings >= 2 {
+        return vec![one_file_memory(raw)];
+    }
+    let description = header
+        .lines()
+        .find_map(|l| l.trim().strip_prefix("description:"))
+        .map(|s| s.trim().trim_matches('"'))
+        .filter(|s| !s.is_empty());
+    let first = body
+        .lines()
+        .position(|line| {
+            let trimmed = line.trim_start();
+            line.len() - trimmed.len() < 2
+                && (trimmed.starts_with("- ")
+                    || trimmed.starts_with("* ")
+                    || strip_numbered(trimmed).is_some())
+        })
+        .unwrap_or(0);
+    // Lines before the list (e.g. "Before tagging a release:") give each item
+    // its meaning, so they travel with every item, like the description.
+    let intro = body
+        .lines()
+        .take(first)
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let list = body.lines().skip(first).collect::<Vec<_>>().join("\n");
+    // The item's own words come first: they are what tells one fact from its
+    // siblings (its title, and the store's check for a repeat, read the
+    // start), and the shared context follows it.
+    split_items(&list, &HashSet::new())
+        .into_iter()
+        .map(|item| {
+            let context: Vec<&str> = description
+                .into_iter()
+                .chain((!intro.is_empty()).then_some(intro.as_str()))
+                .filter(|c| !item.contains(c))
+                .collect();
+            if context.is_empty() {
+                item
+            } else {
+                format!("{item}\n({})", context.join("; "))
+            }
+        })
+        .collect()
+}
+
+/// Whether `project` is the folder Claude Code keeps for work in `cwd`:
+/// Claude Code names it after the path, every character other than an ASCII
+/// letter or digit turned into `-`.
+pub fn is_claude_project_of(project: &Path, cwd: &Path) -> bool {
+    let cwd = cwd.to_string_lossy();
+    // A folder stored after `canonicalize` on Windows starts `\\?\`, which
+    // the folder Claude Code named was never given.
+    let cwd = cwd
+        .strip_prefix(r"\\?\UNC\")
+        .map(|rest| format!(r"\\{rest}"))
+        .unwrap_or_else(|| cwd.strip_prefix(r"\\?\").unwrap_or(&cwd).to_string());
+    let encoded: String = cwd
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect();
+    project
+        .file_name()
+        .is_some_and(|name| name == encoded.as_str())
+}
+
+/// A Claude Code project whose conversations are gone (Claude Code removes
+/// old ones) still has its memory: its folder is matched exactly against the
+/// folders the person set up (repository bindings, `spaces.toml`), never
+/// guessed. `None` unless exactly one matches.
+pub fn claude_cwd_from_known(project: &Path, known: &[PathBuf]) -> Option<PathBuf> {
+    let mut found = known
+        .iter()
+        .filter(|folder| folder.is_absolute() && is_claude_project_of(project, folder));
+    let first = found.next()?;
+    found.all(|other| other == first).then(|| first.clone())
+}
+
+/// The folder a Claude Code project's conversations were held in.
+enum LoggedCwd {
+    /// No conversation names one (none left, or none readable).
+    None,
+    One(PathBuf),
+    /// Two folders that Claude Code names the same way (`my_app` and
+    /// `my-app`): which one a memory came from is unknown.
+    Several,
+}
+
+fn claude_cwd(project: &Path) -> LoggedCwd {
+    use std::io::{BufRead, BufReader};
+    let Ok(entries) = std::fs::read_dir(project) else {
+        return LoggedCwd::None;
+    };
+    let mut files: Vec<_> = entries
+        .flatten()
+        .filter(|e| e.path().extension().is_some_and(|x| x == "jsonl"))
+        .collect();
+    files.sort_by_key(|e| std::cmp::Reverse(e.metadata().and_then(|m| m.modified()).ok()));
+    let mut cwds = HashSet::new();
+    for file in files.into_iter().take(5) {
+        let Ok(f) = std::fs::File::open(file.path()) else {
+            continue;
+        };
+        use std::io::Read;
+        for line in BufReader::new(f.take(256 * 1024))
+            .lines()
+            .take(50)
+            .flatten()
+        {
+            let Ok(value) = serde_json::from_str::<serde_json::Value>(&line) else {
+                continue;
+            };
+            let Some(cwd) = value.get("cwd").and_then(|v| v.as_str()) else {
+                continue;
+            };
+            let path = PathBuf::from(cwd);
+            if path.is_absolute() && is_claude_project_of(project, &path) {
+                cwds.insert(path);
+            }
+        }
+    }
+    match cwds.len() {
+        0 => LoggedCwd::None,
+        1 => cwds
+            .into_iter()
+            .next()
+            .map_or(LoggedCwd::None, LoggedCwd::One),
+        _ => LoggedCwd::Several,
+    }
+}
+
+fn codex_items(raw: &str, names: &HashSet<String>) -> Vec<(String, Option<PathBuf>)> {
+    let (_, body) = split_front_matter(raw);
+    // Level 0 is the part before any heading, so a `cwd:` line there counts.
+    let mut groups: Vec<(usize, Option<PathBuf>)> = vec![(0, None)];
+    let mut section = String::new();
+    let mut out = Vec::new();
+    let mut fence: Option<(char, usize)> = None;
+    let flush = |section: &mut String,
+                 groups: &[(usize, Option<PathBuf>)],
+                 out: &mut Vec<(String, Option<PathBuf>)>| {
+        let cwd = groups.iter().rev().find_map(|(_, cwd)| cwd.clone());
+        out.extend(
+            split_items(section, names)
+                .into_iter()
+                .map(|item| (item, cwd.clone())),
+        );
+        section.clear();
+    };
+    for line in body.lines() {
+        let trimmed = line.trim();
+        let marker = trimmed.chars().next().filter(|c| matches!(c, '`' | '~'));
+        let count = marker.map_or(0, |c| trimmed.chars().take_while(|x| *x == c).count());
+        if let Some((ch, len)) = fence {
+            section.push_str(line);
+            section.push('\n');
+            if marker == Some(ch) && count >= len && trimmed[count..].trim().is_empty() {
+                fence = None;
+            }
+            continue;
+        }
+        if count >= 3 {
+            fence = marker.map(|ch| (ch, count));
+            section.push_str(line);
+            section.push('\n');
+            continue;
+        }
+        let level = trimmed.chars().take_while(|c| *c == '#').count();
+        if level > 0 && trimmed.as_bytes().get(level) == Some(&b' ') {
+            flush(&mut section, &groups, &mut out);
+            while groups.last().is_some_and(|(n, _)| *n >= level) {
+                groups.pop();
+            }
+            groups.push((level, None));
+            continue;
+        }
+        let value = trimmed.strip_prefix("cwd:").map(str::trim).or_else(|| {
+            trimmed.strip_prefix("applies_to:").and_then(|s| {
+                s.split_once("cwd=")
+                    .map(|(_, rest)| rest.split([';', ',']).next().unwrap_or("").trim())
+            })
+        });
+        if let Some(value) = value {
+            flush(&mut section, &groups, &mut out);
+            let path = PathBuf::from(value.trim_matches('`').trim_matches('"'));
+            if let Some((_, cwd)) = groups.last_mut() {
+                *cwd = path.is_absolute().then_some(path);
+            }
+        } else {
+            section.push_str(line);
+            section.push('\n');
+        }
+    }
+    flush(&mut section, &groups, &mut out);
+    out
 }
 
 fn split_front_matter(raw: &str) -> (&str, &str) {
@@ -219,6 +480,8 @@ pub fn split_items(raw: &str, files_here: &HashSet<String>) -> Vec<String> {
     let (_, body) = split_front_matter(raw);
     let mut items = Vec::new();
     let mut current = String::new();
+    let mut blank = false;
+    let mut fence: Option<(char, usize)> = None;
     let flush = |current: &mut String, items: &mut Vec<String>| {
         let text = strip_task_markers(current.trim());
         if !text.is_empty() && !only_metadata(&text) && !only_points_at_a_file(&text, files_here) {
@@ -228,7 +491,36 @@ pub fn split_items(raw: &str, files_here: &HashSet<String>) -> Vec<String> {
     };
     for line in body.lines() {
         let trimmed = line.trim();
-        if trimmed.is_empty() || trimmed.starts_with('#') || is_rule(trimmed) {
+        let marker = trimmed.chars().next().filter(|c| matches!(c, '`' | '~'));
+        let count = marker.map_or(0, |c| trimmed.chars().take_while(|x| *x == c).count());
+        if let Some((ch, len)) = fence {
+            if !current.is_empty() {
+                current.push('\n');
+            }
+            current.push_str(trimmed);
+            if marker == Some(ch) && count >= len && trimmed[count..].trim().is_empty() {
+                fence = None;
+            }
+            continue;
+        }
+        if count >= 3 {
+            fence = marker.map(|ch| (ch, count));
+            if !current.is_empty() {
+                current.push('\n');
+            }
+            current.push_str(trimmed);
+            continue;
+        }
+        if trimmed.is_empty() {
+            blank = true;
+            continue;
+        }
+        let indent = line.len() - line.trim_start().len();
+        if blank && indent < 2 {
+            flush(&mut current, &mut items);
+        }
+        blank = false;
+        if trimmed.starts_with('#') || is_rule(trimmed) {
             flush(&mut current, &mut items);
             continue;
         }
@@ -276,7 +568,11 @@ fn is_rule(line: &str) -> bool {
 fn strip_numbered(line: &str) -> Option<&str> {
     let digits = line.chars().take_while(char::is_ascii_digit).count();
     (digits > 0)
-        .then(|| line[digits..].strip_prefix(". "))
+        .then(|| {
+            line[digits..]
+                .strip_prefix(". ")
+                .or_else(|| line[digits..].strip_prefix(") "))
+        })
         .flatten()
 }
 
@@ -295,9 +591,13 @@ fn cut(text: &str, max: usize) -> String {
     if text.chars().count() <= max {
         return text.to_string();
     }
-    let mut out: String = text.chars().take(max).collect();
-    out.push('…');
-    out
+    let prefix: String = text.chars().take(max).collect();
+    let last = prefix
+        .char_indices()
+        .rev()
+        .take(200)
+        .find(|(_, c)| c.is_whitespace());
+    last.map_or(prefix.clone(), |(index, _)| prefix[..index].to_string())
 }
 
 /// Text with case, spacing and punctuation set aside.
@@ -306,11 +606,12 @@ fn cut(text: &str, max: usize) -> String {
 /// another memory (the follow pass tells an edit from a new one by its file).
 pub fn memory_key(memory: &FoundMemory) -> String {
     let hash = text_hash(&memory.text);
-    let project = memory
-        .project_dir
-        .as_deref()
-        .map(|p| p.to_string_lossy().into_owned())
-        .unwrap_or_default();
+    let project = match memory.tool {
+        MemoryTool::ClaudeCode => memory.project_dir.as_deref(),
+        MemoryTool::Codex => memory.cwd.as_deref(),
+    }
+    .map(|p| p.to_string_lossy().into_owned())
+    .unwrap_or_default();
     format!("{}\t{project}\t{hash}", memory.tool.as_str())
 }
 
@@ -380,6 +681,12 @@ pub fn looks_sensitive(text: &str) -> bool {
     crate::privacy::redact_pii(text) != text || TOKENS.is_match(text)
 }
 
+/// A memory's later lines, indented under its `M<n>:` line, so a line of
+/// the memory never reads as the start of another one.
+fn indented(text: &str) -> String {
+    text.lines().collect::<Vec<_>>().join("\n    ")
+}
+
 /// The prompt that asks the six keep questions about each memory. The
 /// questions and what counts follow the conversation intake's exclusion list
 /// (what an assistant did, how it should work, where files are, problems
@@ -388,12 +695,7 @@ pub fn keep_prompt(memories: &[&str]) -> String {
     let list = memories
         .iter()
         .enumerate()
-        .map(|(i, text)| {
-            format!(
-                "M{i}: {}",
-                cut(text, PROMPT_MEMORY_CHARS).replace('\n', " ")
-            )
-        })
+        .map(|(i, text)| format!("M{i}: {}", indented(&cut(text, PROMPT_MEMORY_CHARS))))
         .collect::<Vec<_>>()
         .join("\n");
     format!(
@@ -525,7 +827,7 @@ pub fn match_prompt(items: &[MatchItem<'_>]) -> String {
     for (i, item) in items.iter().enumerate() {
         text.push_str(&format!(
             "M{i}: {}\n",
-            cut(item.memory, PROMPT_MEMORY_CHARS).replace('\n', " ")
+            indented(&cut(item.memory, PROMPT_MEMORY_CHARS))
         ));
         if item.candidates.is_empty() {
             text.push_str("  (nothing near it)\n");

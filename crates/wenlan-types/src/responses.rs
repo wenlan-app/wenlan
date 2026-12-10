@@ -1336,6 +1336,8 @@ pub struct PageDraftResponse {
 #[derive(Debug, Serialize, Deserialize)]
 pub struct MemoryDetailResponse {
     pub memory: Option<MemoryItem>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub also_from: Vec<String>,
 }
 
 /// Detailed chunk-level view of a stored memory, returned by `/api/chunks/{source_id}`.

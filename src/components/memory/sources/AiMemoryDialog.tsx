@@ -41,7 +41,9 @@ export default function AiMemoryDialog({ onClose, onPaste }: {
             ? <p>{t("sourceAccess.aiMemoryNoModel")}</p>
             : <button type="button" className="page-editor-action" data-testid="ai-memory-start" disabled={busy} onClick={() => start.mutate()}>{t(start.isPending ? "sourceAccess.aiMemoryReading" : "sourceAccess.aiMemoryStart")}</button>}
       </>}
-      {failure && <div role="alert" className="source-dialog-error">{t("sourceAccess.aiMemoryFailed")}<p>{failure}</p></div>}
+      {failure
+        ? <div role="alert" className="source-dialog-error">{t("sourceAccess.aiMemoryFailed")}<p>{failure}</p></div>
+        : following && status.data?.problem && <div role="alert" className="source-dialog-error"><p>{status.data.problem}</p></div>}
     </section>
     {onPaste && <section className="source-ai-memory" data-testid="ai-memory-cloud">
       <h3>{t("sourceAccess.aiMemoryCloud")}</h3>

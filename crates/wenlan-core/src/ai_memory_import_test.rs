@@ -9,6 +9,34 @@ fn roots(dir: &Path) -> TranscriptRoots {
     }
 }
 
+/// An absolute folder on this platform: `/work/<rel>`, or `C:\work\<rel>`
+/// where a path starting `/` is not absolute (Windows). Checked at run time,
+/// so this file stays a plain test with no platform-only code.
+fn abs(rel: &str) -> PathBuf {
+    if !Path::new("/work").is_absolute() {
+        PathBuf::from(format!(r"C:\work\{}", rel.replace('/', "\\")))
+    } else {
+        PathBuf::from(format!("/work/{rel}"))
+    }
+}
+
+/// The folder name Claude Code keeps a project's memory under.
+fn claude_name(folder: &Path) -> String {
+    folder
+        .to_string_lossy()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect()
+}
+
+/// One conversation log line held in `folder`.
+fn cwd_line(folder: &Path) -> String {
+    format!(
+        "{{\"cwd\":{}}}\n",
+        serde_json::to_string(&folder.to_string_lossy()).unwrap()
+    )
+}
+
 fn write(path: &Path, text: &str) {
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     fs::write(path, text).unwrap();
@@ -154,9 +182,9 @@ fn keep_trusts_neither_of_two_answers_for_one_memory() {
 }
 
 #[test]
-fn keep_prompt_lists_every_memory_on_one_line() {
+fn keep_prompt_preserves_every_memory() {
     let prompt = keep_prompt(&["first\nline", "second"]);
-    assert!(prompt.contains("M0: first line\n"));
+    assert!(prompt.contains("M0: first\n    line\n"));
     assert!(prompt.contains("M1: second"));
     assert!(prompt.contains("\"useful\": false"));
 }
@@ -252,8 +280,11 @@ fn a_memory_keeps_its_identity_across_files_but_not_across_words_or_tools() {
     let at = |tool, path: &str, text: &str| FoundMemory {
         tool,
         project_dir: None,
+        cwd: None,
+        cwd_unclear: false,
         path: path.into(),
         text: text.into(),
+        sensitive: false,
     };
     let a = memory_key(&at(
         MemoryTool::ClaudeCode,
@@ -295,7 +326,7 @@ fn only_a_tool_whose_memory_folder_is_here_counts_as_present() {
 }
 
 #[test]
-fn scan_keeps_a_long_claude_code_memory_whole_and_the_prompt_cuts_it() {
+fn scan_caps_a_long_memory_once_and_prompt_keeps_it() {
     let tmp = tempfile::tempdir().unwrap();
     let memory = tmp.path().join(".claude/projects/p/memory");
     let body = "The release queue lands pull requests one at a time. ".repeat(60);
@@ -307,14 +338,17 @@ fn scan_keeps_a_long_claude_code_memory_whole_and_the_prompt_cuts_it() {
     let found = scan(&roots(tmp.path()));
     assert_eq!(found.len(), 1);
     let text = &found[0].text;
-    assert!(text.chars().count() > 3_000);
+    // Cut back to a word boundary at or before the cap, so no token is split.
+    let n = text.chars().count();
+    assert!(n <= 3_000 && n > 2_900, "{n}");
+    assert!(!text.ends_with(' '));
     assert!(!text.contains('…'));
-    assert_eq!(text.as_str(), body.trim());
+    assert!(body.starts_with(text));
 
     let prompt = keep_prompt(&[text.as_str()]);
     let line = prompt.lines().find(|l| l.starts_with("M0: ")).unwrap();
     assert!(line.chars().count() <= PROMPT_MEMORY_CHARS + 10);
-    assert!(line.ends_with('…'));
+    assert_eq!(line.strip_prefix("M0: "), Some(text.as_str()));
 }
 
 #[test]
@@ -354,4 +388,252 @@ fn split_items_strips_trailing_task_markers() {
             "Keep [Task 3] markers that are not at the end intact.",
         ]
     );
+}
+
+#[test]
+fn topic_lists_split_but_narratives_stay_together() {
+    let list = "---\ndescription: Storage lessons\n---\n- First fact has enough detail.\n  Continued here.\n- Second fact has enough detail.\n- Third fact has enough detail.\n";
+    let parts = topic_memories(list);
+    assert_eq!(parts.len(), 3);
+    assert_eq!(
+        parts[0],
+        "First fact has enough detail.\nContinued here.\n(Storage lessons)"
+    );
+    assert_eq!(
+        topic_memories(&format!("{list}\n**Why:** context")).len(),
+        1
+    );
+    assert_eq!(
+        topic_memories(&format!("# One\n{list}\n# Two\nmore")).len(),
+        1
+    );
+    assert_eq!(
+        topic_memories("- Only one sufficiently long fact.\n- Another sufficiently long fact.")
+            .len(),
+        1
+    );
+}
+
+#[test]
+fn scan_tracks_cwd_per_heading_and_validates_claude_project() {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = abs("repo");
+    let project = tmp.path().join(".claude/projects").join(claude_name(&repo));
+    write(
+        &project.join("memory/one.md"),
+        "A sufficiently long project memory.",
+    );
+    write(
+        &project.join("one.jsonl"),
+        &format!("{}{}", cwd_line(&abs("wrong/elsewhere")), cwd_line(&repo)),
+    );
+    let (first, second) = (abs("first"), abs("second"));
+    write(&tmp.path().join(".codex/memories/MEMORY.md"), &format!("# First\ncwd: {}\n- A sufficiently long first fact.\n## Child\n- A sufficiently long child fact.\n# Second\napplies_to: cwd={}\n- A sufficiently long second fact.\n# No folder\n- A sufficiently long third fact.\n", first.display(), second.display()));
+    let found = scan(&roots(tmp.path()));
+    assert_eq!(found[0].cwd.as_deref(), Some(repo.as_path()));
+    assert!(!found[0].cwd_unclear);
+    assert_eq!(found[1].cwd.as_deref(), Some(first.as_path()));
+    assert_eq!(found[2].cwd.as_deref(), Some(first.as_path()));
+    assert_eq!(found[3].cwd.as_deref(), Some(second.as_path()));
+    assert_eq!(found[4].cwd, None);
+}
+
+#[test]
+fn full_stored_memory_is_in_both_prompts() {
+    let tmp = tempfile::tempdir().unwrap();
+    let text = format!("{} END", "word ".repeat(1000));
+    write(
+        &tmp.path().join(".codex/memories/MEMORY.md"),
+        &format!("- {text}"),
+    );
+    let found = scan(&roots(tmp.path()));
+    let stored = &found[0].text;
+    assert!(stored.chars().count() <= MAX_MEMORY_CHARS);
+    assert!(keep_prompt(&[stored]).contains(stored));
+    assert!(match_prompt(&[MatchItem {
+        memory: stored,
+        candidates: &[]
+    }])
+    .contains(stored));
+    assert_eq!(KEEP_BATCH, 10);
+}
+
+#[test]
+fn sensitive_list_item_does_not_hide_safe_siblings() {
+    let parts = topic_memories("---\ndescription: Deployment notes\n---\n- The deployment uses a staged queue.\n- Token ghp_abcdefghijklmnopqrstuvwxyz0123456789 is private.\n- Rollbacks keep the previous build available.\n");
+    assert_eq!(parts.len(), 3);
+    assert!(!looks_sensitive(&parts[0]));
+    assert!(looks_sensitive(&parts[1]));
+    assert!(!looks_sensitive(&parts[2]));
+}
+
+#[test]
+fn fenced_codex_metadata_does_not_change_group() {
+    let personal = abs("personal");
+    let items = codex_items(&format!("# Personal\ncwd: {}\n```\ncwd: {}\n# Fake heading\n```\n- A sufficiently long personal fact.\n", personal.display(), abs("team").display()), &HashSet::new());
+    assert!(items
+        .iter()
+        .any(|(text, cwd)| text.contains("personal fact")
+            && cwd.as_deref() == Some(personal.as_path())));
+}
+
+#[test]
+fn ambiguous_claude_project_has_no_cwd() {
+    let tmp = tempfile::tempdir().unwrap();
+    let project = tmp
+        .path()
+        .join(".claude/projects")
+        .join(claude_name(&abs("a-b")));
+    write(&project.join("one.jsonl"), &cwd_line(&abs("a-b")));
+    write(&project.join("two.jsonl"), &cwd_line(&abs("a/b")));
+    write(
+        &project.join("memory/one.md"),
+        "A sufficiently long project memory.",
+    );
+    assert!(matches!(claude_cwd(&project), LoggedCwd::Several));
+    let found = scan(&roots(tmp.path()));
+    assert_eq!(found[0].cwd, None);
+    assert!(found[0].cwd_unclear);
+}
+
+#[test]
+fn cut_removes_partial_token_and_scan_flags_secret_beyond_cap() {
+    let token = "ghp_abcdefghijklmnopqrstuvwxyz0123456789";
+    let text = format!("{} {token}", "a".repeat(MAX_MEMORY_CHARS - 10));
+    assert!(!cut(&text, MAX_MEMORY_CHARS).contains("ghp_"));
+    let tmp = tempfile::tempdir().unwrap();
+    write(
+        &tmp.path().join(".codex/memories/MEMORY.md"),
+        &format!("- {} {token}", "word ".repeat(700)),
+    );
+    let found = scan(&roots(tmp.path()));
+    assert!(found[0].sensitive);
+    assert!(!found[0].text.contains(token));
+}
+
+#[test]
+fn numbered_topics_and_nested_items_are_split_correctly() {
+    let parts = topic_memories("1) First sufficiently long fact.\n\n  - Nested detail stays here.\n2) Second sufficiently long fact.\n3) Third sufficiently long fact.\n");
+    assert_eq!(parts.len(), 3);
+    assert!(parts[0].contains("Nested detail"));
+    for marker in ["**How to apply:** context", "_Why:_ context"] {
+        assert_eq!(
+            topic_memories(&format!(
+                "- First long fact.\n- Second long fact.\n- Third long fact.\n{marker}"
+            ))
+            .len(),
+            1
+        );
+    }
+}
+
+#[test]
+fn claude_key_is_stable_when_transcript_disappears() {
+    let mut item = FoundMemory {
+        tool: MemoryTool::ClaudeCode,
+        project_dir: Some("/encoded/project".into()),
+        cwd: Some("/work/project".into()),
+        cwd_unclear: false,
+        path: "a.md".into(),
+        text: "A sufficiently long memory.".into(),
+        sensitive: false,
+    };
+    let key = memory_key(&item);
+    item.cwd = None;
+    assert_eq!(key, memory_key(&item));
+}
+
+#[test]
+fn scan_preserves_same_fact_from_both_tools() {
+    let tmp = tempfile::tempdir().unwrap();
+    let fact = "A sufficiently long shared memory fact.";
+    let repo = abs("repo");
+    let project = tmp.path().join(".claude/projects").join(claude_name(&repo));
+    write(&project.join("memory/a.md"), fact);
+    write(&project.join("one.jsonl"), &cwd_line(&repo));
+    write(
+        &tmp.path().join(".codex/memories/MEMORY.md"),
+        &format!("# Project\ncwd: {}\n{fact}", repo.display()),
+    );
+    let found = scan(&roots(tmp.path()));
+    assert_eq!(found.len(), 2);
+    assert_ne!(found[0].tool, found[1].tool);
+}
+
+#[test]
+fn codex_cwd_stops_at_a_separator_and_counts_before_any_heading() {
+    let tmp = tempfile::tempdir().unwrap();
+    write(
+        &tmp.path().join(".codex/memories/MEMORY.md"),
+        &format!(
+            "cwd: {}\n- A sufficiently long root fact.\n# Tagged\napplies_to: cwd={}; reuse_rule=same folder\n- A sufficiently long tagged fact.\n",
+            abs("root").display(),
+            abs("my repo").display()
+        ),
+    );
+    let found = scan(&roots(tmp.path()));
+    assert_eq!(found[0].cwd, Some(abs("root")));
+    assert_eq!(found[1].cwd, Some(abs("my repo")));
+}
+
+#[test]
+fn topic_list_items_keep_the_lines_that_introduce_them() {
+    let parts = topic_memories(
+        "Before tagging a release:\n- Run the whole release check first.\n- Write the notes from the merged changes.\n- Wait for the signed build to finish.\n",
+    );
+    assert_eq!(parts.len(), 3);
+    assert!(parts
+        .iter()
+        .all(|part| part.ends_with("\n(Before tagging a release:)")));
+    // Each item's own words come first, so siblings never share a start.
+    assert!(parts[0].starts_with("Run the whole release check"));
+}
+
+#[test]
+fn claude_project_without_conversations_matches_a_known_folder_exactly() {
+    let projects = Path::new("claude-projects");
+    let project = projects.join(claude_name(&abs("repo")));
+    let known = vec![abs("repo"), abs("other")];
+    assert_eq!(claude_cwd_from_known(&project, &known), Some(abs("repo")));
+    // Two different folders that encode the same way pick nothing.
+    let project = projects.join(claude_name(&abs("my-repo")));
+    let ambiguous = vec![abs("my-repo"), abs("my/repo")];
+    assert_eq!(claude_cwd_from_known(&project, &ambiguous), None);
+    assert_eq!(claude_cwd_from_known(&project, &[]), None);
+}
+
+#[test]
+fn a_windows_canonical_folder_matches_the_claude_project_it_names() {
+    let project = Path::new("C--Users-me-work-repo");
+    assert!(is_claude_project_of(
+        project,
+        Path::new(r"\\?\C:\Users\me\work\repo")
+    ));
+    assert!(is_claude_project_of(
+        project,
+        Path::new(r"C:\Users\me\work\repo")
+    ));
+    assert!(is_claude_project_of(
+        Path::new("--srv-share-repo"),
+        Path::new(r"\\?\UNC\srv\share\repo")
+    ));
+}
+
+#[test]
+fn a_heading_before_a_topic_list_is_not_copied_into_each_item() {
+    let parts = topic_memories(
+        "# Release\nBefore tagging a release:\n- Run the whole release check first.\n- Write the notes from the merged changes.\n- Wait for the signed build to finish.\n",
+    );
+    assert!(parts.iter().all(|part| !part.contains("# Release")));
+    assert!(parts
+        .iter()
+        .all(|part| part.ends_with("\n(Before tagging a release:)")));
+    // Each item's own words come first, so siblings never share a start.
+    assert!(parts[0].starts_with("Run the whole release check"));
+}
+
+#[test]
+fn a_memory_line_in_a_prompt_never_starts_a_new_memory() {
+    let prompt = keep_prompt(&["First line of one memory.\nM3: looks like another"]);
+    assert!(prompt.contains("M0: First line of one memory.\n    M3: looks like another"));
 }
