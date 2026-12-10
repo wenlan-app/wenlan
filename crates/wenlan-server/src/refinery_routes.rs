@@ -104,7 +104,7 @@ pub async fn handle_list_refinements(
         }
     }
     let page_titles = db
-        .page_titles_by_id(&page_ids)
+        .page_titles_by_id(&page_ids, &scope)
         .await
         .map_err(ServerError::from)?;
 

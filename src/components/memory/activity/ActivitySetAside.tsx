@@ -4,8 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { listSetAsideMaterial, releaseSetAsideMaterial, type SetAsideGroup } from "../../../lib/tauri";
 import { useActivity } from "../../../lib/useActivity";
-import { Button } from "../settings/primitives";
-import { NoModelLine, noModelUsable } from "./ActivityNow";
+import { knownState } from "../../../lib/activitySentence";
 import "./activityDiscoveries.css";
 
 export const SET_ASIDE_QUERY_KEY = ["steep", "setAside"] as const;
@@ -90,14 +89,17 @@ function ReasonSection({ reason, groups, legacy, canRetry }: { reason: string; g
  * item again when it changes, and "Try again" gives it back now. Absent when
  * nothing is set aside.
  */
-export default function ActivitySetAside({ onOpenIntelligence }: { readonly onOpenIntelligence?: () => void }) {
+export default function ActivitySetAside() {
   const { t } = useTranslation();
   // An older daemon without the route reads as none.
   const setAside = useQuery({ queryKey: SET_ASIDE_QUERY_KEY, queryFn: listSetAsideMaterial, refetchInterval: 60_000, retry: false });
   const activity = useActivity();
-  // Same test ActivityNow uses; while it is unknown the buttons stay.
-  const canRetry = !activity.data || noModelUsable(activity.data) === "none";
-  const down = activity.data ? noModelUsable(activity.data) === "down" : false;
+  // The page writer is the synthesis route (the same resolver Automatic's new
+  // page step uses, available only when its model is). Without one, Try again
+  // cannot write anything; Activity's "Now" already says why and links to
+  // settings, so nothing is repeated here. Unknown or on demand: buttons stay.
+  const canRetry = !activity.data || activity.data.state === "off" || knownState(activity.data) === undefined
+    || activity.data.synthesis.available;
   const all = (setAside.data?.groups ?? []).filter((group) => group.items.length > 0);
   if (all.length === 0) return null;
   const legacy = all.filter((group) => !group.name.trim());
@@ -110,12 +112,6 @@ export default function ActivitySetAside({ onOpenIntelligence }: { readonly onOp
       <h2 id="mem-activity-set-aside-title" className="mem-activity-section-title">{t("activitySetAside.title")}</h2>
       <div className="mem-activity-discoveries-body">
         <p className="mem-activity-discovery-hint">{t("activitySetAside.hint")}</p>
-        {!canRetry && (
-          <div data-testid="activity-set-aside-no-model">
-            <NoModelLine down={down} />
-            {onOpenIntelligence && <Button type="button" variant="secondary" size="sm" onClick={onOpenIntelligence}>{t("activityStatus.openSettings")}</Button>}
-          </div>
-        )}
         {[...reasons].map(([reason, groups]) => <ReasonSection key={reason} reason={reason} groups={groups} legacy={false} canRetry={canRetry} />)}
         {legacy.length > 0 && <ReasonSection reason="other" groups={legacy} legacy canRetry={canRetry} />}
       </div>

@@ -61,4 +61,33 @@ describe("real-data-copy.sh", () => {
     ]);
     for (const dir of dataDirs) expect(read(join(dir, "memorydb/origin_memory.db"))[0]).toBe(id);
   });
+
+  it.skipIf(spawnSync("rsync", ["--version"]).error !== undefined)("says loudly when the database refuses the indexed file id rewrite", () => {
+    const home = mkdtempSync(join(tmpdir(), "real-copy-"));
+    homes.push(home);
+    const posixHome = home.replace(/\\/g, "/");
+    const dataDirs = [join(home, ".local/share/wenlan"), join(home, "Library/Application Support/wenlan")];
+    for (const dir of dataDirs) mkdirSync(join(dir, "memorydb"), { recursive: true });
+    mkdirSync(join(home, ".wenlan/specs"), { recursive: true });
+    const oldPath = `${posixHome}/.wenlan/specs/plan.md`;
+    writeFileSync(oldPath, "# Plan\n");
+    for (const dir of dataDirs) {
+      writeFileSync(join(dir, "config.json"), JSON.stringify({ sources: [{ id: "directory-plan", source_type: "directory", path: oldPath }] }));
+      // Stock sqlite3 cannot build the real vector index, so a trigger stands
+      // in for the way it refuses to update a row of the memories table.
+      const make = spawnSync("python3", ["-c", [
+        "import sqlite3,sys",
+        "c=sqlite3.connect(sys.argv[1])",
+        "c.execute('create table memories (id text, source text, source_id text)')",
+        "c.execute(\"create trigger no_update before update on memories begin select raise(abort, 'vector index refused the update'); end\")",
+        "c.execute('insert into memories values (?,?,?)',('a','memory',sys.argv[2]))",
+        "c.commit()",
+      ].join("\n"), join(dir, "memorydb/origin_memory.db"), `directory-plan::${oldPath}`], { encoding: "utf8" });
+      expect(make.status).toBe(0);
+    }
+    const dest = join(home, "copies");
+    const run = spawnSync(TEST_BASH, [SCRIPT, "--dest", dest], { cwd: home, env: { ...process.env, HOME: posixHome, WENLAN_REAL_COPY_MIN_FREE_GB: "0" }, encoding: "utf8", timeout: 60_000 });
+    expect(run.status, run.stderr).toBe(0);
+    expect(`${run.stdout}${run.stderr}`).toMatch(/indexed file ids NOT rewritten.*vector index refused the update/);
+  });
 });

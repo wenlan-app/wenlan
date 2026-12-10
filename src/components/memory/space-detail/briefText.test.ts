@@ -17,6 +17,13 @@ describe("readableBriefText", () => {
     "The worktree re-sync works.",
     "Check session #3 notes.",
     "Work on branch out of date code.",
+    "Works on (macOS/Windows) now.",
+    "Needs (read/write) access.",
+    "Fix (and/or) logic.",
+    "Fix the (head of line) block.",
+    "Turn on (branch protection) today.",
+    "Saved (session notes) for later.",
+    "Talked in session 2 about it.",
   ])("leaves normal text alone: %s", (text) => expect(r(text)).toBe(text));
 
   it("removes names that look like ids", () => {

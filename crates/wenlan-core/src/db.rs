@@ -668,10 +668,11 @@ pub fn entity_shadow_page_guard_message(entity_name: &str) -> String {
     format!("This page belongs to the entity '{entity_name}'. Archive or delete it from Entities")
 }
 
-/// How many entities one bulk archive/restore transaction covers.
 /// How many out-of-date pages `/api/distill` lists. Review shows every one it
 /// counts, so this is a safety bound, not a page size (a real library had 49).
 pub const STALE_PAGES_LIST_CAP: usize = 200;
+
+/// How many entities one bulk archive/restore transaction covers.
 const ENTITY_BULK_CHUNK: usize = 500;
 
 /// How many ids one selection-resolution statement binds, kept well under
@@ -55281,10 +55282,12 @@ impl MemoryDB {
     }
 
     /// Names of the given pages (id to title), for lists that show page names
-    /// without fetching each page. Pages without a title are left out.
+    /// without fetching each page. Pages without a title are left out, and so
+    /// are entity shadow pages, archived pages and pages outside `scope`.
     pub async fn page_titles_by_id(
         &self,
         ids: &[String],
+        scope: &crate::read_scope::ReadScope,
     ) -> Result<std::collections::HashMap<String, String>, WenlanError> {
         let mut titles = std::collections::HashMap::new();
         if ids.is_empty() {
@@ -55293,7 +55296,10 @@ impl MemoryDB {
         let conn = self.conn.lock().await;
         for chunk in ids.chunks(200) {
             let placeholders = chunk.iter().map(|_| "?").collect::<Vec<_>>().join(",");
-            let sql = format!("SELECT id, title FROM pages WHERE id IN ({placeholders})");
+            let sql = format!(
+                "SELECT id, title, workspace FROM pages WHERE id IN ({placeholders}) \
+                 AND kind != 'entity' AND status = 'active'"
+            );
             let values = chunk.iter().cloned().map(libsql::Value::Text);
             let mut rows = conn
                 .query(&sql, libsql::params_from_iter(values))
@@ -55306,7 +55312,8 @@ impl MemoryDB {
             {
                 let id = row.get::<String>(0).unwrap_or_default();
                 let title = row.get::<String>(1).unwrap_or_default();
-                if !title.trim().is_empty() {
+                let space = row.get::<Option<String>>(2).unwrap_or(None);
+                if !title.trim().is_empty() && scope.matches(space.as_deref()) {
                     titles.insert(id, title);
                 }
             }

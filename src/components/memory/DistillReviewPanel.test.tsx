@@ -258,7 +258,7 @@ describe("DistillReviewPanel", () => {
     expect(await screen.findByText("Retrieval Pipeline")).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Pages with new sources" })).toBeInTheDocument();
     expect(screen.getByText("Retrieval Pipeline")).toBeInTheDocument();
-    expect(screen.getByText(/first 10 out-of-date pages/i)).toBeInTheDocument();
+    expect(screen.getByText(/not all out-of-date pages are listed/i)).toBeInTheDocument();
     expect(screen.getByText(/Background discoveries are available in Activity/)).toBeInTheDocument();
     expect(screen.queryByText("Vector clocks")).toBeNull();
     expect(screen.queryByRole("heading", { name: "New page candidates" })).toBeNull();

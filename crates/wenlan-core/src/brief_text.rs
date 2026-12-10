@@ -15,8 +15,9 @@ fn re(pattern: &str) -> Regex {
 static UUID: LazyLock<Regex> =
     LazyLock::new(|| re(r"(?i)\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b"));
 static PAREN: LazyLock<Regex> = LazyLock::new(|| re(r"\(([^()]*)\)"));
-static PART_KEYWORD: LazyLock<Regex> =
-    LazyLock::new(|| re(r"(?i)^(?:on\s+|in\s+)?(?:branch|worktree|session|head|commit)\b"));
+static PART_KEYWORD: LazyLock<Regex> = LazyLock::new(|| {
+    re(r"(?i)^(?:on\s+|in\s+)?(?:branch|worktree|session|head|commit)[:\s]+(\S+)")
+});
 static PART_SLASH_NAME: LazyLock<Regex> = LazyLock::new(|| re(r"^[\w.@-]+/[\w./@-]+$"));
 static PART_PATH: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:~|[A-Za-z]:)?[\\/]"));
 static PATH: LazyLock<Regex> = LazyLock::new(|| {
@@ -29,6 +30,12 @@ static KEYWORD_NAME: LazyLock<Regex> = LazyLock::new(|| {
 });
 static SESSION_NAME: LazyLock<Regex> =
     LazyLock::new(|| re(r"(?i)\s*\bsession[:\s]+(?:`[^`]+`|([\w.@-]*\d[\w.@-]*))"));
+static PUNCT_AFTER_OPEN: LazyLock<Regex> = LazyLock::new(|| re(r"\(\s*[,;]\s*"));
+static PUNCT_BEFORE_CLOSE: LazyLock<Regex> = LazyLock::new(|| re(r"\s*[,;]\s*\)"));
+static SPACE_BEFORE_PUNCT: LazyLock<Regex> = LazyLock::new(|| re(r"\s+([,.;:)])"));
+static REPEATED_PUNCT: LazyLock<Regex> = LazyLock::new(|| re(r"([,;])(?:\s*[,;])+"));
+static LEADING_PUNCT: LazyLock<Regex> = LazyLock::new(|| re(r"^[\s,;:.-]+"));
+static TRAILING_PUNCT: LazyLock<Regex> = LazyLock::new(|| re(r"[\s,;:]+$"));
 static HEX: LazyLock<Regex> =
     LazyLock::new(|| re(r"(?i)\b(?:(?:head|commit)\s+)?[0-9a-f]{7,40}\b"));
 static PR_NUMBER: LazyLock<Regex> =
@@ -48,11 +55,44 @@ fn looks_like_name(name: &str) -> bool {
         .any(|c| c.is_ascii_digit() || matches!(c, '/' | '_' | '-' | '@'))
 }
 
+/// A keyword's name that is a reference, not a word or a bare number.
+fn looks_like_ref_name(name: &str) -> bool {
+    !name.chars().all(|c| c.is_ascii_digit())
+        && name
+            .chars()
+            .any(|c| c.is_ascii_digit() || matches!(c, '/' | '-' | '_'))
+}
+
+/// "owner/name" that is a reference, not a pair of words ("macOS/Windows",
+/// "read/write", "and/or"): a segment has a digit, "-" or "_", or there are
+/// two or more slashes.
+fn looks_like_slash_ref(part: &str) -> bool {
+    if !PART_SLASH_NAME.is_match(part) {
+        return false;
+    }
+    let segments: Vec<&str> = part.split('/').collect();
+    if segments.len() > 2 {
+        return true;
+    }
+    if segments
+        .iter()
+        .all(|s| s.chars().all(|c| c.is_ascii_digit()))
+    {
+        return false;
+    }
+    segments.iter().any(|s| {
+        s.chars()
+            .any(|c| c.is_ascii_digit() || matches!(c, '-' | '_'))
+    })
+}
+
 fn is_id_part(part: &str) -> bool {
     let part = part.trim();
-    PART_KEYWORD.is_match(part)
+    PART_KEYWORD
+        .captures(part)
+        .is_some_and(|caps| looks_like_ref_name(&caps[1]))
         || PART_PATH.is_match(part)
-        || PART_SLASH_NAME.is_match(part)
+        || looks_like_slash_ref(part)
         || is_hex_id(part)
         || part.starts_with('#')
 }
@@ -92,7 +132,13 @@ pub fn clean(text: &str) -> String {
             None => String::new(),
         })
         .into_owned();
-    out = SESSION_NAME.replace_all(&out, "").into_owned();
+    out = SESSION_NAME
+        .replace_all(&out, |caps: &Captures| match caps.get(1) {
+            // "session 2" is prose; "session abc-12" is an id.
+            Some(name) if !looks_like_ref_name(name.as_str()) => caps[0].to_string(),
+            _ => String::new(),
+        })
+        .into_owned();
     out = HEX
         .replace_all(&out, |caps: &Captures| {
             let word = caps[0].split_whitespace().last().unwrap_or("");
@@ -107,12 +153,12 @@ pub fn clean(text: &str) -> String {
     out = EMPTY_PAREN.replace_all(&out, "").into_owned();
     // Punctuation the removals left behind.
     let out = out.split_whitespace().collect::<Vec<_>>().join(" ");
-    let out = re(r"\(\s*[,;]\s*").replace_all(&out, "(");
-    let out = re(r"\s*[,;]\s*\)").replace_all(&out, ")");
-    let out = re(r"\s+([,.;:)])").replace_all(&out, "$1");
-    let out = re(r"([,;])(?:\s*[,;])+").replace_all(&out, "$1");
-    let out = re(r"^[\s,;:.-]+").replace_all(&out, "");
-    let out = re(r"[\s,;:]+$").replace_all(&out, "");
+    let out = PUNCT_AFTER_OPEN.replace_all(&out, "(");
+    let out = PUNCT_BEFORE_CLOSE.replace_all(&out, ")");
+    let out = SPACE_BEFORE_PUNCT.replace_all(&out, "$1");
+    let out = REPEATED_PUNCT.replace_all(&out, "$1");
+    let out = LEADING_PUNCT.replace_all(&out, "");
+    let out = TRAILING_PUNCT.replace_all(&out, "");
     out.into_owned()
 }
 
@@ -197,6 +243,22 @@ mod tests {
             clean("Session 0b1c2d3e-0000-4000-8000-123456789abc ended"),
             "Session ended"
         );
+    }
+
+    #[test]
+    fn bracketed_prose_stays() {
+        for text in [
+            "Works on (macOS/Windows) now",
+            "Needs (read/write) access",
+            "Fix (and/or) logic",
+            "Fix the (head of line) block",
+            "Turn on (branch protection) today",
+            "Saved (session notes) for later",
+            "Talked in session 2 about it",
+        ] {
+            assert_eq!(clean(text), text, "{text}");
+        }
+        assert_eq!(clean("Done (7xuanlu/low-disk-stop, head 16e25880)"), "Done");
     }
 
     #[test]

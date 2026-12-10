@@ -14,10 +14,6 @@ vi.mock("../../../lib/tauri", async (importOriginal) => ({
 }));
 const activityMock = vi.hoisted(() => ({ value: undefined as unknown }));
 vi.mock("../../../lib/useActivity", () => ({ useActivity: () => ({ data: activityMock.value }), ACTIVITY_QUERY_KEY: ["activity"] }));
-vi.mock("./ActivityNow", () => ({
-  noModelUsable: (a: { none?: boolean }) => (a.none ? "unset" : "none"),
-  NoModelLine: () => <p>Pages wait for an AI model.</p>,
-}));
 
 const now = Math.floor(Date.now() / 1000);
 
@@ -134,16 +130,23 @@ describe("ActivitySetAside", () => {
     expect(within(rows[1]).getByRole("button", { name: "Try again" })).toBeEnabled();
   });
 
-  it("shows no Try again buttons when no model can write pages, and points to settings", async () => {
-    activityMock.value = { none: true };
+  it("hides Try again, and says nothing more, when no model can write pages", async () => {
+    activityMock.value = { state: "up_to_date", synthesis: { available: false }, everyday: { available: true } };
     vi.mocked(listSetAsideMaterial).mockResolvedValue(realShape());
-    const onOpen = vi.fn();
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    render(<QueryClientProvider client={client}><ActivitySetAside onOpenIntelligence={onOpen} /></QueryClientProvider>);
+    render(<QueryClientProvider client={client}><ActivitySetAside /></QueryClientProvider>);
     await screen.findAllByTestId("activity-set-aside-row");
     expect(screen.queryByRole("button", { name: /Try/ })).toBeNull();
-    expect(screen.getByTestId("activity-set-aside-no-model")).toHaveTextContent("wait for an AI model");
-    fireEvent.click(screen.getByRole("button", { name: "Open settings" }));
-    expect(onOpen).toHaveBeenCalled();
+    expect(screen.queryByTestId("activity-set-aside-no-model")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Open settings" })).toBeNull();
+  });
+
+  it("keeps Try again when the page writer is ready even if everyday is not", async () => {
+    activityMock.value = { state: "up_to_date", synthesis: { available: true }, everyday: { available: false } };
+    vi.mocked(listSetAsideMaterial).mockResolvedValue(realShape());
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<QueryClientProvider client={client}><ActivitySetAside /></QueryClientProvider>);
+    await screen.findAllByTestId("activity-set-aside-row");
+    expect(screen.getAllByRole("button", { name: "Try again" }).length).toBeGreaterThan(0);
   });
 });

@@ -51,15 +51,20 @@ export function SourceDocumentReader({ file, space, onReady, onRegisterFlush, fr
   const zoteroReaderKey = JSON.stringify([file.source_id, space ?? null]);
   const [zoteroJump, setZoteroJump] = useState<{ readerKey: string; target: ZoteroAnnotationTarget } | null>(null);
   const chunks = useQuery({
-    queryKey: ["sourceDocument", space ?? null, source, file.source_id],
-    queryFn: () => space === undefined ? getChunks(source, file.source_id) : getChunks(source, file.source_id, space),
+    queryKey: ["sourceDocument", space ?? null, source, file.source_id, file.section_ids ?? null],
+    queryFn: async () => {
+      // A note kept as several sections reads as all of them, in order.
+      const ids = file.section_ids?.length ? file.section_ids : [file.source_id];
+      const parts = await Promise.all(ids.map((id) => space === undefined ? getChunks(source, id) : getChunks(source, id, space)));
+      return parts.flatMap((chunks) => [...chunks].sort((a, b) => a.chunk_index - b.chunk_index));
+    },
     enabled: !isWebpage,
     retry: false,
   });
   useEffect(() => { if (!isWebpage && !chunks.isPending) onReady?.(); }, [isWebpage, chunks.isPending, onReady]);
   const originalUrl = isZotero ? null : safeOriginalUrl(file);
   const app = isWebpage ? getSourceAppFromUrl(originalUrl) : null;
-  const content = [...(chunks.data ?? [])].sort((a, b) => a.chunk_index - b.chunk_index).map((chunk) => chunk.content).join("\n\n");
+  const content = (chunks.data ?? []).map((chunk) => chunk.content).join("\n\n");
 
   return <div className={`source-document-reader${frame ? " reading-document-frame" : ""}`}>
     <SourceLifecycleNotice source={source} sourceId={file.source_id} space={space ?? file.space ?? undefined} />

@@ -583,8 +583,8 @@ export default function DistillReviewPanel({
   // Stale pages still offer a real refresh decision. Candidate/topic rows
   // remain in the distill result for Activity and never enter this sequence.
   const actionableItems = [...decisionItems, ...stalePageItems];
-  // Out-of-date pages the daemon counted but did not list (its list stops at
-  // 10). Only when the total is unknown does the count stay open with a "+".
+  // Out-of-date pages the daemon counted but did not list (it bounds its
+  // list). Only when the total is unknown does the count stay open with a "+".
   const staleUnlisted =
     lastResult?.stale_truncated === true && lastResult.stale_total != null
       ? Math.max(0, lastResult.stale_total - lastResult.stale_pages.length)

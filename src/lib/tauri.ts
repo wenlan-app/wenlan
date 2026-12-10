@@ -425,6 +425,8 @@ export async function deleteUploadedFile(path: string): Promise<void> {
 export interface IndexedFileInfo {
   source: string;
   source_id: string;
+  /** Set when a note kept as several stored sections is shown as one row: the stored ids, in reading order. */
+  section_ids?: string[];
   title: string;
   url?: string | null;
   summary?: string;
@@ -3970,7 +3972,7 @@ export interface DistillReviewResponse {
   pending: DistillPendingCluster[];
   stale_pages: DistillStalePage[];
   stale_truncated: boolean;
-  /** True number of out-of-date pages; `stale_pages` lists at most 10 of them. */
+  /** True number of out-of-date pages; `stale_pages` may list fewer when the daemon bounds the list. */
   stale_total?: number | null;
   orphan_topics: DistillOrphanTopic[];
 }

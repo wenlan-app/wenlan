@@ -290,6 +290,8 @@ if os.path.exists(cfg_path):
     # path, or the copy cannot tell a source's files from other rows. This opens
     # only the copy's own database file, never the real one.
     db_file = os.path.join(data, "memorydb", "origin_memory.db")
+    if moved_sources and not os.path.exists(db_file):
+        note("  indexed file ids NOT rewritten: the copy has no database file")
     if moved_sources and os.path.exists(db_file):
         if os.path.realpath(db_file) == os.path.realpath(os.path.join(real_data, "memorydb", "origin_memory.db")):
             note("  indexed file ids NOT rewritten: the copy shares its database file with the real one")
@@ -308,8 +310,17 @@ if os.path.exists(cfg_path):
                     rows += cur.rowcount
                 con.commit(); con.close()
                 note(f"indexed file ids rewritten to the copy's paths: {rows}")
+                if rows == 0:
+                    note("  indexed file ids NOT rewritten: no row named a moved source's path")
             except sqlite3.Error as e:
-                note(f"  indexed file ids NOT rewritten: {e}")
+                # The memories table can carry a vector index (libsql_vector_idx)
+                # that stock sqlite3 may refuse to update through. Say so: the
+                # copy's indexed files would not match its folders.
+                try:
+                    con.rollback(); con.close()
+                except Exception:
+                    pass
+                note(f"  indexed file ids NOT rewritten (database refused the update, nothing changed): {e}")
 
 # Anything left that still names the real Wenlan data or pages.
 left = []

@@ -11,14 +11,34 @@ function shortPath(path: string): string {
 }
 
 const HEX_ID = /^(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}$/i;
-const ID_PART = /^(?:(?:on|in)\s+)?(?:branch|worktree|session|head|commit)\b|^[\w.@-]+\/[\w./@-]+$|^#/i;
+const KEYWORD_PART = /^(?:(?:on|in)\s+)?(?:branch|worktree|session|head|commit)[:\s]+(\S+)/i;
+const SLASH_PART = /^[\w.@-]+\/[\w./@-]+$/;
+
+/** A name after "branch" or "session" that is a reference, not a word or a bare number. */
+function looksLikeRefName(name: string): boolean {
+  return !/^\d+$/.test(name) && /[\d/_-]/.test(name);
+}
+
+/** "owner/name" that is a reference, not a pair of words ("macOS/Windows", "read/write", "and/or"). */
+function looksLikeSlashRef(part: string): boolean {
+  if (!SLASH_PART.test(part)) return false;
+  const segments = part.split("/");
+  if (segments.length > 2) return true;
+  if (segments.every((s) => /^\d*$/.test(s))) return false;
+  return segments.some((s) => /[\d_-]/.test(s));
+}
+
+function isIdPart(part: string): boolean {
+  const keyword = KEYWORD_PART.exec(part);
+  return (keyword !== null && looksLikeRefName(keyword[1] ?? "")) || looksLikeSlashRef(part) || part.startsWith("#");
+}
 
 /** PR and issue numbers, commit ids, session ids, and the branch, worktree and path lists an AI tool put in brackets. */
 function dropIds(text: string): string {
   return text
     .replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, "")
     .replace(/\(([^()]*)\)/g, (_all, inner: string) => {
-      const kept = inner.split(",").filter((part) => part.trim() && !ID_PART.test(part.trim()) && !HEX_ID.test(part.trim()));
+      const kept = inner.split(",").filter((part) => part.trim() && !isIdPart(part.trim()) && !HEX_ID.test(part.trim()));
       return kept.length ? `(${kept.join(",").trim()})` : "";
     })
     // "worktree ~/dir/name" and "branch C:\\dir": the keyword and its path go together.
@@ -48,7 +68,9 @@ export function readableBriefText(text: string, firstSentenceOnly = false): stri
     // worktree", a branch name holding "/", one in backticks, or a
     // "(session name-42)" note. A plain or hyphenated word
     // ("branch up-to-date", "session time-out") stays.
-    .replace(/\s*\((?:on\s+)?(?:branch|worktree|session)[:\s]+[^)\s]+\)/gi, "")
+    .replace(/\s*\((?:on\s+)?(?:branch|worktree|session)[:\s]+([^)\s]+)\)/gi, (all, name: string) =>
+      looksLikeRefName(name) ? "" : all,
+    )
     .replace(/\s*\b(?:on\s+)?(?:branch|worktree|session)[:\s]+`[^`]+`/gi, "")
     .replace(/\s*\b(?:on\s+branch|in\s+worktree)\s+(?=[\w./@-]*[\d/_-])[\w./@-]*[\w@-]/gi, "")
     .replace(/\s*\b(?:branch|worktree)[:\s]+[\w.@-]*\/[\w./@-]*[\w@-]/gi, "")

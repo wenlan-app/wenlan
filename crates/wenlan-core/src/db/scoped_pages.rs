@@ -1938,17 +1938,22 @@ pub fn is_topic_label(label: &str) -> bool {
     {
         return false;
     }
-    // Short tag code: one or two letters then one or two digits.
-    let letters = label
-        .chars()
-        .take_while(|c| c.is_ascii_alphabetic())
-        .count();
-    let rest = &label[letters..];
-    if (1..=2).contains(&letters)
-        && (1..=2).contains(&rest.len())
-        && rest.chars().all(|c| c.is_ascii_digit())
+    // Tag codes: P0, Q4 (priority/quarter) and version numbers (v2, v1.2.3).
+    // Product names such as S3, EC2, M1 or H1 stay topics.
+    let mut chars = label.chars();
+    let first = chars.next().unwrap_or(' ');
+    let digits = &label[first.len_utf8()..];
+    if matches!(first, 'P' | 'p' | 'Q' | 'q')
+        && (1..=2).contains(&digits.len())
+        && digits.chars().all(|c| c.is_ascii_digit())
     {
         return false;
+    }
+    if first == 'v' && !digits.is_empty() {
+        let mut parts = digits.split('.');
+        if parts.all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit())) {
+            return false;
+        }
     }
     let bytes = label.as_bytes();
     let uuid = bytes.len() == 36
@@ -1959,14 +1964,17 @@ pub fn is_topic_label(label: &str) -> bool {
     if uuid {
         return false;
     }
-    // Ends in a file extension: a dot then 1-5 letters/digits, with no space.
+    // Ends in a known document extension (so Node.js, Next.js, ASP.NET and
+    // Socket.IO stay topics).
     if let Some((stem, ext)) = label.rsplit_once('.') {
+        const DOCUMENT_EXTENSIONS: [&str; 15] = [
+            "md", "markdown", "pdf", "txt", "doc", "docx", "pptx", "xlsx", "csv", "html", "json",
+            "png", "jpg", "jpeg", "gif",
+        ];
         if !stem.is_empty()
-            && (1..=5).contains(&ext.len())
-            && ext.chars().all(|c| c.is_ascii_alphanumeric())
-            && !ext.chars().all(|c| c.is_ascii_digit())
-            && !ext.contains(' ')
-            && ext.chars().any(|c| c.is_ascii_alphabetic())
+            && DOCUMENT_EXTENSIONS
+                .iter()
+                .any(|e| ext.eq_ignore_ascii_case(e))
         {
             return false;
         }

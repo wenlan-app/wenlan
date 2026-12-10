@@ -1559,6 +1559,14 @@ fn fold_orphan_labels_keeps_only_real_topics() {
         "Zig",
         "Release process",
         "Sleep",
+        "Node.js",
+        "Next.js",
+        "ASP.NET",
+        "Socket.IO",
+        "S3",
+        "EC2",
+        "M1",
+        "H1",
     ];
     let mut rows = Vec::new();
     for label in labels {
@@ -1570,7 +1578,7 @@ fn fold_orphan_labels_keeps_only_real_topics() {
         .into_iter()
         .map(|(label, _)| label)
         .collect();
-    assert_eq!(kept.len(), 7, "{kept:?}");
+    assert_eq!(kept.len(), 15, "{kept:?}");
     for real in [
         "Packing",
         "Kyoto trip",
@@ -1579,6 +1587,14 @@ fn fold_orphan_labels_keeps_only_real_topics() {
         "Zig",
         "Release process",
         "Sleep",
+        "Node.js",
+        "Next.js",
+        "ASP.NET",
+        "Socket.IO",
+        "S3",
+        "EC2",
+        "M1",
+        "H1",
     ] {
         assert!(kept.iter().any(|k| k == real), "{real} missing");
     }
@@ -1586,9 +1602,57 @@ fn fold_orphan_labels_keeps_only_real_topics() {
         "notes.md",
         "report.pdf",
         "Q4",
+        "p12",
+        "v2",
+        "v1.2.3",
         "0f4c2b7e-9d3a-4c1e-8b5f-2a6d7e8f9a0b",
     ] {
         let rows = vec![orphan_row("k", bad, "a"), orphan_row("k", bad, "b")];
         assert!(MemoryDB::fold_orphan_labels(rows, 2).is_empty(), "{bad}");
     }
+}
+
+#[tokio::test]
+async fn page_titles_by_id_stays_in_scope_and_skips_entity_and_archived_pages() {
+    let (db, _tmp) = test_db().await;
+    let now = chrono::Utc::now().to_rfc3339();
+    for (id, workspace) in [("work-p", Some("work")), ("personal-p", Some("personal"))] {
+        db.insert_page_with_kind(
+            id,
+            id,
+            None,
+            "body",
+            None,
+            None,
+            &[],
+            &now,
+            "authored",
+            "confirmed",
+            workspace,
+            None,
+        )
+        .await
+        .unwrap();
+    }
+    db.test_seed_entity_shadow_page(crate::db::TestEntity::new("ent-1", "Shadow", "concept"))
+        .await
+        .unwrap();
+    let ids: Vec<String> = ["work-p", "personal-p", "ent-1"]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+    let work = db
+        .page_titles_by_id(&ids, &ReadScope::Space("work".to_string()))
+        .await
+        .unwrap();
+    assert_eq!(work.keys().collect::<Vec<_>>(), vec!["work-p"], "{work:?}");
+    let all = db
+        .page_titles_by_id(&ids, &ReadScope::Global)
+        .await
+        .unwrap();
+    assert!(all.contains_key("work-p") && all.contains_key("personal-p"));
+    assert!(
+        !all.contains_key("ent-1"),
+        "entity shadow page leaked: {all:?}"
+    );
 }
