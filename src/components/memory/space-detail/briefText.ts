@@ -10,6 +10,28 @@ function shortPath(path: string): string {
   return parts[parts.length - 1] ?? path;
 }
 
+const HEX_ID = /^(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}$/i;
+const ID_PART = /^(?:(?:on|in)\s+)?(?:branch|worktree|session|head|commit)\b|^[\w.@-]+\/[\w./@-]+$|^#/i;
+
+/** PR and issue numbers, commit ids, session ids, and the branch, worktree and path lists an AI tool put in brackets. */
+function dropIds(text: string): string {
+  return text
+    .replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, "")
+    .replace(/\(([^()]*)\)/g, (_all, inner: string) => {
+      const kept = inner.split(",").filter((part) => part.trim() && !ID_PART.test(part.trim()) && !HEX_ID.test(part.trim()));
+      return kept.length ? `(${kept.join(",").trim()})` : "";
+    })
+    // "worktree ~/dir/name" and "branch C:\\dir": the keyword and its path go together.
+    .replace(/(^|[\s(])(?:(?:on|in)\s+)?(?:the\s+)?(?:branch|worktree|session)[:\s]+(?:~|[A-Za-z]:)?(?:[\\/][^\s,;)\]]+)+/gi, "$1")
+    .replace(/\b(?:(?:head|commit)\s+)?[0-9a-f]{7,40}\b/gi, (m) => (HEX_ID.test(m.split(/\s+/).pop() ?? "") ? "" : m))
+    .replace(/\b(?:PRs?|pull\s+requests?|issues?)\s*#\d+|#\d{2,}\b/gi, "")
+    .replace(/\(\s*[,;:]*\s*\)/g, "")
+    .replace(/\(\s*[,;]\s*/g, "(")
+    .replace(/\s*[,;]\s*\)/g, ")")
+    .replace(/([,;])(?:\s*[,;])+/g, "$1")
+    .replace(/^[\s,;:.-]+/, "");
+}
+
 /**
  * A Brief line as a person reads it: local paths shrink to their last folder
  * name, and branch and session names an AI tool wrote into its hand-off are
@@ -18,7 +40,9 @@ function shortPath(path: string): string {
  * its first sentence, the way UX-SPACE-2 says it shows.
  */
 export function readableBriefText(text: string, firstSentenceOnly = false): string {
-  const first = firstSentenceOnly ? (text.trim().split(SENTENCE_END)[0] ?? text) : text;
+  // Clean first, then take the first sentence: an id is never half kept.
+  const cleaned = dropIds(text);
+  const first = firstSentenceOnly ? (cleaned.trim().split(SENTENCE_END)[0] ?? cleaned) : cleaned;
   return first
     // Only names that look like ids: the name after "on branch" or "in
     // worktree", a branch name holding "/", one in backticks, or a
