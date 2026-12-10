@@ -127,27 +127,24 @@ class ReleasePromotionTests(unittest.TestCase):
         self.assertEqual(result.state, "blocked")
         self.assertIn("still in_progress", result.reason)
 
-    def test_release_queue_full_matrix_must_pass_every_job_the_base_failed(self):
-        red = {"id": 200, "run_attempt": 1, "status": "completed", "conclusion": "failure"}
-        base_jobs = [
-            {"name": "app-check", "conclusion": "failure"},
-            {"name": "conclusion", "conclusion": "failure"},
-            {"name": "fmt", "conclusion": "skipped"},
-        ]
-        result, *_ = self._full_matrix_queue(
-            red, base_jobs, extra_candidate=[{"name": "app-check", "conclusion": "success"}])
-        self.assertEqual(result.state, "validated", result.reason)
+    def test_release_queue_full_matrix_never_lands_on_a_red_base(self):
+        for conclusion in ("failure", "cancelled", "timed_out", None):
+            with self.subTest(conclusion=conclusion):
+                result, *_ = self._full_matrix_queue(
+                    {"id": 200, "run_attempt": 1, "status": "completed", "conclusion": conclusion},
+                    extra_candidate=[{"name": "app-check", "conclusion": "success"}])
+                self.assertEqual(result.state, "blocked")
+                self.assertIn("fix main before releasing", result.reason)
 
-        base_jobs.append({"name": "runtime image smoke", "conclusion": "failure"})
-        result, *_ = self._full_matrix_queue(
-            red, base_jobs, extra_candidate=[{"name": "app-check", "conclusion": "success"}])
+    def test_release_queue_full_matrix_blocks_while_base_run_is_not_visible(self):
+        api, event, pr = self._queue_fixture()
+        key = (f"/repos/{REPOSITORY}/actions/runs/100/attempts/1/jobs",
+               (("page", 1), ("per_page", 100)))
+        api.responses[key] = candidate_jobs("skipped", archive="success")
+        with mock.patch.object(PROMOTION, "_main_ci_run_for_sha",
+                               side_effect=PROMOTION.PendingEvidence("main CI workflow run is not visible yet")):
+            result, *_ = self._queue_proof(api, event)
         self.assertEqual(result.state, "blocked")
-        self.assertIn("did not pass: runtime image smoke", result.reason)
-
-        result, *_ = self._full_matrix_queue(
-            red, [{"name": "conclusion", "conclusion": "failure"}])
-        self.assertEqual(result.state, "blocked")
-        self.assertIn("no failed job to clear", result.reason)
 
     def test_evidence_job_names_match_ci_workflow(self):
         ci = (Path(__file__).resolve().parents[1] / ".github/workflows/ci.yml").read_text(encoding="utf-8")

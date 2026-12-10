@@ -43,6 +43,7 @@ jobs:
           RUN_URL: ${{ github.event.workflow_run.html_url }}
           CONCLUSION: ${{ github.event.workflow_run.conclusion }}
           HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          RUN_CREATED: ${{ github.event.workflow_run.created_at }}
         run: |
           set -euo pipefail
           title="Main is red"
@@ -53,11 +54,11 @@ jobs:
             --jq "[.[] | select(.title == \"$title\" and (.pull_request | not))][0].number // empty")"
           # Only the newest finished main run speaks for main: an older run (or
           # a rerun of one) finishing late must not reopen or close the issue.
-          newest="$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs" \
+          newer="$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs" \
             -f branch=main -f event=push -f status=completed -f per_page=50 \
-            --jq '[.workflow_runs[] | select(.conclusion == "success" or .conclusion == "failure")] | max_by(.created_at) | .id // empty')"
-          if [ -n "$newest" ] && [ "$newest" != "$RUN_ID" ]; then
-            echo "A newer finished main run ($newest) already speaks for main; nothing to do."
+            --jq "[.workflow_runs[] | select((.conclusion == \"success\" or .conclusion == \"failure\") and .created_at > \"$RUN_CREATED\")] | max_by(.created_at) | .id // empty")"
+          if [ -n "$newer" ]; then
+            echo "A newer finished main run ($newer) already speaks for main; nothing to do."
             exit 0
           fi
           if [ "$CONCLUSION" = "success" ]; then
@@ -69,7 +70,7 @@ jobs:
             exit 0
           fi
           failed="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/attempts/$RUN_ATTEMPT/jobs?per_page=100" \
-            --jq '[.jobs[] | select(.conclusion == "failure" and .name != "conclusion") | .name] | sort | join(", ")')"
+            --jq '[.jobs[] | select((.conclusion | IN("success", "skipped", "neutral") | not) and .name != "conclusion") | .name] | sort | join(", ")')"
           if [ -z "$failed" ]; then failed="conclusion"; fi
           subject="$(gh api "repos/$GITHUB_REPOSITORY/commits/$HEAD_SHA" --jq '.commit.message | split("\n")[0]')"
           marker="<!-- failing: $failed -->"

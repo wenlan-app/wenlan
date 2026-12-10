@@ -361,16 +361,18 @@ def _require_base_proof_or_full_matrix(
         raise PromotionError(
             "candidate skipped the base proof but did not run the complete matrix"
         )
-    _require_base_failures_cleared(api, repository, base_sha, jobs)
+    _require_green_base(api, repository, base_sha)
     return "full-matrix"
 
 
-def _require_base_failures_cleared(
-    api: PromotionApi, repository: str, base_sha: str, candidate_jobs: list[dict]
-) -> None:
-    """A full-matrix candidate may land on a red base only if it passed every
-    job the base failed. Main runs lanes a Release PR's path filters never
-    select, so the candidate's own green run alone does not clear them."""
+def _require_green_base(api: PromotionApi, repository: str, base_sha: str) -> None:
+    """A full-matrix candidate still lands only on a green base.
+
+    It ran its own lanes so its PR CI did not have to wait for main, but main
+    also runs lanes (and steps) a Release PR never selects, so a red base is
+    never cleared by the candidate's run. By queue time main has usually
+    finished; while it is pending the queue entry blocks and is queued again.
+    """
     repository_info = _mapping(api.get_json(f"/repos/{repository}"), "repository metadata")
     repository_id = _positive_int(repository_info.get("id"), "repository id")
     run = _main_ci_run_for_sha(api, repository, repository_id, base_sha)
@@ -381,27 +383,10 @@ def _require_base_failures_cleared(
         )
     if status != "completed":
         raise PromotionError(f"base main CI run has unknown status {status!r}")
-    if run.get("conclusion") == "success":
-        return
-    base_jobs = _source_run_jobs(api, repository, run)
-    failed = sorted(
-        str(job.get("name"))
-        for job in base_jobs
-        if job.get("conclusion") not in ("success", "skipped", "neutral")
-        and job.get("name") != "conclusion"
-    )
-    if not failed:
+    if run.get("conclusion") != "success":
         raise PromotionError(
-            f"base main CI run {run['id']} concluded {run.get('conclusion')!r} with no failed job to clear"
-        )
-    passed = {
-        job.get("name") for job in candidate_jobs if job.get("conclusion") == "success"
-    }
-    uncleared = [name for name in failed if name not in passed]
-    if uncleared:
-        raise PromotionError(
-            "base main CI failed jobs the release candidate did not pass: "
-            + ", ".join(uncleared)
+            f"base main CI run {run['id']} concluded {run.get('conclusion')!r}; "
+            "fix main before releasing"
         )
 
 
