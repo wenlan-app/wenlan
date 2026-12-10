@@ -283,19 +283,22 @@ export default function SettingsSidebar({
           pointerEvents: contentInert ? "none" : "auto",
         }}
       >
-        <div className={`notes-sidebar-search${compact ? " notes-sidebar-search--compact" : ""}`}>
-          <button
-            aria-label={t(backLabel)}
-            className={`notes-search-entry${compact ? " notes-search-entry--compact" : ""}`}
-            disabled={navigationDisabled || !onNavigateHome}
-            onClick={onNavigateHome}
-            title={compact ? t(backLabel) : undefined}
-            type="button"
-          >
-            <ArrowLeft aria-hidden="true" size={22} weight="regular" />
-            {!compact && <span className="notes-search-entry-label">{t(backLabel)}</span>}
-          </button>
-        </div>
+        {/* With no home (UX-HOME-8) the header Back arrow already leads to Docs: one way back. */}
+        {!noHome && (
+          <div className={`notes-sidebar-search${compact ? " notes-sidebar-search--compact" : ""}`}>
+            <button
+              aria-label={t(backLabel)}
+              className={`notes-search-entry${compact ? " notes-search-entry--compact" : ""}`}
+              disabled={navigationDisabled || !onNavigateHome}
+              onClick={onNavigateHome}
+              title={compact ? t(backLabel) : undefined}
+              type="button"
+            >
+              <ArrowLeft aria-hidden="true" size={22} weight="regular" />
+              {!compact && <span className="notes-search-entry-label">{t(backLabel)}</span>}
+            </button>
+          </div>
+        )}
 
         {/* Group list */}
         <div className="notes-icon-rail">

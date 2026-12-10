@@ -2647,11 +2647,11 @@ pub(super) async fn adopt_during_setup(format: ResolvedFormat) -> bool {
 }
 
 pub(super) async fn share_during_setup(details: bool, keep_rule: &[usize]) {
-    let result = async {
-        let client = WenlanClient::for_local_rules_with_identity(None, None)?;
-        share_with_person(&client, details, keep_rule, None, true).await
-    }
-    .await;
+    let client = WenlanClient::for_local_rules_with_identity(None, None);
+    let result = match &client {
+        Ok(client) => share_with_person(client, details, keep_rule, None, true).await,
+        Err(error) => Err(anyhow::anyhow!("{error:#}")),
+    };
     match result {
         Ok(ShareResult::Cancelled) => {
             println!("\nRun wenlan rules share to copy skills to your other tools.");
@@ -2665,8 +2665,18 @@ pub(super) async fn share_during_setup(details: bool, keep_rule: &[usize]) {
                     plural(report.blocked.len(), "item")
                 ));
             }
-            if !report.proposals.is_empty() {
-                let count = report.proposals.len();
+            // The count is what `wenlan rules review` lists, which also holds
+            // skills, settings and page rules, not only the edits in this report.
+            // If the list cannot be read, no number is better than another one.
+            let waiting = match &client {
+                Ok(client) => client
+                    .rules_setup_review()
+                    .await
+                    .ok()
+                    .map(|list| list.items.len()),
+                Err(_) => None,
+            };
+            if let Some(count) = waiting.filter(|count| *count > 0) {
                 text.push_str(&format!(
                     "{} {} review. Run `wenlan rules review`.\n",
                     plural(count, "item"),

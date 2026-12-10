@@ -634,6 +634,16 @@ pub fn run_memories(
     show(format, quiet, &text)
 }
 
+/// Whether the daemon knows this memory. Only a plain "not found" answers
+/// no; any other failure leaves the question to the command itself.
+pub async fn memory_is_known(client: &crate::client::WenlanClient, id: &str) -> bool {
+    let answer = client.get_memory_detail(id).await;
+    let not_found = answer.is_err_and(|error| {
+        crate::client::refusal_status(&error) == Some(reqwest::StatusCode::NOT_FOUND)
+    });
+    !not_found
+}
+
 /// Whether `wenlan memories confirm` is the person's own yes: no AI tool is
 /// named, no AI session is attached, and both ends are a terminal they type
 /// in. Anything else goes through the `confirm_memory` tool, as an AI tool's
@@ -855,10 +865,26 @@ fn history_as_text(answer: &Value) -> String {
     let current = answer.get("current_version").and_then(Value::as_i64);
     let mut out = String::new();
     for row in &rows {
+        let kind = row.get("kind").and_then(Value::as_str).unwrap_or("");
+        // A page this one relies on changing is not a version of this page:
+        // it carries the version this page had then, so listing it as a
+        // version shows that version twice.
+        if kind == "source_update" {
+            let title = row
+                .pointer("/source/title")
+                .and_then(Value::as_str)
+                .unwrap_or("a page it relies on");
+            out.push_str(&format!("  {title} changed; this page was not changed\n"));
+            continue;
+        }
+        if matches!(kind, "archived" | "restored") {
+            out.push_str(&format!("  page {kind}\n"));
+            continue;
+        }
         let version = row.get("version").and_then(Value::as_i64).unwrap_or(0);
-        let who = match row.get("kind").and_then(Value::as_str).unwrap_or("") {
+        let who = match kind {
             "ai_edit" => "AI",
-            "user_edit" | "human_edit" => "you",
+            "user_edit" | "human_edit" | "person_edit" => "you",
             other => other,
         };
         let changed = row.get("changed_sentences").and_then(Value::as_i64);
@@ -1047,6 +1073,21 @@ mod tests {
             text.contains("version 1    AI     3 sentences changed\n"),
             "{text}"
         );
+    }
+
+    #[test]
+    fn history_lists_each_version_once_and_a_relied_on_page_change_is_not_a_version() {
+        let text = history_as_text(&json!({
+            "current_version": 2,
+            "history": [
+                { "kind": "source_update", "version": 2, "source": { "title": "Release checklist" } },
+                { "kind": "person_edit", "version": 2 },
+                { "kind": "ai_edit", "version": 1 },
+            ],
+        }));
+        assert_eq!(text.matches("version 2").count(), 1, "{text}");
+        assert!(text.contains("Release checklist changed"), "{text}");
+        assert!(text.contains("version 2    you"), "{text}");
     }
 
     #[test]
@@ -1268,6 +1309,30 @@ mod tests {
         assert!(!said.confirmed);
         assert_eq!(said.said, "Memory mem_gone not found.");
         assert_eq!(served.join().unwrap().len(), 1);
+    }
+
+    /// Forgetting an id the daemon does not know says so, before any question.
+    #[tokio::test]
+    async fn forgetting_an_unknown_memory_is_found_out_before_asking() {
+        let (base, served) = daemon_answering(vec![
+            r#"404:{"error":"memory mem_gone not found"}"#.to_string()
+        ]);
+        let client = crate::client::WenlanClient::for_test(&base);
+        assert!(!memory_is_known(&client, "mem_gone").await);
+        served.join().unwrap();
+    }
+
+    /// An id with a "/" or "?" stays one path segment of the lookup.
+    #[tokio::test]
+    async fn the_memory_id_is_escaped_in_the_lookup_path() {
+        let (base, served) = daemon_answering(vec![r#"404:{"error":"nope"}"#.to_string()]);
+        let client = crate::client::WenlanClient::for_test(&base);
+        assert!(!memory_is_known(&client, "a/b?c").await);
+        let request = served.join().unwrap().join("");
+        assert!(
+            request.contains("/api/memory/a%2fb%3fc/detail"),
+            "{request}"
+        );
     }
 
     /// With no AI tool named but no terminal found, the refusal says why

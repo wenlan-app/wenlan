@@ -1902,6 +1902,8 @@ pub fn run() {
             search::team_rules_shared,
             search::team_rules_share,
             search::team_rules_unshare,
+            search::team_rules_received,
+            search::team_rules_everywhere,
             search::team_library_sent,
             search::team_library_preview,
             search::team_library_publish,

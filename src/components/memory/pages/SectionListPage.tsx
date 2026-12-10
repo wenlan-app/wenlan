@@ -11,6 +11,7 @@ import { formatTimeAgo } from "../../../lib/dateFormat";
 import { exampleWikiActive, useExampleWikiActive } from "../../../lib/exampleWiki/mode";
 import { useTeamAccess } from "../../../web/teamAccess";
 import { pinPage, unpinPage, usePinnedPages } from "../navigation/pinnedPages";
+import { displayTitle } from "../../../lib/displayTitle";
 import { howIWorkPageTitle, howIWorkSpaceName, isHowIWorkPage } from "../skills/howIWorkModel";
 import { RulesSetupSettings } from "../skills/RulesSetupSettings";
 import { isSkillItem, SpaceRulesWaiting, useSpaceRulesWaiting } from "../skills/RulesNeedYou";
@@ -18,7 +19,7 @@ import { HELD_SKILLS_KEY, LOCAL_SKILLS_KEY } from "../skills/FindSkillsView";
 import { useTileListState } from "../skills/tileListMemory";
 import { useRemovedNote } from "../skills/SkillsNeedYou";
 import { SkillsList } from "../skills/SkillsList";
-import { overviewHasRules, RulesStoreList, rulesStoreReadable, storeRuleCount, teamHasRules, useHostTeamRules, useRulesOverview } from "../skills/RulesStoreList";
+import { overviewHasRules, receivedHasRules, RulesStoreList, rulesStoreReadable, storeRuleCount, teamHasRules, useHostTeamRules, useReceivedTeamRules, useRulesOverview } from "../skills/RulesStoreList";
 import { reviewItemTools } from "../skills/RulesSetupReviews";
 import { targetAgentId } from "../skills/RulesToolsHeader";
 import { readHealth, useRulesSetup, useRulesSetupRead, useRulesSetupReview } from "../skills/useRulesSetup";
@@ -64,6 +65,8 @@ export interface SectionListPageProps {
   readonly onOpenRule?: (key: string, title: string) => void;
   /** Opens the archived pages. Docs holds the way back to them (UX-HOME-8). */
   readonly onBrowseArchived?: () => void;
+  /** Docs only: opens the Add source flow, the first step of an empty library. */
+  readonly onAddSource?: () => void;
 }
 
 type RowMenu = { readonly pageId: string; readonly x: number; readonly y: number; readonly invoker: HTMLElement };
@@ -93,6 +96,7 @@ export function SectionListPage({
   onOpenSkill,
   onOpenRule,
   onBrowseArchived,
+  onAddSource,
 }: SectionListPageProps) {
   const { t, i18n } = useTranslation();
   const locale = i18n.resolvedLanguage ?? i18n.language;
@@ -104,14 +108,18 @@ export function SectionListPage({
   const scope = useScope();
   const rulesSetup = useRulesSetup(section !== "docs" && !member);
   // The way back to archived pages, at the foot of Docs, only when there is one.
-  const archiveEntry = !!onBrowseArchived && section === "docs" && folderPath === null && !exampleWiki && !scope.team && !member;
+  const docsRoot = section === "docs" && folderPath === null && !exampleWiki && !scope.team && !member;
+  const archiveEntry = !!onBrowseArchived && docsRoot;
   const archived = useQuery({
     queryKey: ARCHIVED_PAGES_QUERY_KEY,
     queryFn: listAllArchivedPagesExplicitBrowse,
     ...EXPLICIT_BROWSE_QUERY_POLICY,
-    enabled: archiveEntry,
+    // Also read when there is no way to browse them (Home on): "No pages yet"
+    // must not claim an empty library while archived pages exist.
+    enabled: docsRoot,
   });
-  const hasArchived = archiveEntry && (archived.data ?? []).some(isKnowledgePage);
+  const hasArchivedPages = (archived.data ?? []).some(isKnowledgePage);
+  const hasArchived = archiveEntry && hasArchivedPages;
   // Busy, still busy or failed: say so (with Try again), never read as empty.
   const rulesRead = useRulesSetupRead(section !== "docs" && !member);
   // Until the first status read answers, whether there is a setup (and its
@@ -125,6 +133,7 @@ export function SectionListPage({
   const showStore = section === "rules" && rulesStoreReadable(rulesSetup);
   const overview = useRulesOverview(showStore);
   const teamRules = useHostTeamRules(showStore);
+  const { received: receivedRules } = useReceivedTeamRules(showStore);
   const waitingReview = useRulesSetupReview(showStore || (section === "skills" && !!rulesSetup));
   const waitingSpaces = useSpaceRulesWaiting(section === "rules");
   const waitingReviewKeys = new Map<string, string>();
@@ -142,8 +151,8 @@ export function SectionListPage({
   const waitingSpaceIds = new Map(waitingSpaces.spaces.map((space) => [space.space_name, space.space_id]));
   // A busy refresh keeps the last overview; one that failed otherwise is out of date.
   const overviewData = showStore && readHealth(overview) === "failed" ? undefined : overview.data;
-  // The team's rules this computer hosts show as tiles too.
-  const storeHasRules = showStore && (overviewHasRules(overviewData) || teamHasRules(teamRules));
+  // The team's rules this computer hosts, or received from its teams, show as tiles too.
+  const storeHasRules = showStore && (overviewHasRules(overviewData) || teamHasRules(teamRules) || receivedHasRules(receivedRules));
   // "No rules yet" waits for the overview, and never sits beside its load error.
   const storeSettledEmpty = !rulesSetupUnknown && (!showStore || (overviewData !== undefined && !storeHasRules));
   const pinnedPages = usePinnedPages();
@@ -367,7 +376,7 @@ export function SectionListPage({
   const skillCount = ownSkills && heldSkills.isSuccess && sections.loaded ? heldRows.length + localLeft.length : null;
   // Skills · 37: the count the sidebar shows, once it is known.
   // Rules count the same way as the sidebar: each rules page, plus every rule the shared store hands out.
-  const ruleCount = section === "rules" && sections.loaded && (!showStore || overview.data !== undefined)
+  const ruleCount = section === "rules" && sections.settled && (!showStore || overview.data !== undefined)
     ? sections.bySection.rules.length + storeRuleCount(overview.data) : null;
   const headerCount = skillCount || ruleCount;
   const title = folderName ?? (headerCount ? t("sections.titleCount", { title: sectionTitle, count: headerCount }) : sectionTitle);
@@ -472,7 +481,7 @@ export function SectionListPage({
         <>
           {section === "rules" && <RulesStoreList showStore={showStore} onOpen={(key, title) => onOpenRule?.(key, title)}
             spacePages={spaceRulePages.map((page) => { const space = ruleSpace(page); return { page, label: (spacePageCount.get(space) ?? 0) > 1 ? `${space} · ${page.title}` : space, space }; })}
-            pages={shownPageRows.map((page) => ({ page, label: page.status === "draft" && !page.title.trim() ? t("pages.overview.untitledDraft") : howIWorkPageTitle(page, t) }))}
+            pages={shownPageRows.map((page) => ({ page, label: page.status === "draft" && !page.title.trim() ? t("pages.overview.untitledDraft") : displayTitle(howIWorkPageTitle(page, t)) }))}
             toolIds={rulesSetup?.tools?.map((tool) => tool.id)} waitingReviewKeys={waitingReviewKeys} waitingSpaceIds={waitingSpaceIds} applied={waitingReview.data?.applied} openPage={openRow} openMenu={openMenuAt} />}
           {/* Every skill Wenlan holds, in its group; skill pages follow. */}
           {showSkillList && <SkillsList listState={skillListState} onOpen={(name) => onOpenSkill?.(name)} held={heldRows} local={localLeft} shareable={localHeld} toolIds={rulesSetup?.tools?.map((tool) => tool.id)} canUse={rulesRead.hasData && (!rulesSetup || rulesSetup.adopted)} reviewEnabled={!!rulesSetup} />}
@@ -498,7 +507,7 @@ export function SectionListPage({
               <ul className="section-list-pages" aria-labelledby={section === "docs" || (section === "skills" && heldRows.length > 0) ? `${id}-pages` : `${id}-title`}>
                 {shownPageRows.map((page) => {
                   const draft = page.status === "draft";
-                  const rowTitle = draft && !page.title.trim() ? t("pages.overview.untitledDraft") : howIWorkPageTitle(page, t);
+                  const rowTitle = draft && !page.title.trim() ? t("pages.overview.untitledDraft") : displayTitle(howIWorkPageTitle(page, t));
                   const at = changedAt(page);
                   return (
                     <li key={page.id} data-page-id={page.id} data-page-status={page.status} data-folder-path={pageFolderPath(page) ?? ""}>
@@ -527,6 +536,12 @@ export function SectionListPage({
           )}
           {teamDocs && <JoinedTeamPages variant="docs" onOpenPage={onOpenTeamPage} />}
           {empty && <p className="section-list-state section-list-empty">{t(folder !== null ? "pages.folders.empty" : `sections.empty.${section}`)}</p>}
+          {empty && section === "docs" && folder === null && onAddSource && !archived.isPending && !hasArchivedPages && (
+            <p className="section-list-state section-list-first-step">
+              {t("sections.firstStep")}
+              <button type="button" className="section-list-new-button" onClick={onAddSource}>{t("sections.firstStepAction")}</button>
+            </p>
+          )}
           {folderUnavailable && section === "docs" && <p className="section-list-state" role="status">{t("pages.folders.unavailable")}</p>}
           {/* No count beside it, as before on home (UX-HOME-2). */}
           {hasArchived && (

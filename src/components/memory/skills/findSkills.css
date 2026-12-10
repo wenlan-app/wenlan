@@ -172,3 +172,11 @@ button.skills-tile-state { cursor: pointer; }
 /* In a rule's tab the page's notice sits under the share actions, a line of its own. */
 .tile-tab-actions > .rules-share-notice { flex: 1 1 100%; margin: 4px 0 0; }
 .tile-tab-notice .rules-share-notice { margin: 0; }
+/* A teammate's received team rules (UX-RULE-SHARE-3): the plain line when tool sync is off, and the one switch in an Everywhere rule's tab. */
+.rules-received-line { margin: 0 0 12px; color: var(--mem-text-secondary); font: 13px/1.5 var(--mem-font-body); }
+.rules-received-switch { display: grid; gap: 4px; flex: 1 1 100%; }
+.rules-received-toggle { display: inline-flex; align-items: center; gap: 8px; color: var(--mem-text); font: 14px/1.5 var(--mem-font-body); cursor: pointer; }
+.rules-received-toggle input { width: 15px; height: 15px; margin: 0; accent-color: var(--mem-accent-indigo); }
+.rules-received-hint { margin: 0 0 0 23px; color: var(--mem-text-secondary); font: 13px/1.5 var(--mem-font-body); }
+.rules-received-switch > .rules-share-notice { margin: 8px 0 0; }
+.rules-received-switch > .find-skills-note p, .rules-received-switch > .find-skills-note .web-command { margin: 4px 0 0; }

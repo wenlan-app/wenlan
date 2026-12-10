@@ -88,7 +88,11 @@ pub(crate) fn is_local_daemon_url(base_url: &str) -> bool {
 /// says what happened; this says what to do.
 pub(crate) fn connect_failure_hint(base_url: &str) -> String {
     if !is_local_daemon_url(base_url) {
-        return format!("cannot connect to the Wenlan daemon at {base_url} (from WENLAN_HOST)");
+        // The operating-system cause stays in the chain under this line.
+        return format!(
+            "cannot connect to the Wenlan daemon at {base_url} (from WENLAN_HOST) — \
+             check WENLAN_HOST, or that Wenlan is running there"
+        );
     }
     let mut hint = format!(
         "Wenlan is not running at {base_url} — `wenlan start` starts it; if that fails, \
@@ -292,6 +296,7 @@ mod tests {
         assert!(hint.contains("`wenlan start`"), "{hint}");
         let remote = connect_failure_hint("http://wenlan.example:7878");
         assert!(remote.contains("WENLAN_HOST"), "{remote}");
+        assert!(remote.contains("that Wenlan is running there"), "{remote}");
         assert!(!remote.contains("wenlan start"), "{remote}");
     }
     use std::io::Write;

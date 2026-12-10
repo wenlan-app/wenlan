@@ -113,7 +113,11 @@ export function SearchResults({
     ? <p className="search-modal-status" data-testid="search-preparing">{t("main.search.preparing", { count: preparing })}</p>
     : null;
   if (!loading && !error && !hasResults) {
-    if (conversationsLoading) return preparingLine;
+    // Still reading conversations: say so, never a blank panel.
+    if (conversationsLoading) return <>
+      <p className="search-modal-status" role="status">{t("main.searchLoading")}</p>
+      {preparingLine}
+    </>;
     return <>
       <p className="search-modal-status">{t("main.search.noResults", { query })}</p>
       {preparingLine}

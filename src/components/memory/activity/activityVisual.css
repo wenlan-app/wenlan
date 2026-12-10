@@ -66,6 +66,8 @@ button.mem-activity-review-link:hover {
 .mem-activity-step-track > span { display: block; height: 100%; border-radius: inherit; background: var(--mem-text-tertiary); }
 .mem-activity-state-running .mem-activity-step-track > span { background: var(--mem-accent-indigo); }
 .mem-activity-step-count { min-width: 0; color: var(--mem-text-secondary); text-align: end; overflow-wrap: anywhere; }
+.mem-activity-no-model { margin: 0; color: var(--mem-text-secondary); }
+.mem-activity-now-surface code, .mem-activity-popover code { font: 12px var(--mem-font-mono); }
 .mem-activity-settings-action { width: fit-content; margin-top: -2px; }
 
 @media (max-width: 420px) {

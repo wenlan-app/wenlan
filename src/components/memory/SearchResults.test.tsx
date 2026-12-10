@@ -192,6 +192,7 @@ describe("UX-FIND-1 groups show while conversations are still read", () => {
     renderResults(activity(), [], { conversationsLoading: true }, "gion");
     await waitFor(() => expect(getActivityMock).toHaveBeenCalled());
     expect(screen.queryByText(/0 results/)).toBeNull();
+    expect(screen.getByText("Searching…")).toBeInTheDocument();
   });
 });
 

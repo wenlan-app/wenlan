@@ -835,6 +835,73 @@ async fn lint_review_enqueue_is_idempotent_and_does_not_resurrect_terminal_items
 }
 
 #[tokio::test]
+async fn reworded_review_issue_updates_waiting_rows_and_keeps_settled_ones() {
+    let (db, _dir) = crate::db::tests::test_db().await;
+    let digest = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    let review_id = format!("lint_review_{digest}");
+    let source_ids = vec!["mem_a".to_string()];
+    let payload_with = |issue: &str| {
+        serde_json::json!({
+            "action": "lint_repair_review",
+            "check_id": "identity.memory_state_integrity",
+            "occurrence_digest": digest,
+            "owner_binding_digest": crate::repair::lint_review_owner_binding_digest(
+                &wenlan_types::repair::RepairDigest::parse(digest).unwrap(),
+                &source_ids,
+            )
+            .unwrap(),
+            "issue": issue,
+            "choices": ["confirm", "unpin"],
+            "suggested_research_queries": []
+        })
+        .to_string()
+    };
+    let old = payload_with("Confirm proposed for PotentialStaleness at 8000 basis points");
+    let new = payload_with("This memory may be out of date.");
+    assert!(db
+        .insert_lint_review_if_absent(&review_id, &source_ids, &old)
+        .await
+        .unwrap());
+    let issue_of = |p: Option<String>| {
+        serde_json::from_str::<serde_json::Value>(&p.unwrap()).unwrap()["issue"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    assert!(!db
+        .insert_lint_review_if_absent(&review_id, &source_ids, &new)
+        .await
+        .unwrap());
+    let stored = db
+        .get_refinement_proposal(&review_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(issue_of(stored.payload), "This memory may be out of date.");
+
+    // A settled row keeps what it said.
+    let settled_old = payload_with("old words");
+    db.test_primary_session()
+        .await
+        .execute(
+            "UPDATE refinement_queue SET payload=?2, status='dismissed' WHERE id=?1",
+            libsql::params![review_id.clone(), settled_old],
+        )
+        .await
+        .unwrap();
+    assert!(!db
+        .insert_lint_review_if_absent(&review_id, &source_ids, &new)
+        .await
+        .unwrap());
+    let stored = db
+        .get_refinement_proposal(&review_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(issue_of(stored.payload), "old words");
+}
+
+#[tokio::test]
 async fn prepare_plan_emits_exact_manifest_without_mutating_canonical_memory() {
     use crate::lint::{
         context::{CancellationToken, LintClock},
@@ -3498,4 +3565,46 @@ async fn page_projection_invalid_pending_with_changed_target_fails_closed() {
     assert_eq!(state["pages"]["page_projection_second"]["version"], 2);
     assert_eq!(std::fs::read(second_path).unwrap(), user_edit);
     assert!(pending_path.exists());
+}
+
+#[test]
+fn review_issue_and_citation_summary_are_plain_sentences() {
+    use wenlan_types::lint::LintSemanticReasonCode as R;
+    let words_ok = |text: &str| {
+        let camel = text.split(|c: char| !c.is_alphanumeric()).any(|w| {
+            w.chars().skip(1).any(char::is_uppercase)
+                && w.chars().next().is_some_and(char::is_uppercase)
+        });
+        !camel
+            && !text.contains("basis points")
+            && !text.contains("unevaluated")
+            && !text.contains("lifecycle")
+    };
+    for reason in [
+        R::ClassificationMismatch,
+        R::PotentialContradiction,
+        R::PotentialStaleness,
+        R::MentionWithoutLink,
+        R::ExistingLinkMismatch,
+        R::SharedContextWithoutRelation,
+        R::ExistingRelationMismatch,
+        R::PotentialUnfaithfulClaim,
+        R::PotentialInadequateProvenance,
+        R::ClaimOverlapWithoutEvidence,
+        R::ExistingEvidenceMismatch,
+        R::PotentialRetrievalMiss,
+        R::DanglingOwner,
+        R::TemporalEvolution,
+        R::RelatedButNotEvidence,
+    ] {
+        for disagree in [false, true] {
+            let issue = super::plain_review_issue(reason, disagree);
+            assert!(words_ok(&issue), "{issue}");
+            assert!(issue.ends_with('.'), "{issue}");
+        }
+    }
+    let summary =
+        crate::citations::plain_citation_summary(2, 1, 16, crate::citations::SOURCE_CHANGED_NOTE);
+    assert!(words_ok(&summary), "{summary}");
+    assert!(summary.contains("16 not checked yet"));
 }

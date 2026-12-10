@@ -1174,6 +1174,20 @@ impl WenlanClient {
         self.get_json_as_person("/api/team/rules/shared").await
     }
 
+    pub async fn team_rules_received(
+        &self,
+    ) -> Result<wenlan_types::team::TeamRulesReceived, String> {
+        self.get_json_as_person("/api/team/rules/received").await
+    }
+
+    pub async fn team_rules_everywhere(
+        &self,
+        request: &wenlan_types::team::TeamRulesEverywhereRequest,
+    ) -> Result<wenlan_types::team::TeamRulesEverywhereAnswer, String> {
+        self.put_json_as_person("/api/team/rules/everywhere", request)
+            .await
+    }
+
     pub async fn team_rules_share(
         &self,
         action: &str,

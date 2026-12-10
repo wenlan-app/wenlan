@@ -21,6 +21,7 @@ fn brief(items: &[(&str, &str)]) -> Brief {
                 version: 1,
                 confirmed: true,
                 filled_by_wenlan: false,
+                updated_at: 0,
             })
             .collect(),
         backlog: vec![],
