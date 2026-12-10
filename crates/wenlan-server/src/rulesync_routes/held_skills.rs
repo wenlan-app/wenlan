@@ -23,7 +23,7 @@ use wenlan_types::personal_rules::WebSuggestionState;
 use wenlan_types::skill_registry::Scope;
 
 use super::personal_rules::require_local_reader;
-use super::Setup;
+use super::{Setup, Snapshot};
 use crate::error::ServerError;
 
 const DESCRIPTION_MAX_CHARS: usize = 300;
@@ -91,8 +91,17 @@ fn held_and_key_like(
     candidates.extend(saved_first);
 
     let mut by_name: BTreeMap<&str, Vec<&AdoptedSkill>> = BTreeMap::new();
+    // A key in any adopted copy keeps the name out, whichever copy is read.
+    let mut adopted_keys: BTreeSet<String> = BTreeSet::new();
     for skill in personal {
         by_name.entry(&skill.name).or_default().push(skill);
+        if skill
+            .files
+            .values()
+            .any(|bytes| contains_credential_bytes(bytes))
+        {
+            adopted_keys.insert(skill.name.clone());
+        }
     }
     for (name, records) in by_name {
         // A copy in the shared folder wins, then one every tool holds. A
@@ -136,6 +145,10 @@ fn held_and_key_like(
         candidates.push((record.name, HeldSkillStore::Registry, scope, files));
     }
     let mut key_like = BTreeSet::new();
+    for name in adopted_keys {
+        blocked.insert(name.clone());
+        key_like.insert(name);
+    }
     for (name, _, _, files) in &candidates {
         if files.values().any(|bytes| contains_credential_bytes(bytes)) {
             blocked.insert(name.clone());
@@ -170,8 +183,29 @@ fn in_every_tool(personal: &[&AdoptedSkill], skill: &AdoptedSkill, team: &ForTea
                 other.name == skill.name && other.targets.contains(target.id) && same(&other.files)
             }) || plain
                 && (team.on_disk)(&Path::new(target.skills.destination).join(&skill.name))
-                    .is_some_and(|files| same(&files))
+                    .map(as_adopted)
+                    .is_some_and(|files| {
+                        same(&files)
+                            && !files.values().any(|bytes| contains_credential_bytes(bytes))
+                    })
         })
+}
+
+/// A tool folder's files as taking the setup in reads them: without the
+/// local tool state, version control and caches it leaves out (`.DS_Store`
+/// and the like).
+fn as_adopted(files: SkillFiles) -> SkillFiles {
+    files
+        .into_iter()
+        .filter(|(path, _)| {
+            !path.components().any(|part| {
+                part.as_os_str()
+                    .to_str()
+                    .is_some_and(wenlan_core::rulesync_adopt::skip_skill_asset)
+                    || matches!(part.as_os_str().to_str(), Some("Thumbs.db" | "desktop.ini"))
+            })
+        })
+        .collect()
 }
 
 /// Whether two copies are the same skill as a tool reads it. Copying a
@@ -189,7 +223,8 @@ fn same_skill(first: &SkillFiles, second: &SkillFiles) -> bool {
             && read_skill_md(first).is_some_and(|read| read_skill_md(second) == Some(read))
 }
 
-/// Front matter settings by key, with each value as a reader takes it.
+/// Front matter settings by key, with each value as a reader takes it (or
+/// its raw lines, for a value that is not text).
 type FrontMatter = BTreeMap<String, Option<String>>;
 
 /// Each top-level front matter setting of the SKILL.md in `files`, with its
@@ -202,17 +237,26 @@ fn read_skill_md(files: &SkillFiles) -> Option<(FrontMatter, Vec<u8>)> {
         std::str::from_utf8(front).ok()?,
         std::str::from_utf8(bytes).ok()?,
     );
-    let settings: FrontMatter = front
-        .lines()
-        .skip(1)
-        .filter(|line| !line.starts_with([' ', '\t', '#', '-']))
-        .filter_map(|line| line.split_once(':'))
-        .map(|(key, _)| {
-            let key = key.trim();
-            (
-                key.to_string(),
-                skill_registry::front_matter_field(text, key),
-            )
+    // Each top-level key with the raw lines of its value, for a value a
+    // reader does not take as text (a list, a map, true or a number).
+    let mut raw: Vec<(String, Vec<&str>)> = Vec::new();
+    for line in front.lines().skip(1) {
+        if line.starts_with([' ', '\t', '-']) {
+            if let Some((_, value)) = raw.last_mut() {
+                value.push(line.trim());
+            }
+        } else if line.starts_with('#') {
+            continue;
+        } else if let Some((key, value)) = line.split_once(':') {
+            raw.push((key.trim().to_string(), vec![value.trim()]));
+        }
+    }
+    let settings: FrontMatter = raw
+        .into_iter()
+        .map(|(key, value)| {
+            let read = skill_registry::front_matter_field(text, &key)
+                .or_else(|| Some(value.join("\n")).filter(|_| key != "name"));
+            (key, read)
         })
         .collect();
     settings
@@ -434,13 +478,18 @@ pub(super) fn held_for_team_in(setup: &Setup, registry: &Path) -> anyhow::Result
     // `wenlan rules share` passes over the names saved in Wenlan or held
     // for a review that was cut off.
     let (kept, held_for_review) = crate::rulesync_registry::kept_and_held_skill_names(&setup.data)?;
-    // A tool that keeps its own different skill of the name: `wenlan rules
-    // share` leaves that copy and so passes the name over.
-    let every = match setup.load_if_present()? {
-        Some(manifest) => setup.share_targets(&manifest),
+    let manifest = setup.load_if_present()?;
+    let every = match &manifest {
+        Some(manifest) => setup.share_targets(manifest),
         None => Vec::new(),
     };
+    let adopted = manifest
+        .as_ref()
+        .map(|manifest| manifest.master.skills.as_slice())
+        .unwrap_or_default();
     let root = setup.home_files().ok();
+    // A tool that already holds another skill or folder of the name: `wenlan
+    // rules share` leaves it there and so passes the name over.
     let own_copies = |skill: &HeldSkill| -> Vec<String> {
         let (HeldSkillScope::Tools { tools }, HeldSkillStore::Personal, Some(root)) =
             (&skill.summary.scope, skill.summary.store, root.as_ref())
@@ -451,24 +500,38 @@ pub(super) fn held_for_team_in(setup: &Setup, registry: &Path) -> anyhow::Result
         if !safe_request_path(name) || name.contains('/') {
             return Vec::new();
         }
-        let files: SkillFiles = skill
+        // The adopted copy this skill is: the record kept for these tools.
+        let listed: SkillFiles = skill
             .bytes
             .iter()
             .map(|(path, bytes)| (PathBuf::from(path), bytes.clone()))
             .collect();
+        let mine = adopted
+            .iter()
+            .find(|record| {
+                record.name == *name
+                    && record.targets.len() == tools.len()
+                    && tools.iter().all(|id| record.targets.contains(id))
+            })
+            .map_or(&listed, |record| &record.files);
         let mut named: Vec<String> = Vec::new();
         for target in every
             .iter()
             .filter(|target| !tools.iter().any(|id| id == target.id))
         {
             let folder = Path::new(target.skills.destination).join(name);
-            let differs = super::share::disk_tree(root, &folder)
-                .ok()
-                .flatten()
-                // A missing folder reads as no files.
-                .is_some_and(|own| !own.is_empty() && !same_skill(&own, &files));
+            let other = match root.read(&folder, false) {
+                Ok(Snapshot::Absent) => false,
+                // Anything there but this same skill (another skill, a
+                // link, an unreadable or empty folder) stays where it is.
+                _ => !super::share::disk_tree(root, &folder)
+                    .ok()
+                    .flatten()
+                    .map(as_adopted)
+                    .is_some_and(|own| !own.is_empty() && same_skill(&own, mine)),
+            };
             let tool = target.tool.display_name().to_string();
-            if differs && !named.contains(&tool) {
+            if other && !named.contains(&tool) {
                 named.push(tool);
             }
         }

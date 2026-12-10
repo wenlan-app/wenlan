@@ -58,9 +58,9 @@ impl HeldSkill {
 pub enum ToAllTools {
     /// `wenlan rules share`, for a skill an AI tool had.
     RulesShare,
-    /// These tools (by name) keep their own different skill of that name,
-    /// which `wenlan rules share` leaves alone, so it passes the skill over
-    /// until one of the two is removed or renamed.
+    /// These tools (by name) already hold another skill or folder of that
+    /// name, which `wenlan rules share` leaves alone, so it passes the skill
+    /// over until that one is removed or renamed.
     OwnCopy { tools: Vec<String> },
     /// Saving it again without `--tool`, for one with a copy saved in
     /// Wenlan: `wenlan rules share` passes those over.
@@ -207,10 +207,15 @@ impl SkillRefusal {
                 let named = if name_looks_secret(name) { "<name>" } else { name };
                 let step = match step {
                     ToAllTools::RulesShare => "Run `wenlan rules share` to give it to all your AI tools (it shows what it copies and asks first)".to_string(),
-                    ToAllTools::OwnCopy { tools } => format!(
-                        "{} keeps its own different skill of that name, so `wenlan rules share` passes it over. Remove or rename one of the two, run `wenlan rules share`",
-                        tools.join(" and ")
-                    ),
+                    ToAllTools::OwnCopy { tools } => {
+                        let (named, folder) = match tools.as_slice() {
+                            [one] => (one.clone(), format!("{one}'s skills folder")),
+                            _ => (tools.join(" and "), "those tools' skills folders".to_string()),
+                        };
+                        format!(
+                            "{named} already has another skill of that name, so `wenlan rules share` passes it over. Remove or rename the one in {folder}, run `wenlan rules share`"
+                        )
+                    }
                     ToAllTools::SaveAgain => format!(
                         "Save it again for all your AI tools with `wenlan skills save {named}` and no `--tool` (`wenlan skills save --help` says what it needs)"
                     ),

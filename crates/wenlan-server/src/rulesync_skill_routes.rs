@@ -1937,7 +1937,7 @@ impl SkillState<Vec<u8>> {
                 if draft.twin.is_some() {
                     ensure!(
                         scope == draft.scope,
-                        "This skill is in more than one AI tool with different text, so it is not made one shared skill here. Run `wenlan skills review {id} accept` without --shared to use the newer copy in each tool that has it, or `wenlan skills review {id} dismiss` to keep each tool's own."
+                        "This skill is in more than one AI tool with different text, so it is not made one shared skill here. Run `wenlan skills review {id} accept` with no --shared or --tool to use the newer copy in each tool that has it, or `wenlan skills review {id} dismiss` to keep each tool's own."
                     );
                 } else {
                     ensure!(
@@ -2759,12 +2759,20 @@ pub(crate) fn kept_skill_sources(
     for (name, variants) in state.kept {
         if let Some(files) = variants.shared {
             out.push((name, HeldSkillScope::Every, files));
-        } else if let Some((tool, files)) = variants.tools.into_iter().next() {
-            let tool = serde_json::to_value(tool)?
-                .as_str()
-                .context("saved skill tool id")?
-                .to_string();
-            out.push((name, HeldSkillScope::Tools { tools: vec![tool] }, files));
+        } else if let Some(files) = variants.tools.values().next().cloned() {
+            // Every tool kept with these same files.
+            let mut tools = Vec::new();
+            for (tool, kept) in &variants.tools {
+                if *kept == files {
+                    tools.push(
+                        serde_json::to_value(tool)?
+                            .as_str()
+                            .context("saved skill tool id")?
+                            .to_string(),
+                    );
+                }
+            }
+            out.push((name, HeldSkillScope::Tools { tools }, files));
         }
     }
     Ok(out)

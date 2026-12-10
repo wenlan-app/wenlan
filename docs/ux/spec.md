@@ -1987,9 +1987,10 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   `wenlan rules share` gives skills to holds the same copy (after that
   command, after Use in all tools, or because the tool's folder has it
   with the same front matter settings, text and files); until then its
-  refusal names `wenlan rules share`, or, when another tool keeps its own
-  different skill of that name (which that command leaves alone), names that
-  tool and asks to remove or rename one of the two first. A skill with a
+  refusal names `wenlan rules share`, or, when another tool already holds
+  another skill or folder of that name (which that command leaves alone),
+  names that tool and asks to remove or rename the one in its skills folder
+  first. A skill with a
   copy saved in Wenlan is judged by that copy, which is what the tools get,
   and its refusal names `wenlan skills save` without `--tool`; one whose
   review was cut off names finishing it in `wenlan rules review`. A key-like
@@ -2018,6 +2019,8 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   `a_skill_from_a_tool_folder_shares_with_the_team_once_every_tool_has_it`,
   `held_for_a_team_share_prefers_the_copy_every_tool_holds`,
   `held_for_a_team_share_reads_the_saved_copy_and_still_blocks_a_key`,
+  `held_for_a_team_share_blocks_a_key_in_any_copy_and_ignores_tool_state`,
+  `same_skill_reads_every_front_matter_setting`,
   `a_long_used_homes_tool_skills_share_with_the_team_after_rules_share`,
   `a_one_tool_skill_and_a_skill_in_two_tools_name_a_working_step`, and
   `team_skills_shared_reads_the_host_route`.

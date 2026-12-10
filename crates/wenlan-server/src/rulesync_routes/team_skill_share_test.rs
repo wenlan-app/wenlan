@@ -23,7 +23,7 @@ use super::tests::{fixture_skill_renderer, Fixture};
 use crate::rulesync_registry as skills;
 
 /// A team this person owns, by its settings file.
-fn owned_team(dir: &Path) -> std::path::PathBuf {
+pub(super) fn owned_team(dir: &Path) -> std::path::PathBuf {
     let settings = dir.join(wenlan_core::shared_space::SETTINGS_FILE);
     wenlan_core::team::ensure_owner(
         &settings.with_file_name(wenlan_core::team::TEAM_FILE),
@@ -68,6 +68,8 @@ fn a_long_used_homes_tool_skills_share_with_the_team_after_rules_share() {
         ".cursor/skills/quoted-words/SKILL.md",
         shapes::skill_md("quoted-words", "Cursor's own.", "Its own text.\n"),
     );
+    // And an empty folder under another one's name, as a tool left it.
+    std::fs::create_dir_all(f.setup.home.join(".cursor/skills/long-guide")).unwrap();
     let adopted = f.adopt_from_plan();
     assert!(adopted.blocked.is_empty(), "{adopted:?}");
     f.sync_with("");
@@ -126,12 +128,23 @@ fn a_long_used_homes_tool_skills_share_with_the_team_after_rules_share() {
         }
     );
     assert!(
-        message.contains("Cursor keeps its own different skill of that name"),
+        message.contains("Cursor already has another skill of that name")
+            && message.contains("the one in Cursor's skills folder"),
         "{message}"
     );
     assert!(f
         .text(".cursor/skills/quoted-words/SKILL.md")
         .contains("Its own text."));
+    // So does a folder with nothing in it, which that command leaves too.
+    assert_eq!(
+        refusal(&settings, "long-guide", &after).0,
+        SkillRefusal::OneTool {
+            tools: vec!["Claude Code".into(), "Codex".into()],
+            step: ToAllTools::OwnCopy {
+                tools: vec!["Cursor".into()]
+            },
+        }
+    );
 }
 
 /// A skill saved for one tool is refused with the save step, and the same
@@ -190,7 +203,7 @@ fn a_one_tool_skill_and_a_skill_in_two_tools_name_a_working_step() {
     let message = format!("{refused:?}");
     assert!(
         message.contains(&format!(
-            "`wenlan skills review {} accept` without --shared",
+            "`wenlan skills review {} accept` with no --shared or --tool",
             proposal.id
         )) && message.contains(&format!("`wenlan skills review {} dismiss`", proposal.id)),
         "{message}"

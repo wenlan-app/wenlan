@@ -1467,12 +1467,7 @@ mod tests {
         use wenlan_types::held_skills::HeldSkillScope;
         let body = "---\nname: glossary\ndescription: A fixture skill\n---\nUse the glossary.\n";
         let team = tempfile::tempdir().unwrap();
-        let settings = team.path().join(wenlan_core::shared_space::SETTINGS_FILE);
-        wenlan_core::team::ensure_owner(
-            &settings.with_file_name(wenlan_core::team::TEAM_FILE),
-            "Owner",
-        )
-        .unwrap();
+        let settings = super::super::team_skill_share_test::owned_team(team.path());
         let registry = team.path().join("registry");
         let held = |f: &Fixture| super::held_skills::held_for_team_in(&f.setup, &registry).unwrap();
 

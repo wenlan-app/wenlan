@@ -343,7 +343,7 @@ fn a_skill_a_team_may_not_receive_is_refused() {
         sentence(ToAllTools::OwnCopy {
             tools: vec!["Cursor".into()]
         }),
-        "\"ship\" is kept for Claude Code only, so it is not shared. Cursor keeps its own different skill of that name, so `wenlan rules share` passes it over. Remove or rename one of the two, run `wenlan rules share`, then share it."
+        "\"ship\" is kept for Claude Code only, so it is not shared. Cursor already has another skill of that name, so `wenlan rules share` passes it over. Remove or rename the one in Cursor's skills folder, run `wenlan rules share`, then share it."
     );
     assert_eq!(
         sentence(ToAllTools::FinishReview),

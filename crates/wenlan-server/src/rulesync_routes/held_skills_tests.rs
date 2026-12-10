@@ -726,3 +726,90 @@ fn held_for_a_team_share_reads_the_saved_copy_and_still_blocks_a_key() {
     assert_eq!(held[0].bytes["SKILL.md"], b"Saved text.\n");
     assert_eq!(key_like, BTreeSet::from(["keyed".to_string()]));
 }
+
+/// A key in any adopted copy of a name keeps it out of a team share, even
+/// when another, clean copy every tool holds is the one read; and a tool
+/// folder's copy that holds a key never makes a skill count as in every
+/// tool, while a `.DS_Store` beside an equal copy does not make it differ.
+#[test]
+fn held_for_a_team_share_blocks_a_key_in_any_copy_and_ignores_tool_state() {
+    let keyed = adopted("glossary", false, &["codexcli"], KEY_SHAPED);
+    let claude = adopted("glossary", false, &["claudecode"], "Current text.\n");
+    let gemini = adopted("glossary", false, &["geminicli"], "Current text.\n");
+    let every = || {
+        PERSONAL_TARGETS
+            .iter()
+            .filter(|target| ["claudecode", "geminicli"].contains(&target.id))
+            .collect()
+    };
+    let team = ForTeam {
+        every: every(),
+        on_disk: &|_| None,
+    };
+    let (held, key_like) = held_and_key_like(
+        &[keyed, claude.clone(), gemini],
+        Vec::new(),
+        HeldRegistrySkills::default(),
+        &BTreeMap::new(),
+        Some(&team),
+    );
+    assert!(held.is_empty(), "{:?}", names(&held));
+    assert_eq!(key_like, BTreeSet::from(["glossary".to_string()]));
+
+    let gemini_folder = |extra: &'static [(&'static str, &'static str)]| {
+        move |folder: &Path| {
+            folder.starts_with(".gemini").then(|| {
+                let mut copy = files(&[("SKILL.md", "Current text.\n")]);
+                copy.extend(files(extra));
+                copy
+            })
+        }
+    };
+    let read = |on_disk: &dyn Fn(&Path) -> Option<SkillFiles>| {
+        let team = ForTeam {
+            every: every(),
+            on_disk,
+        };
+        held_and_key_like(
+            std::slice::from_ref(&claude),
+            Vec::new(),
+            HeldRegistrySkills::default(),
+            &BTreeMap::new(),
+            Some(&team),
+        )
+        .0[0]
+            .summary
+            .scope
+            .clone()
+    };
+    assert_eq!(
+        read(&gemini_folder(&[(".DS_Store", "finder state")])),
+        HeldSkillScope::Every
+    );
+    assert_eq!(
+        read(&gemini_folder(&[("notes.env", KEY_SHAPED)])),
+        HeldSkillScope::Tools {
+            tools: vec!["claudecode".into()]
+        }
+    );
+}
+
+/// Copies whose front matter differs only in how it is written are the same
+/// skill; a setting with another value, text or not, is not.
+#[test]
+fn same_skill_reads_every_front_matter_setting() {
+    let md = |front: &str| files(&[("SKILL.md", &format!("---\n{front}---\nBody.\n"))]);
+    let plain = md("name: x\ndescription: Do it\ndisable-model-invocation: true\n");
+    assert!(same_skill(
+        &plain,
+        &md("name: x\ndescription: \"Do it\"\ndisable-model-invocation: true\n")
+    ));
+    assert!(!same_skill(
+        &plain,
+        &md("name: x\ndescription: Do it\ndisable-model-invocation: false\n")
+    ));
+    assert!(!same_skill(
+        &md("name: x\ndescription: Do it\nallowed-tools:\n  - Read\n"),
+        &md("name: x\ndescription: Do it\nallowed-tools:\n  - Bash\n")
+    ));
+}
