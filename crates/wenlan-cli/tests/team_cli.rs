@@ -43,6 +43,7 @@ fn team_subcommands_help_exits_zero() {
         &["team", "rules", "shared", "--help"][..],
         &["team", "rules", "share", "--help"][..],
         &["team", "rules", "unshare", "--help"][..],
+        &["team", "rules", "offer", "--help"][..],
     ] {
         cli().args(args).assert().success();
     }
@@ -140,12 +141,12 @@ fn team_rules_list_and_propose_use_the_host_routes() {
     assert!(ok, "{stderr}");
     assert!(
         stdout.contains(
-            "p1  Roadmap  proposed by Amy  2026-11-27T00:00:00Z\n    - Ship behind a flag."
+            "p1  Amy offers a change to \"Roadmap\"  2026-11-27T00:00:00Z\n    - Ship behind a flag."
         ),
         "{stdout}"
     );
     assert!(
-        stdout.contains("p2  everyone  proposed by unknown"),
+        stdout.contains("p2  Someone offers a change to Everywhere"),
         "{stdout}"
     );
     assert!(served(&requests)
@@ -232,7 +233,7 @@ fn team_rules_decide_needs_a_terminal() {
         .assert()
         .failure();
     let stderr = String::from_utf8_lossy(&out.get_output().stderr).to_string();
-    assert!(stderr.contains("--accept|--reject"), "{stderr}");
+    assert!(stderr.contains("--accept|--not-now"), "{stderr}");
 }
 
 /// Sharing and taking back are one yes each, so they need a person at a
@@ -335,6 +336,136 @@ fn team_rules_received_reads_the_local_route() {
     assert!(served(&requests)
         .iter()
         .any(|(line, _)| line == "GET /api/team/rules/received"));
+}
+
+/// UX-RULE-SHARE-5: `offer` sends the page and the file's whole text as
+/// the person from their own terminal, and as their AI tool from one that
+/// named an AI tool; a refusal fails with the next step, and `--withdraw`
+/// takes an offer back.
+#[test]
+fn ux_rule_share_5_team_rules_offer_goes_as_the_person_or_their_ai_tool() {
+    let data_root = tempfile::tempdir().unwrap();
+    std::fs::write(
+        wenlan_types::person_key::path_in(data_root.path()),
+        "ab".repeat(32),
+    )
+    .unwrap();
+    let file = data_root.path().join("rules.md");
+    std::fs::write(&file, "- Write the test first.\n- Keep it short.\n").unwrap();
+    let file = file.to_str().unwrap();
+    let health =
+        json!({"status":"ok","db_initialized":true,"version":"test","data_root":data_root.path()});
+    let sent = json!({"team":"Acme","url":SERVER,"by_ai_tool":false,
+        "outcome":"sent","id":"offer-1","space":"everyone"});
+
+    // The person's own terminal.
+    let (host, requests) = common::spawn_stub(vec![
+        ("GET /api/health", health.to_string()),
+        (
+            "POST /api/team/rules/offer",
+            format!("AUTH403 x-wenlan-caller person {sent}"),
+        ),
+    ]);
+    let (ok, stdout, stderr) = run_with_data_root(
+        &host,
+        &["team", "rules", "offer", "--space", "everyone", file],
+        data_root.path(),
+    );
+    assert!(ok, "{stderr}");
+    assert!(
+        stdout.starts_with("Sent. Acme's owner decides; once accepted it reaches your tools with the team's rules.\n"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("wenlan team rules offer --withdraw offer-1"),
+        "{stdout}"
+    );
+    let (_, body) = served(&requests)
+        .into_iter()
+        .find(|(line, _)| line == "POST /api/team/rules/offer")
+        .expect("offer sent");
+    let body: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(
+        body,
+        json!({"space":"everyone","markdown":"- Write the test first.\n- Keep it short.\n"})
+    );
+
+    // A terminal that named an AI tool: not refused, and it goes as that.
+    let (host, requests) = common::spawn_stub(vec![
+        ("GET /api/health", health.to_string()),
+        (
+            "POST /api/team/rules/offer",
+            format!("AUTH403 x-agent-name codex {sent}"),
+        ),
+    ]);
+    let output = cli()
+        .env("WENLAN_HOST", &host)
+        .env("WENLAN_DATA_DIR", data_root.path())
+        .env("WENLAN_AGENT_NAME", "codex")
+        .args(["--format", "table", "team", "rules", "offer"])
+        .args(["--space", "everyone", "--team", "Acme", file])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let (_, body) = served(&requests)
+        .into_iter()
+        .find(|(line, _)| line == "POST /api/team/rules/offer")
+        .expect("offer sent");
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&body).unwrap()["team"],
+        "Acme"
+    );
+
+    // Out of date: nothing was sent, and the next step is the last line.
+    let (host, _requests) = common::spawn_stub(vec![
+        ("GET /api/health", health.to_string()),
+        (
+            "POST /api/team/rules/offer",
+            json!({"team":"Acme","url":SERVER,"outcome":"refused","code":"stale",
+                "error":"The team's rules changed since you read them.",
+                "current_markdown":"- The owner's own change.\n"})
+            .to_string(),
+        ),
+    ]);
+    let (ok, _, stderr) = run_with_data_root(
+        &host,
+        &["team", "rules", "offer", "--space", "everyone", file],
+        data_root.path(),
+    );
+    assert!(!ok);
+    assert!(
+        stderr
+            .lines()
+            .next()
+            .unwrap_or_default()
+            .ends_with("Read the current text with: wenlan team rules received"),
+        "{stderr}"
+    );
+
+    // Taken back.
+    let (host, requests) = common::spawn_stub(vec![
+        ("GET /api/health", health.to_string()),
+        (
+            "POST /api/team/rules/offer/offer-1/withdraw",
+            json!({"team":"Acme","url":SERVER,"outcome":"withdrawn",
+                "id":"offer-1","space":"everyone"})
+            .to_string(),
+        ),
+    ]);
+    let (ok, stdout, stderr) = run_with_data_root(
+        &host,
+        &["team", "rules", "offer", "--withdraw", "offer-1"],
+        data_root.path(),
+    );
+    assert!(ok, "{stderr}");
+    assert_eq!(stdout, "Taken back. The team's rules stay as they were.\n");
+    assert!(served(&requests)
+        .iter()
+        .any(|(line, _)| line == "POST /api/team/rules/offer/offer-1/withdraw"));
 }
 
 #[test]

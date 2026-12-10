@@ -13,7 +13,7 @@
 // skills on the computer that Wenlan doesn't hold yet.
 import type {
   HeldSkill, InstalledSkill, LocalSkill, Page, PersonalRulePlan, RulesReviewItem, RulesReviewList, RulesSetupStatus,
-  SkillLine, SkillUpdatePlan, SpaceRulesSuggestion, TeamRulesReceived, ToolRulesDelivery,
+  SkillLine, SkillUpdatePlan, SpaceRulesSuggestion, TeamRulesHostProposal, TeamRulesReceived, TeamRulesShared, ToolRulesDelivery,
 } from "../src/lib/tauri";
 
 const TOOLS = [
@@ -417,6 +417,8 @@ export function createOwnerRulesFixture({ keepWrites = false, skillWait = false 
       case "get_space_folders": return false;
       // This computer is on no team: it received no team rules.
       case "team_rules_received": return { teams: [] };
+      // No teammate offers a change to rules hosted here.
+      case "team_rules_proposals": return [];
       default: return undefined;
     }
   };
@@ -442,4 +444,42 @@ export function teammateReceivedRules({ toolSyncOff = false, unreachable = false
       ] },
     ],
   };
+}
+
+/** The team this computer hosts, as `team_status` reads it. */
+export const HOSTED_TEAM_STATUS = { team: { id: "acme", name: "Acme" }, members: [], spaces: ["Roadmap"], everyone: [], listening: "127.0.0.1:7879", url: null, suggested_urls: [], remote: null };
+
+/** Acme's Rules, hosted on the owner's computer. */
+export function hostedTeamRules(): TeamRulesShared {
+  return { team: "Acme", scopes: [
+    { space: "everyone", head: "head-everyone", markdown: "## Reviews\n\n- Ask for a second review on schema changes.\n\n## Writing\n\n- Say the main point first.\n" },
+    { space: "Roadmap", head: "head-roadmap", markdown: "## Roadmap releases\n\n- Tag a release only from main.\n" },
+  ] };
+}
+
+/** The owner's computer with three open offers (UX-RULE-SHARE-4): Amy's own
+ *  change to Reviews, her AI tool's new Roadmap group, and an offer on
+ *  Writing made before the team's rules changed (stale). */
+export function ownerOffers(now = Date.now()): TeamRulesHostProposal[] {
+  const at = (hours: number) => new Date(now - hours * 3_600_000).toISOString();
+  return [
+    { id: "offer-amy-reviews", space: "everyone", author: "member-amy", author_name: "Amy", by_ai_tool: false, stale: false, base: "head-everyone", proposed_at: at(3),
+      markdown: "## Reviews\n\n- Ask for a second review on schema changes.\n- Keep pull requests small.\n\n## Writing\n\n- Say the main point first.\n",
+      changes: [{ heading: "Reviews", before: "- Ask for a second review on schema changes.", after: "- Ask for a second review on schema changes.\n- Keep pull requests small." }] },
+    { id: "offer-amy-ai-roadmap", space: "Roadmap", author: "member-amy", author_name: "Amy", by_ai_tool: true, stale: false, base: "head-roadmap", proposed_at: at(2),
+      markdown: "## Roadmap releases\n\n- Tag a release only from main.\n\n## Release notes\n\n- Write one line per change, in plain words.\n",
+      changes: [{ heading: "Release notes", before: "", after: "- Write one line per change, in plain words." }] },
+    { id: "offer-amy-writing", space: "everyone", author: "member-amy", author_name: "Amy", by_ai_tool: false, stale: true, base: "head-older", proposed_at: at(30),
+      markdown: "## Reviews\n\n- Ask for a second review on schema changes.\n\n## Writing\n\n- Say the main point first.\n- Use short sentences.\n",
+      changes: [{ heading: "Writing", before: "- Say the main point first.", after: "- Say the main point first.\n- Use short sentences." }] },
+  ];
+}
+
+/** The owner's own waiting change (`wenlan team rules propose`), on the
+ *  Roadmap page: the owner's to accept, not a teammate's offer. */
+export function ownerOwnChange(now = Date.now()): TeamRulesHostProposal {
+  return { id: "change-owner-roadmap", space: "Roadmap", author: "member-owner", author_name: "Sam", by_ai_tool: false, by_owner: true, stale: false, base: "head-roadmap",
+    proposed_at: new Date(now - 3_600_000).toISOString(),
+    markdown: "## Roadmap releases\n\n- Tag a release only from main, after CI passes.\n",
+    changes: [{ heading: "Roadmap releases", before: "- Tag a release only from main.", after: "- Tag a release only from main, after CI passes." }] };
 }

@@ -4080,6 +4080,27 @@ pub async fn team_rules_everywhere(
         .await
 }
 
+/// The changes waiting on the team's Rules this computer hosts.
+#[tauri::command]
+pub async fn team_rules_proposals(
+    state: tauri::State<'_, State>,
+) -> Result<Vec<wenlan_types::team::TeamRulesHostProposal>, String> {
+    daemon_client(&state).await.team_rules_proposals().await
+}
+
+/// Accepts or sets aside one waiting change, as the person.
+#[tauri::command]
+pub async fn team_rules_decide(
+    state: tauri::State<'_, State>,
+    id: String,
+    accept: bool,
+) -> Result<wenlan_types::team::TeamRulesHostDecision, String> {
+    daemon_client(&state)
+        .await
+        .team_rules_decide(&id, accept)
+        .await
+}
+
 #[tauri::command]
 pub async fn team_rules_share(
     state: tauri::State<'_, State>,

@@ -391,6 +391,8 @@ main|put|/api/team/rules/everywhere|wenlan_server::team_routes::rules::everywher
 main|get|/api/team/rules/shared|wenlan_server::team_routes::rules::shared
 main|post|/api/team/rules/share|wenlan_server::team_routes::rules::share
 main|post|/api/team/rules/unshare|wenlan_server::team_routes::rules::unshare
+main|post|/api/team/rules/offer|wenlan_server::team_routes::rules::offer
+main|post|/api/team/rules/offer/{id}/withdraw|wenlan_server::team_routes::rules::withdraw_offer
 main|post|/api/team/rules/proposals|wenlan_server::team_routes::rules::proposals
 main|post|/api/team/rules/proposals/{id}/decision|wenlan_server::team_routes::rules::decide
 main|post|/api/team/rules/propose|wenlan_server::team_routes::rules::propose

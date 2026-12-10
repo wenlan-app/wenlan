@@ -482,6 +482,41 @@ pub async fn global_routes_enforce_scope_contracts() {
         assert_eq!(selected, baseline, "Global route honored Space: {uri}");
         executed.push((Method::Post, "/api/team/rules/proposals/{id}/decision"));
     }
+    // A teammate's offer to a team's Rules, and taking one back, go to the
+    // team the request names, never to a Space: on a computer on no team
+    // they refuse the same whatever Space is sent.
+    for (uri, catalog_path, body) in [
+        (
+            "/api/team/rules/offer",
+            "/api/team/rules/offer",
+            serde_json::json!({"space":"everyone","markdown":"- fixture"}),
+        ),
+        (
+            "/api/team/rules/offer/missing-offer/withdraw",
+            "/api/team/rules/offer/{id}/withdraw",
+            serde_json::json!({}),
+        ),
+    ] {
+        let baseline = response_parts(
+            fixture
+                .send(HttpMethod::POST, uri, Some(body.clone()), None)
+                .await,
+        )
+        .await;
+        assert!(
+            baseline.0.is_client_error(),
+            "team Rules offer sent from a computer on no team: {uri} -> {}",
+            baseline.0
+        );
+        let selected = response_parts(
+            fixture
+                .send(HttpMethod::POST, uri, Some(body), Some("missing-space"))
+                .await,
+        )
+        .await;
+        assert_eq!(selected, baseline, "Global route honored Space: {uri}");
+        executed.push((Method::Post, catalog_path));
+    }
     // Local personal-rule reads and proposals do not pick a Space. Use an
     // empty proposal and missing ids so these probes never change any rules.
     for (method, uri, catalog_path, body) in [

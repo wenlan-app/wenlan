@@ -135,6 +135,8 @@ fn route_catalog_freezes_exact_global_and_scoped_keys() {
         (Method::Get, "/api/team/library/sent"),
         (Method::Get, "/api/team/rules/shared"),
         (Method::Get, "/api/team/rules/received"),
+        (Method::Post, "/api/team/rules/offer"),
+        (Method::Post, "/api/team/rules/offer/{id}/withdraw"),
         (Method::Post, "/api/team/rules/share"),
         (Method::Post, "/api/team/rules/unshare"),
         (Method::Post, "/api/team/rules/proposals"),

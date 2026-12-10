@@ -2277,6 +2277,53 @@ impl WenlanClient {
         .await
     }
 
+    /// POST /api/team/rules/offer — offers a change to one of a team's
+    /// Rules pages to its owner. From the person's own terminal it goes as
+    /// the person; from a terminal that named an AI tool, as their AI tool.
+    pub(crate) async fn team_rules_offer(
+        &self,
+        request: wenlan_types::team::TeamRulesOfferRequest,
+    ) -> Result<wenlan_types::team::TeamRulesOfferAnswer> {
+        let url = self.team_rules_url(&["offer"])?;
+        self.post_offer(&url, &request).await
+    }
+
+    /// POST /api/team/rules/offer/{id}/withdraw — takes back the member's
+    /// own offer while it waits.
+    pub(crate) async fn team_rules_withdraw_offer(
+        &self,
+        id: &str,
+        team: Option<String>,
+    ) -> Result<wenlan_types::team::TeamRulesOfferAnswer> {
+        let url = self.team_rules_url(&["offer", id, "withdraw"])?;
+        self.post_offer(
+            &url,
+            &wenlan_types::team::TeamRulesOfferWithdrawRequest { team },
+        )
+        .await
+    }
+
+    async fn post_offer<B: Serialize>(
+        &self,
+        url: &str,
+        body: &B,
+    ) -> Result<wenlan_types::team::TeamRulesOfferAnswer> {
+        if !self.names_an_agent() && self.session().is_none() {
+            return self.post_url_as_person(url, body, None, true).await;
+        }
+        let response = self
+            .send(
+                self.http.post(url).json(body),
+                &format!("POST {url} failed"),
+            )
+            .await?;
+        ensure_ok(response, url)
+            .await?
+            .json()
+            .await
+            .with_context(|| format!("parsing {url} response"))
+    }
+
     pub(crate) async fn team_rules_proposals(
         &self,
     ) -> Result<Vec<wenlan_types::team::TeamRulesHostProposal>> {

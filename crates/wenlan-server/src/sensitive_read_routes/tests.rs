@@ -154,6 +154,8 @@ fn canonical_matrix_freezes_exact_global_and_scoped_keys() {
         (Method::Post, "/api/team/rules/proposals/{id}/decision"),
         (Method::Get, "/api/team/rules/shared"),
         (Method::Get, "/api/team/rules/received"),
+        (Method::Post, "/api/team/rules/offer"),
+        (Method::Post, "/api/team/rules/offer/{id}/withdraw"),
         (Method::Post, "/api/team/rules/share"),
         (Method::Post, "/api/team/rules/unshare"),
         (Method::Get, "/api/team/library/draft"),

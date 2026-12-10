@@ -109,6 +109,8 @@ pub(super) const ROUTES: &[SensitiveReadRoute] = &[
     row!(Get,"/api/team/library/spaces","team_library_spaces",NoSelector,AuthenticatedPerson,Global,NoGate,NotApplicable,GlobalRead),
     row!(Get,"/api/team/rules/shared","team_host_rules",NoSelector,AuthenticatedPerson,Global,NoGate,NotApplicable,GlobalRead),
     row!(Get,"/api/team/rules/received","team_received_rules",NoSelector,AuthenticatedPerson,Global,NoGate,NotApplicable,GlobalRead),
+    row!(Post,"/api/team/rules/offer","team_received_rules",NoSelector,CallerAssertedAgentTrust,Global,NoGate,NotApplicable,GlobalRead),
+    row!(Post,"/api/team/rules/offer/{id}/withdraw","team_received_rules",NoSelector,CallerAssertedAgentTrust,Global,SingleId404,NotApplicable,GlobalRead),
     row!(Post,"/api/team/rules/share","team_host_rules",NoSelector,AuthenticatedPerson,Global,NoGate,NotApplicable,GlobalRead),
     row!(Post,"/api/team/rules/unshare","team_host_rules",NoSelector,AuthenticatedPerson,Global,NoGate,NotApplicable,GlobalRead),
     row!(Post,"/api/team/rules/proposals","team_host_rules",NoSelector,AuthenticatedPerson,Global,NoGate,NotApplicable,GlobalRead),

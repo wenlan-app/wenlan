@@ -92,6 +92,7 @@ mod memories;
 pub mod merge;
 mod received_rules;
 pub mod remote;
+mod team_offer;
 #[cfg(any(test, feature = "scratch-config"))]
 pub use received_rules::keep_received_for_test;
 pub(crate) use received_rules::project_layers as received_project_layers;
@@ -99,6 +100,7 @@ pub use received_rules::{
     everywhere_layers, everywhere_on, received_rules_at, set_everywhere, EverywhereSwitch,
     EVERYWHERE_OFF,
 };
+pub use team_offer::{offer_team_rules, withdraw_team_offer, OFFER_ON_THE_HOST};
 
 pub const OUTDATED_HOST_EDIT_MESSAGE: &str =
     "The team's Wenlan couldn't take this edit; it may need updating.";
