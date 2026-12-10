@@ -441,8 +441,9 @@ pub(crate) fn not_self_archived(alias: &str) -> String {
 }
 
 /// A point on hold (a tool's note contradicted it) is kept out of recall,
-/// the brief and per-prompt context until it is confirmed, replaced or
-/// forgotten.
+/// the brief and per-prompt context until the person confirms or corrects it,
+/// or it is replaced. A forgotten point keeps its hold, so an Undo brings it
+/// back still held.
 pub(crate) fn not_held(alias: &str) -> String {
     format!("{alias}.held_reason IS NULL AND ({alias}.source != 'episode' OR NOT EXISTS (SELECT 1 FROM memories held_parent WHERE held_parent.source = 'memory' AND held_parent.source_id = {alias}.episode_of AND held_parent.held_reason IS NOT NULL))")
 }

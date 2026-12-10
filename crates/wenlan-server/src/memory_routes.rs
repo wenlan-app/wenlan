@@ -1789,7 +1789,7 @@ pub async fn handle_confirm_memory(
         if held {
             return Err(ServerError::Structured {
                 status: axum::http::StatusCode::FORBIDDEN,
-                body: serde_json::json!({"code": "confirm_needs_person", "error": "Only you can settle this held point. Run `wenlan memories confirm` with its id in your terminal and type yes."}),
+                body: serde_json::json!({"code": "confirm_needs_person", "error": format!("This memory is on hold, and only the person can keep it. An AI tool cannot confirm it: ask the person to run `wenlan memories confirm {source_id}` in their own terminal and type yes.")}),
             });
         }
     }
@@ -2382,10 +2382,12 @@ pub(crate) async fn record_served_points(
         .as_ref()
         .map(|s| s.tool.clone())
         .unwrap_or(fallback_agent);
-    let normalized = match agent.to_ascii_lowercase().as_str() {
+    // A team member's tool is named `tool@member`; the tool is what matters.
+    let tool = agent.split('@').next().unwrap_or(&agent);
+    let normalized = match tool.to_ascii_lowercase().as_str() {
         "claude" | "claude code" | "claude_code" | "claude-code" => "claude-code",
-        "codex" | "codex-cli" => "codex",
-        _ => agent.as_str(),
+        "codex" | "codex-cli" | "codex-mcp-client" => "codex",
+        _ => tool,
     };
     let session_name = session
         .as_ref()
@@ -2565,6 +2567,11 @@ pub async fn handle_update_memory(
     )
     .await
     .map_err(ServerError::from)?;
+    // The person's own correction or yes settles a hold (UX-MEM-7); an AI
+    // tool's edit never does.
+    if caller_is_person(&headers) && (req.content.is_some() || req.confirmed == Some(true)) {
+        db.release_hold(&id).await.map_err(ServerError::from)?;
+    }
     let preference_after = crate::skill_grow::is_person_preference(&db, &id).await;
     if newly_confirmed && (preference_after || caller_is_person(&headers)) {
         crate::skill_grow::preference_rule_on_confirm(

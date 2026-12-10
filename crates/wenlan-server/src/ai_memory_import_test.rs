@@ -2095,11 +2095,23 @@ async fn cross_space_replacement_does_not_block_conflict_hold() {
 }
 
 #[tokio::test]
-async fn conflict_with_a_point_the_person_confirmed_records_no_hold() {
+async fn conflict_with_a_preference_the_person_confirmed_records_no_hold() {
     let _one = ONE_AT_A_TIME.lock().await;
     let dir = tempfile::tempdir().unwrap();
     let db = db_with_a_point(dir.path()).await;
-    db.set_stability("mem_release", "confirmed").await.unwrap();
+    db.upsert_documents(vec![wenlan_core::sources::RawDocument {
+        source: "memory".into(),
+        source_id: "mem_pref".into(),
+        title: "Releases".into(),
+        content: "I want releases to go out only through the merge queue.".into(),
+        last_modified: chrono::Utc::now().timestamp(),
+        memory_type: Some("preference".into()),
+        source_agent: Some("person".into()),
+        ..Default::default()
+    }])
+    .await
+    .unwrap();
+    db.set_stability("mem_pref", "confirmed").await.unwrap();
     let item = memory("A manual release is the only way to ship updates.");
     let key = gates::memory_key(&item);
     let kept = Kept {
@@ -2111,7 +2123,7 @@ async fn conflict_with_a_point_the_person_confirmed_records_no_hold() {
         space: None,
         candidates: vec![Candidate {
             kind: CandidateKind::Point,
-            id: "mem_release".into(),
+            id: "mem_pref".into(),
             title: "Release".into(),
             text: "Release".into(),
         }],
@@ -2135,10 +2147,99 @@ async fn conflict_with_a_point_the_person_confirmed_records_no_hold() {
     // The person's own yes stands over a tool's note: only the conflict is kept.
     assert!(matches!(row.decided, Decided::Conflict { held: None }));
     assert!(db
+        .get_memory_detail("mem_pref")
+        .await
+        .unwrap()
+        .unwrap()
+        .on_hold
+        .is_none());
+}
+
+#[tokio::test]
+async fn undoing_following_keeps_a_forgotten_held_point_restorable() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let db = db_with_a_point(dir.path()).await;
+    on(&db).await;
+    db.hold_memory("mem_release", "Codex remembers it differently", 100)
+        .await
+        .unwrap();
+    db.set_ai_memory_decided(
+        "codex\t\thold",
+        "note.md",
+        &Decided::Conflict {
+            held: Some("mem_release".into()),
+        },
+    )
+    .await
+    .unwrap();
+    db.forget_memory("mem_release", "person", "test")
+        .await
+        .unwrap();
+    db.undo_ai_memory_import().await.unwrap();
+    assert!(db
+        .restore_forgotten_memory("mem_release", "person")
+        .await
+        .unwrap());
+    assert!(db
         .get_memory_detail("mem_release")
         .await
         .unwrap()
         .unwrap()
         .on_hold
         .is_none());
+}
+
+#[tokio::test]
+async fn the_persons_own_correction_settles_a_hold_and_a_tools_does_not() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Arc::new(db_with_a_point(dir.path()).await);
+    let state = Arc::new(tokio::sync::RwLock::new(crate::state::ServerState {
+        db: Some(db.clone()),
+        ..Default::default()
+    }));
+    db.hold_memory("mem_release", "Codex remembers it differently", 100)
+        .await
+        .unwrap();
+    let held = || async {
+        db.get_memory_detail("mem_release")
+            .await
+            .unwrap()
+            .unwrap()
+            .on_hold
+            .is_some()
+    };
+    let edit = |text: &str| wenlan_types::requests::UpdateMemoryRequest {
+        content: Some(text.into()),
+        expected_content: None,
+        space: None,
+        confirmed: None,
+        memory_type: None,
+    };
+    let mut tool = axum::http::HeaderMap::new();
+    tool.insert("x-agent-name", "codex".parse().unwrap());
+    let _ = crate::memory_routes::handle_update_memory(
+        axum::extract::State(state.clone()),
+        tool,
+        axum::extract::Path("mem_release".into()),
+        axum::Json(edit("Releases are manual now.")),
+    )
+    .await;
+    assert!(held().await, "a tool's edit never settles a hold");
+    let mut person = axum::http::HeaderMap::new();
+    person.insert(
+        wenlan_types::requests::CALLER_HEADER,
+        wenlan_types::requests::PERSON_CALLER_VALUE.parse().unwrap(),
+    );
+    let _ = crate::memory_routes::handle_update_memory(
+        axum::extract::State(state),
+        person,
+        axum::extract::Path("mem_release".into()),
+        axum::Json(edit(
+            "Releases go out only through the merge queue, never by hand.",
+        )),
+    )
+    .await
+    .unwrap();
+    assert!(!held().await);
 }

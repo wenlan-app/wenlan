@@ -98,10 +98,11 @@ impl MemoryDB {
                 // A candidate belongs to its own Space even when the import is global.
                 // Any non-global scope applies the correlated same-Space predicate.
                 let scope = super::ReadScope::Uncategorized;
-                // The person's own yes stands over a tool's note, and a
-                // conversation turn has no confirm to settle a hold with:
-                // neither is held (the conflict is only recorded).
-                let sql = format!("SELECT 1 FROM memories m WHERE m.source = 'memory' AND m.source_id = ?1 AND m.pending_revision = 0 AND COALESCE(m.confirmed, 0) = 0 AND COALESCE(m.semantic_unit, '') <> 'chat_turn' AND {} AND {} AND NOT {} LIMIT 1", super::not_self_archived("m"), super::not_hidden_by_superseder(&scope, "m"), super::superseder_archives(&scope, "m"));
+                // The person's own yes on a kind only they can confirm (a
+                // preference, tool problem or lesson) stands over a tool's
+                // note, and a conversation turn has no confirm to settle a
+                // hold with: neither is held (the conflict is only recorded).
+                let sql = format!("SELECT 1 FROM memories m WHERE m.source = 'memory' AND m.source_id = ?1 AND m.pending_revision = 0 AND NOT (COALESCE(m.confirmed, 0) = 1 AND m.memory_type IN ('preference', 'gotcha', 'lesson')) AND COALESCE(m.semantic_unit, '') <> 'chat_turn' AND {} AND {} AND NOT {} LIMIT 1", super::not_self_archived("m"), super::not_hidden_by_superseder(&scope, "m"), super::superseder_archives(&scope, "m"));
                 let mut current = conn.query(&sql, libsql::params![source_id]).await.map_err(db_err("hold current lookup"))?;
                 if current.next().await.map_err(db_err("hold current row"))?.is_none() {
                     return Err(WenlanError::NotFound(format!("No point to hold: {source_id}")));
@@ -112,6 +113,12 @@ impl MemoryDB {
                 let mut existing = conn.query("SELECT held_reason FROM memories WHERE id = ?1", libsql::params![row.id.as_str()]).await.map_err(db_err("hold lookup"))?;
                 let old = match existing.next().await.map_err(db_err("hold lookup row"))? { Some(r) => r.get::<Option<String>>(0).unwrap_or(None), None => None };
                 if old.as_deref() == reason { continue; }
+                if row.mode.as_deref() == Some("evicted") {
+                    // A forgotten row keeps its forget as the last change, so
+                    // its Undo still works: only the hold itself follows.
+                    conn.execute("UPDATE memories SET held_reason = ?1, held_at = ?2 WHERE id = ?3", libsql::params![reason, reason.map(|_| at), row.id.as_str()]).await.map_err(db_err("hold update"))?;
+                    continue;
+                }
                 let version = row.version + 1;
                 row.changelog.push(serde_json::json!({"version": version, "at": at, "delta": if reason.is_some() { "Put on hold" } else { "Hold released" }, "retirement": if reason.is_some() { "hold" } else { "release" }}));
                 let changelog = serde_json::to_string(&row.changelog).map_err(|e| WenlanError::VectorDb(e.to_string()))?;

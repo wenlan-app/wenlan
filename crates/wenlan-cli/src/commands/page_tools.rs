@@ -695,10 +695,11 @@ pub async fn confirm_memory_as_person(
         return Ok(not_found());
     };
     if let Some(reason) = &memory.on_hold {
+        // The person is already confirming: say what that does, not how.
         writeln!(
             output,
-            "{}",
-            wenlan_types::memory::on_hold_line(reason, &memory.source_id)
+            "On hold: {}. Confirming keeps it and gives it to your AI tools again.",
+            reason.trim().trim_end_matches('.')
         )?;
     }
     if memory.confirmed && memory.on_hold.is_none() {
