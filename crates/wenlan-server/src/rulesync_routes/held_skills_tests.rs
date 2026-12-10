@@ -692,3 +692,37 @@ fn held_for_a_team_share_prefers_the_copy_every_tool_holds() {
         }
     );
 }
+
+/// For a team share a saved copy is read first, and an adopted copy of the
+/// same name that holds a key still keeps the name out.
+#[test]
+fn held_for_a_team_share_reads_the_saved_copy_and_still_blocks_a_key() {
+    let team = ForTeam {
+        every: PERSONAL_TARGETS
+            .iter()
+            .filter(|target| target.id == "claudecode")
+            .collect(),
+        on_disk: &|_| None,
+    };
+    let saved = |name: &str, text: &str| {
+        (
+            name.to_string(),
+            HeldSkillScope::Every,
+            files(&[("SKILL.md", text)]),
+        )
+    };
+    let personal = [
+        adopted("ship", true, &["claudecode"], "Adopted text.\n"),
+        adopted("keyed", false, &["claudecode"], KEY_SHAPED),
+    ];
+    let (held, key_like) = held_and_key_like(
+        &personal,
+        vec![saved("ship", "Saved text.\n"), saved("keyed", "Clean.\n")],
+        HeldRegistrySkills::default(),
+        &BTreeMap::new(),
+        Some(&team),
+    );
+    assert_eq!(names(&held), [("ship", HeldSkillStore::Saved)]);
+    assert_eq!(held[0].bytes["SKILL.md"], b"Saved text.\n");
+    assert_eq!(key_like, BTreeSet::from(["keyed".to_string()]));
+}

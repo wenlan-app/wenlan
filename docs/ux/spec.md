@@ -1986,10 +1986,14 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   AI tool's own folder counts as kept for all AI tools once each tool
   `wenlan rules share` gives skills to holds the same copy (after that
   command, after Use in all tools, or because the tool's folder has it
-  with the same name, description, text and files); until then its refusal
-  names `wenlan rules share`. A skill with a
+  with the same front matter settings, text and files); until then its
+  refusal names `wenlan rules share`, or, when another tool keeps its own
+  different skill of that name (which that command leaves alone), names that
+  tool and asks to remove or rename one of the two first. A skill with a
   copy saved in Wenlan is judged by that copy, which is what the tools get,
-  and its refusal names `wenlan skills save` without `--tool`. An edit the owner saves
+  and its refusal names `wenlan skills save` without `--tool`; one whose
+  review was cut off names finishing it in `wenlan rules review`. A key-like
+  file in any copy of the name still keeps it out. An edit the owner saves
   through Wenlan reaches the team's copy by itself; a change found in an AI
   tool's folder does not, and `wenlan team skills shared` lists that skill
   as "Changed since shared" with the command that updates the team's copy.
@@ -2012,7 +2016,10 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   `ux_skill_share_1_shared_says_where_and_what_changed`,
   `team_skills_share_needs_a_terminal`,
   `a_skill_from_a_tool_folder_shares_with_the_team_once_every_tool_has_it`,
-  `held_for_a_team_share_prefers_the_copy_every_tool_holds`, and
+  `held_for_a_team_share_prefers_the_copy_every_tool_holds`,
+  `held_for_a_team_share_reads_the_saved_copy_and_still_blocks_a_key`,
+  `a_long_used_homes_tool_skills_share_with_the_team_after_rules_share`,
+  `a_one_tool_skill_and_a_skill_in_two_tools_name_a_working_step`, and
   `team_skills_shared_reads_the_host_route`.
 - **UX-SKILL-SHARE-2** `shipped` On a teammate's computer the team's shared
   skills reach the AI tools by themselves, with no review. Each round that

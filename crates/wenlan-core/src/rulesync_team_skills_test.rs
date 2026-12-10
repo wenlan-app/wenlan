@@ -32,7 +32,7 @@ fn team() -> Team {
 fn held(files: &[(&str, &str)]) -> HeldSkill {
     HeldSkill {
         scope: HeldSkillScope::Every,
-        saved: true,
+        to_all_tools: ToAllTools::SaveAgain,
         files: files
             .iter()
             .map(|(path, text)| (path.to_string(), text.as_bytes().to_vec()))
@@ -269,7 +269,7 @@ fn a_skill_a_team_may_not_receive_is_refused() {
             },
             SkillRefusal::OneTool {
                 tools: vec!["Claude Code".into()],
-                saved: true,
+                step: ToAllTools::SaveAgain,
             },
         ),
         (
@@ -277,12 +277,12 @@ fn a_skill_a_team_may_not_receive_is_refused() {
                 scope: HeldSkillScope::Tools {
                     tools: vec!["claudecode".into(), "codexcli".into()],
                 },
-                saved: false,
+                to_all_tools: ToAllTools::RulesShare,
                 ..ship()
             },
             SkillRefusal::OneTool {
                 tools: vec!["Claude Code".into(), "Codex".into()],
-                saved: false,
+                step: ToAllTools::RulesShare,
             },
         ),
         (
@@ -324,21 +324,30 @@ fn a_skill_a_team_may_not_receive_is_refused() {
         "unsafe_path"
     );
     // Each refusal names a step that works without the app.
-    assert_eq!(
+    let sentence = |step| {
         SkillRefusal::OneTool {
             tools: vec!["Claude Code".into()],
-            saved: false,
+            step,
         }
-        .sentence("ship", SPACE),
+        .sentence("ship", SPACE)
+    };
+    assert_eq!(
+        sentence(ToAllTools::RulesShare),
         "\"ship\" is kept for Claude Code only, so it is not shared. Run `wenlan rules share` to give it to all your AI tools (it shows what it copies and asks first), then share it."
     );
     assert_eq!(
-        SkillRefusal::OneTool {
-            tools: vec!["Claude Code".into()],
-            saved: true,
-        }
-        .sentence("ship", SPACE),
-        "\"ship\" is kept for Claude Code only, so it is not shared. Save it for all your AI tools with `wenlan skills save ship --description <text> --body <file>` (SKILL.md without its front matter), adding `--extra <file>` for each other file and no `--tool`; `wenlan skills show ship` shows its files. Then share it."
+        sentence(ToAllTools::SaveAgain),
+        "\"ship\" is kept for Claude Code only, so it is not shared. Save it again for all your AI tools with `wenlan skills save ship` and no `--tool` (`wenlan skills save --help` says what it needs), then share it."
+    );
+    assert_eq!(
+        sentence(ToAllTools::OwnCopy {
+            tools: vec!["Cursor".into()]
+        }),
+        "\"ship\" is kept for Claude Code only, so it is not shared. Cursor keeps its own different skill of that name, so `wenlan rules share` passes it over. Remove or rename one of the two, run `wenlan rules share`, then share it."
+    );
+    assert_eq!(
+        sentence(ToAllTools::FinishReview),
+        "\"ship\" is kept for Claude Code only, so it is not shared. Finish its interrupted review in `wenlan rules review` first, then share it."
     );
 }
 

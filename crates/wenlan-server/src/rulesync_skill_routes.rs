@@ -1932,14 +1932,19 @@ impl SkillState<Vec<u8>> {
                 snapshot,
                 changes,
             } => {
-                ensure!(
-                    if draft.twin.is_some() {
-                        scope == draft.scope
-                    } else {
-                        matches!(scope, SavedSkillScope::Shared) || scope == draft.scope
-                    },
-                    "accept for the tool that changed the skill or share across tools"
-                );
+                // Each refusal names a step that works (`wenlan skills
+                // review` sends no scope without --tool or --shared).
+                if draft.twin.is_some() {
+                    ensure!(
+                        scope == draft.scope,
+                        "This skill is in more than one AI tool with different text, so it is not made one shared skill here. Run `wenlan skills review {id} accept` without --shared to use the newer copy in each tool that has it, or `wenlan skills review {id} dismiss` to keep each tool's own."
+                    );
+                } else {
+                    ensure!(
+                        matches!(scope, SavedSkillScope::Shared) || scope == draft.scope,
+                        "This skill came from another AI tool. Run `wenlan skills review {id} accept` without --tool to keep it there, or with --shared to use it in all AI tools."
+                    );
+                }
                 if interrupted.is_none() {
                     // The other tools' copies hold this same change: taken with it.
                     for (copy_folder, copy) in twin::unchanged_same(home, &draft.same)? {
@@ -2708,6 +2713,21 @@ pub(crate) fn authored_rows() -> Result<Vec<InstalledSkillRow>> {
         return Ok(Vec::new());
     }
     SkillStore::open(&setup.data)?.state.rows()
+}
+
+/// The names of the skills saved or accepted into Wenlan's skill store,
+/// and of those whose review was cut off, from one read of the store.
+pub(crate) fn kept_and_held_skill_names(
+    data: &Path,
+) -> Result<(BTreeSet<String>, BTreeSet<String>)> {
+    if !data.try_exists()? {
+        return Ok(Default::default());
+    }
+    let state = SkillStore::open(data)?.state;
+    Ok((
+        state.kept.into_keys().collect(),
+        state.review_holds.into_keys().collect(),
+    ))
 }
 
 /// The names of the skills saved or accepted into Wenlan's skill store.

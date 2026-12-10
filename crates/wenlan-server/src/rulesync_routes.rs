@@ -91,6 +91,8 @@ pub(crate) use skill_remove::validate_expected_skill_folders;
 pub(crate) use skill_remove::RemoveRefused;
 mod skill_update;
 mod storage;
+#[cfg(test)]
+mod team_skill_share_test;
 mod team_skills;
 #[cfg(test)]
 mod team_skills_test;

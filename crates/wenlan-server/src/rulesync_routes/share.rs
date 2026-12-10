@@ -1461,7 +1461,9 @@ mod tests {
     /// had alike shares too.
     #[test]
     fn a_skill_from_a_tool_folder_shares_with_the_team_once_every_tool_has_it() {
-        use wenlan_core::rulesync_team::skills::{share_skill, SkillRefusal, SkillShareError};
+        use wenlan_core::rulesync_team::skills::{
+            share_skill, SkillRefusal, SkillShareError, ToAllTools,
+        };
         use wenlan_types::held_skills::HeldSkillScope;
         let body = "---\nname: glossary\ndescription: A fixture skill\n---\nUse the glossary.\n";
         let team = tempfile::tempdir().unwrap();
@@ -1501,7 +1503,7 @@ mod tests {
             refusal,
             SkillRefusal::OneTool {
                 tools: vec!["Claude Code".into()],
-                saved: false
+                step: ToAllTools::RulesShare
             }
         );
         assert!(message.contains("`wenlan rules share`"), "{message}");
@@ -1586,13 +1588,17 @@ mod tests {
         )
         .unwrap();
         let mine = held(&f).skills["mine"].clone();
-        assert!(mine.saved);
+        assert_eq!(mine.to_all_tools, ToAllTools::SaveAgain);
         let Err(SkillShareError::Refused { message, .. }) =
             share_skill(&settings, "everyone", "mine", Some(&mine))
         else {
             panic!("a one-tool skill is refused");
         };
-        assert!(message.contains("`wenlan skills save mine "), "{message}");
+        assert!(
+            message.contains("kept for Claude Code only")
+                && message.contains("`wenlan skills save mine`"),
+            "{message}"
+        );
         // Saved for all tools, as the refusal says, it shares.
         crate::rulesync_registry::keep_for_test(
             &f.setup,
@@ -1660,7 +1666,7 @@ mod tests {
         adopt(&f);
         let solo = held(&f).skills["solo"].clone();
         assert_eq!(solo.scope, HeldSkillScope::Every);
-        assert!(!solo.saved);
+        assert_eq!(solo.to_all_tools, ToAllTools::RulesShare);
     }
 
     #[test]
