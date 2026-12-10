@@ -90,7 +90,7 @@ mod skill_update;
 mod storage;
 mod team_skills;
 #[cfg(test)]
-mod team_skills_tests;
+mod team_skills_test;
 mod tool_change;
 pub(super) mod watch;
 pub(crate) mod web_suggestions;
