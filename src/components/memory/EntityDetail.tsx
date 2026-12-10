@@ -4,6 +4,7 @@ import { InfoToggle } from "./page/InfoToggle";
 import { WorkspaceBackButton } from "./navigation/WorkspaceNavigation";
 import { lazy, Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { toast } from "sonner";
 import { WorkspaceDocumentToolsHostContext } from "./navigation/WorkspacePaneHost";
 import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
@@ -123,9 +124,15 @@ function EntityDetailContent({
     mutationFn: (archive: boolean) => (archive ? archiveEntities : restoreEntities)({
       ids: [entityId], dry_run: false,
     }),
-    onSuccess: async () => {
+    onSuccess: async (_, archive) => {
       setConfirmDelete(false);
       await invalidateEntityLifecycle();
+      // Archiving is offered back at once, the same as from the graph panel.
+      if (archive) {
+        toast(t("atlas.topicArchived", { name: detail?.entity.name ?? "" }), {
+          action: { label: t("atlas.undo"), onClick: () => lifecycleMutation.mutate(false) },
+        });
+      }
     },
   });
   const deleteMutation = useMutation({
