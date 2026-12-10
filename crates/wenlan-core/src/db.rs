@@ -34972,7 +34972,9 @@ impl MemoryDB {
             files.push(IndexedFileInfo {
                 source_lifecycle: Default::default(),
                 source_id: row.get::<String>(0).unwrap_or_default(),
-                title: row.get::<String>(1).unwrap_or_default(),
+                title: crate::chunker::markdown::strip_section_label(
+                    &row.get::<String>(1).unwrap_or_default(),
+                ),
                 source: row.get::<String>(2).unwrap_or_default(),
                 url: row.get::<Option<String>>(3).unwrap_or(None),
                 chunk_count: row.get::<i64>(4).unwrap_or(0) as u64,
@@ -53736,7 +53738,9 @@ impl MemoryDB {
                     {
                         if let Ok(title) = trow.get::<String>(0) {
                             if !title.is_empty() {
-                                activity.memory_titles.push(title);
+                                activity
+                                    .memory_titles
+                                    .push(crate::chunker::markdown::strip_section_label(&title));
                             }
                         }
                     }
@@ -53868,7 +53872,9 @@ impl MemoryDB {
                 })? {
                     if let Ok(title) = row.get::<String>(0) {
                         if !title.is_empty() {
-                            activity.memory_titles.push(title);
+                            activity
+                                .memory_titles
+                                .push(crate::chunker::markdown::strip_section_label(&title));
                         }
                     }
                 }
@@ -55269,6 +55275,40 @@ impl MemoryDB {
             entity_name: row.get::<String>(1).unwrap_or_default(),
             entity_id: row.get::<Option<String>>(2).unwrap_or(None),
         }))
+    }
+
+    /// Names of the given pages (id to title), for lists that show page names
+    /// without fetching each page. Pages without a title are left out.
+    pub async fn page_titles_by_id(
+        &self,
+        ids: &[String],
+    ) -> Result<std::collections::HashMap<String, String>, WenlanError> {
+        let mut titles = std::collections::HashMap::new();
+        if ids.is_empty() {
+            return Ok(titles);
+        }
+        let conn = self.conn.lock().await;
+        for chunk in ids.chunks(200) {
+            let placeholders = chunk.iter().map(|_| "?").collect::<Vec<_>>().join(",");
+            let sql = format!("SELECT id, title FROM pages WHERE id IN ({placeholders})");
+            let values = chunk.iter().cloned().map(libsql::Value::Text);
+            let mut rows = conn
+                .query(&sql, libsql::params_from_iter(values))
+                .await
+                .map_err(|e| WenlanError::VectorDb(format!("page_titles_by_id: {e}")))?;
+            while let Some(row) = rows
+                .next()
+                .await
+                .map_err(|e| WenlanError::VectorDb(format!("page_titles_by_id row: {e}")))?
+            {
+                let id = row.get::<String>(0).unwrap_or_default();
+                let title = row.get::<String>(1).unwrap_or_default();
+                if !title.trim().is_empty() {
+                    titles.insert(id, title);
+                }
+            }
+        }
+        Ok(titles)
     }
 
     /// Retrieve a page by id. Returns None if not found.

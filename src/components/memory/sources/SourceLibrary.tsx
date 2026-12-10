@@ -11,6 +11,7 @@ import { Funnel, Plus } from "@phosphor-icons/react";
 import { deleteFileChunks, listIndexedFiles, listRegisteredSources, removeSource, type IndexedFileInfo } from "../../../lib/tauri";
 import type { AssetLens } from "../../../lib/assetLens";
 import { getSourceAppFromUrl, getSourcePresentation, isNoteApp, isSourceApp, SOURCE_APP_NAMES, sourceAppSearchNames, type SourceApp } from "./sourcePresentation";
+import { foldNoteSections } from "./sourceFileKind";
 import { SourceTypeIcon } from "./SourceTypeIcon";
 import { SourceCollection, SourceCollectionToolbar, type SourceCollectionItem } from "./SourceCollection";
 import SourceContainer, { type SourceContainerLocation } from "./SourceContainer";
@@ -91,7 +92,7 @@ export default function SourceLibrary({ onAdd, onOpenDocument, state, onStateCha
   const folders = useMemo(() => (foldersQuery.data ?? []).filter(source => source.source_type !== "zotero")
     .filter((source) => !/(?:^|\/)\.wenlan\/sources$/.test(normalizedPath(source.path)))
     .sort((a, b) => pathName(a.path).localeCompare(pathName(b.path))), [foldersQuery.data]);
-  const documents = useMemo(() => (filesQuery.data ?? []).filter(isLibraryDocument)
+  const documents = useMemo(() => foldNoteSections(filesQuery.data ?? []).filter(isLibraryDocument)
     .sort((a, b) => a.title.localeCompare(b.title)), [filesQuery.data]);
   const needle = search.trim().toLocaleLowerCase();
   const appOf = (file: IndexedFileInfo) => getSourceAppFromUrl(file.url ?? file.source_id);

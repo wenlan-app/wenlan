@@ -5,5 +5,5 @@ export function displayTitle(title: string): string;
 export function displayTitle(title: string | null | undefined): string | null;
 export function displayTitle(title: string | null | undefined): string | null {
   if (title == null) return null;
-  return title.replace(/\s*\(section_h\d\)\s*$/i, "");
+  return title.replace(/\s*\(section_h\d+(?:_part\d+)?\)\s*$/i, "");
 }
