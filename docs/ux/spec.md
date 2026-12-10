@@ -1150,7 +1150,9 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
 (after Fable and Astra reviews, 2026-12-10).
 
 - **UX-MEM-1** `planned` What one AI tool learns, every AI tool can use,
-  through Wenlan. Memories stay private to the person. Facts never go into a
+  through Wenlan. Memories from the person's AI tools stay private to them;
+  only what the night already files into a shared Space a conversation is
+  tied to reaches others (see "While you chat"). Facts never go into a
   team's pages or rules, nor into a rule file Wenlan writes (that gets only a
   pointer, UX-MEM-8; OK'd preferences follow their own rules, UX-SKILL-5),
   and reach a team only when the person shares them.
@@ -1187,8 +1189,10 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   rewrites its note into something that contradicts Wenlan's memory, that
   memory is not handed out until a traceable source decides it; the person
   can decide it from any AI tool or the terminal by saying which is true,
-  and the memory's page shows it is on hold and why. A tool merely dropping
-  its note changes nothing (2026-11-21).
+  and wherever the memory is shown or looked up it says it is on hold and
+  why. A tool merely dropping
+  its note changes nothing (2026-11-21 D10: a copy dropping a line is not a
+  decision that it no longer holds).
   原文：brief v3「A corrected or deleted fact can live on and keep spreading」；Astra "Prove stale facts stop spreading before proving more facts spread."（2026-12-10）。
 - **UX-MEM-8** `planned` Wenlan delivers the facts that matter for the current
   work: Claude Code and Codex get them with each request, without being
