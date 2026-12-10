@@ -202,6 +202,7 @@ fn update_config_request(
         page_map_auto_suggest: None,
         chat_check_enabled: None,
         skills_from_library: None,
+        weekly_rules_enabled: None,
         space_folders: None,
         only_if_unset: None,
     }

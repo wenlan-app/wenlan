@@ -3789,6 +3789,59 @@ and wait for evidence that people need them.
   Qi-Xuan chose "changes flow by themselves; ask only when two tools changed
   the same thing differently, and one card for one thing", 2026-12-09.
   Tests named `ux_skill_53_*` and `UX-SKILL-53: …`.
+- **UX-SKILL-54** `planned` Once a week, in the night, Wenlan turns repeats
+  into rules by itself and tells the person after, with Undo (UX-SKILL-51); it
+  asks nothing. It looks only at what the nights already kept, after the
+  night's own work and while the computer is quiet, and runs at most once in 7
+  days (the time of the last run is kept in the library, so a restart does not
+  run it again; a failed or skipped try waits for the next night, quietly, and
+  a lessons rule that is full is skipped while the rest still counts as done).
+  A kept preference the person typed (never one an assistant typed for them,
+  and none that lives in a Space) that
+  shows up in two or more separate conversations goes into their shared rules.
+  A kept tool problem or lesson an AI found or saved that shows up in two or more goes
+  into one rule the AI reads only when needed, "lessons-from-past-work", not
+  into the shared rules every tool reads at the start (not one from a Space);
+  one event stays only a lesson. Separate conversations are counted as in UX-SKILL-51: a chat imported
+  twice is one, and a conversation nobody can name counts for nothing. There is
+  no limit and no quota: everything that passes the bar goes. A preference the
+  person already confirmed is a rule already and adds nothing. A line the
+  person wrote, confirmed or edited is never changed, a line one of theirs
+  already says adds nothing, and what the person undid is never put back, not
+  by this pass and not by another (its words and its memory are remembered,
+  and so is what a night's tidy made of it). Undo of a lesson whose line is
+  already gone or edited is still recorded; undoing the last lesson removes
+  the rule, since a rule with no lines cannot stay.
+  The lines are recorded as done by Wenlan, never as the person's. One quiet
+  line per change says it in plain words, with no number, in the app, in
+  `wenlan rules status` and `wenlan rules review`, and in `read_personal_rules`:
+  "Added to your rules: what you told your tools more than once · Undo", and
+  "Saved as a rule to read when needed: what went wrong more than once · Undo".
+  One switch, "Learn from the week" in Settings beside the one for how-I-work
+  rules, and `wenlan rules weekly [on|off]` in the terminal, which says whether
+  it is on when given no answer; the same in both. The terminal switch refuses
+  an AI session. It is off until the person turns it on; it stays
+  `planned` until it is turned on by default, after a walk on the maintainer's
+  real setup.
+  Tests `ux_skill_54_repeats_become_rules_applied_by_wenlan`,
+  `ux_skill_54_what_the_person_undid_is_not_added_again`,
+  `ux_skill_54_the_persons_own_lines_are_never_changed`,
+  `ux_skill_54_an_undone_lesson_is_remembered_by_its_memory`,
+  `ux_skill_54_undo_of_a_line_that_is_gone_or_edited_is_still_recorded`,
+  `ux_skill_54_undo_of_the_last_lesson_removes_the_rule_and_it_stays_out`,
+  `ux_skill_54_a_full_lessons_rule_is_skipped_quietly`,
+  `ux_skill_54_a_failed_pass_waits_for_the_next_night`,
+  `weekly_retro_leaves_out_what_a_tidy_made_of_something_undone`,
+  `weekly_retro_reads_only_what_the_night_kept_outside_spaces`,
+  `ux_skill_54_it_runs_when_on_and_a_week_has_passed`,
+  `ux_skill_54_one_run_a_week_and_none_while_off`,
+  `ux_skill_54_a_failed_pass_is_tried_again_and_asks_for_nothing_it_has_not_earned`,
+  `ux_skill_54_weekly_result_lines_have_no_number`,
+  `ux_skill_54_weekly_changes_are_said_without_a_number`,
+  `ux_skill_54_weekly_switch_parses_and_speaks_plainly`,
+  `weekly_retro_reads_repeats_with_their_separate_conversations`, the unit tests
+  of `weekly_retro.rs`, `WeeklyRulesSetting.test.tsx` and `RulesAppliedLine.test.tsx`.
+  原文：「Yes on a schedule, so it improves weekly, updating rules/skills/and all that」「weekly retro yes」（2026-12-09 01:31Z/01:46Z）；「some AI lessons are useful though」「Should be based on evidence not guess」（2026-12-09 05:24Z）。此段英文字句待 Qi-Xuan 確認。
 
 ## From the terminal
 

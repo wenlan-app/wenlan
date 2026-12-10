@@ -114,6 +114,13 @@ pub struct IconOpenInConfig {
     pub open_in: Option<IconOpenInPreference>,
 }
 
+/// The one `/api/config` field `wenlan rules weekly` reads and writes.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+struct WeeklyRulesConfig {
+    #[serde(default)]
+    weekly_rules_enabled: bool,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum IconOpenInSelection {
@@ -489,6 +496,33 @@ impl WenlanClient {
             open_in: IconOpenInSelection,
         }
         self.put_json("/api/config", &Request { open_in }).await
+    }
+
+    /// Whether "Learn from the week" (UX-SKILL-54) is on.
+    pub async fn weekly_rules(&self) -> Result<bool> {
+        let config: WeeklyRulesConfig = self.get_json("/api/config", true).await?;
+        Ok(config.weekly_rules_enabled)
+    }
+
+    /// Turn "Learn from the week" on or off, and say what the daemon kept.
+    pub async fn set_weekly_rules(&self, on: bool) -> Result<()> {
+        #[derive(Serialize)]
+        struct Request {
+            weekly_rules_enabled: bool,
+        }
+        let saved: WeeklyRulesConfig = self
+            .put_json(
+                "/api/config",
+                &Request {
+                    weekly_rules_enabled: on,
+                },
+            )
+            .await?;
+        anyhow::ensure!(
+            saved.weekly_rules_enabled == on,
+            "The running Wenlan does not support this yet. Update it first."
+        );
+        Ok(())
     }
 
     /// POST /api/memory/search — semantic recall for one query.

@@ -1420,15 +1420,20 @@ pub(crate) fn applied_changes_text(
     let mut out = String::from("Changes Wenlan made:");
     for line in done {
         let rules = if line.count == 1 { "rule" } else { "rules" };
-        let what = match line.kind {
-            AppliedChangeKind::Added => {
-                format!("{} {rules} added from the person's pages", line.count)
-            }
-            AppliedChangeKind::TakenOut => {
-                format!(
-                    "{} {rules} taken out of the person's tools: no evidence",
-                    line.count
-                )
+        let what = if let Some(words) = line.from.weekly_line() {
+            // The weekly pass is said in plain words, with no number.
+            words.to_owned()
+        } else {
+            match line.kind {
+                AppliedChangeKind::Added => {
+                    format!("{} {rules} added from the person's pages", line.count)
+                }
+                AppliedChangeKind::TakenOut => {
+                    format!(
+                        "{} {rules} taken out of the person's tools: no evidence",
+                        line.count
+                    )
+                }
             }
         };
         out.push_str(&format!("\n- {what}"));
@@ -1453,6 +1458,7 @@ mod applied_tests {
         AppliedChangeLine {
             id: "c0ffee".into(),
             kind,
+            from: Default::default(),
             count: texts.len(),
             at: 1,
             waiting,
@@ -1485,5 +1491,32 @@ mod applied_tests {
         assert!(!text
             .lines()
             .any(|line| line.starts_with("- ") && line.contains("c0ffee")));
+    }
+
+    /// UX-SKILL-54: a change of the weekly pass is said in plain words, with
+    /// no number, and still lists its rules and the way to undo it.
+    #[test]
+    fn ux_skill_54_weekly_changes_are_said_without_a_number() {
+        for from in [
+            wenlan_types::rulesync::AppliedChangeFrom::WeeklyPreferences,
+            wenlan_types::rulesync::AppliedChangeFrom::WeeklyLessons,
+        ] {
+            let mut weekly = line(
+                AppliedChangeKind::Added,
+                &["Keep replies short.", "Use pnpm."],
+                false,
+            );
+            weekly.from = from;
+            let text = applied_changes_text(&AppliedChanges {
+                changes: vec![weekly],
+                ..Default::default()
+            })
+            .unwrap();
+            let first = text.lines().nth(1).unwrap();
+            assert!(!first.chars().any(|c| c.is_ascii_digit()), "{first}");
+            assert!(first.contains("more than once"), "{first}");
+            assert!(text.contains("  - Keep replies short."), "{text}");
+            assert!(text.contains("wenlan rules review c0ffee undo"), "{text}");
+        }
     }
 }

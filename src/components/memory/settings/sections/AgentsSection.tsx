@@ -24,6 +24,7 @@ import {
 import { RemoteAccessPanel } from "../../RemoteAccessPanel";
 import { WebRemoteAccess } from "../../WebRemoteAccess";
 import { HowIWorkSetting } from "../../skills/HowIWorkSetting";
+import { WeeklyRulesSetting } from "../../skills/WeeklyRulesSetting";
 import { WebCommandNote, Button, Card, ConfirmActionButton, SectionHeader, Select, Toggle } from "../primitives";
 import { isWebBuild } from "../../../../web/runtime";
 import ClientSetupList from "../../../connect/ClientSetupList";
@@ -281,6 +282,7 @@ export default function AgentsSection({
       </section>
 
       <HowIWorkSetting />
+      <WeeklyRulesSetting />
 
       {web ? (
         <WebCommandSection label={t("connectMatrix.notConnectedTitle")} i18nKey="settings.web.connect" command="wenlan setup" />

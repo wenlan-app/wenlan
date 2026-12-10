@@ -1275,6 +1275,8 @@ const en = {
       undoUpdateFailed: "{{name}} could not be put back: {{message}}",
       appliedAdded_one: "{{count}} rule added from your pages",
       appliedAdded_other: "{{count}} rules added from your pages",
+      appliedAddedWeekly: "Added to your rules: what you told your tools more than once",
+      appliedAddedWeeklyLessons: "Saved as a rule to read when needed: what went wrong more than once",
       appliedTakenOut_one: "{{count}} rule taken out of your tools: no evidence",
       appliedTakenOut_other: "{{count}} rules taken out of your tools: no evidence",
       appliedWaiting_one: "{{count}} rule waits: a tool's rule file needs your review first",
@@ -1564,6 +1566,13 @@ const en = {
     adoptDone: "Rules and skills setup checked.",
     restoreDone: "Tool setup restored.",
     syncDone: "Tools checked for changes.",
+  },
+  weeklyRules: {
+    setting: {
+      title: "Learn from the week",
+      detail: "Once a week, at night, what you ask for again becomes a rule. You can undo it.",
+      failed: "Couldn’t change this. Try again.",
+    },
   },
   howIWork: {
     from: "from “{{title}}”",
@@ -5594,6 +5603,8 @@ const zhHans = {
       undoUpdateFailed: "{{name}} 没能换回原来的版本：{{message}}",
       appliedAdded_one: "已从你的页面添加 {{count}} 条规则",
       appliedAdded_other: "已从你的页面添加 {{count}} 条规则",
+      appliedAddedWeekly: "已加入你的规则：你对工具说过不止一次的话",
+      appliedAddedWeeklyLessons: "已存成需要时才读的规则：不止一次出错的事",
       appliedTakenOut_one: "已从你的工具中移除 {{count}} 条规则：没有依据",
       appliedTakenOut_other: "已从你的工具中移除 {{count}} 条规则：没有依据",
       appliedWaiting_one: "{{count}} 条规则在等：有个工具的规则文件要先请你看过",
@@ -5883,6 +5894,13 @@ const zhHans = {
     adoptDone: "已检查规则和技能设置。",
     restoreDone: "工具设置已还原。",
     syncDone: "已检查工具改动。",
+  },
+  weeklyRules: {
+    setting: {
+      title: "从这一周里学规则",
+      detail: "每周一次，在夜里，你一再提的要求会变成规则。可以撤销。",
+      failed: "没能改好，请再试一次。",
+    },
   },
   howIWork: {
     from: "来自《{{title}}》",
@@ -9868,6 +9886,8 @@ const zhHant = {
       undoUpdateFailed: "{{name}} 沒能換回原來的版本：{{message}}",
       appliedAdded_one: "已從你的頁面新增 {{count}} 條規則",
       appliedAdded_other: "已從你的頁面新增 {{count}} 條規則",
+      appliedAddedWeekly: "已加入你的規則：你對工具說過不只一次的話",
+      appliedAddedWeeklyLessons: "已存成需要時才讀的規則：不只一次出錯的事",
       appliedTakenOut_one: "已從你的工具中移除 {{count}} 條規則：沒有依據",
       appliedTakenOut_other: "已從你的工具中移除 {{count}} 條規則：沒有依據",
       appliedWaiting_one: "{{count}} 條規則在等：有個工具的規則檔要先請你看過",
@@ -10157,6 +10177,13 @@ const zhHant = {
     adoptDone: "已檢查規則和技能設定。",
     restoreDone: "工具設定已還原。",
     syncDone: "已檢查工具改動。",
+  },
+  weeklyRules: {
+    setting: {
+      title: "從這一週學規則",
+      detail: "每週一次，在夜裡，你一再提的要求會變成規則。可以復原。",
+      failed: "沒能改好，請再試一次。",
+    },
   },
   howIWork: {
     from: "來自〈{{title}}〉",
