@@ -778,6 +778,18 @@ pub(super) fn skill_proposal_line(proposal: &SkillProposal) -> String {
                 format!("new skill suggested {by}")
             }
         }
+        SkillProposalOrigin::Tool { tool } if !proposal.same_in.is_empty() => {
+            // The same change in several tools is one item (UX-SKILL-53).
+            let mut tools: Vec<&str> = std::iter::once(*tool)
+                .chain(proposal.same_in.iter().copied())
+                .map(|tool| tool.display_name())
+                .collect();
+            let last = tools.pop().unwrap_or_default();
+            format!(
+                "changed the same way in the {} and {last} skills folders",
+                tools.join(", ")
+            )
+        }
         SkillProposalOrigin::Tool { tool } => {
             format!("changed in the {} skills folder", tool.display_name())
         }
@@ -2086,6 +2098,7 @@ mod tests {
             from_web: false,
             twin: None,
             hold: None,
+            same_in: Vec::new(),
         };
         assert_eq!(
             skill_proposal_line(&proposal),
@@ -2136,6 +2149,7 @@ mod tests {
             from_web: false,
             twin: None,
             hold: None,
+            same_in: Vec::new(),
         };
         let new = SkillProposal {
             changes: None,
@@ -2177,6 +2191,7 @@ mod tests {
             from_web: false,
             twin: None,
             hold: Some(SkillHold::RunsCommand),
+            same_in: Vec::new(),
         };
         assert_eq!(
             skill_proposal_line(&proposal),
@@ -2204,6 +2219,39 @@ mod tests {
     }
 
     #[test]
+    fn ux_skill_53_the_same_change_in_two_tools_is_one_line() {
+        let proposal = SkillProposal {
+            id: "0123456789".into(),
+            name: "eli5".into(),
+            origin: SkillProposalOrigin::Tool {
+                tool: SavedSkillTool::ClaudeCode,
+            },
+            scope: SavedSkillScope::Tool {
+                tool: SavedSkillTool::ClaudeCode,
+            },
+            files: Vec::new(),
+            base_changed: false,
+            base_conflict: false,
+            reaches_tools: Vec::new(),
+            also_saved_by: Vec::new(),
+            other_versions: Vec::new(),
+            from_web: false,
+            twin: None,
+            hold: None,
+            same_in: vec![SavedSkillTool::Codex],
+            changes: Some(SkillProposalChanges {
+                removed: Vec::new(),
+                permissions: Vec::new(),
+                oversized: Vec::new(),
+            }),
+        };
+        assert_eq!(
+            skill_proposal_line(&proposal),
+            "01234567  Eli5: changed the same way in the Claude Code and Codex skills folders\n"
+        );
+    }
+
+    #[test]
     fn ux_skill_16_managed_delta_review_shows_deletions_without_skill_md() {
         let proposal = SkillProposal {
             id: "delta".into(),
@@ -2223,6 +2271,7 @@ mod tests {
             from_web: false,
             twin: None,
             hold: None,
+            same_in: Vec::new(),
             changes: Some(SkillProposalChanges {
                 removed: vec!["examples/old.md".into()],
                 permissions: Vec::new(),

@@ -202,3 +202,78 @@ fn ux_skill_53_a_folded_tool_copy_stays_when_a_newer_save_replaces_the_card() {
     assert_eq!(own, 1, "{muse:#?}");
     assert_eq!(pending(&f).len(), 2);
 }
+
+fn answer(f: &Fixture, id: &str, action: SkillReviewAction) {
+    let ask = |action, token| {
+        skills::review_and_settle(
+            &f.setup,
+            SkillReviewRequest {
+                id: id.into(),
+                action,
+                scope: None,
+                token,
+            },
+            |_| Ok(()),
+            fixture_skill_renderer,
+        )
+        .unwrap()
+    };
+    let token = (action == SkillReviewAction::Accept).then(|| {
+        match ask(SkillReviewAction::Preview, None) {
+            SaveSkillResult::ReviewPreview { delivery, .. } => delivery.token,
+            other => panic!("{other:?}"),
+        }
+    });
+    ask(action, token);
+}
+
+/// The maintainer's real shape: Wenlan holds `eli5`, and Claude Code and the
+/// shared folder Codex reads both carry the same edit of it.
+fn same_edit_in_two_tools() -> Fixture {
+    let f = Fixture::new();
+    fs::create_dir_all(f.setup.home.join(".agents/skills")).unwrap();
+    f.adopt_from_plan();
+    write_copy(&f, ".claude/skills", "eli5", &ELI5.replace("{}", "simply"));
+    f.sync_with("");
+    let (shared, _) =
+        skills::share_tool_skills(&f.setup, vec!["eli5".into()], fixture_skill_renderer);
+    assert_eq!(shared.imported, ["eli5"], "{shared:?}");
+    assert!(f.sync_with("").blocked.is_empty());
+    let edited = ELI5.replace("{}", "in at most 100 words");
+    write_copy(&f, ".claude/skills", "eli5", &edited);
+    write_copy(&f, ".agents/skills", "eli5", &edited);
+    f.sync_with("");
+    f
+}
+
+#[test]
+fn ux_skill_53_the_same_edit_in_two_tools_is_one_card() {
+    let f = same_edit_in_two_tools();
+    let [card] = pending(&f).try_into().unwrap();
+    assert_eq!(card.same_in, [SavedSkillTool::Codex], "{card:#?}");
+    assert_eq!(
+        super::review_list::local_queue(&f.setup)
+            .unwrap()
+            .items
+            .len(),
+        1
+    );
+
+    answer(&f, &card.id, SkillReviewAction::Accept);
+    let synced = f.sync_with("");
+    assert!(synced.blocked.is_empty(), "{synced:?}");
+    assert!(pending(&f).is_empty(), "{:#?}", pending(&f));
+    for dir in [".claude/skills", ".agents/skills"] {
+        let text = fs::read_to_string(f.setup.home.join(dir).join("eli5/SKILL.md")).unwrap();
+        assert!(text.contains("at most 100 words"), "{dir}: {text}");
+    }
+}
+
+#[test]
+fn ux_skill_53_leaving_out_the_same_edit_leaves_it_out_in_both_tools() {
+    let f = same_edit_in_two_tools();
+    let [card] = pending(&f).try_into().unwrap();
+    answer(&f, &card.id, SkillReviewAction::Dismiss);
+    f.sync_with("");
+    assert!(pending(&f).is_empty(), "{:#?}", pending(&f));
+}

@@ -638,7 +638,15 @@ export function skillProposalTitle(t: TFunction, proposal: RulesSkillProposal, t
     return t("rulesSetup.need.skillTwinTitle", { name, newer: toolName(newer), other });
   }
   // A tool's own copy of a skill Wenlan holds is a copy that differs, not a new skill.
-  if (proposal.origin.kind === "tool" && proposal.changes) return t("rulesSetup.need.skillToolChange", { name, tool: toolName(proposal.origin.tool) });
+  if (proposal.origin.kind === "tool" && proposal.changes) {
+    const same = proposal.same_in ?? [];
+    if (same.length) {
+      // The same change in several tools is one card (UX-SKILL-53).
+      const other = same.length === 1 ? toolName(same[0]) : t("rulesSetup.need.skillTwinOthers", { count: same.length });
+      return t("rulesSetup.need.skillToolChangeSame", { name, tool: toolName(proposal.origin.tool), other });
+    }
+    return t("rulesSetup.need.skillToolChange", { name, tool: toolName(proposal.origin.tool) });
+  }
   return t(proposal.origin.kind === "agent" && proposal.changes ? "rulesSetup.need.skillChange" : "rulesSetup.need.skillProposal", { name });
 }
 

@@ -4760,6 +4760,7 @@ mod tests {
                 older: vec![SavedSkillTool::Codex],
             }),
             hold: None,
+            same_in: Vec::new(),
         };
         let item = RulesReviewItem {
             id: proposal.id.clone(),

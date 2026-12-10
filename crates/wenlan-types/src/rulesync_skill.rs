@@ -134,6 +134,10 @@ pub struct SkillProposal {
     /// differ: one card, the newest copy as its text (UX-SKILL-53).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub twin: Option<SkillTwin>,
+    /// Other tools whose own copy holds exactly this change to a skill Wenlan
+    /// holds: one card, and its answer covers each of them (UX-SKILL-53).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub same_in: Vec<SavedSkillTool>,
 }
 
 /// Who made a version of a skill that waits beside a card.

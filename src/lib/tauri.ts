@@ -1368,6 +1368,8 @@ export interface RulesSkillProposal {
   reaches_tools?: string[];
   /** Other AI tools that saved a different version while this one waits (UX-SKILL-50). */
   also_saved_by?: string[];
+  /** Other tools whose own copy holds exactly this change: one card covers them (UX-SKILL-53). */
+  same_in?: string[];
   /** Those other versions, each as its own change; leaving the card out brings the newest up. */
   other_versions?: RulesSkillProposal[];
   /** A web AI app suggested it, not a tool on this computer. */

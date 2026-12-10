@@ -223,6 +223,7 @@ pub(super) fn settle(
             key,
             copies: others,
         }),
+        same: Vec::new(),
     };
     state.proposals.insert(fingerprint(&draft)?, draft);
     Ok(Settled::Done)
@@ -279,9 +280,20 @@ pub(super) fn unchanged_copies(
     home: &Path,
     twin: &TwinInfo,
 ) -> Result<Vec<(PathBuf, ManagedSkill)>> {
+    unchanged_same(home, &twin.copies)
+}
+
+/// These copies' folders must still read as they did when the card was made.
+pub(super) fn unchanged_same(
+    home: &Path,
+    copies: &[TwinCopy],
+) -> Result<Vec<(PathBuf, ManagedSkill)>> {
+    if copies.is_empty() {
+        return Ok(Vec::new());
+    }
     let scanning = SkillHome::open(home)?;
     let mut read = Vec::new();
-    for copy in &twin.copies {
+    for copy in copies {
         let current = scanning.package(&copy.folder, copy.tool)?;
         let Some(current) = current
             .filter(|current| fingerprint(current).ok().as_deref() == Some(copy.hash.as_str()))

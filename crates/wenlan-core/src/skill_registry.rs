@@ -892,6 +892,54 @@ pub fn held_personal_sources(
     Ok(sources)
 }
 
+/// The names of the skills Wenlan holds for every tool, read from their
+/// records only: what a name check needs, without reading each skill's files.
+/// A stored skill that fails its checks is still held by name.
+pub fn held_personal_names(root: &Path) -> anyhow::Result<std::collections::BTreeSet<String>> {
+    let mut names = std::collections::BTreeSet::new();
+    let Some(root) = optional_dir(Dir::open_ambient_dir(root, cap_std::ambient_authority()))?
+    else {
+        return Ok(names);
+    };
+    let Some(skills) = optional_dir(root.open_dir_nofollow("skills"))? else {
+        return Ok(names);
+    };
+    for entry in skills.entries()? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else {
+            continue;
+        };
+        let kind = entry.file_type()?;
+        if kind.is_symlink() {
+            names.insert(name.to_owned());
+            continue;
+        }
+        if !kind.is_dir() {
+            continue;
+        }
+        let record = (|| -> anyhow::Result<Option<InstalledSkill>> {
+            let skill = skills.open_dir_nofollow(name)?;
+            let Some(control) = optional_dir(skill.open_dir_nofollow(META_DIR))? else {
+                return Ok(None);
+            };
+            Ok(Some(serde_json::from_reader(open_regular(
+                &control,
+                RECORD_FILE,
+            )?)?))
+        })();
+        match record {
+            Ok(None) => {}
+            Ok(Some(record)) if record.scope != Scope::All => {}
+            // Held by name, also when its record cannot be read.
+            _ => {
+                names.insert(name.to_owned());
+            }
+        }
+    }
+    Ok(names)
+}
+
 type PersonalSourceRead = anyhow::Result<Option<BTreeMap<PathBuf, Vec<u8>>>>;
 
 /// Each stored skill folder with the result of reading it as a shared skill.

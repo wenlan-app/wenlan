@@ -170,6 +170,7 @@ async fn save_skill(
                     source: Candidate::Agent { agent, files },
                     web: None,
                     twin: None,
+                    same: Vec::new(),
                 };
                 let proposal = store.state.propose_agent(draft).map_err(conflict)?;
                 store.save().map_err(failed_store)?;
@@ -408,6 +409,7 @@ pub(crate) fn propose_web_skill(
             base_conflict: checked.base_conflict,
         }),
         twin: None,
+        same: Vec::new(),
     };
     let proposal = store.state.propose_agent(draft)?;
     store.save()?;
@@ -612,10 +614,17 @@ fn prepare_skill_review(
         .state
         .show(setup, id, draft, &enrolled, &HeldSkills::default())?;
     // Tools that keep their own copy of this skill and take the newer one.
-    let holders: BTreeSet<SavedSkillTool> = match (&draft.twin, draft.scope) {
+    let mut holders: BTreeSet<SavedSkillTool> = match (&draft.twin, draft.scope) {
         (Some(twin), SavedSkillScope::Tool { tool }) => twin.holders(tool),
         _ => BTreeSet::new(),
     };
+    // Tools whose own copy holds this same change take it with it.
+    if let SavedSkillScope::Tool { tool } = draft.scope {
+        if !draft.same.is_empty() {
+            holders.insert(tool);
+            holders.extend(draft.same.iter().map(|copy| copy.tool));
+        }
+    }
     let scope = scope
         .or_else(|| {
             store
@@ -952,6 +961,10 @@ struct Draft<Content = Vec<u8>> {
     /// of them (UX-SKILL-53).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     twin: Option<twin::TwinInfo>,
+    /// Other tools whose own copy holds exactly this change to a skill
+    /// Wenlan holds: one card, and its answer covers them too (UX-SKILL-53).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    same: Vec<twin::TwinCopy>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
@@ -1036,6 +1049,7 @@ impl Draft {
             from_web: self.web.is_some(),
             twin: None,
             hold: None,
+            same_in: Vec::new(),
         })
     }
 }
@@ -1296,6 +1310,7 @@ impl SkillState<Vec<u8>> {
                     source: Candidate::Delivery,
                     web: None,
                     twin: None,
+                    same: Vec::new(),
                 };
                 self.proposals.entry(fingerprint(&draft)?).or_insert(draft);
                 let target = rulesync_personal::PERSONAL_TARGETS
@@ -1545,6 +1560,73 @@ impl SkillState<Vec<u8>> {
         }
     }
 
+    /// Two tools whose own copies of a skill Wenlan holds carry exactly the
+    /// same change are one card: the first tool's draft asks, the others ride
+    /// on it, and its answer covers them all (UX-SKILL-53).
+    fn fold_same_tool_changes(&mut self, held: &BTreeSet<String>) -> Result<()> {
+        let mut groups: BTreeMap<String, Vec<(SavedSkillTool, String)>> = BTreeMap::new();
+        for (id, draft) in &self.proposals {
+            let Candidate::Tool {
+                snapshot, changes, ..
+            } = &draft.source
+            else {
+                continue;
+            };
+            if draft.twin.is_some()
+                || self.quiet.contains(id)
+                || self.review_holds.contains_key(&draft.name)
+                || !(changes.is_some()
+                    || self.kept.contains_key(&draft.name)
+                    || held.contains(&draft.name))
+            {
+                continue;
+            }
+            let key = fingerprint(&(
+                &draft.name,
+                &draft.base,
+                &snapshot.files,
+                &snapshot.directories,
+            ))?;
+            groups
+                .entry(key)
+                .or_default()
+                .push((snapshot.tool, id.clone()));
+        }
+        for (_, mut ids) in groups {
+            if ids.len() < 2 {
+                continue;
+            }
+            ids.sort();
+            let (_, card) = ids.remove(0);
+            let mut same = Vec::new();
+            for (_, id) in ids {
+                let Some(draft) = self.proposals.remove(&id) else {
+                    continue;
+                };
+                if let Candidate::Tool {
+                    folder, snapshot, ..
+                } = draft.source
+                {
+                    same.push(twin::TwinCopy {
+                        tool: snapshot.tool,
+                        hash: fingerprint(&snapshot)?,
+                        folder,
+                        differs: false,
+                    });
+                }
+                same.extend(draft.same);
+            }
+            if let Some(draft) = self.proposals.get_mut(&card) {
+                for copy in same {
+                    if !draft.same.iter().any(|old| old.folder == copy.folder) {
+                        draft.same.push(copy);
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Whether this card is one an AI tool saved with a time and no other
     /// version waits: the only kind that may go on without a question.
     fn saved_alone_with_a_time(&self, id: &str) -> bool {
@@ -1573,6 +1655,7 @@ impl SkillState<Vec<u8>> {
     ) -> Result<SkillProposal> {
         let mut proposal = self.show_one(setup, id, draft, enrolled, held)?;
         twin::show(&setup.home, draft, &mut proposal);
+        proposal.same_in = draft.same.iter().map(|copy| copy.tool).collect();
         // Another tool's different version waits beside the card: shown as a
         // change of its own, so the person can see it (UX-SKILL-50).
         for other in self.saved.get(id).map_or(&[][..], |note| &note.others) {
@@ -1741,6 +1824,10 @@ impl SkillState<Vec<u8>> {
             {
                 self.ignored.insert(folder.clone(), fingerprint(snapshot)?);
             }
+            // The same change in the other tools is left out with it.
+            for copy in &draft.same {
+                self.ignored.insert(copy.folder.clone(), copy.hash.clone());
+            }
             // Keeping each tool's own: it asks again only if a copy changes.
             if let Some(twin) = &draft.twin {
                 self.kept_twins.insert(twin.key.clone());
@@ -1814,6 +1901,14 @@ impl SkillState<Vec<u8>> {
                     },
                     "accept for the tool that changed the skill or share across tools"
                 );
+                if interrupted.is_none() {
+                    // The other tools' copies hold this same change: taken with it.
+                    for (copy_folder, copy) in twin::unchanged_same(home, &draft.same)? {
+                        self.ignored.remove(&copy_folder);
+                        self.released.remove(&copy_folder);
+                        self.approved_local.insert(copy_folder, copy);
+                    }
+                }
                 if let (Some(twin), None) = (&draft.twin, interrupted) {
                     // The person chose to replace these copies with the newer one.
                     for (copy_folder, copy) in twin::unchanged_copies(home, twin)? {
@@ -1857,12 +1952,18 @@ impl SkillState<Vec<u8>> {
         if let SavedSkillScope::Tool { tool } = scope {
             // The tools that hold their own copy take the newer one too; no
             // other tool is given the skill.
-            let others = self
+            let mut others = self
                 .proposals
                 .get(&id)
                 .and_then(|draft| draft.twin.as_ref())
                 .map(|twin| twin.holders(tool))
                 .unwrap_or_default();
+            others.extend(
+                self.proposals
+                    .get(&id)
+                    .into_iter()
+                    .flat_map(|draft| draft.same.iter().map(|copy| copy.tool)),
+            );
             for other in others.into_iter().filter(|&other| other != tool) {
                 self.keep(
                     &name,
@@ -2051,6 +2152,7 @@ fn map_drafts<From, To>(
                     source,
                     web: draft.web,
                     twin: draft.twin,
+                    same: draft.same,
                 },
             ))
         })
@@ -2466,6 +2568,7 @@ pub(crate) fn propose_for_test(
         },
         web: None,
         twin: None,
+        same: Vec::new(),
     })?;
     store.save()?;
     Ok(proposal)
@@ -2506,6 +2609,7 @@ pub(crate) fn stack_for_test(setup: &Setup, saves: &[(&str, &SaveSkillRequest)])
             },
             web: None,
             twin: None,
+            same: Vec::new(),
         };
         store.state.proposals.insert(fingerprint(&draft)?, draft);
     }
@@ -3133,6 +3237,7 @@ pub(crate) fn collect_tool_proposals_beside(
                 },
                 web: None,
                 twin: None,
+                same: Vec::new(),
             };
             let id = fingerprint(&draft)?;
             if quiet {
@@ -3163,9 +3268,9 @@ pub(crate) fn collect_tool_proposals_beside(
             break;
         }
     }
-    store
-        .state
-        .fold_held_copies(&held.keys().cloned().collect());
+    let held_names: BTreeSet<String> = held.keys().cloned().collect();
+    store.state.fold_same_tool_changes(&held_names)?;
+    store.state.fold_held_copies(&held_names);
     store
         .state
         .queue_new_tool_deliveries(enrolled, &mut blocked)?;
@@ -3226,6 +3331,7 @@ mod tests {
                 },
                 web: None,
                 twin: None,
+                same: Vec::new(),
             })
             .unwrap();
         store.save().unwrap();
@@ -3285,6 +3391,7 @@ mod tests {
                 web: None,
 
                 twin: None,
+                same: Vec::new(),
             })
             .unwrap();
         store.save().unwrap();
@@ -3336,6 +3443,7 @@ mod tests {
                 },
                 web: None,
                 twin: None,
+                same: Vec::new(),
             })
             .unwrap()
             .id;
@@ -3350,6 +3458,7 @@ mod tests {
             source: Candidate::Delivery,
             web: None,
             twin: None,
+            same: Vec::new(),
         };
         let other = fingerprint(&other_draft).unwrap();
         store.state.proposals.insert(other.clone(), other_draft);
@@ -3412,6 +3521,7 @@ mod tests {
             },
             web: None,
             twin: None,
+            same: Vec::new(),
         };
         let held = store
             .state

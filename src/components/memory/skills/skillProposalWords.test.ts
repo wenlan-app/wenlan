@@ -32,6 +32,10 @@ describe("UX-SKILL-50: a waiting skill is worded plainly", () => {
     expect(skillVersionMaker(t, proposal({}))).toBe("Saved by an AI tool on this computer");
     expect(skillVersionMaker(t, proposal({ from_web: true }))).toBe("Saved from a web AI app");
   });
+  it("UX-SKILL-53: the same change in two tools' copies is one card naming both", () => {
+    const copy = proposal({ origin: { kind: "tool", tool: "claude_code" }, changes: { removed: [] }, same_in: ["codex"] });
+    expect(skillProposalTitle(t, copy)).toBe("Muse delegate: the copy in Claude Code and Codex differs");
+  });
   it("counts the other versions kept on the card", () => {
     const other = proposal({});
     expect(skillSavedLines(t, proposal({ other_versions: [other] }))).toHaveLength(2);

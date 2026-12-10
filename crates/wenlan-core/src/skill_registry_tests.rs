@@ -1642,4 +1642,9 @@ fn one_stored_skill_failing_its_checks_still_lists_every_held_name() {
     );
     assert!(held["broken-one"].is_empty());
     assert!(held["fine-one"].contains_key(std::path::Path::new("SKILL.md")));
+    // The names alone, read from the records, are the same.
+    assert_eq!(
+        held_personal_names(tmp.path()).unwrap(),
+        held.keys().cloned().collect()
+    );
 }

@@ -3949,7 +3949,11 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   whatever mix is behind it: when Wenlan already holds the skill, a tool's own
   different copy is not "New skill" and joins the card an AI tool's save of
   it already has, as one of its other versions ("Muse delegate: OpenCode's copy
-  differs" when no AI tool saved one). The card for copies in several tools
+  differs" when no AI tool saved one). When two tools' copies of a skill
+  Wenlan holds carry exactly the same change, that is one card too ("Eli5:
+  the copy in Claude Code and Codex differs"; in the terminal "changed the
+  same way in the Claude Code and Codex skills folders"), and its answer
+  covers each of those copies. The card for copies in several tools
   counts every tool that holds the skill, copies that read the same included
   ("Eli5 differs between Codex and 2 others", the newer copy named first). One stored skill that
   fails its checks never turns the other skills in the tools into new ones. A

@@ -843,6 +843,7 @@ mod tests {
             from_web: false,
             twin: None,
             hold: None,
+            same_in: Vec::new(),
             base_changed: false,
             base_conflict: false,
         };

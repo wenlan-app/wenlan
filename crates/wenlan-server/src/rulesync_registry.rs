@@ -58,6 +58,13 @@ pub(crate) fn held_for_review() -> Option<BTreeMap<String, BTreeMap<PathBuf, Vec
         .ok()
 }
 
+/// The names `held_for_review` holds, without reading each skill's files.
+pub(crate) fn held_names_for_review() -> Option<std::collections::BTreeSet<String>> {
+    with_sources_lock(|| registry::held_personal_names(&registry::default_wenlan_root()))
+        .ok()?
+        .ok()
+}
+
 /// A person can also take skills in from each of the delivery folders.
 pub(crate) fn scan_sources(root: &Path, home: &Path) -> Vec<LocalSkill> {
     let dirs: Vec<_> = rulesync_personal::PERSONAL_TARGETS

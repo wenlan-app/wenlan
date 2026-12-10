@@ -5608,7 +5608,7 @@ impl Setup {
     /// installed, or one brought in from a tool that follows a source.
     pub(crate) fn skill_from_an_author(&self, name: &str) -> Result<bool> {
         Ok(
-            rulesync_registry::held_for_review().is_some_and(|held| held.contains_key(name))
+            rulesync_registry::held_names_for_review().is_some_and(|held| held.contains(name))
                 || self.load()?.is_some_and(|manifest| {
                     manifest
                         .master
