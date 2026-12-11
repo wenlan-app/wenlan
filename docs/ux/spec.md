@@ -1984,7 +1984,23 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   `allowed-tools`, or more than the limits (32 files, 64 KB a file, 512 KB
   in all; 32 skills and 512 KB in one place), and one kept for one AI tool
   or one Space, is refused with a plain reason and the next step; nothing
-  is ever taken out of a skill to make it fit. An edit the owner saves
+  is ever taken out of a skill to make it fit. A skill that came in from one
+  AI tool's own folder counts as kept for all AI tools once each tool
+  `wenlan rules share` gives skills to holds the same copy (after that
+  command, after Use in all tools, or because the tool's folder has it
+  with the same front matter settings, text and files); until then its
+  refusal names `wenlan rules share`, or, when another tool already holds
+  another skill or folder of that name (which that command leaves alone),
+  names that tool and asks to remove or rename the one in its skills folder
+  first; when the setup leaves that path as it is (it took a copy in there,
+  left it alone when it was taken in, keeps a restore copy, or the path is a
+  link or can't be read), it never asks to remove it and names saving the
+  copy to share with `wenlan skills save` without `--tool`. A skill a team may never
+  receive is refused for that reason first. A skill with a
+  copy saved in Wenlan is judged by that copy, which is what the tools get,
+  and its refusal names `wenlan skills save` without `--tool`; one whose
+  review was cut off names finishing it in `wenlan rules review`. A key-like
+  file in any copy of the name still keeps it out. An edit the owner saves
   through Wenlan reaches the team's copy by itself; a change found in an AI
   tool's folder does not, and `wenlan team skills shared` lists that skill
   as "Changed since shared" with the command that updates the team's copy.
@@ -2005,7 +2021,16 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   `team_rules_routes_refuse_an_ai_tool`,
   `ux_skill_share_1_share_parses_its_place_and_refuses_an_ai_tool`,
   `ux_skill_share_1_shared_says_where_and_what_changed`,
-  `team_skills_share_needs_a_terminal`, and
+  `team_skills_share_needs_a_terminal`,
+  `a_skill_from_a_tool_folder_shares_with_the_team_once_every_tool_has_it`,
+  `held_for_a_team_share_prefers_the_copy_every_tool_holds`,
+  `held_for_a_team_share_reads_the_saved_copy_and_still_blocks_a_key`,
+  `held_for_a_team_share_blocks_a_key_in_any_copy_and_ignores_tool_state`,
+  `same_skill_reads_every_front_matter_setting`,
+  `a_long_used_homes_tool_skills_share_with_the_team_after_rules_share`,
+  `a_one_tool_skill_and_a_skill_in_two_tools_name_a_working_step`,
+  `a_tool_folder_put_there_later_names_removing_it`,
+  `a_link_under_the_name_is_never_asked_to_be_removed`, and
   `team_skills_shared_reads_the_host_route`.
 - **UX-SKILL-SHARE-2** `shipped` On a teammate's computer the team's shared
   skills reach the AI tools by themselves, with no review. Each round that

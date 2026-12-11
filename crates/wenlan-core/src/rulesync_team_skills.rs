@@ -23,6 +23,7 @@ use std::collections::BTreeMap;
 
 use sha2::{Digest, Sha256};
 use wenlan_types::held_skills::HeldSkillScope;
+use wenlan_types::rulesync_skill::PENDING_SKILLS_COMMAND;
 use wenlan_types::team::{TeamProjectSkill, TeamSharedSkill, TeamSkillTeammateChange};
 
 use super::*;
@@ -39,6 +40,8 @@ pub const SHARED_BOOK: &str = "team-skills-shared.json";
 #[derive(Debug, Clone)]
 pub struct HeldSkill {
     pub scope: HeldSkillScope,
+    /// What gives it to all the person's AI tools, for a refusal to name.
+    pub to_all_tools: ToAllTools,
     /// Every file, by its path in the skill's folder.
     pub files: BTreeMap<String, Vec<u8>>,
 }
@@ -48,6 +51,29 @@ impl HeldSkill {
     pub fn digest(&self) -> String {
         held_digest(&self.files)
     }
+}
+
+/// What gives a skill kept for some AI tools to all of them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ToAllTools {
+    /// `wenlan rules share`, for a skill an AI tool had.
+    RulesShare,
+    /// These tools (by name) already hold another skill or folder of that
+    /// name, which `wenlan rules share` leaves alone, so it passes the skill
+    /// over. `kept_apart`: the setup leaves that path as it is (it took a
+    /// copy in there, left it alone, keeps a restore copy, or it is a link
+    /// or can't be read), so removing it by hand does not help or is not
+    /// safe; saving the one to share for all tools does.
+    OwnCopy {
+        tools: Vec<String>,
+        kept_apart: bool,
+    },
+    /// Saving it again without `--tool`, for one with a copy saved in
+    /// Wenlan: `wenlan rules share` passes those over.
+    SaveAgain,
+    /// Finishing its skill review that was cut off; until then it can't be
+    /// saved or given to more tools.
+    FinishReview,
 }
 
 /// A digest of a skill's files, by path and bytes.
@@ -67,8 +93,12 @@ pub fn held_digest(files: &BTreeMap<String, Vec<u8>>) -> String {
 pub enum SkillRefusal {
     /// The person holds no skill of that name.
     NotYours,
-    /// The person keeps the skill for some AI tools only.
-    OneTool(Vec<String>),
+    /// The person keeps the skill for some AI tools only; `step` gives it
+    /// to all of them.
+    OneTool {
+        tools: Vec<String>,
+        step: ToAllTools,
+    },
     /// The person keeps the skill for one Space only.
     OneSpace,
     /// The skill is not one a team may receive.
@@ -125,7 +155,7 @@ impl SkillRefusal {
     pub fn code(&self) -> &'static str {
         match self {
             Self::NotYours => "not_your_skill",
-            Self::OneTool(_) => "one_tool_only",
+            Self::OneTool { .. } => "one_tool_only",
             Self::OneSpace => "one_space_only",
             Self::NotShareable(reason) => match reason {
                 NotShareableReason::BadName => "bad_name",
@@ -178,10 +208,39 @@ impl SkillRefusal {
             Self::NotYours => format!(
                 "{skill} is not one of your skills. See your skills with `wenlan skills list`."
             ),
-            Self::OneTool(tools) => format!(
-                "{skill} is kept for {} only, so it is not shared. Use it in all AI tools first, then share it.",
-                if tools.is_empty() { "one AI tool".to_string() } else { tools.join(" and ") }
-            ),
+            Self::OneTool { tools, step } => {
+                let tools = if tools.is_empty() { "one AI tool".to_string() } else { tools.join(" and ") };
+                let named = if name_looks_secret(name) { "<name>" } else { name };
+                let step = match step {
+                    ToAllTools::RulesShare => "Run `wenlan rules share` to give it to all your AI tools (it shows what it copies and asks first)".to_string(),
+                    ToAllTools::OwnCopy { tools, kept_apart } => {
+                        let (holders, has, folder) = match tools.as_slice() {
+                            [one] => (one.clone(), "has", format!("{one}'s skills folder")),
+                            _ => (
+                                tools.join(" and "),
+                                "each have",
+                                "those tools' skills folders".to_string(),
+                            ),
+                        };
+                        if *kept_apart {
+                            format!(
+                                "Wenlan leaves what {holders} {has} under that name as it is, so `wenlan rules share` passes it over. Save the copy to share for all your AI tools with `wenlan skills save {named}` and no `--tool` (`wenlan skills save --help` says what it needs)"
+                            )
+                        } else {
+                            format!(
+                                "{holders} already {has} another skill or folder of that name, so `wenlan rules share` passes it over. Remove or rename the one in {folder}, run `wenlan rules share`"
+                            )
+                        }
+                    }
+                    ToAllTools::SaveAgain => format!(
+                        "Save it again for all your AI tools with `wenlan skills save {named}` and no `--tool` (`wenlan skills save --help` says what it needs)"
+                    ),
+                    ToAllTools::FinishReview => format!(
+                        "Finish its interrupted review in `{PENDING_SKILLS_COMMAND}` first and, if it is still kept for some AI tools only, save it for all of them with `wenlan skills save {named}` and no `--tool`"
+                    ),
+                };
+                format!("{skill} is kept for {tools} only, so it is not shared. {step}, then share it.")
+            }
             Self::OneSpace => format!(
                 "{skill} is kept for one Space only, so it is not shared. Use it in every Space first, then share it."
             ),
@@ -620,6 +679,10 @@ fn share_in(
 ) -> Result<Option<SkillShared>, SkillShareError> {
     let fail = |refusal| refused(refusal, name, space);
     let held = held.ok_or_else(|| fail(SkillRefusal::NotYours))?;
+    // What a team may never receive is said first: no step on the person's
+    // own tools would change it.
+    let skill = project_sync::shareable(name, &held.files)
+        .map_err(|reason| fail(SkillRefusal::NotShareable(reason.into())))?;
     match &held.scope {
         HeldSkillScope::Every => {}
         HeldSkillScope::Tools { tools } => {
@@ -628,17 +691,23 @@ fn share_in(
                 .map(|id| {
                     crate::rulesync_personal::PERSONAL_TARGETS
                         .iter()
-                        .find(|target| target.id == id)
+                        // A setup target's id, or a saved skill's tool.
+                        .find(|target| {
+                            target.id == id
+                                || serde_json::to_value(target.tool)
+                                    .is_ok_and(|tool| tool.as_str() == Some(id.as_str()))
+                        })
                         .map_or("one AI tool", |target| target.tool.display_name())
                         .to_string()
                 })
                 .collect();
-            return Err(fail(SkillRefusal::OneTool(tools)));
+            return Err(fail(SkillRefusal::OneTool {
+                tools,
+                step: held.to_all_tools.clone(),
+            }));
         }
         HeldSkillScope::Space { .. } => return Err(fail(SkillRefusal::OneSpace)),
     }
-    let skill = project_sync::shareable(name, &held.files)
-        .map_err(|reason| fail(SkillRefusal::NotShareable(reason.into())))?;
     let body = serde_json::to_string(&skill).map_err(WenlanError::from)?;
     // Members read a place through its Rules page: a place with none yet
     // gets its empty first version, which renders nothing.

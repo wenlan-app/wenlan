@@ -376,6 +376,7 @@ async fn ux_skill_share_4_a_member_key_offers_a_skill_change_and_the_owner_accep
     let h = host().await;
     let held = team_skills::HeldSkill {
         scope: wenlan_types::held_skills::HeldSkillScope::Every,
+        to_all_tools: team_skills::ToAllTools::SaveAgain,
         files: [("SKILL.md".to_string(), SHIP.as_bytes().to_vec())].into(),
     };
     team_skills::share_skill(h.settings(), rulesync_team::SPACE, "ship", Some(&held)).unwrap();
