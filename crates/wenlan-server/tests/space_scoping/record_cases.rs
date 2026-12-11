@@ -495,7 +495,7 @@ pub async fn skill_rules_and_records_resolve_one_space() {
                 .await,
         )
         .await;
-        assert_eq!(status, StatusCode::OK);
+        assert_eq!(status, StatusCode::OK, "rules response: {rules}");
         assert_eq!(rules["space_name"], expected_name);
         assert!(rules["lines"].as_array().unwrap().is_empty());
 

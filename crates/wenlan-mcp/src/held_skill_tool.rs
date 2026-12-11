@@ -44,6 +44,14 @@ fn builtin_skill() -> HeldSkillSummary {
         version: format!("{:x}", hash.finalize())[..16].to_owned(),
         last_suggestion: None,
         delivered: None,
+        // This web-only helper is not delivered to the person's AI tools.
+        // Keep the daemon's personal shared count unchanged when it is added.
+        shared: false,
+        reason: None,
+        only_tool_id: None,
+        only_tool: None,
+        withheld: false,
+        left_out: Vec::new(),
     }
 }
 
@@ -75,10 +83,51 @@ fn refusal_text(error: WenlanError) -> &'static str {
     match code {
         "held_skill_unknown" => "No such skill. Call read_skill with no name to list the skills.",
         "held_skill_file_unknown" => FILE_UNKNOWN,
+        "held_skill_withheld" => {
+            "That skill's text is not returned: Wenlan does not update it in the person's tools (its safety check did not pass, or its stored files could not be read whole); its line in list_skills says why. The person can remove it by running `wenlan skills remove` with its name in their own terminal, or install it again once its check passes."
+        }
         "held_skill_file_unreadable" => {
             "That file is not returned: only text files of at most 64 KiB that cannot run are read."
         }
         _ => "Wenlan could not read the held skills. No skill text was returned.",
+    }
+}
+
+/// A shared skill the person removed from some tools by hand: its reason
+/// says how the person puts it back, in their own terminal. Which tools is
+/// for the app's Skills page; the reason names them.
+fn put_back_step(skill: &mut HeldSkillSummary) {
+    if skill.left_out.is_empty() {
+        return;
+    }
+    skill.left_out.clear();
+    let step = format!(
+        "To put it back, the person runs `wenlan skills share {}` in their own terminal.",
+        skill.name
+    );
+    skill.reason = Some(match skill.reason.take() {
+        Some(reason) => format!("{reason} {step}"),
+        None => step,
+    });
+}
+
+fn share_receipt_notice(receipt: &wenlan_types::held_skills::HeldSkillsAutoShare) -> String {
+    if receipt.complete {
+        format!(
+            "Now in every tool: {}. To undo, the person runs `wenlan skills undo-share {}` in their own terminal.",
+            receipt.name, receipt.name
+        )
+    } else {
+        format!(
+            "Only reached some tools: {}. {}Run `wenlan skills list --json` to see which tools have it. To undo, the person runs `wenlan skills undo-share {}` in their own terminal.",
+            receipt.name,
+            receipt
+                .reason
+                .as_deref()
+                .map(|reason| format!("{reason} "))
+                .unwrap_or_default(),
+            receipt.name
+        )
     }
 }
 
@@ -110,6 +159,7 @@ impl WenlanMcpServer {
                     list.tools.clear();
                     for skill in &mut list.skills {
                         skill.delivered = None;
+                        put_back_step(skill);
                     }
                     if web
                         && !list
@@ -119,7 +169,16 @@ impl WenlanMcpServer {
                     {
                         list.skills.push(builtin_skill());
                     }
-                    query_success(list)
+                    let notices = list
+                        .auto_shared
+                        .iter()
+                        .map(share_receipt_notice)
+                        .collect::<Vec<_>>();
+                    let mut result = query_success(list)?;
+                    for notice in notices {
+                        result.content.push(rmcp::model::ContentBlock::text(notice));
+                    }
+                    Ok(result)
                 }
                 Err(error) => Ok(CallToolResult::error(vec![
                     rmcp::model::ContentBlock::text(refusal_text(error)),
@@ -171,6 +230,53 @@ mod tests {
     use super::*;
 
     #[test]
+    fn ux_skill_42_partial_share_notice_names_status_and_undo_next_steps() {
+        let notice = share_receipt_notice(&wenlan_types::held_skills::HeldSkillsAutoShare {
+            name: "example".into(),
+            tools: vec!["Claude Code".into()],
+            only_tool_id: "claudecode".into(),
+            only_tool: "Claude Code".into(),
+            complete: false,
+            reason: Some("Codex could not be reached.".into()),
+        });
+        assert!(notice.contains("Only reached some tools: example."));
+        assert!(notice.contains("Codex could not be reached. Run `wenlan skills list --json`"));
+        assert!(notice.contains("wenlan skills undo-share example"));
+        assert!(!notice.contains("Undo in Wenlan"), "{notice}");
+        let complete = share_receipt_notice(&wenlan_types::held_skills::HeldSkillsAutoShare {
+            name: "example".into(),
+            tools: vec!["Claude Code".into(), "Codex".into()],
+            only_tool_id: "claudecode".into(),
+            only_tool: "Claude Code".into(),
+            complete: true,
+            reason: None,
+        });
+        assert_eq!(
+            complete,
+            "Now in every tool: example. To undo, the person runs `wenlan skills undo-share example` in their own terminal."
+        );
+    }
+
+    #[test]
+    fn ux_skill_46_a_skill_removed_from_one_tool_lists_how_to_put_it_back() {
+        let mut skill = builtin_skill();
+        skill.name = "cite".into();
+        skill.reason = Some("Not in Codex because you removed it there.".into());
+        skill.left_out = vec!["codexcli".into()];
+        put_back_step(&mut skill);
+        assert_eq!(
+            skill.reason.as_deref(),
+            Some("Not in Codex because you removed it there. To put it back, the person runs `wenlan skills share cite` in their own terminal.")
+        );
+        assert!(skill.left_out.is_empty());
+        // Any other row is listed as the daemon gave it.
+        let mut other = builtin_skill();
+        let before = other.clone();
+        put_back_step(&mut other);
+        assert_eq!(other, before);
+    }
+
+    #[test]
     fn a_refusal_never_relays_daemon_text() {
         let leaked = WenlanError::Api {
             status: 422,
@@ -185,5 +291,25 @@ mod tests {
             reason: Some("SKILL.md body text".into()),
         };
         assert!(!refusal_text(other).contains("body"));
+        let unchecked = WenlanError::Api {
+            status: 422,
+            reason: Some("held_skill_withheld: anything".into()),
+        };
+        assert!(refusal_text(unchecked).contains("its line in list_skills says why"));
+    }
+
+    /// The daemon's refusal of a withheld skill reaches read_skill as its
+    /// own next step, not as "could not read the held skills".
+    #[test]
+    fn ux_skill_12_a_withheld_skill_read_says_why_and_what_to_do() {
+        let body = br#"{"error":"held_skill_withheld: That skill's text is not returned. Remove it, or install it again once its check passes."}"#;
+        let refused = WenlanError::Api {
+            status: 422,
+            reason: crate::client::parse_api_error_reason(body),
+        };
+        let text = refusal_text(refused);
+        assert!(text.contains("its safety check did not pass"), "{text}");
+        assert!(text.contains("`wenlan skills remove`"), "{text}");
+        assert!(!text.contains("could not read the held skills"), "{text}");
     }
 }

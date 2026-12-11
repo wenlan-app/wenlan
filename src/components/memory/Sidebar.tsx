@@ -158,7 +158,8 @@ export default function Sidebar({
   const localSkills = useQuery({ queryKey: LOCAL_SKILLS_KEY, queryFn: scanLocalSkills, enabled: !teamMember && !exampleWiki, retry: false }).data ?? [];
   if (counts.skills !== undefined && !exampleWiki && !teamMember && held.isSuccess) {
     const heldNames = new Set(heldSkills.map((skill) => skill.name));
-    counts.skills = heldSkills.length + localSkills.filter((skill) => !heldNames.has(skill.name)).length;
+    // Each name once: two tools can have the same skill Wenlan does not hold yet.
+    counts.skills = heldSkills.length + new Set(localSkills.filter((skill) => !heldNames.has(skill.name)).map((skill) => skill.name)).size;
   }
   // Recent is what was opened lately anywhere: pages, Spaces, and the skills
   // and rules that live on their lists without a page of their own.

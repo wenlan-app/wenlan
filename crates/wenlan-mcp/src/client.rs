@@ -722,7 +722,7 @@ pub enum WenlanError {
     NoAnswer,
 }
 
-fn parse_api_error_reason(bytes: &[u8]) -> Option<String> {
+pub(crate) fn parse_api_error_reason(bytes: &[u8]) -> Option<String> {
     #[derive(serde::Deserialize)]
     struct ApiErrorBody {
         error: Option<String>,
@@ -789,6 +789,7 @@ fn parse_api_error_reason(bytes: &[u8]) -> Option<String> {
             | "held_skill_unknown"
             | "held_skill_file_unknown"
             | "held_skill_file_unreadable"
+            | "held_skill_withheld"
             | "attachment_not_a_file"
             | "attachment_path_not_absolute"
             | "attachment_name_taken"

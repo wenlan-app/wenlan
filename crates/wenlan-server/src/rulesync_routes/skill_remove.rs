@@ -205,6 +205,12 @@ enum Held<Content = Vec<u8>> {
         delivered: BTreeMap<PathBuf, Delivery<Content>>,
         backup: BTreeMap<PathBuf, Snapshot<Content>>,
         kept: Vec<Kept>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        skill_share_undo: Option<Box<super::SkillShareUndo>>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        skill_keep_only: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        skill_share_reason: Option<String>,
     },
 }
 
@@ -407,6 +413,9 @@ fn map_held<From, To>(
             delivered,
             backup,
             kept,
+            skill_share_undo,
+            skill_keep_only,
+            skill_share_reason,
         } => Held::Adopted {
             skills: skills
                 .iter()
@@ -450,6 +459,9 @@ fn map_held<From, To>(
                 .map(|(path, snapshot)| Ok((path.clone(), map_snapshot(snapshot, map)?)))
                 .collect::<Result<_>>()?,
             kept: kept.clone(),
+            skill_share_undo: skill_share_undo.clone(),
+            skill_keep_only: *skill_keep_only,
+            skill_share_reason: skill_share_reason.clone(),
         },
     })
 }
@@ -1620,6 +1632,31 @@ impl Setup {
         Ok(())
     }
 
+    /// The tool folders a removal or its Undo has not finished with: a
+    /// record that is residual or not proven complete. A copy gone from one
+    /// of these is Wenlan's own unfinished work, never one the person
+    /// removed by hand (see `Setup::gone_copy`). Read only.
+    pub(super) fn unfinished_removal_folders(&self) -> Result<BTreeSet<PathBuf>> {
+        if !self.data.try_exists()? {
+            return Ok(BTreeSet::new());
+        }
+        let (_, records) = self.read_removed(&self.removed_root()?)?;
+        let open = |residual: bool, complete: Option<bool>| residual || complete != Some(true);
+        Ok(records
+            .removed
+            .iter()
+            .filter(|removed| open(removed.residual, removed.complete))
+            .flat_map(|removed| removed.copies.iter().map(|copy| copy.folder.clone()))
+            .chain(
+                records
+                    .copied
+                    .iter()
+                    .filter(|removed| open(removed.residual, removed.complete))
+                    .flat_map(|removed| removed.copies.iter().map(|copy| copy.folder.clone())),
+            )
+            .collect())
+    }
+
     /// The removals that can still be undone, newest first. Ones past their
     /// time are deleted here too, when no other rules step is running.
     pub(crate) fn removed_lines(&self) -> Result<Vec<SkillRemovedLine>> {
@@ -1973,6 +2010,9 @@ impl Setup {
                 delivered,
                 backup,
                 kept,
+                skill_share_undo,
+                skill_keep_only,
+                skill_share_reason,
             },
         ) = (manifest, held)
         else {
@@ -1990,6 +2030,26 @@ impl Setup {
                 .backup
                 .entry(path.clone())
                 .or_insert_with(|| snapshot.clone());
+        }
+        if let Some(undo) = skill_share_undo {
+            manifest.skill_share_undo.insert(
+                skills
+                    .first()
+                    .context("the removed skill record has no held skill")?
+                    .name
+                    .clone(),
+                undo.as_ref().clone(),
+            );
+        }
+        if let Some(skill) = skills.first() {
+            if *skill_keep_only {
+                manifest.skill_keep_only.insert(skill.name.clone());
+            }
+            if let Some(reason) = skill_share_reason {
+                manifest
+                    .skill_share_reasons
+                    .insert(skill.name.clone(), reason.clone());
+            }
         }
         let folders: Vec<PathBuf> = kept.iter().map(|kept| kept.folder.clone()).collect();
         rulesync_registry::take_back_kept_copies(&self.data, &folders)?;
@@ -2172,6 +2232,9 @@ impl Setup {
                 .map(|(path, snapshot)| (path.clone(), snapshot.clone()))
                 .collect(),
             kept: kept.clone(),
+            skill_share_undo: manifest.skill_share_undo.remove(name).map(Box::new),
+            skill_keep_only: manifest.skill_keep_only.remove(name),
+            skill_share_reason: manifest.skill_share_reasons.remove(name),
         };
         let root = self.removed_root()?;
         open_area(&root, &area, name)?;
@@ -3831,6 +3894,25 @@ mod tests {
             "{retry}"
         );
         assert_eq!(f.setup.removed_lines().unwrap().len(), 1);
+
+        // The folder this Undo could not bring back is Wenlan's own
+        // unfinished work: a sync puts it back from what Wenlan holds, and
+        // never calls it removed by the person (UX-SKILL-46).
+        assert!(f
+            .setup
+            .unfinished_removal_folders()
+            .unwrap()
+            .contains(&missing.folder));
+        f.sync_with("");
+        assert_eq!(
+            fs::read_to_string(f.setup.home.join(&missing.folder).join("SKILL.md")).unwrap(),
+            SKILL
+        );
+        assert!(
+            crate::rulesync_registry::removed_by_hand_folders(&f.setup.data)
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[test]
@@ -4038,6 +4120,127 @@ mod tests {
                 .is_some_and(|parent| parent.ends_with(Path::new(AGENT_SKILLS_DIR)))
         });
         f.setup.remove_adopted_skill(name, shared, Some(&folders))
+    }
+
+    #[test]
+    fn ux_skill_45_removing_kept_skill_does_not_keep_a_new_same_named_skill() {
+        use crate::rulesync_routes::tests::fixture_skill_renderer;
+
+        let f = Fixture::new();
+        fs::create_dir_all(f.setup.home.join(".claude/skills/forget")).unwrap();
+        fs::create_dir_all(f.setup.home.join(".cursor/skills")).unwrap();
+        f.write(".claude/skills/forget/SKILL.md", SKILL);
+        f.adopt_from_plan();
+        assert!(f.sync_with("").blocked.is_empty());
+        f.setup
+            .undo_one_skill_share("forget", &fixture_skill_renderer)
+            .unwrap();
+        assert!(f
+            .setup
+            .load()
+            .unwrap()
+            .unwrap()
+            .skill_keep_only
+            .contains("forget"));
+
+        let removed = remove_adopted(&f, "forget").unwrap().unwrap();
+        assert!(removed.kept.is_empty(), "{removed:?}");
+        assert!(!f
+            .setup
+            .load()
+            .unwrap()
+            .unwrap()
+            .skill_keep_only
+            .contains("forget"));
+        assert!(!f.setup.home.join(".claude/skills/forget").exists());
+
+        fs::create_dir_all(f.setup.home.join(".claude/skills/forget")).unwrap();
+        let replacement = "---\nname: forget\ndescription: A different skill\n---\nNew work.\n";
+        f.write(".claude/skills/forget/SKILL.md", replacement);
+        let synced = f.sync_with("");
+        assert!(synced.blocked.is_empty(), "{synced:?}");
+        let (shared, _) = crate::rulesync_registry::share_tool_skills(
+            &f.setup,
+            vec!["forget".into()],
+            fixture_skill_renderer,
+        );
+        assert_eq!(shared.imported, ["forget"], "{shared:?}");
+        assert_eq!(f.text(".agents/skills/forget/SKILL.md"), replacement);
+    }
+
+    #[test]
+    fn ux_skill_45_undo_removed_kept_skill_restores_its_preference() {
+        let f = Fixture::new();
+        fs::create_dir_all(f.setup.home.join(".claude/skills/forget")).unwrap();
+        f.write(".claude/skills/forget/SKILL.md", SKILL);
+        f.adopt_from_plan();
+        assert!(f.sync_with("").blocked.is_empty());
+        f.setup
+            .undo_one_skill_share(
+                "forget",
+                &crate::rulesync_routes::tests::fixture_skill_renderer,
+            )
+            .unwrap();
+        let removed = remove_adopted(&f, "forget").unwrap().unwrap();
+        assert!(!f
+            .setup
+            .load()
+            .unwrap()
+            .unwrap()
+            .skill_keep_only
+            .contains("forget"));
+
+        f.setup
+            .undo_removed_skill(removed.undo_id.as_deref().unwrap())
+            .unwrap();
+        let manifest = f.setup.load().unwrap().unwrap();
+        assert!(manifest.skill_keep_only.contains("forget"));
+        assert_eq!(f.text(".claude/skills/forget/SKILL.md"), SKILL);
+    }
+
+    #[test]
+    fn ux_skill_42_auto_share_undo_survives_remove_refresh_and_undo() {
+        let f = Fixture::new();
+        for tool in [".codex", ".cursor"] {
+            fs::create_dir_all(f.setup.home.join(tool)).unwrap();
+        }
+        fs::create_dir_all(f.setup.home.join(".claude/skills/forget")).unwrap();
+        f.write(".claude/skills/forget/SKILL.md", SKILL);
+        f.adopt_from_plan();
+        assert!(f
+            .setup
+            .share_one_skill(
+                "forget",
+                &crate::rulesync_routes::tests::fixture_skill_renderer,
+            )
+            .unwrap());
+
+        let removed = remove_adopted(&f, "forget").unwrap().unwrap();
+        f.setup
+            .prune_stale_skill_share_undo(&crate::rulesync_routes::tests::fixture_skill_renderer)
+            .unwrap();
+        let pruned = f.setup.load().unwrap().unwrap();
+        assert!(!pruned.skill_share_undo.contains_key("forget"));
+
+        f.setup
+            .undo_removed_skill(removed.undo_id.as_deref().unwrap())
+            .unwrap();
+        assert_eq!(
+            f.setup
+                .undo_one_skill_share(
+                    "forget",
+                    &crate::rulesync_routes::tests::fixture_skill_renderer,
+                )
+                .unwrap(),
+            "claudecode"
+        );
+        assert!(f
+            .setup
+            .home
+            .join(".claude/skills/forget/SKILL.md")
+            .is_file());
+        assert!(!f.setup.home.join(".agents/skills/forget").exists());
+        assert!(!f.setup.home.join(".cursor/skills/forget").exists());
     }
 
     #[test]

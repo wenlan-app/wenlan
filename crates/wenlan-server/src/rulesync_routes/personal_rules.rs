@@ -2196,6 +2196,76 @@ pub(super) async fn propose_restore(
     .map_err(server_error)
 }
 
+/// Undo the portable rules moved by the last first-time Bring in, as one
+/// person action. The manifest binds this action to the exact current history
+/// head, so later rule edits make the receipt stale instead of being erased.
+pub(super) async fn undo_bring_in(
+    State(state): State<SharedState>,
+    headers: HeaderMap,
+    RoutePath(previous_id): RoutePath<String>,
+) -> Result<Json<PersonalRuleVersion>, ServerError> {
+    require_local_person(&headers)?;
+    let generated = tool_lines_within(&state, LIBRARY_WAIT).await?;
+    let version = tokio::task::spawn_blocking(move || {
+        let setup = pages_setup()?;
+        let session = RenderSession::new(&setup.binary);
+        perform_bring_in_undo(&setup, &previous_id, &generated, &|tool, text| {
+            setup.render_member_rule(&session, tool, text)
+        })
+    })
+    .await
+    .map_err(|error| ServerError::Internal(error.to_string()))?
+    .map_err(server_error)?;
+    Ok(Json(version))
+}
+
+fn perform_bring_in_undo(
+    setup: &Setup,
+    previous_id: &str,
+    generated: &crate::skill_grow::ToolFileLines,
+    render: &impl Fn(&str, &str) -> Result<SkillFiles>,
+) -> Result<PersonalRuleVersion> {
+    let manifest = setup
+        .load_if_present()?
+        .context("The Bring in Undo is no longer available.")?;
+    let receipt = manifest
+        .bring_in_rule_undo
+        .as_ref()
+        .filter(|receipt| receipt.previous_version == previous_id)
+        .context("The Bring in Undo is no longer available.")?;
+    // The web app tells this refusal apart by its first sentence
+    // (`isBringInUndoStale` in src/lib/tauri.ts); keep them the same.
+    ensure!(
+        manifest.personal_rule_history.last() == Some(&receipt.current_version),
+        "Rules changed since Bring in. This Undo was not applied."
+    );
+    let version = read_version(setup, &manifest, previous_id)?;
+    let edits = restore_edits(&manifest, &version)?;
+    let plan = build_plan_with_render(
+        setup,
+        edits,
+        generated,
+        None,
+        Some(version),
+        AlsoQuery { with_also: true },
+        render,
+    )?;
+    let applied =
+        setup.apply_plan_answered(&plan.id, None, generated, None, Answer::default(), render)?;
+    let _lock = setup.lock()?;
+    if let Some(mut manifest) = setup.load_if_present()? {
+        if manifest
+            .bring_in_rule_undo
+            .as_ref()
+            .is_some_and(|receipt| receipt.previous_version == previous_id)
+        {
+            manifest.bring_in_rule_undo = None;
+            setup.save(&manifest)?;
+        }
+    }
+    Ok(applied)
+}
+
 fn fresh_plan_id(id: &str) -> Result<Uuid> {
     Uuid::parse_str(id).context("This plan has expired. Propose the change again.")
 }
@@ -2375,10 +2445,22 @@ fn build_plan(
     restore: Option<PersonalRuleVersion>,
     also: AlsoQuery,
 ) -> Result<PersonalRulePlan> {
-    let _lock = setup.lock_quick()?;
-    let manifest = setup.load_if_present()?.unwrap_or_else(empty_manifest);
     let session = RenderSession::new(&setup.binary);
     let render = |tool: &str, text: &str| setup.render_member_rule(&session, tool, text);
+    build_plan_with_render(setup, edits, generated, proposer, restore, also, &render)
+}
+
+fn build_plan_with_render(
+    setup: &Setup,
+    edits: Vec<PersonalRuleEdit>,
+    generated: &crate::skill_grow::ToolFileLines,
+    proposer: Option<String>,
+    restore: Option<PersonalRuleVersion>,
+    also: AlsoQuery,
+    render: &impl Fn(&str, &str) -> Result<SkillFiles>,
+) -> Result<PersonalRulePlan> {
+    let _lock = setup.lock_quick()?;
+    let manifest = setup.load_if_present()?.unwrap_or_else(empty_manifest);
     let prepare = |skip_also| {
         setup.prepare_plan(
             &manifest,
@@ -2391,7 +2473,7 @@ fn build_plan(
             },
             generated,
             proposer.clone(),
-            &render,
+            render,
         )
     };
     let prepared = prepare(false)?;
@@ -2892,6 +2974,7 @@ pub(super) struct RulePlanUpdate {
     history: Vec<String>,
     authored: Option<BTreeMap<PathBuf, restore_rules::AuthoredRules>>,
     merge_pages: bool,
+    kept_shared_duplicates: Option<BTreeMap<String, BTreeSet<String>>>,
     /// What Wenlan did by itself, recorded with the same checkpoint.
     auto: Option<applied::AutoUpdate>,
 }
@@ -2907,6 +2990,9 @@ impl RulePlanUpdate {
         }
         if let Some(authored) = self.authored {
             manifest.authored_rules = authored;
+        }
+        if let Some(kept) = self.kept_shared_duplicates {
+            manifest.kept_shared_duplicates = kept;
         }
         if let Some(auto) = self.auto {
             auto.commit(manifest);
@@ -2930,6 +3016,26 @@ pub(super) fn stage_master_history(
         next,
         person_confirmed.into(),
         allow_extension,
+        false,
+        false,
+    )
+}
+
+/// The sync cleanup itself must keep Undo suppressions for other repeated
+/// lines that the person restored in a tool's own rules.
+pub(super) fn stage_master_cleanup_history(
+    setup: &Setup,
+    manifest: &mut Manifest,
+    next: PersonalMaster,
+) -> Result<Option<RulePlanUpdate>> {
+    stage_master_history_with_origin(
+        setup,
+        manifest,
+        next,
+        MasterChangeOrigin::Source,
+        false,
+        true,
+        false,
     )
 }
 
@@ -2956,6 +3062,8 @@ fn stage_master_history_with_origin(
     next: PersonalMaster,
     origin: MasterChangeOrigin<'_>,
     allow_extension: bool,
+    preserve_kept_duplicates: bool,
+    force_baseline: bool,
 ) -> Result<Option<RulePlanUpdate>> {
     let mut layers = BTreeSet::from([PersonalRuleLayer::Shared]);
     layers.extend(
@@ -3058,7 +3166,7 @@ fn stage_master_history_with_origin(
     }
     let mut history = manifest.personal_rule_history.clone();
     let mut versions = Vec::new();
-    if history.is_empty() {
+    if history.is_empty() || force_baseline {
         let id = Uuid::new_v4().simple().to_string();
         versions.push(snapshot_baseline(manifest, &setup.home, id.clone())?);
         history.push(id);
@@ -3099,12 +3207,32 @@ fn stage_master_history_with_origin(
         discard_history_journal(setup, manifest)?;
         return Err(error);
     }
+    let mut kept_shared_duplicates = manifest.kept_shared_duplicates.clone();
+    if !preserve_kept_duplicates {
+        for change in &changes {
+            match &change.layer {
+                PersonalRuleLayer::Shared => {}
+                PersonalRuleLayer::Tool { tool } => {
+                    if let (Some(kept), Some(text)) = (
+                        kept_shared_duplicates.get_mut(tool),
+                        next.overlays.get(tool),
+                    ) {
+                        crate::rulesync_layers::retain_kept_shared_duplicate_keys(kept, text);
+                    } else if !next.overlays.contains_key(tool) {
+                        kept_shared_duplicates.remove(tool);
+                    }
+                }
+                PersonalRuleLayer::ReadWhenNeeded { .. } => {}
+            }
+        }
+    }
     Ok(Some(RulePlanUpdate {
         master: next,
         origins,
         history,
         authored: None,
         merge_pages: false,
+        kept_shared_duplicates: Some(kept_shared_duplicates),
         auto: None,
     }))
 }
@@ -3146,6 +3274,24 @@ pub(super) fn checkpoint_master_change_with_origin(
     before: Manifest,
     origin: MasterChangeOrigin<'_>,
 ) -> Result<()> {
+    checkpoint_master_change_inner(setup, manifest, before, origin, false)
+}
+
+pub(super) fn checkpoint_bring_in_share(
+    setup: &Setup,
+    manifest: &mut Manifest,
+    before: Manifest,
+) -> Result<()> {
+    checkpoint_master_change_inner(setup, manifest, before, MasterChangeOrigin::Source, true)
+}
+
+fn checkpoint_master_change_inner(
+    setup: &Setup,
+    manifest: &mut Manifest,
+    before: Manifest,
+    origin: MasterChangeOrigin<'_>,
+    force_baseline: bool,
+) -> Result<()> {
     let mut next = std::mem::replace(manifest, before);
     let allow_extension = !manifest.extension_paths.is_empty();
     if let Some(update) = stage_master_history_with_origin(
@@ -3154,6 +3300,8 @@ pub(super) fn checkpoint_master_change_with_origin(
         next.master.clone(),
         origin,
         allow_extension,
+        false,
+        force_baseline,
     )? {
         update.commit(&mut next);
     }
@@ -3521,12 +3669,46 @@ impl Setup {
             discard_history_journal(self, &mut manifest)?;
             return Err(error);
         }
+        let mut kept_shared_duplicates = manifest.kept_shared_duplicates.clone();
+        if held.restore.is_some() {
+            kept_shared_duplicates = prepared
+                .next_master
+                .overlays
+                .iter()
+                .filter_map(|(tool, text)| {
+                    let repeated = crate::rulesync_layers::repeated_shared_rule_keys(
+                        text,
+                        &prepared.next_master.shared,
+                        &super::repeat_owner(&manifest, tool),
+                    );
+                    (!repeated.is_empty()).then_some((tool.clone(), repeated))
+                })
+                .collect();
+        } else {
+            for rule in &held.response.changes {
+                match &rule.layer {
+                    PersonalRuleLayer::Tool { tool } => {
+                        if let (Some(kept), Some(text)) = (
+                            kept_shared_duplicates.get_mut(tool),
+                            prepared.next_master.overlays.get(tool),
+                        ) {
+                            crate::rulesync_layers::retain_kept_shared_duplicate_keys(kept, text);
+                        } else if !prepared.next_master.overlays.contains_key(tool) {
+                            kept_shared_duplicates.remove(tool);
+                        }
+                    }
+                    PersonalRuleLayer::Shared => {}
+                    PersonalRuleLayer::ReadWhenNeeded { .. } => {}
+                }
+            }
+        }
         let update = RulePlanUpdate {
             master: prepared.next_master,
             origins,
             history,
             authored: Some(prepared.next_authored),
             merge_pages: held.pages.as_ref().is_some_and(PagePlan::is_merge),
+            kept_shared_duplicates: Some(kept_shared_duplicates),
             auto: held.auto.clone(),
         };
         if prepared.operations.is_empty() {

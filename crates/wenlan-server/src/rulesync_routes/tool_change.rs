@@ -755,6 +755,435 @@ mod tests {
         assert!(synced.blocked.is_empty(), "{synced:?}");
     }
 
+    #[test]
+    fn ux_skill_42_share_records_the_tool_with_a_real_source_folder() {
+        let f = Fixture::new();
+        fs::create_dir_all(f.setup.home.join(".claude/skills/solo")).unwrap();
+        fs::create_dir_all(f.setup.home.join(".codex")).unwrap();
+        f.write(
+            ".claude/skills/solo/SKILL.md",
+            "---\nname: solo\ndescription: Fixture\n---\nReview.\n",
+        );
+        f.adopt_from_plan();
+        let mut manifest = f.setup.load().unwrap().unwrap();
+        let skill = manifest
+            .master
+            .skills
+            .iter_mut()
+            .find(|skill| skill.name == "solo")
+            .unwrap();
+        skill.locations.insert("aaa-empty".into(), BTreeSet::new());
+        f.setup.save(&manifest).unwrap();
+        f.setup
+            .share_one_skill("solo", &fixture_skill_renderer)
+            .unwrap();
+        let manifest = f.setup.load().unwrap().unwrap();
+        assert_eq!(manifest.skill_share_undo["solo"].source_tool, "claudecode");
+    }
+
+    #[test]
+    fn ux_skill_42_undoing_auto_share_restores_one_tool_and_remembers_keep_only() {
+        let f = Fixture::new();
+        fs::create_dir_all(f.setup.home.join(".claude/skills/solo")).unwrap();
+        fs::create_dir_all(f.setup.home.join(".codex")).unwrap();
+        fs::create_dir_all(f.setup.home.join(".cursor")).unwrap();
+        let source = "---\nname: solo\ndescription: Fixture\n---\nReview.\n";
+        f.write(".claude/skills/solo/SKILL.md", source);
+        f.adopt_from_plan();
+
+        assert!(f
+            .setup
+            .share_one_skill("solo", &fixture_skill_renderer)
+            .unwrap());
+        assert!(f.setup.home.join(".agents/skills/solo/SKILL.md").is_file());
+        let manifest = f.setup.load().unwrap().unwrap();
+        assert_eq!(
+            crate::rulesync_routes::pending_skill_share_names_from_manifest(&manifest),
+            ["solo"]
+        );
+        // A held-list refetch can rebuild the same Undo receipt from the
+        // durable manifest record until the person answers it.
+        assert_eq!(
+            crate::rulesync_routes::pending_skill_share_names_from_manifest(&manifest),
+            ["solo"]
+        );
+        assert!(
+            f.setup
+                .undo_one_skill_share("solo", &fixture_skill_renderer)
+                .unwrap()
+                == "claudecode"
+        );
+        assert_eq!(f.text(".claude/skills/solo/SKILL.md"), source);
+        assert!(!f.setup.home.join(".agents/skills/solo").exists());
+        assert!(!f.setup.home.join(".cursor/skills/solo").exists());
+
+        let manifest = f.setup.load().unwrap().unwrap();
+        assert!(
+            crate::rulesync_routes::pending_skill_share_names_from_manifest(&manifest).is_empty()
+        );
+        assert!(manifest.skill_keep_only.contains("solo"));
+        let skill = manifest
+            .master
+            .skills
+            .iter()
+            .find(|skill| skill.name == "solo")
+            .unwrap();
+        assert_eq!(skill.targets, BTreeSet::from(["claudecode".into()]));
+        assert!(skill.locations.contains_key("claudecode"));
+        assert!(!skill.locations.contains_key("codexcli"));
+        assert!(!skill.locations.contains_key("cursor"));
+
+        // Undo leaves the skill shareable: the person's own Use in all tools
+        // copies it again, with nothing left over from the first share.
+        assert!(
+            manifest
+                .backup
+                .keys()
+                .chain(manifest.delivered.keys())
+                .all(|path| !path.starts_with(".agents/skills/solo")
+                    && !path.starts_with(".cursor/skills/solo")),
+            "{:?}",
+            manifest.backup.keys().collect::<Vec<_>>()
+        );
+        assert!(f
+            .setup
+            .share_one_skill("solo", &fixture_skill_renderer)
+            .unwrap());
+        assert!(f.setup.home.join(".agents/skills/solo/SKILL.md").is_file());
+        assert!(f.setup.home.join(".cursor/skills/solo/SKILL.md").is_file());
+        let manifest = f.setup.load().unwrap().unwrap();
+        assert!(!manifest.skill_keep_only.contains("solo"));
+        // And that share can be undone again.
+        f.setup
+            .undo_one_skill_share("solo", &fixture_skill_renderer)
+            .unwrap();
+        assert!(!f.setup.home.join(".agents/skills/solo").exists());
+    }
+
+    /// A real setup's shared skill with folders inside (a license, scripts,
+    /// tests, references) reached every tool, Undo left empty folders in
+    /// each, and the share could never be made again.
+    #[test]
+    fn ux_skill_42_undo_of_a_skill_with_folders_removes_every_copy_and_can_share_again() {
+        let f = Fixture::new();
+        for tool in [
+            ".gemini/config",
+            ".copilot",
+            ".cursor",
+            ".config/opencode",
+            ".config/muse",
+        ] {
+            fs::create_dir_all(f.setup.home.join(tool)).unwrap();
+        }
+        let source = "---\nname: hatch\ndescription: Hatch a pet.\n---\nRun the scripts.\n";
+        let files = [
+            ("SKILL.md", source),
+            ("LICENSE.txt", "Licence.\n"),
+            ("agents/openai.yaml", "name: hatch\n"),
+            ("references/one.md", "One.\n"),
+            ("references/two.md", "Two.\n"),
+            ("scripts/hatch.py", "print('hatch')\n"),
+            ("scripts/lib/util.py", "x = 1\n"),
+            ("tests/test_hatch.py", "assert True\n"),
+        ];
+        for (path, text) in files {
+            let path = f.setup.home.join(".codex/skills/hatch").join(path);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, text).unwrap();
+        }
+        f.adopt_from_plan();
+        assert!(f
+            .setup
+            .share_one_skill("hatch", &fixture_skill_renderer)
+            .unwrap());
+        let copies = [
+            ".claude/skills/hatch",
+            ".gemini/config/skills/hatch",
+            ".copilot/skills/hatch",
+            ".config/opencode/skills/hatch",
+            ".config/muse/skills/hatch",
+        ];
+        for copy in copies {
+            assert!(
+                f.setup
+                    .home
+                    .join(copy)
+                    .join("scripts/lib/util.py")
+                    .is_file(),
+                "{copy}"
+            );
+        }
+
+        assert_eq!(
+            f.setup
+                .undo_one_skill_share("hatch", &fixture_skill_renderer)
+                .unwrap(),
+            "codexcli"
+        );
+        for copy in copies {
+            assert!(!f.setup.home.join(copy).exists(), "{copy} is left behind");
+        }
+        for (path, text) in files {
+            assert_eq!(f.text(&format!(".codex/skills/hatch/{path}")), text);
+        }
+        let manifest = f.setup.load().unwrap().unwrap();
+        assert!(manifest.pending.is_empty());
+        assert!(manifest.extension_paths.is_empty());
+        let sync = f.sync_generated(&[]);
+        assert!(sync.blocked.is_empty(), "{sync:?}");
+
+        // The person's own Use in all tools brings it back to every tool.
+        assert!(f
+            .setup
+            .share_one_skill("hatch", &fixture_skill_renderer)
+            .unwrap());
+        for copy in copies {
+            assert!(
+                f.setup
+                    .home
+                    .join(copy)
+                    .join("tests/test_hatch.py")
+                    .is_file(),
+                "{copy}"
+            );
+        }
+    }
+
+    #[test]
+    fn ux_skill_42_keep_only_on_unshared_single_tool_skill_is_persisted() {
+        let f = Fixture::new();
+        fs::create_dir_all(f.setup.home.join(".claude/skills/solo")).unwrap();
+        fs::create_dir_all(f.setup.home.join(".codex")).unwrap();
+        f.write(
+            ".claude/skills/solo/SKILL.md",
+            "---\nname: solo\ndescription: Fixture\n---\nReview.\n",
+        );
+        f.adopt_from_plan();
+
+        let target = f
+            .setup
+            .undo_one_skill_share("solo", &fixture_skill_renderer)
+            .unwrap();
+        assert_eq!(target, "claudecode");
+
+        let manifest = f.setup.load().unwrap().unwrap();
+        assert!(manifest.skill_keep_only.contains("solo"));
+        assert!(!manifest.skill_share_undo.contains_key("solo"));
+        assert!(!manifest.skill_share_reasons.contains_key("solo"));
+        let skill = manifest
+            .master
+            .skills
+            .iter()
+            .find(|skill| skill.name == "solo")
+            .unwrap();
+        assert!(!skill.shared);
+        assert_eq!(skill.targets, BTreeSet::from(["claudecode".into()]));
+        assert!(f.setup.home.join(".claude/skills/solo/SKILL.md").is_file());
+        assert!(!f.setup.home.join(".agents/skills/solo").exists());
+    }
+
+    #[test]
+    fn ux_skill_42_keep_only_refuses_a_skill_in_multiple_tools() {
+        let f = Fixture::new();
+        fs::create_dir_all(f.setup.home.join(".claude/skills/solo")).unwrap();
+        fs::create_dir_all(f.setup.home.join(".cursor/skills/solo")).unwrap();
+        fs::create_dir_all(f.setup.home.join(".codex")).unwrap();
+        f.write(".cursor/AGENTS.md", "# Cursor rules\n");
+        f.write(
+            ".claude/skills/solo/SKILL.md",
+            "---\nname: solo\ndescription: Fixture\n---\nReview.\n",
+        );
+        f.write(
+            ".cursor/skills/solo/SKILL.md",
+            "---\nname: solo\ndescription: Fixture\n---\nReview.\n",
+        );
+        f.adopt_from_plan();
+
+        let error = f
+            .setup
+            .undo_one_skill_share("solo", &fixture_skill_renderer)
+            .unwrap_err();
+        assert!(
+            error.to_string().contains("exactly one enabled tool"),
+            "{error:#}"
+        );
+        let manifest = f.setup.load().unwrap().unwrap();
+        assert!(!manifest.skill_keep_only.contains("solo"));
+        assert!(manifest.skill_share_undo.is_empty());
+    }
+
+    #[test]
+    fn ux_skill_42_undo_expires_when_the_shared_skill_changes() {
+        let f = Fixture::new();
+        fs::create_dir_all(f.setup.home.join(".claude/skills/solo")).unwrap();
+        fs::create_dir_all(f.setup.home.join(".codex")).unwrap();
+        f.write(
+            ".claude/skills/solo/SKILL.md",
+            "---\nname: solo\ndescription: Fixture\n---\nReview.\n",
+        );
+        f.adopt_from_plan();
+        f.setup
+            .share_one_skill("solo", &fixture_skill_renderer)
+            .unwrap();
+        let mut manifest = f.setup.load().unwrap().unwrap();
+        let skill = manifest
+            .master
+            .skills
+            .iter_mut()
+            .find(|skill| skill.name == "solo")
+            .unwrap();
+        skill
+            .files
+            .insert("SKILL.md".into(), b"Updated skill".to_vec());
+        f.setup.save(&manifest).unwrap();
+        let error = f
+            .setup
+            .undo_one_skill_share("solo", &fixture_skill_renderer)
+            .unwrap_err();
+        assert!(
+            error.to_string().contains("no longer be undone"),
+            "{error:#}"
+        );
+        assert!(!f
+            .setup
+            .load()
+            .unwrap()
+            .unwrap()
+            .skill_share_undo
+            .contains_key("solo"));
+    }
+
+    #[test]
+    fn ux_skill_42_stale_share_notice_is_pruned_after_skill_changes() {
+        let f = Fixture::new();
+        fs::create_dir_all(f.setup.home.join(".claude/skills/solo")).unwrap();
+        fs::create_dir_all(f.setup.home.join(".codex")).unwrap();
+        f.write(
+            ".claude/skills/solo/SKILL.md",
+            "---\nname: solo\ndescription: Fixture\n---\nReview.\n",
+        );
+        f.adopt_from_plan();
+        f.setup
+            .share_one_skill("solo", &fixture_skill_renderer)
+            .unwrap();
+        let mut manifest = f.setup.load().unwrap().unwrap();
+        manifest
+            .master
+            .skills
+            .iter_mut()
+            .find(|skill| skill.name == "solo")
+            .unwrap()
+            .files
+            .insert("SKILL.md".into(), b"Updated skill".to_vec());
+        f.setup.save(&manifest).unwrap();
+        f.setup
+            .prune_stale_skill_share_undo(&fixture_skill_renderer)
+            .unwrap();
+        assert!(!f
+            .setup
+            .load()
+            .unwrap()
+            .unwrap()
+            .skill_share_undo
+            .contains_key("solo"));
+    }
+
+    #[test]
+    fn ux_skill_42_stale_share_notice_is_pruned_when_the_source_changes() {
+        let f = Fixture::new();
+        fs::create_dir_all(f.setup.home.join(".claude/skills/solo")).unwrap();
+        fs::create_dir_all(f.setup.home.join(".codex")).unwrap();
+        f.write(
+            ".claude/skills/solo/SKILL.md",
+            "---\nname: solo\ndescription: Fixture\n---\nReview.\n",
+        );
+        f.adopt_from_plan();
+        f.setup
+            .share_one_skill("solo", &fixture_skill_renderer)
+            .unwrap();
+        f.write(".claude/skills/solo/SKILL.md", "An edited original.\n");
+        f.setup
+            .prune_stale_skill_share_undo(&fixture_skill_renderer)
+            .unwrap();
+        assert!(!f
+            .setup
+            .load()
+            .unwrap()
+            .unwrap()
+            .skill_share_undo
+            .contains_key("solo"));
+        assert_eq!(
+            f.text(".claude/skills/solo/SKILL.md"),
+            "An edited original.\n"
+        );
+    }
+
+    #[test]
+    fn ux_skill_42_stale_share_notice_is_pruned_when_a_copy_changes() {
+        let f = Fixture::new();
+        fs::create_dir_all(f.setup.home.join(".claude/skills/solo")).unwrap();
+        fs::create_dir_all(f.setup.home.join(".codex")).unwrap();
+        f.write(
+            ".claude/skills/solo/SKILL.md",
+            "---\nname: solo\ndescription: Fixture\n---\nReview.\n",
+        );
+        f.adopt_from_plan();
+        f.setup
+            .share_one_skill("solo", &fixture_skill_renderer)
+            .unwrap();
+        f.write(".agents/skills/solo/SKILL.md", "A person's edit.\n");
+        f.setup
+            .prune_stale_skill_share_undo(&fixture_skill_renderer)
+            .unwrap();
+        assert!(!f
+            .setup
+            .load()
+            .unwrap()
+            .unwrap()
+            .skill_share_undo
+            .contains_key("solo"));
+        assert_eq!(f.text(".agents/skills/solo/SKILL.md"), "A person's edit.\n");
+    }
+
+    #[test]
+    fn ux_skill_42_undo_refuses_a_copy_that_changed_after_share() {
+        let f = Fixture::new();
+        fs::create_dir_all(f.setup.home.join(".claude/skills/solo")).unwrap();
+        fs::create_dir_all(f.setup.home.join(".codex")).unwrap();
+        f.write(
+            ".claude/skills/solo/SKILL.md",
+            "---\nname: solo\ndescription: Fixture\n---\nReview.\n",
+        );
+        f.adopt_from_plan();
+        f.setup
+            .share_one_skill("solo", &fixture_skill_renderer)
+            .unwrap();
+        f.write(".agents/skills/solo/SKILL.md", "A person's edit.\n");
+
+        let error = f
+            .setup
+            .undo_one_skill_share("solo", &fixture_skill_renderer)
+            .unwrap_err();
+        assert!(error.to_string().contains("changed in"), "{error:#}");
+        assert_eq!(f.text(".agents/skills/solo/SKILL.md"), "A person's edit.\n");
+        assert!(
+            !f.setup
+                .load()
+                .unwrap()
+                .unwrap()
+                .skill_share_undo
+                .contains_key("solo"),
+            "stale Undo must disappear"
+        );
+        assert!(!f
+            .setup
+            .load()
+            .unwrap()
+            .unwrap()
+            .skill_keep_only
+            .contains("solo"));
+    }
+
     /// A tool that already has its own skill under the name keeps it, and
     /// the press says why in plain words instead of copying nothing quietly.
     #[test]
@@ -1231,8 +1660,11 @@ mod tests {
         assert!(restored.blocked.is_empty(), "{restored:?}");
     }
 
+    /// The sync itself asks nothing and copies nothing. The automatic share
+    /// that runs after a sync (`auto_share_after_sync_in`) then gives such a
+    /// skill to every tool, with Undo (UX-SKILL-42).
     #[test]
-    fn ux_skill_46_a_skill_added_by_hand_stays_in_its_tool_and_asks_nothing() {
+    fn ux_skill_46_a_skill_added_by_hand_stays_in_its_tool_and_asks_nothing_on_sync() {
         use crate::rulesync_registry as skills;
 
         let f = Fixture::new();
