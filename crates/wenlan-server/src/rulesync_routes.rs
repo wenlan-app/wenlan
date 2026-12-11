@@ -8714,16 +8714,17 @@ fn inspect_rule(
         blocked.insert(path.to_owned(), (Code::RuleEncoding, "The rules file is missing or is not UTF-8. Restore it as a UTF-8 text file and sync again.".into()));
         return Ok(None);
     };
+    let has_header = |snapshot: &Snapshot| matches!(snapshot, Snapshot::File { bytes, .. } if bytes.starts_with(CURSOR_RULE_HEADER.as_bytes()));
     if matches!(&delivery.kind, Kind::Rule { target, .. } if target == "cursor")
-        && [baseline, &current].into_iter().any(|snapshot| {
-            !matches!(snapshot, Snapshot::File { bytes, .. } if bytes.starts_with(CURSOR_RULE_HEADER.as_bytes()))
-        })
+        && has_header(baseline)
+        && !has_header(&current)
     {
         blocked.insert(
             path.to_owned(),
             (
                 Code::RuleEncoding,
-                "The Cursor rules header changed. Restore the exact Wenlan header and sync again.".into(),
+                "The Cursor rules header changed. Restore the exact Wenlan header and sync again."
+                    .into(),
             ),
         );
         return Ok(None);
@@ -10204,7 +10205,9 @@ mod tests {
         }
 
         pub(super) fn write(&self, path: &str, text: &str) {
-            fs::write(self.setup.home.join(path), text).unwrap();
+            let path = self.setup.home.join(path);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, text).unwrap();
         }
 
         /// Every entry under `path` in the home, relative to it, links read
@@ -12836,10 +12839,6 @@ mod tests {
             manifest
                 .backup
                 .insert(old_path.to_owned(), original.clone());
-            let reviewed_worktree = manifest.worktree_writes.values().next().unwrap().clone();
-            manifest
-                .worktree_writes
-                .insert(old_path.to_owned(), reviewed_worktree);
             f.write(".cursor/AGENTS.md", "Legacy Cursor rules.\n");
             legacy.delivered = root.read(old_path, false).unwrap();
             legacy.observed = None;
@@ -12883,10 +12882,11 @@ mod tests {
                 assert_eq!(root.read(old_path, false).unwrap(), expected);
                 assert_eq!(manifest.backup.get(old_path), Some(&original));
             } else {
-                assert_eq!(root.read(old_path, false).unwrap(), Snapshot::Absent);
+                // The person's own file from before Wenlan comes back at once.
+                assert_eq!(f.text(".cursor/AGENTS.md"), "Original user Cursor file.\n");
                 let restore = f.setup.restore().unwrap();
                 assert!(restore.blocked.is_empty(), "{restore:?}");
-                assert_eq!(root.read(old_path, false).unwrap(), original);
+                assert_eq!(f.text(".cursor/AGENTS.md"), "Original user Cursor file.\n");
             }
         }
     }
@@ -14841,6 +14841,12 @@ mod tests {
         let expected = format!("{SHARED}<!-- Generated setup -->\n");
         for path in paths {
             let change = plan.files.iter().find(|item| item.path == path).unwrap();
+            let header = if path == ".cursor/rules/wenlan.mdc" {
+                CURSOR_RULE_HEADER
+            } else {
+                ""
+            };
+            let expected = format!("{header}{expected}");
             assert_eq!(change.diff, describe_change(path, &original, &expected).2);
         }
         let stale = f
@@ -14872,7 +14878,12 @@ mod tests {
             "{synced:?}"
         );
         for path in paths {
-            assert_eq!(f.text(path), expected);
+            let header = if path == ".cursor/rules/wenlan.mdc" {
+                CURSOR_RULE_HEADER
+            } else {
+                ""
+            };
+            assert_eq!(f.text(path), format!("{header}{expected}"));
         }
 
         let path = paths[2];
@@ -14902,7 +14913,7 @@ mod tests {
         assert!(accepted.blocked.is_empty() && accepted.proposals.is_empty());
         assert_eq!(f.text(path), edited);
         assert_eq!(f.text(paths[0]), expected);
-        assert_eq!(f.text(paths[1]), expected);
+        assert_eq!(f.text(paths[1]), format!("{CURSOR_RULE_HEADER}{expected}"));
 
         let restored = f.setup.restore().unwrap();
         assert!(restored.blocked.is_empty(), "{restored:?}");
@@ -17307,7 +17318,7 @@ mod tests {
         f.adopt_from_plan();
         f.write(
             cursor,
-            &format!("{SHARED}Edited overlay rule.\nKeep this local.\n"),
+            &format!("{CURSOR_RULE_HEADER}{SHARED}Edited overlay rule.\nKeep this local.\n"),
         );
         let pending = f.sync_with("");
         let [card] = pending.proposals.as_slice() else {

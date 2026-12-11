@@ -1325,7 +1325,7 @@ fn discover_rules(
             let claude = matches!(input.tool, "claudecode" | "claude-code");
             let cursor_body =
                 if input.tool == "cursor" && path == Path::new(".cursor/rules/wenlan.mdc") {
-                    cursor_rule_body(&file.text).context("the Cursor rules header changed")?
+                    cursor_rule_body(&file.text).unwrap_or(&file.text)
                 } else {
                     &file.text
                 };
