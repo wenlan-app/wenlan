@@ -8,8 +8,10 @@
 //! per memory (keyed by [`crate::ai_memory_import::memory_key`]); the row's
 //! `content_hash` column holds the [`Decided`] outcome as JSON.
 
+use std::collections::HashSet;
+
 use super::MemoryDB;
-use crate::ai_memory_import::ImportCounts;
+use crate::ai_memory_import::{ImportCounts, MemoryTool};
 use crate::WenlanError;
 
 /// Where following is recorded while it is on. Unset, nothing is followed.
@@ -289,15 +291,16 @@ impl MemoryDB {
 
     /// Stop following: every point it wrote is forgotten, except one the
     /// person has edited since (theirs now), and the ledger is cleared, so
-    /// turning it on again starts over. Returns the record, or `None` when
-    /// following was off.
+    /// turning it on again starts over. Only the rows of points the person
+    /// edited, forgot or removed stay, so turning it on again neither writes
+    /// those memories again nor lets the tool's old note hold the person's
+    /// own edit. Returns the record, or `None` when following was off.
     pub async fn undo_ai_memory_import(&self) -> Result<Option<AiMemoryImport>, WenlanError> {
         let Some(pass) = self.ai_memory_import().await? else {
             return Ok(None);
         };
         let ledger = self.ai_memory_ledger().await?;
-        self.take_back_ai_memory_rows(&ledger, &[]).await?;
-        self.delete_all_sync_state(LEDGER).await?;
+        self.take_back_and_clear(&ledger).await?;
         let conn = self.conn.lock().await;
         conn.execute(
             "DELETE FROM app_metadata WHERE key = ?1",
@@ -319,21 +322,57 @@ impl MemoryDB {
         if ledger.is_empty() {
             return Ok(0);
         }
-        let taken = self.take_back_ai_memory_rows(&ledger, &[]).await?;
+        self.take_back_and_clear(&ledger).await
+    }
+
+    /// Take back every row of `ledger` and clear the ledger, keeping only
+    /// the rows of points the person changed (see
+    /// [`Self::rows_the_person_changed`]). Returns how many points were
+    /// forgotten.
+    async fn take_back_and_clear(&self, ledger: &[LedgerRow]) -> Result<usize, WenlanError> {
+        let changed = self.rows_the_person_changed(ledger).await?;
+        let taken = self.take_back_ai_memory_rows(ledger, &[]).await?;
         self.delete_all_sync_state(LEDGER).await?;
+        for row in changed {
+            self.set_ai_memory_gone(&row, row.gone).await?;
+        }
         Ok(taken)
+    }
+
+    /// The rows of `rows` whose point is no longer as following wrote it:
+    /// the person edited it (theirs now), forgot it or removed it. Undo and
+    /// stopping keep these rows, so following the tool again knows these
+    /// memories: a forgotten one is not written again, and an edited one is
+    /// not read as new, where the tool's old note could hold the person's
+    /// own edit. Read before anything is taken back, which would make every
+    /// taken-back point look removed.
+    async fn rows_the_person_changed(
+        &self,
+        rows: &[LedgerRow],
+    ) -> Result<Vec<LedgerRow>, WenlanError> {
+        let mut changed = Vec::new();
+        for row in rows {
+            if let Decided::Point { id, hash } = &row.decided {
+                if self.ai_memory_point(id, hash).await? != PointState::Untouched {
+                    changed.push(row.clone());
+                }
+            }
+        }
+        Ok(changed)
     }
 
     /// Undo for one tool: every point following brought in from `tool` is
     /// forgotten, except one the person edited since (theirs) or already
     /// forgot (they can still restore it); a point it put on hold is
-    /// released unless another tool's note holds it too; and that tool is
-    /// no longer followed, while the others still are. Its ledger rows are
-    /// cleared, so following it again starts over for it. Returns how many
-    /// points were taken back, or `None` when following is off.
+    /// released unless another tool's note holds it too (the hold then
+    /// names that tool); and that tool is no longer followed, while the
+    /// others still are. Its ledger rows are cleared, so following it again
+    /// starts over for it, except the rows of points the person edited,
+    /// forgot or removed (see [`Self::rows_the_person_changed`]). Returns
+    /// how many points were taken back, or `None` when following is off.
     pub async fn undo_ai_memory_tool(
         &self,
-        tool: crate::ai_memory_import::MemoryTool,
+        tool: MemoryTool,
     ) -> Result<Option<usize>, WenlanError> {
         let Some(mut record) = self.ai_memory_import().await? else {
             return Ok(None);
@@ -358,9 +397,31 @@ impl MemoryDB {
                 _ => None,
             })
             .collect();
+        let changed: HashSet<String> = self
+            .rows_the_person_changed(&mine)
+            .await?
+            .into_iter()
+            .map(|row| row.key)
+            .collect();
         let taken = self.take_back_ai_memory_rows(&mine, &still_held).await?;
-        for row in &mine {
+        for row in mine.iter().filter(|row| !changed.contains(&row.key)) {
             self.drop_ai_memory_decided(&row.key).await?;
+        }
+        // A hold this tool's note made and another tool's note keeps: its
+        // reason may still name this tool, so it names the one left.
+        for row in &mine {
+            let Decided::Conflict { held: Some(id) } = &row.decided else {
+                continue;
+            };
+            let Some(other) = others.iter().find_map(|o| match &o.decided {
+                Decided::Conflict { held: Some(held) } if held == id => {
+                    crate::ai_memory_import::key_tool(&o.key)
+                }
+                _ => None,
+            }) else {
+                continue;
+            };
+            self.rename_hold_reason(id, tool, other).await?;
         }
         Ok(Some(taken))
     }
@@ -369,7 +430,7 @@ impl MemoryDB {
     /// as it stands, or `None` when following is off.
     pub async fn follow_ai_memory_tool_again(
         &self,
-        tool: crate::ai_memory_import::MemoryTool,
+        tool: MemoryTool,
     ) -> Result<Option<AiMemoryImport>, WenlanError> {
         let Some(mut record) = self.ai_memory_import().await? else {
             return Ok(None);

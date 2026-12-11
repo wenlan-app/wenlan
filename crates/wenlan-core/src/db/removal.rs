@@ -148,6 +148,29 @@ impl MemoryDB {
             .await
     }
 
+    /// A point `from`'s note held and `to`'s note holds too, once `from`
+    /// is undone: a reason that names `from` names `to` instead, without
+    /// `from`'s words. Any other reason, and the hold itself, stay.
+    pub async fn rename_hold_reason(
+        &self,
+        source_id: &str,
+        from: crate::ai_memory_import::MemoryTool,
+        to: crate::ai_memory_import::MemoryTool,
+    ) -> Result<(), WenlanError> {
+        let named = from.conflict_reason(None);
+        let prefix = named.trim_end_matches('.');
+        let conn = self.conn.lock().await;
+        conn.execute(
+            "UPDATE memories SET held_reason = ?1
+              WHERE source = 'memory' AND source_id = ?2 AND held_reason IS NOT NULL
+                AND substr(held_reason, 1, length(?3)) = ?3",
+            libsql::params![to.conflict_reason(None), source_id, prefix],
+        )
+        .await
+        .map_err(db_err("hold reason"))?;
+        Ok(())
+    }
+
     /// Record the conflict and hold the point in the same transaction.
     pub async fn hold_ai_memory_conflict(
         &self,

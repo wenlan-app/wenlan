@@ -57,6 +57,18 @@ pub struct Seen {
     pub present: Vec<MemoryTool>,
 }
 
+/// Whether a pass is running now: only one runs at a time.
+static RUNNING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Wait until no pass is running. A pass reads the tools as they were
+/// when it began, so a tool followed again (or a pass asked for) while one
+/// runs is read by a new pass right after it, not an hour later.
+async fn after_the_running_pass() {
+    while RUNNING.load(std::sync::atomic::Ordering::SeqCst) {
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    }
+}
+
 /// The memory files on this computer, read off the async runtime.
 pub async fn scan_now() -> Result<Seen, String> {
     let roots = TranscriptRoots::from_env(dirs::home_dir());
@@ -201,7 +213,6 @@ async fn follow_with_facts(
     seen: Seen,
     facts: &wenlan_core::db::derived_space::SpaceFacts,
 ) -> Result<AiMemoryImport, String> {
-    static RUNNING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     struct Running;
     impl Drop for Running {
         fn drop(&mut self) {
@@ -656,15 +667,8 @@ async fn decide_and_write(
                     counts.conflicts += 1;
                     let candidate = &k.candidates[with];
                     let held = if candidate.kind == CandidateKind::Point {
-                        let tool = match k.fresh.memory.tool {
-                            MemoryTool::ClaudeCode => "Claude Code",
-                            MemoryTool::Codex => "Codex",
-                        };
-                        let reason = format!(
-                            "{} remembers it differently: {}",
-                            tool,
-                            k.fresh.memory.text.chars().take(200).collect::<String>()
-                        );
+                        let note: String = k.fresh.memory.text.chars().take(200).collect();
+                        let reason = k.fresh.memory.tool.conflict_reason(Some(&note));
                         match db
                             .hold_ai_memory_conflict(
                                 &k.fresh.key,
@@ -933,10 +937,12 @@ pub async fn handle_run(
 }
 
 /// Read the tools' memory now, in the background: a first pass over many
-/// memories takes a while.
+/// memories takes a while. While a pass runs, this one waits for it and
+/// then reads the tools again.
 async fn pass_in_background(state: crate::state::SharedState, db: std::sync::Arc<MemoryDB>) {
     let models = crate::things_intake::models(&state).await;
     tokio::spawn(async move {
+        after_the_running_pass().await;
         let seen = match scan_now().await {
             Ok(seen) => seen,
             Err(error) => {

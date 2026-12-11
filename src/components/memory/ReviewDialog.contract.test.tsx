@@ -278,6 +278,19 @@ describe("Review decision contracts", () => {
     expect(await screen.findByText("No related memories found.")).toBeVisible();
   });
 
+  it("marks a held memory among the related memories, as the memory list does", async () => {
+    const hit = { id: "c1", content: "Releases go out by hand.", source: "memory", source_id: "mem_held", title: "Releases", url: null, chunk_index: 0, last_modified: 0, score: 0.1 };
+    vi.mocked(api.search).mockResolvedValue([
+      { ...hit, on_hold: "Codex remembers it differently." },
+      { ...hit, id: "c2", source_id: "mem_plain", title: "Queue", content: "The queue runs checks." },
+    ] as never);
+    mount({ kind: "topic", id: "topic", label: "Evidence topic", count: 2, timestampMs: null });
+    const mark = await screen.findByText("On hold");
+    expect(mark).toHaveAttribute("title", expect.stringContaining("On hold: Codex remembers it differently. Your AI tools are not given it"));
+    expect(mark.closest("button")).toHaveTextContent("Releases");
+    expect(screen.getAllByText("On hold")).toHaveLength(1);
+  });
+
   it.each([archive, merge])("distinguishes a missing linked source from a fetch error for $action", async (item) => {
     vi.mocked(api.getPageSources).mockResolvedValue([{ source: { page_id: fixture.pages[0].id, memory_source_id: "deleted", linked_at: 0 }, memory: null }]);
     mount(item);

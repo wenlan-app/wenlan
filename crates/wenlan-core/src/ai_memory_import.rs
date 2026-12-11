@@ -74,6 +74,24 @@ impl MemoryTool {
         }
     }
 
+    /// How the tool is named to the person.
+    pub fn display_name(self) -> &'static str {
+        match self {
+            Self::ClaudeCode => "Claude Code",
+            Self::Codex => "Codex",
+        }
+    }
+
+    /// Why a point is held when this tool's note disagrees with it; the
+    /// note's own words follow, when they are known.
+    pub fn conflict_reason(self, note: Option<&str>) -> String {
+        let said = format!("{} remembers it differently", self.display_name());
+        match note {
+            Some(note) => format!("{said}: {note}"),
+            None => format!("{said}."),
+        }
+    }
+
     /// The tool `as_str` names.
     pub fn from_name(name: &str) -> Option<Self> {
         match name {

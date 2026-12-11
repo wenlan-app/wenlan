@@ -1813,7 +1813,7 @@ wenlan sources ai-memory [OPTIONS] [COMMAND]
 
 ##### `wenlan sources ai-memory start`
 
-Start following (or, when it is on, read the tools now).
+Start following (or, when it is on, read the tools again).
 
 ```text
 wenlan sources ai-memory start [OPTIONS]

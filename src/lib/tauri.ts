@@ -2828,7 +2828,7 @@ export async function undoAiMemoryTool(tool: string): Promise<{ tool: string; ta
   return invoke("undo_ai_memory_tool", { tool });
 }
 
-/** Follow a tool the person stopped following again; it is read now. */
+/** Follow a tool the person stopped following again; it is read in the background, now or right after a pass already running. */
 export async function followAiMemoryTool(tool: string): Promise<AiMemoryFollow> {
   return invoke("follow_ai_memory_tool", { tool });
 }

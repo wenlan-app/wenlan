@@ -620,6 +620,17 @@ function ReviewEvidencePane({
                 }}
               >
                 {result.title || truncateReviewText(result.content, 60)}
+                {result.on_hold && (
+                  <>
+                    {" "}
+                    <span
+                      className="memory-list-row-archived"
+                      title={t("memoryDetail.onHold", { reason: result.on_hold.replace(/[.。]\s*$/, "") })}
+                    >
+                      {t("memoryList.onHold")}
+                    </span>
+                  </>
+                )}
               </div>
               <div
                 style={{

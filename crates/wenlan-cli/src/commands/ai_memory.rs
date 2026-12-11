@@ -28,7 +28,7 @@ impl Tool {
 
 #[derive(clap::Subcommand, Debug)]
 pub enum AiMemoryAction {
-    /// Start following (or, when it is on, read the tools now).
+    /// Start following (or, when it is on, read the tools again).
     Start,
     /// Stop following: what it brought in and you did not edit is taken back. Asks first.
     Stop {
@@ -80,7 +80,7 @@ pub async fn run(
         }
         Some(AiMemoryAction::Start) => {
             let summary = client.ai_memory_start().await?;
-            show(format, quiet, &summary, "Following what your AI tools remember. They are read now, in the background; `wenlan sources ai-memory` shows what came in.")?;
+            show(format, quiet, &summary, "Following what your AI tools remember. They are read in the background, now or right after a read already running; `wenlan sources ai-memory` shows what came in.")?;
         }
         Some(AiMemoryAction::Stop { yes }) => {
             let question = "Stop following your AI tools' memory? What it brought in and you did not edit is taken back.";
@@ -133,7 +133,7 @@ pub async fn run(
         Some(AiMemoryAction::Follow { tool }) => {
             let summary = client.ai_memory_follow_tool(tool.id()).await?;
             let said = format!(
-                "Following {} again. It is read now, in the background.",
+                "Following {} again. It is read in the background, now or right after a read already running.",
                 tool_name(tool.id())
             );
             show(format, quiet, &summary, &said)?;

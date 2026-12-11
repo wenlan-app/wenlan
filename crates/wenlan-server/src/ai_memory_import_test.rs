@@ -2524,12 +2524,18 @@ async fn ux_mem_9_undo_for_one_tool_leaves_the_others_followed() {
     );
     let record = db.ai_memory_import().await.unwrap().unwrap();
     assert_eq!(record.stopped, vec!["codex".to_string()]);
-    assert!(!db
+    let codex_rows: Vec<Decided> = db
         .ai_memory_ledger()
         .await
         .unwrap()
-        .iter()
-        .any(|r| r.key.starts_with("codex\t")));
+        .into_iter()
+        .filter(|r| r.key.starts_with("codex\t"))
+        .map(|r| r.decided)
+        .collect();
+    assert!(
+        matches!(&codex_rows[..], [Decided::Point { id, .. }] if id == &codex_points[0]),
+        "only the row of the point the person edited stays: {codex_rows:?}"
+    );
     assert_eq!(
         db.ai_memory_brought_in().await.unwrap(),
         vec![("claude-code".to_string(), 1)]
@@ -2544,7 +2550,8 @@ async fn ux_mem_9_undo_for_one_tool_leaves_the_others_followed() {
     assert!(keep.2.lock().unwrap().is_empty(), "Codex is not read again");
     assert_eq!(keep_prompt_lines(&judge), 0);
 
-    // Followed again, Codex starts over.
+    // Followed again, Codex starts over, except for the memory the person
+    // edited: it is theirs and is not read as new.
     db.follow_ai_memory_tool_again(MemoryTool::Codex)
         .await
         .unwrap()
@@ -2553,7 +2560,7 @@ async fn ux_mem_9_undo_for_one_tool_leaves_the_others_followed() {
     follow(&db, Some(judge.as_ref()), &keep, seen(found))
         .await
         .unwrap();
-    assert_eq!(keep_prompt_lines(&judge), 2);
+    assert_eq!(keep_prompt_lines(&judge), 1);
     assert!(db
         .ai_memory_import()
         .await
@@ -2569,6 +2576,190 @@ async fn ux_mem_9_undo_for_one_tool_leaves_the_others_followed() {
         !is_held(&db, "mem_release").await,
         "no note holds it any more"
     );
+}
+
+/// The point a tool's note became, by the note.
+async fn point_for(db: &MemoryDB, note: &FoundMemory) -> String {
+    let key = wenlan_core::ai_memory_import::memory_key(note);
+    db.ai_memory_ledger()
+        .await
+        .unwrap()
+        .into_iter()
+        .find_map(|r| match r.decided {
+            Decided::Point { id, .. } if r.key == key => Some(id),
+            _ => None,
+        })
+        .unwrap()
+}
+
+/// Codex's three notes come in; the person forgets the first point and
+/// edits the second; then Undo (for Codex, or for everything) and following
+/// again. Neither memory is read again: the forgotten one is not written
+/// again and the edited one is not put on hold by its old note; only the
+/// third, which Undo took back, comes in again.
+async fn undo_then_follow_again_keeps_the_persons_changes(undo_all: bool) {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let db = db_with_a_point(dir.path()).await;
+    on(&db).await;
+    let notes = lore_notes(MemoryTool::Codex, 3);
+    let keep = keep(&db);
+    follow(
+        &db,
+        Some(Judge::new(false).as_ref()),
+        &keep,
+        seen(notes.clone()),
+    )
+    .await
+    .unwrap();
+    let forgotten = point_for(&db, &notes[0]).await;
+    let edited = point_for(&db, &notes[1]).await;
+    let taken = point_for(&db, &notes[2]).await;
+    db.forget_memory(&forgotten, "person", "not true")
+        .await
+        .unwrap();
+    let edit = "Lore checks licenses of borrowed code, as the person put it.";
+    db.upsert_documents(vec![wenlan_core::sources::RawDocument {
+        source: "memory".into(),
+        source_id: edited.clone(),
+        title: "Lore".into(),
+        content: edit.into(),
+        last_modified: chrono::Utc::now().timestamp(),
+        memory_type: Some("fact".into()),
+        source_agent: Some("codex-memory".into()),
+        ..Default::default()
+    }])
+    .await
+    .unwrap();
+
+    if undo_all {
+        db.undo_ai_memory_import().await.unwrap().unwrap();
+        assert!(db.ai_memory_import().await.unwrap().is_none());
+        on(&db).await;
+    } else {
+        assert_eq!(
+            db.undo_ai_memory_tool(MemoryTool::Codex).await.unwrap(),
+            Some(1)
+        );
+        db.follow_ai_memory_tool_again(MemoryTool::Codex)
+            .await
+            .unwrap()
+            .unwrap();
+    }
+    assert!(db.get_memory_detail(&taken).await.unwrap().is_none());
+
+    let judge = Judge::new(false);
+    let again = keep_from(&db, 100);
+    let pass = follow(&db, Some(judge.as_ref()), &again, seen(notes.clone()))
+        .await
+        .unwrap();
+    assert_eq!(
+        keep_prompt_lines(&judge),
+        1,
+        "only the taken-back note is read"
+    );
+    let written: Vec<String> = again
+        .2
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|w| w.content.clone())
+        .collect();
+    assert_eq!(written, vec![notes[2].text.clone()], "{:?}", pass.counts);
+    assert_eq!(pass.counts.conflicts, 0);
+    let mine = db.get_memory_detail(&edited).await.unwrap().unwrap();
+    assert_eq!(mine.content, edit);
+    assert!(mine.on_hold.is_none(), "the person's edit is not held");
+    assert!(
+        db.restore_forgotten_memory(&forgotten, "person")
+            .await
+            .unwrap(),
+        "the forgotten memory is still the person's to restore, not written again"
+    );
+    assert_eq!(
+        db.ai_memory_brought_in().await.unwrap(),
+        vec![("codex".to_string(), 2)],
+        "the new point and the restored one, never the edit"
+    );
+}
+
+#[tokio::test]
+async fn ux_mem_9_undo_for_a_tool_then_following_again_keeps_what_the_person_forgot_or_edited() {
+    undo_then_follow_again_keeps_the_persons_changes(false).await;
+}
+
+#[tokio::test]
+async fn ux_mem_9_undo_all_then_turning_on_again_keeps_what_the_person_forgot_or_edited() {
+    undo_then_follow_again_keeps_the_persons_changes(true).await;
+}
+
+async fn hold_reason(db: &MemoryDB, id: &str) -> Option<String> {
+    db.get_memory_detail(id).await.unwrap().unwrap().on_hold
+}
+
+/// When both tools' notes hold one memory and Codex is undone, the hold
+/// stays for Claude Code's note and its reason names Claude Code, not the
+/// tool taken back.
+#[tokio::test]
+async fn ux_mem_9_a_hold_left_by_undo_names_the_tool_that_still_holds_it() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let db = db_with_a_point(dir.path()).await;
+    on(&db).await;
+    for (key, tool) in [
+        ("claude-code\t\tconflict", MemoryTool::ClaudeCode),
+        ("codex\t\tconflict", MemoryTool::Codex),
+    ] {
+        let reason = tool.conflict_reason(Some("releases are made by hand"));
+        db.hold_ai_memory_conflict(key, "note.md", "mem_release", &reason, 100)
+            .await
+            .unwrap();
+    }
+    assert_eq!(
+        hold_reason(&db, "mem_release").await.as_deref(),
+        Some("Codex remembers it differently: releases are made by hand")
+    );
+    db.undo_ai_memory_tool(MemoryTool::Codex).await.unwrap();
+    assert_eq!(
+        hold_reason(&db, "mem_release").await.as_deref(),
+        Some("Claude Code remembers it differently.")
+    );
+
+    // A reason that names the tool still holding it is left as it is.
+    db.follow_ai_memory_tool_again(MemoryTool::Codex)
+        .await
+        .unwrap();
+    db.hold_ai_memory_conflict(
+        "codex\t\tconflict",
+        "note.md",
+        "mem_release",
+        &MemoryTool::ClaudeCode.conflict_reason(Some("by hand")),
+        200,
+    )
+    .await
+    .unwrap();
+    db.undo_ai_memory_tool(MemoryTool::Codex).await.unwrap();
+    assert_eq!(
+        hold_reason(&db, "mem_release").await.as_deref(),
+        Some("Claude Code remembers it differently: by hand")
+    );
+}
+
+/// A tool followed again while a pass runs is read right after that pass,
+/// which read the tools as they were when it began: the new pass waits for
+/// it rather than being refused.
+#[tokio::test]
+async fn ux_mem_9_a_pass_asked_for_while_one_runs_waits_for_it() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    super::RUNNING.store(true, std::sync::atomic::Ordering::SeqCst);
+    let waiting = tokio::spawn(super::after_the_running_pass());
+    tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+    assert!(!waiting.is_finished(), "it waits while a pass runs");
+    super::RUNNING.store(false, std::sync::atomic::Ordering::SeqCst);
+    tokio::time::timeout(std::time::Duration::from_secs(5), waiting)
+        .await
+        .expect("it goes on once the pass ends")
+        .unwrap();
 }
 
 /// Undo per memory is the person forgetting it: the next pass does not
@@ -2792,6 +2983,45 @@ async fn ux_mem_7_the_persons_search_finds_held_memories_and_ai_tools_never_do()
         // Naming an AI tool outweighs the person's mark.
         let both = search_as(state.clone(), body, true, Some("codex")).await;
         assert!(hit(&both, "mem_release").is_none());
+    }
+
+    // Held matches only fill free places, below every normal result.
+    let one = search_as(
+        state.clone(),
+        r#"{"query":"merge queue releases","limit":1}"#,
+        true,
+        None,
+    )
+    .await;
+    let one = one["results"].as_array().unwrap();
+    assert_eq!(one.len(), 1);
+    assert!(
+        one[0].get("on_hold").is_none(),
+        "a held memory pushed out a normal one"
+    );
+    let all = search_as(
+        state.clone(),
+        r#"{"query":"merge queue releases","limit":10}"#,
+        true,
+        None,
+    )
+    .await;
+    let all = all["results"].as_array().unwrap();
+    let held_at = all
+        .iter()
+        .position(|r| r["source_id"] == "mem_release")
+        .expect("found with free places");
+    let held_score = all[held_at]["score"].as_f64().unwrap();
+    for (i, normal) in all
+        .iter()
+        .enumerate()
+        .filter(|(_, r)| r.get("on_hold").is_none())
+    {
+        assert!(i < held_at, "held after every normal result: {all:?}");
+        assert!(
+            normal["score"].as_f64().unwrap() > held_score,
+            "held scores below every normal result: {all:?}"
+        );
     }
 
     let recall = db

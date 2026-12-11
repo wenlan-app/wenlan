@@ -3,9 +3,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import * as tauri from "../../../lib/tauri";
+import { confirmAction } from "../../../lib/confirmAction";
 import AiMemoryDialog from "./AiMemoryDialog";
 
 vi.mock("../../../lib/tauri");
+vi.mock("../../../lib/confirmAction", () => ({ confirmAction: vi.fn() }));
 
 const counts = { read: 0, sensitive: 0, not_knowledge: 0, already: 0, added: 0, conflicts: 0, undecided: 0, updated: 0, removed: 0, waiting: 0 };
 
@@ -24,10 +26,11 @@ function renderDialog() {
 
 beforeEach(() => {
   vi.resetAllMocks();
+  vi.mocked(confirmAction).mockResolvedValue(true);
 });
 
 describe("AiMemoryDialog", () => {
-  it("UX-MEM-9 tells what came in from each tool and takes back one tool only", async () => {
+  it("UX-MEM-9 tells what came in from each tool, asks once, takes back one tool only and says how many", async () => {
     vi.mocked(tauri.getAiMemoryImport)
       .mockResolvedValueOnce(following([{ tool: "claude-code", memories: 12 }, { tool: "codex", memories: 3 }]))
       .mockResolvedValue(following([{ tool: "claude-code", memories: 12 }], ["codex"]));
@@ -36,12 +39,29 @@ describe("AiMemoryDialog", () => {
     expect(await screen.findByText("Claude Code: 12 brought in")).toBeInTheDocument();
     expect(screen.getByText("Codex: 3 brought in")).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Take back what came in from Codex and stop following it" }));
+    const undo = screen.getByRole("button", { name: "Take back what came in from Codex and stop following it" });
+    expect(undo).toHaveTextContent("Undo and stop following");
+    fireEvent.click(undo);
     await vi.waitFor(() => expect(tauri.undoAiMemoryTool).toHaveBeenCalledExactlyOnceWith("codex"));
+    expect(confirmAction).toHaveBeenCalledExactlyOnceWith(
+      "Take back what came in from Codex, and stop following Codex? Memories you edited stay, and your other AI tools are still followed.",
+      { confirm: "Undo and stop following", cancel: "Cancel" },
+    );
     expect(await screen.findByText("Codex: not followed")).toBeInTheDocument();
+    expect(screen.getByTestId("ai-memory-took-back")).toHaveTextContent("Took back 3 from Codex.");
     expect(screen.queryByText("Codex: 3 brought in")).not.toBeInTheDocument();
     expect(screen.getByText("Claude Code: 12 brought in")).toBeInTheDocument();
     expect(tauri.stopAiMemoryImport).not.toHaveBeenCalled();
+  });
+
+  it("takes nothing back when the person says no", async () => {
+    vi.mocked(tauri.getAiMemoryImport).mockResolvedValue(following([{ tool: "codex", memories: 3 }]));
+    vi.mocked(confirmAction).mockResolvedValue(false);
+    renderDialog();
+    fireEvent.click(await screen.findByRole("button", { name: "Take back what came in from Codex and stop following it" }));
+    await vi.waitFor(() => expect(confirmAction).toHaveBeenCalledOnce());
+    expect(tauri.undoAiMemoryTool).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("ai-memory-took-back")).not.toBeInTheDocument();
   });
 
   it("follows a stopped tool again", async () => {
