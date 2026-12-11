@@ -7337,7 +7337,13 @@ impl Setup {
         let back: BTreeSet<PathBuf> = rulesync_registry::removed_by_hand_folders(&self.data)
             .unwrap_or_default()
             .into_iter()
-            .filter(|folder| fs::symlink_metadata(self.home.join(folder)).is_ok())
+            // Only a real folder holding the skill's main file counts as back:
+            // a dangling link or a stray file left there does not.
+            .filter(|folder| {
+                let path = self.home.join(folder);
+                fs::symlink_metadata(&path).is_ok_and(|meta| meta.is_dir())
+                    && path.join("SKILL.md").is_file()
+            })
             .collect();
         if !back.is_empty() {
             if let Err(error) = rulesync_registry::forget_removed_by_hand(&self.data, &back) {

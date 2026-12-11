@@ -166,8 +166,8 @@ function OwnSkillTabView({ name, onBackToList, onTitle }: { readonly name: strin
   // A copy the person removed by hand from some tools: the reason and Use in all tools win over an older share's notice.
   const leftOut = !!skill?.leftOut?.length && skill.store === "personal";
   const autoShared = leftOut ? undefined : held.data?.autoShared?.find((receipt) => receipt.name === name);
-  const [used, setUsed] = useState(false);
-  const use = useInAllTools(name, () => setUsed(true), !!skill?.onlyToolId || leftOut);
+  const [used, setUsed] = useState<"some" | "every" | false>(false);
+  const use = useInAllTools(name, (every) => setUsed(every ? "every" : "some"), !!skill?.onlyToolId || leftOut);
   // On the computer that hosts a team: share it with the team, update the team's copy, or stop (UX-SKILL-SHARE-3).
   const team = useTeamSkillShare(name, true);
   useEffect(() => { if (skill) recordRecentPlace({ kind: "skill", id: name, title: name }); }, [skill !== undefined, name]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -241,7 +241,7 @@ function OwnSkillTabView({ name, onBackToList, onTitle }: { readonly name: strin
   return (<>
     <TileFrame title={name} chips={<><SkillTags skill={skill} />{team.chip && <span className="skills-tile-tag" data-team>{team.chip}</span>}</>}
       description={description ?? undefined} origin={skillOrigin(t, skill, installed)} notes={team.notes} actions={actions}>
-      {used && <p className="find-skills-muted" role="status">{usedNoteText(t, i18n.resolvedLanguage, skill)}</p>}
+      {used && <p className="find-skills-muted" role="status">{usedNoteText(t, i18n.resolvedLanguage, skill, used === "every")}</p>}
       {!skill.shared && skill.reason && !autoShared && <p className="find-skills-muted" role="note">{skill.reason}</p>}
       <AutoShareNotice name={name} onlyTool={skill.onlyTool} receipt={autoShared} />
       {read.isPending && <p className="find-skills-muted" role="status">{t("findSkills.opening")}</p>}

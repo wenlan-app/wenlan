@@ -584,7 +584,7 @@ mod held_skills_json_tests {
                 "name": "eli5", "store": "registry",
                 "scope": {"kind": "tools", "tools": []}, "files": [], "shared": false,
                 "withheld": true,
-                "reason": "Its safety check did not pass, so Wenlan no longer updates it in your tools. Remove it, or install it again once its check passes."
+                "reason": "Its safety check did not pass, so Wenlan does not update it in your tools. Remove it, or install it again once its check passes."
             }],
             "sharedCount": 0
         }))
@@ -1384,6 +1384,8 @@ fn held_for_a_person(held: &HeldSkillsList, installed: Option<&InstalledSkillsRe
         };
         let scope = match &row.scope {
             _ if row.withheld => "Not updated by Wenlan".to_owned(),
+            // A copy the person removed from a tool by hand: not in every tool.
+            _ if !row.left_out.is_empty() => "Not in every tool".to_owned(),
             HeldSkillScope::Every => "All tools".to_owned(),
             HeldSkillScope::Tools { .. } => row
                 .only_tool

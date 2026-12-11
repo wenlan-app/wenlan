@@ -249,9 +249,9 @@ describe("UX-SKILL-42: the Skills page", () => {
     expect(screen.getByRole("button", { name: "Use hooks-setup in all tools" })).toBeEnabled();
   });
 
-  it("UX-SKILL-12: an installed skill whose check did not pass says Wenlan no longer updates it, never that no tool has it", async () => {
+  it("UX-SKILL-12: an installed skill whose check did not pass says Wenlan does not update it, never that no tool has it", async () => {
     const owner = createOwnerRulesFixture();
-    const reason = "Its safety check did not pass, so Wenlan no longer updates it in your tools. Remove it, or install it again once its check passes.";
+    const reason = "Its safety check did not pass, so Wenlan does not update it in your tools. Remove it, or install it again once its check passes.";
     mount(async (command, args, clear) => {
       const answer = await owner(command, args, clear);
       if (command !== "rules_setup_held_skills") return answer;

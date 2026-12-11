@@ -84,7 +84,7 @@ fn refusal_text(error: WenlanError) -> &'static str {
         "held_skill_unknown" => "No such skill. Call read_skill with no name to list the skills.",
         "held_skill_file_unknown" => FILE_UNKNOWN,
         "held_skill_withheld" => {
-            "That skill's text is not returned: Wenlan no longer updates it in the person's tools (its safety check did not pass, or its stored files could not be read whole); its line in list_skills says why. The person can remove it by running `wenlan skills remove` with its name in their own terminal, or install it again once its check passes."
+            "That skill's text is not returned: Wenlan does not update it in the person's tools (its safety check did not pass, or its stored files could not be read whole); its line in list_skills says why. The person can remove it by running `wenlan skills remove` with its name in their own terminal, or install it again once its check passes."
         }
         "held_skill_file_unreadable" => {
             "That file is not returned: only text files of at most 64 KiB that cannot run are read."
