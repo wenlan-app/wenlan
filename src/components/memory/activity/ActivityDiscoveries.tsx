@@ -5,6 +5,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { Brain, LinkSimple, Shapes } from "@phosphor-icons/react";
+import { readableBriefText, withoutMetadataLines } from "../space-detail/briefText";
 import { PageIcon } from "../assets/PageIcon";
 import { Button } from "../settings/primitives";
 import { daemonErrorMessage, distillReview, listRefinements, rejectRefinement } from "../../../lib/tauri";
@@ -135,7 +136,8 @@ export default function ActivityDiscoveries() {
   const partial = (refinements.data?.proposals.length ?? 0) >= DAEMON_QUEUE_CAP;
   const activityHiddenEntries = hiddenEntries.filter((entry) => entry.kind === "page_candidate" || entry.kind === "topic");
   const hasResults = candidates.length + topics.length + found.length > 0;
-  const firstSourceExcerpt = (contents: string[]) => contents.find((content) => content.trim().length > 0)?.trim();
+  const readableContents = (contents: string[]) => contents.map(withoutMetadataLines).filter((content) => content.length > 0);
+  const firstSourceExcerpt = (contents: string[]) => readableContents(contents)[0];
   const groupHeading = (Icon: typeof Brain | typeof PageIcon, label: string, count: number) => <h3>
     <Icon size={18} weight="regular" aria-hidden="true" />
     <span>{label}</span>
@@ -154,10 +156,10 @@ export default function ActivityDiscoveries() {
         {groupHeading(PageIcon, t("activityDiscoveries.candidates"), candidates.length)}
         <ul>{candidates.map((item) => <li className="mem-activity-discovery-row" key={item.id}>
           <div className="mem-activity-discovery-row-copy">
-            <h4>{displayTitle(item.title)}</h4>
+            <h4>{displayTitle(readableBriefText(item.title) || item.title)}</h4>
             <p className="mem-activity-discovery-hint">{t("activityDiscoveries.notGenerated")} · {t("activityDiscoveries.sourceCount", { count: item.cluster.source_ids.length })}</p>
             {firstSourceExcerpt(item.cluster.contents) && <p className="mem-activity-discovery-excerpt">{firstSourceExcerpt(item.cluster.contents)}</p>}
-            {item.cluster.contents.length > 0 && <details className="mem-activity-source-preview"><summary>{t("knowledgeContext.sources")}</summary><ul>{item.cluster.contents.map((content, i) => <li key={i} className="mem-activity-discovery-source">{content}</li>)}</ul></details>}
+            {readableContents(item.cluster.contents).length > 0 && <details className="mem-activity-source-preview"><summary>{t("knowledgeContext.sources")}</summary><ul>{readableContents(item.cluster.contents).map((content, i) => <li key={i} className="mem-activity-discovery-source">{content}</li>)}</ul></details>}
           </div>
           <button className="mem-activity-discovery-action" type="button" onClick={() => hide(item)}>{t("review.hide")}</button>
         </li>)}</ul>

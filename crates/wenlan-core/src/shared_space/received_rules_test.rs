@@ -41,6 +41,7 @@ fn scope(space: &str, markdown: &str, repo: Option<&str>) -> TeamMemberRulesScop
 
 fn rules(scopes: Vec<TeamMemberRulesScope>) -> RulesAnswer {
     RulesAnswer::Rules(TeamMemberRules {
+        skill_offers: Vec::new(),
         team: "Fixture team".into(),
         etag: "b".repeat(64),
         scopes,
@@ -579,6 +580,7 @@ fn received_skills_outside_the_shared_format_are_dropped() {
     let m = member();
     m.answer(
         Ok(RulesAnswer::Rules(TeamMemberRules {
+            skill_offers: Vec::new(),
             team: "Fixture team".into(),
             etag: "b".repeat(64),
             scopes: Vec::new(),
@@ -660,6 +662,7 @@ fn received_skills_follow_the_switch_and_key_like_ones_are_kept_out() {
     let m = member();
     m.answer(
         Ok(RulesAnswer::Rules(TeamMemberRules {
+            skill_offers: Vec::new(),
             team: "Fixture team".into(),
             etag: "b".repeat(64),
             scopes: vec![scope(

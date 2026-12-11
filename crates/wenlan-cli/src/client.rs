@@ -2298,10 +2298,13 @@ impl WenlanClient {
     }
 
     /// POST /api/team/skills/share (with `space`) or /unshare (without).
+    /// `replace`: the person said yes to replacing a team's copy that holds
+    /// a teammate's accepted change.
     pub(crate) async fn team_skills_share(
         &self,
         name: &str,
         space: Option<&str>,
+        replace: bool,
     ) -> Result<wenlan_types::team::TeamSkillShareAnswer> {
         let action = if space.is_some() { "share" } else { "unshare" };
         let mut url = reqwest::Url::parse(&self.base_url).context("parsing the daemon URL")?;
@@ -2314,7 +2317,63 @@ impl WenlanClient {
             &wenlan_types::team::TeamSkillShareRequest {
                 name: name.into(),
                 space: space.map(Into::into),
+                replace,
             },
+            None,
+            true,
+        )
+        .await
+    }
+
+    /// `/api/team/skills/<tail…>` on this client's daemon, each part escaped.
+    fn team_skills_url(&self, tail: &[&str]) -> Result<String> {
+        let mut url = reqwest::Url::parse(&self.base_url).context("parsing the daemon URL")?;
+        url.path_segments_mut()
+            .map_err(|_| anyhow::anyhow!("the daemon URL cannot take a path"))?
+            .pop_if_empty()
+            .extend(["api", "team", "skills"])
+            .extend(tail.iter().copied());
+        Ok(url.into())
+    }
+
+    /// POST /api/team/skills/offer — offers the team's owner a new copy of
+    /// a shared skill (UX-SKILL-SHARE-4). From the person's own terminal it
+    /// goes as the person; from a terminal that named an AI tool, as their
+    /// AI tool.
+    pub(crate) async fn team_skills_offer(
+        &self,
+        request: wenlan_types::team::TeamSkillOfferRequest,
+    ) -> Result<wenlan_types::team::TeamSkillOfferAnswer> {
+        let url = self.team_skills_url(&["offer"])?;
+        self.post_offer(&url, &request).await
+    }
+
+    /// POST /api/team/skills/offer/{id}/withdraw — takes back the member's
+    /// own skill offer while it waits.
+    pub(crate) async fn team_skills_withdraw_offer(
+        &self,
+        id: &str,
+        team: Option<String>,
+    ) -> Result<wenlan_types::team::TeamSkillOfferAnswer> {
+        let url = self.team_skills_url(&["offer", id, "withdraw"])?;
+        self.post_offer(
+            &url,
+            &wenlan_types::team::TeamRulesOfferWithdrawRequest { team },
+        )
+        .await
+    }
+
+    /// POST /api/team/skills/offers/{id}/decision — the team host's person
+    /// accepts a teammate's skill offer or sets it aside.
+    pub(crate) async fn team_skills_decide(
+        &self,
+        id: &str,
+        accept: bool,
+    ) -> Result<wenlan_types::team::TeamSkillOfferDecision> {
+        let url = self.team_skills_url(&["offers", id, "decision"])?;
+        self.post_url_as_person(
+            &url,
+            &wenlan_types::team::TeamRulesDecisionRequest { accept },
             None,
             true,
         )
@@ -2393,11 +2452,11 @@ impl WenlanClient {
         .await
     }
 
-    async fn post_offer<B: Serialize>(
+    async fn post_offer<B: Serialize, A: serde::de::DeserializeOwned>(
         &self,
         url: &str,
         body: &B,
-    ) -> Result<wenlan_types::team::TeamRulesOfferAnswer> {
+    ) -> Result<A> {
         if !self.names_an_agent() && self.session().is_none() {
             return self.post_url_as_person(url, body, None, true).await;
         }

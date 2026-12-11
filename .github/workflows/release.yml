@@ -125,6 +125,25 @@ jobs:
 
           # Strip leading whitespace from heredoc indentation
           sed -i 's/^          //' release-body.md
+
+          # Reviewed highlights for this version, merged to main before the
+          # Release PR (docs/RELEASING.md, "Release notes"). They go above the
+          # generated changelog so the release publishes with them and nobody
+          # edits the public page afterwards. Without the file the notes are the
+          # generated changelog alone, as before.
+          HIGHLIGHTS="docs/release-notes/${VERSION}.md"
+          if [[ -f "$HIGHLIGHTS" ]]; then
+            # Later steps find the one "## Install" section by its heading.
+            if grep -qE "^## (Install|What's Changed)[[:space:]]*$" "$HIGHLIGHTS"; then
+              echo "ERROR: $HIGHLIGHTS has its own '## Install' or '## What's Changed' heading; the notes must carry exactly one of each." >&2
+              exit 1
+            fi
+            { awk '{ sub(/\r$/, ""); print }' "$HIGHLIGHTS"; echo; cat release-body.md; } > release-body.highlights.md
+            mv release-body.highlights.md release-body.md
+            echo "Added the highlights from $HIGHLIGHTS above the changelog."
+          else
+            echo "No $HIGHLIGHTS; the notes carry the generated changelog only."
+          fi
           echo "Release body written ($(wc -c < release-body.md) bytes)"
 
       - name: Gate the release behind a prerelease

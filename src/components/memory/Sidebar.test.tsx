@@ -140,6 +140,21 @@ describe("Sidebar workspace", () => {
     await vi.waitFor(() => expect(rules.querySelector(".notes-primary-count")?.textContent).toBe("0"));
   });
 
+  it("shows no Rules count when the saved rules refuse this tab, as the Rules header does", async () => {
+    vi.mocked(invoke).mockImplementation(async (command) => {
+      if (command === "rules_setup_status") return SYNCED_SETUP;
+      if (command === "rules_setup_personal_overview") throw new Error("HTTP 403: person only");
+      if (command === "get_space_rules") return { space_id: "", space_name: "", rules_page_id: null, lines: [], saved_rules_page_ids: [] };
+      return undefined;
+    });
+    renderSidebar();
+    const rules = await screen.findByRole("button", { name: /Rules/ });
+    const docs = screen.getByRole("button", { name: /Docs/ });
+    await vi.waitFor(() => expect(docs.querySelector(".notes-primary-count")?.textContent).toBe("0"));
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(rules.querySelector(".notes-primary-count")).toBeNull();
+  });
+
   it("reads the rules setup status without refetching it when the window regains focus", async () => {
     vi.mocked(invoke).mockImplementation(async (command) => {
       if (command === "rules_setup_status") return SYNCED_SETUP;

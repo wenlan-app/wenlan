@@ -957,6 +957,11 @@ pub struct TeamMemberRules {
     /// computer as a Rules page with no text.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub skill_scopes: Vec<TeamMemberSkillScope>,
+    /// This member's own offers of a change to a shared skill and where
+    /// each stands, oldest first (UX-SKILL-SHARE-4). A decision changes
+    /// the ETag too.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skill_offers: Vec<TeamSkillOwnOffer>,
 }
 
 /// The skills shared in one place, in [`TeamMemberRules`].
@@ -1014,6 +1019,10 @@ pub struct TeamSharedSkill {
 pub struct TeamSkillsShared {
     pub team: String,
     pub skills: Vec<TeamSkillsSharedRow>,
+    /// Changes teammates offer to the shared skills, waiting for the
+    /// owner's Accept or Not now, oldest first (UX-SKILL-SHARE-4).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub offers: Vec<TeamSkillHostOffer>,
 }
 
 /// One skill the owner shares with the team.
@@ -1034,6 +1043,26 @@ pub struct TeamSkillsSharedRow {
     /// The owner no longer holds a skill of this name.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub not_held: bool,
+    /// The team's copy is a teammate's change the owner accepted, and the
+    /// owner has not shared their own copy since: it differs from the
+    /// owner's own skill, and sharing again replaces it only after the
+    /// owner says yes (`replace`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub teammate_change: Option<TeamSkillTeammateChange>,
+}
+
+/// Whose accepted change the team's copy of a shared skill holds, and when
+/// the owner accepted it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TeamSkillTeammateChange {
+    /// The member's recorded name, when one is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub author_name: Option<String>,
+    /// The member's AI tool sent the change.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub by_ai_tool: bool,
+    /// When the owner accepted it.
+    pub accepted_at: String,
 }
 
 /// Body of `POST /api/team/skills/share` and `/api/team/skills/unshare`.
@@ -1045,6 +1074,11 @@ pub struct TeamSkillShareRequest {
     /// it out: a skill is shared in one place.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub space: Option<String>,
+    /// The person said yes to replacing a team's copy that holds a
+    /// teammate's accepted change; without it such a share is refused
+    /// (`teammate_change`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub replace: bool,
 }
 
 /// Answer to a skill share or stop.
@@ -1055,6 +1089,216 @@ pub struct TeamSkillShareAnswer {
     /// `shared`, `updated` (a new version of a skill already shared there),
     /// `unchanged` (the team's copy already reads so) or `stopped`.
     pub outcome: String,
+}
+
+// ── A teammate offers a change to a shared skill (UX-SKILL-SHARE-4) ────
+
+/// Body of `POST /team/v1/library/skills/offers` on a team server: a
+/// member offers the whole new copy of one skill the team's owner shares in
+/// a place they may read. It waits for the owner's decision and changes
+/// nothing before.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TeamSkillOffer {
+    /// The shared skill's name.
+    pub name: String,
+    /// The team's version the member changed ([`TeamSharedSkill::revision`]).
+    #[serde(default)]
+    pub base: Option<String>,
+    /// Every file of the new copy, by path.
+    pub files: Vec<TeamProjectSkillFile>,
+    /// The member's AI tool sends it, by the member's own key: a label for
+    /// the owner, not a proof.
+    #[serde(default)]
+    pub by_ai_tool: bool,
+}
+
+/// What a skill offer recorded, or which one was taken back. Offering the
+/// same copy on the same version again answers the same `id`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TeamSkillOfferReceipt {
+    pub id: String,
+    pub name: String,
+    /// `everyone` (Everywhere) or the team Space's name.
+    pub space: String,
+}
+
+/// Why a skill offer (or taking one back) was refused; nothing was written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TeamSkillOfferCode {
+    /// No shared skill of that name the member may read; for taking back,
+    /// no open offer of theirs with that id.
+    NotFound,
+    /// The team's copy changed since the member received it.
+    Stale,
+    /// The copy is the team's copy already.
+    SameText,
+    /// A version of the skill is not on the server's disk yet.
+    Unreadable,
+    /// With the new copy, the place would hold more text than it may.
+    PlaceFull,
+    /// This computer has no copy of the skill to offer (on the member's
+    /// computer only).
+    NoCopy,
+    /// This computer has more than one changed copy, and they differ (on
+    /// the member's computer only).
+    CopiesDiffer,
+    /// No top-level `SKILL.md`.
+    NoSkillMd,
+    /// A file that can run.
+    RunnableFile,
+    /// A file that is not `.md` or `.txt` text.
+    NotText,
+    /// A file whose path leaves the skill's folder.
+    UnsafePath,
+    /// Characters a reader cannot see.
+    HiddenText,
+    /// `SKILL.md` sets more than its name and description.
+    ExtraSettings,
+    /// `SKILL.md` has no front matter with its name and a description.
+    FrontMatter,
+    /// A line looks like a password or key.
+    LooksLikeKey,
+    /// More files or text than a shared skill may hold.
+    TooLarge,
+}
+
+/// The refusal body of the team server's skill offer routes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TeamSkillOfferRefusal {
+    pub code: TeamSkillOfferCode,
+    /// What happened and what to do next, in plain words.
+    pub error: String,
+    /// With `stale`: the team's version now.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub current_revision: Option<String>,
+}
+
+/// One of the member's own skill offers and where it stands.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TeamSkillOwnOffer {
+    pub id: String,
+    /// The skill's name.
+    pub name: String,
+    /// `everyone` (Everywhere) or the team Space's name.
+    pub space: String,
+    pub offered_at: String,
+    pub state: TeamRulesOfferState,
+}
+
+/// A change a teammate offers to one of the skills the owner shares, as
+/// the owner's list shows it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TeamSkillHostOffer {
+    pub id: String,
+    /// The skill's name.
+    pub name: String,
+    /// `everyone` (Everywhere) or the team Space's name.
+    pub space: String,
+    /// The member's recorded name, when one is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub author_name: Option<String>,
+    /// The member's AI tool sent it (the member says so).
+    #[serde(default)]
+    pub by_ai_tool: bool,
+    /// The owner made it as a person: their own change, not a teammate's.
+    #[serde(default)]
+    pub by_owner: bool,
+    /// The team's copy changed after this was offered (or is no longer
+    /// shared): it can only be set aside.
+    #[serde(default)]
+    pub stale: bool,
+    /// The skill is no longer shared: `changes` is empty, and it can only
+    /// be set aside.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub not_shared: bool,
+    pub offered_at: String,
+    /// Each file it changes: before and after (`""` for a file it adds or
+    /// takes away).
+    pub changes: Vec<TeamSkillFileChange>,
+}
+
+/// One file a skill offer changes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TeamSkillFileChange {
+    pub path: String,
+    /// The file now; `""` when the offer adds it.
+    pub before: String,
+    /// The file after; `""` when the offer takes it away.
+    pub after: String,
+}
+
+/// Answer to `POST /api/team/skills/offers/{id}/decision` on the computer
+/// that hosts the team.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TeamSkillOfferDecision {
+    pub name: String,
+    /// `everyone` (Everywhere) or the team Space's name.
+    pub space: String,
+    pub accepted: bool,
+}
+
+/// Body of `POST /api/team/skills/offer` on a teammate's computer: offer
+/// the team's owner a new copy of one shared skill. The person or their AI
+/// tool may send it; it changes nothing until the owner accepts.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TeamSkillOfferRequest {
+    /// The team's name or address; needed when this computer is on more
+    /// than one team.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub team: Option<String>,
+    /// The shared skill's name.
+    pub name: String,
+    /// The new copy's files. Left out, the copy on this computer: the
+    /// person's own skill of that name, else the team's copy they changed
+    /// in an AI tool's skills folder.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub files: Option<Vec<TeamProjectSkillFile>>,
+}
+
+/// What the team server did with a skill offer, or with taking one back.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "outcome", rename_all = "snake_case")]
+pub enum TeamSkillOfferOutcome {
+    /// The offer waits for the owner's decision.
+    Sent {
+        id: String,
+        name: String,
+        space: String,
+    },
+    /// The member's own waiting offer is gone.
+    Withdrawn {
+        id: String,
+        name: String,
+        space: String,
+    },
+    /// Nothing was written on the team server.
+    Refused {
+        code: TeamSkillOfferCode,
+        /// What happened and what to do next.
+        error: String,
+        /// With `stale`: the team's copy now, as this computer just
+        /// received it, to redraft from.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        current_files: Option<Vec<TeamProjectSkillFile>>,
+    },
+}
+
+/// Answer to `POST /api/team/skills/offer` and its withdraw route.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TeamSkillOfferAnswer {
+    /// The team's name, as the server last said. `None` until it has.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub team: Option<String>,
+    /// The team server's address.
+    pub url: String,
+    /// The offer went as the person's AI tool.
+    #[serde(default)]
+    pub by_ai_tool: bool,
+    #[serde(flatten)]
+    pub outcome: TeamSkillOfferOutcome,
 }
 
 /// Answer to `GET /api/team/rules/received` on a member's computer: the
@@ -1103,6 +1347,10 @@ pub struct TeamRulesReceivedTeam {
     /// as last received.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub offers: Vec<TeamRulesOwnOffer>,
+    /// This member's own offers of a change to a shared skill and where
+    /// each stands, as last received (UX-SKILL-SHARE-4).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skill_offers: Vec<TeamSkillOwnOffer>,
     /// The skills the team's owner shared, by name, and where each applies
     /// (UX-SKILL-SHARE-2).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -1221,6 +1469,12 @@ pub mod team_choice {
     pub const TEAM_SERVER_UNREACHABLE: &str = "The team server could not be reached or did not answer, so nothing was sent. Try again later.";
     /// An offer to a team server from before members could send offers.
     pub const TEAM_SERVER_TOO_OLD: &str = "The team server is too old to take rule change offers, so nothing was sent. The team's owner updates Wenlan on the computer that hosts the team; then offer the change again.";
+    /// A skill offer on the computer that hosts the team: its skills
+    /// change there.
+    pub const SKILL_OFFER_ON_THE_HOST: &str = "This computer hosts the team, so its skills change here: wenlan team skills share NAME --everywhere";
+    /// A skill offer to a team server from before members could offer
+    /// skill changes.
+    pub const SKILL_TEAM_SERVER_TOO_OLD: &str = "The team server is too old to take skill change offers, so nothing was sent. The team's owner updates Wenlan on the computer that hosts the team; then offer the change again.";
 
     /// Whether `reason` is exactly one of the refusals above.
     pub fn is_fixed(reason: &str) -> bool {
@@ -1233,6 +1487,8 @@ pub mod team_choice {
             MEMBER_KEY_REVOKED,
             TEAM_SERVER_UNREACHABLE,
             TEAM_SERVER_TOO_OLD,
+            SKILL_OFFER_ON_THE_HOST,
+            SKILL_TEAM_SERVER_TOO_OLD,
         ]
         .contains(&reason)
     }

@@ -26,3 +26,23 @@ under Codex's 32 KiB default. Read it when the task touches these probes.
   principle. `GAUNTLET_HEALTH_TIMEOUT_SEC` raises the 5 s default for a slower
   runner and is floored at it; below the floor the probe cannot return its own
   negative, which is the defect, not a tuning choice.
+
+## Individual harnesses
+
+For iterating on one negative control. A green here is evidence about that
+harness only; it is not a sweep (`scripts/negative-controls/run-all.sh`) and
+must not be reported as one.
+
+```bash
+python3 scripts/negative-controls/posix-probes-negative-controls.py
+bash    scripts/negative-controls/lib-ps1-negative-controls.sh
+python3 scripts/negative-controls/authenticode-step-receipt.py
+python3 scripts/negative-controls/a-drift-guard-inventory.py
+python3 scripts/negative-controls/a-drift-guard-replica.py
+bash    scripts/negative-controls/port-precheck-controls.sh
+bash    scripts/negative-controls/dev-runtime-scan-controls.sh
+bash    scripts/negative-controls/dev-runtime-record-controls.sh
+bash    scripts/negative-controls/dev-runtime-stage-controls.sh
+bash    scripts/negative-controls/dev-runtime-lock-race-controls.sh
+python3 scripts/negative-controls/windows-probes-negative-controls.py
+```
