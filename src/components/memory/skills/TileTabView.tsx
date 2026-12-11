@@ -163,9 +163,11 @@ function OwnSkillTabView({ name, onBackToList, onTitle }: { readonly name: strin
   const read = useQuery({ queryKey: ["held-skill", name], queryFn: () => readHeldSkill(name), retry: false, staleTime: 30_000, enabled: !!skill });
   const installedList = useQuery({ queryKey: INSTALLED_SKILLS_KEY, queryFn: listInstalledSkills, enabled: skill?.store === "registry" || skill?.store === "personal" || skill?.store === "saved", retry: false });
   const installed = installedList.data?.find((item) => item.name === name);
-  const autoShared = held.data?.autoShared?.find((receipt) => receipt.name === name);
+  // A copy the person removed by hand from some tools: the reason and Use in all tools win over an older share's notice.
+  const leftOut = !!skill?.leftOut?.length && skill.store === "personal";
+  const autoShared = leftOut ? undefined : held.data?.autoShared?.find((receipt) => receipt.name === name);
   const [used, setUsed] = useState(false);
-  const use = useInAllTools(name, () => setUsed(true), !!skill?.onlyToolId);
+  const use = useInAllTools(name, () => setUsed(true), !!skill?.onlyToolId || leftOut);
   // On the computer that hosts a team: share it with the team, update the team's copy, or stop (UX-SKILL-SHARE-3).
   const team = useTeamSkillShare(name, true);
   useEffect(() => { if (skill) recordRecentPlace({ kind: "skill", id: name, title: name }); }, [skill !== undefined, name]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -198,9 +200,9 @@ function OwnSkillTabView({ name, onBackToList, onTitle }: { readonly name: strin
   </DetailReadingFrame></div>;
   const description = read.data?.description ?? skill.description;
   const more = (read.data?.files.length ?? 1) - 1;
-  const canShare = (!!source || !!skill.onlyToolId) && !waiting && skill.store === "personal" && placed(skill).kind === "tools" && toolNames(skill).length === 1 && !use.refusedForKey && !use.refusedForSize;
+  const canShare = !waiting && !use.refusedForKey && !use.refusedForSize && (leftOut || ((!!source || !!skill.onlyToolId) && skill.store === "personal" && placed(skill).kind === "tools" && toolNames(skill).length === 1));
   const names = toolNames(skill);
-  const canKeepOnly = skill.store === "personal" && skill.shared === false && placed(skill).kind === "tools" && names.length === 1 && !autoShared;
+  const canKeepOnly = !leftOut && skill.store === "personal" && skill.shared === false && placed(skill).kind === "tools" && names.length === 1 && !autoShared;
   // A skill Wenlan took in is shared to every tool and can be undone; one it installed or saved asks as it always did.
   const personal = skill.store === "personal";
   const taken = personal && !installed;

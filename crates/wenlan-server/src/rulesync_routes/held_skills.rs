@@ -596,6 +596,7 @@ fn one_skill(
             only_tool_id: None,
             only_tool: None,
             withheld: false,
+            left_out: Vec::new(),
         },
         bytes,
         wenlan_owned,
@@ -628,6 +629,7 @@ fn withheld_skill(
             only_tool_id: None,
             only_tool: None,
             withheld: true,
+            left_out: Vec::new(),
         },
         bytes: BTreeMap::new(),
         wenlan_owned: false,
@@ -936,10 +938,11 @@ pub(super) fn stated_reasons(
             // In every tool: a reason saved before it got there (a saved
             // skill of that name copied it, say) is stale.
             summary.reason = None;
-        } else if let Some(reason) =
+        } else if let Some((reason, tools)) =
             removed_by_hand(home, &removed, &manifest.master.skills, &summary.name)
         {
             summary.reason = Some(reason);
+            summary.left_out = tools;
         } else if let Some(reason) = main_file_missing(home, &manifest.master.skills, &summary.name)
         {
             summary.reason = Some(reason);
@@ -954,14 +957,15 @@ pub(super) fn stated_reasons(
 }
 
 /// Why a held skill is not in some tools: the person removed its copy
-/// there by hand, and Wenlan left it out of those tools.
+/// there by hand, and Wenlan left it out of those tools. With the reason,
+/// those tools' ids, which Use in all tools puts it back in.
 fn removed_by_hand(
     home: &Path,
     removed: &BTreeSet<PathBuf>,
     personal: &[AdoptedSkill],
     name: &str,
-) -> Option<String> {
-    let tools: BTreeSet<&str> = personal
+) -> Option<(String, Vec<String>)> {
+    let targets: BTreeSet<&'static str> = personal
         .iter()
         .filter(|skill| skill.name == name)
         .flat_map(|skill| skill.locations.iter())
@@ -974,11 +978,22 @@ fn removed_by_hand(
             PERSONAL_TARGETS
                 .iter()
                 .find(|personal| personal.id == target)
-                .map(|personal| personal.tool.display_name())
         })
+        .map(|target| target.id)
         .collect();
-    let tools: Vec<&str> = tools.into_iter().collect();
-    (!tools.is_empty()).then(|| super::share::removed_there_reason(&tools))
+    if targets.is_empty() {
+        return None;
+    }
+    let names: BTreeSet<&str> = targets
+        .iter()
+        .filter_map(|id| PERSONAL_TARGETS.iter().find(|target| target.id == *id))
+        .map(|target| target.tool.display_name())
+        .collect();
+    let names: Vec<&str> = names.into_iter().collect();
+    Some((
+        super::share::removed_there_reason(&names),
+        targets.into_iter().map(str::to_owned).collect(),
+    ))
 }
 
 /// Why a held skill cannot reach the rest: a tool's copy that Wenlan keeps

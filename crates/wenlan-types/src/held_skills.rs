@@ -87,6 +87,11 @@ pub struct HeldSkillSummary {
     /// read or shared with a team.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub withheld: bool,
+    /// The tools (Wenlan's tool ids) the person removed this shared skill's
+    /// copy from by hand, which Wenlan now leaves it out of. Use in all
+    /// tools (`wenlan skills share`) puts it back there.
+    #[serde(rename = "leftOut", default, skip_serializing_if = "Vec::is_empty")]
+    pub left_out: Vec<String>,
 }
 
 /// `GET /api/rules/personal/skills`.
@@ -194,6 +199,7 @@ mod tests {
                 only_tool_id: Some("musecode".into()),
                 only_tool: Some("Muse Code".into()),
                 withheld: false,
+                left_out: Vec::new(),
             }],
             tools: vec!["musecode".into(), "codexcli".into()],
             shared_count: 0,

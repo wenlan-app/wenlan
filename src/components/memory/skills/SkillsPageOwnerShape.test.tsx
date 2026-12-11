@@ -216,6 +216,39 @@ describe("UX-SKILL-42: the Skills page", () => {
     expect(mock).not.toHaveBeenCalledWith("rules_setup_undo_share_skill", expect.anything());
   });
 
+  it("UX-SKILL-46: a shared skill removed by hand from one tool says so on its tile and tab, with Use in all tools over the old share notice", async () => {
+    const owner = createOwnerRulesFixture();
+    let putBack = false;
+    const fixture: Fixture = async (command, args, clear) => {
+      if (command === "rules_setup_share_skill") { putBack = true; return { name: "hooks-setup", tools: ["codexcli", "claudecode"] }; }
+      const answer = await owner(command, args, clear);
+      if (command !== "rules_setup_held_skills") return answer;
+      const held = answer as { skills: { name: string }[]; tools?: string[] };
+      return {
+        ...held,
+        // The receipt of the share before the person removed the copy is stale.
+        autoShared: [{ name: "hooks-setup", tools: ["Claude Code", "Codex"], onlyToolId: "claudecode", onlyTool: "Claude Code", complete: true }],
+        skills: held.skills.map((skill) => skill.name === "hooks-setup" && !putBack ? {
+          ...skill, scope: { kind: "every" }, delivered: ["claudecode"], shared: false,
+          reason: "Not in Codex because you removed it there.", leftOut: ["codexcli"],
+        } : skill),
+      };
+    };
+    mount(fixture);
+    const tile = (await waitFor(() => openSkill("hooks-setup"))).closest("li") as HTMLElement;
+    expect(await within(tile).findByText("Not in Codex because you removed it there.")).toBeVisible();
+    expect(within(tile).queryByText("hooks-setup is now in every tool.")).toBeNull();
+    expect(within(tile).queryByRole("button", { name: /^Undo/u })).toBeNull();
+    await userEvent.click(within(tile).getByRole("button", { name: "Use hooks-setup in all tools" }));
+    expect(mock).toHaveBeenCalledWith("rules_setup_share_skill", { name: "hooks-setup" });
+    cleanup();
+    putBack = false;
+    mountTab("hooks-setup", fixture);
+    expect(await screen.findByText("Not in Codex because you removed it there.")).toBeVisible();
+    expect(screen.queryByText("hooks-setup is now in every tool.")).toBeNull();
+    expect(screen.getByRole("button", { name: "Use hooks-setup in all tools" })).toBeEnabled();
+  });
+
   it("ux_skill_42_unshared_one_tool_skill_can_be_kept_only_without_sharing_first", async () => {
     const owner = createOwnerRulesFixture();
     let kept = false;

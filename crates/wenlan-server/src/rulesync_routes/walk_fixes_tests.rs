@@ -132,6 +132,14 @@ fn ux_skill_42_an_auto_shared_skill_is_one_shared_entry_with_every_tool() {
 
 /// The tile reason of every held skill, as the Skills list states it.
 fn reasons(f: &Fixture) -> std::collections::BTreeMap<String, Option<String>> {
+    summaries(f)
+        .into_iter()
+        .map(|summary| (summary.name, summary.reason))
+        .collect()
+}
+
+/// Each held skill's row, as the lists show it.
+fn summaries(f: &Fixture) -> Vec<wenlan_types::held_skills::HeldSkillSummary> {
     use super::held_skills::{held_skills, place_on_disk, stated_reasons};
     let manifest = f.setup.load().unwrap().unwrap();
     let skills = held_skills(
@@ -150,9 +158,6 @@ fn reasons(f: &Fixture) -> std::collections::BTreeMap<String, Option<String>> {
     );
     stated_reasons(&f.setup.home, &f.setup.data, &manifest, &mut summaries);
     summaries
-        .into_iter()
-        .map(|summary| (summary.name, summary.reason))
-        .collect()
 }
 
 /// A skill the person kept in one tool from its card says so, not that
@@ -226,6 +231,13 @@ fn ux_skill_46_a_shared_skill_removed_by_hand_from_one_tool_is_left_out_there() 
         reasons(&f)["cite"].as_deref(),
         Some("Not in Claude Code because you removed it there.")
     );
+    // The row names the tool it is left out of, so every surface offers
+    // Use in all tools there.
+    let row = summaries(&f)
+        .into_iter()
+        .find(|row| row.name == "cite")
+        .unwrap();
+    assert_eq!(row.left_out, ["claudecode"]);
     // Use in all tools puts it back, and no tool is left out any more.
     let (result, elsewhere) = crate::rulesync_registry::share_tool_skills(
         &f.setup,
@@ -250,6 +262,11 @@ fn ux_skill_46_a_shared_skill_removed_by_hand_from_one_tool_is_left_out_there() 
     auto_share(&f);
     assert_eq!(f.text(".claude/skills/cite/SKILL.md"), CITE);
     assert_eq!(reasons(&f)["cite"], None);
+    let row = summaries(&f)
+        .into_iter()
+        .find(|row| row.name == "cite")
+        .unwrap();
+    assert!(row.left_out.is_empty(), "{row:?}");
 }
 
 /// Which gone copy is put back: one Wenlan's own write did not finish, or

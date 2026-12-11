@@ -1410,8 +1410,14 @@ fn held_for_a_person(held: &HeldSkillsList, installed: Option<&InstalledSkillsRe
                 ));
             }
             // The daemon's reason fits every surface; the terminal adds its
-            // own way to copy a skill that is meant for every tool.
-            if !row.shared && matches!(row.scope, HeldSkillScope::Every) {
+            // own way to put back a copy the person removed from a tool, or
+            // to copy a skill that is meant for every tool.
+            if !row.left_out.is_empty() {
+                out.push_str(&format!(
+                    "  To put it back: wenlan skills share {}\n",
+                    one_line(&row.name)
+                ));
+            } else if !row.shared && matches!(row.scope, HeldSkillScope::Every) {
                 out.push_str(&format!(
                     "  To copy it now: {}\n",
                     wenlan_types::rulesync::SYNC_COMMAND
@@ -2591,6 +2597,7 @@ mod tests {
                 only_tool_id: None,
                 only_tool: None,
                 withheld: false,
+                left_out: Vec::new(),
             }],
             tools: vec!["claudecode".into(), "codexcli".into()],
             shared_count: 1,
@@ -2637,6 +2644,20 @@ mod tests {
         };
         partial.skills[0].reason = Some("You chose to keep this skill only in Claude Code.".into());
         assert!(!held_for_a_person(&partial, None).contains("To copy it now"));
+
+        // A copy the person removed from one tool: the terminal names the
+        // command that puts it back, not a sync (which leaves it out).
+        partial.skills[0].scope = HeldSkillScope::Every;
+        partial.skills[0].reason = Some("Not in Codex because you removed it there.".into());
+        partial.skills[0].left_out = vec!["codexcli".into()];
+        let text = held_for_a_person(&partial, None);
+        assert!(
+            text.contains(
+                "  Not in Codex because you removed it there.\n  To put it back: wenlan skills share example\n"
+            ),
+            "{text}"
+        );
+        assert!(!text.contains("To copy it now"), "{text}");
     }
 
     #[test]
@@ -3202,6 +3223,7 @@ mod tests {
                     only_tool_id: None,
                     only_tool: None,
                     withheld: false,
+                    left_out: Vec::new(),
                 },
                 HeldSkillSummary {
                     name: "my-review".into(),
@@ -3219,6 +3241,7 @@ mod tests {
                     only_tool_id: None,
                     only_tool: None,
                     withheld: false,
+                    left_out: Vec::new(),
                 },
             ],
             tools: vec![],

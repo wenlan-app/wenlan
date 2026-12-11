@@ -1590,6 +1590,9 @@ export interface HeldSkill {
   /** The source tool for an explicit Keep-only choice. */
   onlyToolId?: string;
   onlyTool?: string;
+  /** The tools (Wenlan's tool ids) the person removed this skill's copy from
+   *  by hand, which Wenlan leaves it out of; Use in all tools puts it back. */
+  leftOut?: string[];
   /** The managed tools whose skills folder holds it on disk now; absent for
    *  a Space's skill and without a setup. */
   delivered?: string[];

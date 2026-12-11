@@ -51,6 +51,7 @@ fn builtin_skill() -> HeldSkillSummary {
         only_tool_id: None,
         only_tool: None,
         withheld: false,
+        left_out: Vec::new(),
     }
 }
 
@@ -90,6 +91,24 @@ fn refusal_text(error: WenlanError) -> &'static str {
         }
         _ => "Wenlan could not read the held skills. No skill text was returned.",
     }
+}
+
+/// A shared skill the person removed from some tools by hand: its reason
+/// says how the person puts it back, in their own terminal. Which tools is
+/// for the app's Skills page; the reason names them.
+fn put_back_step(skill: &mut HeldSkillSummary) {
+    if skill.left_out.is_empty() {
+        return;
+    }
+    skill.left_out.clear();
+    let step = format!(
+        "To put it back, the person runs `wenlan skills share {}` in their own terminal.",
+        skill.name
+    );
+    skill.reason = Some(match skill.reason.take() {
+        Some(reason) => format!("{reason} {step}"),
+        None => step,
+    });
 }
 
 fn share_receipt_notice(receipt: &wenlan_types::held_skills::HeldSkillsAutoShare) -> String {
@@ -140,6 +159,7 @@ impl WenlanMcpServer {
                     list.tools.clear();
                     for skill in &mut list.skills {
                         skill.delivered = None;
+                        put_back_step(skill);
                     }
                     if web
                         && !list
@@ -235,6 +255,25 @@ mod tests {
             complete,
             "Now in every tool: example. To undo, the person runs `wenlan skills undo-share example` in their own terminal."
         );
+    }
+
+    #[test]
+    fn ux_skill_46_a_skill_removed_from_one_tool_lists_how_to_put_it_back() {
+        let mut skill = builtin_skill();
+        skill.name = "cite".into();
+        skill.reason = Some("Not in Codex because you removed it there.".into());
+        skill.left_out = vec!["codexcli".into()];
+        put_back_step(&mut skill);
+        assert_eq!(
+            skill.reason.as_deref(),
+            Some("Not in Codex because you removed it there. To put it back, the person runs `wenlan skills share cite` in their own terminal.")
+        );
+        assert!(skill.left_out.is_empty());
+        // Any other row is listed as the daemon gave it.
+        let mut other = builtin_skill();
+        let before = other.clone();
+        put_back_step(&mut other);
+        assert_eq!(other, before);
     }
 
     #[test]
