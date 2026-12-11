@@ -3865,9 +3865,16 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   later syncs. A skill
   the person adds to a tool by hand asks nothing either: Wenlan shares it to
   every tool by itself and says so after, with one-step Undo (UX-SKILL-42).
-  It stays in that tool only when a stated reason keeps it there: it holds
-  text that looks like a key, it is too large, it is held back, or the person
-  chose Keep in <tool> only (also by that Undo); the tile says which. Such a
+  It stays in that tool only when a stated reason keeps it there: it may
+  hold a key; it is too large; it holds a link to another file or folder;
+  its name can't be checked safely or matches another one by case; another
+  tool already has its own copy or a different skill with that name; Wenlan
+  keeps an earlier skill with that name for Restore; the other tools keep
+  their skills inside a Git checkout; it is one of Wenlan's own skills,
+  which Wenlan adds when a tool is connected; or the person chose Keep in
+  <tool> only (also by that Undo). The tile says which. A failure that
+  passes (a file busy, a change while copying) is no reason: the tile says
+  "Wenlan could not copy it to every tool yet. It will try again." Such a
   skill is listed under its tool with Use in all tools, is not in
   `wenlan rules review` or the sync's notices, and does not hold up other
   deliveries. `wenlan skills import <name>` gives it to all tools from the
