@@ -36,7 +36,8 @@ export default function AiMemoryDialog({ onClose, onPaste }: {
   const undoTool = useMutation({
     mutationFn: (tool: string) => undoAiMemoryTool(tool),
     onMutate: begin,
-    onSuccess: (undone) => { setTookBack({ tool: undone.tool, count: undone.taken_back }); setFocusOn(`follow:${undone.tool}`); void refresh(); },
+    // With nothing taken back the row saying "not followed" is the whole answer.
+    onSuccess: (undone) => { if (undone.taken_back > 0) setTookBack({ tool: undone.tool, count: undone.taken_back }); setFocusOn(`follow:${undone.tool}`); void refresh(); },
     onError: (error, tool) => { fail(error); setFocusOn(`undo:${tool}`); },
   });
   const followTool = useMutation({ mutationFn: (tool: string) => followAiMemoryTool(tool), onMutate: begin, onSuccess: refresh, onError: fail });
@@ -58,9 +59,11 @@ export default function AiMemoryDialog({ onClose, onPaste }: {
   const busy = start.isPending || stop.isPending || undoTool.isPending || followTool.isPending;
   const broughtIn = status.data?.import?.brought_in ?? [];
   const stopped = status.data?.import?.stopped ?? [];
-  const reading = status.data?.reading === true;
+  const reading = status.data?.reading === true || start.isPending;
+  const everRead = (status.data?.import?.last_at ?? 0) > 0;
   // Every followed tool keeps its row: what it brought in, or that it is
-  // being read, or that nothing came in yet (UX-MEM-9).
+  // being read, not read yet, or read with nothing kept (UX-MEM-9).
+  const nothingIn = (tool: string) => t(reading ? "sourceAccess.aiMemoryToolReading" : everRead ? "sourceAccess.aiMemoryToolNothingKept" : "sourceAccess.aiMemoryToolNotRead", { tool: toolName(tool) });
   const followed = [...new Set([...found.map((f) => f.tool), ...broughtIn.map((b) => b.tool)])].filter((tool) => !stopped.includes(tool))
     .map((tool) => ({ tool, memories: broughtIn.find((b) => b.tool === tool)?.memories ?? 0 }));
   return <SourceDialog title={t("sourceAccess.aiMemory")} onClose={onClose}>
@@ -78,8 +81,10 @@ export default function AiMemoryDialog({ onClose, onPaste }: {
         {following && followed.map((b) => <div key={b.tool} data-testid="ai-memory-brought-in">
           <div className="source-ai-memory-row">
             <span>{b.memories > 0 ? t("sourceAccess.aiMemoryBroughtIn", { tool: toolName(b.tool), count: b.memories })
-              : t(reading ? "sourceAccess.aiMemoryToolReading" : "sourceAccess.aiMemoryToolNothingYet", { tool: toolName(b.tool) })}</span>
+              : nothingIn(b.tool)}</span>
             {b.memories > 0 && asking !== b.tool && <button type="button" className="page-editor-action" disabled={busy} data-focus-key={`undo:${b.tool}`} aria-label={t("sourceAccess.aiMemoryUndoToolLabel", { tool: toolName(b.tool) })} onClick={() => { setTookBack(null); setAsking(b.tool); }}>{t("sourceAccess.aiMemoryUndoTool")}</button>}
+            {/* Nothing to take back: stopping is the whole Undo, so no question. */}
+            {b.memories === 0 && <button type="button" className="page-editor-action" disabled={busy} data-focus-key={`undo:${b.tool}`} aria-label={t("sourceAccess.aiMemoryStopToolLabel", { tool: toolName(b.tool) })} onClick={() => undoTool.mutate(b.tool)}>{t("sourceAccess.aiMemoryStop")}</button>}
           </div>
           {asking === b.tool && <InlineConfirm message={t("sourceAccess.aiMemoryUndoToolConfirm", { tool: toolName(b.tool) })} confirmLabel={t("sourceAccess.aiMemoryUndoTool")} busy={busy}
             onConfirm={() => { setAsking(null); undoTool.mutate(b.tool); }}

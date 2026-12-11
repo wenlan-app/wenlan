@@ -13,13 +13,20 @@ function plainWords(text: string, language: string): string {
     .replace(/[\s.。…:：;；!！?？,，]+$/u, "").trim().toLocaleLowerCase(language);
 }
 
+/** How long a followed memory's title, its own first line, may be. */
+const CUT_TITLE_CHARS = 80;
+
 /** A title says nothing the row's first line does not already say: the
- *  same words, or those words cut short (a followed memory's title is its
- *  own first line, at most 80 characters). */
+ *  same words, the first words of it ending where a word ends, or the line
+ *  cut short at the length a followed memory's title is cut to. "Car" over
+ *  "Cargo config…" says something else, so it stays. */
 function titleRepeats(title: string, line: string, language: string): boolean {
   const said = plainWords(line, language);
   const titled = plainWords(title, language);
-  return titled === said || (titled.length > 0 && said.startsWith(titled));
+  if (titled === said) return true;
+  if (titled.length === 0 || !said.startsWith(titled)) return false;
+  const next = said.slice(titled.length);
+  return !/^[\p{L}\p{N}]/u.test(next) || [...title.trim()].length >= CUT_TITLE_CHARS;
 }
 
 type MemoryInventoryPanelProps = {

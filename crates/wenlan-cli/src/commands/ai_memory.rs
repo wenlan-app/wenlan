@@ -37,7 +37,8 @@ pub enum AiMemoryAction {
         yes: bool,
     },
     /// Take back what following brought in from one tool, and stop following
-    /// that tool; the others are still followed. Asks first.
+    /// that tool (with nothing in from it, only stop following it); the
+    /// others are still followed. Asks first.
     Undo {
         tool: Tool,
         /// Do not ask.
@@ -62,8 +63,15 @@ fn memories(n: usize) -> String {
 }
 
 /// What Undo for one tool says it did: the same words as the app's
-/// "Took back 3 memories from Codex.", then how to follow it again.
+/// "Took back 3 memories from Codex.", then how to follow it again. With
+/// nothing to take back it only stopped following the tool, and says so.
 fn took_back_line(tool: &str, taken_back: usize) -> String {
+    if taken_back == 0 {
+        return format!(
+            "Stopped following {}. Nothing from it was in Wenlan to take back; `wenlan sources ai-memory follow {tool}` follows it again.",
+            tool_name(tool)
+        );
+    }
     format!(
         "Took back {} from {}. Stopped following it: `wenlan sources ai-memory follow {tool}` follows it again.",
         memories(taken_back),
@@ -193,7 +201,7 @@ fn status_text(status: &AiMemoryImportStatus) -> String {
     };
     out.push_str("Following what your AI tools remember.\n");
     // Every followed tool gets its line, as in the app: what it brought in,
-    // or that it is being read, or that nothing came in yet.
+    // or that it is being read, not read yet, or read with nothing kept.
     let mut followed: Vec<&str> = Vec::new();
     for tool in status
         .found
@@ -218,10 +226,22 @@ fn status_text(status: &AiMemoryImportStatus) -> String {
                 memories(n),
                 tool_name(tool),
             )
-        } else if status.reading {
-            writeln!(out, "{}: reading now.", tool_name(tool))
         } else {
-            writeln!(out, "{}: nothing brought in yet.", tool_name(tool))
+            // Nothing in from it: being read, not read yet, or read and
+            // nothing kept (or the person forgot all of it). Undo then only
+            // stops following it, as the app's Stop following on its row.
+            let state = if status.reading {
+                "reading now"
+            } else if import.last_at == 0 {
+                "not read yet"
+            } else {
+                "read, nothing kept"
+            };
+            writeln!(
+                out,
+                "{}: {state}. Stop following it: `wenlan sources ai-memory undo {tool}`",
+                tool_name(tool)
+            )
         };
     }
     // The lines above count everything still in Wenlan from each tool; the
@@ -312,8 +332,39 @@ mod tests {
         assert!(text.contains("Codex: reading now."), "{text}");
         status.reading = false;
         let text = status_text(&status);
-        assert!(text.contains("Codex: nothing brought in yet."), "{text}");
+        assert!(text.contains("Codex: not read yet."), "{text}");
         assert!(!text.contains("reading"), "{text}");
+    }
+
+    /// A followed tool with nothing in says the truth as the app does: not
+    /// read yet before any read finished, then "read, nothing kept"
+    /// (a read kept nothing, or the person forgot all of it), never "yet"
+    /// forever; and it names the command that stops following just it.
+    #[test]
+    fn ux_mem_9_a_tool_with_nothing_in_says_whether_it_was_read_and_how_to_stop() {
+        let mut status = AiMemoryImportStatus {
+            found: vec![count("claude-code", 120), count("codex", 1)],
+            ready: true,
+            import: Some(AiMemoryImportSummary {
+                brought_in: vec![count("claude-code", 12)],
+                ..Default::default()
+            }),
+            problem: None,
+            reading: false,
+        };
+        let stop = "Stop following it: `wenlan sources ai-memory undo codex`";
+        let text = status_text(&status);
+        assert!(
+            text.contains(&format!("Codex: not read yet. {stop}")),
+            "{text}"
+        );
+        status.import.as_mut().unwrap().last_at = 10;
+        let text = status_text(&status);
+        assert!(
+            text.contains(&format!("Codex: read, nothing kept. {stop}")),
+            "{text}"
+        );
+        assert!(!text.contains("yet"), "{text}");
     }
 
     /// What came in from each tool is counted over every read; the last
@@ -353,6 +404,10 @@ mod tests {
         );
         assert!(
             took_back_line("claude-code", 1).starts_with("Took back 1 memory from Claude Code.")
+        );
+        assert_eq!(
+            took_back_line("codex", 0),
+            "Stopped following Codex. Nothing from it was in Wenlan to take back; `wenlan sources ai-memory follow codex` follows it again."
         );
     }
 

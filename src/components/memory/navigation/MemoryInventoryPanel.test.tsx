@@ -73,12 +73,14 @@ describe("MemoryInventoryPanel", () => {
       memory("bullet", "- sccache lives in `.cargo/config.toml`", "- sccache lives in `.cargo/config.toml`"),
       memory("cut", long.slice(0, 80), long),
       memory("own", "Release process", "Releases are cut by hand."),
+      memory("words", "Releases are cut", "Releases are cut by hand."),
+      memory("part", "Car", "Cargo config lives in the repo."),
     ]);
     const { container } = renderPanel();
     await screen.findByRole("button", { name: "Open Release process" });
     const rows = [...container.querySelectorAll(".notes-memory-button")];
     const titles = rows.map((row) => row.querySelector(".notes-memory-title")?.textContent ?? null);
-    expect(titles).toEqual([null, null, null, null, "Release process"]);
+    expect(titles).toEqual([null, null, null, null, "Release process", null, "Car"]);
   });
 
   it("reads only the bounded recent list and opens content-first rows by source ID", async () => {
