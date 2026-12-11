@@ -654,7 +654,29 @@ pub fn plain_fallback(text: &str, max: usize) -> String {
         Some(i) if cut[..i].chars().count() > max / 2 => &cut[..i],
         _ => cut.as_str(),
     };
-    format!("{}…", cut.trim_end_matches([' ', ',', ';', ':', '.', '-']))
+    format!("{}…", trim_dangling(cut))
+}
+
+/// Words a cut line must not end on: they promise a word that was cut away.
+const DANGLING: &[&str] = &[
+    "pr", "prs", "issue", "the", "a", "an", "of", "in", "on", "at", "to", "for", "with", "and",
+    "or", "via", "see", "from", "by",
+];
+
+/// After a cut: drop trailing punctuation, open brackets and dangling words.
+/// Keep in step with `cutAtWord` in briefText.ts.
+fn trim_dangling(cut: &str) -> &str {
+    let mut s = cut;
+    loop {
+        s = s.trim_end_matches([' ', ',', ';', ':', '.', '-', '(', '[', '{', '（']);
+        let start = s.rfind(char::is_whitespace).map_or(0, |i| i + 1);
+        let word = &s[start..];
+        if start > 0 && DANGLING.contains(&word.to_lowercase().as_str()) {
+            s = &s[..start];
+        } else {
+            return s;
+        }
+    }
 }
 
 #[cfg(test)]
@@ -812,5 +834,22 @@ mod tests {
         assert!(line.ends_with('…') && !line.contains("PR"), "{line}");
         assert!(line.chars().count() <= 61);
         assert_eq!(plain_fallback("One thing. Two things.", 80), "One thing.");
+    }
+
+    #[test]
+    fn a_cut_never_ends_on_a_dangling_word_or_open_bracket() {
+        // Keep in step with briefText.test.ts.
+        assert_eq!(
+            plain_fallback(
+                "Quick note Weekly retro step 1 and the follow-up review of the open work for this cycle today",
+                80
+            ),
+            "Quick note Weekly retro step 1 and the follow-up review of the open work…"
+        );
+        assert_eq!(
+            trim_dangling("Weekly retro step 1 (record when the"),
+            "Weekly retro step 1 (record when"
+        );
+        assert_eq!(trim_dangling("Retro step 1 ("), "Retro step 1");
     }
 }
