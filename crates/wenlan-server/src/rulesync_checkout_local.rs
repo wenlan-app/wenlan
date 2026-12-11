@@ -1445,27 +1445,49 @@ pub(crate) mod tests {
 
         // Files an older release wrote, where the team's project rules won,
         // are rewritten quietly as Wenlan's own: no review, no proposal.
-        const OLDER: &str =
-            "Rules are listed from broadest to most specific. When two disagree, follow the later one.";
-        const NOW: &str = "My own rules win when they disagree with these.";
-        let codex = f.repo.join(".codex/config.toml");
-        let claude = f.repo.join("CLAUDE.local.md");
-        for path in [&claude, &codex] {
-            let older = fs::read_to_string(path).unwrap().replace(NOW, OLDER);
-            fs::write(path, older).unwrap();
-        }
-        for record in [&mut f.claude, &mut f.codex] {
-            *record = record.as_deref().map(|text| text.replace(NOW, OLDER));
-        }
+        f.as_an_older_release_wrote_them();
         let report = f.run();
         assert!(report.blocked.is_empty(), "{report:?}");
         assert_eq!(report.written.len(), 2, "{report:?}");
-        for path in [&claude, &codex] {
-            let now = fs::read_to_string(path).unwrap();
-            assert!(now.contains(NOW) && !now.contains(OLDER), "{now}");
-        }
+        f.assert_own_rules_win(None);
         assert_eq!(f.pending_team_count(), 0);
         assert!(f.receipts.is_empty());
+    }
+
+    /// The sentence an older release wrote in each project section, where
+    /// the team's project rules won.
+    const OLDER_PRECEDENCE: &str =
+        "Rules are listed from broadest to most specific. When two disagree, follow the later one.";
+    const OWN_RULES_WIN: &str = "My own rules win when they disagree with these.";
+
+    impl Fixture {
+        /// Both checkout files and their records as an older release left them.
+        fn as_an_older_release_wrote_them(&mut self) {
+            for name in ["CLAUDE.local.md", ".codex/config.toml"] {
+                let path = self.repo.join(name);
+                let older = fs::read_to_string(&path)
+                    .unwrap()
+                    .replace(OWN_RULES_WIN, OLDER_PRECEDENCE);
+                fs::write(path, older).unwrap();
+            }
+            for record in [&mut self.claude, &mut self.codex] {
+                *record = record
+                    .as_deref()
+                    .map(|text| text.replace(OWN_RULES_WIN, OLDER_PRECEDENCE));
+            }
+        }
+
+        /// Both checkout files say the person's own rules win, and hold `line`.
+        fn assert_own_rules_win(&self, line: Option<&str>) {
+            for name in ["CLAUDE.local.md", ".codex/config.toml"] {
+                let now = file_rules(&self.repo, name);
+                assert!(
+                    now.contains(OWN_RULES_WIN) && !now.contains(OLDER_PRECEDENCE),
+                    "{name}: {now}"
+                );
+                assert!(line.is_none_or(|line| now.contains(line)), "{name}: {now}");
+            }
+        }
     }
 
     #[test]
@@ -3012,6 +3034,21 @@ pub(crate) mod tests {
         assert!(fs::read_to_string(f.repo.join("CLAUDE.local.md"))
             .unwrap()
             .contains("New approved line."));
+    }
+
+    /// A hand edit still waiting when an older release's files are
+    /// rewritten keeps its id and stays in both files.
+    #[test]
+    fn rulesync_checkout_waiting_edit_survives_the_own_rules_win_rewrite() {
+        let mut f = Fixture::new();
+        edit_both(&mut f);
+        f.run();
+        let id = pending_id(&f);
+        f.as_an_older_release_wrote_them();
+        f.run();
+        assert_eq!(pending_id(&f), id);
+        f.assert_own_rules_win(Some("Use the revised checklist."));
+        assert_eq!(f.pending_team_count(), 0);
     }
 
     #[test]

@@ -66,8 +66,8 @@ fn layer_text(layer: &TeamRuleLayer, date: &str) -> (String, String, String) {
 /// One team's Everywhere rules as its section of the team part of the
 /// person's own tool rule files (UX-RULE-SHARE-3): the same text as
 /// [`format_layer`], without the checkout's markers (the home files'
-/// cleanup takes any such block out as an old team block) and with the
-/// sentence that says which rules win.
+/// cleanup takes any such block out as an old team block), and with its
+/// own sentence that says the person's own rules above win.
 pub(crate) fn format_everywhere_layer(layer: &TeamRuleLayer) -> String {
     let approved = layer.approved_at.as_deref().unwrap_or(&layer.synced_at);
     let (name, date, body) = layer_text(layer, approved);

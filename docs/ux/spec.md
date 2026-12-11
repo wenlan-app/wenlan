@@ -1604,7 +1604,7 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   原文：「我們這改動包含團隊了嗎？」「可以下個 PR 繼續開搞」（2026-11-15 23:30Z）。
   原文：「除了介面都做完」（2026-11-20 08:15Z）；「不只是 by 項目，還有 by team 層級的設計」（2026-11-20 08:01Z）。英文字句待 Qi-Xuan 確認。
   決定（2026-11-26，Qi-Xuan 核可的計畫）：順序 團隊→個人→專案；工具檔裡的團隊或專案修改要本人確認一次才送出。英文字句待 Qi-Xuan 確認。
-  決定（2026-12-09，Qi-Xuan）：在成員的電腦上，成員自己的規則勝過團隊的規則（專案規則也一樣），團隊鎖定的規則除外；鎖定之後再做。
+  決定（2026-12-09，Qi-Xuan）：在成員的電腦上，成員自己的規則勝過團隊的規則（專案規則也一樣），團隊鎖定的規則除外；鎖定之後再做。英文字句待 Qi-Xuan 確認。
   Tests `rulesync_team_uses_space_grants_and_retains_only_approved_offline_layers`,
   `rulesync_checkout_recovers_then_prunes_revoked_skill_before_a_render_failure`,
   `rulesync_checkout_team_hand_edit_waits_for_a_write_holder_and_restores_on_rejection`,
@@ -1613,6 +1613,7 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   `rulesync_checkout_write_holder_applies_their_team_hand_edit_after_person_and_write_holder_confirm`,
   `rulesync_router_rejects_session_on_person_only_routes`,
   `rulesync_shared_section_says_the_members_own_rules_win`,
+  `rulesync_checkout_waiting_edit_survives_the_own_rules_win_rewrite`,
   `rulesync_waiting_edit_survives_a_new_team_revision`,
   `rulesync_checkout_new_team_revision_refuses_old_confirmation_and_keeps_edit`,
   `rulesync_checkout_old_host_refusal_returns_edit_to_waiting`,
