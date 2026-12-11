@@ -4097,7 +4097,13 @@ impl WenlanMcpServer {
                 WenlanError::Api {
                     reason: Some(reason),
                     ..
-                } => format!(" ({})", reason.trim_start_matches("web_suggestion_refused:").trim()),
+                } => format!(
+                    " ({})",
+                    reason
+                        .trim_start_matches("web_suggestion_refused:")
+                        .trim()
+                        .trim_end_matches('.')
+                ),
                 _ => String::new(),
             };
             format!(
