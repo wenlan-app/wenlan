@@ -39,7 +39,8 @@ fn is_wenlan_owned_bundle_copy(skill: &wenlan_core::rulesync_adopt::AdoptedSkill
 }
 
 /// The skills Wenlan's own plugin ships (plugin-contract.json), shared and
-/// routed alike.
+/// routed alike, plus the names earlier plugin releases shipped (from the
+/// plugin folders' history), whose copies may still sit in a tool's folder.
 const WENLAN_PLUGIN_SKILLS: &[&str] = &[
     "wenlan",
     "brief",
@@ -55,20 +56,34 @@ const WENLAN_PLUGIN_SKILLS: &[&str] = &[
     "wiki",
     "steep",
     "theme",
+    // Earlier releases.
+    "debrief",
+    "distill",
+    "help",
+    "init",
+    "map",
+    "read",
+    "refinery",
+    "review",
 ];
 
-/// Whether a skill is a tool's copy of one of Wenlan's plugin skills: its
-/// name (with or without `wenlan-`) is a plugin skill's, and its front matter
-/// lets it call Wenlan's own MCP tools. Wenlan brings those to each tool
-/// itself, so sharing one would hold the same skill twice in every tool.
+/// The MCP tool prefix only Wenlan's own plugin provides. A person's own
+/// skill reaching a Wenlan server they connected themselves uses another
+/// prefix (`mcp__wenlan__`), so this one marks a plugin copy by itself.
+const WENLAN_PLUGIN_TOOL_PREFIX: &str = "mcp__plugin_wenlan_wenlan__";
+
+/// Whether a skill is a tool's copy of one of Wenlan's plugin skills, current
+/// or from an earlier release. Wenlan brings those to each tool itself, so
+/// sharing one would hold the same skill twice in every tool. It is one when
+/// - its front matter lets it call the plugin's own MCP tools, whatever its
+///   name; or
+/// - its name (with or without `wenlan-`) is a plugin skill's, its front
+///   matter names it so, and its text speaks of Wenlan, as every plugin
+///   skill's does (earlier ones allowed only `Bash` and ran the `wenlan`
+///   command).
+///
+/// A person's own `recall` or `handoff` that says nothing of Wenlan is theirs.
 fn is_wenlan_plugin_copy(skill: &wenlan_core::rulesync_adopt::AdoptedSkill) -> bool {
-    let mut name = skill.name.as_str();
-    while !WENLAN_PLUGIN_SKILLS.contains(&name) {
-        let Some(rest) = name.strip_prefix("wenlan-") else {
-            return false;
-        };
-        name = rest;
-    }
     let Some(text) = skill
         .files
         .get(Path::new("SKILL.md"))
@@ -82,12 +97,22 @@ fn is_wenlan_plugin_copy(skill: &wenlan_core::rulesync_adopt::AdoptedSkill) -> b
     else {
         return false;
     };
-    front
+    if front.contains(WENLAN_PLUGIN_TOOL_PREFIX) {
+        return true;
+    }
+    let mut name = skill.name.as_str();
+    while !WENLAN_PLUGIN_SKILLS.contains(&name) {
+        let Some(rest) = name.strip_prefix("wenlan-") else {
+            return false;
+        };
+        name = rest;
+    }
+    let named = front
         .lines()
         .filter_map(|line| line.trim().strip_prefix("name:"))
         .map(|value| value.trim().trim_matches(['"', '\'']))
-        .any(|value| value == name || value == skill.name)
-        && (front.contains("mcp__plugin_wenlan_wenlan__") || front.contains("mcp__wenlan__"))
+        .any(|value| value == name || value == skill.name);
+    named && text.to_ascii_lowercase().contains("wenlan")
 }
 
 fn skill_tree_version(files: &BTreeMap<PathBuf, Vec<u8>>) -> String {
@@ -2428,29 +2453,58 @@ mod tests {
         let f = Fixture::new();
         let plugin = "---\nname: brief\ndescription: Read the Brief.\nallowed-tools: [\"Bash\", \"mcp__plugin_wenlan_wenlan__brief\"]\n---\nRead it.\n";
         let own = "---\nname: recall\ndescription: My own recall notes.\n---\nMine.\n";
+        // Copies of earlier plugin releases, as a real setup holds them: a
+        // name the plugin no longer ships, one that calls a single plugin
+        // tool, and one that allows only Bash and runs the `wenlan` command.
+        let distill = "---\nname: distill\ndescription: >\n  Distill a session.\nallowed-tools: [\"mcp__plugin_wenlan_wenlan__capture\", \"mcp__plugin_wenlan_wenlan__recall\", \"Bash\"]\n---\nDistill.\n";
+        let help = "---\nname: help\ndescription: Show what is pending.\nallowed-tools: [\"mcp__plugin_wenlan_wenlan__list_pending_imports\"]\n---\nHelp.\n";
+        let handoff = "---\nname: handoff\ndescription: >\n  Hand off to the next session.\nallowed-tools: [\"Bash\"]\n---\nRun `wenlan handoff` with the summary.\n";
+        let own_handoff =
+            "---\nname: handoff\ndescription: My handoff notes.\nallowed-tools: [\"Bash\"]\n---\nWrite NOTES.md.\n";
         write(
             &f,
             &[
                 (".codex/skills/brief/SKILL.md", plugin),
                 (".codex/skills/recall/SKILL.md", own),
+                (".config/muse/skills/distill/SKILL.md", distill),
+                (".config/muse/skills/help/SKILL.md", help),
+                (".config/muse/skills/handoff/SKILL.md", handoff),
             ],
         );
         adopt(&f);
+        let copies = ["brief", "distill", "help", "handoff"];
         auto_share_unreasoned_skills(
             &f.setup,
-            vec!["brief".into(), "recall".into()],
+            copies
+                .iter()
+                .map(|name| name.to_string())
+                .chain(["recall".into()])
+                .collect(),
             fixture_skill_renderer,
         )
         .unwrap();
-        assert!(!f.setup.home.join(".claude/skills/brief").exists());
         let manifest = f.setup.load_if_present().unwrap().unwrap();
-        assert_eq!(
-            manifest
-                .skill_share_reasons
-                .get("brief")
-                .map(String::as_str),
-            Some(WENLAN_OWN_SKILL_REASON)
-        );
+        for name in copies {
+            assert!(
+                !f.setup.home.join(".claude/skills").join(name).exists(),
+                "{name} was shared"
+            );
+            assert_eq!(
+                manifest.skill_share_reasons.get(name).map(String::as_str),
+                Some(WENLAN_OWN_SKILL_REASON),
+                "{name}"
+            );
+        }
+        let skill = |name: &str, text: &str| wenlan_core::rulesync_adopt::AdoptedSkill {
+            name: name.into(),
+            shared: false,
+            targets: BTreeSet::new(),
+            locations: BTreeMap::new(),
+            files: BTreeMap::from([(PathBuf::from("SKILL.md"), text.as_bytes().to_vec())]),
+            upstream: None,
+        };
+        assert!(!is_wenlan_plugin_copy(&skill("handoff", own_handoff)));
+        assert!(!is_wenlan_plugin_copy(&skill("recall", own)));
         // A skill of the person's own with the same kind of name is theirs.
         assert!(f
             .setup
