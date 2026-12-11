@@ -2089,7 +2089,8 @@ impl PersonalMaster {
 
     /// Authored text, then the generated sections: pointers, then the page
     /// rules under "My rules" (UX-SKILL-31; the older "How I work" heading is
-    /// only ever read, never written).
+    /// only ever read, never written), the part of rules for one project, the
+    /// pointer to remembered facts (UX-MEM-8) and the team part.
     pub fn base_rule_text(&self, target: &str, generated: &[String], home: &Path) -> String {
         self.with_generated(target, &self.authored_rule_text(target), generated, home)
     }
@@ -2123,6 +2124,10 @@ impl PersonalMaster {
         }
         if let Some(part) = space_part {
             base = join_text(&base, &format!("\n{part}"));
+        }
+        // Where remembered facts are (UX-MEM-8): one line, no fact.
+        if let Some(pointer) = crate::skill_grow::memory_pointer(generated_all) {
+            base = join_text(&base, &format!("\n{pointer}"));
         }
         // The team part goes last: after the person's own text, which it
         // says wins (UX-RULE-SHARE-3).
@@ -2759,6 +2764,49 @@ mod tests {
     /// own text and the generated sections, and never becomes the person's:
     /// the overlay and a kept file's own lines leave it out. A line written
     /// after it stays the person's; a changed team part is refused.
+    /// UX-MEM-8: every tool's rule file gets one line on where remembered
+    /// facts are, after the person's own text and before the team part; a
+    /// tool's own edit around it stays the person's, and the line holds no
+    /// fact and names no tool.
+    #[test]
+    fn ux_mem_8_rule_file_points_to_remembered_facts() {
+        use crate::rulesync_team_part::team_section;
+        use crate::skill_grow::{memory_pointer_entry, MEMORY_POINTER_LINE};
+        let master = PersonalMaster {
+            shared: "Shared rule.\n".into(),
+            overlays: BTreeMap::from([("codexcli".into(), "Codex rule.\n".into())]),
+            ..serde_json::from_str(
+                r#"{"shared":"","overlays":{},"codex_sync_replaced":false,"skills":[],"overrides":{}}"#,
+            )
+            .unwrap()
+        };
+        let home = Path::new("/home/person");
+        let part = team_section("Fixture team", "2026-12-09", "- Write the test first.\n");
+        let generated = [
+            crate::skill_grow::team_part_entry(&part),
+            memory_pointer_entry(),
+            "Prefer tests.".to_owned(),
+        ];
+        for target in ["claudecode", "codexcli", "cursor"] {
+            let base = master.base_rule_text(target, &generated, home);
+            assert_eq!(base.matches(MEMORY_POINTER_LINE).count(), 1, "{base}");
+            assert!(base.contains("\n## Facts from earlier work\n\n"), "{base}");
+            assert!(base.find("## My rules") < base.find(MEMORY_POINTER_LINE));
+            assert!(base.ends_with(&part), "{base}");
+            assert!(!base.contains("wenlan-memory-pointer"), "{base}");
+        }
+        assert!(!MEMORY_POINTER_LINE.contains("Claude") && !MEMORY_POINTER_LINE.contains("Codex"));
+        assert!(MEMORY_POINTER_LINE.contains("recall"));
+        // A line the tool adds is the person's; the pointer is not.
+        let base = master.base_rule_text("codexcli", &generated, home);
+        let live = base.replacen("Codex rule.\n", "Codex rule.\nAdded by hand.\n", 1);
+        let overlay = master.authored_overlay("codexcli", &base, &live).unwrap();
+        assert_eq!(overlay, "Codex rule.\nAdded by hand.\n");
+        // A checkout's own file leaves it to the home file, as the team part.
+        let (lines, _) = crate::skill_grow::split_space_part(&generated);
+        assert_eq!(lines, vec!["Prefer tests.".to_owned()]);
+    }
+
     #[test]
     fn rulesync_team_part_is_last_and_never_the_persons() {
         use crate::rulesync_team_part::{team_section, TEAM_RULES_LAYERING};

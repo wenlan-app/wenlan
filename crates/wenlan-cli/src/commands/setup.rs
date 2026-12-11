@@ -267,7 +267,7 @@ fn offer_codex_hooks(yes: bool, details: bool) -> anyhow::Result<()> {
     };
     let plan = super::codex_hooks::plan(&codex_home)?;
     if !plan.needs_install {
-        println!("Codex SessionStart and Stop hooks are already configured.");
+        println!("Wenlan's Codex hooks are already configured.");
         return Ok(());
     }
 
@@ -289,7 +289,7 @@ fn offer_codex_hooks(yes: bool, details: bool) -> anyhow::Result<()> {
             ));
     if super::codex_hooks::apply_if_approved(&plan, approved)? {
         println!("Added Wenlan's Codex hooks.");
-        println!("Codex will ask you to trust each hook on first use.");
+        println!("Codex runs them once you trust each one: type /hooks in Codex to review them.");
     } else {
         println!("Codex hooks were not changed.");
         println!("Run `wenlan setup --finish --yes` to add them.");
@@ -1438,7 +1438,7 @@ mod finish_tests {
         let plan = super::super::codex_hooks::plan(&home).unwrap();
         assert_eq!(
             codex_hooks_summary(&plan),
-            "Codex: add 2 Wenlan hooks (session start, stop)."
+            "Codex: add 3 Wenlan hooks (session start, each prompt, stop)."
         );
         super::super::codex_hooks::apply(&plan).unwrap();
         let hooks_path = home.join("hooks.json");

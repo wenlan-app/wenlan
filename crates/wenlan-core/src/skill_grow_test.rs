@@ -469,6 +469,22 @@ fn ux_skill_6_rules_layer_files_keep_the_main_file_short_and_point_to_the_rest()
     assert!(general[0].1.contains("# My rules\n") && !general[0].1.contains("How I work"));
 }
 
+/// UX-MEM-8: the part Wenlan writes into a tool's file when tool sync is off
+/// carries the same one pointer to remembered facts, inside Wenlan's marks.
+#[test]
+fn ux_mem_8_tool_rules_part_points_to_remembered_facts() {
+    let rules = [line(SkillLineKind::Rule, "a", "Discuss first.", "q")];
+    let block = tool_rules_block(&rules).unwrap();
+    let pointer =
+        format!("\n## {MEMORY_POINTER_HEADING}\n\n{MEMORY_POINTER_LINE}\n{TOOL_RULES_END}");
+    assert!(block.ends_with(&pointer), "{block}");
+    let file = tool_rules_owned_file(&rules, None).unwrap();
+    assert!(file.ends_with(&memory_pointer_section()), "{file}");
+    assert_eq!(file.matches(MEMORY_POINTER_LINE).count(), 1);
+    // No rules, no part: the pointer alone never makes Wenlan write a file.
+    assert_eq!(tool_rules_block(&[]), None);
+}
+
 #[test]
 fn ux_skill_8_tool_rules_block_is_added_replaced_and_taken_out_again() {
     assert_eq!(tool_rules_block(&[]), None);
@@ -619,7 +635,7 @@ fn ux_skill_8_a_whole_file_of_wenlans_keeps_its_mark_after_the_tools_front_matte
         file.starts_with(&format!("{front}{RULES_FILE_MARK}\n# My rules\n")),
         "the tool's front matter comes first, then Wenlan's mark"
     );
-    assert!(file.ends_with("- Discuss first.\n"));
+    assert!(file.ends_with(&format!("- Discuss first.\n\n{}", memory_pointer_section())));
     assert!(
         !file.contains("SQLite"),
         "only rules, as in the marked part"
