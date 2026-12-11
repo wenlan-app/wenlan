@@ -349,6 +349,11 @@ describe("UX-SKILL-19, UX-SKILL-25: the Rules page on a real-shape setup", () =>
     expect(css).toMatch(/\.skills-list-filters\s*\{[^}]*flex-wrap:\s*wrap/u);
   });
 
+  it("UX-SKILL-42: a held tile's reason line has the tile's inset, never against the card edge", () => {
+    const css = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), "findSkills.css"), "utf8");
+    expect(css).toMatch(/\.skills-list-tile > \.skills-list-reason\s*\{[^}]*padding:\s*0 16px 16px/u);
+  });
+
   it("UX-SKILL-25: See changes labels each part by where it goes, and each read-when-needed rule once", async () => {
     mount();
     const user = userEvent.setup();

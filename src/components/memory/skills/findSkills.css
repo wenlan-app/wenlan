@@ -116,6 +116,8 @@ button.skills-tile-state { cursor: pointer; }
 .skills-tile-attention { color: var(--mem-status-warning-text); }
 .skills-tile-state:focus-visible { outline: 2px solid var(--mem-focus-ring); outline-offset: 2px; }
 .skills-tile-local > .find-skills-note { padding: 0 16px 16px; }
+/* A held tile's reason line (Wenlan's own skill, Keep only…): the same inset as the tile's text. */
+.skills-list-tile > .skills-list-reason { margin: 0; padding: 0 16px 16px; }
 
 .skills-list-expanded { grid-column: 1 / -1; min-width: 0; border-radius: var(--mem-r-10); background: var(--mem-card-surface); }
 .skills-detail-title { overflow-wrap: anywhere; }
