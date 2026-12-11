@@ -37,12 +37,42 @@ fn held() -> String {
     .to_string()
 }
 
+/// A data root holding a person key, and the health answer that names it, so
+/// a command that reads as the person finds the key without the developer's
+/// own data root.
+fn person_key_health() -> (tempfile::TempDir, String) {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(
+        root.path().join("person.key"),
+        "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\n",
+    )
+    .unwrap();
+    let health = json!({
+        "status": "ok", "db_initialized": true, "version": "test",
+        "data_root": root.path().to_string_lossy(),
+    })
+    .to_string();
+    (root, health)
+}
+
+/// The requests a stub received, leaving out the health check that finds the
+/// person key.
+fn asked(received: &std::sync::mpsc::Receiver<(String, String)>) -> Vec<String> {
+    received
+        .try_iter()
+        .map(|(route, _)| route)
+        .filter(|route| route != "GET /api/health")
+        .collect()
+}
+
 /// UX-SKILL-12: `wenlan skills` and `wenlan skills list` read the same list
 /// an AI tool gets from `list_skills`; piped, every field is kept.
 #[test]
 fn ux_skill_12_skills_list_reads_the_held_skills() {
+    let (_root, health) = person_key_health();
     for args in [vec!["skills"], vec!["skills", "list"]] {
         let (base, received) = spawn_stub(vec![
+            ("GET /api/health", health.clone()),
             ("GET /api/rules/personal/skills", held()),
             ("GET /api/skills/registry/installed", installed()),
         ]);
@@ -57,15 +87,12 @@ fn ux_skill_12_skills_list_reads_the_held_skills() {
                  Turn transcripts into decisions.\n  with your additions\n",
             );
         assert_eq!(
-            received.try_recv().unwrap().0,
-            "GET /api/rules/personal/skills"
-        );
-        assert_eq!(
-            received.try_recv().unwrap().0,
-            "GET /api/skills/registry/installed"
+            asked(&received),
+            ["GET /api/rules/personal/skills", "GET /api/skills/registry/installed"]
         );
     }
     let (base, _received) = spawn_stub(vec![
+        ("GET /api/health", health),
         ("GET /api/rules/personal/skills", held()),
         ("GET /api/skills/registry/installed", installed()),
     ]);
@@ -91,7 +118,9 @@ fn ux_skill_12_skills_list_json_keeps_registry_and_held_fields() {
         .as_array_mut()
         .unwrap()
         .push(registry_only);
+    let (_root, health) = person_key_health();
     let (base, received) = spawn_stub(vec![
+        ("GET /api/health", health),
         ("GET /api/rules/personal/skills", held()),
         ("GET /api/skills/registry/installed", registry.to_string()),
     ]);
@@ -122,12 +151,8 @@ fn ux_skill_12_skills_list_json_keeps_registry_and_held_fields() {
     }
     assert_eq!(waiting["held"], false);
     assert_eq!(
-        received.try_recv().unwrap().0,
-        "GET /api/rules/personal/skills"
-    );
-    assert_eq!(
-        received.try_recv().unwrap().0,
-        "GET /api/skills/registry/installed"
+        asked(&received),
+        ["GET /api/rules/personal/skills", "GET /api/skills/registry/installed"]
     );
 }
 
@@ -250,7 +275,10 @@ fn ux_skill_12_skills_show_prints_the_files_before_any_install() {
         .stdout(predicate::str::contains(
             "- ship  All Spaces, from this computer",
         ));
-    let (base, _received) = spawn_stub(vec![("GET /api/skills/registry/installed", held())]);
+    let (base, _received) = spawn_stub(vec![(
+        "GET /api/skills/registry/installed",
+        installed(),
+    )]);
     cli(&base)
         .args(["skills", "show", "nope"])
         .assert()

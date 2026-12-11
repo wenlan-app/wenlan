@@ -178,6 +178,8 @@ pub struct SkillPreview {
 pub struct InstalledSkillRow {
     #[serde(flatten)]
     pub skill: InstalledSkill,
+    /// Empty when the person added nothing; an older daemon may leave it out.
+    #[serde(default)]
     pub additions: String,
 }
 
@@ -403,6 +405,19 @@ mod tests {
             serde_json::from_value::<SkillSearchResponse>(json).unwrap(),
             search
         );
+    }
+
+    #[test]
+    fn an_installed_row_without_additions_reads_as_none_added() {
+        let rows: InstalledSkillsResponse = serde_json::from_value(serde_json::json!({
+            "skills": [{
+                "name": "ship", "source": "local", "skillId": "ship", "repoPath": "",
+                "commit": "", "hash": "h", "verdict": "pass", "scope": {"kind": "all"},
+                "description": null, "installedAt": 1, "updatedAt": 1,
+            }]
+        }))
+        .unwrap();
+        assert_eq!(rows.skills[0].additions, "");
     }
 
     #[test]
