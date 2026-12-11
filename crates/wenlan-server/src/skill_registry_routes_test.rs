@@ -1158,3 +1158,25 @@ async fn ux_skill_42_an_ai_tool_cannot_remove_a_skill_from_a_tool() {
     }
     assert_eq!(scratch.files(), before, "a refusal changes no file");
 }
+
+/// Use in all tools says which tools it reached, read back from their
+/// folders, also when the share itself named none.
+#[test]
+fn ux_skill_42_use_in_all_tools_names_the_tools_it_reached() {
+    let result = SkillImportResult {
+        imported: vec!["cite".into()],
+        failed: Vec::new(),
+        now_in: Default::default(),
+    };
+    let read_back = |names: &[String]| {
+        assert_eq!(names, ["cite"]);
+        std::collections::BTreeMap::from([(
+            "cite".to_owned(),
+            vec!["Claude Code".to_owned(), "Codex".to_owned()],
+        )])
+    };
+    assert_eq!(
+        super::share_reached(&result, "cite", read_back),
+        ["Claude Code", "Codex"]
+    );
+}

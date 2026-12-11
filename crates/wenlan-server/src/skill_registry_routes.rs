@@ -442,7 +442,9 @@ async fn share_in(
                     });
                 return Err(ServerError::Conflict(reason));
             }
-            let tools = result.now_in.get(&name).cloned().unwrap_or_default();
+            // The tools it reached, read back from their folders: the share
+            // itself does not fill `now_in`.
+            let tools = share_reached(&result, &name, crate::rulesync_routes::skill_holders);
             Ok(SkillShareResult { name, tools })
         }
         Delivery::Rulesync(None) => Err(ServerError::Conflict(
@@ -453,6 +455,19 @@ async fn share_in(
         )),
     })
     .await?
+}
+
+/// The tools a share reached: what the result names, else what `holders`
+/// reads back from the tools' folders.
+fn share_reached(
+    result: &SkillImportResult,
+    name: &str,
+    holders: impl FnOnce(&[String]) -> BTreeMap<String, Vec<String>>,
+) -> Vec<String> {
+    match result.now_in.get(name) {
+        Some(tools) if !tools.is_empty() => tools.clone(),
+        _ => holders(&[name.to_owned()]).remove(name).unwrap_or_default(),
+    }
 }
 
 async fn undo_share_in(
