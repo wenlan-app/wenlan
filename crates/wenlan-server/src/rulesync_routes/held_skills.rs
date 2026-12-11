@@ -906,7 +906,9 @@ fn place_on_disk_at(
 
 /// The reason each tile states, after where its skill is on disk is known:
 /// the person's Keep only, then nothing for a skill in every tool, then a
-/// copy that lost its main file, then the reason a share saved.
+/// copy the person removed by hand from some tools (with those tools in
+/// `left_out`), then a copy that lost its main file, then the reason a share
+/// saved. A withheld skill keeps its own reason.
 pub(super) fn stated_reasons(
     home: &Path,
     data: &Path,
