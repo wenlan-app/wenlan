@@ -2544,10 +2544,15 @@ async fn ux_mem_9_undo_for_one_tool_leaves_the_others_followed() {
     // Following goes on for Claude Code only.
     let judge = Judge::new(false);
     let keep = keep_from(&db, 100);
-    follow(&db, Some(judge.as_ref()), &keep, seen(found.clone()))
+    let pass = follow(&db, Some(judge.as_ref()), &keep, seen(found.clone()))
         .await
         .unwrap();
     assert!(keep.2.lock().unwrap().is_empty(), "Codex is not read again");
+    assert!(
+        pass.by_tool.iter().all(|(tool, _)| tool != "codex"),
+        "a stopped tool does not look read: {:?}",
+        pass.by_tool
+    );
     assert_eq!(keep_prompt_lines(&judge), 0);
 
     // Followed again, Codex starts over, except for the memory the person

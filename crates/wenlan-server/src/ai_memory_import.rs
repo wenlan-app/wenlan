@@ -259,7 +259,13 @@ async fn follow_with_facts(
         read: seen.found.len(),
         ..Default::default()
     };
-    let by_tool = count_by_tool(&seen.found);
+    // Only the tools this read actually reads: a stopped tool is not read,
+    // so it must not look read ("read, nothing kept") afterwards.
+    let stopped_names: Vec<String> = record.stopped.clone();
+    let by_tool: Vec<(String, usize)> = count_by_tool(&seen.found)
+        .into_iter()
+        .filter(|(tool, _)| !stopped_names.contains(tool))
+        .collect();
     // A scan cut short at the cap is not a list of what the tools hold: what
     // it missed must not read as deleted.
     let complete = seen.found.len() < gates::MAX_MEMORIES;

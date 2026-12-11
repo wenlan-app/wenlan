@@ -232,7 +232,7 @@ fn status_text(status: &AiMemoryImportStatus) -> String {
             // stops following it, as the app's Stop following on its row.
             let state = if status.reading {
                 "reading now"
-            } else if import.last_at == 0 {
+            } else if import.last_at == 0 || !import.by_tool.iter().any(|b| b.tool == tool) {
                 "not read yet"
             } else {
                 "read, nothing kept"
@@ -358,7 +358,21 @@ mod tests {
             text.contains(&format!("Codex: not read yet. {stop}")),
             "{text}"
         );
+        // A read that did not cover Codex (it was stopped, or came later)
+        // does not make it look read.
         status.import.as_mut().unwrap().last_at = 10;
+        status.import.as_mut().unwrap().by_tool = vec![count("claude-code", 120)];
+        let text = status_text(&status);
+        assert!(
+            text.contains(&format!("Codex: not read yet. {stop}")),
+            "{text}"
+        );
+        status
+            .import
+            .as_mut()
+            .unwrap()
+            .by_tool
+            .push(count("codex", 1));
         let text = status_text(&status);
         assert!(
             text.contains(&format!("Codex: read, nothing kept. {stop}")),

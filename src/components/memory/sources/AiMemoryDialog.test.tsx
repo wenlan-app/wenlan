@@ -13,7 +13,8 @@ function following(brought_in: { tool: string; memories: number }[], stopped: st
   return {
     found: [{ tool: "claude-code", memories: 120 }, { tool: "codex", memories: 40 }],
     ready: true,
-    import: { at: 1, last_at: 2, counts, by_tool: [], brought_in, stopped },
+    // The last read covered every followed tool it found.
+    import: { at: 1, last_at: 2, counts, by_tool: [{ tool: "claude-code", memories: 120 }, { tool: "codex", memories: 40 }].filter((b) => !stopped.includes(b.tool)), brought_in, stopped },
     ...(reading ? { reading } : {}),
   };
 }
@@ -145,6 +146,22 @@ describe("AiMemoryDialog", () => {
     expect(screen.queryByText(/nothing brought in yet/)).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Undo and stop following Codex" })).not.toBeInTheDocument();
     expect(screen.getAllByTestId("ai-memory-brought-in")).toHaveLength(2);
+  });
+
+  it("UX-MEM-9 a tool the last read did not cover is not called read, and cannot be stopped mid-read", async () => {
+    const notCovered = following([{ tool: "claude-code", memories: 12 }]);
+    notCovered.import!.by_tool = [{ tool: "claude-code", memories: 120 }];
+    vi.mocked(tauri.getAiMemoryImport)
+      .mockResolvedValueOnce(notCovered)
+      .mockResolvedValue(following([{ tool: "claude-code", memories: 12 }], [], true));
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<QueryClientProvider client={client}><AiMemoryDialog onClose={vi.fn()} /></QueryClientProvider>);
+    expect(await screen.findByText("Codex: not read yet")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Stop following Codex" })).toBeInTheDocument();
+    await client.invalidateQueries({ queryKey: ["aiMemoryImport"] });
+    expect(await screen.findByText("Codex: reading…")).toBeInTheDocument();
+    // A read may have brought something in since the last look: no take-back without a question.
+    expect(screen.queryByRole("button", { name: "Stop following Codex" })).not.toBeInTheDocument();
   });
 
   it("UX-MEM-9 a followed tool with nothing to take back stops being followed from its row, without a question", async () => {
