@@ -142,6 +142,7 @@ case "\$1" in
     esac ;;
   log) echo "change \$last" ;;
   cat-file) exit 0 ;;
+  show) f=\${2#*:}; [ -f "\$dir/\$f" ] || exit 128; cat "\$dir/\$f" ;;
 esac
 EOF
   # cargo writes four fake binaries for this tree's sha. A sha listed in
@@ -607,6 +608,9 @@ check "cleanup removes leftover build folders" '[ ! -e "$p81/target" ]'
 # main's own copy of the script, on main's build, in the background.
 rm -f "$(dev "$root")/previews.off"
 mkdir -p "$(dev "$root")/src/scripts"
+for f in product_check.py product_check_catches.json real-data-copy.sh real-data-daemon.sh; do
+  echo "# $f" >"$(dev "$root")/src/scripts/$f"
+done
 printf '#!/usr/bin/env bash\necho "$*" >>"%s/state/product-check.log"\n' "$root" >"$(dev "$root")/src/scripts/product-check.sh"
 NIGHTLY_HOUR=13 run "$root" nightly >/dev/null 2>&1 || true
 check "the product check does not start in the day" '[ ! -e "$root/state/product-check.log" ] && [ ! -e "$(dev "$root")/product-check" ]'
@@ -624,6 +628,10 @@ touch "$(dev "$root")/product-check.off"
 NIGHTLY_HOUR=03 run "$root" nightly >/dev/null 2>&1 || true
 /bin/sleep 1
 check "product-check.off turns it off" '[ ! -e "$root/state/product-check.log" ]'
+rm -f "$(dev "$root")/product-check.off" "$(dev "$root")/src/scripts/real-data-daemon.sh"
+NIGHTLY_HOUR=03 run "$root" nightly >/dev/null 2>&1 || true
+/bin/sleep 1
+check "a build without every check script skips the night" '[ ! -e "$root/state/product-check.log" ]'
 
 if [ "$failures" -ne 0 ]; then
   echo "$failures failure(s)"

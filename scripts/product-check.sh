@@ -152,19 +152,23 @@ if ((PUBLISH)); then
   # found by its exact title in the wenlan-app Space and replaced in place, so there is
   # only ever one, and no other page can be replaced by a near match.
   page_id="$(cd "$HOME" && "$BIN/wenlan" pages "Nightly product check" --resolve-id 2>/dev/null || true)"
-  if [[ -n $page_id ]] && ! (cd "$HOME" && "$BIN/wenlan" pages read "$page_id" 2>/dev/null) | python3 -c 'import json,sys
+  if [[ -z $page_id ]]; then
+    set -- --title "Nightly product check"
+  elif (cd "$HOME" && "$BIN/wenlan" pages read "$page_id" 2>/dev/null) | python3 -c 'import json,sys
 p=json.load(sys.stdin).get("page") or {}
 sys.exit(0 if p.get("title") == "Nightly product check" and p.get("space") == "wenlan-app" else 1)'; then
-    page_id=""
-  fi
-  if [[ -n $page_id ]]; then
     set -- "$page_id"
   else
-    set -- --title "Nightly product check"
+    # Several pages match, or the one match is another page: write nothing rather
+    # than add a second page or replace the wrong one.
+    set --
+    log "the Wenlan page was not written: \"Nightly product check\" does not name exactly one page in wenlan-app"
   fi
-  (cd "$HOME" && "$BIN/wenlan" pages write "$@" --space wenlan-app \
-    --file "$OUT/scorecard.md" --summary "What the nightly product check found" -q) >>"$LOGF" 2>&1 \
-    && log "published: Wenlan page Nightly product check" || log "could not write the Wenlan page"
+  if (($#)); then
+    (cd "$HOME" && "$BIN/wenlan" pages write "$@" --space wenlan-app \
+      --file "$OUT/scorecard.md" --summary "What the nightly product check found" -q) >>"$LOGF" 2>&1 \
+      && log "published: Wenlan page Nightly product check" || log "could not write the Wenlan page"
+  fi
   sha="${SHA:-$(git -C "$REPO" rev-parse HEAD 2>/dev/null || true)}"
   desc="$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); c=d["counts"]; m=d["missing_setups"]
 tried = c["true"] + c["partly"] + c["not yet"]

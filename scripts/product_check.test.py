@@ -57,6 +57,14 @@ class PageTest(unittest.TestCase):
             # A line that passed on the setup that ran is not a full pass.
             self.assertEqual({r["id"]: r["status"] for r in data["lines"]}["every-tool"], pc.PARTLY)
 
+    def test_setup_that_tried_nothing_counts_as_not_run(self):
+        with tempfile.TemporaryDirectory() as out:
+            write_run(out, "fresh", every_tool=pc.TRUE)
+            write_run(out, "your-setup", every_tool=pc.UNCHECKED, keys=pc.UNCHECKED)
+            md, data = self.page(out, expect="fresh,your-setup")
+            self.assertEqual(data["missing_setups"], ["your-setup"])
+            self.assertIn("**Could not run on: your-setup.**", md)
+
     def test_every_line_is_on_the_page_and_unrun_ones_are_unchecked(self):
         with tempfile.TemporaryDirectory() as out:
             write_run(out, "fresh", every_tool=pc.NOT_YET)
@@ -115,6 +123,8 @@ class CopySafetyTest(unittest.TestCase):
         os.symlink(os.path.join(real, "CLAUDE.md"), os.path.join(home, ".claude", "CLAUDE.md"))
         os.symlink(os.path.join(real, "skills"), os.path.join(home, ".claude", "skills"))
         os.symlink(os.path.join(tmp, "gone"), os.path.join(home, ".claude", "dead"))
+        os.makedirs(os.path.join(copy, "data", "pages"))
+        os.symlink(real, os.path.join(copy, "data", "pages", "linked"))
         with open(os.path.join(copy, "scratch.env"), "w") as f:
             f.write("export HOME=%s\n" % home)
         return real, copy, home
@@ -144,7 +154,7 @@ class CopySafetyTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             real, copy, home = self.make(tmp)
             self.assertEqual(pc.main(["contain", "--root", copy]), 0)
-            self.assertEqual(pc.links_outside(home, copy), [])
+            self.assertEqual(pc.links_outside(copy, copy), [])
             rule = os.path.join(home, ".claude", "CLAUDE.md")
             self.assertFalse(os.path.islink(rule))
             with open(rule, "a") as f:
@@ -153,6 +163,7 @@ class CopySafetyTest(unittest.TestCase):
                 self.assertEqual(f.read(), "- a real rule\n")
             self.assertTrue(os.path.isfile(os.path.join(home, ".claude", "skills", "one", "SKILL.md")))
             self.assertFalse(os.path.lexists(os.path.join(home, ".claude", "dead")))
+            self.assertFalse(os.path.islink(os.path.join(copy, "data", "pages", "linked")))
 
 
 class AlarmTest(unittest.TestCase):

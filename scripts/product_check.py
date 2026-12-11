@@ -432,7 +432,8 @@ def contain(args):
     points at (read only from the real place), so no journey or sync can write
     through it. A missing target loses its link. Exit 1 if any is left."""
     import shutil
-    home = os.path.join(args.root, "ai-tools", "home")
+    # The whole copy: the scratch daemon writes under data/ (pages, stores) too.
+    home = args.root
     budget = args.max_mb * 1024 * 1024
     done = 0
     for _ in range(5):  # a copied folder can hold links of its own
@@ -470,10 +471,10 @@ RUN_ORDER = ["every_tool", "keys", "add_rule", "edit_rule", "add_skill", "differ
 def run(args):
     s = Setup(args.env)
     results = {}
-    outside = links_outside(s.home, s.root)
+    outside = links_outside(s.root, s.root)
     for name in RUN_ORDER:
         if outside:
-            results[name] = {"status": UNCHECKED, "proof": [os.path.relpath(l, s.home) for l, _ in outside[:10]],
+            results[name] = {"status": UNCHECKED, "proof": [os.path.relpath(l, s.root) for l, _ in outside[:10]],
                              "summary": "Not tried: the copy still links to %d real place(s) outside it, and "
                                         "nothing may write there." % len(outside)}
             print("%-13s %-9s %s" % (name, UNCHECKED, results[name]["summary"]))
@@ -523,12 +524,16 @@ def page(args):
             continue
         runs.append(json.load(open(p)))
     expected = [x for x in (args.expect or "").split(",") if x]
-    missing = [x for x in expected if x not in [r["setup"] for r in runs]]
+    absent = [x for x in expected if x not in [r["setup"] for r in runs]]
+    # A setup that ran but could try nothing (links out, daemon gone) did not run either.
+    empty = [r["setup"] for r in runs if r["journeys"] and all(
+        j["status"] == UNCHECKED for j in r["journeys"].values())]
+    missing = absent + empty
     catches = json.load(open(args.catches)) if args.catches and os.path.isfile(args.catches) else []
     today = args.date or datetime.date.today().isoformat()
     rows = []
     for line in LINES:
-        per = line_status(line, runs, missing)
+        per = line_status(line, runs, absent)
         overall = worst(per) if line["checks"] else UNCHECKED
         notes = []
         for r in runs:
@@ -539,7 +544,7 @@ def page(args):
         if not line["checks"]:
             notes.append(line.get("why", ""))
         rows.append({"id": line["id"], "text": line["text"], "status": overall,
-                     "per_setup": dict(zip([r["setup"] for r in runs] + missing, per)), "notes": notes})
+                     "per_setup": dict(zip([r["setup"] for r in runs] + absent, per)), "notes": notes})
     counts = dict((k, sum(1 for r in rows if r["status"] == k)) for k in ORDER)
     unmapped = [c for c in catches if not c.get("check")]
     md = ["# Nightly product check, %s" % today, ""]
