@@ -5585,6 +5585,9 @@ impl Setup {
                 rule_revision: None,
             };
             manifest.delivered.insert(new_path.to_owned(), fresh);
+            // Restore takes the new file back to what was there before.
+            let before = root.read(new_path, false)?;
+            manifest.backup.entry(new_path.to_owned()).or_insert(before);
         }
         let Some(legacy) = manifest.delivered.get(old_path) else {
             return Ok(());
@@ -5606,8 +5609,16 @@ impl Setup {
                 return Ok(());
             }
         };
+        let actual_is_delivery =
+            matches!(&actual, Snapshot::File { bytes, .. } if bytes == &delivered_bytes);
         match actual {
-            Snapshot::File { ref bytes, .. } if bytes == &delivered_bytes => {
+            Snapshot::File { ref bytes, .. }
+                if bytes == &delivered_bytes
+                    && matches!(
+                        manifest.backup.get(old_path),
+                        None | Some(Snapshot::File { .. } | Snapshot::Absent)
+                    ) =>
+            {
                 let desired = manifest
                     .backup
                     .get(old_path)
@@ -5633,11 +5644,16 @@ impl Setup {
                 }
             }
             Snapshot::File { .. } => {
+                let reason = if actual_is_delivery {
+                    "it was a link before Wenlan"
+                } else {
+                    "it was edited"
+                };
                 manifest.delivered.remove(old_path);
                 manifest.delivery_issues.remove(old_path);
                 result.block(
                     Code::UnverifiedRule,
-                    "Left ~/.cursor/AGENTS.md because it was edited; Cursor doesn't read it.",
+                    format!("Left ~/.cursor/AGENTS.md because {reason}; Cursor doesn't read it."),
                 );
                 self.save(manifest)?;
             }
@@ -7757,7 +7773,7 @@ fn same_rule_lines(actual: &str, expected: &str) -> bool {
 }
 
 fn without_revoked_rules(snapshot: &Snapshot, accessible: &BTreeSet<String>) -> Result<Snapshot> {
-    let before = text(snapshot)?;
+    let before = raw_text(snapshot)?;
     let after = rulesync_layers::remove_inaccessible(before, accessible)?;
     if before == after {
         return Ok(snapshot.clone());
