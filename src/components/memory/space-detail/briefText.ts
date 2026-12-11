@@ -73,7 +73,7 @@ function looksLikeBranch(token: string): boolean {
 // ---- Finding references ------------------------------------------------------
 
 /** Words that only point at the reference after them, taken out with it. */
-const LEAD_WORDS = "[Bb]uilt\\s+on|[Pp]ushed\\s+at|[Ss]ee|[Aa]t|[Ii]n|[Oo]n|[Tt]o|[Vv]ia";
+const LEAD_WORDS = "[Bb]uilt\\s+on|[Ss]ee|[Aa]t|[Ii]n|[Oo]n|[Tt]o|[Vv]ia";
 const LEAD = `(?:\\b(?:${LEAD_WORDS})\\s+)?`;
 
 /**
@@ -87,7 +87,7 @@ const LABEL_RUN = `${LABEL_ITEM}(?:(?:\\s*,\\s*(?:and\\s+)?|\\s+and\\s+|\\s*&\\s
 const LABEL_RE = new RegExp(`${LEAD}${LABEL_RUN}`, "g");
 const LABEL_RUN_RE = new RegExp(LABEL_RUN, "g");
 const KEYWORD_RE = new RegExp(
-  "(?:\\b(?:[Bb]uilt\\s+on|[Pp]ushed\\s+at|[Ss]ee|[Aa]t|[Tt]o|[Vv]ia)\\s+)?(?:\\b((?:on|in)\\s+))?(?:the\\s+)?\\b(branch|worktree|session|head|commit)[:\\s]+(`[^`]+`|\\S+)",
+  "(?:\\b(?:[Bb]uilt\\s+on|[Ss]ee|[Aa]t|[Tt]o|[Vv]ia)\\s+)?(?:\\b((?:on|in)\\s+))?(?:the\\s+)?\\b(branch|worktree|session|head|commit)[:\\s]+(`[^`]+`|\\S+)",
   "gi",
 );
 const HEX_RE = new RegExp(`${LEAD}\\b([0-9a-f]{7,40})\\b`, "gi");
@@ -298,7 +298,7 @@ function cleanCjk(body: string): string {
 function labelIsListItem(body: string): boolean {
   for (const m of body.matchAll(LABEL_RUN_RE)) {
     const end = (m.index ?? 0) + m[0].length;
-    if (/^\s*(?:,\s*)?(?:and|&)\s+\S/i.test(body.slice(end))) return true;
+    if (/^\s*(?:,\s*)?(?:and|&)\s+(?![a-z]+ed\b)\S/i.test(body.slice(end))) return true;
     if (/\S\s*(?:,\s*)?(?:and|&)\s+$/i.test(body.slice(0, m.index ?? 0))) return true;
   }
   return false;

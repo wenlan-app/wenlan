@@ -158,8 +158,7 @@ fn shorten_paths(text: &str) -> String {
 // ---- Finding references -----------------------------------------------------
 
 /// Words that only point at the reference after them, taken out with it.
-const LEAD: &str =
-    r"(?:\b(?:[Bb]uilt\s+on|[Pp]ushed\s+at|[Ss]ee|[Aa]t|[Ii]n|[Oo]n|[Tt]o|[Vv]ia)\s+)?";
+const LEAD: &str = r"(?:\b(?:[Bb]uilt\s+on|[Ss]ee|[Aa]t|[Ii]n|[Oo]n|[Tt]o|[Vv]ia)\s+)?";
 
 /// A label always carries its number or letter: "PR #12", "PR 12", "PR B",
 /// "issue #5", "#1588". A bare "PR" is a word. "PRs 12, 13 and 14" and "PR A
@@ -175,7 +174,7 @@ static LABEL_REF: LazyLock<Regex> = LazyLock::new(|| re(&format!("{LEAD}{}", lab
 static LABEL_RUN: LazyLock<Regex> = LazyLock::new(|| re(&label_run()));
 static KEYWORD_REF: LazyLock<Regex> = LazyLock::new(|| {
     re(
-        r"(?i)(?:\b(?:[Bb]uilt\s+on|[Pp]ushed\s+at|[Ss]ee|[Aa]t|[Tt]o|[Vv]ia)\s+)?(?:\b((?:on|in)\s+))?(?:the\s+)?\b(branch|worktree|session|head|commit)[:\s]+(`[^`]+`|\S+)",
+        r"(?i)(?:\b(?:[Bb]uilt\s+on|[Ss]ee|[Aa]t|[Tt]o|[Vv]ia)\s+)?(?:\b((?:on|in)\s+))?(?:the\s+)?\b(branch|worktree|session|head|commit)[:\s]+(`[^`]+`|\S+)",
     )
 });
 static HEX_REF: LazyLock<Regex> =
@@ -500,7 +499,7 @@ fn clean_cjk(body: &str) -> String {
     }
 }
 
-static LIST_AFTER: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^\s*(?:,\s*)?(?:and|&)\s+\S"));
+static LIST_AFTER: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^\s*(?:,\s*)?(?:and|&)\s+(\S+)"));
 static LIST_BEFORE: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)\S\s*(?:,\s*)?(?:and|&)\s+$"));
 
 /// A label run joined by "and" or "&" to other content: one item of a list,
@@ -508,7 +507,25 @@ static LIST_BEFORE: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)\S\s*(?:,\s*)?(?
 fn label_is_list_item(body: &str) -> bool {
     LABEL_RUN
         .find_iter(body)
-        .any(|m| LIST_AFTER.is_match(&body[m.end()..]) || LIST_BEFORE.is_match(&body[..m.start()]))
+        .any(|m| list_after(&body[m.end()..]) || LIST_BEFORE.is_match(&body[..m.start()]))
+}
+
+/// "and"/"&" then another item; "and pinged the reviewer" (a word ending in
+/// "ed") is a second action, not a list item.
+fn list_after(rest: &str) -> bool {
+    LIST_AFTER.captures(rest).is_some_and(|c| {
+        let word = &c[1];
+        let letters: String = word
+            .chars()
+            .take_while(|c| c.is_ascii_alphabetic())
+            .collect();
+        let boundary = word[letters.len()..]
+            .chars()
+            .next()
+            .is_none_or(|c| !(c.is_alphanumeric() || c == '_'));
+        let verb = boundary && letters.len() > 2 && letters.to_ascii_lowercase().ends_with("ed");
+        !verb
+    })
 }
 
 /// A clause (sentence start, or after ";" or ":") whose first word went and
@@ -693,7 +710,10 @@ mod tests {
             clean("Rules shipped in 1a2b3c4d5, tests pass"),
             "Rules shipped, tests pass"
         );
-        assert_eq!(clean("It was pushed at a1b2c3d4 on main"), "It was on main");
+        assert_eq!(
+            clean("It was pushed at a1b2c3d4 on main"),
+            "It was pushed on main"
+        );
         assert_eq!(
             clean("Works when built on macOS/Windows"),
             "Works when built on macOS/Windows"

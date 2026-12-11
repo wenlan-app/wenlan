@@ -63,8 +63,8 @@ describe("readableBriefText", () => {
     expect(r("Tiles (built on claude/rules-tiles /) done")).toBe("Tiles done");
     expect(r("Fix pushed on claude/rules-tiles today")).toBe("Fix pushed today");
     expect(r("Rules shipped in 1a2b3c4d5, tests pass")).toBe("Rules shipped, tests pass");
-    expect(r("Fix pushed at 1a2b3c4d5 on main")).toBe("Fix on main");
-    expect(r("It was pushed at a1b2c3d4 on main")).toBe("It was on main");
+    expect(r("Fix pushed at 1a2b3c4d5 on main")).toBe("Fix pushed on main");
+    expect(r("It was pushed at a1b2c3d4 on main")).toBe("It was pushed on main");
     expect(r("Works when built on macOS/Windows")).toBe("Works when built on macOS/Windows");
     expect(r("Needs (read/write) and/or more")).toBe("Needs (read/write) and/or more");
   });
