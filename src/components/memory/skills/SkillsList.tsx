@@ -101,10 +101,10 @@ export function reviewItemMatches(query: string, title: string, item: import("..
 }
 
 /** What a press of "Use in all tools" did, in words. */
-export function usedNoteText(t: TFunction, language: string | undefined, skill: HeldSkill, reachedEvery = false): string {
-  // A share that answered "done" put it in every tool, whatever the list
-  // read before the press says.
-  if (reachedEvery) return t("rulesSetup.skillList.usedEvery", { name: skill.name });
+export function usedNoteText(t: TFunction, language: string | undefined, skill: HeldSkill, reached?: readonly string[]): string {
+  // A share names the tools it reached, read back from their folders: that
+  // beats the list read before the press.
+  if (reached?.length) return t("rulesSetup.skillList.usedSome", { name: skill.name, tools: toolList(language, [...reached]) });
   const names = toolNames(skill);
   // Without the tools' folders read back, only "in Wenlan" is known.
   return !skill.placed ? t("rulesSetup.skillList.usedHeld", { name: skill.name })
@@ -168,7 +168,7 @@ export function SkillsList({ onOpen, held, local = [], shareable = [], canUse = 
   const ownState = useTileListState("skills");
   const { filter, setFilter, place, setPlace, query, setQuery } = listState ?? ownState;
   const [used, setUsed] = useState<readonly string[]>([]);
-  const [usedEvery, setUsedEvery] = useState<ReadonlySet<string>>(new Set());
+  const [reachedBy, setReachedBy] = useState<ReadonlyMap<string, readonly string[]>>(new Map());
   const [note, setNote] = useState<import("./RulesSetupReviews").ReviewNote>();
   const review = useRulesSetupReview(reviewEnabled);
   const data = readHealth(review) === "failed" ? undefined : review.data;
@@ -231,7 +231,7 @@ export function SkillsList({ onOpen, held, local = [], shareable = [], canUse = 
   const openTile = (name: string) => onOpen(name);
   const usedNotes = used.flatMap((name) => {
     const skill = held.find((item) => item.name === name);
-    return skill ? [<p key={name} className="find-skills-muted skills-list-used" role="status">{usedNoteText(t, i18n.resolvedLanguage, skill, usedEvery.has(name))}</p>] : [];
+    return skill ? [<p key={name} className="find-skills-muted skills-list-used" role="status">{usedNoteText(t, i18n.resolvedLanguage, skill, reachedBy.get(name))}</p>] : [];
   });
   return (
     <><section className="skills-list" aria-label={t("sidebar.skills")}>
@@ -250,7 +250,7 @@ export function SkillsList({ onOpen, held, local = [], shareable = [], canUse = 
         {visible.map((entry) => entry.kind === "held"
           ? <SkillItem key={`held-${entry.skill.name}`} skill={entry.skill} autoShared={autoShared.find((receipt) => receipt.name === entry.skill.name)} teamChip={sharedRow(entry.skill.name) ? teamSkillChip(t, team?.name, sharedRow(entry.skill.name)!.space) : undefined}
             changedSinceShared={!!sharedRow(entry.skill.name)?.changed_since_shared} teammateChange={!!sharedRow(entry.skill.name)?.teammate_change} onOpen={() => openTile(entry.skill.name)} waiting={waiting(entry.skill.name)} updated={updated(entry.skill.name)} onNote={setNote}
-            source={canUse ? shareable.find((skill) => skill.name === entry.skill.name && !skill.tooLarge) : undefined} onUsed={(every) => { setUsed((names) => [...names, entry.skill.name]); if (every) setUsedEvery((names) => new Set([...names, entry.skill.name])); }} />
+            source={canUse ? shareable.find((skill) => skill.name === entry.skill.name && !skill.tooLarge) : undefined} onUsed={(reached) => { setUsed((names) => [...names, entry.skill.name]); if (reached) setReachedBy((map) => new Map([...map, [entry.skill.name, reached]])); }} />
           : <LocalSkillItem key={`local-${entry.skill.name}-${entry.skill.tool ?? ""}`} skill={entry.skill} onOpen={() => openTile(entry.skill.name)} waiting={waiting(entry.skill.name)} canUse={canUse} onUsed={() => setUsed((names) => [...names, entry.skill.name])} />)}
         {teamTiles.map((entry) => <TeamSkillTile key={entry.key} entry={entry} onOpen={() => openTile(entry.key)} />)}
       </ul>
@@ -277,7 +277,7 @@ function SkillItem({ skill, autoShared, onOpen, waiting, updated, onNote, source
   readonly teammateChange?: boolean;
   /** The skill's own folder in its one tool, when Wenlan can copy it to the rest. */
   readonly source?: LocalSkill;
-  readonly onUsed: (reachedEvery?: boolean) => void;
+  readonly onUsed: (reached?: readonly string[]) => void;
   readonly waiting?: import("../../../lib/tauri").RulesReviewItem; readonly updated?: import("./SkillsNeedYou").DoneLine;
   readonly onNote: (note: import("./RulesSetupReviews").ReviewNote) => void;
 }) {
@@ -342,15 +342,15 @@ function TileWaiting({ name, item }: { readonly name: string; readonly item: imp
 
 /** The press "Use in all tools" for one skill a tool has: Wenlan copies it to
  *  the other tools, then the lists are read again. */
-export function useInAllTools(skillName: string, onUsed: (reachedEvery?: boolean) => void, keptOnly = false) {
+export function useInAllTools(skillName: string, onUsed: (reached?: readonly string[]) => void, keptOnly = false) {
   const client = useQueryClient();
   const use = useMutation({
     mutationFn: async () => keptOnly
-      ? (await shareSkillAcrossTools(skillName), { imported: [skillName], failed: [] as [string, string][] })
+      ? { imported: [skillName], failed: [] as [string, string][], reached: (await shareSkillAcrossTools(skillName)).tools }
       : importLocalSkills([skillName]),
     onSuccess: async (outcome) => {
       if (!outcome.imported.length) return;
-      onUsed(keptOnly);
+      onUsed("reached" in outcome ? outcome.reached : undefined);
       // The skill's "New skill" question, if one was waiting, is answered by
       // the press: it leaves at once, before anything rereads what it would do.
       await dropAnswered(client, (item) => item.kind === "skill_proposal" && item.proposal.name === skillName);

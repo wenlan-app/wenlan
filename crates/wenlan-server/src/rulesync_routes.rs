@@ -7337,12 +7337,12 @@ impl Setup {
         let back: BTreeSet<PathBuf> = rulesync_registry::removed_by_hand_folders(&self.data)
             .unwrap_or_default()
             .into_iter()
-            // Only a real folder holding the skill's main file counts as back:
-            // a dangling link or a stray file left there does not.
+            // Only a copy holding the skill's main file counts as back (a
+            // working link to one does too); an empty folder, a dangling link
+            // or a stray file left there does not. Same test as the tile's.
             .filter(|folder| {
                 let path = self.home.join(folder);
-                fs::symlink_metadata(&path).is_ok_and(|meta| meta.is_dir())
-                    && path.join("SKILL.md").is_file()
+                path.join("SKILL.md").is_file()
             })
             .collect();
         if !back.is_empty() {
