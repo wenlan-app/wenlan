@@ -694,7 +694,15 @@ pub async fn confirm_memory_as_person(
     let Some(memory) = memory else {
         return Ok(not_found());
     };
-    if memory.confirmed {
+    if let Some(reason) = &memory.on_hold {
+        // The person is already confirming: say what that does, not how.
+        writeln!(
+            output,
+            "On hold: {}. Confirming keeps it and gives it to your AI tools again.",
+            reason.trim().trim_end_matches('.')
+        )?;
+    }
+    if memory.confirmed && memory.on_hold.is_none() {
         return Ok(PersonConfirm {
             said: format!("Memory {id} is already confirmed."),
             confirmed: true,
@@ -839,14 +847,24 @@ fn page_as_text(answer: &Value) -> String {
                 })
                 .map(str::trim)
                 .find(|name| !name.is_empty())?;
-            Some(
-                name.lines()
-                    .next()
-                    .unwrap_or("")
-                    .chars()
-                    .take(100)
-                    .collect(),
-            )
+            let name: String = name
+                .lines()
+                .next()
+                .unwrap_or("")
+                .chars()
+                .take(100)
+                .collect();
+            let held_id = [memory, id, source]
+                .iter()
+                .find_map(|from| from.get("source_id").and_then(Value::as_str))
+                .unwrap_or("<id>");
+            Some(match memory.get("on_hold").and_then(Value::as_str) {
+                Some(reason) => format!(
+                    "{name}\n    {}",
+                    wenlan_types::memory::on_hold_line(reason, held_id)
+                ),
+                None => name,
+            })
         })
         .collect();
     if !lines.is_empty() {

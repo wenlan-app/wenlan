@@ -309,10 +309,10 @@ async fn an_export_of_the_rebuild_is_the_same_export() {
     memory(
         "mem_cap",
         0,
-        ", created_at, pinned, memory_type, structured_fields, space, origin_class, retrieval_cue",
+        ", created_at, pinned, memory_type, structured_fields, space, origin_class, retrieval_cue, held_reason, held_at",
         format!(
             ", 'memory', 'My own note', {at}, 1, 'preference', '{{\"a\":\"x\",\"b\":1}}', 'sp', \
-             'human_capture', 'window seat'"
+             'human_capture', 'window seat', 'contradicted', 100"
         ),
     )
     .await;
@@ -563,6 +563,9 @@ async fn an_export_of_the_rebuild_is_the_same_export() {
         .find(|row| row.source_id == "mem_pending")
         .unwrap();
     assert!(pending.pending_revision, "a pending revision stays pending");
+    let held = rows.iter().find(|row| row.source_id == "mem_cap").unwrap();
+    assert_eq!(held.held_reason.as_deref(), Some("contradicted"));
+    assert_eq!(held.held_at, Some(100));
 
     // The rebuild never writes into a database that has pages or memories.
     let refused = rebuild(&first, &db).await;

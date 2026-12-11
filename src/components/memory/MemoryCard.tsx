@@ -56,7 +56,9 @@ export default function MemoryCard({
   const isRecap = memory.is_recap === true;
   const tier = STABILITY_TIERS[facetType] ?? "ephemeral";
   const confidence = memory.confidence ?? 0;
-  const isConfirmed = memory.stability === "confirmed" || (!memory.stability && memory.confirmed);
+  // A memory on hold waits for the person's yes, so it offers Confirm even
+  // when it was confirmed before.
+  const isConfirmed = !memory.on_hold && (memory.stability === "confirmed" || (!memory.stability && memory.confirmed));
   const stability = memory.stability ?? (memory.confirmed ? "confirmed" : "new");
 
   // Fetch pending revision for Protected confirmed memories
@@ -284,7 +286,7 @@ export default function MemoryCard({
                   ? "color-mix(in srgb, var(--mem-accent-sage) 40%, transparent)"
                   : "transparent",
               }}
-              title={stability === "confirmed" ? "Unconfirm" : "Confirm this memory"}
+              title={isConfirmed ? "Unconfirm" : "Confirm this memory"}
             />
           )}
 
@@ -330,6 +332,7 @@ export default function MemoryCard({
               })()}
             </p>
 
+            {memory.on_hold && <span className="memory-list-row-archived" title={t("memoryDetail.onHold", { reason: memory.on_hold.replace(/[.。]\s*$/, "") })}>{t("memoryList.onHold")}</span>}
             {/* Metadata line */}
             {variant === "insight" ? (
               <div

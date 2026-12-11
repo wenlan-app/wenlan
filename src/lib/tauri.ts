@@ -3497,6 +3497,7 @@ export interface KnowledgeGraph {
 }
 
 export interface MemoryItem {
+  on_hold?: string | null;
   source_id: string;
   title: string;
   content: string;

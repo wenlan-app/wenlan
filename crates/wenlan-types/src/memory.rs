@@ -147,6 +147,8 @@ pub struct MemoryItem {
     /// or confirm it (UX-ADD-4).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub conversation_text: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on_hold: Option<String>,
 }
 
 fn default_version() -> i64 {
@@ -258,6 +260,8 @@ pub struct IndexedFileInfo {
     /// older daemons.
     #[serde(default)]
     pub conversation_text: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on_hold: Option<String>,
 }
 
 /// Home dashboard statistics.
@@ -534,6 +538,7 @@ mod indexed_file_info_created_at_test {
             content: String::new(),
             is_archived: false,
             conversation_text: false,
+            on_hold: None,
         }
     }
 
@@ -652,4 +657,14 @@ mod tests {
         let s = serde_json::to_string(&evt).unwrap();
         assert!(s.contains("memory_snippets"));
     }
+}
+
+/// The line every text interface (CLI, AI tools) shows for a memory on hold:
+/// why, what it means for AI tools, and how the person settles it without the
+/// app. Worded for any reader, so an AI tool never takes the decision as its own.
+pub fn on_hold_line(reason: &str, id: &str) -> String {
+    format!(
+        "On hold: {}. Wenlan gives it to no AI tool until the person decides: in their own terminal, `wenlan memories confirm {id}` keeps it, or they can correct or forget it.",
+        reason.trim().trim_end_matches('.')
+    )
 }

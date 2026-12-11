@@ -1646,6 +1646,14 @@ async fn handle_search_memory_inner(
         }
     }
 
+    // Only a successful response counts as having handed these points out.
+    if headers
+        .get("x-wenlan-recall-probe")
+        .and_then(|v| v.to_str().ok())
+        != Some("1")
+    {
+        record_served_points(&db, &headers, None, &memory_source_ids).await;
+    }
     Ok(Json(SearchMemoryResponse {
         linked_pages,
         results,
@@ -1772,6 +1780,19 @@ pub async fn handle_confirm_memory(
         let s = state.read().await;
         s.db.clone().ok_or(ServerError::DbNotInitialized)?
     };
+    if confirmed && !caller_is_person(&headers) {
+        let held = db
+            .get_memory_detail(&source_id)
+            .await
+            .map_err(ServerError::from)?
+            .is_some_and(|memory| memory.on_hold.is_some());
+        if held {
+            return Err(ServerError::Structured {
+                status: axum::http::StatusCode::FORBIDDEN,
+                body: serde_json::json!({"code": "confirm_needs_person", "error": format!("This memory is on hold, and only the person can keep it. An AI tool cannot confirm it: ask the person to run `wenlan memories confirm {source_id}` in their own terminal and type yes.")}),
+            });
+        }
+    }
     let preference = crate::skill_grow::is_person_preference(&db, &source_id).await;
     let moved = preference && crate::rulesync_routes::personal_rules::page_rules_merged()?;
     if moved && confirmed && !caller_is_person(&headers) {
@@ -1803,6 +1824,11 @@ pub async fn handle_confirm_memory(
         .map_err(ServerError::from)?;
     if !updated {
         return Err(ServerError::NotFound(format!("memory {}", source_id)));
+    }
+    if confirmed && caller_is_person(&headers) {
+        db.release_hold(&source_id)
+            .await
+            .map_err(ServerError::from)?;
     }
     // A preference with no Space follows the personal-rule move. A confirmed
     // preference in a bound Space proposes a project rule independently.
@@ -2340,6 +2366,49 @@ fn on_demand_store_hint(agent: &str) -> String {
     format!("Stored. Recall is available now; steeping is On demand, so {next}.")
 }
 
+pub(crate) async fn record_served_points(
+    db: &wenlan_core::db::MemoryDB,
+    headers: &HeaderMap,
+    body_session: Option<&str>,
+    ids: &[String],
+) {
+    let fallback_agent = extract_agent_name(headers, None);
+    let session = body_session
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .and_then(|s| wenlan_types::SessionRef::parse(s).ok())
+        .or_else(|| crate::session_routes::extract_session_ref(headers));
+    let agent = session
+        .as_ref()
+        .map(|s| s.tool.clone())
+        .unwrap_or(fallback_agent);
+    // A teammate's tool (`tool@team.member`) is not this computer's tool, so
+    // serving it says nothing about this computer's notes.
+    if agent.contains("@team.") {
+        return;
+    }
+    let tool = agent.split('@').next().unwrap_or(&agent);
+    let normalized = match tool.to_ascii_lowercase().as_str() {
+        "claude code" | "claude_code" | "claude-code" => "claude-code",
+        "codex" | "codex-cli" | "codex-mcp-client" => "codex",
+        _ => tool,
+    };
+    let session_name = session
+        .as_ref()
+        .map(|s| format!("{}:{}", s.tool, s.external_id));
+    if let Err(e) = db
+        .record_served(
+            ids,
+            normalized,
+            session_name.as_deref(),
+            chrono::Utc::now().timestamp_millis(),
+        )
+        .await
+    {
+        tracing::warn!("Failed to record served points: {}", e);
+    }
+}
+
 pub(crate) fn extract_agent_name(
     headers: &HeaderMap,
     deprecated_body_agent: Option<&str>,
@@ -2502,6 +2571,11 @@ pub async fn handle_update_memory(
     )
     .await
     .map_err(ServerError::from)?;
+    // The person's own correction or yes settles a hold (UX-MEM-7); an AI
+    // tool's edit never does.
+    if caller_is_person(&headers) && (req.content.is_some() || req.confirmed == Some(true)) {
+        db.release_hold(&id).await.map_err(ServerError::from)?;
+    }
     let preference_after = crate::skill_grow::is_person_preference(&db, &id).await;
     if newly_confirmed && (preference_after || caller_is_person(&headers)) {
         crate::skill_grow::preference_rule_on_confirm(

@@ -4617,7 +4617,10 @@ impl WenlanMcpServer {
             source_agent: None,
             rerank: false,
         };
-        let found: SearchMemoryResponse = client.post("/api/memory/search", &wider).await.ok()?;
+        let found: SearchMemoryResponse = client
+            .post_with_header("/api/memory/search", &wider, "x-wenlan-recall-probe", "1")
+            .await
+            .ok()?;
         other_spaces_message(space, &req.query, &found.results)
     }
 

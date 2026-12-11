@@ -440,6 +440,14 @@ pub(crate) fn not_self_archived(alias: &str) -> String {
     )
 }
 
+/// A point on hold (a tool's note contradicted it) is kept out of recall,
+/// the brief and per-prompt context until the person confirms or corrects it,
+/// or it is replaced. A forgotten point keeps its hold, so an Undo brings it
+/// back still held.
+pub(crate) fn not_held(alias: &str) -> String {
+    format!("{alias}.held_reason IS NULL AND ({alias}.source != 'episode' OR NOT EXISTS (SELECT 1 FROM memories held_parent WHERE held_parent.source = 'memory' AND held_parent.source_id = {alias}.episode_of AND held_parent.held_reason IS NOT NULL))")
+}
+
 /// The one "genuinely superseded" test every reader shares: a row is hidden
 /// only when a non-pending memory supersedes it *and* that superseder's mode is
 /// `'hide'`. An `'archive'`-mode superseder leaves its predecessor VISIBLE BUT
@@ -489,8 +497,14 @@ pub(crate) fn superseder_archives(scope: &ReadScope, alias: &str) -> String {
 /// `query_distillation_ann_neighbors`, and `load_summary_buckets` so the four
 /// cannot drift. `Global` scope matches search's unscoped read; the pool applies
 /// its own space filter separately.
+/// Also leaves out a point on hold: page writing hands its pool to AI tools
+/// (Steep, distill), which must not be given a held point (UX-MEM-7).
 fn distillation_not_superseded(alias: &str) -> String {
-    not_hidden_by_superseder(&ReadScope::Global, alias)
+    format!(
+        "{} AND {}",
+        not_hidden_by_superseder(&ReadScope::Global, alias),
+        not_held(alias)
+    )
 }
 
 /// A staged revision is a proposal, not content. It must not seed or join a page
@@ -1643,7 +1657,7 @@ pub const EMBEDDING_DIM: usize = 768;
 /// `entities` table, skip every `version < N` branch, and quietly operate
 /// against a schema it cannot see. Refusing to open is recoverable; writing is
 /// not.
-pub const SCHEMA_VERSION: u32 = 173;
+pub const SCHEMA_VERSION: u32 = 174;
 
 /// The text a `source = 'memory'` row is embedded from: `[space] ` when the
 /// row has a space, its retrieval cue on its own line when it has one, then
@@ -4741,7 +4755,9 @@ CREATE TABLE IF NOT EXISTS memories (
     effective_confidence REAL,
     embedding F32_BLOB(768),
     version INTEGER DEFAULT 1,
-    changelog TEXT DEFAULT '[]'
+    changelog TEXT DEFAULT '[]',
+    held_reason TEXT,
+    held_at INTEGER
 );
 
 -- Durable provenance for the three store-time choices that cannot be
@@ -4753,6 +4769,10 @@ CREATE TABLE IF NOT EXISTS enrichment_origin (
     space_rejected INTEGER NOT NULL CHECK(space_rejected IN (0, 1)),
     service_class INTEGER NOT NULL DEFAULT 0 CHECK(service_class IN (0, 1))
 );
+
+CREATE TABLE IF NOT EXISTS served_points (source_id TEXT NOT NULL, tool TEXT NOT NULL, session TEXT, at INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS served_points_source_tool ON served_points(source_id, tool);
+CREATE INDEX IF NOT EXISTS served_points_at ON served_points(at);
 
 -- Access log: per-source access events for recency/frequency tracking
 CREATE TABLE IF NOT EXISTS access_log (
@@ -11269,6 +11289,12 @@ impl MemoryDB {
             }
             if version < 173 {
                 self.migrate_173_preference_seen_again(version).await?;
+            }
+            if ceiling < 174 {
+                return Ok(());
+            }
+            if version < 174 {
+                self.migrate_174_memory_holds(version).await?;
             }
         }
 
@@ -18871,6 +18897,37 @@ impl MemoryDB {
             .await
             .map_err(|e| WenlanError::VectorDb(format!("m143 bump: {e}")))?;
         log::info!("[migration] Migration 143 applied: page_code_basis recheck columns");
+        Ok(())
+    }
+
+    async fn migrate_174_memory_holds(&self, prior_version: i64) -> Result<(), WenlanError> {
+        self.backup_before_migration(174, prior_version).await?;
+        let conn = self.conn.lock().await;
+        for (name, ddl) in [
+            ("held_reason", "held_reason TEXT"),
+            ("held_at", "held_at INTEGER"),
+        ] {
+            let mut rows = conn
+                .query(
+                    "SELECT COUNT(*) FROM pragma_table_info('memories') WHERE name = ?1",
+                    libsql::params![name],
+                )
+                .await
+                .map_err(|e| WenlanError::VectorDb(e.to_string()))?;
+            let exists = rows
+                .next()
+                .await
+                .map_err(|e| WenlanError::VectorDb(e.to_string()))?
+                .and_then(|r| r.get::<i64>(0).ok())
+                .unwrap_or(0)
+                > 0;
+            if !exists {
+                conn.execute(&format!("ALTER TABLE memories ADD COLUMN {ddl}"), ())
+                    .await
+                    .map_err(|e| WenlanError::VectorDb(e.to_string()))?;
+            }
+        }
+        conn.execute_batch("CREATE TABLE IF NOT EXISTS served_points (source_id TEXT NOT NULL, tool TEXT NOT NULL, session TEXT, at INTEGER NOT NULL); CREATE INDEX IF NOT EXISTS served_points_source_tool ON served_points(source_id, tool); CREATE INDEX IF NOT EXISTS served_points_at ON served_points(at); PRAGMA user_version = 174;").await.map_err(|e| WenlanError::VectorDb(e.to_string()))?;
         Ok(())
     }
 
@@ -29092,7 +29149,7 @@ impl MemoryDB {
                             .unwrap_or_else(|| UNFILED_SPACE_ID.to_string());
                         let hidden = conn
                             .execute(
-                                "UPDATE memories SET confirmed = 0
+                                "UPDATE memories SET confirmed = 0, held_reason = NULL, held_at = NULL
                                   WHERE source_id = ?1 AND source = 'memory' AND space = ?2",
                                 libsql::params![superseded_id.to_string(), superseder_space],
                             )
@@ -29224,7 +29281,7 @@ impl MemoryDB {
         // Apply the same exclusion to both vector and FTS branches so a
         // canonicalized duplicate cannot reappear in general search.
         let supersedes_exclusion = format!(
-            "AND c.pending_revision = 0 AND COALESCE(c.supersede_mode, '') <> 'evicted' AND {hidden_by_superseder}"
+            "AND {} AND c.pending_revision = 0 AND COALESCE(c.supersede_mode, '') <> 'evicted' AND {hidden_by_superseder}", not_held("c")
         );
 
         // --- Vector search (skipped while no model is loaded) ---
@@ -29614,9 +29671,10 @@ impl MemoryDB {
              AND superseder.supersede_mode = 'hide'",
         );
         let supersedes_exclusion = format!(
-            "AND c.pending_revision = 0 \
+            "AND {} AND c.pending_revision = 0 \
              AND (c.supersede_mode IS NULL OR c.supersede_mode != 'evicted') \
-             AND {hidden_by_superseder}"
+             AND {hidden_by_superseder}",
+            not_held("c")
         );
 
         // --- Vector search (skipped while no model is loaded) ---
@@ -30472,6 +30530,7 @@ impl MemoryDB {
 
         let conn = self.conn.lock().await;
 
+        let not_held = not_held("c");
         // --- Vector search (episode-scoped; skipped while no model is loaded) ---
         let mut vector_results: Vec<SearchResult> = Vec::new();
         if let Some(vec_str) = query_vector.as_ref() {
@@ -30483,7 +30542,7 @@ impl MemoryDB {
                 ReadScope::Global => (
                     format!(
                         "{projection} FROM vector_top_k('memories_vec_idx', vector32(?1), ?2) AS vt \
-                         JOIN memories c ON c.rowid = vt.id WHERE c.source = 'episode'"
+                         JOIN memories c ON c.rowid = vt.id WHERE c.source = 'episode' AND {not_held}"
                     ),
                     vec![
                         libsql::Value::Text(vec_str.clone()),
@@ -30492,7 +30551,7 @@ impl MemoryDB {
                 ),
                 ReadScope::Space(space) => (
                     format!(
-                        "{projection} FROM memories c WHERE c.source = 'episode' \
+                        "{projection} FROM memories c WHERE c.source = 'episode' AND {not_held} \
                          AND c.embedding IS NOT NULL AND c.space = ?3 \
                          ORDER BY vector_distance_cos(c.embedding, vector32(?1)) ASC LIMIT ?2"
                     ),
@@ -30504,7 +30563,7 @@ impl MemoryDB {
                 ),
                 ReadScope::Uncategorized => (
                     format!(
-                        "{projection} FROM memories c WHERE c.source = 'episode' \
+                        "{projection} FROM memories c WHERE c.source = 'episode' AND {not_held} \
                          AND c.embedding IS NOT NULL \
                          AND (c.space IS NULL OR c.space = '00000000-0000-4000-8000-000000000001') \
                          ORDER BY vector_distance_cos(c.embedding, vector32(?1)) ASC LIMIT ?2"
@@ -30556,7 +30615,7 @@ impl MemoryDB {
             let fts_sql = format!(
                 "{projection} FROM memories_fts fts \
                  JOIN memories c ON fts.rowid = c.rowid \
-                 WHERE memories_fts MATCH ?1 AND c.source = 'episode' {scope_sql} \
+                 WHERE memories_fts MATCH ?1 AND c.source = 'episode' AND {not_held} {scope_sql} \
                  ORDER BY fts.rank LIMIT ?2"
             );
             let fts_queries: Vec<String> = vec![query.to_string(), Self::fts_or_query(query)];
@@ -30788,7 +30847,8 @@ impl MemoryDB {
                      AND COALESCE(superseder.pending_revision, 0) = 0 \
                      AND superseder.source = 'memory' \
                ) \
-               AND c.source_id IN ({placeholders}) {scope_sql}",
+               AND c.source_id IN ({placeholders}) {scope_sql} AND {}",
+            not_held("c"),
             placeholders = placeholders
         );
         let mut params: Vec<libsql::Value> = parent_ids
@@ -32068,7 +32128,8 @@ impl MemoryDB {
                     WHERE entity_id IS NOT NULL AND source = 'memory' AND chunk_index = 0) me
                ON me.memory_id = c.source_id
              WHERE me.entity_id IN ({ph})
-               AND c.source = 'memory' AND c.chunk_index = 0",
+               AND c.source = 'memory' AND c.chunk_index = 0 AND {}",
+            not_held("c"),
             ph = placeholders.join(",")
         );
         let params: Vec<libsql::Value> = ranked_anchor_ids
@@ -34953,7 +35014,8 @@ impl MemoryDB {
                     MAX(last_modified) as last_modified, MAX(summary) as summary,
                     MAX(memory_type), MAX(space), MAX(source_agent),
                     MAX(CAST(confidence AS REAL)), MAX(confirmed), MAX(pinned),
-                    MAX(CASE WHEN semantic_unit = '{chat_turn}' THEN 1 ELSE 0 END)
+                    MAX(CASE WHEN semantic_unit = '{chat_turn}' THEN 1 ELSE 0 END),
+                    MAX(held_reason)
              FROM memories
              WHERE {}
              GROUP BY source, source_id
@@ -35001,6 +35063,7 @@ impl MemoryDB {
                 // all, so it has no archive state to report.
                 is_archived: false,
                 conversation_text: row.get::<i64>(13).unwrap_or(0) != 0,
+                on_hold: row.get::<Option<String>>(14).unwrap_or(None),
             });
         }
         drop(rows);
@@ -37140,7 +37203,7 @@ impl MemoryDB {
                 {is_archived} AS is_archived,
                 MAX(session_id) as session_id,
                 MAX(CASE WHEN semantic_unit = '{chat_turn}' THEN 1 ELSE 0 END)
-                    AS conversation_text",
+                    AS conversation_text, MAX(held_reason) AS on_hold",
             chat_turn = chat_turns::CHAT_TURN_UNIT,
         )
     }
@@ -37183,6 +37246,7 @@ impl MemoryDB {
             merged_from: None,
             session_id: row.get::<Option<String>>(26).unwrap_or(None),
             conversation_text: row.get::<i64>(27).unwrap_or(0) != 0,
+            on_hold: row.get::<Option<String>>(28).unwrap_or(None),
         }
     }
 
@@ -37205,9 +37269,39 @@ impl MemoryDB {
         pinned: Option<bool>,
         limit: usize,
     ) -> Result<Vec<MemoryItem>, WenlanError> {
+        self.list_memories_scoped_with_holds(scope, memory_type, confirmed, pinned, limit, true)
+            .await
+    }
+
+    pub async fn list_memories_for_context(
+        &self,
+        scope: &ReadScope,
+        memory_type: Option<&str>,
+        confirmed: Option<bool>,
+        pinned: Option<bool>,
+        limit: usize,
+    ) -> Result<Vec<MemoryItem>, WenlanError> {
+        self.list_memories_scoped_with_holds(scope, memory_type, confirmed, pinned, limit, false)
+            .await
+    }
+
+    async fn list_memories_scoped_with_holds(
+        &self,
+        scope: &ReadScope,
+        memory_type: Option<&str>,
+        confirmed: Option<bool>,
+        pinned: Option<bool>,
+        limit: usize,
+        include_held: bool,
+    ) -> Result<Vec<MemoryItem>, WenlanError> {
         let conn = self.conn.lock().await;
 
         let hidden_by_superseder = not_hidden_by_superseder(scope, "memories");
+        let held_filter = if include_held {
+            "1 = 1".to_string()
+        } else {
+            not_held("memories")
+        };
         let is_archived = superseder_archives(scope, "memories");
         let columns = Self::memory_item_columns("title", &is_archived);
         let mut sql = format!(
@@ -37215,7 +37309,7 @@ impl MemoryDB {
              FROM memories
              WHERE source = 'memory'
                AND pending_revision = 0
-               AND {hidden_by_superseder}"
+               AND {hidden_by_superseder} AND {held_filter}"
         );
         let mut params: Vec<libsql::Value> = Vec::new();
 
@@ -37311,10 +37405,12 @@ impl MemoryDB {
               WHERE m.source = 'memory' AND m.source_id = ?1
                 AND m.pending_revision = 0
                 AND {self_ok}
+                AND {not_held}
                 AND {not_hidden}
                 AND NOT {archived}
               LIMIT 1",
             self_ok = not_self_archived("m"),
+            not_held = not_held("m"),
             not_hidden = not_hidden_by_superseder(&ReadScope::Global, "m"),
             archived = superseder_archives(&ReadScope::Global, "m"),
         );
@@ -37779,7 +37875,7 @@ impl MemoryDB {
                     COALESCE(MAX(authored_content), MAX(content)) as content,
                     {is_archived} AS is_archived,
                     MAX(CASE WHEN semantic_unit = '{chat_turn}' THEN 1 ELSE 0 END)
-                        AS conversation_text
+                        AS conversation_text, MAX(held_reason) AS on_hold
              FROM memories
              {}
              GROUP BY source_id
@@ -37828,6 +37924,7 @@ impl MemoryDB {
                     .unwrap_or_default(),
                 is_archived: row.get::<i64>(15).unwrap_or(0) != 0,
                 conversation_text: row.get::<i64>(16).unwrap_or(0) != 0,
+                on_hold: row.get::<Option<String>>(17).unwrap_or(None),
             });
         }
 
@@ -47455,6 +47552,7 @@ impl MemoryDB {
                 // The nurture predicate leaves imported chat turns out
                 // (UX-ADD-4), so no row here is conversation text.
                 conversation_text: false,
+                on_hold: None,
             });
         }
         Ok(results)
@@ -47749,7 +47847,7 @@ impl MemoryDB {
 
             conn.execute(
                 "UPDATE memories
-                 SET confirmed = 0, stability = 'new', version = version + 1,
+                 SET confirmed = 0, stability = 'new', held_reason = NULL, held_at = NULL, version = version + 1,
                      last_modified = CASE
                          WHEN last_modified >= ?2 THEN last_modified + 1 ELSE ?2 END
                  WHERE source_id = ?1",
@@ -57640,7 +57738,7 @@ impl MemoryDB {
             format!(
                 "SELECT m.source_id, m.content, m.chunk_index, m.source, m.source_agent, m.space, m.content_hash, m.version \
              FROM memories AS m \
-             WHERE m.source != 'episode' AND m.source_id IN ({}) \
+             WHERE m.source != 'episode' AND m.held_reason IS NULL AND m.source_id IN ({}) \
                AND (m.chunk_index = 0 OR EXISTS (\
                    SELECT 1 FROM memories AS head \
                    WHERE head.source_id = m.source_id AND head.chunk_index = 0 \
@@ -57658,7 +57756,7 @@ impl MemoryDB {
         } else {
             format!(
                 "SELECT source_id, content, chunk_index, source, source_agent, space, content_hash, version \
-             FROM memories WHERE source != 'episode' AND source_id IN ({}) AND chunk_index = 0 \
+             FROM memories WHERE source != 'episode' AND held_reason IS NULL AND source_id IN ({}) AND chunk_index = 0 \
                AND source_id NOT IN (\
                    SELECT supersedes FROM memories \
                    WHERE supersedes IS NOT NULL AND pending_revision = 0 \
@@ -57792,7 +57890,7 @@ impl MemoryDB {
                 .collect::<Vec<_>>()
                 .join(",");
             let id_sql = format!(
-                "SELECT id, content FROM memories WHERE source != 'episode' AND id IN ({}) \
+                "SELECT id, content FROM memories WHERE source != 'episode' AND held_reason IS NULL AND id IN ({}) \
                  AND source_id NOT IN (\
                      SELECT supersedes FROM memories \
                      WHERE supersedes IS NOT NULL AND pending_revision = 0 \

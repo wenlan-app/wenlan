@@ -704,7 +704,7 @@ impl MemoryDB {
                     WHERE entity_id IS NOT NULL AND source = 'memory' AND chunk_index = 0) me
                ON me.memory_id = c.source_id
              WHERE me.entity_id IN ({placeholders})
-               AND c.source = 'memory' AND c.chunk_index = 0 {scope_sql}"
+               AND c.source = 'memory' AND c.chunk_index = 0 AND c.held_reason IS NULL {scope_sql}"
         );
         let mut params: Vec<libsql::Value> = ranked_anchor_ids
             .iter()

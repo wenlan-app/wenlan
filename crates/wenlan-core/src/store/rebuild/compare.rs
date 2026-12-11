@@ -319,6 +319,8 @@ async fn memory_decisions(
         put("space", some(&head.space));
         put("source_agent", some(&head.source_agent));
         put("confirmed", json!(head.confirmed));
+        put("held_reason", json!(head.held_reason));
+        put("held_at", json!(head.held_at));
         put("pinned", json!(head.pinned));
         put("pending_revision", json!(head.pending_revision));
         put("supersedes", some(&head.supersedes));

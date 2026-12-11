@@ -201,6 +201,7 @@ const en = {
     contentConfirmed: "Content confirmed",
     saveMemoryFirst: "Save your changes before confirming this memory.",
     confirmContentHint: "Confirm that this memory is accurate.",
+    confirmHeldHint: "Confirming keeps it and gives it to your AI tools again.",
     contentConfirmedHint: "You have confirmed this memory.",
     keepTopic: "Keep topic",
     releaseTopic: "Stop keeping topic",
@@ -2337,6 +2338,7 @@ const en = {
     retry: "Retry",
   },
   memoryDetail: {
+    onHold: "On hold: {{reason}}. Your AI tools are not given it until you decide: confirm it to keep it, or correct or forget it.",
     dossierLabel: "Memory dossier",
     information: "Memory information",
     actions: "Memory actions",
@@ -2405,6 +2407,7 @@ const en = {
     loadFailedBody: "Wenlan could not load this memory right now. Go back and try again.",
   },
   memoryList: {
+    onHold: "On hold",
     label: "Memory list",
     // An imported chat turn is stored as the conversation's original text (UX-ADD-4).
     conversationText: "Conversation",
@@ -4700,6 +4703,7 @@ const zhHans = {
     contentConfirmed: "已确认内容",
     saveMemoryFirst: "请先保存更改，再确认这条记忆。",
     confirmContentHint: "确认这条记忆的内容准确。",
+    confirmHeldHint: "确认后保留它，并重新交给你的 AI 工具。",
     contentConfirmedHint: "你已确认这条记忆。",
     keepTopic: "保留主题",
     releaseTopic: "取消保留",
@@ -6809,6 +6813,7 @@ const zhHans = {
     retry: "重试",
   },
   memoryDetail: {
+    onHold: "已搁置：{{reason}}。你决定之前不会交给 AI 工具：确认即保留，也可以修正或忘记它。",
     dossierLabel: "记忆档案",
     information: "记忆信息",
     actions: "记忆操作",
@@ -6877,6 +6882,7 @@ const zhHans = {
     loadFailedBody: "文澜现在无法载入这条记忆。请返回后再试一次。",
   },
   memoryList: {
+    onHold: "已搁置",
     label: "记忆列表",
     conversationText: "对话",
     filterLabel: "筛选记忆",
@@ -9138,6 +9144,7 @@ const zhHant = {
     contentConfirmed: "已確認內容",
     saveMemoryFirst: "請先儲存變更，再確認這條記憶。",
     confirmContentHint: "確認這條記憶的內容準確。",
+    confirmHeldHint: "確認後保留它，並重新交給你的 AI 工具。",
     contentConfirmedHint: "你已確認這條記憶。",
     keepTopic: "保留主題",
     releaseTopic: "取消保留",
@@ -11247,6 +11254,7 @@ const zhHant = {
     retry: "重試",
   },
   memoryDetail: {
+    onHold: "已擱置：{{reason}}。你決定之前不會交給 AI 工具：確認即保留，也可以修正或忘記它。",
     dossierLabel: "記憶檔案",
     information: "記憶資訊",
     actions: "記憶操作",
@@ -11315,6 +11323,7 @@ const zhHant = {
     loadFailedBody: "文瀾現在無法載入這則記憶。請返回後再試一次。",
   },
   memoryList: {
+    onHold: "已擱置",
     label: "記憶列表",
     conversationText: "對話",
     filterLabel: "篩選記憶",

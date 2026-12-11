@@ -761,7 +761,7 @@ describe("MemoryDetail Info and history", () => {
   it("confirms content from Info and preserves pin and guarded delete in actions", async () => {
     const user = userEvent.setup();
     const onBack = vi.fn();
-    vi.mocked(tauri.updateMemory).mockResolvedValue();
+    vi.mocked(tauri.confirmMemory).mockResolvedValue();
     vi.mocked(tauri.pinMemory).mockResolvedValue();
     vi.mocked(tauri.deleteFileChunks).mockResolvedValue();
     const confirmation = vi.spyOn(window, "confirm").mockReturnValue(false);
@@ -770,7 +770,7 @@ describe("MemoryDetail Info and history", () => {
     const trigger = screen.getByRole("button", { name: "Memory actions" });
     const info = await openMemoryInfo(user);
     await user.click(within(info).getByRole("button", { name: "Confirm content" }));
-    await waitFor(() => expect(tauri.updateMemory).toHaveBeenCalledWith("mem-1", undefined, undefined, true));
+    await waitFor(() => expect(tauri.confirmMemory).toHaveBeenCalledWith("mem-1", true));
     await user.click(within(info).getByRole("button", { name: "Close" }));
     await user.click(trigger);
     await user.click(screen.getByRole("menuitemcheckbox", { name: "Pinned No" }));
@@ -784,6 +784,21 @@ describe("MemoryDetail Info and history", () => {
     await user.click(screen.getByRole("menuitem", { name: "Delete memory" }));
     await waitFor(() => expect(tauri.deleteFileChunks).toHaveBeenCalledWith("memory", "mem-1"));
     await waitFor(() => expect(onBack).toHaveBeenCalled());
+  });
+
+  it("offers Confirm again on a held memory the person confirmed before, and says what it does", async () => {
+    const user = userEvent.setup();
+    vi.mocked(tauri.getMemoryDetail).mockResolvedValue({ ...memory, confirmed: true, on_hold: "Codex remembers it differently: releases are manual." });
+    vi.mocked(tauri.confirmMemory).mockResolvedValue();
+    render(<MemoryDetail sourceId="mem-1" onBack={vi.fn()} onNavigateEntity={vi.fn()} onNavigateMemory={vi.fn()} />, { wrapper });
+    expect(await screen.findByText(/^On hold: Codex remembers it differently: releases are manual\. Your AI tools/)).toBeVisible();
+    const info = await openMemoryInfo(user);
+    expect(within(info).queryByRole("button", { name: "Content confirmed" })).toBeNull();
+    expect(within(info).getByText("Confirming keeps it and gives it to your AI tools again.")).toBeVisible();
+    const confirm = within(info).getByRole("button", { name: "Confirm content" });
+    expect(confirm).toBeEnabled();
+    await user.click(confirm);
+    await waitFor(() => expect(tauri.confirmMemory).toHaveBeenCalledWith("mem-1", true));
   });
 
   it("supports keyboard navigation, Escape focus return and outside dismissal for actions", async () => {
@@ -825,7 +840,7 @@ describe("MemoryDetail Info and history", () => {
 
   it("keeps an already-confirmed memory disabled and preserves unpin", async () => {
     vi.mocked(tauri.getMemoryDetail).mockResolvedValue({ ...memory, confirmed: true, pinned: true });
-    vi.mocked(tauri.updateMemory).mockResolvedValue();
+    vi.mocked(tauri.confirmMemory).mockResolvedValue();
     vi.mocked(tauri.unpinMemory).mockResolvedValue();
     render(<MemoryDetail sourceId="mem-1" onBack={vi.fn()} onNavigateEntity={vi.fn()} onNavigateMemory={vi.fn()} />, { wrapper });
     expect(await screen.findByText("A memory")).toBeVisible();
@@ -834,7 +849,7 @@ describe("MemoryDetail Info and history", () => {
     expect(confirmed).toBeDisabled();
     expect(confirmed).toHaveAttribute("data-active", "true");
     expect(within(info).queryByText("You have confirmed this memory.")).toBeNull();
-    expect(tauri.updateMemory).not.toHaveBeenCalled();
+    expect(tauri.confirmMemory).not.toHaveBeenCalled();
     await userEvent.click(within(info).getByRole("button", { name: "Close" }));
     await userEvent.click(screen.getByRole("button", { name: "Memory actions" }));
     await userEvent.click(screen.getByRole("menuitemcheckbox", { name: "Pinned Yes" }));
@@ -843,7 +858,7 @@ describe("MemoryDetail Info and history", () => {
 
   it("keeps confirmation pending once, leaves it unconfirmed on error, and allows retry", async () => {
     const pending = deferred<void>();
-    vi.mocked(tauri.updateMemory)
+    vi.mocked(tauri.confirmMemory)
       .mockReturnValueOnce(pending.promise)
       .mockResolvedValue();
     render(<MemoryDetail sourceId="mem-1" onBack={vi.fn()} onNavigateEntity={vi.fn()} onNavigateMemory={vi.fn()} />, { wrapper });
@@ -855,8 +870,8 @@ describe("MemoryDetail Info and history", () => {
     expect(confirm).toBeDisabled();
     expect(confirm).toHaveAttribute("aria-busy", "true");
     await userEvent.click(confirm);
-    expect(tauri.updateMemory).toHaveBeenCalledTimes(1);
-    expect(tauri.updateMemory).toHaveBeenCalledWith("mem-1", undefined, undefined, true);
+    expect(tauri.confirmMemory).toHaveBeenCalledTimes(1);
+    expect(tauri.confirmMemory).toHaveBeenCalledWith("mem-1", true);
 
     await act(async () => {
       pending.reject(new Error("disk unavailable"));
@@ -864,11 +879,11 @@ describe("MemoryDetail Info and history", () => {
     });
     expect(await screen.findByText("Couldn’t save this change. Try again.")).toBeVisible();
     expect(confirm).toHaveAttribute("data-active", "false");
-    expect(tauri.updateMemory).not.toHaveBeenCalledWith("mem-1", undefined, undefined, false);
+    expect(tauri.confirmMemory).not.toHaveBeenCalledWith("mem-1", false);
 
     await userEvent.click(confirm);
-    await waitFor(() => expect(tauri.updateMemory).toHaveBeenCalledTimes(2));
-    expect(tauri.updateMemory).toHaveBeenLastCalledWith("mem-1", undefined, undefined, true);
+    await waitFor(() => expect(tauri.confirmMemory).toHaveBeenCalledTimes(2));
+    expect(tauri.confirmMemory).toHaveBeenLastCalledWith("mem-1", true);
   });
 
   it("preserves an unsaved draft and blocks confirmation until it is saved", async () => {
@@ -888,7 +903,7 @@ describe("MemoryDetail Info and history", () => {
     expect(confirm).toBeDisabled();
     expect(confirm).toHaveAttribute("title", "Save your changes before confirming this memory.");
     expect(editor).toHaveTextContent("Unsaved draft stays here");
-    expect(tauri.updateMemory).not.toHaveBeenCalledWith("mem-1", undefined, undefined, true);
+    expect(tauri.confirmMemory).not.toHaveBeenCalled();
   });
 
   it("keeps recaps readable without the retired copy-context action", async () => {

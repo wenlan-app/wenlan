@@ -145,6 +145,7 @@ pub async fn handle_check(
 /// POST /api/check/context
 pub async fn handle_check_context(
     State(state): State<Arc<RwLock<ServerState>>>,
+    headers: axum::http::HeaderMap,
     crate::space_header::SpaceHeader(header_space): crate::space_header::SpaceHeader,
     view: crate::truth_guard::TruthView,
     Json(req): Json<ChatContextRequest>,
@@ -177,13 +178,20 @@ pub async fn handle_check_context(
         Ok::<_, ServerError>(decisions)
     };
     match tokio::time::timeout(CHECK_BUDGET, work).await {
-        Ok(result) => result.map(|decisions| {
-            Json(ChatContextResponse {
+        Ok(result) => {
+            let decisions = result?;
+            let ids = decisions
+                .iter()
+                .map(|d| d.source.memory_id.clone())
+                .collect::<Vec<_>>();
+            crate::memory_routes::record_served_points(&db, &headers, req.session.as_deref(), &ids)
+                .await;
+            Ok(Json(ChatContextResponse {
                 context: wenlan_core::chat_check::context_block(&decisions),
                 decisions,
                 skipped: None,
-            })
-        }),
+            }))
+        }
         Err(_) => Ok(Json(ChatContextResponse {
             skipped: Some(ChatCheckSkipped::Timeout),
             ..Default::default()

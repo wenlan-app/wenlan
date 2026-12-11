@@ -948,6 +948,14 @@ html[data-theme="light"] {
   max-width: 720px;
 }
 
+.memory-detail-on-hold {
+  margin: 0 0 12px;
+  color: var(--mem-text-secondary);
+  font-family: var(--mem-font-body);
+  font-size: var(--mem-text-description);
+  line-height: 1.5;
+}
+
 .memory-detail-editing-label {
   display: inline-flex;
   margin-top: 6px;

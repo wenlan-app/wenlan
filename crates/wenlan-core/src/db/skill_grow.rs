@@ -438,6 +438,7 @@ impl MemoryDB {
                 AND (m.space IS NULL OR m.space = '' OR m.space = '{UNFILED_SPACE_ID}')
                 AND COALESCE(m.pending_revision, 0) = 0
                 AND COALESCE(m.is_recap, 0) = 0
+                AND m.held_reason IS NULL
                 AND {archived} AND {hidden}
               ORDER BY m.created_at DESC, m.source_id LIMIT ?1",
             archived = not_self_archived("m"),
