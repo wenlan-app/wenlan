@@ -84,3 +84,48 @@ fn ux_skill_42_a_skill_added_by_hand_later_reaches_every_tool_on_one_sync() {
     auto_share(&f);
     assert!(!f.setup.home.join(".cursor/skills/fresh").exists());
 }
+
+const CITE: &str = "---\nname: cite\ndescription: Cite the sources.\n---\nName each source.\n";
+
+/// After an automatic share, Wenlan holds one entry for the name, shared,
+/// with every tool's folder; also when the shared skills folder and a
+/// tool's own folder held the same copy before.
+#[test]
+fn ux_skill_42_an_auto_shared_skill_is_one_shared_entry_with_every_tool() {
+    let f = Fixture::new();
+    for tool in [".gemini", ".cursor"] {
+        fs::create_dir_all(f.setup.home.join(tool)).unwrap();
+    }
+    for copy in [".agents/skills/cite", ".claude/skills/cite"] {
+        fs::create_dir_all(f.setup.home.join(copy)).unwrap();
+        f.write(&format!("{copy}/SKILL.md"), CITE);
+    }
+    fs::create_dir_all(f.setup.home.join(".claude/skills/simple")).unwrap();
+    f.write(".claude/skills/simple/SKILL.md", FRESH);
+    f.adopt_from_plan();
+    auto_share(&f);
+    let enrolled = f.setup.enrolled_target_ids().unwrap();
+    let manifest = f.setup.load().unwrap().unwrap();
+    for name in ["cite", "simple"] {
+        let entries: Vec<_> = manifest
+            .master
+            .skills
+            .iter()
+            .filter(|skill| skill.name == name)
+            .collect();
+        assert_eq!(entries.len(), 1, "{name}: {entries:?}");
+        assert!(entries[0].shared, "{name}: {entries:?}");
+        for target in &enrolled {
+            assert!(
+                entries[0].locations.contains_key(*target),
+                "{name} {target}: {entries:?}"
+            );
+        }
+    }
+    // A later sync and share leave it so.
+    let report = f.sync_with("");
+    assert!(report.blocked.is_empty(), "{report:?}");
+    auto_share(&f);
+    let again = f.setup.load().unwrap().unwrap();
+    assert_eq!(again.master.skills, manifest.master.skills);
+}

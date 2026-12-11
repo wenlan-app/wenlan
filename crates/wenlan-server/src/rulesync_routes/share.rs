@@ -526,13 +526,66 @@ pub(super) fn clear_stale_skill_share_preferences(setup: &Setup) -> Result<()> {
     manifest
         .skill_share_reason_versions
         .retain(|name, _| manifest.skill_share_reasons.contains_key(name));
-    if old_keep_only != manifest.skill_keep_only.len()
+    let targets: Vec<&str> = setup
+        .share_targets(&manifest)
+        .iter()
+        .map(|target| target.id)
+        .collect();
+    let merged = merge_copies_in_every_tool(&mut manifest, &targets);
+    if merged
+        || old_keep_only != manifest.skill_keep_only.len()
         || old_reasons != manifest.skill_share_reasons.len()
         || old_versions != manifest.skill_share_reason_versions.len()
     {
         setup.save(&manifest)?;
     }
     Ok(())
+}
+
+/// A skill every tool holds is one shared skill: the entries of a name
+/// that hold the same files and together reach every tool in `targets`
+/// become one entry, marked shared, with every tool's folder. A share can
+/// leave the shared folder's copy and a tool's own identical copy as two
+/// entries, which then disagree on whether the skill is shared.
+pub(super) fn merge_copies_in_every_tool(manifest: &mut Manifest, targets: &[&str]) -> bool {
+    if targets.is_empty() {
+        return false;
+    }
+    let mut changed = false;
+    let mut index = 0;
+    while index < manifest.master.skills.len() {
+        let first = &manifest.master.skills[index];
+        let same: Vec<usize> = (index..manifest.master.skills.len())
+            .filter(|&other| {
+                let skill = &manifest.master.skills[other];
+                skill.name == first.name
+                    && skill.files == first.files
+                    && skill.upstream == first.upstream
+            })
+            .collect();
+        let covers = targets.iter().all(|target| {
+            same.iter().any(|&other| {
+                manifest.master.skills[other]
+                    .locations
+                    .get(*target)
+                    .is_some_and(|folders| !folders.is_empty())
+            })
+        });
+        if covers && (same.len() > 1 || !manifest.master.skills[index].shared) {
+            for &other in same.iter().skip(1).rev() {
+                let removed = manifest.master.skills.remove(other);
+                let kept = &mut manifest.master.skills[index];
+                kept.targets.extend(removed.targets);
+                for (target, folders) in removed.locations {
+                    kept.locations.entry(target).or_default().extend(folders);
+                }
+            }
+            manifest.master.skills[index].shared = true;
+            changed = true;
+        }
+        index += 1;
+    }
+    changed
 }
 
 /// The regular files under a folder, or None when it holds anything else.
@@ -1187,6 +1240,8 @@ impl Setup {
                 .insert(name.to_owned(), source_version.clone());
             manifest.skill_share_reasons.insert(name.to_owned(), reason);
         }
+        let targets: Vec<&str> = enrolled.iter().map(|target| target.id).collect();
+        merge_copies_in_every_tool(&mut manifest, &targets);
         manifest.extension_paths.clear();
         self.save(&manifest)?;
         Ok(true)
@@ -1475,6 +1530,13 @@ impl Setup {
                 }
             }
         }
+        // It is in the shared skills folder only if a copy the share did not
+        // make is there.
+        skill.shared = skill
+            .locations
+            .values()
+            .flatten()
+            .any(|folder| folder.starts_with(wenlan_core::skill_locations::AGENT_SKILLS_DIR));
         manifest.skill_share_undo.remove(name);
         manifest.skill_keep_only.insert(name.to_owned());
         manifest.skill_share_reasons.remove(name);

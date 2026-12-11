@@ -322,7 +322,14 @@ async fn scan_local_in(world: &World) -> Result<LocalSkillsResponse, ServerError
     let (root, delivery) = (world.root.clone(), world.delivery.clone());
     let skills = on_disk(move || match delivery {
         Delivery::Legacy(tools) => registry::scan_local(&root, &tools),
-        Delivery::Rulesync(home) => scan_rulesync_sources(&root, home.as_deref()),
+        Delivery::Rulesync(home) => {
+            // A skill the tool setup holds is Wenlan's already, also where
+            // each tool has its own folder of it: the scan leaves it out.
+            let held = crate::rulesync_routes::personal_skill_names();
+            let mut skills = scan_rulesync_sources(&root, home.as_deref());
+            skills.retain(|skill| !held.contains(&skill.name));
+            skills
+        }
     })
     .await?;
     Ok(LocalSkillsResponse { skills })

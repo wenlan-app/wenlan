@@ -2541,6 +2541,29 @@ pub(crate) fn changed_team_skill_copies(name: &str) -> Vec<BTreeMap<String, Vec<
 /// The managed AI tools whose folder holds each named skill now, by the name
 /// a person knows the tool by. Only reads; a name that is not one plain
 /// folder name, or a setup that cannot be read, gives nothing.
+/// The names of the skills the tool setup holds (taken in from a tool, or
+/// saved in Wenlan). Only reads; no setup gives none.
+pub(crate) fn personal_skill_names() -> BTreeSet<String> {
+    let Ok(setup) = Setup::system_read_only() else {
+        return BTreeSet::new();
+    };
+    let mut names: BTreeSet<String> = setup
+        .load_if_present()
+        .ok()
+        .flatten()
+        .map(|manifest| {
+            manifest
+                .master
+                .skills
+                .into_iter()
+                .map(|skill| skill.name)
+                .collect()
+        })
+        .unwrap_or_default();
+    names.extend(rulesync_registry::kept_skill_names(&setup.data).unwrap_or_default());
+    names
+}
+
 pub(crate) fn skill_holders(names: &[String]) -> BTreeMap<String, Vec<String>> {
     let Ok(setup) = Setup::system_read_only() else {
         return BTreeMap::new();
