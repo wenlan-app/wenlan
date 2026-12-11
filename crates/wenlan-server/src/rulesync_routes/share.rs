@@ -205,27 +205,29 @@ fn auto_share_refusal_reason(error: &str) -> Option<String> {
         Some("Wenlan left this skill where it is because another tool has a different skill with the same name.".into())
     } else if lower.contains("too large") || lower.contains("size limit") {
         Some("Wenlan left this skill where it is because it is too large to copy safely.".into())
+    } else if lower.contains(HOLDS_A_LINK) {
+        Some(
+            "Wenlan left this skill where it is because it contains a link to another file or folder."
+                .into(),
+        )
     } else {
         None
     }
 }
 
-/// What a refusal says when no fixed reason fits it: the outermost message,
-/// with the home folder written as `~`, so the tile can show it.
-fn generic_refusal_reason(error: &anyhow::Error, home: &Path) -> String {
+/// Why a skill's own folder cannot be copied as it is: a link, or another
+/// item that is not a plain file or folder.
+const HOLDS_A_LINK: &str = "it contains a link or another item that is not a plain file";
+
+/// The lasting reason a refused automatic share is saved under, or None for
+/// a one-off failure (a write that raced, a busy file, a rollback, an error
+/// from the disk) that the next sync tries again. Only the share's own
+/// "stays where it is" refusals count, and each maps to a fixed sentence with
+/// no path, command or tool name.
+fn lasting_refusal_reason(error: &anyhow::Error) -> Option<String> {
     let message = error.to_string();
-    let message = message
-        .split_once("stays where it is: ")
-        .map_or(message.as_str(), |(_, why)| why)
-        .trim()
-        .trim_end_matches('.');
-    let home = home.display().to_string();
-    let message = if home.is_empty() {
-        message.to_owned()
-    } else {
-        message.replace(&home, "~")
-    };
-    format!("Wenlan left this skill where it is: {message}. It tries again when the skill changes.")
+    let (_, why) = message.split_once("stays where it is: ")?;
+    auto_share_refusal_reason(why)
 }
 
 /// Run the unattended one-tool skill share after the regular setup sync. The
@@ -253,35 +255,45 @@ pub(super) fn auto_share_unreasoned_skills(
         if !wants_auto_share(&manifest, skill) {
             continue;
         }
+        let version = super::held_skills::files_version(&skill.files);
+        // A try that failed for a passing cause waits before the next one.
+        if auto_share_retry::waiting(&setup.data, &name, &version) {
+            continue;
+        }
         let refusal = if is_wenlan_owned_bundle_copy(skill) {
             auto_share_refusal_reason("wenlan managed bundle")
                 .expect("bundle refusal has a stable reason")
         } else {
-            // A renderer that could not run says nothing about the skill:
-            // the next sync tries again, so no reason is saved for it.
-            let render_failed = std::cell::Cell::new(false);
-            let watched = |target: &str, skills: &SkillPackages| {
-                render(target, skills).inspect_err(|_| render_failed.set(true))
-            };
-            match setup.share_one_skill_by(&name, &watched, ShareBy::Wenlan) {
-                Ok(_) => continue,
-                Err(error) => match auto_share_refusal_reason(&format!("{error:#}")) {
+            match setup.share_one_skill_by(&name, &render, ShareBy::Wenlan) {
+                Ok(_) => {
+                    auto_share_retry::settled(&setup.data, &name);
+                    continue;
+                }
+                Err(error) => match lasting_refusal_reason(&error) {
                     Some(reason) => reason,
-                    None if render_failed.get() => {
+                    // A renderer that could not run, a write that raced, a
+                    // busy file: nothing about the skill itself. No reason is
+                    // saved; it is tried again after a wait.
+                    None => {
                         tracing::warn!("Could not share {name} to every tool yet: {error:#}");
+                        auto_share_retry::failed(&setup.data, &name, &version);
                         continue;
                     }
-                    None => generic_refusal_reason(&error, &setup.home),
                 },
             }
         };
+        auto_share_retry::settled(&setup.data, &name);
         let _lock = setup.lock()?;
         if let Some(mut manifest) = setup.adoptable_manifest()? {
+            // The person may have shared it, or chosen Keep only, since: then
+            // the refusal is stale and nothing is saved.
             if let Some(skill) = manifest
                 .master
                 .skills
                 .iter()
                 .find(|skill| skill.name == name)
+                .filter(|skill| wants_auto_share(&manifest, skill))
+                .filter(|_| !manifest.skill_share_undo.contains_key(&name))
             {
                 let version = super::held_skills::files_version(&skill.files);
                 manifest
@@ -367,7 +379,9 @@ fn disk_tree(root: &FileRoot, folder: &Path) -> Result<Option<BTreeMap<PathBuf, 
     let mut folders = vec![folder.to_owned()];
     while let Some(next) = folders.pop() {
         for child in root.children(&next)? {
-            match root.read(&child, false)? {
+            // A link is read as a link, never followed: the folder then
+            // holds something other than plain files.
+            match root.read(&child, true)? {
                 Snapshot::File { bytes, .. } => {
                     files.insert(child.strip_prefix(folder)?.to_owned(), bytes);
                 }
@@ -400,6 +414,34 @@ fn write_pending(manifest: &Manifest, path: &Path) -> bool {
             .pending
             .iter()
             .any(|pending| path.starts_with(&pending.path) || pending.path.starts_with(path))
+}
+
+/// What the Undo receipt check reads, as one digest: the receipts, the held
+/// files of their skills, and the folders on disk they name.
+fn receipt_state(root: &FileRoot, manifest: &Manifest) -> Result<String> {
+    let mut hash = Sha256::new();
+    hash.update(serde_json::to_vec(&manifest.skill_share_undo)?);
+    for (name, undo) in &manifest.skill_share_undo {
+        let held = manifest
+            .master
+            .skills
+            .iter()
+            .find(|skill| skill.name == *name)
+            .map(|skill| super::held_skills::files_version(&skill.files));
+        hash.update(serde_json::to_vec(&held)?);
+        let folders = undo
+            .source_folder
+            .iter()
+            .chain(undo.added.values().flatten());
+        for folder in folders {
+            let tree = disk_tree(root, folder)
+                .ok()
+                .flatten()
+                .map(|tree| skill_tree_version(&tree));
+            hash.update(serde_json::to_vec(&(folder, tree))?);
+        }
+    }
+    Ok(format!("{:x}", hash.finalize()))
 }
 
 impl Setup {
@@ -784,8 +826,13 @@ impl Setup {
             .and_then(|folders| folders.first())
             .cloned()
             .context("the skill has no personal tool location")?;
+        let source_tree = match root.read(&source_folder, true)? {
+            Snapshot::Directory { .. } => disk_tree(&root, &source_folder)?,
+            Snapshot::Absent => bail!("the skill's original folder is gone"),
+            _ => None,
+        };
         let source_tree_version = skill_tree_version(
-            &disk_tree(&root, &source_folder)?.context("the skill's original folder is gone")?,
+            &source_tree.ok_or_else(|| anyhow!("{name} stays where it is: {HOLDS_A_LINK}"))?,
         );
         let mut listing = Listing::default();
         let mut operations = Vec::new();
@@ -906,6 +953,30 @@ impl Setup {
             return Ok(());
         };
         let root = self.home_files()?;
+        // Each check renders every kept receipt: skip it while nothing it
+        // reads changed since the last one.
+        let state = receipt_state(&root, &manifest)?;
+        if auto_share_retry::receipts_unchanged(&self.data, &state) {
+            return Ok(());
+        }
+        match self.prune_receipts(&root, &mut manifest, render_skills) {
+            Ok(()) => {
+                auto_share_retry::receipts_checked(&self.data, receipt_state(&root, &manifest)?);
+                Ok(())
+            }
+            Err(error) => {
+                auto_share_retry::receipt_check_failed(&self.data, &state);
+                Err(error)
+            }
+        }
+    }
+
+    fn prune_receipts(
+        &self,
+        root: &FileRoot,
+        manifest: &mut Manifest,
+        render_skills: &impl Fn(&str, &SkillPackages) -> Result<SkillFiles>,
+    ) -> Result<()> {
         let mut stale = Vec::new();
         for (name, undo) in &manifest.skill_share_undo {
             let Some(skill) = manifest
@@ -918,7 +989,7 @@ impl Setup {
                 continue;
             };
             let source = match &undo.source_folder {
-                Some(folder) => disk_tree(&root, folder)?,
+                Some(folder) => disk_tree(root, folder)?,
                 None => None,
             };
             if undo.source_version.as_deref()
@@ -945,7 +1016,7 @@ impl Setup {
                     .context("the skill renderer returned no package")?
                     .files;
                 for folder in folders {
-                    if disk_tree(&root, folder)?.as_ref() != Some(&expected) {
+                    if disk_tree(root, folder)?.as_ref() != Some(&expected) {
                         changed = true;
                         break;
                     }
@@ -962,7 +1033,7 @@ impl Setup {
             for name in stale {
                 manifest.skill_share_undo.remove(&name);
             }
-            self.save(&manifest)?;
+            self.save(manifest)?;
         }
         Ok(())
     }
@@ -1047,6 +1118,7 @@ impl Setup {
             let target_id = delivered.pop().context("the skill's tool is unknown")?;
             manifest.skill_keep_only.insert(name.to_owned());
             manifest.skill_share_reasons.remove(name);
+            manifest.skill_share_reason_versions.remove(name);
             manifest.extension_paths.clear();
             self.save(&manifest)?;
             return Ok(target_id);
@@ -1160,6 +1232,7 @@ impl Setup {
         manifest.skill_share_undo.remove(name);
         manifest.skill_keep_only.insert(name.to_owned());
         manifest.skill_share_reasons.remove(name);
+        manifest.skill_share_reason_versions.remove(name);
         manifest.extension_paths.clear();
         self.save(&manifest)?;
         Ok(undo.source_tool)
@@ -2242,32 +2315,26 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn ux_skill_45_a_refusal_with_no_fixed_reason_is_saved_until_the_skill_changes() {
+    fn ux_skill_45_a_link_in_the_skill_is_a_lasting_reason_until_the_skill_changes() {
         let f = Fixture::new();
         write(&f, &[(".codex/skills/codex-only/SKILL.md", SKILL)]);
         adopt(&f);
-        // A link inside the original folder: no fixed reason covers it.
         std::os::unix::fs::symlink(
             f.setup.home.join(".codex/skills/codex-only/SKILL.md"),
             f.setup.home.join(".codex/skills/codex-only/linked.md"),
         )
         .unwrap();
-        let renders = Cell::new(0);
-        let render = |target: &str, skills: &SkillPackages| {
-            renders.set(renders.get() + 1);
-            fixture_skill_renderer(target, skills)
-        };
-        auto_share_unreasoned_skills(&f.setup, vec!["codex-only".into()], render).unwrap();
+        auto_share_unreasoned_skills(&f.setup, vec!["codex-only".into()], fixture_skill_renderer)
+            .unwrap();
         let manifest = f.setup.load_if_present().unwrap().unwrap();
-        let reason = manifest.skill_share_reasons.get("codex-only").unwrap();
-        assert!(
-            reason.starts_with("Wenlan left this skill where it is: ")
-                && reason.ends_with(". It tries again when the skill changes."),
-            "{reason}"
-        );
-        assert!(
-            !reason.contains(&f.setup.home.display().to_string()),
-            "{reason}"
+        assert_eq!(
+            manifest
+                .skill_share_reasons
+                .get("codex-only")
+                .map(String::as_str),
+            Some(
+                "Wenlan left this skill where it is because it contains a link to another file or folder."
+            )
         );
         assert!(!f.setup.home.join(".agents/skills/codex-only").exists());
 
@@ -2302,11 +2369,90 @@ mod tests {
     }
 
     #[test]
+    fn ux_skill_45_a_one_off_failure_saves_no_reason_and_waits_before_trying_again() {
+        let f = Fixture::new();
+        write(&f, &[(".codex/skills/codex-only/SKILL.md", SKILL)]);
+        adopt(&f);
+        // The folder went away between the sync and the share: a passing
+        // cause, not one to show on the tile until the skill changes.
+        fs::rename(
+            f.setup.home.join(".codex/skills/codex-only"),
+            f.setup.home.join(".codex/aside"),
+        )
+        .unwrap();
+        auto_share_unreasoned_skills(&f.setup, vec!["codex-only".into()], fixture_skill_renderer)
+            .unwrap();
+        let manifest = f.setup.load_if_present().unwrap().unwrap();
+        assert!(
+            manifest.skill_share_reasons.is_empty(),
+            "{:?}",
+            manifest.skill_share_reasons
+        );
+        let skill = manifest
+            .master
+            .skills
+            .iter()
+            .find(|skill| skill.name == "codex-only")
+            .unwrap();
+        let version = super::super::held_skills::files_version(&skill.files);
+        assert!(auto_share_retry::waiting(
+            &f.setup.data,
+            "codex-only",
+            &version
+        ));
+        assert!(!super::super::held_skills::still_trying(
+            &f.setup.data,
+            &manifest,
+            "codex-only"
+        ));
+    }
+
+    #[test]
+    fn ux_skill_45_saved_reasons_hold_no_path_command_or_tool_name() {
+        let stays = [
+            "its folder name is not plain ASCII, so its case cannot be checked safely",
+            "a file in it may contain credentials",
+            "another tool has a different skill with this name for Codex",
+            "Codex has its own skill with this name that Wenlan does not manage",
+            "its name in Codex matches another path in the setup by case",
+            "Codex already has a different skill with this name",
+            "Wenlan still keeps a restore copy for this name in Codex",
+            "your other tools already have their own copy of it, which Wenlan left alone",
+            "your other tools keep their skills inside a Git checkout. Run `wenlan rules share` to see and approve those copies",
+            HOLDS_A_LINK,
+        ];
+        for stay in stays {
+            let error = anyhow!("solo stays where it is: {stay}");
+            let reason = lasting_refusal_reason(&error).unwrap_or_else(|| panic!("{stay}"));
+            for banned in ["`", "~/", "/", "Codex", "wenlan "] {
+                assert!(!reason.contains(banned), "{reason}");
+            }
+        }
+        for one_off in [
+            "solo stays where it is: it changed since the last sync. Run `wenlan rules sync` first",
+            "solo stays where it is: a setup write is pending in Codex",
+            "solo stays where it is: it could not be converted for Codex",
+            "Sharing stopped. Run `wenlan rules sync` to roll back the copies",
+            "~/.codex/skills/solo/SKILL.md changed while sharing. Run `wenlan rules sync` to roll back the copies",
+            "Permission denied (os error 13)",
+            "the skill's original folder is gone",
+        ] {
+            assert_eq!(
+                lasting_refusal_reason(&anyhow!("{one_off}")),
+                None,
+                "{one_off}"
+            );
+        }
+    }
+
+    #[test]
     fn ux_skill_45_a_renderer_that_cannot_run_saves_no_reason() {
         let f = Fixture::new();
         write(&f, &[(".codex/skills/codex-only/SKILL.md", SKILL)]);
         adopt(&f);
+        let renders = Cell::new(0);
         let render = |_: &str, _: &SkillPackages| -> Result<SkillFiles> {
+            renders.set(renders.get() + 1);
             anyhow::bail!("the renderer is not installed")
         };
         auto_share_unreasoned_skills(&f.setup, vec!["codex-only".into()], render).unwrap();
@@ -2316,6 +2462,33 @@ mod tests {
             "{:?}",
             manifest.skill_share_reasons
         );
+        // The next poll waits instead of starting the renderer again.
+        let tried = renders.get();
+        assert!(tried > 0);
+        auto_share_unreasoned_skills(&f.setup, vec!["codex-only".into()], render).unwrap();
+        assert_eq!(renders.get(), tried, "retried without a wait");
+
+        // After a retry fails too, the tile no longer promises the next sync.
+        let version = super::super::held_skills::files_version(
+            &manifest
+                .master
+                .skills
+                .iter()
+                .find(|skill| skill.name == "codex-only")
+                .unwrap()
+                .files,
+        );
+        assert!(!super::super::held_skills::still_trying(
+            &f.setup.data,
+            &manifest,
+            "codex-only"
+        ));
+        auto_share_retry::failed(&f.setup.data, "codex-only", &version);
+        assert!(super::super::held_skills::still_trying(
+            &f.setup.data,
+            &manifest,
+            "codex-only"
+        ));
     }
 
     #[test]

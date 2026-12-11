@@ -60,6 +60,7 @@ use crate::rulesync_registry::{
 use crate::rulesync_shared_answers::{self, Answer};
 use crate::state::SharedState;
 
+mod auto_share_retry;
 mod displaced;
 mod held_skills;
 pub(crate) use held_skills::{held_for_team, TeamHeld};
@@ -16416,6 +16417,40 @@ mod tests {
             "{:?}",
             f.setup.load().unwrap().unwrap().skill_share_reasons
         );
+        assert!(f
+            .setup
+            .load()
+            .unwrap()
+            .unwrap()
+            .skill_share_undo
+            .contains_key("solo"));
+
+        // The background sync runs every poll: with nothing changed, the
+        // next one renders nothing, not even to check the kept Undo.
+        let renders = std::cell::Cell::new(0);
+        let counted = |target: &str, skills: &SkillPackages| {
+            renders.set(renders.get() + 1);
+            fixture_skill_renderer(target, skills)
+        };
+        auto_share_after_sync_in(&f.setup, counted).unwrap();
+        auto_share_after_sync_in(&f.setup, counted).unwrap();
+        assert_eq!(renders.get(), 0);
+
+        // A changed copy is checked again, and its Undo goes.
+        fs::write(
+            f.setup.home.join(".agents/skills/solo/SKILL.md"),
+            "---\nname: solo\n---\nChanged in place.\n",
+        )
+        .unwrap();
+        auto_share_after_sync_in(&f.setup, counted).unwrap();
+        assert!(renders.get() > 0);
+        assert!(!f
+            .setup
+            .load()
+            .unwrap()
+            .unwrap()
+            .skill_share_undo
+            .contains_key("solo"));
     }
 
     #[test]

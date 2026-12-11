@@ -667,6 +667,25 @@ pub(super) const NOT_IN_EVERY_TOOL: &str =
 /// A one-tool skill with no reason to stay: the next sync shares it.
 pub(super) const SHARED_ON_NEXT_SYNC: &str = "Will be shared to every tool on the next sync.";
 
+/// A one-tool skill whose automatic share keeps failing for a passing cause:
+/// the next sync is no promise, and nothing about the skill is to blame.
+pub(super) const STILL_TRYING: &str =
+    "Wenlan could not copy it to every tool yet. It will try again.";
+
+/// Whether Wenlan's own share of this skill failed often enough in a row that
+/// [`SHARED_ON_NEXT_SYNC`] would mislead.
+pub(super) fn still_trying(data: &Path, manifest: &super::Manifest, name: &str) -> bool {
+    manifest
+        .master
+        .skills
+        .iter()
+        .find(|skill| skill.name == name)
+        .is_some_and(|skill| {
+            super::auto_share_retry::failures(data, name, &files_version(&skill.files))
+                >= super::auto_share_retry::STILL_TRYING_AFTER
+        })
+}
+
 /// The person's skills as a team share reads them.
 pub(crate) struct TeamHeld {
     /// Every skill the person holds, by name: where it is used and its
@@ -749,6 +768,10 @@ fn gather_with(with_disk: bool) -> anyhow::Result<(Vec<HeldSkill>, Vec<String>, 
                         .map(|tool| format!("You chose to keep this skill only in {tool}."));
                 } else if let Some(reason) = manifest.skill_share_reasons.get(&summary.name) {
                     summary.reason = Some(reason.clone());
+                } else if summary.reason.as_deref() == Some(SHARED_ON_NEXT_SYNC)
+                    && still_trying(&setup.data, manifest, &summary.name)
+                {
+                    summary.reason = Some(STILL_TRYING.into());
                 }
             }
             for (skill, summary) in held.iter_mut().zip(summaries) {
