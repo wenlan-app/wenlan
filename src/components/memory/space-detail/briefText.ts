@@ -83,7 +83,8 @@ const LEAD = `(?:\\b(?:${LEAD_WORDS})\\s+)?`;
  */
 const LABEL_ITEM =
   "(?:\\bPRs?\\s*#?\\d+(?:(?:\\s*,\\s*(?:and\\s+)?|\\s+and\\s+|\\s*&\\s*)#?\\d+)*\\b|\\bPR\\s+[A-Z]\\b|\\b(?:[Ii]ssues?|[Pp]ull\\s+[Rr]equests?)\\s*#\\d+|#\\d{2,}\\b)";
-const LABEL_RUN = `${LABEL_ITEM}(?:(?:\\s*,\\s*(?:and\\s+)?|\\s+and\\s+|\\s*&\\s*)${LABEL_ITEM})*`;
+/** "PR #798 and more" is one run: "and more" only points at further references. */
+const LABEL_RUN = `${LABEL_ITEM}(?:(?:\\s*,\\s*(?:and\\s+)?|\\s+and\\s+|\\s*&\\s*)${LABEL_ITEM})*(?:\\s+and\\s+(?:more|others)\\b)?`;
 const LABEL_RE = new RegExp(`${LEAD}${LABEL_RUN}`, "g");
 const LABEL_RUN_RE = new RegExp(LABEL_RUN, "g");
 const KEYWORD_RE = new RegExp(

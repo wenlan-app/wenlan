@@ -166,8 +166,9 @@ const LEAD: &str = r"(?:\b(?:[Bb]uilt\s+on|[Ss]ee|[Aa]t|[Ii]n|[Oo]n|[Tt]o|[Vv]ia
 const LABEL_ITEM: &str = r"(?:\bPRs?\s*#?[0-9]+(?:(?:\s*,\s*(?:and\s+)?|\s+and\s+|\s*&\s*)#?[0-9]+)*\b|\bPR\s+[A-Z]\b|\b(?:[Ii]ssues?|[Pp]ull\s+[Rr]equests?)\s*#[0-9]+|#[0-9]{2,}\b)";
 const LABEL_SEP: &str = r"(?:\s*,\s*(?:and\s+)?|\s+and\s+|\s*&\s*)";
 
+/// "PR #798 and more" is one run: "and more" only points at further references.
 fn label_run() -> String {
-    format!("{LABEL_ITEM}(?:{LABEL_SEP}{LABEL_ITEM})*")
+    format!(r"{LABEL_ITEM}(?:{LABEL_SEP}{LABEL_ITEM})*(?:\s+and\s+(?:more|others)\b)?")
 }
 
 static LABEL_REF: LazyLock<Regex> = LazyLock::new(|| re(&format!("{LEAD}{}", label_run())));
