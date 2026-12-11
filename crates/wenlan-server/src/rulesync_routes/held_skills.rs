@@ -616,9 +616,9 @@ fn place_on_disk_at(
         skill.shared = !managed.is_empty() && delivered.len() == managed.len();
         if !skill.shared && !managed.is_empty() {
             skill.reason = Some(if delivered.is_empty() {
-                "No enabled tool folder holds this skill yet. Run `wenlan skills list --json` to see which tools have it.".into()
+                NOT_IN_ANY_TOOL.into()
             } else {
-                "This skill is not in every enabled tool's folder. Run `wenlan skills list --json` to see which tools have it.".into()
+                NOT_IN_EVERY_TOOL.into()
             });
             if let HeldSkillScope::Tools { tools } = &skill.scope {
                 if tools.len() == 1 {
@@ -630,10 +630,7 @@ fn place_on_disk_at(
                             .map(|target| target.tool.display_name().to_owned())
                     });
                     if skill.only_tool_id.is_some() {
-                        skill.reason = Some(
-                            "No reason was recorded for keeping this skill in only one tool."
-                                .into(),
-                        );
+                        skill.reason = Some(SHARED_ON_NEXT_SYNC.into());
                     }
                 }
             }
@@ -645,6 +642,16 @@ fn place_on_disk_at(
     }
     managed.iter().map(|target| (*target).to_owned()).collect()
 }
+
+/// Why a skill meant for every tool is not in every tool's folder. Plain
+/// words that fit the app, the terminal and an AI tool; the terminal adds its
+/// own command.
+pub(super) const NOT_IN_ANY_TOOL: &str =
+    "This skill is not in any AI tool's folder yet. Syncing your tools copies it there.";
+pub(super) const NOT_IN_EVERY_TOOL: &str =
+    "This skill is not in every AI tool's folder yet. Syncing your tools copies it to the rest.";
+/// A one-tool skill with no reason to stay: the next sync shares it.
+pub(super) const SHARED_ON_NEXT_SYNC: &str = "Will be shared to every tool on the next sync.";
 
 fn gather_with(with_disk: bool) -> anyhow::Result<(Vec<HeldSkill>, Vec<String>)> {
     // Read-only: no entry recovery, so a read never removes a pending file.
@@ -735,30 +742,25 @@ pub(super) async fn list(headers: HeaderMap) -> Result<Json<HeldSkillsList>, Ser
                 crate::rulesync_routes::unreasoned_unshared_skill_names().map_err(|error| {
                     ServerError::Internal(format!("could not read skill share state: {error:#}"))
                 })?;
-            let mut receipts = Vec::new();
-            for name in crate::rulesync_routes::pending_skill_share_names().map_err(|error| {
+            let names = crate::rulesync_routes::pending_skill_share_names().map_err(|error| {
                 ServerError::Internal(format!("could not read skill share state: {error:#}"))
-            })? {
+            })?;
+            let receipts = each_receipt(names, |name| {
                 let tools = crate::rulesync_routes::skill_holders(std::slice::from_ref(&name))
                     .remove(&name)
                     .unwrap_or_default();
                 let source = crate::rulesync_routes::skill_share_source_tool(&name)
-                    .map_err(|error| {
-                        ServerError::Internal(format!(
-                            "could not read skill share state: {error:#}"
-                        ))
-                    })?
-                    .ok_or_else(|| {
-                        ServerError::Internal("the skill share has no undo source".into())
-                    })?;
-                receipts.push(crate::skill_registry_routes::auto_share_receipt(
+                    .map_err(|error| format!("{error:#}"))?
+                    .ok_or_else(|| "the skill share has no undo source".to_owned())?;
+                crate::skill_registry_routes::auto_share_receipt(
                     name,
                     tools,
                     source,
                     enrolled.len(),
                     None,
-                )?);
-            }
+                )
+                .map_err(|error| error.to_string())
+            });
             Ok::<_, ServerError>(receipts)
         })
         .await
@@ -775,6 +777,24 @@ pub(super) async fn list(headers: HeaderMap) -> Result<Json<HeldSkillsList>, Ser
         auto_shared,
         &BTreeMap::new(),
     )))
+}
+
+/// One Undo receipt per name. A receipt that cannot be read is logged and
+/// left out; the others still show.
+fn each_receipt(
+    names: Vec<String>,
+    mut receipt: impl FnMut(String) -> Result<HeldSkillsAutoShare, String>,
+) -> Vec<HeldSkillsAutoShare> {
+    names
+        .into_iter()
+        .filter_map(|name| {
+            receipt(name.clone())
+                .inspect_err(|error| {
+                    tracing::warn!(skill = %name, error, "skill share Undo receipt could not be read");
+                })
+                .ok()
+        })
+        .collect()
 }
 
 fn receipts_or_empty(

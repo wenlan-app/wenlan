@@ -405,6 +405,28 @@ fn ux_skill_42_a_failed_share_receipt_read_does_not_fail_the_skills_list() {
     assert!(list.auto_shared.is_empty());
 }
 
+#[test]
+fn ux_skill_42_one_unreadable_share_receipt_leaves_the_other_undo_receipts() {
+    let receipts = each_receipt(vec!["broken".into(), "solo".into()], |name| {
+        if name == "broken" {
+            return Err("the skill share has no undo source".into());
+        }
+        Ok(HeldSkillsAutoShare {
+            name,
+            tools: vec!["Claude Code".into(), "Codex".into()],
+            only_tool_id: "claudecode".into(),
+            only_tool: "Claude Code".into(),
+            complete: true,
+            reason: None,
+        })
+    });
+    let names: Vec<_> = receipts
+        .iter()
+        .map(|receipt| receipt.name.as_str())
+        .collect();
+    assert_eq!(names, ["solo"]);
+}
+
 fn author_hash(files: &[SkillFile]) -> String {
     let mut sorted: Vec<&SkillFile> = files.iter().collect();
     sorted.sort_by(|a, b| a.path.cmp(&b.path));
@@ -1002,26 +1024,20 @@ fn held_skills_say_which_managed_tools_hold_each_one_on_disk() {
         skills[2].only_tool_id, None,
         "Every scope has no keep-only source"
     );
-    assert!(skills[2]
-        .reason
-        .as_deref()
-        .unwrap()
-        .contains("not in every enabled tool's folder"));
+    assert_eq!(skills[2].reason.as_deref(), Some(NOT_IN_EVERY_TOOL));
     assert_eq!(skills[4].only_tool_id.as_deref(), Some("claudecode"));
     assert_eq!(skills[4].only_tool.as_deref(), Some("Claude Code"));
-    assert!(skills[4]
-        .reason
-        .as_deref()
-        .unwrap()
-        .contains("No reason was recorded"));
-    assert!(skills[1].reason.is_some());
-    assert!(skills[3].reason.is_some());
-    for skill in [&skills[1], &skills[3]] {
-        assert!(skill
-            .reason
-            .as_deref()
-            .unwrap()
-            .contains("Run `wenlan skills list --json` to see which tools have it."));
+    assert_eq!(
+        skills[4].reason.as_deref(),
+        Some("Will be shared to every tool on the next sync.")
+    );
+    assert_eq!(skills[1].reason.as_deref(), Some(NOT_IN_EVERY_TOOL));
+    assert_eq!(skills[3].reason.as_deref(), Some(NOT_IN_ANY_TOOL));
+    // Plain reasons for every surface: no command, no app, no contradiction.
+    for skill in &skills[1..5] {
+        let reason = skill.reason.as_deref().unwrap();
+        assert!(!reason.contains("wenlan "), "{reason}");
+        assert!(!reason.contains("Wenlan app"), "{reason}");
     }
     assert_eq!(skills.iter().filter(|skill| skill.shared).count(), 1);
 }
