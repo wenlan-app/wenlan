@@ -82,7 +82,8 @@ fn ux_skill_12_skills_list_reads_the_held_skills() {
 #[test]
 fn ux_skill_12_skills_list_json_keeps_registry_and_held_fields() {
     let mut registry: serde_json::Value = serde_json::from_str(&installed()).unwrap();
-    // A registry entry that did not pass is absent from the readable held set.
+    // A registry entry that did not pass is absent from the readable held set
+    // but stays in the piped list.
     let mut registry_only = registry["skills"][0].clone();
     registry_only["name"] = json!("awaiting-check");
     registry_only["verdict"] = json!("warn");
@@ -106,12 +107,20 @@ fn ux_skill_12_skills_list_json_keeps_registry_and_held_fields() {
             assert_eq!(&skill[key], expected, "legacy field {key}");
         }
     }
-    assert_eq!(value["skills"].as_array().unwrap().len(), 1);
     assert_eq!(value["sharedCount"], 1);
     assert_eq!(skill["store"], "registry");
     assert_eq!(skill["scope"]["kind"], "all");
     assert_eq!(skill["heldScope"]["kind"], "every");
     assert_eq!(skill["shared"], true);
+    assert_eq!(skill["held"], true);
+    // The entry that did not pass keeps its row with its registry fields.
+    let rows = value["skills"].as_array().unwrap();
+    assert_eq!(rows.len(), 2);
+    let waiting = &rows[1];
+    for (key, expected) in registry["skills"][1].as_object().unwrap() {
+        assert_eq!(&waiting[key], expected, "registry field {key}");
+    }
+    assert_eq!(waiting["held"], false);
     assert_eq!(
         received.try_recv().unwrap().0,
         "GET /api/rules/personal/skills"

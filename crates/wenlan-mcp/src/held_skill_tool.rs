@@ -91,12 +91,12 @@ fn refusal_text(error: WenlanError) -> &'static str {
 fn share_receipt_notice(receipt: &wenlan_types::held_skills::HeldSkillsAutoShare) -> String {
     if receipt.complete {
         format!(
-            "Now in every tool: {}. Undo in Wenlan or run `wenlan skills undo-share {}` in your own terminal.",
+            "Now in every tool: {}. To undo, the person runs `wenlan skills undo-share {}` in their own terminal.",
             receipt.name, receipt.name
         )
     } else {
         format!(
-            "Only reached some tools: {}. {}Run `wenlan skills list --json` to see which tools have it. Undo in Wenlan or run `wenlan skills undo-share {}` in your own terminal.",
+            "Only reached some tools: {}. {}Run `wenlan skills list --json` to see which tools have it. To undo, the person runs `wenlan skills undo-share {}` in their own terminal.",
             receipt.name,
             receipt
                 .reason
@@ -218,6 +218,19 @@ mod tests {
         assert!(notice.contains("Only reached some tools: example."));
         assert!(notice.contains("Codex could not be reached. Run `wenlan skills list --json`"));
         assert!(notice.contains("wenlan skills undo-share example"));
+        assert!(!notice.contains("Undo in Wenlan"), "{notice}");
+        let complete = share_receipt_notice(&wenlan_types::held_skills::HeldSkillsAutoShare {
+            name: "example".into(),
+            tools: vec!["Claude Code".into(), "Codex".into()],
+            only_tool_id: "claudecode".into(),
+            only_tool: "Claude Code".into(),
+            complete: true,
+            reason: None,
+        });
+        assert_eq!(
+            complete,
+            "Now in every tool: example. To undo, the person runs `wenlan skills undo-share example` in their own terminal."
+        );
     }
 
     #[test]

@@ -194,6 +194,7 @@ pub async fn run_skills(
             require_undo_share_terminal(
                 std::io::stdin().is_terminal(),
                 std::io::stdout().is_terminal(),
+                &format!("wenlan skills undo-share {}", one_line(&name)),
             )?;
             let undone = personal_skill_client(client)?
                 .undo_skill_share(&name)
@@ -207,6 +208,7 @@ pub async fn run_skills(
             require_undo_share_terminal(
                 std::io::stdin().is_terminal(),
                 std::io::stdout().is_terminal(),
+                &format!("wenlan skills share {}", one_line(name.trim())),
             )?;
             let shared = personal_skill_client(client)?
                 .share_skill(name.trim())
@@ -328,10 +330,16 @@ fn personal_skill_client(client: &WenlanClient) -> Result<WenlanClient> {
     WenlanClient::for_local_rules()
 }
 
-fn require_undo_share_terminal(stdin_is_terminal: bool, stdout_is_terminal: bool) -> Result<()> {
+/// Only the person changes a skill's sharing; the refusal names the exact
+/// command to run in their own terminal.
+fn require_undo_share_terminal(
+    stdin_is_terminal: bool,
+    stdout_is_terminal: bool,
+    command: &str,
+) -> Result<()> {
     ensure!(
         stdin_is_terminal && stdout_is_terminal,
-        "Only you can change a skill's sharing. Run this command in your own terminal, or use the Wenlan app."
+        "Only you can change a skill's sharing. Run `{command}` in your own terminal."
     );
     Ok(())
 }
@@ -347,6 +355,11 @@ fn skill_share_result_for_a_person(
     )
 }
 
+/// The held list for a pipe, with each installed registry entry's fields on
+/// its row. `scope` is always the registry scope (absent on a row the registry
+/// does not hold) and `heldScope` the held one, so the key means one thing in
+/// every row. A registry entry missing from the held list (one that did not
+/// pass its check, for example) keeps its row, marked `held: false`.
 fn held_skills_json(held: &HeldSkillsList, installed: &InstalledSkillsResponse) -> Result<String> {
     let mut result = serde_json::to_value(held)?;
     let rows = result["skills"]
@@ -358,21 +371,37 @@ fn held_skills_json(held: &HeldSkillsList, installed: &InstalledSkillsResponse) 
         .map(|row| (row.skill.name.as_str(), row))
         .collect();
     for row in rows.iter_mut() {
-        let Some(installed) = row["name"].as_str().and_then(|name| registry.remove(name)) else {
+        let name = row["name"].as_str().map(str::to_owned);
+        let fields = row.as_object_mut().context("expected a held skill")?;
+        if let Some(scope) = fields.remove("scope") {
+            fields.insert("heldScope".into(), scope);
+        }
+        fields.insert("held".into(), true.into());
+        let Some(installed) = name.as_deref().and_then(|name| registry.remove(name)) else {
             continue;
         };
-        let fields = row.as_object_mut().context("expected a held skill")?;
         let legacy = serde_json::to_value(installed)?;
         for (key, value) in legacy.as_object().context("expected an installed skill")? {
             if let Some(held_value) = fields.insert(key.clone(), value.clone()) {
-                if held_value != *value {
-                    // Both stores describe scope and description. Keep the
+                if held_value != *value && key != "held" {
+                    // Both stores describe the description. Keep the
                     // registry's original keys for callers of older versions.
                     let alias = format!("held{}{}", key[..1].to_ascii_uppercase(), &key[1..]);
                     fields.insert(alias, held_value);
                 }
             }
         }
+    }
+    for installed in installed
+        .skills
+        .iter()
+        .filter(|row| registry.contains_key(row.skill.name.as_str()))
+    {
+        let mut row = serde_json::to_value(installed)?;
+        row.as_object_mut()
+            .context("expected an installed skill")?
+            .insert("held".into(), false.into());
+        rows.push(row);
     }
     terminal_json(&result)
 }
@@ -413,7 +442,41 @@ mod held_skills_json_tests {
         assert_eq!(skill["heldScope"]["kind"], "every");
         assert_eq!(skill["store"], "registry");
         assert_eq!(skill["shared"], true);
+        assert_eq!(skill["held"], true);
         assert_eq!(value["sharedCount"], 1);
+    }
+
+    #[test]
+    fn ux_skill_12_list_json_scope_is_the_registry_scope_in_every_row() {
+        let held: HeldSkillsList = serde_json::from_value(serde_json::json!({
+            "skills": [{
+                "name": "own", "store": "personal",
+                "scope": {"kind": "every"}, "files": [], "shared": true
+            }],
+            "tools": ["codexcli"], "sharedCount": 1
+        }))
+        .unwrap();
+        let installed: InstalledSkillsResponse = serde_json::from_value(serde_json::json!({
+            "skills": [{
+                "name": "waiting", "source": "o/r", "skillId": "waiting",
+                "repoPath": "skills/waiting", "commit": "c", "hash": "h",
+                "verdict": "warn", "scope": {"kind": "all"}, "description": "Notes",
+                "installedAt": 1, "updatedAt": 2, "additions": ""
+            }]
+        }))
+        .unwrap();
+        let value: serde_json::Value =
+            serde_json::from_str(&held_skills_json(&held, &installed).unwrap()).unwrap();
+        let rows = value["skills"].as_array().unwrap();
+        assert_eq!(rows.len(), 2, "{value}");
+        assert_eq!(rows[0]["name"], "own");
+        assert!(rows[0].get("scope").is_none(), "{value}");
+        assert_eq!(rows[0]["heldScope"]["kind"], "every");
+        assert_eq!(rows[0]["held"], true);
+        assert_eq!(rows[1]["name"], "waiting");
+        assert_eq!(rows[1]["scope"]["kind"], "all");
+        assert_eq!(rows[1]["verdict"], "warn");
+        assert_eq!(rows[1]["held"], false);
     }
 }
 
@@ -1155,6 +1218,14 @@ fn held_for_a_person(held: &HeldSkillsList, installed: Option<&InstalledSkillsRe
             .filter(|reason| !reason.trim().is_empty())
         {
             out.push_str(&format!("  {}\n", one_line(reason)));
+            // The daemon's reason fits every surface; the terminal adds its
+            // own way to copy a skill that is meant for every tool.
+            if !row.shared && matches!(row.scope, HeldSkillScope::Every) {
+                out.push_str(&format!(
+                    "  To copy it now: {}\n",
+                    wenlan_types::rulesync::SYNC_COMMAND
+                ));
+            }
         }
         if registry_row.is_some_and(|entry| !entry.additions.trim().is_empty()) {
             out.push_str("  with your additions\n");
@@ -2193,9 +2264,15 @@ mod tests {
                 .command,
             SkillsCmd::Share { name } if name == "example"
         ));
-        assert!(require_undo_share_terminal(false, true).is_err());
-        assert!(require_undo_share_terminal(true, false).is_err());
-        assert!(require_undo_share_terminal(true, true).is_ok());
+        let refused = require_undo_share_terminal(false, true, "wenlan skills share example")
+            .unwrap_err()
+            .to_string();
+        assert_eq!(
+            refused,
+            "Only you can change a skill's sharing. Run `wenlan skills share example` in your own terminal."
+        );
+        assert!(require_undo_share_terminal(true, false, "wenlan skills share example").is_err());
+        assert!(require_undo_share_terminal(true, true, "wenlan skills share example").is_ok());
         assert_eq!(
             skill_share_result_for_a_person(&wenlan_types::skill_registry::SkillShareResult {
                 name: "example".into(),
@@ -2217,9 +2294,20 @@ mod tests {
 
         let parsed = SkillsInput::try_parse_from(["skills", "undo-share", "example"]).unwrap();
         assert!(matches!(parsed.command, SkillsCmd::UndoShare { name } if name == "example"));
-        assert!(require_undo_share_terminal(false, true).is_err());
-        assert!(require_undo_share_terminal(true, false).is_err());
-        assert!(require_undo_share_terminal(true, true).is_ok());
+        let refused = require_undo_share_terminal(false, true, "wenlan skills undo-share example")
+            .unwrap_err()
+            .to_string();
+        assert!(
+            refused.contains("Run `wenlan skills undo-share example`"),
+            "{refused}"
+        );
+        assert!(!refused.contains("app"), "{refused}");
+        assert!(
+            require_undo_share_terminal(true, false, "wenlan skills undo-share example").is_err()
+        );
+        assert!(
+            require_undo_share_terminal(true, true, "wenlan skills undo-share example").is_ok()
+        );
         let held = HeldSkillsList {
             skills: vec![HeldSkillSummary {
                 name: "example".into(),
@@ -2258,6 +2346,27 @@ mod tests {
         assert!(held_for_a_person(&partial, None).contains(
             "Only reached some tools: example. Run `wenlan skills list --json` to see which tools have it."
         ));
+
+        // The daemon's plain reason is printed as is; the terminal adds its
+        // own command for a skill meant for every tool that is not in all.
+        partial.auto_shared.clear();
+        partial.skills[0].shared = false;
+        partial.skills[0].reason = Some(
+            "This skill is not in every AI tool's folder yet. Syncing your tools copies it to the rest."
+                .into(),
+        );
+        let text = held_for_a_person(&partial, None);
+        assert!(
+            text.contains(
+                "  This skill is not in every AI tool's folder yet. Syncing your tools copies it to the rest.\n  To copy it now: wenlan rules status --sync\n"
+            ),
+            "{text}"
+        );
+        partial.skills[0].scope = HeldSkillScope::Tools {
+            tools: vec!["claudecode".into()],
+        };
+        partial.skills[0].reason = Some("You chose to keep this skill only in Claude Code.".into());
+        assert!(!held_for_a_person(&partial, None).contains("To copy it now"));
     }
 
     #[test]
