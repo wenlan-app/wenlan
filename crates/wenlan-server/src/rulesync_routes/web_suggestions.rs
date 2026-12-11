@@ -2,8 +2,10 @@
 //! A web app's suggestions for the person's shared rules and saved skills.
 //!
 //! The owner's whole-library web connection may suggest a replacement for
-//! the shared rules or for one saved skill. Each suggestion becomes a card
-//! that waits for the person in the Wenlan app and never expires. This
+//! the shared rules or for one saved skill. A plain rules suggestion goes on
+//! by itself and the person is told after, with Undo (UX-SKILL-36); anything
+//! else becomes a card that waits for the person and never expires, and a
+//! newer suggestion for the same item replaces an older waiting one. This
 //! module keeps one record per item (`rules:shared`, `skill:<name>`) with
 //! the server's hash of the suggested text and the person's answer, so the
 //! app can tell whether its edit is still waiting, was taken, or was turned
@@ -39,7 +41,6 @@ pub(crate) const APP_HEADER: &str = "x-wenlan-web-app";
 const RECORDS_FILE: &str = "web-suggestions.json";
 const RULES_KEY: &str = "rules:shared";
 const SKILL_KEY_PREFIX: &str = "skill:";
-const MAX_PENDING_PER_APP: usize = 5;
 const MAX_CONTENT_BYTES: usize = 32 * 1024;
 const MAX_APP_NAME_CHARS: usize = 64;
 const HASH_CHARS: usize = 16;
@@ -67,10 +68,6 @@ impl WebRefusal {
     pub(crate) const SCOPE: Self =
         Self("This skill has a different copy for each tool. Change it in the Wenlan app.");
     const DECLINED: Self = Self("The person already declined this exact change.");
-    const WAITING: Self = Self("A suggestion for this is still waiting for the person.");
-    const TOO_MANY: Self = Self(
-        "This app already has 5 suggestions waiting for the person. Wait for answers before sending more.",
-    );
     const MARKERS: Self = Self(
         "The rules block needs exactly one begin marker line first and one end marker line last.",
     );
@@ -798,21 +795,24 @@ pub(super) fn suggest_on(
                     base_changed: existing.base_changed,
                     base_conflict: existing.base_conflict,
                     duplicate: true,
+                    told: None,
                 });
             }
-            WebSuggestionStatus::Pending => return Err(WebRefusal::WAITING.into()),
+            // A newer suggestion for the same item replaces the waiting one.
+            WebSuggestionStatus::Pending => {
+                if key == RULES_KEY {
+                    super::personal_rules::discard_plan(setup, &existing.card_id)?;
+                } else {
+                    crate::rulesync_registry::discard_web_skill(setup, &existing.card_id)?;
+                }
+            }
             _ if existing.declined(&hash) => return Err(WebRefusal::DECLINED.into()),
             _ => (),
         }
     }
-    let waiting = records
-        .values()
-        .filter(|record| record.status == WebSuggestionStatus::Pending && record.app == app)
-        .count();
-    if waiting >= MAX_PENDING_PER_APP {
-        return Err(WebRefusal::TOO_MANY.into());
-    }
 
+    let told: Option<String>;
+    let mut applied = false;
     let (card_id, base_changed, base_conflict, discard): (String, bool, bool, DiscardCard) =
         match checked {
             Checked::Rules {
@@ -833,6 +833,18 @@ pub(super) fn suggest_on(
                     inputs.generated,
                     &inputs.render,
                 )?;
+                // A plain change goes on by itself; otherwise it stays a card.
+                let outcome = setup.apply_ai_plan_blocking(
+                    &plan,
+                    Some(app),
+                    inputs.generated,
+                    &inputs.render,
+                )?;
+                told = Some(outcome.told());
+                applied = matches!(
+                    outcome,
+                    super::personal_rules::applied::AiPlanOutcome::Applied { .. }
+                );
                 (
                     plan.id,
                     base_changed,
@@ -863,6 +875,10 @@ pub(super) fn suggest_on(
                         WebRefusal::INVALID.into()
                     }
                 })?;
+                told = Some(format!(
+                    "This skill change waits for the person: they answer it on the Rules page or with `{}`.",
+                    wenlan_types::rulesync::TO_REVIEW_COMMAND
+                ));
                 (
                     id,
                     outcome.0,
@@ -876,11 +892,16 @@ pub(super) fn suggest_on(
         .get(&key)
         .map(Record::declined_after)
         .unwrap_or_default();
+    let status = if applied {
+        WebSuggestionStatus::Accepted
+    } else {
+        WebSuggestionStatus::Pending
+    };
     records.insert(
         key,
         Record {
             content_hash: hash.clone(),
-            status: WebSuggestionStatus::Pending,
+            status,
             app: app.to_owned(),
             base_version,
             card_id: card_id.clone(),
@@ -891,18 +912,25 @@ pub(super) fn suggest_on(
     );
     if let Err(error) = save(setup, &records, &seen) {
         // Without its record the card would answer nothing: take it back.
-        if let Err(undo) = discard(setup, &card_id) {
+        // A change that already went on stays, and Undo is still told.
+        let withdrawn = if applied {
+            Ok(())
+        } else {
+            discard(setup, &card_id)
+        };
+        if let Err(undo) = withdrawn {
             tracing::warn!(%undo, "[rules] could not withdraw an unrecorded web suggestion");
         }
         return Err(error);
     }
     Ok(WebSuggestResponse {
         content_hash: hash,
-        status: WebSuggestionStatus::Pending,
+        status,
         card_id,
         base_changed,
         base_conflict,
         duplicate: false,
+        told,
     })
 }
 

@@ -147,6 +147,10 @@ pub struct WebSuggestResponse {
     pub base_conflict: bool,
     /// The same suggestion was already waiting; nothing new was created.
     pub duplicate: bool,
+    /// One plain line on what happened: the change went on (status
+    /// `accepted`) and how to undo it, or why it waits for the person.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub told: Option<String>,
 }
 
 /// The rules every tool gets, and each tool's own lines, as they stand now.
@@ -253,6 +257,10 @@ pub struct PersonalRulePlan {
     /// applying replaces the newer lines.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub base_conflict: bool,
+    /// One plain line on what happened to a change an AI tool proposed:
+    /// that it went on and how to undo it, or why it waits for the person.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub told: Option<String>,
 }
 
 /// A tool a rule change leaves unchanged until the person reviews it.

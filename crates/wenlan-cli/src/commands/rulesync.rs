@@ -1660,6 +1660,10 @@ fn applied_result_line(line: &AppliedChangeLine) -> String {
             };
             format!("Wenlan stopped sending {rules} {were} your own words")
         }
+        (AppliedChangeKind::Changed, _) => format!(
+            "{} changed your rules",
+            line.by.as_deref().unwrap_or("An AI tool")
+        ),
     }
 }
 
@@ -1702,6 +1706,7 @@ fn undone_message(undone: &wenlan_types::rulesync::AppliedChangeUndone) -> Strin
         }
         _ if undone.waiting && undone.count == 1 => "Wenlan won't send this rule.\n".to_string(),
         _ if undone.waiting => format!("Wenlan won't send these {} rules.\n", undone.count),
+        AppliedChangeKind::Changed => "Put your rules back as they were.\n".to_string(),
         // Every line stayed: nothing was taken out, so it says nothing was.
         AppliedChangeKind::Added if undone.count == 0 => String::new(),
         AppliedChangeKind::Added => format!(
@@ -4240,6 +4245,7 @@ mod tests {
             id: "abc123".into(),
             kind,
             from: Default::default(),
+            by: None,
             count,
             at: 1,
             waiting,
@@ -4324,6 +4330,7 @@ mod tests {
                 id: "abc123".into(),
                 kind: AppliedChangeKind::Added,
                 from,
+                by: None,
                 count: 7,
                 at: 1,
                 waiting: false,
@@ -4512,6 +4519,7 @@ mod tests {
                 removes_heading: false,
                 base_changed: false,
                 base_conflict: false,
+                told: None,
             },
         };
         let skill = |can_update| RulesReviewContent::SkillUpdate {
@@ -4645,6 +4653,7 @@ mod tests {
             removes_heading: false,
             base_changed: false,
             base_conflict: false,
+            told: None,
         };
         let review = RulesReviewList {
             items: vec![RulesReviewItem {
@@ -4709,6 +4718,7 @@ mod tests {
                     removes_heading: false,
                     base_changed: false,
                     base_conflict: false,
+                    told: None,
                 },
             },
         };
@@ -5181,6 +5191,7 @@ mod tests {
             removes_heading: false,
             base_changed: false,
             base_conflict: false,
+            told: None,
         };
         let shown = personal_rule_plan(&plan);
         assert!(
@@ -5210,6 +5221,7 @@ mod tests {
             removes_heading: false,
             base_changed: false,
             base_conflict: false,
+            told: None,
         };
         let shown = personal_rule_plan(&plan);
         assert!(
@@ -5269,6 +5281,7 @@ mod tests {
             removes_heading: false,
             base_changed: false,
             base_conflict: false,
+            told: None,
         };
         let shown = personal_rule_plan(&plan);
         assert!(
@@ -5340,6 +5353,7 @@ mod tests {
             removes_heading: true,
             base_changed: false,
             base_conflict: false,
+            told: None,
         };
         assert_eq!(plan_choice(&plan), PlanChoice::DropHeading);
         let listed = review_for_a_person(&RulesReviewList {
@@ -5996,6 +6010,7 @@ mod tests {
             removes_heading: false,
             base_changed: false,
             base_conflict: false,
+            told: None,
         };
         let item = || RulesReviewItem {
             id: "p1".into(),

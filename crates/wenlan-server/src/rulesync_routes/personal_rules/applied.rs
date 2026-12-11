@@ -679,6 +679,10 @@ impl Setup {
             self.record_auto(undo)?;
             return Ok(done);
         }
+        if let AutoTarget::AiRules { before, .. } = change.target.clone() {
+            self.undo_ai_rules(&manifest, before.as_deref(), undo, generated, render)?;
+            return Ok(done);
+        }
         if let AutoTarget::ReadWhenNeeded { name } = change.target.clone() {
             ensure!(
                 change.op == AutoOp::Add,
@@ -904,6 +908,236 @@ pub(in crate::rulesync_routes) fn drop_merge_offers(setup: &Setup) -> Result<()>
     Ok(())
 }
 
+/// What happened to a change an AI tool proposed, once Wenlan has looked at it.
+#[derive(Debug)]
+pub(crate) enum AiPlanOutcome {
+    /// It went on. `id` names the change for Undo.
+    Applied { id: String, tools: Vec<String> },
+    /// It waits for the person, for this reason (one plain sentence).
+    Waits(&'static str),
+}
+
+impl AiPlanOutcome {
+    /// The one plain line the AI tool and the app are told.
+    pub(crate) fn told(&self) -> String {
+        let command = wenlan_types::rulesync::TO_REVIEW_COMMAND;
+        match self {
+            Self::Applied { id, tools } => {
+                let n = tools.len();
+                format!(
+                    "Changed your rules in {n} tool{}. The person can undo it on the Rules page or with `{command} {id} undo`.",
+                    if n == 1 { "" } else { "s" },
+                )
+            }
+            Self::Waits(why) => format!(
+                "This waits for the person: {why} They can answer it on the Rules page or with `{command}`."
+            ),
+        }
+    }
+}
+
+/// A hash of the texts a plan would leave, so a change the person undid is
+/// not applied again.
+fn ai_change_hash(plan: &PersonalRulePlan) -> String {
+    let mut digest = Sha256::new();
+    for change in &plan.changes {
+        digest.update(format!("{:?}\u{0}{}\u{0}", change.layer, change.after));
+    }
+    hex::encode(digest.finalize())[..16].to_owned()
+}
+
+/// The lines a change put in (or, when it only took lines out, the lines it
+/// took out), for the result line.
+fn changed_lines(plan: &PersonalRulePlan) -> Vec<String> {
+    let mut added = Vec::new();
+    let mut removed = Vec::new();
+    for change in &plan.changes {
+        let mut before: Vec<&str> = change.before.lines().collect();
+        for line in change.after.lines().filter(|line| !line.trim().is_empty()) {
+            match before.iter().position(|old| *old == line) {
+                Some(at) => {
+                    before.remove(at);
+                }
+                None => added.push(line.trim().to_owned()),
+            }
+        }
+        removed.extend(
+            before
+                .into_iter()
+                .filter(|line| !line.trim().is_empty())
+                .map(|line| line.trim().to_owned()),
+        );
+    }
+    if added.is_empty() {
+        added = removed;
+    }
+    if added.is_empty() {
+        added.push("Your rules were put in a new order.".into());
+    }
+    added
+}
+
+fn auto_line_of(text: String) -> AutoLine {
+    AutoLine {
+        text,
+        wenlan_worded: false,
+        person_made: false,
+        page_id: None,
+        line: 0,
+        source_text: String::new(),
+        rule_id: None,
+        memory_ids: Vec::new(),
+        session_ids: Vec::new(),
+    }
+}
+
+impl Setup {
+    /// Apply the plan an AI tool just proposed (held under `plan.id`) when
+    /// nothing in it needs the person (UX-SKILL-36, UX-CHAT-19): Wenlan puts
+    /// it on, records it as its own and tells the person after, with Undo.
+    /// Otherwise the plan stays as the card it was, and the reason is given.
+    /// A key-looking line never gets here: building the plan refuses it.
+    pub(crate) fn apply_ai_plan_blocking(
+        &self,
+        plan: &PersonalRulePlan,
+        app: Option<&str>,
+        generated: &crate::skill_grow::ToolFileLines,
+        render: &impl Fn(&str, &str) -> Result<SkillFiles>,
+    ) -> Result<AiPlanOutcome> {
+        if !matches!(
+            crate::security::bind_scope_from_env(),
+            crate::security::BindScope::Unset | crate::security::BindScope::Loopback
+        ) {
+            return Ok(AiPlanOutcome::Waits("Wenlan listens beyond this computer."));
+        }
+        if plan.base_conflict {
+            return Ok(AiPlanOutcome::Waits(
+                "it would replace newer lines Wenlan has.",
+            ));
+        }
+        if !plan.blocked_tools.is_empty()
+            || !plan.also_does.is_empty()
+            || !plan.skipped_tools.is_empty()
+        {
+            return Ok(AiPlanOutcome::Waits(
+                "a tool's rule file needs a review first.",
+            ));
+        }
+        let invisible = |text: &str| {
+            text.chars()
+                .filter(|ch| wenlan_core::skill_registry::is_invisible(*ch))
+                .count()
+        };
+        if plan
+            .changes
+            .iter()
+            .any(|change| invisible(&change.after) > invisible(&change.before))
+        {
+            return Ok(AiPlanOutcome::Waits("it holds text you could not see."));
+        }
+        let memory = format!("{}{}", rule_auto::AI_RULES_MEMORY, ai_change_hash(plan));
+        let _lock = self.lock()?;
+        let manifest = self.load_if_present()?.unwrap_or_else(empty_manifest);
+        if manifest.auto_undone.contains(&memory) {
+            return Ok(AiPlanOutcome::Waits("you undid this same change before."));
+        }
+        let mut held = find_plan(self, &plan.id, false)?;
+        let mut lines: Vec<AutoLine> = changed_lines(plan).into_iter().map(auto_line_of).collect();
+        lines[0].memory_ids = vec![memory];
+        let id = Uuid::new_v4().simple().to_string();
+        held.auto = Some(AutoUpdate {
+            by_wenlan: true,
+            record: Some(AutoChange {
+                id: id.clone(),
+                at: now(),
+                caller: AutoCaller::AiTool,
+                op: AutoOp::Add,
+                target: AutoTarget::AiRules {
+                    app: app.unwrap_or_default().to_owned(),
+                    before: manifest.personal_rule_history.last().cloned(),
+                },
+                lines,
+                state: AutoState::Applied,
+                skipped_tools: Vec::new(),
+            }),
+            undo: None,
+            undo_kept: BTreeSet::new(),
+        });
+        let result = self.commit_rule_plan(&held, generated, Answer::default(), render);
+        if matches!(&result, Err(error) if waits_for_review(error)) {
+            return Ok(AiPlanOutcome::Waits(
+                "a tool's rule file needs a review first.",
+            ));
+        }
+        self.settle_plan(&plan.id, true, result)?;
+        let mut tools = Vec::new();
+        for tool in plan
+            .changes
+            .iter()
+            .flat_map(|change| &change.affected_tools)
+        {
+            let name = tool_name(tool);
+            if !tools.contains(&name) {
+                tools.push(name);
+            }
+        }
+        Ok(AiPlanOutcome::Applied { id, tools })
+    }
+
+    /// Undo an AI tool's change: put back the rules as they were before it,
+    /// while that change is still the latest one.
+    fn undo_ai_rules(
+        &self,
+        manifest: &Manifest,
+        before: Option<&str>,
+        undo: AutoUpdate,
+        generated: &crate::skill_grow::ToolFileLines,
+        render: &impl Fn(&str, &str) -> Result<SkillFiles>,
+    ) -> Result<()> {
+        let history = &manifest.personal_rule_history;
+        let again = "Your rules changed again after this, so Undo would also lose those changes. Change them back by hand.";
+        let back = match before {
+            Some(before) => {
+                let at = history.iter().position(|id| id == before).context(again)?;
+                ensure!(at + 2 == history.len(), "{again}");
+                before.to_owned()
+            }
+            None => {
+                ensure!(history.len() == 2, "{again}");
+                history[0].clone()
+            }
+        };
+        let _lock = self.lock()?;
+        let manifest = self.load_if_present()?.unwrap_or_else(empty_manifest);
+        ensure!(manifest.personal_rule_history == *history, "{again}");
+        let version = read_version(self, &manifest, &back)?;
+        let edits = restore_edits(&manifest, &version)?;
+        let prepared = self.prepare_plan(
+            &manifest,
+            PlanEdits {
+                edits: &edits,
+                pages: None,
+                restore: Some(&version),
+                skip_also: false,
+                by_wenlan: false,
+            },
+            generated,
+            None,
+            render,
+        )?;
+        let plan = remember_plan(self, prepared, edits, Some(version), None, true)?;
+        let mut held = find_plan(self, &plan.id, false)?;
+        held.auto = Some(undo);
+        let answer = Answer {
+            with_also: true,
+            via: None,
+        };
+        let result = self.commit_rule_plan(&held, generated, answer, render);
+        self.settle_plan(&plan.id, false, result)?;
+        Ok(())
+    }
+}
+
 fn page_rule_of(line: &AutoLine) -> PageRule {
     PageRule {
         text: line.text.clone(),
@@ -926,6 +1160,9 @@ fn page_rule_of(line: &AutoLine) -> PageRule {
 }
 
 fn kind_of(change: &AutoChange) -> AppliedChangeKind {
+    if matches!(change.target, AutoTarget::AiRules { .. }) {
+        return AppliedChangeKind::Changed;
+    }
     match change.op {
         AutoOp::Add => AppliedChangeKind::Added,
         AutoOp::Remove => AppliedChangeKind::TakenOut,
@@ -946,6 +1183,10 @@ fn line_of(change: &AutoChange) -> AppliedChangeLine {
     AppliedChangeLine {
         id: change.id.clone(),
         kind: kind_of(change),
+        by: match &change.target {
+            AutoTarget::AiRules { app, .. } if !app.is_empty() => Some(app.clone()),
+            _ => None,
+        },
         from: from_of(change),
         count: change.lines.len(),
         at: change.at.max(0) as u64,

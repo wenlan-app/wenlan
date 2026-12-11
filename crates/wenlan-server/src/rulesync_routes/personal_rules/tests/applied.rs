@@ -1554,3 +1554,79 @@ fn ux_skill_54_a_full_lessons_rule_is_skipped_quietly() {
     );
     assert_eq!(outcomes[1], AutoOutcome::Nothing);
 }
+
+/// A change an AI tool proposes through `propose_personal_rules` goes on by
+/// itself and is told after, with the person's Undo (UX-CHAT-19).
+#[test]
+fn ux_chat_19_a_local_proposal_goes_on_by_itself_and_undo_puts_it_back() {
+    let f = adopted_fixture();
+    let before = shared(&f);
+    let plan = super::propose(
+        &f,
+        vec![wenlan_types::personal_rules::PersonalRuleEdit {
+            layer: wenlan_types::personal_rules::PersonalRuleLayer::Shared,
+            text: format!("{before}Say what you changed.\n"),
+            remove: false,
+        }],
+    );
+    let generated = crate::skill_grow::tfl(&[]);
+    let outcome = f
+        .setup
+        .apply_ai_plan_blocking(
+            &plan,
+            Some("claude-code"),
+            &generated,
+            &fixture_rule_renderer,
+        )
+        .unwrap();
+    let applied::AiPlanOutcome::Applied { id, tools } = &outcome else {
+        panic!("not applied: {outcome:?}");
+    };
+    assert!(!tools.is_empty());
+    let told = outcome.told();
+    assert!(told.starts_with("Changed your rules in "), "{told}");
+    assert!(
+        told.contains(&format!("wenlan rules review {id} undo")),
+        "{told}"
+    );
+    assert!(shared(&f).contains("Say what you changed."));
+    // The line is Wenlan's, recorded with the tool's own name, and no card waits.
+    let lines = applied::changes_of(&manifest(&f)).changes;
+    assert_eq!(lines[0].kind, AppliedChangeKind::Changed);
+    assert_eq!(lines[0].by.as_deref(), Some("claude-code"));
+    assert!(super::super::waiting_plan_ids(&f.setup).unwrap().is_empty());
+
+    // Undo is the person's, and puts the rules back as they were.
+    f.setup
+        .undo_applied_blocking(id, &generated, &fixture_rule_renderer)
+        .unwrap();
+    assert_eq!(shared(&f), before);
+    // A text that holds a hidden character waits for the person, and a
+    // newer one from the same tool replaces it instead of piling up.
+    for line in ["First\u{200b}.", "Second\u{200b}."] {
+        let plan = super::propose(
+            &f,
+            vec![wenlan_types::personal_rules::PersonalRuleEdit {
+                layer: wenlan_types::personal_rules::PersonalRuleLayer::Shared,
+                text: format!("{before}{line}\n"),
+                remove: false,
+            }],
+        );
+        let outcome = f
+            .setup
+            .apply_ai_plan_blocking(
+                &plan,
+                Some("claude-code"),
+                &generated,
+                &fixture_rule_renderer,
+            )
+            .unwrap();
+        assert!(
+            matches!(outcome, applied::AiPlanOutcome::Waits(_)),
+            "{outcome:?}"
+        );
+        assert!(outcome.told().starts_with("This waits for the person: "));
+    }
+    assert_eq!(shared(&f), before);
+    assert_eq!(super::super::waiting_plan_ids(&f.setup).unwrap().len(), 1);
+}
