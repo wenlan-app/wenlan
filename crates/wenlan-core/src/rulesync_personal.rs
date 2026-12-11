@@ -77,6 +77,9 @@ pub fn case_alias_in(directory: &Dir, name: &OsStr) -> io::Result<Option<OsStrin
     ))
 }
 
+/// The order of the team and project sections a wiki pull request commits
+/// to a repository, where no one's own rules are. In a member's checkout
+/// their own rules win instead (`rulesync_team_part::TEAM_RULES_LOSE_TO_OWN`).
 pub const RULE_PRECEDENCE: &str =
     "Rules are listed from broadest to most specific. When two disagree, follow the later one.";
 pub const LEGACY_RULE_PRECEDENCE: &str = "When instructions disagree, project rules come first, followed by team rules and personal rules.";

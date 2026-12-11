@@ -1369,8 +1369,9 @@ impl Job<'_> {
         for target in ["claudecode", "codexcli"] {
             let stage = rulesync_renderer::new_stage(&self.setup.data)?;
             let output = stage.path().join("output");
-            // Broadest first: personal, then project. The team-wide rules
-            // are in the person's own tool files already.
+            // Personal, then project; each project section says the
+            // person's own rules win. The team-wide rules are in the
+            // person's own tool files already.
             let project_root = stage.path().join("project");
             if !project.is_empty() {
                 rulesync_layers::stage(&project_root, "Project", project)?;
@@ -1668,7 +1669,18 @@ mod tests {
             let personal = output.find("Personal instruction.").unwrap();
             let project = output.find("Project rules for").unwrap();
             assert!(personal < project, "{file}: {output}");
-            assert!(output.contains("Rules are listed from broadest to most specific. When two disagree, follow the later one."));
+            // A member's own rule wins over the team's project rules.
+            assert!(
+                output.contains(
+                    "My own rules win when they disagree with these. When two of my \
+                     team's rules disagree, follow the later one."
+                ),
+                "{file}: {output}"
+            );
+            assert!(
+                !output.contains(rulesync_personal::RULE_PRECEDENCE),
+                "{file}: {output}"
+            );
             // The pinned renderer keeps Wenlan's markers, so the next sync
             // can still find and replace the project's block. The team-wide
             // layer no longer goes into checkouts (UX-RULE-SHARE-3): one block.
