@@ -265,7 +265,10 @@ fn shared_repeats<'a>(text: &'a str, shared: &str) -> Result<Vec<(&'a str, Optio
     let scoped_shared = scoped_shared_rule_lines(shared);
     let top_level = top_level_shared_rule_lines(shared);
     if top_level.is_empty() && scoped_shared.is_empty() {
-        return Ok(text.split_inclusive('\n').map(|line| (line, None)).collect());
+        return Ok(text
+            .split_inclusive('\n')
+            .map(|line| (line, None))
+            .collect());
     }
     let blocks = blocks(text)?;
     let ranges: Vec<_> = blocks.values().map(|block| block.range.clone()).collect();

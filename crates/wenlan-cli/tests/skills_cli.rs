@@ -88,7 +88,10 @@ fn ux_skill_12_skills_list_reads_the_held_skills() {
             );
         assert_eq!(
             asked(&received),
-            ["GET /api/rules/personal/skills", "GET /api/skills/registry/installed"]
+            [
+                "GET /api/rules/personal/skills",
+                "GET /api/skills/registry/installed"
+            ]
         );
     }
     let (base, _received) = spawn_stub(vec![
@@ -152,7 +155,10 @@ fn ux_skill_12_skills_list_json_keeps_registry_and_held_fields() {
     assert_eq!(waiting["held"], false);
     assert_eq!(
         asked(&received),
-        ["GET /api/rules/personal/skills", "GET /api/skills/registry/installed"]
+        [
+            "GET /api/rules/personal/skills",
+            "GET /api/skills/registry/installed"
+        ]
     );
 }
 
@@ -275,10 +281,7 @@ fn ux_skill_12_skills_show_prints_the_files_before_any_install() {
         .stdout(predicate::str::contains(
             "- ship  All Spaces, from this computer",
         ));
-    let (base, _received) = spawn_stub(vec![(
-        "GET /api/skills/registry/installed",
-        installed(),
-    )]);
+    let (base, _received) = spawn_stub(vec![("GET /api/skills/registry/installed", installed())]);
     cli(&base)
         .args(["skills", "show", "nope"])
         .assert()
@@ -316,7 +319,9 @@ fn skills_review_is_listed_and_needs_no_argument() {
         .write_stdin("y\n")
         .assert()
         .failure()
-        .stderr(predicate::str::contains("Run this command in your own terminal"));
+        .stderr(predicate::str::contains(
+            "Run this command in your own terminal",
+        ));
 }
 
 /// `--tool` and `--shared` only mean something with a proposal to accept.
@@ -370,7 +375,10 @@ fn ux_skill_13_install_import_and_remove_refuse_without_the_person_at_a_terminal
                 "only the person can install, take in or remove a skill",
             ))
             // The next step is the exact command, not the app.
-            .stderr(predicate::str::contains(format!("`wenlan {}`", args.join(" "))))
+            .stderr(predicate::str::contains(format!(
+                "`wenlan {}`",
+                args.join(" ")
+            )))
             .stderr(predicate::str::contains("app").not());
         cli(&base)
             .env("WENLAN_AGENT_NAME", "claude-code")

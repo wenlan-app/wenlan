@@ -3689,7 +3689,10 @@ mod tests {
                 "{refusal}"
             );
             // The next step is the command itself, never the app.
-            assert!(refusal.contains("`wenlan skills install o/r/notes`"), "{refusal}");
+            assert!(
+                refusal.contains("`wenlan skills install o/r/notes`"),
+                "{refusal}"
+            );
             assert!(!refusal.contains("app"), "{refusal}");
         }
     }

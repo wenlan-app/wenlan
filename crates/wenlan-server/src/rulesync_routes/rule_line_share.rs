@@ -471,10 +471,11 @@ fn keep_other_tools_copies(manifest: &mut Manifest, source: &str, lines: &[Strin
             continue;
         }
         let was = crate::rulesync_layers::repeated_shared_rule_keys(overlay, &before);
-        let kept: BTreeSet<String> = crate::rulesync_layers::repeated_shared_rule_keys(overlay, after)
-            .difference(&was)
-            .cloned()
-            .collect();
+        let kept: BTreeSet<String> =
+            crate::rulesync_layers::repeated_shared_rule_keys(overlay, after)
+                .difference(&was)
+                .cloned()
+                .collect();
         if !kept.is_empty() {
             manifest
                 .kept_shared_duplicates
@@ -1053,10 +1054,10 @@ mod tests {
         f.setup
             .change_shared(|manifest| {
                 manifest.master.shared = "One rule.\nSecond rule.\n".into();
-                manifest
-                    .master
-                    .overlays
-                    .insert("codexcli".into(), "Codex only.\n- Use pnpm, not npm.\n".into());
+                manifest.master.overlays.insert(
+                    "codexcli".into(),
+                    "Codex only.\n- Use pnpm, not npm.\n".into(),
+                );
             })
             .unwrap();
         f.sync_with("");
