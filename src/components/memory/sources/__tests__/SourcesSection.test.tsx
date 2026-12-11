@@ -291,7 +291,7 @@ describe("SourcesSection", () => {
         const row = await screen.findByTestId("sources-ai-memory-row");
         expect(row).toHaveTextContent("你的 AI 工具记得的事");
         expect(row).toHaveTextContent("关着 · 什么都不读");
-        expect(within(row).getByRole("button", { name: "打开「你的 AI 工具记得的事」" })).toHaveTextContent("打开");
+        expect(within(row).getByRole("button", { name: "开启「你的 AI 工具记得的事」" })).toHaveTextContent("开启");
       } finally {
         await i18n.changeLanguage("en");
       }
