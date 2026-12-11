@@ -26,12 +26,12 @@ use wenlan_core::rulesync_personal::credentials::{
 };
 use wenlan_core::rulesync_personal::{
     additional_personal_files, additional_targets, adoption_plan, adoption_token, adoption_tool,
-    check_delivery_paths, check_read_when_needed_name, check_skill_frontmatter, describe_change,
-    discover_adoption, fingerprint, line_changes, merge_rule_text, personal_target,
-    read_when_needed_body_from_file, read_when_needed_file, read_when_needed_path,
+    check_delivery_paths, check_read_when_needed_name, check_skill_frontmatter, cursor_rule_body,
+    describe_change, discover_adoption, fingerprint, line_changes, merge_rule_text,
+    personal_target, read_when_needed_body_from_file, read_when_needed_file, read_when_needed_path,
     stage_adopted_skill, system_home, verify_adoption_token, write_root_rule, DeliveryWorktrees,
     GlobalOutput, LineChange, LocalText, PersonalMaster, PersonalTarget, ReadWhenNeeded,
-    PERSONAL_TARGETS,
+    CURSOR_RULE_HEADER, PERSONAL_TARGETS,
 };
 use wenlan_core::rulesync_personal_files::{location_of, PersonalFeature};
 use wenlan_core::rulesync_renderer::{self, RenderSession};
@@ -76,6 +76,7 @@ mod rule_line_layers;
 mod rule_line_share;
 mod settings;
 mod share;
+
 mod share_rules;
 #[cfg(test)]
 mod skill_ai_tool_tests;
@@ -3354,8 +3355,16 @@ impl Setup {
             let actual = output
                 .remove(path)
                 .context("rulesync no longer renders the planned rules file")?;
+            let actual_text = std::str::from_utf8(&actual)?;
+            let compared = if target.id == "cursor" {
+                actual_text
+                    .strip_prefix(CURSOR_RULE_HEADER)
+                    .context("rulesync changed the Cursor MDC header")?
+            } else {
+                actual_text
+            };
             ensure!(
-                same_rule_lines(std::str::from_utf8(&actual)?, source),
+                same_rule_lines(compared, source),
                 "rulesync changed the lines in {}; adoption needs a fresh preview",
                 path.display()
             );
@@ -4955,6 +4964,7 @@ impl Setup {
             ),
             &mut result,
         )?;
+        self.migrate_legacy_cursor_rule(root, manifest, &mut result)?;
         if !checkouts.notice_codes.is_empty() {
             rulesync_layers::report_rejection(&mut result);
         }
@@ -5489,10 +5499,19 @@ impl Setup {
             let rendered = std::str::from_utf8(bytes)
                 .ok()
                 .map(|rendered| match text(&seen) {
-                    Ok(existing) if existing.contains("\r\n") => rendered
-                        .replace("\r\n", "\n")
-                        .replace('\n', "\r\n")
-                        .into_bytes(),
+                    Ok(existing) if existing.contains("\r\n") => {
+                        let body = if target == "cursor" {
+                            cursor_rule_body(rendered).unwrap_or(rendered)
+                        } else {
+                            rendered
+                        };
+                        let body = body.replace("\r\n", "\n").replace('\n', "\r\n");
+                        if target == "cursor" && cursor_rule_body(rendered).is_some() {
+                            format!("{CURSOR_RULE_HEADER}{body}").into_bytes()
+                        } else {
+                            body.into_bytes()
+                        }
+                    }
                     _ => bytes.clone(),
                 })
                 .unwrap_or_else(|| bytes.clone());
@@ -5533,6 +5552,99 @@ impl Setup {
         }
         if had_issues || !manifest.delivery_issues.is_empty() {
             self.save(manifest)?;
+        }
+        Ok(())
+    }
+
+    /// Earlier releases wrote Cursor's rules to `.cursor/AGENTS.md`. Establish
+    /// the new delivery first, then retire the old file by its exact receipt.
+    fn migrate_legacy_cursor_rule(
+        &self,
+        root: &FileRoot,
+        manifest: &mut Manifest,
+        result: &mut RulesSyncReport,
+    ) -> Result<()> {
+        let old_path = Path::new(".cursor/AGENTS.md");
+        let new_path = Path::new(".cursor/rules/wenlan.mdc");
+        if !manifest.delivered.contains_key(new_path) {
+            return Ok(());
+        }
+        let Some(legacy) = manifest.delivered.get(old_path) else {
+            return Ok(());
+        };
+        if !matches!(&legacy.kind, Kind::Rule { target, .. } if target == "cursor") {
+            return Ok(());
+        }
+
+        let Some(legacy) = manifest.delivered.get(old_path) else {
+            return Ok(());
+        };
+        let delivered_bytes = match &legacy.delivered {
+            Snapshot::File { bytes, .. } => bytes.clone(),
+            _ => return Ok(()),
+        };
+        let actual = match root.read(old_path, false) {
+            Ok(actual) => actual,
+            Err(error) => {
+                manifest.delivered.remove(old_path);
+                manifest.delivery_issues.remove(old_path);
+                result.block(
+                    Code::ReadFailed,
+                    format!("Left ~/.cursor/AGENTS.md because it could not be read ({error:#}); Cursor doesn't read it."),
+                );
+                self.save(manifest)?;
+                return Ok(());
+            }
+        };
+        match actual {
+            Snapshot::File { ref bytes, .. } if bytes == &delivered_bytes => {
+                let desired = manifest
+                    .backup
+                    .get(old_path)
+                    .cloned()
+                    .unwrap_or(Snapshot::Absent);
+                let outcomes = self.sync_batch(
+                    root,
+                    manifest,
+                    vec![Pending {
+                        path: old_path.to_owned(),
+                        seen: actual,
+                        desired,
+                        kind: None,
+                        allow_link: false,
+                    }],
+                    result,
+                )?;
+                if outcomes
+                    .iter()
+                    .any(|(_, status)| *status == ApplyOutcome::Applied)
+                {
+                    result.written.push(old_path.display().to_string());
+                }
+            }
+            Snapshot::File { .. } => {
+                manifest.delivered.remove(old_path);
+                manifest.delivery_issues.remove(old_path);
+                result.block(
+                    Code::UnverifiedRule,
+                    "Left ~/.cursor/AGENTS.md because it was edited; Cursor doesn't read it.",
+                );
+                self.save(manifest)?;
+            }
+            Snapshot::Absent => {
+                manifest.delivered.remove(old_path);
+                manifest.delivery_issues.remove(old_path);
+                self.save(manifest)?;
+            }
+            _ => {
+                manifest.delivered.remove(old_path);
+                manifest.delivery_issues.remove(old_path);
+                result.block(
+                    Code::RuleFileLinked,
+                    "Left ~/.cursor/AGENTS.md because it is not a regular file; Cursor doesn't read it.",
+                );
+                self.save(manifest)?;
+            }
         }
         Ok(())
     }
@@ -7208,9 +7320,15 @@ fn personal_rule_destination(
     rules: GlobalOutput,
     mut rendered: BTreeMap<PathBuf, Vec<u8>>,
 ) -> Result<BTreeMap<PathBuf, Vec<u8>>> {
-    let bytes = rendered
+    let mut bytes = rendered
         .remove(Path::new(rules.staged))
         .with_context(|| format!("rulesync did not render {}", rules.staged))?;
+    if rules.destination == ".cursor/rules/wenlan.mdc" {
+        let mut mdc = Vec::with_capacity(CURSOR_RULE_HEADER.len() + bytes.len());
+        mdc.extend_from_slice(CURSOR_RULE_HEADER.as_bytes());
+        mdc.append(&mut bytes);
+        bytes = mdc;
+    }
     Ok(BTreeMap::from([(rules.destination.into(), bytes)]))
 }
 
@@ -7880,12 +7998,17 @@ fn settle(manifest: &mut Manifest, operation: Pending) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn text(snapshot: &Snapshot) -> Result<&str> {
+pub(crate) fn raw_text(snapshot: &Snapshot) -> Result<&str> {
     match snapshot {
         Snapshot::Absent => Ok(""),
         Snapshot::File { bytes, .. } => Ok(std::str::from_utf8(bytes)?),
         _ => bail!("this file has no text to pull back"),
     }
+}
+
+pub(crate) fn text(snapshot: &Snapshot) -> Result<&str> {
+    let raw = raw_text(snapshot)?;
+    Ok(cursor_rule_body(raw).unwrap_or(raw))
 }
 
 /// The step for a change sync raises no card for.
@@ -8591,6 +8714,20 @@ fn inspect_rule(
         blocked.insert(path.to_owned(), (Code::RuleEncoding, "The rules file is missing or is not UTF-8. Restore it as a UTF-8 text file and sync again.".into()));
         return Ok(None);
     };
+    if matches!(&delivery.kind, Kind::Rule { target, .. } if target == "cursor")
+        && [baseline, &current].into_iter().any(|snapshot| {
+            !matches!(snapshot, Snapshot::File { bytes, .. } if bytes.starts_with(CURSOR_RULE_HEADER.as_bytes()))
+        })
+    {
+        blocked.insert(
+            path.to_owned(),
+            (
+                Code::RuleEncoding,
+                "The Cursor rules header changed. Restore the exact Wenlan header and sync again.".into(),
+            ),
+        );
+        return Ok(None);
+    }
     // The team part is Wenlan's (UX-RULE-SHARE-3), found by the exact text
     // it delivered. The person's lines after it are read as written above
     // it, so the normal own-edit flow sees them; a changed part is refused
@@ -10008,11 +10145,15 @@ mod tests {
                     &mut manifest,
                     &crate::skill_grow::tfl(&[]),
                     |target, text| {
-                        let path = personal_target(target).unwrap().rules.destination;
-                        Ok(BTreeMap::from([(
-                            PathBuf::from(path),
-                            format!("{pin_banner}{text}").into_bytes(),
-                        )]))
+                        let rules = personal_target(target).unwrap().rules;
+                        let path = rules.destination;
+                        let mut bytes = format!("{pin_banner}{text}").into_bytes();
+                        if path == ".cursor/rules/wenlan.mdc" {
+                            let mut mdc = CURSOR_RULE_HEADER.as_bytes().to_vec();
+                            mdc.append(&mut bytes);
+                            bytes = mdc;
+                        }
+                        Ok(BTreeMap::from([(PathBuf::from(path), bytes)]))
                     },
                     fixture_skill_renderer,
                 )
@@ -10140,8 +10281,14 @@ mod tests {
     }
 
     pub(super) fn fixture_rule_renderer(target: &str, source: &str) -> Result<SkillFiles> {
-        let path = personal_target(target).unwrap().rules.destination;
-        Ok(BTreeMap::from([(path.into(), source.as_bytes().to_vec())]))
+        let rules = personal_target(target).unwrap().rules;
+        let mut bytes = source.as_bytes().to_vec();
+        if rules.destination == ".cursor/rules/wenlan.mdc" {
+            let mut mdc = CURSOR_RULE_HEADER.as_bytes().to_vec();
+            mdc.append(&mut bytes);
+            bytes = mdc;
+        }
+        Ok(BTreeMap::from([(rules.destination.into(), bytes)]))
     }
 
     #[test]
@@ -12635,6 +12782,115 @@ mod tests {
         )
     }
 
+    #[test]
+    fn cursor_body_edits_are_promoted_but_header_edits_are_refused() {
+        let f = Fixture::new();
+        fs::create_dir(f.setup.home.join(".cursor")).unwrap();
+        let plan = f
+            .setup
+            .preview_adoption_using(fixture_rule_renderer, fixture_skill_renderer)
+            .unwrap();
+        f.setup
+            .adopt_using(&plan.token, fixture_rule_renderer, fixture_skill_renderer)
+            .unwrap();
+        let path = ".cursor/rules/wenlan.mdc";
+        let original = f.text(path);
+        assert!(original.starts_with(CURSOR_RULE_HEADER));
+        f.write(path, &format!("{original}Cursor-only preference.\n"));
+
+        let card = pullback_file(&f.sync_generated(&[]), path);
+        let accepted = review_file(&f, &card, PullbackAction::ToolOnly, None).unwrap();
+        assert!(accepted.blocked.is_empty(), "{accepted:?}");
+        let manifest = f.setup.load().unwrap().unwrap();
+        assert!(manifest.master.overlays["cursor"].contains("Cursor-only preference."));
+
+        let before = f.text(path);
+        f.write(
+            path,
+            &before.replacen("alwaysApply: true", "alwaysApply: false", 1),
+        );
+        let malformed = f.text(path);
+        let report = f.sync_generated(&[]);
+        assert!(
+            report
+                .blocked
+                .iter()
+                .any(|message| message.contains("Cursor rules header changed")),
+            "{report:?}"
+        );
+        assert_eq!(f.text(path), malformed);
+    }
+
+    #[test]
+    fn cursor_legacy_file_migration_requires_receipt_equality() {
+        for edited in [false, true] {
+            let f = Fixture::new();
+            fs::create_dir(f.setup.home.join(".cursor")).unwrap();
+            f.adopt_from_plan();
+            let root = f.setup.home_files().unwrap();
+            let new_path = Path::new(".cursor/rules/wenlan.mdc");
+            let old_path = Path::new(".cursor/AGENTS.md");
+            let original = Snapshot::file(b"Original user Cursor file.\n".to_vec());
+            let mut manifest = f.setup.load().unwrap().unwrap();
+            let mut legacy = manifest.delivered.get(new_path).unwrap().clone();
+            manifest
+                .backup
+                .insert(old_path.to_owned(), original.clone());
+            let reviewed_worktree = manifest.worktree_writes.values().next().unwrap().clone();
+            manifest
+                .worktree_writes
+                .insert(old_path.to_owned(), reviewed_worktree);
+            f.write(".cursor/AGENTS.md", "Legacy Cursor rules.\n");
+            legacy.delivered = root.read(old_path, false).unwrap();
+            legacy.observed = None;
+            manifest.delivered.insert(old_path.to_owned(), legacy);
+            if edited {
+                f.write(".cursor/AGENTS.md", "Edited old Cursor rules.\n");
+            }
+            let expected = root.read(old_path, false).unwrap();
+            let mut first_report = report("Checked the local tool setup");
+
+            f.setup
+                .migrate_legacy_cursor_rule(&root, &mut manifest, &mut first_report)
+                .unwrap();
+
+            assert!(manifest.delivered.contains_key(new_path));
+            assert!(matches!(
+                root.read(new_path, false).unwrap(),
+                Snapshot::File { .. }
+            ));
+            assert!(
+                !manifest.delivered.contains_key(old_path),
+                "{manifest:?} {first_report:?}"
+            );
+            if edited {
+                assert_eq!(root.read(old_path, false).unwrap(), expected);
+                assert!(first_report.blocked.iter().any(|message| {
+                    message.contains("Left ~/.cursor/AGENTS.md because it was edited")
+                        && message.contains("Cursor")
+                }));
+                let mut next_report = report("Checked the local tool setup");
+                f.setup
+                    .migrate_legacy_cursor_rule(&root, &mut manifest, &mut next_report)
+                    .unwrap();
+                assert!(next_report.blocked.is_empty(), "{next_report:?}");
+
+                let restore = f.setup.restore().unwrap();
+                assert!(
+                    !restore.blocked.is_empty(),
+                    "restore must preserve the edited old file"
+                );
+                assert_eq!(root.read(old_path, false).unwrap(), expected);
+                assert_eq!(manifest.backup.get(old_path), Some(&original));
+            } else {
+                assert_eq!(root.read(old_path, false).unwrap(), Snapshot::Absent);
+                let restore = f.setup.restore().unwrap();
+                assert!(restore.blocked.is_empty(), "{restore:?}");
+                assert_eq!(root.read(old_path, false).unwrap(), original);
+            }
+        }
+    }
+
     pub(super) fn accept_local_rule_additions(f: &Fixture, additions: &str) {
         accept_local_rule_file(f, &format!("{}{additions}", f.text(CODEX)));
     }
@@ -14567,7 +14823,7 @@ mod tests {
         let f = Fixture::new();
         let paths = [
             ".config/opencode/AGENTS.md",
-            ".cursor/AGENTS.md",
+            ".cursor/rules/wenlan.mdc",
             ".gemini/config/GEMINI.md",
         ];
         let original = format!("<!-- Generated setup -->\n\n{SHARED}");
@@ -15283,13 +15539,15 @@ mod tests {
             .unwrap();
         let old = f.setup.load().unwrap().unwrap();
 
-        let cursor = ".cursor/AGENTS.md";
-        let original_cursor = "Cursor only.\r\nNo final newline.";
+        let cursor = ".cursor/rules/wenlan.mdc";
+        fs::create_dir_all(f.setup.home.join(cursor).parent().unwrap()).unwrap();
+        let original_cursor_body = "Cursor only.\r\nNo final newline.";
+        let original_cursor = format!("{CURSOR_RULE_HEADER}{original_cursor_body}");
         let skill = ".cursor/skills/local/SKILL.md";
         let original_skill =
             "---\nname: local\ndescription: Cursor skill\nversion: '2.0'\n---\n\nOriginal body.\n";
         fs::create_dir_all(f.setup.home.join(skill).parent().unwrap()).unwrap();
-        f.write(cursor, original_cursor);
+        f.write(cursor, &original_cursor);
         f.write(skill, original_skill);
         let offer = f.sync_with("");
         assert!(offer
@@ -15324,7 +15582,7 @@ mod tests {
             .master
             .overlays
             .contains_key("cursor"));
-        f.write(cursor, original_cursor);
+        f.write(cursor, &original_cursor);
 
         let receipt = adopt(&preview()).unwrap();
         assert!(receipt
@@ -15337,7 +15595,7 @@ mod tests {
         assert_eq!(f.text(skill), original_skill);
         let extended = f.setup.load().unwrap().unwrap();
         assert_eq!(extended.master.overlays.len(), 3);
-        assert_eq!(extended.master.overlays["cursor"], original_cursor);
+        assert_eq!(extended.master.overlays["cursor"], original_cursor_body);
         for (path, backup) in &old.backup {
             assert_eq!(&extended.backup[path], backup);
             assert_eq!(
@@ -15355,6 +15613,11 @@ mod tests {
         f.write(
             cursor,
             &format!("{}\nCursor edit to keep.\n", f.text(cursor)),
+        );
+        assert!(
+            f.text(cursor).starts_with(CURSOR_RULE_HEADER),
+            "{}",
+            f.text(cursor)
         );
         let pending = f.sync_with("");
         let [card] = pending.proposals.as_slice() else {
@@ -15573,7 +15836,7 @@ mod tests {
     fn rulesync_added_tool_receives_saved_shared_rules_and_keeps_its_own_edits() {
         let f = Fixture::new();
         f.adopt_from_plan();
-        let cursor = ".cursor/AGENTS.md";
+        let cursor = ".cursor/rules/wenlan.mdc";
         let later_rule = "Read the rollout checklist before shipping.\n";
         let harness = format!("{SHARED}{later_rule}");
         f.write(".agents/AGENTS.md", &harness);
@@ -16113,7 +16376,7 @@ mod tests {
         share_step1e_skill(&f);
 
         fs::create_dir(f.setup.home.join(".cursor")).unwrap();
-        f.write(".cursor/AGENTS.md", "Cursor's rules.\n");
+        f.write(".cursor/rules/wenlan.mdc", "Cursor's rules.\n");
         let plan = f
             .setup
             .preview_adoption_using(fixture_rule_renderer, fixture_skill_renderer)
@@ -16328,7 +16591,7 @@ mod tests {
         let f = Fixture::new();
         fs::remove_dir_all(f.setup.home.join(".codex")).unwrap();
         fs::create_dir(f.setup.home.join(".cursor")).unwrap();
-        f.write(".cursor/AGENTS.md", "Cursor's rules.\n");
+        f.write(".cursor/rules/wenlan.mdc", "Cursor's rules.\n");
         f.adopt_from_plan();
         allow_fixture_tool_folders(&f);
         write_step1d_skill(&f, ".claude", "Saved skill.", "# Saved helper\n");
@@ -17038,7 +17301,7 @@ mod tests {
     #[test]
     fn rulesync_shares_the_edited_occurrence_of_a_repeated_rule() {
         let f = Fixture::new();
-        let cursor = ".cursor/AGENTS.md";
+        let cursor = ".cursor/rules/wenlan.mdc";
         fs::create_dir(f.setup.home.join(".cursor")).unwrap();
         f.write(cursor, &format!("{SHARED}One rule.\nKeep this local.\n"));
         f.adopt_from_plan();
@@ -19049,7 +19312,7 @@ mod tests {
         let codex = f.text(CODEX);
         f.adopt_from_plan();
         let before = f.setup.load().unwrap().unwrap();
-        let cursor = ".cursor/AGENTS.md";
+        let cursor = ".cursor/rules/wenlan.mdc";
         let folder = f.setup.home.join(".cursor/skills/example");
         let source = f.setup.home.join("library/example");
         let link = "../../library/example";
@@ -19130,7 +19393,7 @@ mod tests {
         let root = FileRoot::open_home(&f.setup.home).unwrap();
         let mut manifest = f.setup.load().unwrap().unwrap();
         let original_paths = manifest.backup.keys().cloned().collect::<Vec<_>>();
-        let cursor = ".cursor/AGENTS.md";
+        let cursor = ".cursor/rules/wenlan.mdc";
         let gemini = ".gemini/GEMINI.md";
         let muse = ".config/muse/AGENTS.md";
         let mut operations = Vec::new();
@@ -20196,7 +20459,7 @@ mod tests {
             assert_eq!(serde_json::to_value(parsed).unwrap(), key);
         }
         let earlier: PullbackCard = serde_json::from_value(serde_json::json!({
-            "id": "earlier", "files": [".cursor/AGENTS.md"], "diff": "", "reason": "Legacy sentence"
+            "id": "earlier", "files": [".cursor/rules/wenlan.mdc"], "diff": "", "reason": "Legacy sentence"
         }))
         .unwrap();
         assert_eq!(earlier.reason_code, None);

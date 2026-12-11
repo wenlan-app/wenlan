@@ -254,7 +254,7 @@ describe("personal rules setup in the section lists", () => {
   });
 
   it("UX-SKILL-19: puts pending cards only on Rules and marks their tool chip", async () => {
-    const file = ".cursor/AGENTS.md";
+    const file = ".cursor/rules/wenlan.mdc";
     const pending: RulesSetupStatus = {
       ...synced, in_sync: false,
       proposals: [{ id: "1", kind: "scope", files: [file], reason: "Kept for this tool. Share across tools?", diff: "-Old\n+New" }],
@@ -764,12 +764,12 @@ describe("rules every tool gets on the Rules page", () => {
 
   it("marks a waiting tool tile and its Space tile, and opens the matching review rows", async () => {
     active.mockResolvedValue([page("How I work — Wenlan", { space: "Wenlan" })]);
-    const card = { id: "r1", kind: "tool_edit" as const, files: [".cursor/AGENTS.md"], reason_code: "rule_changed", diff: "-Old\n+New" };
+    const card = { id: "r1", kind: "tool_edit" as const, files: [".cursor/rules/wenlan.mdc"], reason_code: "rule_changed", diff: "-Old\n+New" };
     vi.mocked(skillsFromLibraryEnabled).mockResolvedValue(true);
     vi.mocked(listSpaceRulesSuggestions).mockResolvedValue([{ space_id: "s1", space_name: "Wenlan", lines: [{ id: "l1", kind: "rule", text: "Thank the customer first", source_page_id: "source-page", source_page_title: "Replies", source_revision: 1, source_revision_at: 1, source_quote: "Thank the customer first" }] }]);
     vi.mocked(invoke).mockImplementation(async (command) => {
       if (command === "rules_setup_status") return { ...synced, tools: [{ id: "cursor", name: "Cursor", state: "needs_review", counts: { rules: 1, skills: 0, commands: 0, subagents: 0, mcp: 0 } }] };
-      if (command === "rules_setup_review_list") return { items: [{ id: "r1", kind: "tool_edit", card, answers: ["tool_only", "all_tools"] }], review_tools: { ".cursor/AGENTS.md": { id: "cursor", name: "Cursor" } } };
+      if (command === "rules_setup_review_list") return { items: [{ id: "r1", kind: "tool_edit", card, answers: ["tool_only", "all_tools"] }], review_tools: { ".cursor/rules/wenlan.mdc": { id: "cursor", name: "Cursor" } } };
       if (command === "rules_setup_personal_overview") return { shared: "# Rules\n\n- Shared rule.", tools: [{ tool: "cursor", text: "- Cursor rule." }] };
       if (command === "rules_setup_skill_updates") return [];
       return undefined;

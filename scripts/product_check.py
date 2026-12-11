@@ -229,7 +229,7 @@ def add_skill(s):
 
 def rule_files(s):
     out = []
-    for rel in (".claude/CLAUDE.md", ".codex/AGENTS.md", ".gemini/GEMINI.md", ".cursor/AGENTS.md",
+    for rel in (".claude/CLAUDE.md", ".codex/AGENTS.md", ".gemini/GEMINI.md", ".cursor/rules/wenlan.mdc",
                 ".config/opencode/AGENTS.md", ".copilot/copilot-instructions.md",
                 ".gemini/antigravity/GEMINI.md", ".muse/AGENTS.md"):
         p = os.path.join(s.home, rel)

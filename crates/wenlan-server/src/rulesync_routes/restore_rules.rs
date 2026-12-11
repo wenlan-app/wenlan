@@ -357,6 +357,9 @@ pub(super) fn restored_rule(manifest: &Manifest, path: &Path, seen: &Snapshot) -
         !matches!(original, Snapshot::Symlink { .. }),
         "Restoring the original link would remove rules added to this file."
     );
+    let original_raw = raw_text(original)?;
+    let has_cursor_header =
+        wenlan_core::rulesync_personal::cursor_rule_body(original_raw).is_some();
     let mut restored = text(original)?.to_owned();
     for line in authored.lines {
         if !restored.is_empty() && !restored.ends_with('\n') {
@@ -366,6 +369,9 @@ pub(super) fn restored_rule(manifest: &Manifest, path: &Path, seen: &Snapshot) -
             restored.push('\n');
         }
         restored.push_str(&line.text);
+    }
+    if has_cursor_header {
+        restored.insert_str(0, wenlan_core::rulesync_personal::CURSOR_RULE_HEADER);
     }
     let mode_from = if *original == Snapshot::Absent {
         seen

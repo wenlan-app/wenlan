@@ -1405,7 +1405,7 @@ mod tests {
             &[
                 (CLAUDE_RULES, CLAUDE_RULE),
                 (CODEX_RULES, "Read local notes.\n"),
-                (".cursor/AGENTS.md", "Prefer short edits.\n"),
+                (".cursor/rules/wenlan.mdc", "Prefer short edits.\n"),
                 (".claude/skills/glossary/SKILL.md", body),
                 (
                     ".cursor/skills/private/SKILL.md",
