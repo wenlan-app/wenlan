@@ -630,6 +630,18 @@ touch "$(dev "$root")/product-check.off"
 NIGHTLY_HOUR=03 run "$root" nightly >/dev/null 2>&1 || true
 /bin/sleep 1
 check "product-check.off turns it off" '[ ! -e "$root/state/product-check.log" ]'
+# A start that died before it was in its own session is tried again, three times.
+rm -f "$(dev "$root")/product-check.off"
+d="$(dev "$root")/product-check/$(date +%Y-%m-%d)"
+mkdir -p "$d"; echo 1 >"$d/tries"
+NIGHTLY_HOUR=03 run "$root" nightly >/dev/null 2>&1 || true
+for _ in 1 2 3 4 5 6 7 8 9 10; do [ -s "$root/state/product-check.log" ] && break; /bin/sleep 0.5; done
+check "a start that died is tried again" '[ -s "$root/state/product-check.log" ] && [ -e "$d/started" ] && [ "$(cat "$d/tries")" = 2 ]'
+rm -rf "$d" "$root/state/product-check.log"; mkdir -p "$d"; echo 3 >"$d/tries"
+NIGHTLY_HOUR=03 run "$root" nightly >/dev/null 2>&1 || true
+/bin/sleep 1
+check "a night stops trying after three starts" '[ ! -e "$root/state/product-check.log" ]'
+rm -rf "$d"; touch "$(dev "$root")/product-check.off"
 rm -f "$(dev "$root")/product-check.off" "$(dev "$root")/src/scripts/real-data-daemon.sh"
 NIGHTLY_HOUR=03 run "$root" nightly >/dev/null 2>&1 || true
 /bin/sleep 1
