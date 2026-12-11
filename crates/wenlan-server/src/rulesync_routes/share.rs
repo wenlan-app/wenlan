@@ -324,6 +324,11 @@ fn auto_share_refusal_reason(error: &str) -> Option<String> {
 pub(crate) const UNDO_NOT_FINISHED: &str = "This share could not be undone yet:";
 
 /// Why a copy of one of Wenlan's own skills is not shared like the person's.
+/// Why a name Wenlan holds more than one copy of, one of them in two or
+/// more tools, is not copied to every tool by itself: which copy wins is the
+/// person's call.
+pub(super) const DIFFERENT_COPIES_REASON: &str = "Not in every tool because two tools hold different copies of it. Use one copy in all tools from its tile.";
+
 pub(super) const WENLAN_OWN_SKILL_REASON: &str = "This is one of Wenlan's own skills. Wenlan adds it to an AI tool when you connect that tool to Wenlan, so it is not copied like your own skills.";
 
 /// A fixed refusal sentence, for a skill that reached some tools only.
@@ -380,7 +385,9 @@ pub(super) fn auto_share_unreasoned_skills(
         else {
             continue;
         };
-        if !wants_auto_share(&manifest, skill) {
+        let different_copies = has_different_copies(&manifest, &name);
+        if !(wants_auto_share(&manifest, skill) || different_copies && unsettled(&manifest, &name))
+        {
             continue;
         }
         let version = super::held_skills::files_version(&skill.files);
@@ -388,9 +395,15 @@ pub(super) fn auto_share_unreasoned_skills(
         if auto_share_retry::waiting(&setup.data, &name, &version) {
             continue;
         }
+        // A copy of the name sits in two or more tools and another copy
+        // elsewhere: which copy goes everywhere is the person's choice, so it
+        // is not shared by itself, and the tile says why instead of waiting
+        // for a sync.
         let refusal = if is_wenlan_owned_bundle_copy(skill) || is_wenlan_plugin_copy(skill) {
             auto_share_refusal_reason("wenlan managed bundle")
                 .expect("bundle refusal has a stable reason")
+        } else if different_copies {
+            DIFFERENT_COPIES_REASON.to_owned()
         } else {
             match setup.share_one_skill_by(&name, &render, ShareBy::Wenlan) {
                 Ok(_) => {
@@ -421,7 +434,10 @@ pub(super) fn auto_share_unreasoned_skills(
                 .skills
                 .iter()
                 .find(|skill| skill.name == name)
-                .filter(|skill| wants_auto_share(&manifest, skill))
+                .filter(|skill| {
+                    wants_auto_share(&manifest, skill)
+                        || has_different_copies(&manifest, &name) && unsettled(&manifest, &name)
+                })
                 .filter(|_| !manifest.skill_share_undo.contains_key(&name))
             {
                 let version = super::held_skills::files_version(&skill.files);
@@ -436,8 +452,9 @@ pub(super) fn auto_share_unreasoned_skills(
     Ok(())
 }
 
-/// Whether Wenlan may share this skill by itself now: it sits in one tool,
-/// the person did not choose Keep only, and no refusal is saved for it.
+/// Whether Wenlan may share this copy of a skill by itself now: it sits in one
+/// tool or in the shared skills folder, the person did not choose Keep only,
+/// and no refusal is saved for its name.
 fn wants_auto_share(
     manifest: &Manifest,
     skill: &wenlan_core::rulesync_adopt::AdoptedSkill,
@@ -446,6 +463,22 @@ fn wants_auto_share(
         && !manifest.skill_share_reasons.contains_key(&skill.name)
         // A skill in the shared skills folder is meant for every tool.
         && (skill.shared || skill.targets.len() == 1)
+}
+
+/// The person did not choose Keep only for the name, and no refusal is saved.
+fn unsettled(manifest: &Manifest, name: &str) -> bool {
+    !manifest.skill_keep_only.contains(name) && !manifest.skill_share_reasons.contains_key(name)
+}
+
+/// Wenlan holds more than one copy of the name, and one of them is in two or
+/// more tools: it is never shared by itself (see `DIFFERENT_COPIES_REASON`).
+fn has_different_copies(manifest: &Manifest, name: &str) -> bool {
+    let mut copies = manifest
+        .master
+        .skills
+        .iter()
+        .filter(|skill| skill.name == name);
+    copies.clone().count() >= 2 && copies.any(|skill| !skill.shared && skill.targets.len() >= 2)
 }
 
 /// Who asked for a one-skill share.
@@ -994,12 +1027,14 @@ impl Setup {
         let enrolled = self.share_targets(&manifest);
         // The copy to share from is one still on disk: after an Undo that
         // could not finish, the first tool on record may hold none.
+        // Every entry of the name is searched: the first may be a copy no
+        // tool holds any more.
         let mut source = None;
-        if let Some(skill) = manifest
+        'entries: for skill in manifest
             .master
             .skills
             .iter()
-            .find(|skill| skill.name == name)
+            .filter(|skill| skill.name == name)
         {
             for (tool, folders) in &skill.locations {
                 for folder in folders {
@@ -1010,11 +1045,8 @@ impl Setup {
                     };
                     if held {
                         source = Some((tool.clone(), folder.clone()));
-                        break;
+                        break 'entries;
                     }
-                }
-                if source.is_some() {
-                    break;
                 }
             }
         }
@@ -2850,6 +2882,64 @@ mod tests {
             )
         );
         assert!(manifest.skill_share_undo.contains_key("private"));
+    }
+
+    /// A name with one copy in a single tool and a different copy in two
+    /// tools is not copied by itself: which copy goes everywhere is the
+    /// person's call, and the tile says so instead of promising a sync.
+    #[test]
+    fn ux_skill_45_different_copies_in_two_tools_save_a_plain_reason() {
+        let f = Fixture::new();
+        let other = "---\nname: private\n---\nDifferent local text.\n";
+        fs::create_dir_all(f.setup.home.join(".cursor")).unwrap();
+        write(
+            &f,
+            &[
+                (".codex/skills/private/SKILL.md", SKILL),
+                (".claude/skills/private/SKILL.md", other),
+                (".cursor/skills/private/SKILL.md", other),
+            ],
+        );
+        adopt(&f);
+        // The setup holds the same copy for two tools as one entry, as a
+        // share that reached only some tools leaves it.
+        {
+            let _lock = f.setup.lock().unwrap();
+            let mut manifest = f.setup.load_if_present().unwrap().unwrap();
+            let cursor = manifest
+                .master
+                .skills
+                .iter()
+                .position(|skill| skill.name == "private" && skill.targets.contains("cursor"))
+                .unwrap();
+            let cursor = manifest.master.skills.remove(cursor);
+            let claude = manifest
+                .master
+                .skills
+                .iter_mut()
+                .find(|skill| skill.name == "private" && skill.targets.contains("claudecode"))
+                .unwrap();
+            claude.targets.extend(cursor.targets);
+            claude.locations.extend(cursor.locations);
+            f.setup.save(&manifest).unwrap();
+        }
+        auto_share_unreasoned_skills(&f.setup, vec!["private".into()], fixture_skill_renderer)
+            .unwrap();
+        let manifest = f.setup.load_if_present().unwrap().unwrap();
+        assert_eq!(
+            manifest
+                .skill_share_reasons
+                .get("private")
+                .map(String::as_str),
+            Some(DIFFERENT_COPIES_REASON)
+        );
+        assert_eq!(
+            fs::read_to_string(f.setup.home.join(".codex/skills/private/SKILL.md")).unwrap(),
+            SKILL
+        );
+        for banned in ["`", "/", "Codex", "wenlan "] {
+            assert!(!DIFFERENT_COPIES_REASON.contains(banned));
+        }
     }
 
     /// A tool's plugin copy of Wenlan's own skill is the same skill Wenlan
