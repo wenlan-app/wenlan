@@ -128,6 +128,7 @@ case "\$1" in
     case "\$2" in
       origin/main) cat "$st/main_sha" ;;
       HEAD) cat "\$dir/.git/HEAD" ;;
+      --verify) echo "\${4%%^*}00000000" ;;
       --git-common-dir) if [ -f "\$dir/.foreign" ]; then echo /elsewhere/.git; else echo "$root/home/.wenlan-dev/src/.git"; fi ;;
     esac ;;
   checkout)
@@ -612,7 +613,9 @@ check "the product check does not start in the day" '[ ! -e "$root/state/product
 NIGHTLY_HOUR=03 run "$root" nightly >/dev/null 2>&1 || true
 for _ in 1 2 3 4 5 6 7 8 9 10; do [ -s "$root/state/product-check.log" ] && break; /bin/sleep 0.5; done
 check "the product check starts at night on main's build" \
-  'grep -q -- "--fresh --your-setup --bin $(dev "$root")/builds/current --out $(dev "$root")/product-check/" "$root/state/product-check.log" && grep -q -- "--publish" "$root/state/product-check.log"'
+  'grep -q -- "--fresh --your-setup --bin $(dev "$root")/builds/current --out $(dev "$root")/product-check/" "$root/state/product-check.log" && grep -q -- "--publish --sha " "$root/state/product-check.log"'
+check "the product check runs from its own copy of main's scripts" \
+  '[ -f "$(ls -d "$(dev "$root")"/product-check/*/ | head -1)check/scripts/product-check.sh" ]'
 NIGHTLY_HOUR=04 run "$root" update >/dev/null 2>&1 || true
 /bin/sleep 1
 check "the product check runs once a night" '[ "$(wc -l <"$root/state/product-check.log")" -eq 1 ]'

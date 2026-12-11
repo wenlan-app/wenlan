@@ -41,8 +41,8 @@ def decide(statuses, now, hours=30):
     if age > hours:
         return False, ("The nightly product check did not run: the last result is %.0f hours old (%s: %s)."
                        % (age, last["created_at"], desc))
-    if "not run:" in desc:
-        return False, "The nightly product check ran but could not check every setup (%s)." % desc
+    if "not run:" in desc or "nothing was checked" in desc or last.get("state") == "failure":
+        return False, "The nightly product check ran but could not check everything (%s)." % desc
     return True, "The nightly product check ran %.0f hours ago: %s." % (age, desc)
 
 

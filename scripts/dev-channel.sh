@@ -1158,7 +1158,7 @@ cmd_previews() {
 # own so it outlives the watcher's run. WENLAN_DEV_NIGHTLY_HOUR (for tests)
 # replaces the clock's hour.
 cmd_nightly() {
-  local hour day out bin embed
+  local hour day out bin embed build sha f
   [[ -f $DEV_ROOT/product-check.off ]] && return 0
   hour="${WENLAN_DEV_NIGHTLY_HOUR:-$(date +%H)}"
   hour=$((10#$hour))
@@ -1168,16 +1168,26 @@ cmd_nightly() {
   [[ -e $out ]] && return 0
   bin="$BUILDS/current"
   [[ -x $bin/wenlan-server && -f $SRC/scripts/product-check.sh ]] || { say "nightly: no main build or check script yet"; return 0; }
+  # The commit of the build being checked: the source tree may already be on a
+  # newer main that did not build.
+  build=$(link_name current)
+  sha=$(git -C "$SRC" rev-parse --verify --quiet "$build^{commit}" 2>/dev/null || true)
+  [[ -n $sha ]] || { say "nightly: cannot tell which commit $build is"; return 0; }
   embed="$DATA_ROOT/memorydb/fastembed_cache"
-  mkdir -p "$out"
+  mkdir -p "$out/check/scripts"
+  # The check runs from its own copy of main's scripts, so the watcher's next
+  # checkout can't change them halfway through the night.
+  for f in product-check.sh product_check.py product_check_catches.json real-data-copy.sh real-data-daemon.sh; do
+    cp "$SRC/scripts/$f" "$out/check/scripts/$f" 2>/dev/null || true
+  done
   say "nightly: product check started ($out)"
   nohup /usr/bin/python3 -c 'import os, sys
 try:
     os.setsid()
 except OSError:
     pass
-os.execv(sys.argv[1], sys.argv[1:])' /bin/bash "$SRC/scripts/product-check.sh" --fresh --your-setup \
-    --bin "$bin" --out "$out" --embed-cache "$embed" --publish >"$out/nightly.log" 2>&1 &
+os.execv(sys.argv[1], sys.argv[1:])' /bin/bash "$out/check/scripts/product-check.sh" --fresh --your-setup \
+    --bin "$bin" --out "$out" --embed-cache "$embed" --publish --sha "$sha" >"$out/nightly.log" 2>&1 &
   # Old nights past two weeks are removed; the Wenlan page keeps the latest.
   find "$DEV_ROOT/product-check" -mindepth 1 -maxdepth 1 -type d -mtime +14 -exec rm -rf {} + 2>/dev/null || true
 }

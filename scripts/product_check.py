@@ -83,6 +83,8 @@ class Setup(object):
                 elif line.startswith("unset "):
                     self.env.pop(line.split()[1], None)
         self.home = self.env["HOME"]
+        # The copy's own folder: everything the journeys write must stay inside it.
+        self.root = os.path.realpath(os.path.dirname(os.path.abspath(env_file)))
         bindir = self.env.get("WENLAN_BIN", "")
         self.cli = os.path.join(bindir, "wenlan") if bindir else "wenlan"
         if not (self.home and os.path.isdir(self.home)):
@@ -90,6 +92,14 @@ class Setup(object):
         real = os.path.realpath(os.path.expanduser("~"))
         if os.path.realpath(self.home) == real:
             raise SystemExit("refusing: %s is the real home folder" % self.home)
+
+    def guard(self, path):
+        """Refuses a write whose real place, links followed, is outside the copy."""
+        real = os.path.realpath(path)
+        if not (real == self.root or real.startswith(self.root + os.sep)):
+            raise RuntimeError("refused to write %s: it leads outside the copy, to %s"
+                               % (os.path.relpath(path, self.home), real))
+        return path
 
     def cli_json(self, *args):
         out = subprocess.run([self.cli] + list(args) + ["--format", "json"], env=self.env,
@@ -169,7 +179,7 @@ def add_rule(s):
     line = "- %s rule %d: say which file a fact came from." % (PROBE, int(time.time()))
     before = {t["id"]: t["counts"]["rules"] for t in tools}
     asks_before = len(s.review_items())
-    with open(path, "a") as f:
+    with open(s.guard(path), "a") as f:
         f.write("\n" + line + "\n")
     after, err = s.status(sync=True)
     got = {t["id"]: t["counts"]["rules"] for t in s.managed(after)}
@@ -192,8 +202,9 @@ def add_skill(s):
         return UNCHECKED, "Needs Claude Code and one more tool set up.", []
     name = "%s-%d" % (PROBE, int(time.time()))
     folder = os.path.join(s.home, CLAUDE_SKILLS, name)
+    s.guard(os.path.dirname(folder))
     os.makedirs(folder)
-    with open(os.path.join(folder, "SKILL.md"), "w") as f:
+    with open(s.guard(os.path.join(folder, "SKILL.md")), "w") as f:
         f.write("---\nname: %s\ndescription: Probe skill. Use only when asked for %s.\n---\n"
                 "Say that the probe skill ran.\n" % (name, name))
     before = {t["id"]: t["counts"]["skills"] for t in tools}
@@ -232,7 +243,7 @@ def edit_rule(s):
     path = os.path.join(s.home, CLAUDE_RULES)
     new = line.replace("say which file", "always say which file")
     text = open(path).read()
-    with open(path, "w") as f:
+    with open(s.guard(path), "w") as f:
         f.write(text.replace(line, new))
     asks_before = {i.get("id") for i in s.review_items()}
     _, err = s.status(sync=True)
@@ -279,7 +290,7 @@ def differ_skill(s):
     name = sorted(same)[0]
     target = sorted(same[name])[0]
     asks_before = {i.get("id") for i in s.review_items()}
-    with open(target, "a") as f:
+    with open(s.guard(target), "a") as f:
         f.write("\nOne more line added by the product check.\n")
     _, err = s.status(sync=True)
     others = [p for p in same[name] if p != target]
@@ -402,13 +413,71 @@ JOURNEYS = {
 }
 # Read-only looks first, then the steps that change the setup.
 # asks and who_set_it run last, so they also see what the probes above made Wenlan ask or record.
+def links_outside(home, root):
+    """Links under home whose real place is outside root: (link, real target)."""
+    root = os.path.realpath(root)
+    found = []
+    for dirpath, dirnames, filenames in os.walk(home):
+        for name in dirnames + filenames:
+            full = os.path.join(dirpath, name)
+            if os.path.islink(full):
+                real = os.path.realpath(full)
+                if not (real == root or real.startswith(root + os.sep)):
+                    found.append((full, real))
+    return found
+
+
+def contain(args):
+    """Replaces each link in the copy that leads outside it with a copy of what it
+    points at (read only from the real place), so no journey or sync can write
+    through it. A missing target loses its link. Exit 1 if any is left."""
+    import shutil
+    home = os.path.join(args.root, "ai-tools", "home")
+    budget = args.max_mb * 1024 * 1024
+    done = 0
+    for _ in range(5):  # a copied folder can hold links of its own
+        found = links_outside(home, args.root)
+        if not found:
+            break
+        for link, real in found:
+            if not os.path.lexists(link):
+                continue
+            os.remove(link)
+            if not os.path.exists(real):
+                print("removed a link to a missing place: %s" % os.path.relpath(link, home))
+                continue
+            size = os.path.getsize(real) if os.path.isfile(real) else sum(
+                os.path.getsize(os.path.join(d, f)) for d, _, fs in os.walk(real) for f in fs
+                if not os.path.islink(os.path.join(d, f)))
+            done += size
+            if done > budget:
+                print("too much behind links to copy (over %d MB): %s" % (args.max_mb, os.path.relpath(link, home)))
+                return 1
+            if os.path.isdir(real):
+                shutil.copytree(real, link, symlinks=True)
+            else:
+                shutil.copy2(real, link)
+            print("copied in what a link pointed at: %s" % os.path.relpath(link, home))
+    left = links_outside(home, args.root)
+    for link, real in left:
+        print("still leads outside the copy: %s" % os.path.relpath(link, home))
+    return 1 if left else 0
+
+
 RUN_ORDER = ["every_tool", "keys", "add_rule", "edit_rule", "add_skill", "differ_skill", "asks", "who_set_it"]
 
 
 def run(args):
     s = Setup(args.env)
     results = {}
+    outside = links_outside(s.home, s.root)
     for name in RUN_ORDER:
+        if outside:
+            results[name] = {"status": UNCHECKED, "proof": [os.path.relpath(l, s.home) for l, _ in outside[:10]],
+                             "summary": "Not tried: the copy still links to %d real place(s) outside it, and "
+                                        "nothing may write there." % len(outside)}
+            print("%-13s %-9s %s" % (name, UNCHECKED, results[name]["summary"]))
+            continue
         try:
             status, summary, proof = JOURNEYS[name](s)
         except Exception as e:  # a broken step is unchecked, never a pass
@@ -437,11 +506,13 @@ def worst(statuses):
     return PARTLY if any(x in (TRUE, PARTLY) for x in statuses) else NOT_YET
 
 
-def line_status(line, runs):
+def line_status(line, runs, missing=()):
     per = []
     for r in runs:
         got = [r["journeys"].get(c, {}).get("status") for c in line["checks"]]
         per.append(worst(got) if line["checks"] else None)
+    # A setup that should have run and did not leaves every line unchecked there.
+    per += [UNCHECKED if line["checks"] else None for _ in missing]
     return per
 
 
@@ -457,7 +528,7 @@ def page(args):
     today = args.date or datetime.date.today().isoformat()
     rows = []
     for line in LINES:
-        per = line_status(line, runs)
+        per = line_status(line, runs, missing)
         overall = worst(per) if line["checks"] else UNCHECKED
         notes = []
         for r in runs:
@@ -468,7 +539,7 @@ def page(args):
         if not line["checks"]:
             notes.append(line.get("why", ""))
         rows.append({"id": line["id"], "text": line["text"], "status": overall,
-                     "per_setup": dict(zip([r["setup"] for r in runs], per)), "notes": notes})
+                     "per_setup": dict(zip([r["setup"] for r in runs] + missing, per)), "notes": notes})
     counts = dict((k, sum(1 for r in rows if r["status"] == k)) for k in ORDER)
     unmapped = [c for c in catches if not c.get("check")]
     md = ["# Nightly product check, %s" % today, ""]
@@ -509,11 +580,16 @@ def main(argv=None):
     p.add_argument("--catches")
     p.add_argument("--expect", help="comma-separated setup names that should have run")
     p.add_argument("--date")
+    c = sub.add_parser("contain")
+    c.add_argument("--root", required=True, help="the copy made by real-data-copy.sh")
+    c.add_argument("--max-mb", type=int, default=500)
     args = ap.parse_args(argv)
     if args.cmd == "run":
         run(args)
     elif args.cmd == "page":
         page(args)
+    elif args.cmd == "contain":
+        return contain(args)
     else:
         ap.print_help()
         return 2

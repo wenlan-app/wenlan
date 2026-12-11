@@ -71,8 +71,8 @@ jobs:
           set -euo pipefail
           title="Nightly product check did not run"
           { cat "$RUNNER_TEMP/report.md"; printf '\n%s\n' "$RUN_URL"; } > "$RUNNER_TEMP/body.md"
-          number="$(gh api --method GET "repos/$GITHUB_REPOSITORY/issues" -f state=open -f per_page=100 \
-            --jq "[.[] | select(.title == \"$title\" and (.pull_request | not))][0].number // empty")"
+          number="$(gh api --paginate --method GET "repos/$GITHUB_REPOSITORY/issues" -f state=open -f per_page=100 \
+            --jq ".[] | select(.title == \"$title\" and (.pull_request | not)) | .number" | head -n 1)"
           if [ -n "$number" ]; then
             gh api --method POST "repos/$GITHUB_REPOSITORY/issues/$number/comments" -F body=@"$RUNNER_TEMP/body.md" --jq .html_url
           else
@@ -86,8 +86,8 @@ jobs:
         run: |
           set -euo pipefail
           title="Nightly product check did not run"
-          number="$(gh api --method GET "repos/$GITHUB_REPOSITORY/issues" -f state=open -f per_page=100 \
-            --jq "[.[] | select(.title == \"$title\" and (.pull_request | not))][0].number // empty")"
+          number="$(gh api --paginate --method GET "repos/$GITHUB_REPOSITORY/issues" -f state=open -f per_page=100 \
+            --jq ".[] | select(.title == \"$title\" and (.pull_request | not)) | .number" | head -n 1)"
           if [ -n "$number" ]; then
             gh api --method POST "repos/$GITHUB_REPOSITORY/issues/$number/comments" -F body=@"$RUNNER_TEMP/report.md" >/dev/null
             gh api --method PATCH "repos/$GITHUB_REPOSITORY/issues/$number" -f state=closed --jq .html_url

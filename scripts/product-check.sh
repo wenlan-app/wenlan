@@ -19,8 +19,9 @@
 #   --publish      after the page is written: replace the Wenlan page
 #                  "Nightly product check" in the wenlan-app Space (the real
 #                  daemon, the person's own library) and post the counts as a
-#                  `product-check/nightly` commit status on the checked commit,
-#                  which the daily alarm (.github/workflows/product-check-alarm.yml)
+#                  `product-check/nightly` commit status on the commit given by
+#                  --sha (the build that was checked; default: this checkout's HEAD),
+#                  which the daily alarm (.github/workflows/product-check.yml)
 #                  looks for
 #
 # Every setup this makes is a scratch copy with its own port, data root and
@@ -32,7 +33,7 @@
 set -euo pipefail
 
 REPO="$(cd "$(dirname "$0")/.." && pwd -P)"
-FRESH=0; YOURS=0; BIN=""; OUT=""; EMBED=""; PUBLISH=0
+FRESH=0; YOURS=0; BIN=""; OUT=""; EMBED=""; PUBLISH=0; SHA=""
 while (($#)); do
   case "$1" in
     --fresh) FRESH=1; shift ;;
@@ -41,6 +42,7 @@ while (($#)); do
     --out) OUT="$2"; shift 2 ;;
     --embed-cache) EMBED="$2"; shift 2 ;;
     --publish) PUBLISH=1; shift ;;
+    --sha) SHA="$2"; shift 2 ;;
     -h|--help) sed -n '4,30p' "$0"; exit 0 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
@@ -53,6 +55,9 @@ done
 BIN="$(cd "$BIN" && pwd -P)"
 mkdir -p "$OUT"
 OUT="$(cd "$OUT" && pwd -P)"
+# Only tonight's results count: an earlier run's files in the same folder would
+# otherwise stand in for a setup that did not run.
+rm -f "$OUT"/*.json "$OUT/scorecard.md"
 RUN_ID="product-check $(date -u +%Y-%m-%dT%H:%M:%SZ) pid $$"
 SCRATCH="$OUT/setups"
 mkdir -p "$SCRATCH"
@@ -122,7 +127,14 @@ if ((YOURS)); then
     dir="$(ls -1d "$dest"/*/ 2>/dev/null | tail -1)"
     dir="${dir%/}"
     printf '%s\n' "$RUN_ID" >"$dir/IN-USE"
-    check_setup your-setup "$dir" 17982 || true
+    # A link in the copy that leads to a real file is replaced by a copy of that
+    # file, so no journey or sync can write through it. If that can't be done,
+    # the setup is not tried at all.
+    if python3 "$REPO/scripts/product_check.py" contain --root "$dir" >>"$LOGF" 2>&1; then
+      check_setup your-setup "$dir" 17982 || true
+    else
+      log "your-setup: the copy still leads to real files; not tried (see $LOGF)"
+    fi
     remove_setup "$dir"
   else
     log "your-setup: the copy could not be made; see $LOGF"
@@ -137,8 +149,14 @@ log "page: $OUT/scorecard.md"
 
 if ((PUBLISH)); then
   # The person's own library, through the real daemon: no scratch env here. The page is
-  # found by its title and replaced in place, so there is only ever one.
+  # found by its exact title in the wenlan-app Space and replaced in place, so there is
+  # only ever one, and no other page can be replaced by a near match.
   page_id="$(cd "$HOME" && "$BIN/wenlan" pages "Nightly product check" --resolve-id 2>/dev/null || true)"
+  if [[ -n $page_id ]] && ! (cd "$HOME" && "$BIN/wenlan" pages read "$page_id" 2>/dev/null) | python3 -c 'import json,sys
+p=json.load(sys.stdin).get("page") or {}
+sys.exit(0 if p.get("title") == "Nightly product check" and p.get("space") == "wenlan-app" else 1)'; then
+    page_id=""
+  fi
   if [[ -n $page_id ]]; then
     set -- "$page_id"
   else
@@ -147,12 +165,21 @@ if ((PUBLISH)); then
   (cd "$HOME" && "$BIN/wenlan" pages write "$@" --space wenlan-app \
     --file "$OUT/scorecard.md" --summary "What the nightly product check found" -q) >>"$LOGF" 2>&1 \
     && log "published: Wenlan page Nightly product check" || log "could not write the Wenlan page"
-  sha="$(git -C "$REPO" rev-parse HEAD 2>/dev/null || true)"
+  sha="${SHA:-$(git -C "$REPO" rev-parse HEAD 2>/dev/null || true)}"
   desc="$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); c=d["counts"]; m=d["missing_setups"]
+tried = c["true"] + c["partly"] + c["not yet"]
 print(("%d true, %d partly, %d not yet, %d unchecked" % (c["true"], c["partly"], c["not yet"], c["unchecked"]))
-      + ("; not run: " + ", ".join(m) if m else ""))' "$OUT/scorecard.json")"
-  if [[ -n $sha ]] && command -v gh >/dev/null 2>&1; then
-    gh api -X POST "repos/wenlan-app/wenlan/statuses/$sha" -f state=success \
+      + ("; not run: " + ", ".join(m) if m else "") + ("" if tried else "; nothing was checked"))' "$OUT/scorecard.json")"
+  # A night that missed a setup or checked nothing is a failure, never a green mark.
+  state=success
+  case "$desc" in *"not run:"*|*"nothing was checked"*) state=failure ;; esac
+  # The watcher's PATH may not hold gh: look where Homebrew puts it too.
+  GH="$(command -v gh 2>/dev/null || true)"
+  for g in /opt/homebrew/bin/gh /usr/local/bin/gh; do
+    [[ -z $GH && -x $g ]] && GH=$g
+  done
+  if [[ -n $sha && -n $GH ]]; then
+    "$GH" api -X POST "repos/wenlan-app/wenlan/statuses/$sha" -f state="$state" \
       -f context=product-check/nightly -f description="$desc" >>"$LOGF" 2>&1 \
       && log "published: commit status on $sha" || log "could not post the commit status (the daily alarm will say so)"
   else

@@ -54,6 +54,8 @@ class PageTest(unittest.TestCase):
             md, data = self.page(out, expect="fresh,your-setup")
             self.assertIn("**Could not run on: your-setup.**", md)
             self.assertEqual(data["missing_setups"], ["your-setup"])
+            # A line that passed on the setup that ran is not a full pass.
+            self.assertEqual({r["id"]: r["status"] for r in data["lines"]}["every-tool"], pc.PARTLY)
 
     def test_every_line_is_on_the_page_and_unrun_ones_are_unchecked(self):
         with tempfile.TemporaryDirectory() as out:
@@ -97,6 +99,62 @@ class PageTest(unittest.TestCase):
         self.assertEqual(sorted(pc.RUN_ORDER), sorted(pc.JOURNEYS))
 
 
+class CopySafetyTest(unittest.TestCase):
+    """A copy of the real setup may hold links to real files: nothing may write there."""
+
+    def make(self, tmp):
+        real = os.path.join(tmp, "real")
+        os.makedirs(os.path.join(real, "skills", "one"))
+        with open(os.path.join(real, "CLAUDE.md"), "w") as f:
+            f.write("- a real rule\n")
+        with open(os.path.join(real, "skills", "one", "SKILL.md"), "w") as f:
+            f.write("real skill\n")
+        copy = os.path.join(tmp, "copy")
+        home = os.path.join(copy, "ai-tools", "home")
+        os.makedirs(os.path.join(home, ".claude"))
+        os.symlink(os.path.join(real, "CLAUDE.md"), os.path.join(home, ".claude", "CLAUDE.md"))
+        os.symlink(os.path.join(real, "skills"), os.path.join(home, ".claude", "skills"))
+        os.symlink(os.path.join(tmp, "gone"), os.path.join(home, ".claude", "dead"))
+        with open(os.path.join(copy, "scratch.env"), "w") as f:
+            f.write("export HOME=%s\n" % home)
+        return real, copy, home
+
+    def test_guard_refuses_a_write_through_a_link(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            real, copy, home = self.make(tmp)
+            s = pc.Setup(os.path.join(copy, "scratch.env"))
+            with self.assertRaises(RuntimeError):
+                s.guard(os.path.join(home, ".claude", "CLAUDE.md"))
+            with self.assertRaises(RuntimeError):
+                s.guard(os.path.join(home, ".claude", "skills", "new"))
+            self.assertTrue(s.guard(os.path.join(home, ".claude", "AGENTS.md")))
+
+    def test_run_tries_nothing_while_links_lead_out(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            real, copy, home = self.make(tmp)
+            out = os.path.join(tmp, "out")
+            pc.main(["run", "--env", os.path.join(copy, "scratch.env"), "--setup", "your-setup", "--out", out])
+            with open(os.path.join(out, "your-setup.json")) as f:
+                got = json.load(f)["journeys"]
+            self.assertEqual({j["status"] for j in got.values()}, {pc.UNCHECKED})
+            with open(os.path.join(real, "CLAUDE.md")) as f:
+                self.assertEqual(f.read(), "- a real rule\n")
+
+    def test_contain_copies_link_targets_in_and_leaves_the_real_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            real, copy, home = self.make(tmp)
+            self.assertEqual(pc.main(["contain", "--root", copy]), 0)
+            self.assertEqual(pc.links_outside(home, copy), [])
+            rule = os.path.join(home, ".claude", "CLAUDE.md")
+            self.assertFalse(os.path.islink(rule))
+            with open(rule, "a") as f:
+                f.write("- probe\n")
+            with open(os.path.join(real, "CLAUDE.md")) as f:
+                self.assertEqual(f.read(), "- a real rule\n")
+            self.assertTrue(os.path.isfile(os.path.join(home, ".claude", "skills", "one", "SKILL.md")))
+            self.assertFalse(os.path.lexists(os.path.join(home, ".claude", "dead")))
+
+
 class AlarmTest(unittest.TestCase):
     NOW = 1796950000  # 2026-12-11
 
@@ -125,6 +183,11 @@ class AlarmTest(unittest.TestCase):
                                self.NOW)
         self.assertFalse(ok)
         self.assertIn("your-setup", msg)
+
+    def test_run_that_checked_nothing_alarms(self):
+        ok, msg = alarm.decide([self.status(5, "0 true, 0 partly, 0 not yet, 11 unchecked; nothing was checked")],
+                               self.NOW)
+        self.assertFalse(ok)
 
 
 if __name__ == "__main__":
