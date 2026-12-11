@@ -335,13 +335,104 @@ pub(crate) fn proposed_markdown(layer: &TeamRuleLayer, change: &Block<'_>) -> Re
         let removed: Vec<usize> = (edit.start..edit.start + edit.removed.len())
             .filter_map(|index| shown.get(index).copied())
             .collect();
-        let insert_at = place(edit.start);
+        // Lines only added after a shown line go right after it, before any
+        // locked group that follows, so they stay with the open rules.
+        let insert_at = if removed.is_empty() && edit.start > 0 {
+            shown
+                .get(edit.start - 1)
+                .map_or_else(|| place(edit.start), |before| before + 1)
+        } else {
+            place(edit.start)
+        };
         for index in removed.iter().rev() {
             source.remove(*index);
         }
         source.splice(insert_at..insert_at, edit.added);
     }
-    Ok(source.concat())
+    let proposed = source.concat();
+    // The team's locked rules stay as they are: an edit that would change,
+    // move into or repeat one is not offered (UX-RULE-SHARE-9).
+    if !layer.locked.is_empty() {
+        let before = rulesync_team::locks_in_force(&layer.markdown, &layer.locked);
+        let after = rulesync_team::locks_in_force(&proposed, &layer.locked);
+        ensure!(
+            before.len() == after.len()
+                && rulesync_team::split_locked(&proposed, &layer.locked).1
+                    == rulesync_team::split_locked(&layer.markdown, &layer.locked).1,
+            LOCKED_EDIT_REFUSED
+        );
+    }
+    Ok(proposed)
+}
+
+/// Why an edit to a checkout's team rules was not offered: it would change
+/// the team's locked rules.
+pub(crate) const LOCKED_EDIT_REFUSED: &str = "This edit would change rules the team locked, so it was not sent. Put the file back as Wenlan wrote it; to change a locked rule, offer the change with `wenlan team rules offer`.";
+
+/// Why an edit to a checkout's team rules was not offered: the team changed
+/// which of them are locked after Wenlan wrote the file.
+pub(crate) const LOCKS_CHANGED_SINCE_WRITTEN: &str = "The team changed which of these rules are locked after Wenlan wrote this file, so this edit was not sent. Copy your change, put the file back as Wenlan wrote it so the next sync can write the current rules, then make the change again.";
+
+/// The headings and line count of a block's body: what changes when the
+/// team locks or unlocks a group, and not when the renderer escapes a line.
+fn layout(body: &str) -> (usize, Vec<&str>) {
+    (
+        body.lines().count(),
+        body.lines()
+            .filter(|line| line.trim_start().starts_with('#'))
+            .map(str::trim)
+            .collect(),
+    )
+}
+
+/// Refuses edits to a layer's open block made on the file as Wenlan wrote
+/// it before the team changed which of the layer's rules are locked: the
+/// edit cannot be told apart from the moved groups (UX-RULE-SHARE-9). An
+/// edit on an older revision is left to the rebase, which merges it onto
+/// the current text.
+pub(crate) fn ensure_locks_unchanged(
+    before: &str,
+    edits: &[(&str, Block<'_>)],
+    layers: &BTreeMap<String, &TeamRuleLayer>,
+) -> Result<()> {
+    let old = blocks(before)?;
+    for (changed, _) in edits {
+        let Some(layer) = layers.get(*changed) else {
+            continue;
+        };
+        if *changed != key(layer)? {
+            continue;
+        }
+        let Some(delivered) = old.get(changed) else {
+            continue;
+        };
+        if delivered.revision != layer.revision {
+            continue;
+        }
+        let shown = checkout_parts(layer)
+            .0
+            .map(|open| format!("{}\n", display_body(&open.markdown)))
+            .unwrap_or_default();
+        ensure!(
+            layout(delivered.body) == layout(&shown),
+            LOCKS_CHANGED_SINCE_WRITTEN
+        );
+    }
+    Ok(())
+}
+
+/// Every key a checkout may hold for `layers`, open or locked, whether or
+/// not the layer has locked rules now: a block under one of them is not
+/// revoked, only laid out again by the next write.
+pub(crate) fn accessible_keys<'a>(
+    layers: impl IntoIterator<Item = &'a TeamRuleLayer>,
+) -> Result<BTreeSet<String>> {
+    let mut keys = BTreeSet::new();
+    for layer in layers {
+        keys.insert(key(layer)?);
+        keys.insert(locked_key(layer)?);
+    }
+    Ok(keys)
 }
 
 fn hex(token: &str) -> bool {
@@ -963,7 +1054,10 @@ pub(crate) fn waiting_in_file(
         return false;
     };
     block.revision == waiting.revision
-        && block.body == format!("{}\n", display_body(&waiting.markdown))
+        && match &waiting.shown {
+            Some(shown) => block.body == shown,
+            None => block.body == format!("{}\n", display_body(&waiting.markdown)),
+        }
 }
 
 pub(crate) fn refresh_answers(settings: &Path, data: &Path, home: &Path) -> Result<Answers> {
@@ -1080,11 +1174,13 @@ pub(crate) fn review_edits(
                 }
                 let markdown = proposed_markdown(layer, &change)?;
                 let path = file.display().to_string();
+                let shown = shown_in_file(layer, change.body);
                 let waiting = answers.waiting.entry(id).or_insert_with(|| Waiting {
                     layer_id: layer.id.clone(),
                     layer_name: layer.name.clone(),
                     revision: change.revision.to_owned(),
                     markdown,
+                    shown,
                     files: Vec::new(),
                     first_seen: chrono::Utc::now().to_rfc3339(),
                 });
@@ -1132,6 +1228,26 @@ pub(crate) fn review_edits(
     } else {
         SharedReview::Decided { rejected }
     })
+}
+
+/// What a waiting edit to `layer` looks like in the file: `body`, kept
+/// only when the file shows part of the page (the team locked some of its
+/// rules), since the whole page then no longer matches the file.
+pub(crate) fn shown_in_file(layer: &TeamRuleLayer, body: &str) -> Option<String> {
+    (!rulesync_team::locked_spans(&layer.markdown, &layer.locked).is_empty())
+        .then(|| body.to_owned())
+}
+
+/// Says that Wenlan put the team's locked rules in a checkout file back.
+/// Nothing is left to do, so it is a note, not a blocked item.
+pub(crate) fn report_locked_put_back(
+    result: &mut wenlan_types::rulesync::RulesSyncReport,
+    note: &str,
+) {
+    if !result.message.contains(note) {
+        result.message.push('\n');
+        result.message.push_str(note);
+    }
 }
 
 pub(crate) fn report_rejection(result: &mut wenlan_types::rulesync::RulesSyncReport) {
@@ -1511,6 +1627,85 @@ pub(crate) mod tests {
                 assert!(!section.contains(older), "{section}");
             }
         }
+    }
+
+    fn locked_layer(markdown: &str, headings: &[&str]) -> TeamRuleLayer {
+        TeamRuleLayer {
+            id: "layer".into(),
+            name: "Fixture team".into(),
+            markdown: markdown.into(),
+            revision: "b".repeat(64),
+            synced_at: "2026-12-11T00:00:00Z".into(),
+            project: None,
+            skills: Vec::new(),
+            proposal_decisions: BTreeMap::new(),
+            approved_at: None,
+            locked: headings
+                .iter()
+                .map(|heading| wenlan_types::team::TeamRuleLock {
+                    heading: (*heading).into(),
+                    reason: wenlan_types::team::TeamLockReason::Safety,
+                    by: None,
+                    at: "2026-12-11T00:00:00Z".into(),
+                })
+                .collect(),
+        }
+    }
+
+    /// UX-RULE-SHARE-9: an edit to the open rules lands on the open side of
+    /// the page; one that would change, or was made before, a lock is not
+    /// offered.
+    #[test]
+    fn ux_rule_share_9_open_edits_never_reach_the_locked_rules() {
+        let page = "## A\n- one\n## L\n- locked\n## B\n- two\n";
+        let layer = locked_layer(page, &["L"]);
+        let shown = |text: &str| checkout_text("Team", &[locked_layer(text, &["L"])]).unwrap();
+        let text = shown(page);
+        let open_key = key(&layer).unwrap();
+        // A line added at the end of group A stays in A.
+        let after = text.replacen("- one\n", "- one\n- extra\n", 1);
+        let found = blocks(&after).unwrap();
+        assert_eq!(
+            proposed_markdown(&layer, &found[open_key.as_str()]).unwrap(),
+            "## A\n- one\n- extra\n## L\n- locked\n## B\n- two\n"
+        );
+        // Taking group B's heading out would put "- two" under the locked
+        // heading: refused.
+        let after = text.replacen("## B\n", "", 1);
+        let found = blocks(&after).unwrap();
+        let refused = proposed_markdown(&layer, &found[open_key.as_str()]).unwrap_err();
+        assert_eq!(refused.to_string(), LOCKED_EDIT_REFUSED);
+        // Repeating the locked heading in the open rules: refused.
+        let after = text.replacen("- two\n", "- two\n## L\n- mine\n", 1);
+        let found = blocks(&after).unwrap();
+        assert!(proposed_markdown(&layer, &found[open_key.as_str()]).is_err());
+
+        // Written before L was locked, edited after: refused as such, and
+        // the other way round too.
+        let unlocked = locked_layer(page, &[]);
+        let before = checkout_text("Team", std::slice::from_ref(&unlocked)).unwrap();
+        let after = before.replacen("- two", "- three", 1);
+        let edits = edits(&before, &after).unwrap();
+        let layers = BTreeMap::from([(open_key.clone(), &layer)]);
+        assert_eq!(
+            ensure_locks_unchanged(&before, &edits, &layers)
+                .unwrap_err()
+                .to_string(),
+            LOCKS_CHANGED_SINCE_WRITTEN
+        );
+        let before = text.clone();
+        let after = before.replacen("- two", "- three", 1);
+        let changed = super::edits(&before, &after).unwrap();
+        let layers = BTreeMap::from([(open_key.clone(), &unlocked)]);
+        assert!(ensure_locks_unchanged(&before, &changed, &layers).is_err());
+        // The same layout: no refusal.
+        let layers = BTreeMap::from([(open_key.clone(), &layer)]);
+        ensure_locks_unchanged(&before, &changed, &layers).unwrap();
+        // Both keys of a received layer stay accessible, locked or not.
+        assert_eq!(
+            accessible_keys([&unlocked]).unwrap(),
+            BTreeSet::from([open_key, locked_key(&layer).unwrap()])
+        );
     }
 
     #[test]

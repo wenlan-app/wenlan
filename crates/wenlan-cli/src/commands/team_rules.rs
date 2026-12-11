@@ -762,7 +762,7 @@ fn describe_received(received: &TeamRulesReceived) -> String {
             .filter(|scope| scope.place == TeamRulesPlace::Everywhere)
             .map(|scope| scope.locked.len())
             .sum();
-        if team.everywhere_off && locked_everywhere > 0 {
+        if team.everywhere_off && locked_everywhere > 0 && !received.tool_sync_off {
             out.push_str(&format!(
                 "  Everywhere rules: off on this computer, except {} the team locked, which {} in your AI tools' files. Turn the rest on with: wenlan team rules everywhere on --team {}\n",
                 locked_count(locked_everywhere),
@@ -792,7 +792,12 @@ fn describe_received(received: &TeamRulesReceived) -> String {
                 out.push_str(line);
                 out.push('\n');
             }
-            out.push_str(&describe_locks(&scope.place, &scope.locked));
+            out.push_str(&describe_locks(
+                &scope.place,
+                &scope.locked,
+                team.team.as_deref(),
+                received.tool_sync_off,
+            ));
         }
         for scope in &team.refused {
             let why = match scope.reason {
@@ -1013,7 +1018,7 @@ fn describe_everywhere(answer: &TeamRulesEverywhereAnswer) -> String {
     } else {
         format!("The Everywhere rules of {name} are off for this computer: the next sync takes them out of your AI tools' rule files. They are still received; see them with: wenlan team rules received\n")
     };
-    if answer.locked_stay > 0 {
+    if answer.locked_stay > 0 && !answer.tool_sync_off {
         let one = answer.locked_stay == 1;
         out.push_str(&format!(
             "The {} {name} locked {} on either way: written last in your AI tools' rule files, {} over your own rules.\n",
@@ -1045,7 +1050,12 @@ fn locked_count(count: usize) -> String {
 /// The rules a team locked on one received page: each with why, who and
 /// when, and that it is written last and wins (UX-RULE-SHARE-9). Nothing
 /// when none is locked.
-fn describe_locks(place: &TeamRulesPlace, locks: &[wenlan_types::team::TeamRuleLock]) -> String {
+fn describe_locks(
+    place: &TeamRulesPlace,
+    locks: &[wenlan_types::team::TeamRuleLock],
+    team: Option<&str>,
+    tool_sync_off: bool,
+) -> String {
     let mut out = String::new();
     for lock in locks {
         let by = lock
@@ -1075,13 +1085,14 @@ fn describe_locks(place: &TeamRulesPlace, locks: &[wenlan_types::team::TeamRuleL
                 (one_line(space), "the project's rule files", "")
             }
         };
-        let space = if space.contains(char::is_whitespace) {
-            format!("\"{}\"", space.replace('"', "\\\""))
+        let offer = offer_command(&space, team, "FILE");
+        let written = if tool_sync_off && *place == TeamRulesPlace::Everywhere {
+            format!("Once tool sync is on, locked rules are written last in {files} and win over your own rules{off}")
         } else {
-            space
+            format!("Locked rules are written last in {files} and win over your own rules{off}")
         };
         out.push_str(&format!(
-            "    Locked rules are written last in {files} and win over your own rules{off}. To change one, offer a change: wenlan team rules offer --space {space} FILE\n"
+            "    {written}. To change one, offer a change: {offer}\n"
         ));
     }
     out
@@ -1617,13 +1628,32 @@ mod share_command_tests {
             "{said}"
         );
         assert!(
-            said.contains("even with the team's Everywhere rules off here. To change one, offer a change: wenlan team rules offer --space everyone FILE"),
+            said.contains("even with the team's Everywhere rules off here. To change one, offer a change: wenlan team rules offer --space everyone --team Acme FILE"),
             "{said}"
         );
         assert!(
-            said.contains("offer a change: wenlan team rules offer --space \"Road map\" FILE"),
+            said.contains(
+                "offer a change: wenlan team rules offer --space \"Road map\" --team Acme FILE"
+            ),
             "{said}"
         );
+        // With tool sync off, nothing is in the files: the text says so.
+        let mut sync_off = received.clone();
+        sync_off.tool_sync_off = true;
+        let said = describe_received(&sync_off);
+        assert!(!said.contains("stays in your AI tools' files"), "{said}");
+        assert!(
+            said.contains("    Once tool sync is on, locked rules are written last in your AI tools' rule files"),
+            "{said}"
+        );
+        let off = describe_everywhere(&TeamRulesEverywhereAnswer {
+            team: Some("Acme".into()),
+            url: "http://team.test:7879".into(),
+            on: false,
+            tool_sync_off: true,
+            locked_stay: 2,
+        });
+        assert!(!off.contains("locked stay on"), "{off}");
         let off = describe_everywhere(&TeamRulesEverywhereAnswer {
             team: Some("Acme".into()),
             url: "http://team.test:7879".into(),

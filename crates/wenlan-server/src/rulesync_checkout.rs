@@ -727,6 +727,9 @@ impl Job<'_> {
         let (authorized, _) = rulesync_layers::checkout_keys(&project)?;
         let locked_keys = rulesync_layers::locked_keys(&project)?;
         let keys: BTreeSet<_> = authorized.keys().cloned().collect();
+        // A block of a layer still received is not revoked, also when the
+        // team locked or unlocked some of its rules since.
+        let accessible = rulesync_layers::accessible_keys(project.iter())?;
         let mut result = report("Checked the rules for this checkout");
         result.extend_blocks(
             Code::CheckoutNeedsReview,
@@ -757,7 +760,7 @@ impl Job<'_> {
                 continue;
             }
             let before = text(delivered)?;
-            let remaining = rulesync_layers::remove_inaccessible(before, &keys)?;
+            let remaining = rulesync_layers::remove_inaccessible(before, &accessible)?;
             if remaining != before {
                 let current = match self.root.read(&self.directory.join(path), false) {
                     Ok(current) => current,
@@ -775,7 +778,7 @@ impl Job<'_> {
                 }
                 let after = text(&current).and_then(|current| {
                     rulesync_layers::edits(before, current)?;
-                    rulesync_layers::remove_inaccessible(current, &keys)
+                    rulesync_layers::remove_inaccessible(current, &accessible)
                 });
                 let Ok(after) = after else {
                     blocked.insert(path.clone(), "Could not remove revoked rules because the section markers changed. Reconcile the checkout rules and sync again.".into());
@@ -896,6 +899,37 @@ impl Job<'_> {
                 );
                 continue;
             }
+            let mut current = current;
+            if current != *delivered {
+                // A hand edit to the team's locked rules goes back now, also
+                // while another edit in the file waits (UX-RULE-SHARE-9).
+                let put_back = text(delivered).and_then(|before| {
+                    Ok(crate::rulesync_checkout_local::put_back_locked(
+                        before,
+                        text(&current)?,
+                        &project,
+                    ))
+                });
+                if let Ok(Some((fixed, from))) = put_back {
+                    let desired = with_bytes(&current, fixed.into_bytes());
+                    // Only the locked rules changed: the render below writes
+                    // the approved file back.
+                    if desired != *delivered
+                        && self
+                            .root
+                            .apply(&self.directory.join(path), &current, &desired, false)?
+                            == ApplyOutcome::Applied
+                    {
+                        current = desired;
+                    }
+                    crate::rulesync_checkout_local::put_back_note(
+                        &mut result,
+                        &self.setup.data.join(self.directory),
+                        &path.display().to_string(),
+                        &from,
+                    );
+                }
+            }
             if current != *delivered {
                 let before = text(delivered)?;
                 let after = text(&current)?;
@@ -915,6 +949,13 @@ impl Job<'_> {
                             && rulesync_layers::only_personal(before)?
                                 == rulesync_layers::only_personal(after)? =>
                     {
+                        if let Err(error) =
+                            rulesync_layers::ensure_locks_unchanged(before, &edits, &authorized)
+                        {
+                            blocked.insert(path.clone(), error.to_string());
+                            observed.insert(path.clone(), current);
+                            continue;
+                        }
                         let receipts = checkout
                             .shared_rule_proposals
                             .entry(path.clone())
@@ -1049,6 +1090,7 @@ impl Job<'_> {
                     let mut next_waiting = waiting;
                     next_waiting.revision = layer.revision.clone();
                     next_waiting.markdown = markdown;
+                    next_waiting.shown = rulesync_layers::shown_in_file(layer, changed.body);
                     answers.waiting.insert(new_id, next_waiting);
                     crate::rulesync_shared_answers::save(&self.setup.data, &answers)?;
                     checkout

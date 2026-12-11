@@ -2063,8 +2063,14 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   section in a tool's rule file is handled like any changed team section:
   Wenlan writes nothing to that file and says to put the team rules (locked
   ones included) back, and once they are, the next sync writes the file
-  again. Files written before a lock arrived are rewritten as Wenlan's own,
-  with nothing asked. Restore, tool sync off and leaving the team take
+  again. In a copy of a repository a hand edit of the locked rules is put
+  back at the next sync, also while another edit in the file waits, with a
+  note that says how to offer a change; an edit to the team's other rules
+  there that would change a locked rule, or that was made before the team
+  locked or unlocked one, is not offered to the team, and the sync says why.
+  A lock or an unlock lays the file out again and is never reported as
+  rules taken away. Files written before a lock arrived are rewritten as
+  Wenlan's own, with nothing asked. Restore, tool sync off and leaving the team take
   locked rules out like every other team rule. `wenlan team rules received`
   lists each locked rule as "Locked for safety by Amy on <date>: <heading>",
   says it is written last and wins, and how to offer a change; with the
@@ -2084,7 +2090,9 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   `a_locked_section_is_part_of_the_team_part`,
   `real_setup_locked_team_rules_come_last_and_stay_on`,
   `checkout_local_locked_rules_come_last_and_arrive_quietly`,
-  `checkout_local_locked_block_hand_edit_is_put_back`, and
+  `checkout_local_locked_block_hand_edit_is_put_back`,
+  `checkout_local_lock_changes_relayout_and_refuse_older_edits`,
+  `ux_rule_share_9_open_edits_never_reach_the_locked_rules`, and
   `rulesync_checkout_claude_and_codex_roots_follow_personal_project_order`
   (ignored unless explicitly run).
   決定（2026-12-11，維護者）：成員自己的規則優先於團隊規則，團隊鎖定的除外；只有擁有者或協管員能鎖定，且只用於安全或權限。英文字句待 Qi-Xuan 確認。

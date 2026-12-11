@@ -19728,6 +19728,7 @@ mod tests {
             layer_name: layer.name,
             revision: layer.revision,
             markdown: markdown.into(),
+            shown: None,
             files: vec![file.into()],
             first_seen: String::new(),
         };
