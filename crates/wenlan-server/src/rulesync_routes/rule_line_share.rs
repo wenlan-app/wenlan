@@ -455,6 +455,36 @@ fn undo_hint(shared: &Shared) -> String {
     format!("To undo: `wenlan rules review {}`.", shared.id)
 }
 
+/// Another tool that already had one of the shared lines as its own keeps
+/// that copy: the sync's cleanup of lines that repeat the shared rules
+/// (UX-SKILL-56) would otherwise take it, and Undo of the share, which only
+/// takes the lines out of the shared rules, would leave that tool without a
+/// line the person wrote there. Only copies the share made into repeats are
+/// kept; a line that already repeated a shared rule is left to the cleanup.
+fn keep_other_tools_copies(manifest: &mut Manifest, source: &str, lines: &[String]) {
+    let Some(before) = without_lines(&manifest.master.shared, lines) else {
+        return;
+    };
+    let after = &manifest.master.shared;
+    for (tool, overlay) in &manifest.master.overlays {
+        if tool == source {
+            continue;
+        }
+        let was = crate::rulesync_layers::repeated_shared_rule_keys(overlay, &before);
+        let kept: BTreeSet<String> = crate::rulesync_layers::repeated_shared_rule_keys(overlay, after)
+            .difference(&was)
+            .cloned()
+            .collect();
+        if !kept.is_empty() {
+            manifest
+                .kept_shared_duplicates
+                .entry(tool.clone())
+                .or_default()
+                .extend(kept);
+        }
+    }
+}
+
 impl Setup {
     /// Share every plain list line a tool added by hand with the other
     /// tools. A refusal leaves the card a question.
@@ -566,6 +596,7 @@ impl Setup {
                 manifest.shared_rule_lines.push(shared);
             }
         })?;
+        let lines = done.lines.clone();
         let reviewed = self.review_as(
             &PullbackDecision {
                 id: card.to_owned(),
@@ -573,7 +604,10 @@ impl Setup {
                 file: None,
             },
             MasterChangeOrigin::ToolEdit(target),
-            sync,
+            |root, manifest| {
+                keep_other_tools_copies(manifest, target, &lines);
+                sync(root, manifest)
+            },
         );
         match reviewed {
             Ok(report) => Ok((report.written, done)),
@@ -1004,6 +1038,50 @@ mod tests {
         f.write(CLAUDE, &format!("{}- Use pnpm, not npm.\n", f.text(CLAUDE)));
         assert!(share(&f).answered, "the same line again waits as a card");
         assert!(f.text(CODEX).contains("- Use pnpm, not npm.\n"));
+    }
+
+    /// A tool that already kept the same line as its own keeps it when
+    /// another tool's line is shared (UX-SKILL-56 cleanup and UX-SKILL-10
+    /// together): the cleanup of repeated lines does not take it, so Undo of
+    /// the share leaves that tool's own line where the person put it.
+    #[test]
+    fn ux_skill_56_a_shared_line_does_not_take_another_tools_own_copy() {
+        let f = Fixture::new();
+        f.adopt_from_plan();
+        // Codex keeps the line as its own, and the shared rules have no
+        // heading, so the same words in shared would be a repeat in Codex.
+        f.setup
+            .change_shared(|manifest| {
+                manifest.master.shared = "One rule.\nSecond rule.\n".into();
+                manifest
+                    .master
+                    .overlays
+                    .insert("codexcli".into(), "Codex only.\n- Use pnpm, not npm.\n".into());
+            })
+            .unwrap();
+        f.sync_with("");
+        assert!(f.text(CODEX).contains("- Use pnpm, not npm."));
+
+        f.write(CLAUDE, &format!("{}- Use pnpm, not npm.\n", f.text(CLAUDE)));
+        assert!(share(&f).answered);
+        f.sync_with("");
+        let manifest = f.setup.load().unwrap().unwrap();
+        assert!(manifest.master.shared.contains("- Use pnpm, not npm."));
+        assert!(
+            manifest.master.overlays["codexcli"].contains("- Use pnpm, not npm."),
+            "{:?}",
+            manifest.master.overlays
+        );
+        let id = shared_lines(&manifest)[0].id.clone();
+
+        undo(&f, &id).unwrap();
+        f.sync_with("");
+        assert!(
+            f.text(CODEX).contains("- Use pnpm, not npm."),
+            "{}",
+            f.text(CODEX)
+        );
+        assert!(!f.text(CLAUDE).contains("- Use pnpm, not npm."));
     }
 
     /// What is not a plain list line added to a tool with others to share
