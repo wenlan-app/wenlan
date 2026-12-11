@@ -969,16 +969,6 @@ pub fn run() {
         ))
         .manage(tray_panel::TrayPanelState::default())
         .setup(|app| {
-            // Remove only unchanged legacy skill copies when Claude Code or
-            // Codex already has Wenlan's plugin enabled. Keep disk inspection
-            // off the startup thread; config reads and exact-copy checks are
-            // best-effort housekeeping.
-            if let Err(error) = std::thread::Builder::new()
-                .name("plugin-skill-dedupe".into())
-                .spawn(crate::plugin_install::reconcile_enabled_plugin_duplicates)
-            {
-                log::warn!("[skills] could not start plugin duplicate cleanup: {error}");
-            }
             // Held until the app exits, so the standalone tray can yield to it.
             // Never unlink the lock: another process may already have it open.
             let root = wenlan_core::config::data_root();
