@@ -176,6 +176,10 @@ fn show(
     }
 }
 
+/// How to set up the model that reads the tools' memories.
+const NO_MODEL_NEXT: &str =
+    "`wenlan steep status` shows what is missing; `wenlan steep configure` sets one up.";
+
 /// What `wenlan sources ai-memory` prints: what each tool keeps, whether it
 /// is followed, and what came in from each tool with how to take it back.
 fn status_text(status: &AiMemoryImportStatus) -> String {
@@ -195,7 +199,10 @@ fn status_text(status: &AiMemoryImportStatus) -> String {
         if status.ready {
             out.push_str("Following is off. `wenlan sources ai-memory start` starts it.\n");
         } else {
-            out.push_str("Following is off, and no AI is set up to read them yet. `wenlan steep status` shows what is missing; `wenlan steep configure` sets one up.\n");
+            let _ = writeln!(
+                out,
+                "Following is off, and no AI is set up to read them yet. {NO_MODEL_NEXT}"
+            );
         }
         return out;
     };
@@ -230,12 +237,21 @@ fn status_text(status: &AiMemoryImportStatus) -> String {
             // Nothing in from it: being read, not read yet, or read and
             // nothing kept (or the person forgot all of it). Undo then only
             // stops following it, as the app's Stop following on its row.
+            // Memories still waiting for a model are not read: the tool is
+            // never called read while some wait.
+            let waiting = import
+                .waiting_by_tool
+                .iter()
+                .find(|w| w.tool == tool)
+                .map_or(0, |w| w.memories);
             let state = if status.reading {
-                "reading now"
+                "reading now".to_string()
+            } else if waiting > 0 {
+                format!("{} waiting for background AI", memories(waiting))
             } else if import.last_at == 0 || !import.by_tool.iter().any(|b| b.tool == tool) {
-                "not read yet"
+                "not read yet".to_string()
             } else {
-                "read, nothing kept"
+                "read, nothing kept".to_string()
             };
             writeln!(
                 out,
@@ -248,10 +264,23 @@ fn status_text(status: &AiMemoryImportStatus) -> String {
     // pass counts are only the last read's, so say which is which: a read
     // with nothing new does not undo what came in before.
     if import.last_at > 0 && !status.reading {
-        let _ = match import.counts.added {
-            0 => writeln!(out, "The last read found nothing new."),
-            n => writeln!(out, "The last read brought in {}.", memories(n)),
-        };
+        let counts = &import.counts;
+        if counts.added > 0 {
+            let _ = writeln!(out, "The last read brought in {}.", memories(counts.added));
+        }
+        if counts.waiting > 0 {
+            let _ = writeln!(
+                out,
+                "The last read left {} waiting for background AI.",
+                memories(counts.waiting)
+            );
+            if !status.ready {
+                let _ = writeln!(out, "No AI is set up to read them yet. {NO_MODEL_NEXT}");
+            }
+        }
+        if counts.added == 0 && counts.waiting == 0 {
+            let _ = writeln!(out, "The last read found nothing new.");
+        }
     }
     for tool in &import.stopped {
         let _ = writeln!(
@@ -408,6 +437,51 @@ mod tests {
         );
         status.import.as_mut().unwrap().last_at = 0;
         assert!(!status_text(&status).contains("The last read"));
+    }
+
+    /// With no model set up, a followed tool whose memories wait for one is
+    /// not called read, the last read does not claim it found nothing new,
+    /// and the next step says how to set one up.
+    #[test]
+    fn ux_mem_9_a_tool_whose_memories_wait_for_a_model_is_not_called_read() {
+        let mut status = AiMemoryImportStatus {
+            found: vec![count("codex", 12)],
+            ready: false,
+            import: Some(AiMemoryImportSummary {
+                last_at: 10,
+                by_tool: vec![count("codex", 12)],
+                waiting_by_tool: vec![count("codex", 12)],
+                ..Default::default()
+            }),
+            problem: None,
+            reading: false,
+        };
+        let counts = &mut status.import.as_mut().unwrap().counts;
+        counts.read = 12;
+        counts.waiting = 12;
+        let text = status_text(&status);
+        assert!(
+            text.contains("Codex: 12 memories waiting for background AI. Stop following it:"),
+            "{text}"
+        );
+        assert!(!text.contains("read, nothing kept"), "{text}");
+        assert!(!text.contains("found nothing new"), "{text}");
+        assert!(
+            text.contains("The last read left 12 memories waiting for background AI."),
+            "{text}"
+        );
+        assert!(
+            text.contains("No AI is set up to read them yet. `wenlan steep status` shows what is missing; `wenlan steep configure` sets one up."),
+            "{text}"
+        );
+        // With a model set up they still wait for the next read; no setup step.
+        status.ready = true;
+        let text = status_text(&status);
+        assert!(
+            text.contains("Codex: 12 memories waiting for background AI."),
+            "{text}"
+        );
+        assert!(!text.contains("steep configure"), "{text}");
     }
 
     #[test]

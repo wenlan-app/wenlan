@@ -112,8 +112,21 @@ impl MemoryDB {
                     continue;
                 }
             };
-            while let Some(row) = rows.next().await.map_err(db_err("held search row"))? {
-                let mut hit = Self::row_to_search_result(&row, 0.0)?;
+            // FTS5 reports a query it cannot parse on the first row, not
+            // when the query is prepared: a failed lookup ends this query's
+            // rows, as in the normal keyword search, never the search.
+            loop {
+                let row = match rows.next().await {
+                    Ok(Some(row)) => row,
+                    Ok(None) => break,
+                    Err(error) => {
+                        log::warn!("[memory_db] held search row scan aborted: {error}");
+                        break;
+                    }
+                };
+                let Ok(mut hit) = Self::row_to_search_result(&row, 0.0) else {
+                    continue;
+                };
                 if out.iter().any(|h| h.source_id == hit.source_id) {
                     continue;
                 }

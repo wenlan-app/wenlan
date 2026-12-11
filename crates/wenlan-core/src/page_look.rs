@@ -710,8 +710,9 @@ fn push_image(src: &str, alt: &str, images: &mut Vec<LookImage>, out: &mut Strin
     out.push_str("\">");
 }
 
-/// Plain text of Markdown: words only, one block per line.
-fn plain_text(md: &str) -> String {
+/// Plain text of Markdown: words only, one block per line. Code, emphasis,
+/// heading, quote and list markers go; their words stay.
+pub fn plain_text(md: &str) -> String {
     let mut out = String::new();
     for event in Parser::new_ext(md, options()) {
         match event {

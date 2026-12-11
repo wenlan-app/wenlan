@@ -55,6 +55,11 @@ pub struct AiMemoryImportSummary {
     /// `brought_in`.
     pub counts: ImportCounts,
     pub by_tool: Vec<AiMemoryToolCount>,
+    /// For each tool, the memories the last pass left waiting for a model
+    /// (`counts.waiting` split by tool): a tool with some waiting is not
+    /// read yet, whatever `by_tool` says. A tool with none is left out.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub waiting_by_tool: Vec<AiMemoryToolCount>,
     /// For each tool, the memories following brought in that are still in
     /// Wenlan as written: what Undo for that tool takes back. A tool with
     /// none is left out.

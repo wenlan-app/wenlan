@@ -2791,6 +2791,8 @@ export interface AiMemoryFollow {
   last_at: number;
   counts: AiMemoryCounts;
   by_tool: { tool: string; memories: number }[];
+  /** For each tool, what the last read left waiting for a model: not read yet. */
+  waiting_by_tool?: { tool: string; memories: number }[];
   /** For each tool, what following brought in that Undo for it takes back. */
   brought_in?: { tool: string; memories: number }[];
   /** Tools the person stopped following; the others still are. */

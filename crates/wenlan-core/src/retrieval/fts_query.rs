@@ -10,13 +10,13 @@
 use std::collections::HashSet;
 use std::sync::LazyLock;
 
-/// FTS5 operator characters that trigger a syntax error when unquoted.
-/// `+` and `-` are phrase operators; `*` is a prefix wildcard;
-/// `(` `)` group subexpressions; `:` selects a column; `^` boosts a token;
-/// `"` is a phrase delimiter; `{` `}` `[` `]` `~` `\` are reserved.
-const FTS5_SPECIAL_CHARS: &[char] = &[
-    '"', '*', '(', ')', ':', '^', '+', '-', '{', '}', '[', ']', '~', '\\',
-];
+/// Whether FTS5 accepts `c` inside an unquoted word. Every other ASCII
+/// character is an operator (`+` `-` `*` `(` `)` `:` `^` `"` ...) or a syntax
+/// error outright (`` ` `` `.` `'` `/` `#` ...), so a token holding one must be
+/// quoted. Non-ASCII characters (CJK, accents, emoji) are word characters.
+fn fts5_bareword_char(c: char) -> bool {
+    !c.is_ascii() || c.is_ascii_alphanumeric() || c == '_' || c == '\u{1a}'
+}
 
 /// Bare-keyword tokens that FTS5 interprets as operators.
 const FTS5_KEYWORDS: &[&str] = &["AND", "OR", "NOT", "NEAR"];
@@ -100,8 +100,9 @@ pub fn selective_fts_weight(
 /// Sanitize a raw user query for safe use in an FTS5 `MATCH` expression.
 ///
 /// Each whitespace-delimited token is examined. A token is "unsafe" when it
-/// contains any FTS5-significant character (`"`, `*`, `(`, `)`, `:`, `^`,
-/// `+`, `-`, `{`, `}`, `[`, `]`, `~`, `\\`) OR is a bare FTS5 keyword
+/// contains any ASCII character FTS5 does not take in a bare word (operators
+/// such as `"` `*` `(` `)` `:` `^` `+` `-`, and punctuation such as `` ` ``,
+/// `.`, `'` and `/`, which are syntax errors) OR is a bare FTS5 keyword
 /// (`AND`, `OR`, `NOT`, `NEAR`) case-sensitively. Unsafe tokens are wrapped
 /// in double-quotes after escaping interior `"` as `""`, making FTS5 treat
 /// the entire token as a literal phrase.
@@ -118,8 +119,8 @@ pub fn sanitize_fts_query(raw: &str) -> String {
 
     raw.split_whitespace()
         .map(|token| {
-            let needs_quoting = token.chars().any(|c| FTS5_SPECIAL_CHARS.contains(&c))
-                || FTS5_KEYWORDS.contains(&token);
+            let needs_quoting =
+                !token.chars().all(fts5_bareword_char) || FTS5_KEYWORDS.contains(&token);
             if needs_quoting {
                 // Escape interior double-quotes by doubling them, then wrap.
                 let escaped: String = token
@@ -274,6 +275,38 @@ mod tests {
                 "Bad char must be preserved (not dropped); input={input:?} out={out:?}"
             );
         }
+    }
+
+    #[test]
+    fn sanitize_quotes_every_token_fts5_cannot_take_bare() {
+        // Backticks, dots, apostrophes and slashes are FTS5 syntax errors
+        // unquoted, as are the operators: each such token becomes a phrase.
+        for token in [
+            "`cargo`",
+            "config.toml",
+            "queue's",
+            "a/b",
+            "#12",
+            "x=1",
+            "foo*",
+            "-merge",
+            "merge:",
+            "(merge)",
+            "\"merge\"",
+        ] {
+            let out = sanitize_fts_query(&format!("{token} queue"));
+            let first = out.split(' ').next().unwrap();
+            assert!(
+                first.starts_with('"') && first.ends_with('"') && first.len() > 2,
+                "{token:?} must be quoted; got {out:?}"
+            );
+            assert!(out.ends_with(" queue"), "{out:?}");
+        }
+        // Word characters, CJK and accents stay bare.
+        assert_eq!(
+            sanitize_fts_query("snake_case 合併佇列 naïve"),
+            "snake_case 合併佇列 naïve"
+        );
     }
 
     #[test]

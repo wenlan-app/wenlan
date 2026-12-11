@@ -148,6 +148,30 @@ describe("AiMemoryDialog", () => {
     expect(screen.getAllByTestId("ai-memory-brought-in")).toHaveLength(2);
   });
 
+  it("UX-MEM-9 a tool whose memories wait for background AI is not called read, and says how to set one up", async () => {
+    const waiting = following([{ tool: "claude-code", memories: 12 }]);
+    waiting.ready = false;
+    waiting.import!.counts = { ...counts, read: 12, waiting: 12 };
+    waiting.import!.waiting_by_tool = [{ tool: "codex", memories: 12 }];
+    vi.mocked(tauri.getAiMemoryImport).mockResolvedValue(waiting);
+    renderDialog();
+    expect(await screen.findByText("Codex: 12 waiting for background AI")).toBeInTheDocument();
+    expect(screen.queryByText("Codex: read, nothing kept")).not.toBeInTheDocument();
+    expect(screen.getByText("Claude Code: 12 brought in")).toBeInTheDocument();
+    expect(screen.getByTestId("ai-memory-no-model")).toHaveTextContent("Choose an AI in Settings first.");
+    expect(screen.getByRole("button", { name: "Stop following Codex" })).toBeInTheDocument();
+  });
+
+  it("UX-MEM-9 with a model set up, waiting memories still keep their tool from looking read, with no setup step", async () => {
+    const waiting = following([]);
+    waiting.import!.waiting_by_tool = [{ tool: "codex", memories: 1 }];
+    vi.mocked(tauri.getAiMemoryImport).mockResolvedValue(waiting);
+    renderDialog();
+    expect(await screen.findByText("Codex: 1 waiting for background AI")).toBeInTheDocument();
+    expect(screen.getByText("Claude Code: read, nothing kept")).toBeInTheDocument();
+    expect(screen.queryByTestId("ai-memory-no-model")).not.toBeInTheDocument();
+  });
+
   it("UX-MEM-9 a tool the last read did not cover is not called read, and cannot be stopped mid-read", async () => {
     const notCovered = following([{ tool: "claude-code", memories: 12 }]);
     notCovered.import!.by_tool = [{ tool: "claude-code", memories: 120 }];

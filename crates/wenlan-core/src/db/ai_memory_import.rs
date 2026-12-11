@@ -37,6 +37,10 @@ pub struct AiMemoryImport {
     /// How many memories each tool keeps, as in `agent_sessions.tool`.
     #[serde(default)]
     pub by_tool: Vec<(String, usize)>,
+    /// What the last pass left waiting for a model, by tool: those memories
+    /// are not read yet. A tool with none is left out.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub waiting_by_tool: Vec<(String, usize)>,
     /// Tools the person stopped following, by name: their memories are not
     /// read until the person follows that tool again.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

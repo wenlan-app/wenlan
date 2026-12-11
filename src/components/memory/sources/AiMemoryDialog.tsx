@@ -62,9 +62,15 @@ export default function AiMemoryDialog({ onClose, onPaste }: {
   const reading = status.data?.reading === true || start.isPending;
   // A tool counts as read only when the last finished read covered it.
   const readTools = (status.data?.import?.last_at ?? 0) > 0 ? (status.data?.import?.by_tool ?? []).map((b) => b.tool) : [];
+  // Memories the last read left for a model to read: their tool is not read.
+  const waitingFor = (tool: string) => status.data?.import?.waiting_by_tool?.find((w) => w.tool === tool)?.memories ?? 0;
+  const waitingForModel = !reading && !status.data?.ready && (status.data?.import?.waiting_by_tool ?? []).some((w) => w.memories > 0);
   // Every followed tool keeps its row: what it brought in, or that it is
-  // being read, not read yet, or read with nothing kept (UX-MEM-9).
-  const nothingIn = (tool: string) => t(reading ? "sourceAccess.aiMemoryToolReading" : readTools.includes(tool) ? "sourceAccess.aiMemoryToolNothingKept" : "sourceAccess.aiMemoryToolNotRead", { tool: toolName(tool) });
+  // being read, waiting for background AI, not read yet, or read with
+  // nothing kept (UX-MEM-9).
+  const nothingIn = (tool: string) => reading ? t("sourceAccess.aiMemoryToolReading", { tool: toolName(tool) })
+    : waitingFor(tool) > 0 ? t("sourceAccess.aiMemoryToolWaiting", { tool: toolName(tool), count: waitingFor(tool) })
+    : t(readTools.includes(tool) ? "sourceAccess.aiMemoryToolNothingKept" : "sourceAccess.aiMemoryToolNotRead", { tool: toolName(tool) });
   const followed = [...new Set([...found.map((f) => f.tool), ...broughtIn.map((b) => b.tool)])].filter((tool) => !stopped.includes(tool))
     .map((tool) => ({ tool, memories: broughtIn.find((b) => b.tool === tool)?.memories ?? 0 }));
   return <SourceDialog title={t("sourceAccess.aiMemory")} onClose={onClose}>
@@ -92,6 +98,7 @@ export default function AiMemoryDialog({ onClose, onPaste }: {
             onConfirm={() => { setAsking(null); undoTool.mutate(b.tool); }}
             onCancel={() => { setAsking(null); setFocusOn(`undo:${b.tool}`); }} />}
         </div>)}
+        {following && waitingForModel && <p data-testid="ai-memory-no-model">{t("sourceAccess.aiMemoryNoModel")}</p>}
         {following && stopped.map((tool) => <div key={tool} className="source-ai-memory-row" data-testid="ai-memory-stopped">
           <span>{t("sourceAccess.aiMemoryToolStopped", { tool: toolName(tool) })}</span>
           <button type="button" className="page-editor-action" disabled={busy} data-focus-key={`follow:${tool}`} aria-label={t("sourceAccess.aiMemoryFollowAgainLabel", { tool: toolName(tool) })} onClick={() => followTool.mutate(tool)}>{t("sourceAccess.aiMemoryFollowAgain")}</button>

@@ -346,8 +346,11 @@ async fn follow_with_facts(
     }
 
     let Some(model) = model else {
+        // Not read: each tool's new memories wait for a model, and the tool
+        // must say so, not look read.
         counts.waiting = clean.len();
-        return finish(db, counts, by_tool).await;
+        let found: Vec<FoundMemory> = clean.into_iter().map(|f| f.memory).collect();
+        return finish(db, counts, by_tool, count_by_tool(&found)).await;
     };
 
     // Each batch: 2. the questions, knowledge only, the person's own life
@@ -416,7 +419,7 @@ async fn follow_with_facts(
     if let Between::Off = between_batches(db, &stopped).await? {
         return Ok(record);
     }
-    finish(db, counts, by_tool).await
+    finish(db, counts, by_tool, Vec::new()).await
 }
 
 /// The project folder a memory belongs to, as its ledger key names it.
@@ -530,8 +533,9 @@ async fn finish(
     db: &MemoryDB,
     counts: ImportCounts,
     by_tool: Vec<(String, usize)>,
+    waiting_by_tool: Vec<(String, usize)>,
 ) -> Result<AiMemoryImport, String> {
-    let record = save_counts(db, counts, by_tool, true).await?;
+    let record = save_counts(db, counts, by_tool, waiting_by_tool, true).await?;
     tracing::info!("[ai-memory] pass done: {:?}", record.counts);
     Ok(record)
 }
@@ -544,7 +548,7 @@ async fn progress(
     counts: &ImportCounts,
     by_tool: &[(String, usize)],
 ) -> Result<(), String> {
-    save_counts(db, counts.clone(), by_tool.to_vec(), false)
+    save_counts(db, counts.clone(), by_tool.to_vec(), Vec::new(), false)
         .await
         .map(|_| ())
 }
@@ -553,6 +557,7 @@ async fn save_counts(
     db: &MemoryDB,
     counts: ImportCounts,
     by_tool: Vec<(String, usize)>,
+    waiting_by_tool: Vec<(String, usize)>,
     done: bool,
 ) -> Result<AiMemoryImport, String> {
     // Read following as it is now: the person may have stopped a tool, or
@@ -562,6 +567,7 @@ async fn save_counts(
         return Ok(AiMemoryImport {
             counts,
             by_tool,
+            waiting_by_tool,
             ..Default::default()
         });
     };
@@ -570,6 +576,7 @@ async fn save_counts(
     }
     record.counts = counts;
     record.by_tool = by_tool;
+    record.waiting_by_tool = waiting_by_tool;
     db.record_ai_memory_import(&record)
         .await
         .map_err(|e| e.to_string())?;
@@ -800,11 +807,15 @@ fn new_point(kept: &Kept) -> StoreMemoryRequest {
 
 /// A memory as a point, marked as coming from its tool's memory.
 fn point_request(memory: &FoundMemory, space: WriteSpaceTarget) -> StoreMemoryRequest {
-    let title: String = memory
-        .text
-        .lines()
-        .next()
-        .unwrap_or_default()
+    // The title is shown as plain text (the memory's detail, its history,
+    // Recent memories): the first line's Markdown markers go, its words
+    // stay. The content keeps them.
+    let first = memory.text.lines().next().unwrap_or_default();
+    let plain = wenlan_core::page_look::plain_text(first)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    let title: String = if plain.is_empty() { first } else { &plain }
         .chars()
         .take(TITLE_CHARS)
         .collect();
@@ -856,6 +867,7 @@ fn summary(pass: &AiMemoryImport) -> wenlan_types::ai_memory_import::AiMemoryImp
         last_at: pass.last_at,
         counts: pass.counts.clone(),
         by_tool: tool_counts(&pass.by_tool),
+        waiting_by_tool: tool_counts(&pass.waiting_by_tool),
         brought_in: Vec::new(),
         stopped: pass.stopped.clone(),
     }

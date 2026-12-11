@@ -411,10 +411,15 @@ async fn with_held_for_person(
     if !memories_asked || !crate::memory_routes::caller_is_person(headers) {
         return Ok(results);
     }
-    let held = db
-        .search_held_memories(&req.query, req.limit, scope)
-        .await
-        .map_err(|e| ServerError::SearchFailed(e.to_string()))?;
+    // A held lookup that fails leaves the normal results as they are: the
+    // person's search never fails for the memories on hold.
+    let held = match db.search_held_memories(&req.query, req.limit, scope).await {
+        Ok(held) => held,
+        Err(error) => {
+            tracing::warn!("[search] held lookup failed, normal results only: {error}");
+            return Ok(results);
+        }
+    };
     let lowest = results
         .iter()
         .map(|r| r.score)

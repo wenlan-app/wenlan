@@ -344,6 +344,41 @@ async fn a_failed_model_call_keeps_nothing_on_a_guess_and_is_asked_again() {
     assert_eq!(pass.counts.added, 1, "{:?}", pass.counts);
 }
 
+/// A point's title is its first line in plain words: backticks, emphasis,
+/// heading, quote and list markers go, the words stay; the content keeps
+/// every marker.
+#[test]
+fn a_points_title_is_its_first_line_without_markdown_markers() {
+    for (first, title) in [
+        (
+            "Run `cargo test` before **every** merge",
+            "Run cargo test before every merge",
+        ),
+        (
+            "__Releases__ go out through the *merge queue*",
+            "Releases go out through the merge queue",
+        ),
+        ("# Release checklist", "Release checklist"),
+        (
+            "## `.cargo/config.toml` holds the linker",
+            ".cargo/config.toml holds the linker",
+        ),
+        ("> Keep the queue green", "Keep the queue green"),
+        ("- Ship small PRs", "Ship small PRs"),
+        ("1. Read the spec first", "Read the spec first"),
+        ("合併前先跑 `cargo test`", "合併前先跑 cargo test"),
+        (
+            "Plain words stay as they are",
+            "Plain words stay as they are",
+        ),
+    ] {
+        let text = format!("{first}\nMore about it.");
+        let request = super::point_request(&memory(&text), WriteSpaceTarget::Uncategorized);
+        assert_eq!(request.title.as_deref(), Some(title), "{first}");
+        assert_eq!(request.content, text, "the content keeps its markers");
+    }
+}
+
 /// With no model set up, nothing new is read: new memories wait.
 #[tokio::test]
 async fn without_a_model_new_memories_wait() {
@@ -352,9 +387,30 @@ async fn without_a_model_new_memories_wait() {
     let db = db_with_a_point(dir.path()).await;
     on(&db).await;
     let keep = keep(&db);
-    let pass = follow(&db, None, &keep, seen(found())).await.unwrap();
-    assert_eq!((pass.counts.sensitive, pass.counts.waiting), (1, 3));
+    let mut items = found();
+    items.push(FoundMemory {
+        tool: MemoryTool::Codex,
+        ..memory("Codex keeps one memory about the deploy checklist.")
+    });
+    let pass = follow(&db, None, &keep, seen(items)).await.unwrap();
+    assert_eq!((pass.counts.sensitive, pass.counts.waiting), (1, 4));
     assert!(keep.2.lock().unwrap().is_empty());
+    // Each tool says what of its own waits (UX-MEM-9): nothing it has is
+    // read yet, so it must not look read.
+    let summary = super::summary(&db.ai_memory_import().await.unwrap().unwrap());
+    let waiting: Vec<(&str, usize)> = summary
+        .waiting_by_tool
+        .iter()
+        .map(|w| (w.tool.as_str(), w.memories))
+        .collect();
+    assert_eq!(waiting, vec![("claude-code", 3), ("codex", 1)]);
+    // A pass with a model reads them: nothing waits any more.
+    let model = Judge::new(false);
+    follow(&db, Some(model.as_ref()), &keep, seen(found()))
+        .await
+        .unwrap();
+    let summary = super::summary(&db.ai_memory_import().await.unwrap().unwrap());
+    assert!(summary.waiting_by_tool.is_empty(), "{summary:?}");
 }
 
 /// An edit in the tool never replaces Wenlan's point: the old point stays,
@@ -3207,6 +3263,58 @@ async fn ux_mem_7_the_persons_search_finds_held_memories_and_ai_tools_never_do()
             .collect::<Vec<_>>(),
         vec!["mem_release"]
     );
+}
+
+/// A held memory's own text, as its detail searches for related ones, and
+/// any query with FTS5 syntax in it: the person's search answers, and a
+/// held memory is still found by its words (backticks, quotes, `*`, `-`,
+/// `:`, parentheses and CJK).
+#[tokio::test]
+async fn ux_mem_7_a_query_with_search_syntax_still_finds_held_memories() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Arc::new(db_with_a_point(dir.path()).await);
+    let code = "Run `cargo test -p wenlan` (all of it) before the merge queue: \"no\" skips*.";
+    db.upsert_documents(vec![wenlan_core::sources::RawDocument {
+        source: "memory".into(),
+        source_id: "mem_code".into(),
+        title: "Checks".into(),
+        content: code.into(),
+        last_modified: chrono::Utc::now().timestamp(),
+        memory_type: Some("fact".into()),
+        ..Default::default()
+    }])
+    .await
+    .unwrap();
+    for id in ["mem_release", "mem_code"] {
+        db.hold_memory(id, "Codex remembers it differently", 100)
+            .await
+            .unwrap();
+    }
+    let state = Arc::new(tokio::sync::RwLock::new(crate::state::ServerState {
+        db: Some(db.clone()),
+        ..Default::default()
+    }));
+    let ask = |query: &str| serde_json::json!({ "query": query }).to_string();
+    let mine = search_as(state.clone(), &ask(code), true, None).await;
+    assert!(
+        hit(&mine, "mem_code").is_some(),
+        "its own text finds it: {mine}"
+    );
+    for query in [
+        "`merge` queue",
+        "\"merge queue\"",
+        "merge* queue",
+        "-merge queue",
+        "merge: queue",
+        "(merge) queue",
+        "merge queue's `releases`",
+    ] {
+        let mine = search_as(state.clone(), &ask(query), true, None).await;
+        assert!(hit(&mine, "mem_release").is_some(), "{query}: {mine}");
+    }
+    for query in ["合併 佇列", "`", "\"", "( )", "合併 `佇列`"] {
+        search_as(state.clone(), &ask(query), true, None).await;
+    }
 }
 
 /// Held matches are bounded by the same `limit` as the page: with two held
