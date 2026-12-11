@@ -716,7 +716,7 @@ fn indented(text: &str) -> String {
     text.lines().collect::<Vec<_>>().join("\n    ")
 }
 
-/// The prompt that asks the six keep questions about the lasting fact each
+/// The prompt that asks the seven keep questions about the lasting fact each
 /// memory states now. The questions and what counts follow the
 /// conversation intake's exclusion list (what an assistant did, how it should
 /// work, where files are, problems with tools, where a pull request stands):
