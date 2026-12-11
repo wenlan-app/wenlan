@@ -8,5 +8,6 @@
  {"date": "2026-12-09", "catch": "A skill's copies in two tools shown as mirror cards instead of one", "check": "differ_skill"},
  {"date": "2026-12-09", "catch": "A removed skill still delivered to the tools", "check": null},
  {"date": "2026-12-09", "catch": "Only 3 of 38 skills reached every tool", "check": "every_tool"},
- {"date": "2026-12-11", "catch": "The same skill under two names shown as two cards instead of one", "check": null}
+ {"date": "2026-12-11", "catch": "The same skill under two names shown as two cards instead of one", "check": null},
+ {"date": "2026-12-11", "catch": "A skill's confirm showed \"Create a copy. · 0700\" instead of the tools it reaches (web only: needs a web journey)", "check": null}
 ]
