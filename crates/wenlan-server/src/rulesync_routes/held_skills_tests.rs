@@ -310,6 +310,7 @@ fn ux_skill_42_saved_brief_and_wenlan_brief_are_both_readable() {
             ready: Vec::new(),
             withheld: BTreeSet::new(),
             unchecked: Vec::new(),
+            unreadable: Vec::new(),
         },
         &BTreeMap::new(),
     );
@@ -639,9 +640,22 @@ fn held_skills_list_a_registry_skill_that_has_not_passed_as_installed() {
         [
             ("failed", HeldSkillStore::Registry),
             ("passed", HeldSkillStore::Registry),
+            ("tampered", HeldSkillStore::Registry),
             ("warned", HeldSkillStore::Registry),
         ]
     );
+    // Each one no tool gets says why, and lists no files to read.
+    for skill in &skills {
+        let row = &skill.summary;
+        let reason = match row.name.as_str() {
+            "passed" => None,
+            "tampered" => Some(UNREADABLE_REASON),
+            _ => Some(CHECK_FAILED_REASON),
+        };
+        assert_eq!(row.reason.as_deref(), reason, "{}", row.name);
+        assert_eq!(row.withheld, reason.is_some(), "{}", row.name);
+        assert_eq!(row.files.is_empty(), reason.is_some(), "{}", row.name);
+    }
 }
 
 #[test]
@@ -1177,6 +1191,7 @@ fn ux_skill_42_wenlan_plugin_and_muse_bundle_copy_are_one_shared_skill_row() {
             ready: Vec::new(),
             withheld: BTreeSet::new(),
             unchecked: Vec::new(),
+            unreadable: Vec::new(),
         },
         &BTreeMap::new(),
     );
@@ -1721,4 +1736,40 @@ fn ux_skill_12_the_list_names_held_installed_and_not_held_skills_once() {
     listed.extend(not_held.iter().map(|skill| skill.name.as_str()));
     assert_eq!(listed, ["cite", "eli5", "huge"]);
     assert!(not_held[0].too_large);
+}
+
+/// An installed skill whose safety check said "warn" is listed once by
+/// name, in no tool and with why, so every list counts it; but its text is
+/// never read and a team share never sees it.
+#[test]
+fn ux_skill_12_a_skill_whose_check_did_not_pass_is_named_but_never_read_or_shared() {
+    let f = crate::rulesync_routes::tests::Fixture::new();
+    f.adopt_from_plan();
+    let root = tempfile::tempdir().unwrap();
+    install(root.path(), "eli5", &[], Verdict::Warn, Scope::All);
+    let skills = held_skills(
+        &[],
+        Vec::new(),
+        held_ready_skills(root.path()).unwrap(),
+        &BTreeMap::new(),
+    );
+    let rows: Vec<_> = skills.iter().filter(|s| s.summary.name == "eli5").collect();
+    assert_eq!(rows.len(), 1);
+    let row = &rows[0].summary;
+    assert!(row.withheld);
+    assert!(!row.shared);
+    assert!(row.files.is_empty());
+    assert_eq!(row.scope, HeldSkillScope::Tools { tools: Vec::new() });
+    assert_eq!(row.reason.as_deref(), Some(CHECK_FAILED_REASON));
+    let refused = read_one(&skills, "eli5", None).unwrap_err();
+    assert!(refused.starts_with("held_skill_withheld:"), "{refused}");
+    assert!(!refused.contains("Body of eli5"), "{refused}");
+    // The reasons a tile states after the disk is read leave it as it is.
+    let mut summaries = vec![row.clone()];
+    let manifest = f.setup.load().unwrap().unwrap();
+    stated_reasons(&f.setup.home, &f.setup.data, &manifest, &mut summaries);
+    assert_eq!(summaries[0].reason.as_deref(), Some(CHECK_FAILED_REASON));
+    // A team share does not see it.
+    let team = held_for_team_in(&f.setup, root.path()).unwrap();
+    assert!(!team.skills.contains_key("eli5"));
 }

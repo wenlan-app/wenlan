@@ -34,6 +34,17 @@ const FILE_UNKNOWN: &str = "held_skill_file_unknown: No such file in that skill.
 const FILE_UNREADABLE: &str = "held_skill_file_unreadable: That file is not returned: only text \
      files of at most 64 KiB that cannot run are read.";
 const UNAVAILABLE: &str = "Wenlan could not read the held skills.";
+const WITHHELD: &str = "held_skill_withheld: That skill is not in your tools, so its text is not \
+     returned; its line in the list says why. Remove it, or install it again once its check \
+     passes.";
+/// The tile's line for an installed skill whose safety check did not pass:
+/// what happened, and what the person can do next on any surface.
+pub(super) const CHECK_FAILED_REASON: &str = "Not in your tools: its safety check did not pass. \
+     Remove it, or install it again once its check passes.";
+/// The tile's line for an installed skill whose stored files Wenlan cannot
+/// read whole.
+pub(super) const UNREADABLE_REASON: &str = "Not in your tools: Wenlan could not read its stored \
+     files whole (too large, or changed since it was installed). Remove it, or install it again.";
 const WENLAN_OWN_SKILLS: &[&str] = &[
     "wenlan",
     "brief",
@@ -388,6 +399,7 @@ fn held_and_key_like(
     candidates.extend(saved_after);
     let mut blocked: BTreeSet<String> = registry.withheld;
     let unchecked = registry.unchecked;
+    let unreadable = registry.unreadable;
     for (record, files) in registry.ready {
         let scope = match record.scope {
             Scope::All => HeldSkillScope::Every,
@@ -417,30 +429,26 @@ fn held_and_key_like(
             held.insert(name, skill);
         }
     }
-    // An installed skill whose safety check did not pass is still the
-    // person's: it is listed under its own name (every list counts it, the
-    // Skills page as well), though no other copy of the name is.
-    for (record, files) in unchecked {
-        if held.contains_key(&record.name)
-            || key_like.contains(&record.name)
-            || files.values().any(|bytes| contains_credential_bytes(bytes))
-        {
+    // An installed skill whose safety check did not pass, or whose stored
+    // files cannot be read whole, is still the person's: it is listed under
+    // its own name (every list counts it, the Skills page as well), though
+    // no other copy of the name is. Only its name, description and why: no
+    // files, so nothing reads or shares it.
+    let withheld = unchecked
+        .into_iter()
+        .filter(|(_, files)| !files.values().any(|bytes| contains_credential_bytes(bytes)))
+        .map(|(record, _)| (record, CHECK_FAILED_REASON))
+        .chain(
+            unreadable
+                .into_iter()
+                .map(|record| (record, UNREADABLE_REASON)),
+        );
+    for (record, reason) in withheld {
+        if held.contains_key(&record.name) || key_like.contains(&record.name) {
             continue;
         }
-        let scope = match record.scope {
-            Scope::All => HeldSkillScope::Every,
-            Scope::Space { name } => HeldSkillScope::Space { name },
-        };
         let state = states.get(&record.name).cloned();
-        if let Some(skill) = one_skill(
-            record.name.clone(),
-            HeldSkillStore::Registry,
-            scope,
-            files,
-            state,
-        ) {
-            held.insert(record.name, skill);
-        }
+        held.insert(record.name.clone(), withheld_skill(record, reason, state));
     }
     (held.into_values().collect(), key_like)
 }
@@ -587,10 +595,43 @@ fn one_skill(
             reason: None,
             only_tool_id: None,
             only_tool: None,
+            withheld: false,
         },
         bytes,
         wenlan_owned,
     })
+}
+
+/// An installed skill no tool gets, as the lists name it: in no tool, with
+/// why, and with no files or text.
+fn withheld_skill(
+    record: wenlan_types::skill_registry::InstalledSkill,
+    reason: &str,
+    last_suggestion: Option<WebSuggestionState>,
+) -> HeldSkill {
+    HeldSkill {
+        summary: HeldSkillSummary {
+            description: record
+                .description
+                .as_deref()
+                .map(one_line)
+                .filter(|text| !text.is_empty()),
+            version: listed_version(&BTreeMap::new()),
+            name: record.name,
+            store: HeldSkillStore::Registry,
+            scope: HeldSkillScope::Tools { tools: Vec::new() },
+            files: Vec::new(),
+            last_suggestion,
+            delivered: None,
+            shared: false,
+            reason: Some(reason.into()),
+            only_tool_id: None,
+            only_tool: None,
+            withheld: true,
+        },
+        bytes: BTreeMap::new(),
+        wenlan_owned: false,
+    }
 }
 
 fn listed_version(bytes: &BTreeMap<String, Vec<u8>>) -> String {
@@ -664,6 +705,9 @@ pub(super) fn read_held(
         .iter()
         .find(|skill| skill.summary.name == request.name)
         .ok_or_else(|| refuse(UNKNOWN))?;
+    if skill.summary.withheld {
+        return Err(refuse(WITHHELD));
+    }
     let file = request.file.unwrap_or_else(|| "SKILL.md".to_string());
     if !safe_request_path(&file) {
         return Err(refuse(FILE_UNKNOWN));
@@ -720,6 +764,11 @@ fn place_on_disk_at(
 ) -> Vec<String> {
     let managed: Vec<_> = managed.to_vec();
     for skill in skills.iter_mut() {
+        // No tool gets a skill whose safety check did not pass: its row
+        // says so, whatever a tool's folder holds under the name.
+        if skill.withheld {
+            continue;
+        }
         let canonical_name = canonical_wenlan_name(&skill.name);
         let adopted = (skill.store == HeldSkillStore::Personal)
             .then(|| {
@@ -978,7 +1027,9 @@ pub(crate) fn held_for_team() -> anyhow::Result<TeamHeld> {
 
 /// [`held_for_team`] for the setup `setup` and the registry at `registry`.
 pub(super) fn held_for_team_in(setup: &Setup, registry: &Path) -> anyhow::Result<TeamHeld> {
-    let (held, _, key_like) = gather_in(setup, registry, false, true)?;
+    let (mut held, _, key_like) = gather_in(setup, registry, false, true)?;
+    // A skill whose safety check did not pass is never shared with a team.
+    held.retain(|skill| !skill.summary.withheld);
     // `wenlan rules share` passes over the names saved in Wenlan or held
     // for a review that was cut off.
     let (kept, held_for_review) = crate::rulesync_registry::kept_and_held_skill_names(&setup.data)?;

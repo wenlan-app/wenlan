@@ -1134,7 +1134,8 @@ async fn ux_skill_49_rules_text_sits_between_the_first_line_and_the_general_text
 /// "Your skills" are the same names everywhere: an AI tool's `list_skills`
 /// passes on the held skills and the ones a tool has that Wenlan does not
 /// hold yet (an unheld local one, a too-large one), as `wenlan skills list
-/// --json` and the Skills page list them.
+/// --json` and the Skills page list them; an installed skill whose safety
+/// check did not pass once, with why.
 #[tokio::test]
 async fn ux_skill_12_list_skills_names_the_held_and_not_held_skills() {
     let mock = MockServer::start().await;
@@ -1144,6 +1145,11 @@ async fn ux_skill_12_list_skills_names_the_held_and_not_held_skills() {
             "skills": [{
                 "name": "own", "store": "personal",
                 "scope": {"kind": "every"}, "files": [], "shared": true, "version": "v1"
+            }, {
+                "name": "risky", "store": "registry",
+                "scope": {"kind": "tools", "tools": []}, "files": [], "shared": false,
+                "version": "v2", "withheld": true,
+                "reason": "Not in your tools: its safety check did not pass. Remove it, or install it again once its check passes."
             }],
             "notHeld": [
                 {"name": "eli5", "tools": ["claudecode", "codexcli"]},
@@ -1166,7 +1172,13 @@ async fn ux_skill_12_list_skills_names_the_held_and_not_held_skills() {
         .map(|skill| skill.name.as_str())
         .chain(list.not_held.iter().map(|skill| skill.name.as_str()))
         .collect();
-    assert_eq!(names, ["own", "eli5", "last30days"]);
+    assert_eq!(names, ["own", "risky", "eli5", "last30days"]);
+    // An installed skill whose check did not pass is named once, with why.
+    assert!(list.skills[1].withheld);
+    assert!(list.skills[1]
+        .reason
+        .as_deref()
+        .is_some_and(|reason| reason.contains("safety check did not pass")));
     assert_eq!(list.not_held[0].tools, ["claudecode", "codexcli"]);
     assert!(list.not_held[1].too_large);
 }

@@ -81,6 +81,12 @@ pub struct HeldSkillSummary {
     pub only_tool_id: Option<String>,
     #[serde(rename = "onlyTool", default, skip_serializing_if = "Option::is_none")]
     pub only_tool: Option<String>,
+    /// An installed skill no tool gets: its safety check did not pass, or
+    /// its stored files cannot be read whole. Listed by name (with `reason`)
+    /// so every list counts it, but its files are not listed, and it is not
+    /// read or shared with a team.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub withheld: bool,
 }
 
 /// `GET /api/rules/personal/skills`.
@@ -187,6 +193,7 @@ mod tests {
                 reason: Some("You chose to keep this skill only in Muse Code.".into()),
                 only_tool_id: Some("musecode".into()),
                 only_tool: Some("Muse Code".into()),
+                withheld: false,
             }],
             tools: vec!["musecode".into(), "codexcli".into()],
             shared_count: 0,

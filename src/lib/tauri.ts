@@ -1584,6 +1584,9 @@ export interface HeldSkill {
   shared?: boolean;
   /** Why this skill remains in only its named tool or tools. */
   reason?: string;
+  /** An installed skill no tool gets (its safety check did not pass, or its
+   *  stored files cannot be read whole): listed by name with `reason`. */
+  withheld?: boolean;
   /** The source tool for an explicit Keep-only choice. */
   onlyToolId?: string;
   onlyTool?: string;

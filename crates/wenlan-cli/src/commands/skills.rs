@@ -574,6 +574,46 @@ mod held_skills_json_tests {
         );
         assert!(text.contains("too large for Wenlan to take in"), "{text}");
     }
+
+    /// An installed skill whose safety check did not pass is listed once,
+    /// in no tool, with why and how to remove it from the terminal.
+    #[test]
+    fn ux_skill_12_a_skill_whose_check_did_not_pass_is_listed_once_with_why() {
+        let held: HeldSkillsList = serde_json::from_value(serde_json::json!({
+            "skills": [{
+                "name": "eli5", "store": "registry",
+                "scope": {"kind": "tools", "tools": []}, "files": [], "shared": false,
+                "withheld": true,
+                "reason": "Not in your tools: its safety check did not pass. Remove it, or install it again once its check passes."
+            }],
+            "sharedCount": 0
+        }))
+        .unwrap();
+        let installed: InstalledSkillsResponse = serde_json::from_value(serde_json::json!({
+            "skills": [{
+                "name": "eli5", "source": "example/skills", "skillId": "eli5",
+                "repoPath": "eli5", "commit": "c", "hash": "h",
+                "verdict": "warn", "scope": {"kind": "all"}, "description": null,
+                "installedAt": 1, "updatedAt": 2, "additions": ""
+            }]
+        }))
+        .unwrap();
+        let text = super::held_for_a_person(&held, Some(&installed));
+        assert_eq!(text.matches("- eli5  ").count(), 1, "{text}");
+        assert!(
+            text.contains("- eli5  Not in your tools, from example/skills"),
+            "{text}"
+        );
+        assert!(text.contains("safety check did not pass"), "{text}");
+        assert!(
+            text.contains("To remove it: wenlan skills remove eli5"),
+            "{text}"
+        );
+        let value: serde_json::Value =
+            serde_json::from_str(&held_skills_json(&held, &installed).unwrap()).unwrap();
+        assert_eq!(value["skills"].as_array().unwrap().len(), 1, "{value}");
+        assert_eq!(value["skills"][0]["withheld"], true);
+    }
 }
 
 fn skill_save_request(args: SaveSkillArgs) -> Result<SaveSkillRequest> {
@@ -1343,6 +1383,7 @@ fn held_for_a_person(held: &HeldSkillsList, installed: Option<&InstalledSkillsRe
             HeldSkillStore::Builtin => "built into Wenlan".to_owned(),
         };
         let scope = match &row.scope {
+            _ if row.withheld => "Not in your tools".to_owned(),
             HeldSkillScope::Every => "All tools".to_owned(),
             HeldSkillScope::Tools { .. } => row
                 .only_tool
@@ -1361,6 +1402,13 @@ fn held_for_a_person(held: &HeldSkillsList, installed: Option<&InstalledSkillsRe
             .filter(|reason| !reason.trim().is_empty())
         {
             out.push_str(&format!("  {}\n", one_line(reason)));
+            // The terminal names its own way to remove it.
+            if row.withheld {
+                out.push_str(&format!(
+                    "  To remove it: wenlan skills remove {}\n",
+                    one_line(&row.name)
+                ));
+            }
             // The daemon's reason fits every surface; the terminal adds its
             // own way to copy a skill that is meant for every tool.
             if !row.shared && matches!(row.scope, HeldSkillScope::Every) {
@@ -2542,6 +2590,7 @@ mod tests {
                 reason: None,
                 only_tool_id: None,
                 only_tool: None,
+                withheld: false,
             }],
             tools: vec!["claudecode".into(), "codexcli".into()],
             shared_count: 1,
@@ -3152,6 +3201,7 @@ mod tests {
                     reason: None,
                     only_tool_id: None,
                     only_tool: None,
+                    withheld: false,
                 },
                 HeldSkillSummary {
                     name: "my-review".into(),
@@ -3168,6 +3218,7 @@ mod tests {
                     reason: None,
                     only_tool_id: None,
                     only_tool: None,
+                    withheld: false,
                 },
             ],
             tools: vec![],

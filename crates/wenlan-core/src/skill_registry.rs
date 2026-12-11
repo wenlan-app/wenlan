@@ -1051,6 +1051,10 @@ pub struct HeldRegistrySkills {
     /// "pass", such as "warn"): still the person's installed skills, so the
     /// lists name them, though no tool is sent them from here.
     pub unchecked: Vec<(InstalledSkill, crate::rulesync_skill::SkillFiles)>,
+    /// The withheld skills whose record reads but whose stored files do not
+    /// (too large, changed since, or hiding text): still the person's
+    /// installed skills, so the lists name them, with no files.
+    pub unreadable: Vec<InstalledSkill>,
 }
 
 /// Every registry skill, for every Space, that an AI tool may read. One bad
@@ -1083,6 +1087,7 @@ pub fn held_ready_skills(root: &Path) -> anyhow::Result<HeldRegistrySkills> {
     }
     held.ready.sort_by(|a, b| a.0.name.cmp(&b.0.name));
     held.unchecked.sort_by(|a, b| a.0.name.cmp(&b.0.name));
+    held.unreadable.sort_by(|a, b| a.name.cmp(&b.name));
     Ok(held)
 }
 
@@ -1121,18 +1126,22 @@ fn held_where(
             Ok(None) => {}
             Err(_) => {
                 held.withheld.insert(name.to_string());
+                if let Ok(Some(record)) = held_record(skills, name, &in_place) {
+                    held.unreadable.push(record);
+                }
             }
         }
     }
     Ok(())
 }
 
+/// The record of a registry skill held here, read without its files;
 /// `Ok(None)` for a folder that is not a registry skill.
-fn held_one(
+fn held_record(
     skills: &Dir,
     name: &str,
     in_place: &impl Fn(&InstalledSkill) -> bool,
-) -> anyhow::Result<Option<(InstalledSkill, crate::rulesync_skill::SkillFiles)>> {
+) -> anyhow::Result<Option<InstalledSkill>> {
     let skill = skills.open_dir_nofollow(name)?;
     let Some(control) = optional_dir(skill.open_dir_nofollow(META_DIR))? else {
         return Ok(None);
@@ -1143,6 +1152,21 @@ fn held_one(
         "invalid registry name"
     );
     ensure!(in_place(&record), "registry record is in the wrong folder");
+    Ok(Some(record))
+}
+
+/// `Ok(None)` for a folder that is not a registry skill.
+fn held_one(
+    skills: &Dir,
+    name: &str,
+    in_place: &impl Fn(&InstalledSkill) -> bool,
+) -> anyhow::Result<Option<(InstalledSkill, crate::rulesync_skill::SkillFiles)>> {
+    let Some(record) = held_record(skills, name, in_place)? else {
+        return Ok(None);
+    };
+    let control = skills
+        .open_dir_nofollow(name)?
+        .open_dir_nofollow(META_DIR)?;
     // A skill not passed is returned with its verdict; the caller keeps it
     // from the tools.
     let author = control.open_dir_nofollow(AUTHOR_DIR)?;
