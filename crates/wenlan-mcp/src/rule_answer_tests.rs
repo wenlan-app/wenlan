@@ -575,6 +575,27 @@ async fn ux_chat_19_a_proposed_change_is_shown_whole_and_applied_on_the_persons_
     );
 }
 
+/// A change the daemon already put on is not asked about again, and its card
+/// does not show as waiting.
+#[tokio::test]
+async fn ux_chat_19_a_change_the_daemon_applied_is_not_asked_about_or_shown_as_waiting() {
+    let daemon = MockServer::start().await;
+    let mut body = proposed_plan_body();
+    body["applied"] = json!(true);
+    body["told"] = json!("Changed your rules in 2 tools.");
+    Mock::given(method("POST"))
+        .and(path("/api/rules/personal/propose"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(body))
+        .mount(&daemon)
+        .await;
+    let (reply, shown) = propose_answering(&daemon, None).await;
+    assert_eq!(shown, Value::Null, "no question is asked");
+    assert!(
+        !card_waits(&reply),
+        "an applied change is not shown as waiting"
+    );
+}
+
 /// UX-RULE-SHARE-1: a yes in the AI tool changes the person's own rules
 /// only. When a team copy of a changed rule was left, the reply says so
 /// plainly and how to change it too.

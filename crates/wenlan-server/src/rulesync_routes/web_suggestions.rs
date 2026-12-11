@@ -260,14 +260,36 @@ pub(crate) fn settle(setup: &Setup, card_id: &str, status: WebSuggestionStatus) 
     }
 }
 
+/// The person undid the change that went on for this suggestion: it reads
+/// as turned down. Called after the setup lock is released, like [`settle`].
+pub(crate) fn settle_undone(setup: &Setup, card_id: &str) {
+    if let Err(error) = settle_from(
+        setup,
+        card_id,
+        WebSuggestionStatus::Accepted,
+        WebSuggestionStatus::Declined,
+    ) {
+        tracing::warn!(%error, "[rules] could not record the undo of a web suggestion");
+    }
+}
+
 fn try_settle(setup: &Setup, card_id: &str, status: WebSuggestionStatus) -> Result<()> {
+    settle_from(setup, card_id, WebSuggestionStatus::Pending, status)
+}
+
+fn settle_from(
+    setup: &Setup,
+    card_id: &str,
+    from: WebSuggestionStatus,
+    status: WebSuggestionStatus,
+) -> Result<()> {
     let _guard = RECORDS_LOCK
         .lock()
         .unwrap_or_else(|error| error.into_inner());
     let (mut records, seen) = load(setup)?;
     let mut changed = false;
     for record in records.values_mut() {
-        if record.card_id == card_id && record.status == WebSuggestionStatus::Pending {
+        if record.card_id == card_id && record.status == from {
             record.status = status;
             changed = true;
         }
@@ -798,6 +820,9 @@ pub(super) fn suggest_on(
                     told: None,
                 });
             }
+            // A text the person turned down stays refused, even while a
+            // newer suggestion waits (its record carries the declined ones).
+            _ if existing.declined(&hash) => return Err(WebRefusal::DECLINED.into()),
             // A newer suggestion for the same item replaces the waiting one.
             WebSuggestionStatus::Pending => {
                 if key == RULES_KEY {
@@ -806,7 +831,6 @@ pub(super) fn suggest_on(
                     crate::rulesync_registry::discard_web_skill(setup, &existing.card_id)?;
                 }
             }
-            _ if existing.declined(&hash) => return Err(WebRefusal::DECLINED.into()),
             _ => (),
         }
     }
@@ -834,12 +858,14 @@ pub(super) fn suggest_on(
                     &inputs.render,
                 )?;
                 // A plain change goes on by itself; otherwise it stays a card.
-                let outcome = setup.apply_ai_plan_blocking(
-                    &plan,
-                    Some(app),
-                    inputs.generated,
-                    &inputs.render,
-                )?;
+                let outcome = setup
+                    .apply_ai_plan_blocking(&plan, Some(app), inputs.generated, &inputs.render)
+                    .inspect_err(|_| {
+                        // Without its record the card would answer nothing.
+                        if let Err(error) = super::personal_rules::discard_plan(setup, &plan.id) {
+                            tracing::warn!(%error, "[rules] could not withdraw an unrecorded web suggestion");
+                        }
+                    })?;
                 told = Some(outcome.told());
                 applied = matches!(
                     outcome,

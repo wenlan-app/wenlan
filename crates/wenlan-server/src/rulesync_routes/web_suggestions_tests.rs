@@ -201,7 +201,7 @@ fn ux_skill_36_a_rules_suggestion_waits_without_expiry_and_reads_show_only_its_a
     let response = web.rules(&block, &before.version).unwrap();
     assert_eq!(response.status, WebSuggestionStatus::Pending);
     assert!(response.told.as_deref().is_some_and(
-        |told| told.starts_with("This waits for the person: it holds text you could not see.")
+        |told| told.starts_with("This waits for the person: it holds hidden characters.")
     ));
     assert!(!response.duplicate);
     assert!(!response.base_changed);
@@ -401,16 +401,36 @@ fn ux_skill_36_a_plain_rules_suggestion_goes_on_by_itself_and_undo_puts_it_back(
         .iter()
         .all(|change| change.state == wenlan_core::rule_auto::AutoState::Undone));
 
-    // The same text again is not put on without the person: it waits.
-    let again = web
-        .rules(&web.rules_with("Reply in plain words."), &back.version)
-        .unwrap();
-    assert_eq!(again.status, WebSuggestionStatus::Pending);
-    assert!(again
-        .told
-        .unwrap()
-        .contains("you undid this same change before"));
-    assert_eq!(pending_page_plans(web.setup()).unwrap().len(), 1);
+    // The suggestion reads as turned down, and the same text is refused.
+    assert_eq!(
+        back.last_suggestion.map(|state| state.status),
+        Some(WebSuggestionStatus::Declined)
+    );
+    assert_eq!(
+        refusal(web.rules(&web.rules_with("Reply in plain words."), &back.version)),
+        WebRefusal::DECLINED
+    );
+    assert!(pending_page_plans(web.setup()).unwrap().is_empty());
+}
+
+/// A text the person declined stays refused while a newer one waits, and a
+/// suggestion that fails after its card was filed leaves no card behind.
+#[test]
+fn ux_skill_36_a_declined_text_stays_refused_while_a_newer_one_waits() {
+    let web = Web::new();
+    let base = web.shared().version;
+    let a = web.rules_with(&format!("First.{HIDDEN}"));
+    let b = web.rules_with(&format!("Second.{HIDDEN}"));
+    let first = web.rules(&a, &base).unwrap();
+    decline_and_settle(web.setup(), &first.card_id).unwrap();
+    let second = web.rules(&b, &base).unwrap();
+    assert_eq!(second.status, WebSuggestionStatus::Pending);
+    assert_eq!(refusal(web.rules(&a, &base)), WebRefusal::DECLINED);
+    // B still waits, and A was not put on.
+    let plans = pending_page_plans(web.setup()).unwrap();
+    assert_eq!(plans.len(), 1);
+    assert_eq!(plans[0].id, second.card_id);
+    assert!(changes_of_setup(&web).is_empty());
 }
 
 #[test]

@@ -1593,7 +1593,7 @@ fn ux_chat_19_a_local_proposal_goes_on_by_itself_and_undo_puts_it_back() {
     // The line is Wenlan's, recorded with the tool's own name, and no card waits.
     let lines = applied::changes_of(&manifest(&f)).changes;
     assert_eq!(lines[0].kind, AppliedChangeKind::Changed);
-    assert_eq!(lines[0].by.as_deref(), Some("claude-code"));
+    assert_eq!(lines[0].by.as_deref(), Some("Claude Code"));
     assert!(super::super::waiting_plan_ids(&f.setup).unwrap().is_empty());
 
     // Undo is the person's, and puts the rules back as they were.
@@ -1629,4 +1629,161 @@ fn ux_chat_19_a_local_proposal_goes_on_by_itself_and_undo_puts_it_back() {
     }
     assert_eq!(shared(&f), before);
     assert_eq!(super::super::waiting_plan_ids(&f.setup).unwrap().len(), 1);
+}
+
+fn ai_edit(f: &Fixture, text: String) -> wenlan_types::personal_rules::PersonalRulePlan {
+    super::propose(
+        f,
+        vec![wenlan_types::personal_rules::PersonalRuleEdit {
+            layer: wenlan_types::personal_rules::PersonalRuleLayer::Shared,
+            text,
+            remove: false,
+        }],
+    )
+}
+
+fn ai_apply(
+    f: &Fixture,
+    plan: &wenlan_types::personal_rules::PersonalRulePlan,
+) -> applied::AiPlanOutcome {
+    f.setup
+        .apply_ai_plan_blocking(
+            plan,
+            Some("claude-code"),
+            &crate::skill_grow::tfl(&[]),
+            &fixture_rule_renderer,
+        )
+        .unwrap()
+}
+
+fn waits_because(outcome: &applied::AiPlanOutcome) -> &str {
+    match outcome {
+        applied::AiPlanOutcome::Waits(why) => why,
+        other => panic!("went on: {other:?}"),
+    }
+}
+
+/// UX-CHAT-19: what needs the person stays a card, and says why.
+#[test]
+fn ux_chat_19_what_needs_the_person_waits_and_says_why() {
+    let f = adopted_fixture();
+    let before = shared(&f);
+    let plain = format!("{before}Say what you changed.\n");
+
+    // Lines taken out with nothing in their place: a whole-layer replace.
+    let outcome = ai_apply(&f, &ai_edit(&f, "Only this.\n".into()));
+    assert!(
+        waits_because(&outcome).starts_with("it would take out "),
+        "{outcome:?}"
+    );
+    assert_eq!(shared(&f), before);
+
+    // A change that would replace newer lines Wenlan has.
+    let mut plan = ai_edit(&f, plain.clone());
+    plan.base_conflict = true;
+    assert!(waits_because(&ai_apply(&f, &plan)).contains("newer lines"));
+
+    // A tool's rule file that needs a review first.
+    let mut plan = ai_edit(&f, plain.clone());
+    plan.skipped_tools = vec![wenlan_types::personal_rules::SkippedTool {
+        tool: "codexcli".into(),
+        reason: "needs a review".into(),
+        reason_code: None,
+    }];
+    assert!(waits_because(&ai_apply(&f, &plan)).contains("needs a review first"));
+    let mut plan = ai_edit(&f, plain.clone());
+    plan.blocked_tools = vec!["codexcli".into()];
+    assert!(waits_because(&ai_apply(&f, &plan)).contains("needs a review first"));
+
+    // Wenlan listens beyond this computer.
+    let plan = ai_edit(&f, plain.clone());
+    let outcome = temp_env::with_var("WENLAN_BIND_ADDR", Some("0.0.0.0:17917"), || {
+        ai_apply(&f, &plan)
+    });
+    assert!(waits_because(&outcome).contains("beyond this computer"));
+
+    // A hidden character in an added line, even when an old line had one.
+    let outcome = ai_apply(&f, &ai_edit(&f, format!("{before}Hidden\u{200b} line.\n")));
+    assert_eq!(waits_because(&outcome), "it holds hidden characters.");
+    assert_eq!(shared(&f), before);
+
+    // A text the person declined waits again next time.
+    let plan = ai_edit(&f, plain.clone());
+    super::super::decline_and_settle(&f.setup, &plan.id).unwrap();
+    let outcome = ai_apply(&f, &ai_edit(&f, plain.clone()));
+    assert!(waits_because(&outcome).contains("declined"), "{outcome:?}");
+    assert_eq!(shared(&f), before);
+
+    // Adding a line and rewording one in place still go on.
+    let first = before.lines().find(|line| !line.trim().is_empty()).unwrap();
+    let reworded = before.replacen(first, &format!("{first} (reworded)"), 1);
+    let outcome = ai_apply(&f, &ai_edit(&f, reworded));
+    assert!(
+        matches!(outcome, applied::AiPlanOutcome::Applied { .. }),
+        "{outcome:?}"
+    );
+}
+
+/// Undo puts back only the layers the change rewrote, and a later change to
+/// another layer survives it; one to the same layer refuses it.
+#[test]
+fn ux_chat_19_undo_keeps_a_later_edit_to_another_layer_and_refuses_the_same_layer() {
+    let f = adopted_fixture();
+    let generated = crate::skill_grow::tfl(&[]);
+    let before = shared(&f);
+    let outcome = ai_apply(&f, &ai_edit(&f, format!("{before}From the AI tool.\n")));
+    let applied::AiPlanOutcome::Applied { id, .. } = &outcome else {
+        panic!("not applied: {outcome:?}");
+    };
+
+    // The person edits a tool's own lines afterwards.
+    let overlay = f.setup.load().unwrap().unwrap().master.overlays[super::CLAUDE_RULES].clone();
+    let own = format!("{overlay}Mine, written by hand.\n");
+    let direct = super::propose(
+        &f,
+        vec![wenlan_types::personal_rules::PersonalRuleEdit {
+            layer: wenlan_types::personal_rules::PersonalRuleLayer::Tool {
+                tool: super::CLAUDE_RULES.into(),
+            },
+            text: own.clone(),
+            remove: false,
+        }],
+    );
+    super::apply(&f, &direct).unwrap();
+    f.setup
+        .undo_applied_blocking(id, &generated, &fixture_rule_renderer)
+        .unwrap();
+    assert_eq!(shared(&f), before);
+    assert_eq!(
+        f.setup.load().unwrap().unwrap().master.overlays[super::CLAUDE_RULES],
+        own,
+        "the person's own edit survives Undo"
+    );
+    // A second Undo says it was already undone.
+    let error = f
+        .setup
+        .undo_applied_blocking(id, &generated, &fixture_rule_renderer)
+        .unwrap_err();
+    assert!(error.to_string().contains("already undone"), "{error}");
+
+    // The person rewrites the same layer after another change: Undo refuses.
+    let outcome = ai_apply(&f, &ai_edit(&f, format!("{before}Another change.\n")));
+    let applied::AiPlanOutcome::Applied { id, .. } = &outcome else {
+        panic!("not applied: {outcome:?}");
+    };
+    let mine = format!("{before}Another change.\nAnd mine.\n");
+    super::apply(&f, &ai_edit(&f, mine.clone())).unwrap();
+    let error = f
+        .setup
+        .undo_applied_blocking(id, &generated, &fixture_rule_renderer)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("Rules page"), "{error}");
+    assert!(error.contains("wenlan rules history restore"), "{error}");
+    assert_eq!(shared(&f), mine);
+    assert_eq!(
+        applied::changes_of(&manifest(&f)).changes[0].id,
+        *id,
+        "a refused Undo leaves the change as it was"
+    );
 }
