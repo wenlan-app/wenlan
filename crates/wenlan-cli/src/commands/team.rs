@@ -584,11 +584,13 @@ async fn role(
         } else {
             println!("{name} is no longer an admin of {team}.");
         }
-        // The name as typed when a shell reads it as it is, else the id.
+        // The name as typed when a shell reads it as it is in double quotes,
+        // else the id.
         let typed = given.trim();
-        let plain = typed
-            .chars()
-            .all(|c| c.is_alphanumeric() || matches!(c, ' ' | '-' | '_' | '.'));
+        let plain = !typed.starts_with('-')
+            && !typed
+                .chars()
+                .any(|c| c.is_control() || matches!(c, '"' | '$' | '`' | '\\' | '!'));
         let who = if plain { typed } else { member.id.as_str() };
         println!("To undo: wenlan team role \"{who}\" {undo}");
     })

@@ -494,9 +494,24 @@ pub(crate) const ONLY_THE_PERSON_GRANTS_ADMIN: &str = "Only the person can make 
 /// computer: checked before anything is read, changed or forwarded to a
 /// team server this person manages from here.
 fn manager_person(headers: &HeaderMap) -> Result<(), ServerError> {
+    use crate::security::BindScope;
+    if !matches!(
+        crate::security::bind_scope_from_env(),
+        BindScope::Unset | BindScope::Loopback
+    ) {
+        return Err(ServerError::ValidationError(
+            MANAGED_ON_THIS_COMPUTER_ONLY.into(),
+        ));
+    }
     crate::rulesync_routes::require_local_person(headers)
         .map_err(|_| ServerError::ValidationError(ONLY_THE_PERSON_MANAGES.into()))
 }
+
+/// The refusal on a Wenlan that listens beyond this computer
+/// (`WENLAN_BIND_ADDR`): no caller there counts as the person.
+const MANAGED_ON_THIS_COMPUTER_ONLY: &str = "This Wenlan listens beyond this computer \
+     (WENLAN_BIND_ADDR), so nobody can change the team's people through it. The team's owner \
+     changes them from a Wenlan that listens on this computer only, or from their own computer.";
 
 /// POST /api/team/members: adds a member. Their key is in the answer this
 /// once; only its hash is kept.
@@ -3205,10 +3220,7 @@ async fn reset_compromised(state: &TeamState, id: &str, given: Option<String>) -
         Ok(Ok((member, key))) => {
             state.sessions.delete_member(&member.id);
             drop_member_mcp(&state.mcp, &member.id);
-            match member_key(member, key, url.as_deref()) {
-                Ok(answer) => Json(answer).into_response(),
-                Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
-            }
+            key_answer(member, key, url.as_deref())
         }
         Ok(Err(wenlan_core::error::WenlanError::NotFound(what))) => {
             (StatusCode::NOT_FOUND, what).into_response()
