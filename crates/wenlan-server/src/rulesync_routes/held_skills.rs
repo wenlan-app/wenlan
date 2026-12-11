@@ -653,6 +653,11 @@ fn place_on_disk_at(
                     }
                 }
             }
+            // Wenlan's own skills reach a tool when it is connected, never
+            // by a sync or a share.
+            if owned.is_some() {
+                skill.reason = Some(super::share::WENLAN_OWN_SKILL_REASON.into());
+            }
         }
         if !skill.shared && managed.is_empty() {
             skill.reason = Some("Set up your AI tools to see where this skill is used.".into());

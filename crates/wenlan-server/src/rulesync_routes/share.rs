@@ -38,6 +38,58 @@ fn is_wenlan_owned_bundle_copy(skill: &wenlan_core::rulesync_adopt::AdoptedSkill
         })
 }
 
+/// The skills Wenlan's own plugin ships (plugin-contract.json), shared and
+/// routed alike.
+const WENLAN_PLUGIN_SKILLS: &[&str] = &[
+    "wenlan",
+    "brief",
+    "capture",
+    "handoff",
+    "recall",
+    "how-i-work",
+    "setup",
+    "pages",
+    "lint",
+    "curate",
+    "forget",
+    "wiki",
+    "steep",
+    "theme",
+];
+
+/// Whether a skill is a tool's copy of one of Wenlan's plugin skills: its
+/// name (with or without `wenlan-`) is a plugin skill's, and its front matter
+/// lets it call Wenlan's own MCP tools. Wenlan brings those to each tool
+/// itself, so sharing one would hold the same skill twice in every tool.
+fn is_wenlan_plugin_copy(skill: &wenlan_core::rulesync_adopt::AdoptedSkill) -> bool {
+    let mut name = skill.name.as_str();
+    while !WENLAN_PLUGIN_SKILLS.contains(&name) {
+        let Some(rest) = name.strip_prefix("wenlan-") else {
+            return false;
+        };
+        name = rest;
+    }
+    let Some(text) = skill
+        .files
+        .get(Path::new("SKILL.md"))
+        .and_then(|bytes| std::str::from_utf8(bytes).ok())
+    else {
+        return false;
+    };
+    let Some(front) = text
+        .strip_prefix("---")
+        .and_then(|rest| rest.split_once("\n---").map(|(front, _)| front))
+    else {
+        return false;
+    };
+    front
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix("name:"))
+        .map(|value| value.trim().trim_matches(['"', '\'']))
+        .any(|value| value == name || value == skill.name)
+        && (front.contains("mcp__plugin_wenlan_wenlan__") || front.contains("mcp__wenlan__"))
+}
+
 fn skill_tree_version(files: &BTreeMap<PathBuf, Vec<u8>>) -> String {
     let mut hash = Sha256::new();
     for (path, bytes) in files {
@@ -198,7 +250,7 @@ fn auto_share_refusal_reason(error: &str) -> Option<String> {
     } else if lower.contains("restore copy") {
         Some("Wenlan left this skill where it is because it keeps an earlier skill with this name for Restore. Rename the skill to share it.".into())
     } else if lower.contains("bundle") || lower.contains("wenlan's own") {
-        Some("Wenlan left this skill where it is because it belongs to Wenlan's managed skill bundle.".into())
+        Some(WENLAN_OWN_SKILL_REASON.into())
     } else if lower.contains("different skill with this name")
         || lower.contains("different skill with the same name")
     {
@@ -214,6 +266,9 @@ fn auto_share_refusal_reason(error: &str) -> Option<String> {
         None
     }
 }
+
+/// Why a copy of one of Wenlan's own skills is not shared like the person's.
+pub(super) const WENLAN_OWN_SKILL_REASON: &str = "This is one of Wenlan's own skills. Wenlan adds it to an AI tool when you connect that tool to Wenlan, so it is not copied like your own skills.";
 
 /// A fixed refusal sentence, for a skill that reached some tools only.
 fn partly_shared_reason(reason: &str) -> String {
@@ -277,7 +332,7 @@ pub(super) fn auto_share_unreasoned_skills(
         if auto_share_retry::waiting(&setup.data, &name, &version) {
             continue;
         }
-        let refusal = if is_wenlan_owned_bundle_copy(skill) {
+        let refusal = if is_wenlan_owned_bundle_copy(skill) || is_wenlan_plugin_copy(skill) {
             auto_share_refusal_reason("wenlan managed bundle")
                 .expect("bundle refusal has a stable reason")
         } else {
@@ -2361,6 +2416,45 @@ mod tests {
             )
         );
         assert!(manifest.skill_share_undo.contains_key("private"));
+    }
+
+    /// A tool's plugin copy of Wenlan's own skill is the same skill Wenlan
+    /// brings to every tool itself: sharing it would hold it twice.
+    #[test]
+    fn ux_skill_45_a_wenlan_plugin_copy_is_not_shared_as_a_separate_skill() {
+        let f = Fixture::new();
+        let plugin = "---\nname: brief\ndescription: Read the Brief.\nallowed-tools: [\"Bash\", \"mcp__plugin_wenlan_wenlan__brief\"]\n---\nRead it.\n";
+        let own = "---\nname: recall\ndescription: My own recall notes.\n---\nMine.\n";
+        write(
+            &f,
+            &[
+                (".codex/skills/brief/SKILL.md", plugin),
+                (".codex/skills/recall/SKILL.md", own),
+            ],
+        );
+        adopt(&f);
+        auto_share_unreasoned_skills(
+            &f.setup,
+            vec!["brief".into(), "recall".into()],
+            fixture_skill_renderer,
+        )
+        .unwrap();
+        assert!(!f.setup.home.join(".claude/skills/brief").exists());
+        let manifest = f.setup.load_if_present().unwrap().unwrap();
+        assert_eq!(
+            manifest
+                .skill_share_reasons
+                .get("brief")
+                .map(String::as_str),
+            Some(WENLAN_OWN_SKILL_REASON)
+        );
+        // A skill of the person's own with the same kind of name is theirs.
+        assert!(f
+            .setup
+            .home
+            .join(".claude/skills/recall/SKILL.md")
+            .is_file());
+        assert!(!manifest.skill_share_reasons.contains_key("recall"));
     }
 
     #[test]

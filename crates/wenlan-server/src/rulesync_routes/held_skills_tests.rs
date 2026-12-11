@@ -1380,6 +1380,11 @@ fn ux_skill_42_kimi_unmarked_copy_does_not_count_as_delivered() {
         .find(|skill| skill.name == "brief")
         .unwrap();
     assert!(!brief.shared, "an unmarked copy is not Wenlan delivery");
+    // The tile says how Wenlan's own skill reaches a tool, not a sync.
+    assert_eq!(
+        brief.reason.as_deref(),
+        Some(super::super::share::WENLAN_OWN_SKILL_REASON)
+    );
     let mut fresh = Vec::new();
     add_observed_wenlan_skills(home.path(), None, None, &managed, &mut fresh);
     assert!(fresh.iter().all(|skill| skill.summary.name != "brief"));
