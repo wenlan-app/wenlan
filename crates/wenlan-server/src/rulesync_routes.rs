@@ -935,7 +935,8 @@ async fn execute(
         if let Ok(report) = &result {
             // Each thing a sync could not deliver is in the log too, so a
             // tile's reason can be traced to the sync that met it.
-            for (message, notice) in report.blocked.iter().zip(&report.blocked_codes) {
+            // Once per state: the same line is not logged again each sync.
+            for (message, notice) in newly_undelivered(&report.blocked, &report.blocked_codes) {
                 tracing::warn!(code = ?notice.code, "[rules setup] sync left this undelivered: {message}");
             }
         }
@@ -947,6 +948,25 @@ async fn execute(
     .await
     .map_err(|error| ServerError::Internal(error.to_string()))?;
     result.map(Json).map_err(personal_rules::server_error)
+}
+
+/// The undelivered lines a sync reports that the sync before it did not:
+/// a line stuck on the same cause is logged when it first appears, not on
+/// every sync after (the background sync runs every few seconds).
+fn newly_undelivered<'a>(
+    blocked: &'a [String],
+    codes: &'a [RulesSetupNotice],
+) -> Vec<(&'a String, &'a RulesSetupNotice)> {
+    static LAST: std::sync::Mutex<BTreeSet<String>> = std::sync::Mutex::new(BTreeSet::new());
+    let mut last = LAST.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let now: BTreeSet<String> = blocked.iter().cloned().collect();
+    let new = blocked
+        .iter()
+        .zip(codes)
+        .filter(|(message, _)| !last.contains(*message))
+        .collect();
+    *last = now;
+    new
 }
 
 fn auto_share_after_sync() -> Result<()> {
@@ -7121,6 +7141,7 @@ impl Setup {
             by_target.entry(spec.target.clone()).or_default().push(spec);
         }
         let mut operations = Vec::new();
+        let mut left_out: Option<Option<BTreeSet<PathBuf>>> = None;
         for (id, paths) in by_target {
             let target = personal_target(&id).context("unknown personal skill target")?;
             let indices: BTreeSet<_> = paths.iter().map(|path| path.index).collect();
@@ -7138,7 +7159,29 @@ impl Setup {
             let outputs: BTreeMap<_, _> = indices.into_iter().zip(deliveries).collect();
             for spec in paths {
                 let delivery = &manifest.delivered[&spec.installed];
-                let seen = delivery.observed.as_ref().unwrap_or(&delivery.delivered);
+                // A tool's copy whose whole folder is gone is put back, as a
+                // missing rule file is: Wenlan holds what it had.
+                let folder_gone = delivery.observed.is_none()
+                    && spec
+                        .installed
+                        .ancestors()
+                        .nth(spec.relative.components().count())
+                        .is_some_and(|folder| {
+                            matches!(
+                                fs::symlink_metadata(self.home.join(folder)),
+                                Err(error) if error.kind() == std::io::ErrorKind::NotFound
+                            ) && left_out
+                                .get_or_insert_with(|| {
+                                    rulesync_registry::ignored_skill_folders(&self.data).ok()
+                                })
+                                .as_ref()
+                                .is_some_and(|left_out| !left_out.contains(folder))
+                        });
+                let seen = if folder_gone {
+                    &Snapshot::Absent
+                } else {
+                    delivery.observed.as_ref().unwrap_or(&delivery.delivered)
+                };
                 let desired = outputs[&spec.index].files.get(&spec.relative).map_or(
                     Snapshot::Absent,
                     |bytes| {
@@ -7151,7 +7194,7 @@ impl Setup {
                         with_bytes(seen, bytes)
                     },
                 );
-                if desired == *seen && delivery.observed.is_none() {
+                if desired == *seen && delivery.observed.is_none() && !folder_gone {
                     continue;
                 }
                 operations.push(Pending {

@@ -201,3 +201,76 @@ fn ux_skill_42_a_skill_kept_in_one_tool_says_the_person_kept_it_there() {
     assert_eq!(result.imported, ["ship"], "{result:?}");
     assert!(f.setup.home.join(".cursor/skills/ship/SKILL.md").exists());
 }
+
+/// A tool's copy of a shared skill whose whole folder is gone is put back
+/// by the next sync, which reports nothing undelivered.
+#[test]
+fn ux_skill_42_a_shared_skill_whose_folder_is_gone_is_put_back() {
+    let f = Fixture::new();
+    for copy in [".agents/skills/cite", ".claude/skills/cite"] {
+        fs::create_dir_all(f.setup.home.join(copy)).unwrap();
+        f.write(&format!("{copy}/SKILL.md"), CITE);
+    }
+    f.adopt_from_plan();
+    auto_share(&f);
+    fs::remove_dir_all(f.setup.home.join(".claude/skills/cite")).unwrap();
+    let report = f.sync_with("");
+    assert!(report.blocked.is_empty(), "{report:?}");
+    assert_eq!(f.text(".claude/skills/cite/SKILL.md"), CITE);
+    let report = f.sync_with("");
+    assert!(
+        report.blocked.is_empty() && report.written.is_empty(),
+        "{report:?}"
+    );
+}
+
+/// A tool on the person's skip list for a skill is no place it is expected:
+/// no sync reports it undelivered or puts it back, Wenlan stops claiming it,
+/// and the tile says the person left it out there.
+#[test]
+fn ux_skill_42_a_tool_the_person_left_a_skill_out_of_is_not_expected() {
+    let f = Fixture::new();
+    for copy in [".agents/skills/cite", ".claude/skills/cite"] {
+        fs::create_dir_all(f.setup.home.join(copy)).unwrap();
+        f.write(&format!("{copy}/SKILL.md"), CITE);
+    }
+    f.adopt_from_plan();
+    auto_share(&f);
+    let folder = std::path::Path::new(".claude/skills/cite");
+    crate::rulesync_registry::ignore_for_test(&f.setup, folder).unwrap();
+    fs::remove_dir_all(f.setup.home.join(folder)).unwrap();
+    for _ in 0..2 {
+        let report = f.sync_with("");
+        assert!(report.blocked.is_empty(), "{report:?}");
+        assert!(!f.setup.home.join(folder).exists());
+        auto_share(&f);
+    }
+    let manifest = f.setup.load().unwrap().unwrap();
+    let cite = manifest
+        .master
+        .skills
+        .iter()
+        .find(|skill| skill.name == "cite")
+        .unwrap();
+    assert!(!cite.locations.contains_key("claudecode"), "{cite:?}");
+    assert_eq!(
+        reasons(&f)["cite"].as_deref(),
+        Some("Not in Claude Code because you chose to leave it out there.")
+    );
+}
+
+/// A sync left the same thing undelivered again: the log says it once.
+#[test]
+fn an_undelivered_line_is_logged_once_per_state() {
+    use wenlan_types::rulesync::{RulesSetupCode, RulesSetupNotice};
+    let line = vec!["walk-test: the same line".to_owned()];
+    let codes = vec![RulesSetupNotice {
+        code: RulesSetupCode::SkillEntryMissing,
+        tools: Vec::new(),
+        path: None,
+    }];
+    assert_eq!(super::newly_undelivered(&line, &codes).len(), 1);
+    assert!(super::newly_undelivered(&line, &codes).is_empty());
+    assert!(super::newly_undelivered(&[], &[]).is_empty());
+    assert_eq!(super::newly_undelivered(&line, &codes).len(), 1);
+}

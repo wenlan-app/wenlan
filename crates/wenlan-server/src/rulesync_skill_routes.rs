@@ -2670,6 +2670,19 @@ pub(crate) fn keep_for_test(
     Ok(())
 }
 
+/// Put a tool folder on the person's skip list, for tests.
+#[cfg(test)]
+pub(crate) fn ignore_for_test(setup: &Setup, folder: &Path) -> Result<()> {
+    let _lock = setup.lock()?;
+    let mut store = SkillStore::open(&setup.data)?;
+    store
+        .state
+        .ignored
+        .insert(folder.to_owned(), "left out by the person".into());
+    store.save()?;
+    Ok(())
+}
+
 /// Store each tool copy folded into a card as a card of its own again, the
 /// way cards were stored before the fold, for tests.
 #[cfg(test)]
@@ -2832,6 +2845,15 @@ pub(crate) fn kept_skill_names(data: &Path) -> Result<BTreeSet<String>> {
         return Ok(BTreeSet::new());
     }
     Ok(SkillStore::open(data)?.state.kept.into_keys().collect())
+}
+
+/// The tool folders the person chose to leave out of Wenlan (removed from
+/// Wenlan, or kept out from a card): Wenlan never puts a skill back there.
+pub(crate) fn ignored_skill_folders(data: &Path) -> Result<BTreeSet<PathBuf>> {
+    if !data.try_exists()? {
+        return Ok(BTreeSet::new());
+    }
+    Ok(SkillStore::open(data)?.state.ignored.into_keys().collect())
 }
 
 /// The skills the person kept for some tools only ("Keep only" on a new
@@ -3334,7 +3356,18 @@ pub(crate) fn collect_tool_proposals_beside(
                             continue;
                         }
                     }
-                    if baseline.is_some_and(|skill| skill.files.contains_key(Path::new("SKILL.md")))
+                    // A managed copy whose whole folder is gone is put back
+                    // by the delivery from what Wenlan holds, as a missing
+                    // rule file is; only a folder left without its main
+                    // file is the person's to fix.
+                    let gone = matches!(problem, Ok(None))
+                        && matches!(
+                            std::fs::symlink_metadata(home_path.join(&folder)),
+                            Err(error) if error.kind() == ErrorKind::NotFound
+                        );
+                    if !gone
+                        && baseline
+                            .is_some_and(|skill| skill.files.contains_key(Path::new("SKILL.md")))
                     {
                         let reason = match problem {
                         Err(error) => (Code::SkillUnreadable, format!(

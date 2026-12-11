@@ -531,8 +531,10 @@ pub(super) fn clear_stale_skill_share_preferences(setup: &Setup) -> Result<()> {
         .iter()
         .map(|target| target.id)
         .collect();
+    let left_out = drop_left_out_locations(setup, &mut manifest)?;
     let merged = merge_copies_in_every_tool(&mut manifest, &targets);
     if merged
+        || left_out
         || old_keep_only != manifest.skill_keep_only.len()
         || old_reasons != manifest.skill_share_reasons.len()
         || old_versions != manifest.skill_share_reason_versions.len()
@@ -540,6 +542,89 @@ pub(super) fn clear_stale_skill_share_preferences(setup: &Setup) -> Result<()> {
         setup.save(&manifest)?;
     }
     Ok(())
+}
+
+/// What a tile says for a skill the person left out of some tools.
+pub(super) fn left_out_reason(tools: &[&str]) -> String {
+    let tools = match tools {
+        [] => "a tool".to_owned(),
+        [one] => (*one).to_owned(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    };
+    format!("Not in {tools} because you chose to leave it out there.")
+}
+
+/// A tool folder the person left out of Wenlan (their skip list) and that
+/// no longer holds the skill there is no place it is expected: Wenlan stops claiming it, so a
+/// sync neither reports it undelivered nor puts it back, and the tile says
+/// the person left it out there. True when the setup changed.
+fn drop_left_out_locations(setup: &Setup, manifest: &mut Manifest) -> Result<bool> {
+    let claimed: Vec<PathBuf> = manifest
+        .master
+        .skills
+        .iter()
+        .flat_map(|skill| skill.locations.values().flatten().cloned())
+        .collect();
+    if claimed.is_empty() {
+        return Ok(false);
+    }
+    let ignored = crate::rulesync_registry::ignored_skill_folders(&setup.data)?;
+    let gone = |folder: &Path| {
+        ignored.contains(folder) && !setup.home.join(folder).join("SKILL.md").is_file()
+    };
+    let mut dropped: Vec<PathBuf> = Vec::new();
+    let mut reasons: Vec<(String, String)> = Vec::new();
+    for skill in &mut manifest.master.skills {
+        let mut tools = Vec::new();
+        for (target, folders) in &mut skill.locations {
+            let before = folders.len();
+            folders.retain(|folder| {
+                let left = gone(folder);
+                if left {
+                    dropped.push(folder.clone());
+                }
+                !left
+            });
+            if folders.len() != before {
+                if let Some(target) = personal_target(target) {
+                    tools.push(target.tool.display_name());
+                }
+            }
+        }
+        skill.locations.retain(|target, folders| {
+            let keep = !folders.is_empty();
+            if !keep {
+                skill.targets.remove(target);
+            }
+            keep
+        });
+        if !tools.is_empty() {
+            skill.shared = false;
+            reasons.push((skill.name.clone(), left_out_reason(&tools)));
+        }
+    }
+    if dropped.is_empty() {
+        return Ok(false);
+    }
+    manifest
+        .delivered
+        .retain(|path, _| !dropped.iter().any(|folder| path.starts_with(folder)));
+    for (name, reason) in reasons {
+        if let Some(skill) = manifest
+            .master
+            .skills
+            .iter()
+            .find(|skill| skill.name == name)
+        {
+            let version = super::held_skills::files_version(&skill.files);
+            manifest
+                .skill_share_reason_versions
+                .insert(name.clone(), version);
+        }
+        tracing::info!(skill = %name, "[skills] {reason}");
+        manifest.skill_share_reasons.insert(name, reason);
+    }
+    Ok(true)
 }
 
 /// A skill every tool holds is one shared skill: the entries of a name
