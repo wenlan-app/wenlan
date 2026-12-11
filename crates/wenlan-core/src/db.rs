@@ -37873,6 +37873,9 @@ impl MemoryDB {
         // `'archive'`-mode superseder does NOT remove its predecessor here --
         // it stays listed and carries `is_archived` for the UI to mute.
         conditions.push("pending_revision = 0".to_string());
+        // A forgotten (or refinery-evicted) memory has left lists, as it has
+        // left recall; restoring it lists it again.
+        conditions.push("COALESCE(supersede_mode, '') <> 'evicted'".to_string());
         // T2: never list verbatim episode rows in the filtered file view.
         conditions.push("source != 'episode'".to_string());
         conditions.push(not_hidden_by_superseder(scope, "memories"));
