@@ -4,7 +4,7 @@
 //! plain list line that adds to the file and touches nothing else counts. The
 //! Rules page and `wenlan rules review` name it afterwards, with Undo.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
@@ -40,6 +40,10 @@ pub(super) struct Shared {
     pub lines: Vec<String>,
     /// Seconds since 1970.
     pub at: u64,
+    /// The other tools' own copies of these lines that the share marked to
+    /// keep, by tool id. Undo drops these marks again.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub kept: BTreeMap<String, BTreeSet<String>>,
 }
 
 const ID: &str = "sent:rule:";
@@ -210,6 +214,7 @@ fn sendable(card: &Card, drafts: &[Draft], manifest: &Manifest) -> Option<(Share
             waiting: Vec::new(),
             lines,
             at: now(),
+            kept: BTreeMap::new(),
         },
         target.clone(),
     ))
@@ -461,9 +466,15 @@ fn undo_hint(shared: &Shared) -> String {
 /// takes the lines out of the shared rules, would leave that tool without a
 /// line the person wrote there. Only copies the share made into repeats are
 /// kept; a line that already repeated a shared rule is left to the cleanup.
-fn keep_other_tools_copies(manifest: &mut Manifest, source: &str, lines: &[String]) {
+/// Answers the marks it added, by tool, so Undo of the share can drop them.
+fn keep_other_tools_copies(
+    manifest: &mut Manifest,
+    source: &str,
+    lines: &[String],
+) -> BTreeMap<String, BTreeSet<String>> {
+    let mut added = BTreeMap::new();
     let Some(before) = without_lines(&manifest.master.shared, lines) else {
-        return;
+        return added;
     };
     let after = &manifest.master.shared;
     for (tool, overlay) in &manifest.master.overlays {
@@ -476,12 +487,30 @@ fn keep_other_tools_copies(manifest: &mut Manifest, source: &str, lines: &[Strin
                 .difference(&was)
                 .cloned()
                 .collect();
-        if !kept.is_empty() {
-            manifest
-                .kept_shared_duplicates
-                .entry(tool.clone())
-                .or_default()
-                .extend(kept);
+        let marks = manifest
+            .kept_shared_duplicates
+            .entry(tool.clone())
+            .or_default();
+        let new: BTreeSet<String> = kept.difference(marks).cloned().collect();
+        marks.extend(new.iter().cloned());
+        if marks.is_empty() {
+            manifest.kept_shared_duplicates.remove(tool);
+        }
+        if !new.is_empty() {
+            added.insert(tool.clone(), new);
+        }
+    }
+    added
+}
+
+/// Drop the keep marks a share added, once its lines leave the shared rules.
+fn drop_kept_copies(manifest: &mut Manifest, kept: &BTreeMap<String, BTreeSet<String>>) {
+    for (tool, keys) in kept {
+        if let Some(marks) = manifest.kept_shared_duplicates.get_mut(tool) {
+            marks.retain(|key| !keys.contains(key));
+            if marks.is_empty() {
+                manifest.kept_shared_duplicates.remove(tool);
+            }
         }
     }
 }
@@ -606,7 +635,19 @@ impl Setup {
             },
             MasterChangeOrigin::ToolEdit(target),
             |root, manifest| {
-                keep_other_tools_copies(manifest, target, &lines);
+                let kept = keep_other_tools_copies(manifest, target, &lines);
+                if !kept.is_empty() {
+                    for old in &mut manifest.shared_rule_lines {
+                        if old.id == id {
+                            for (tool, keys) in &kept {
+                                old.kept
+                                    .entry(tool.clone())
+                                    .or_default()
+                                    .extend(keys.clone());
+                            }
+                        }
+                    }
+                }
                 sync(root, manifest)
             },
         );
@@ -666,13 +707,17 @@ impl Setup {
             .position(|shared| shared.id == id)
             .ok_or(NoLongerListed)?;
         let shared = manifest.shared_rule_lines[at].clone();
-        let before = manifest.clone();
         let held_before = held_by(&shared, &tool_state(self, &root, &manifest)?);
         let next = without_lines(&manifest.master.shared, &shared.lines).context(CHANGED_SINCE)?;
         // Past the days it is listed for, Undo is not offered either.
         if now().saturating_sub(shared.at) >= super::tool_change::LISTED_FOR {
             return Err(NoLongerListed.into());
         }
+        // The other tools' copies this share kept are theirs again to clean
+        // up. The rule checkpoint carries the keep marks from before the
+        // change, so they are dropped first.
+        drop_kept_copies(&mut manifest, &shared.kept);
+        let before = manifest.clone();
         // Each tool's record of lines it once added forgets the ones taken
         // out, or its next added line would meet a shared rule of unclear
         // origin and wait as a card.
@@ -1073,6 +1118,11 @@ mod tests {
             "{:?}",
             manifest.master.overlays
         );
+        assert!(
+            manifest.kept_shared_duplicates.contains_key("codexcli"),
+            "{:?}",
+            manifest.kept_shared_duplicates
+        );
         let id = shared_lines(&manifest)[0].id.clone();
 
         undo(&f, &id).unwrap();
@@ -1083,6 +1133,13 @@ mod tests {
             f.text(CODEX)
         );
         assert!(!f.text(CLAUDE).contains("- Use pnpm, not npm."));
+        // The keep mark the share added goes with its Undo.
+        let manifest = f.setup.load().unwrap().unwrap();
+        assert!(
+            !manifest.kept_shared_duplicates.contains_key("codexcli"),
+            "{:?}",
+            manifest.kept_shared_duplicates
+        );
     }
 
     /// What is not a plain list line added to a tool with others to share
