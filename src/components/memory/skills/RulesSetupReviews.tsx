@@ -78,6 +78,7 @@ export function RulesSetupReviews({ review, embedded }: { readonly review: Rules
           : proposal.scope;
         const request: RulesSkillReviewRequest = { id: proposal.id, action: "dismiss" };
         let details: React.ReactNode;
+        let writesNothing = false;
         if (action !== "dismiss") {
           const result = await reviewRulesSkill({ id: proposal.id, action: "preview", scope });
           if (result.status !== "review_preview" || result.delivery.blocked.length) throw new Error("Skill review is blocked");
@@ -90,11 +91,12 @@ export function RulesSetupReviews({ review, embedded }: { readonly review: Rules
           details = shown.length ? <ul className="rules-setup-files">
             {shown.map((line) => <li key={line}>{line}</li>)}
           </ul> : undefined;
+          writesNothing = !result.delivery.files.length && !result.delivery.cleared_overrides?.length;
           Object.assign(request, { action: "accept", scope, token: result.delivery.token });
         }
-        // An answer that changes nothing it could show (kept in the one tool
-        // it already lives in) answers in one tap, as on the Rules page.
-        setOtherPreview({ id: item.id, label, details, apply: () => reviewRulesSkill(request) }, action !== "dismiss" && !details);
+        // Keeping it in the one tool it already lives in, when that writes
+        // nothing, answers in one tap, as on the Rules page.
+        setOtherPreview({ id: item.id, label, details, apply: () => reviewRulesSkill(request) }, action === "tool_only" && writesNothing);
       }
     } catch (error) {
       setFeedback({ failed: true, message: failure(error, "rulesSetup.previewFailed") });
