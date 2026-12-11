@@ -933,7 +933,7 @@ pub enum RulesSetupCmd {
         file: Option<String>,
     },
     /// Use the shared rules again in one tool that keeps its own version.
-    /// Only that tool's rule file changes; you type yes when asked.
+    /// Only that tool's rule file changes; you type y when asked.
     UseSharedAgain {
         /// The tool, for example `claude-code` or `codex`.
         tool: String,
@@ -1073,7 +1073,7 @@ async fn run_inner(
         );
         ensure!(
             *dry_run || (io::stdin().is_terminal() && io::stdout().is_terminal()),
-            "Run this command from your own terminal and type yes when asked."
+            "Run this command from your own terminal and type y when asked."
         );
         let client = WenlanClient::for_local_rules_with_identity(None, None)?;
         return use_shared_again(&client, format, quiet, tool, *dry_run).await;

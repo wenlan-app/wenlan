@@ -808,7 +808,7 @@ Options:
 
 #### `wenlan rules use-shared-again`
 
-Use the shared rules again in one tool that keeps its own version. Only that tool's rule file changes; you type yes when asked.
+Use the shared rules again in one tool that keeps its own version. Only that tool's rule file changes; you type y when asked.
 
 ```text
 wenlan rules use-shared-again [OPTIONS] <TOOL>

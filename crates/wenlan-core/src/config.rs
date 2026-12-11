@@ -133,8 +133,9 @@ pub struct Config {
     #[serde(default)]
     pub page_map_auto_suggest: bool,
     /// "Remind me in chat when an AI reply goes against an earlier
-    /// decision" (the in-chat check, `POST /api/check` and
-    /// `/api/check/context`). A Beta setting: the need is not confirmed yet,
+    /// decision" (the in-chat check, `POST /api/check` and the decisions
+    /// of `/api/check/context`; the remembered facts that route also hands
+    /// out, UX-MEM-8, do not depend on it). A Beta setting: the need is not confirmed yet,
     /// so it is off unless the person turns it on, for existing and new
     /// installs alike, and any screen offering it labels it Beta.
     #[serde(default)]
