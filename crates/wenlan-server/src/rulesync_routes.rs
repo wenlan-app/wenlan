@@ -6379,9 +6379,8 @@ impl Setup {
             manifest,
             blocked,
             result,
-            &saved,
+            (&saved, &BTreeSet::new()),
             render_skills,
-            &BTreeSet::new(),
         )?;
         self.sync_personal_settings(root, manifest, result, None)?;
         // Before installed skills: a team skill gives way to one of the
@@ -7201,9 +7200,10 @@ impl Setup {
         manifest: &mut Manifest,
         blocked: &BTreeSet<PathBuf>,
         result: &mut RulesSyncReport,
-        saved: &SavedSkillDeliveries,
+        // The saved skills' deliveries, and the gone copies Use in all
+        // tools puts back.
+        (saved, put_back): (&SavedSkillDeliveries, &BTreeSet<PathBuf>),
         render: &impl Fn(&str, &SkillPackages) -> Result<SkillFiles>,
-        put_back: &BTreeSet<PathBuf>,
     ) -> Result<()> {
         let mut by_target: BTreeMap<String, Vec<SkillPath>> = BTreeMap::new();
         for (path, delivery) in manifest.active_deliveries() {
@@ -7427,9 +7427,8 @@ impl Setup {
             &mut manifest,
             &BTreeSet::new(),
             &mut result,
-            &saved,
+            (&saved, &folders),
             render,
-            &folders,
         )?;
         ensure!(result.blocked.is_empty(), "{}", result.blocked.join(" "));
         Ok(true)
