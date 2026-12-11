@@ -7,6 +7,7 @@ import { resolveAgentDisplayName } from "../../lib/agents";
 import ContentRenderer from "./ContentRenderer";
 import MemoryListRow from "./MemoryListRow";
 import { ARCHIVED_MEMORY_OPACITY } from "./archivedMemoryOpacity";
+import { holdReasonText } from "../../lib/heldResults";
 
 interface MemoryCardProps {
   memory: MemoryItem;
@@ -332,7 +333,7 @@ export default function MemoryCard({
               })()}
             </p>
 
-            {memory.on_hold && <span className="memory-list-row-archived" title={t("memoryDetail.onHold", { reason: memory.on_hold.replace(/[.。]\s*$/, "") })}>{t("memoryList.onHold")}</span>}
+            {memory.on_hold && <span className="memory-list-row-archived" title={t("memoryDetail.onHold", { reason: holdReasonText(t, memory.on_hold) })}>{t("memoryList.onHold")}</span>}
             {/* Metadata line */}
             {variant === "insight" ? (
               <div

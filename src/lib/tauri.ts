@@ -131,6 +131,8 @@ export interface SearchResult {
   is_recap?: boolean;
   structured_fields?: string | null;  // JSON string from Rust
   retrieval_cue?: string | null;
+  /** Why a memory is on hold; only the person's own search returns one. */
+  on_hold?: string | null;
 }
 
 export interface IndexStatus {
@@ -2829,6 +2831,12 @@ export interface AiMemoryFollow {
   last_at: number;
   counts: AiMemoryCounts;
   by_tool: { tool: string; memories: number }[];
+  /** For each tool, what the last read left waiting for a model: not read yet. */
+  waiting_by_tool?: { tool: string; memories: number }[];
+  /** For each tool, what following brought in that Undo for it takes back. */
+  brought_in?: { tool: string; memories: number }[];
+  /** Tools the person stopped following; the others still are. */
+  stopped?: string[];
 }
 
 export interface AiMemoryStatus {
@@ -2839,6 +2847,8 @@ export interface AiMemoryStatus {
   import: AiMemoryFollow | null;
   /** Why following, though on, cannot read the tools now, and what to do. */
   problem?: string;
+  /** The tools are being read now (or right after the read already running). */
+  reading?: boolean;
 }
 
 /** What AI tools remember on this computer, and following, if it is on. */
@@ -2854,6 +2864,17 @@ export async function startAiMemoryImport(): Promise<AiMemoryFollow> {
 /** Turn following off: what it brought in and nobody edited is taken back. */
 export async function stopAiMemoryImport(): Promise<{ undone: AiMemoryFollow | null }> {
   return invoke("stop_ai_memory_import");
+}
+
+/** Undo for one tool: what following brought in from it is taken back, and
+ *  that tool is no longer followed; the others still are. */
+export async function undoAiMemoryTool(tool: string): Promise<{ tool: string; taken_back: number; import: AiMemoryFollow | null }> {
+  return invoke("undo_ai_memory_tool", { tool });
+}
+
+/** Follow a tool the person stopped following again; it is read in the background, now or right after a pass already running. */
+export async function followAiMemoryTool(tool: string): Promise<AiMemoryFollow> {
+  return invoke("follow_ai_memory_tool", { tool });
 }
 
 /** Take back the whole night on the big map (UX-GRAPH-5): every thing whose

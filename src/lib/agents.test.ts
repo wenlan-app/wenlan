@@ -23,6 +23,14 @@ describe("resolveAgentDisplayName", () => {
     expect(resolveAgentDisplayName("copilot-cli")).toBe("GitHub Copilot CLI");
   });
 
+  it("UX-MEM-1 names a memory followed from a tool's own notes as that tool", () => {
+    expect(resolveAgentDisplayName("codex-memory")).toBe("Codex");
+    expect(resolveAgentDisplayName("claude-code-memory")).toBe("Claude Code");
+    expect(resolveAgentDisplayName("cursor-memory")).toBe("Cursor");
+    expect(resolveAgentDisplayName("team-memory")).toBe("Team Memory");
+    expect(toolFamilyOf({ name: "codex-memory", agent_type: "" })).toBe("codex");
+  });
+
   it("prefers a user's registered display_name over the registry", () => {
     const connections: AgentConnection[] = [
       { name: "claude-code", display_name: "My Laptop" } as AgentConnection,

@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { MemoryItem } from "../../lib/tauri";
+import { i18n } from "../../i18n";
 
 vi.mock("../../lib/tauri", () => ({
   STABILITY_TIERS: { fact: "standard", preference: "protected" },
@@ -85,6 +86,16 @@ describe("MemoryListRow reading and operations", () => {
     expect(label).toHaveAttribute("title", expect.stringContaining("Codex remembers it differently: releases are manual. Your AI tools"));
     await user.click(screen.getByRole("button", { name: "Memory actions" }));
     expect(screen.getByRole("menuitem", { name: "Confirm memory" })).toBeInTheDocument();
+  });
+
+  it("UX-MEM-7 says a tool's disagreement on hover in the person's language", async () => {
+    await i18n.changeLanguage("zh-Hans");
+    try {
+      render(<MemoryListRow memory={makeMemory({ on_hold: "Codex remembers it differently: releases are `manual`." })} {...callbacks()} />);
+      expect(screen.getByText("已搁置")).toHaveAttribute("title", expect.stringMatching(/^已搁置：Codex 记得不一样：releases are manual。/u));
+    } finally {
+      await i18n.changeLanguage("en");
+    }
   });
 
   it("does not add placeholder metadata when no space is present", () => {

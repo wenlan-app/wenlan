@@ -5335,6 +5335,7 @@ impl WenlanMcpServer {
             space: effective_space(&params.space),
             confirmed: Some(false),
             limit,
+            held: false,
         };
         let resp: ListMemoriesResponse =
             try_call!(self.client.post("/api/memory/list", &req), "list_pending");
@@ -13741,6 +13742,7 @@ mod tests {
     #[test]
     fn other_spaces_message_names_the_spaces_and_the_next_step() {
         let hit = |space: Option<&str>| wenlan_types::SearchResult {
+            on_hold: None,
             space: space.map(str::to_string),
             ..Default::default()
         };
@@ -13781,6 +13783,7 @@ mod tests {
             .mount(&mock)
             .await;
         let hit = serde_json::to_value(wenlan_types::SearchResult {
+            on_hold: None,
             source_id: "mem_1".into(),
             space: Some("work".into()),
             ..Default::default()
@@ -15427,6 +15430,7 @@ mod tests {
         use wiremock::{Mock, MockServer, ResponseTemplate};
         let _pin = pin_space(None).await;
         let hit = |id: &str, chars: usize| wenlan_types::SearchResult {
+            on_hold: None,
             id: id.into(),
             source_id: id.into(),
             title: format!("Title of {id}"),

@@ -47,7 +47,8 @@ export function RemoteErrorMessage({ error, context = "other" }: { error: unknow
   );
 }
 
-/** Asks once, in place, before something that ends connections. Escape cancels. */
+/** Asks once, in place, before something that ends connections. Escape cancels the question;
+ *  a dialog around it (SourceDialog) leaves that Escape to it (`data-own-escape`). */
 export function InlineConfirm({ message, confirmLabel, busy, onConfirm, onCancel }: {
   message: string;
   confirmLabel: string;
@@ -57,7 +58,7 @@ export function InlineConfirm({ message, confirmLabel, busy, onConfirm, onCancel
 }) {
   const { t } = useTranslation();
   return (
-    <div role="group" aria-label={message}
+    <div role="group" aria-label={message} data-own-escape=""
       className="min-w-0 space-y-2 rounded border border-[var(--mem-border)] bg-[var(--mem-bg)] p-3"
       onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); onCancel(); } }}>
       <p className="text-sm break-words">{message}</p>

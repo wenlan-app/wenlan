@@ -817,6 +817,8 @@ load-bearing: the shape gate holds even when this one is bypassed.
 | `GET` | `/api/import/ai-memory` | main | no | not_applicable | `none` | — | AiMemoryImportStatus: counts and a time only, no memory or page text |
 | `POST` | `/api/import/ai-memory` | main | no | not_applicable | `none` | — | AiMemoryImportSummary: counts and a time only, no memory or page text |
 | `POST` | `/api/import/ai-memory/undo` | main | no | not_applicable | `none` | — | AiMemoryImportUndo: counts and a time only, no memory or page text |
+| `POST` | `/api/import/ai-memory/undo-tool` | main | no | not_applicable | `none` | — | AiMemoryToolUndo: a tool name, counts and a time only, no memory or page text |
+| `POST` | `/api/import/ai-memory/follow-tool` | main | no | not_applicable | `none` | — | AiMemoryImportSummary: counts and a time only, no memory or page text |
 | `GET` | `/api/pages/{id}/sessions` | main | yes | automatic | `none` | `handle_get_page_sessions` | names the page; AgentSession carries no page prose |
 | `POST` | `/api/pages/{id}/archive` | main | yes | automatic | `none` | `handle_archive_page` | opaque response type — fail-closed |
 | `POST` | `/api/pages/{id}/rename` | main | yes | automatic | `none` | `handle_rename_page` | title metadata — core page_write_permit before mutation |

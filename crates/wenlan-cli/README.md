@@ -1710,6 +1710,7 @@ Options:
 - `-l, --limit <LIMIT>`: Max results. Default: `20`.
 - `-t, --type <MEMORY_TYPE>`: Filter by memory type.
 - `--pending`: Only pending captures (not yet confirmed; what the MCP list_pending tool returns).
+- `--held`: Only memories on hold: an AI tool's note disagrees with them, so no AI tool is given them until you decide.
 
 #### `wenlan memories pending`
 
@@ -1765,7 +1766,7 @@ Arguments:
 
 ### `wenlan sources`
 
-Manage folders and files Wenlan should learn from (add, save, read, remove).
+Manage folders and files Wenlan should learn from (add, save, read, remove), and following what your AI tools remember (ai-memory).
 
 ```text
 wenlan sources [OPTIONS] <COMMAND>
@@ -1836,6 +1837,62 @@ Options:
 - `--label <LABEL>`: Where it came from, e.g. gmail, notion, drive, slack, github, web.
 - `--file <FILE>`: Read the text from this file instead of stdin.
 - `--create-only`: Refuse if this link is already saved instead of replacing it.
+
+#### `wenlan sources ai-memory`
+
+What Claude Code and Codex remember on this computer, and following it (start, stop, undo, follow). Without a command, says what came in.
+
+```text
+wenlan sources ai-memory [OPTIONS] [COMMAND]
+```
+
+##### `wenlan sources ai-memory start`
+
+Start following (or, when it is on, read the tools again).
+
+```text
+wenlan sources ai-memory start [OPTIONS]
+```
+
+##### `wenlan sources ai-memory stop`
+
+Stop following: what it brought in and you did not edit is taken back. Asks first.
+
+```text
+wenlan sources ai-memory stop [OPTIONS]
+```
+
+Options:
+
+- `-y, --yes`: Do not ask.
+
+##### `wenlan sources ai-memory undo`
+
+Take back what following brought in from one tool, and stop following that tool (with nothing in from it, only stop following it); the others are still followed. Asks first.
+
+```text
+wenlan sources ai-memory undo [OPTIONS] <TOOL>
+```
+
+Arguments:
+
+- `<TOOL>` Possible values: `claude-code`, `codex`.
+
+Options:
+
+- `-y, --yes`: Do not ask.
+
+##### `wenlan sources ai-memory follow`
+
+Follow a tool you stopped following again.
+
+```text
+wenlan sources ai-memory follow [OPTIONS] <TOOL>
+```
+
+Arguments:
+
+- `<TOOL>` Possible values: `claude-code`, `codex`.
 
 ### `wenlan follow`
 

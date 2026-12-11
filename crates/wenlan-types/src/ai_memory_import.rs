@@ -50,9 +50,25 @@ pub struct AiMemoryImportSummary {
     /// When the tools' memory was last read.
     #[serde(default)]
     pub last_at: i64,
-    /// What that last pass did.
+    /// What that last pass did, on its own: a pass with nothing new says
+    /// `added: 0`. What came in over every pass and is still there is
+    /// `brought_in`.
     pub counts: ImportCounts,
     pub by_tool: Vec<AiMemoryToolCount>,
+    /// For each tool, the memories the last pass left waiting for a model
+    /// (`counts.waiting` split by tool): a tool with some waiting is not
+    /// read yet, whatever `by_tool` says. A tool with none is left out.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub waiting_by_tool: Vec<AiMemoryToolCount>,
+    /// For each tool, the memories following brought in that are still in
+    /// Wenlan as written: what Undo for that tool takes back. A tool with
+    /// none is left out.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub brought_in: Vec<AiMemoryToolCount>,
+    /// Tools the person stopped following (Undo for one tool); the others
+    /// are still followed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub stopped: Vec<String>,
 }
 
 /// `GET /api/import/ai-memory`: what is on this computer to follow, and
@@ -66,6 +82,10 @@ pub struct AiMemoryImportStatus {
     /// Why following, though on, cannot read the tools now, and what to do.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub problem: Option<String>,
+    /// The tools are being read now, or a read asked for waits for the one
+    /// running: what each tool brought in may still grow.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reading: bool,
 }
 
 /// `POST /api/import/ai-memory/undo`: following turned off and what it
@@ -73,4 +93,22 @@ pub struct AiMemoryImportStatus {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AiMemoryImportUndo {
     pub undone: Option<AiMemoryImportSummary>,
+}
+
+/// `POST /api/import/ai-memory/undo-tool` and `/api/import/ai-memory/follow-tool`:
+/// the one tool the person names (`claude-code` or `codex`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AiMemoryToolRequest {
+    pub tool: String,
+}
+
+/// `POST /api/import/ai-memory/undo-tool`: what following brought in from
+/// one tool taken back, and that tool no longer followed.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AiMemoryToolUndo {
+    pub tool: String,
+    /// Memories taken back. One the person edited since is theirs and stays.
+    pub taken_back: usize,
+    /// Following as it stands now.
+    pub import: Option<AiMemoryImportSummary>,
 }

@@ -27924,6 +27924,7 @@ impl MemoryDB {
             None
         };
         Ok(SearchResult {
+            on_hold: None,
             matched_section: None,
             basis: Vec::new(),
             code_basis: Vec::new(),
@@ -33029,6 +33030,7 @@ impl MemoryDB {
             let source_id = format!("obs_{}", id);
 
             results.push(SearchResult {
+                on_hold: None,
                 matched_section: None,
                 basis: Vec::new(),
                 code_basis: Vec::new(),
@@ -33103,6 +33105,7 @@ impl MemoryDB {
             .map(|dt| dt.timestamp())
             .unwrap_or(0);
         SearchResult {
+            on_hold: None,
             basis: Vec::new(),
             code_basis: Vec::new(),
             id: page.id.clone(),
@@ -33584,6 +33587,7 @@ impl MemoryDB {
     /// score; they ride the prelude, never the rerank pool).
     fn search_result_from_summary(node: SummaryNode) -> SearchResult {
         SearchResult {
+            on_hold: None,
             matched_section: None,
             basis: Vec::new(),
             code_basis: Vec::new(),
@@ -37789,9 +37793,27 @@ impl MemoryDB {
         confirmed: Option<bool>,
         limit: usize,
     ) -> Result<Vec<IndexedFileInfo>, WenlanError> {
+        self.list_filtered_held_scoped(source, memory_type, scope, confirmed, false, limit)
+            .await
+    }
+
+    /// As [`Self::list_filtered_confirmed_scoped`]; with `held_only`, only
+    /// memories on hold (UX-MEM-7), for the person to decide.
+    pub async fn list_filtered_held_scoped(
+        &self,
+        source: Option<&str>,
+        memory_type: Option<&str>,
+        scope: &ReadScope,
+        confirmed: Option<bool>,
+        held_only: bool,
+        limit: usize,
+    ) -> Result<Vec<IndexedFileInfo>, WenlanError> {
         let conn = self.conn.lock().await;
 
         let mut conditions = Vec::new();
+        if held_only {
+            conditions.push("held_reason IS NOT NULL".to_string());
+        }
         let mut params: Vec<libsql::Value> = Vec::new();
         let mut idx = 1;
 
@@ -37851,6 +37873,9 @@ impl MemoryDB {
         // `'archive'`-mode superseder does NOT remove its predecessor here --
         // it stays listed and carries `is_archived` for the UI to mute.
         conditions.push("pending_revision = 0".to_string());
+        // A forgotten (or refinery-evicted) memory has left lists, as it has
+        // left recall; restoring it lists it again.
+        conditions.push("COALESCE(supersede_mode, '') <> 'evicted'".to_string());
         // T2: never list verbatim episode rows in the filtered file view.
         conditions.push("source != 'episode'".to_string());
         conditions.push(not_hidden_by_superseder(scope, "memories"));

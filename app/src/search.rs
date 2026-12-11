@@ -1850,7 +1850,9 @@ pub async fn search(
         source_filter,
         space: None,
     };
-    let resp: responses::SearchResponse = client.post_json("/api/search", &req).await?;
+    // As the person: their own search also finds memories on hold, marked
+    // (UX-MEM-7), which no AI tool is given.
+    let resp: responses::SearchResponse = client.post_json_as_person("/api/search", &req).await?;
     Ok(search_results_from_response(resp))
 }
 
@@ -2091,6 +2093,7 @@ pub async fn list_memories_cmd(
         space: domain,
         limit: limit.unwrap_or(200),
         confirmed,
+        held: false,
     };
     let resp: responses::ListMemoriesResponse =
         client.post_json("/api/memory/list", &daemon_req).await?;
@@ -6764,6 +6767,7 @@ mod search_response_type_tests {
 
     fn search_result(source: &str, source_id: &str) -> SearchResult {
         SearchResult {
+            on_hold: None,
             basis: Vec::new(),
             code_basis: Vec::new(),
             matched_section: None,
@@ -7169,6 +7173,26 @@ pub async fn stop_ai_memory_import(
 ) -> Result<wenlan_types::ai_memory_import::AiMemoryImportUndo, String> {
     let client = { state.read().await.client.clone() };
     client.stop_ai_memory_import().await
+}
+
+/// The person takes back what following brought in from one AI tool.
+#[tauri::command]
+pub async fn undo_ai_memory_tool(
+    state: tauri::State<'_, State>,
+    tool: String,
+) -> Result<wenlan_types::ai_memory_import::AiMemoryToolUndo, String> {
+    let client = { state.read().await.client.clone() };
+    client.undo_ai_memory_tool(&tool).await
+}
+
+/// The person follows an AI tool they stopped following again.
+#[tauri::command]
+pub async fn follow_ai_memory_tool(
+    state: tauri::State<'_, State>,
+    tool: String,
+) -> Result<wenlan_types::ai_memory_import::AiMemoryImportSummary, String> {
+    let client = { state.read().await.client.clone() };
+    client.follow_ai_memory_tool(&tool).await
 }
 
 /// Move a conversation between things (UX-THING-1): into `to_thing_id`, or

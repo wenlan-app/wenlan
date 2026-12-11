@@ -138,6 +138,8 @@ main|post|/api/documents/{source_id}/space|wenlan_server::spaces_routes::handle_
 main|post|/api/documents/{source_id}/tags|wenlan_server::activity_tag_routes::handle_patch_document_tag
 main|post|/api/import/ai-memory|wenlan_server::ai_memory_import::handle_run
 main|post|/api/import/ai-memory/undo|wenlan_server::ai_memory_import::handle_undo
+main|post|/api/import/ai-memory/undo-tool|wenlan_server::ai_memory_import::handle_undo_tool
+main|post|/api/import/ai-memory/follow-tool|wenlan_server::ai_memory_import::handle_follow_tool
 main|post|/api/import/chat-export|wenlan_server::import_routes::handle_chat_export_import
 main|post|/api/import/memories|wenlan_server::import_routes::handle_import_memories
 main|post|/api/ingest/memory|wenlan_server::ingest_routes::handle_ingest_memory

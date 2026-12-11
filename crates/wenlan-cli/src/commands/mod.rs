@@ -2,6 +2,7 @@
 //! Subcommand implementations for the origin CLI.
 
 pub mod agents;
+pub mod ai_memory;
 pub mod brief;
 mod codex_hooks;
 pub mod curate;
@@ -84,6 +85,7 @@ mod tests {
 
     pub(super) fn page(title: &str, source_id: &str) -> SearchResult {
         SearchResult {
+            on_hold: None,
             matched_section: None,
             basis: Vec::new(),
             code_basis: Vec::new(),

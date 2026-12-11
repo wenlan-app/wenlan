@@ -87,6 +87,10 @@ pub struct SearchResult {
     /// For a page hit: the section of the page that matched best.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub matched_section: Option<crate::pages::PageSectionHit>,
+    /// Why a memory is on hold (UX-MEM-7). Only the person's own search
+    /// returns held memories; AI tools are never given them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on_hold: Option<String>,
 }
 
 /// A full memory item with all metadata.
