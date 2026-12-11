@@ -210,10 +210,29 @@ fn auto_share_refusal_reason(error: &str) -> Option<String> {
     }
 }
 
+/// What a refusal says when no fixed reason fits it: the outermost message,
+/// with the home folder written as `~`, so the tile can show it.
+fn generic_refusal_reason(error: &anyhow::Error, home: &Path) -> String {
+    let message = error.to_string();
+    let message = message
+        .split_once("stays where it is: ")
+        .map_or(message.as_str(), |(_, why)| why)
+        .trim()
+        .trim_end_matches('.');
+    let home = home.display().to_string();
+    let message = if home.is_empty() {
+        message.to_owned()
+    } else {
+        message.replace(&home, "~")
+    };
+    format!("Wenlan left this skill where it is: {message}. It tries again when the skill changes.")
+}
+
 /// Run the unattended one-tool skill share after the regular setup sync. The
 /// caller supplies names selected from the synced manifest; each refusal is
 /// recorded so later syncs do not keep retrying it and the Skills list can
-/// explain why it stayed in one tool.
+/// explain why it stayed in one tool. The reason holds until the skill's
+/// files change.
 pub(super) fn auto_share_unreasoned_skills(
     setup: &Setup,
     names: Vec<String>,
@@ -231,43 +250,70 @@ pub(super) fn auto_share_unreasoned_skills(
         else {
             continue;
         };
-        if manifest.skill_keep_only.contains(&name)
-            || manifest.skill_share_reasons.contains_key(&name)
-            || skill.shared
-            || skill.targets.len() != 1
-        {
+        if !wants_auto_share(&manifest, skill) {
             continue;
         }
-        let is_bundle = is_wenlan_owned_bundle_copy(skill);
-        if is_bundle {
-            let reason = auto_share_refusal_reason("wenlan managed bundle")
-                .expect("bundle refusal has a stable reason");
-            let _lock = setup.lock()?;
-            if let Some(mut manifest) = setup.adoptable_manifest()? {
-                manifest.skill_share_reasons.insert(name, reason);
-                setup.save(&manifest)?;
-            }
-            continue;
-        }
-        if let Err(error) = setup.share_one_skill(&name, &render) {
-            let Some(reason) = auto_share_refusal_reason(&format!("{error:#}")) else {
-                continue;
+        let refusal = if is_wenlan_owned_bundle_copy(skill) {
+            auto_share_refusal_reason("wenlan managed bundle")
+                .expect("bundle refusal has a stable reason")
+        } else {
+            // A renderer that could not run says nothing about the skill:
+            // the next sync tries again, so no reason is saved for it.
+            let render_failed = std::cell::Cell::new(false);
+            let watched = |target: &str, skills: &SkillPackages| {
+                render(target, skills).inspect_err(|_| render_failed.set(true))
             };
-            let _lock = setup.lock()?;
-            if let Some(mut manifest) = setup.adoptable_manifest()? {
-                if manifest
-                    .master
-                    .skills
-                    .iter()
-                    .any(|skill| skill.name == name)
-                {
-                    manifest.skill_share_reasons.insert(name, reason);
-                    setup.save(&manifest)?;
-                }
+            match setup.share_one_skill_by(&name, &watched, ShareBy::Wenlan) {
+                Ok(_) => continue,
+                Err(error) => match auto_share_refusal_reason(&format!("{error:#}")) {
+                    Some(reason) => reason,
+                    None if render_failed.get() => {
+                        tracing::warn!("Could not share {name} to every tool yet: {error:#}");
+                        continue;
+                    }
+                    None => generic_refusal_reason(&error, &setup.home),
+                },
+            }
+        };
+        let _lock = setup.lock()?;
+        if let Some(mut manifest) = setup.adoptable_manifest()? {
+            if let Some(skill) = manifest
+                .master
+                .skills
+                .iter()
+                .find(|skill| skill.name == name)
+            {
+                let version = super::held_skills::files_version(&skill.files);
+                manifest
+                    .skill_share_reason_versions
+                    .insert(name.clone(), version);
+                manifest.skill_share_reasons.insert(name, refusal);
+                setup.save(&manifest)?;
             }
         }
     }
     Ok(())
+}
+
+/// Whether Wenlan may share this skill by itself now: it sits in one tool,
+/// the person did not choose Keep only, and no refusal is saved for it.
+fn wants_auto_share(
+    manifest: &Manifest,
+    skill: &wenlan_core::rulesync_adopt::AdoptedSkill,
+) -> bool {
+    !manifest.skill_keep_only.contains(&skill.name)
+        && !manifest.skill_share_reasons.contains_key(&skill.name)
+        && !skill.shared
+        && skill.targets.len() == 1
+}
+
+/// Who asked for a one-skill share.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ShareBy {
+    /// The person's own "Use in all tools": it also lifts their Keep only.
+    Person,
+    /// Wenlan's automatic share after a sync: it never lifts a Keep only.
+    Wenlan,
 }
 
 pub(super) fn clear_stale_skill_share_preferences(setup: &Setup) -> Result<()> {
@@ -275,22 +321,40 @@ pub(super) fn clear_stale_skill_share_preferences(setup: &Setup) -> Result<()> {
     let Some(mut manifest) = setup.load_if_present()? else {
         return Ok(());
     };
-    let held: BTreeSet<_> = manifest
+    let held: BTreeMap<_, _> = manifest
         .master
         .skills
         .iter()
-        .map(|skill| skill.name.as_str())
+        .map(|skill| {
+            (
+                skill.name.clone(),
+                super::held_skills::files_version(&skill.files),
+            )
+        })
         .collect();
     let old_keep_only = manifest.skill_keep_only.len();
     let old_reasons = manifest.skill_share_reasons.len();
+    let old_versions = manifest.skill_share_reason_versions.len();
     manifest
         .skill_keep_only
-        .retain(|name| held.contains(name.as_str()));
+        .retain(|name| held.contains_key(name));
+    // A refusal saved for one version of the skill is tried again once the
+    // skill's files change.
+    let changed: BTreeSet<String> = manifest
+        .skill_share_reason_versions
+        .iter()
+        .filter(|(name, version)| held.get(*name) != Some(*version))
+        .map(|(name, _)| name.clone())
+        .collect();
     manifest
         .skill_share_reasons
-        .retain(|name, _| held.contains(name.as_str()));
+        .retain(|name, _| held.contains_key(name) && !changed.contains(name));
+    manifest
+        .skill_share_reason_versions
+        .retain(|name, _| manifest.skill_share_reasons.contains_key(name));
     if old_keep_only != manifest.skill_keep_only.len()
         || old_reasons != manifest.skill_share_reasons.len()
+        || old_versions != manifest.skill_share_reason_versions.len()
     {
         setup.save(&manifest)?;
     }
@@ -649,6 +713,19 @@ impl Setup {
         name: &str,
         render_skills: &impl Fn(&str, &SkillPackages) -> Result<SkillFiles>,
     ) -> Result<bool> {
+        self.share_one_skill_by(name, render_skills, ShareBy::Person)
+    }
+
+    /// [`Self::share_one_skill`] for either caller. Wenlan's own share checks
+    /// Keep only, the saved reasons and the one-tool state again under the
+    /// setup lock, because the person may have answered since the names were
+    /// picked; it answers `Ok(false)` and changes nothing then.
+    pub(crate) fn share_one_skill_by(
+        &self,
+        name: &str,
+        render_skills: &impl Fn(&str, &SkillPackages) -> Result<SkillFiles>,
+        by: ShareBy,
+    ) -> Result<bool> {
         let _lock = self.lock()?;
         // A setup that cannot share anything is not this path's to explain.
         let Some(mut manifest) = self
@@ -664,6 +741,16 @@ impl Setup {
             .skills
             .iter()
             .any(|skill| skill.name == name)
+        {
+            return Ok(false);
+        }
+        if by == ShareBy::Wenlan
+            && !manifest
+                .master
+                .skills
+                .iter()
+                .filter(|skill| skill.name == name)
+                .all(|skill| wants_auto_share(&manifest, skill))
         {
             return Ok(false);
         }
@@ -731,7 +818,10 @@ impl Setup {
                 "{name} stays where it is: your other tools already have their own copy of it, which Wenlan left alone"
             );
             manifest.skill_share_reasons.remove(name);
-            manifest.skill_keep_only.remove(name);
+            manifest.skill_share_reason_versions.remove(name);
+            if by == ShareBy::Person {
+                manifest.skill_keep_only.remove(name);
+            }
             self.save(&manifest)?;
             return Ok(true);
         }
@@ -797,8 +887,11 @@ impl Setup {
                 added: undo,
             },
         );
-        manifest.skill_keep_only.remove(name);
+        if by == ShareBy::Person {
+            manifest.skill_keep_only.remove(name);
+        }
         manifest.skill_share_reasons.remove(name);
+        manifest.skill_share_reason_versions.remove(name);
         manifest.extension_paths.clear();
         self.save(&manifest)?;
         Ok(true)
@@ -2145,6 +2238,140 @@ mod tests {
         );
         auto_share_unreasoned_skills(&f.setup, vec!["private".into()], render).unwrap();
         assert_eq!(renders.get(), first_sync_renders);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn ux_skill_45_a_refusal_with_no_fixed_reason_is_saved_until_the_skill_changes() {
+        let f = Fixture::new();
+        write(&f, &[(".codex/skills/codex-only/SKILL.md", SKILL)]);
+        adopt(&f);
+        // A link inside the original folder: no fixed reason covers it.
+        std::os::unix::fs::symlink(
+            f.setup.home.join(".codex/skills/codex-only/SKILL.md"),
+            f.setup.home.join(".codex/skills/codex-only/linked.md"),
+        )
+        .unwrap();
+        let renders = Cell::new(0);
+        let render = |target: &str, skills: &SkillPackages| {
+            renders.set(renders.get() + 1);
+            fixture_skill_renderer(target, skills)
+        };
+        auto_share_unreasoned_skills(&f.setup, vec!["codex-only".into()], render).unwrap();
+        let manifest = f.setup.load_if_present().unwrap().unwrap();
+        let reason = manifest.skill_share_reasons.get("codex-only").unwrap();
+        assert!(
+            reason.starts_with("Wenlan left this skill where it is: ")
+                && reason.ends_with(". It tries again when the skill changes."),
+            "{reason}"
+        );
+        assert!(
+            !reason.contains(&f.setup.home.display().to_string()),
+            "{reason}"
+        );
+        assert!(!f.setup.home.join(".agents/skills/codex-only").exists());
+
+        // Not retried while the skill is the same.
+        clear_stale_skill_share_preferences(&f.setup).unwrap();
+        assert!(f
+            .setup
+            .load_if_present()
+            .unwrap()
+            .unwrap()
+            .skill_share_reasons
+            .contains_key("codex-only"));
+
+        // Once the skill's files change, the reason goes and it is tried again.
+        let mut manifest = f.setup.load_if_present().unwrap().unwrap();
+        let skill = manifest
+            .master
+            .skills
+            .iter_mut()
+            .find(|skill| skill.name == "codex-only")
+            .unwrap();
+        skill
+            .files
+            .insert(PathBuf::from("SKILL.md"), b"An edited body.\n".to_vec());
+        f.setup.save(&manifest).unwrap();
+        clear_stale_skill_share_preferences(&f.setup).unwrap();
+        let manifest = f.setup.load_if_present().unwrap().unwrap();
+        assert!(!manifest.skill_share_reasons.contains_key("codex-only"));
+        assert!(!manifest
+            .skill_share_reason_versions
+            .contains_key("codex-only"));
+    }
+
+    #[test]
+    fn ux_skill_45_a_renderer_that_cannot_run_saves_no_reason() {
+        let f = Fixture::new();
+        write(&f, &[(".codex/skills/codex-only/SKILL.md", SKILL)]);
+        adopt(&f);
+        let render = |_: &str, _: &SkillPackages| -> Result<SkillFiles> {
+            anyhow::bail!("the renderer is not installed")
+        };
+        auto_share_unreasoned_skills(&f.setup, vec!["codex-only".into()], render).unwrap();
+        let manifest = f.setup.load_if_present().unwrap().unwrap();
+        assert!(
+            !manifest.skill_share_reasons.contains_key("codex-only"),
+            "{:?}",
+            manifest.skill_share_reasons
+        );
+    }
+
+    #[test]
+    fn ux_skill_42_automatic_share_never_undoes_a_keep_only_made_after_it_picked_the_skill() {
+        let f = Fixture::new();
+        write(&f, &[(".codex/skills/codex-only/SKILL.md", SKILL)]);
+        adopt(&f);
+        // The person chose Keep only after the sync picked the name, before
+        // the automatic share took the setup lock.
+        let mut manifest = f.setup.load_if_present().unwrap().unwrap();
+        manifest.skill_keep_only.insert("codex-only".into());
+        f.setup.save(&manifest).unwrap();
+
+        assert!(!f
+            .setup
+            .share_one_skill_by("codex-only", &fixture_skill_renderer, ShareBy::Wenlan)
+            .unwrap());
+        assert!(!f.setup.home.join(".claude/skills/codex-only").exists());
+        let manifest = f.setup.load_if_present().unwrap().unwrap();
+        assert!(manifest.skill_keep_only.contains("codex-only"));
+        assert!(!manifest.skill_share_undo.contains_key("codex-only"));
+
+        // A refusal saved in the meantime holds the same way.
+        let mut manifest = manifest;
+        manifest.skill_keep_only.remove("codex-only");
+        manifest
+            .skill_share_reasons
+            .insert("codex-only".into(), "saved refusal".into());
+        f.setup.save(&manifest).unwrap();
+        assert!(!f
+            .setup
+            .share_one_skill_by("codex-only", &fixture_skill_renderer, ShareBy::Wenlan)
+            .unwrap());
+        assert!(!f.setup.home.join(".claude/skills/codex-only").exists());
+
+        // The person's own share still lifts a Keep only.
+        let mut manifest = f.setup.load_if_present().unwrap().unwrap();
+        manifest.skill_share_reasons.clear();
+        manifest.skill_keep_only.insert("codex-only".into());
+        f.setup.save(&manifest).unwrap();
+        assert!(f
+            .setup
+            .share_one_skill("codex-only", &fixture_skill_renderer)
+            .unwrap());
+        assert!(f
+            .setup
+            .home
+            .join(".claude/skills/codex-only/SKILL.md")
+            .is_file());
+        assert!(!f
+            .setup
+            .load_if_present()
+            .unwrap()
+            .unwrap()
+            .skill_keep_only
+            .contains("codex-only"));
     }
 
     #[test]

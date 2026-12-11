@@ -699,6 +699,7 @@ fn map_contents<From, To>(
         skill_share_undo: manifest.skill_share_undo.clone(),
         skill_keep_only: manifest.skill_keep_only.clone(),
         skill_share_reasons: manifest.skill_share_reasons.clone(),
+        skill_share_reason_versions: manifest.skill_share_reason_versions.clone(),
         bring_in_rule_undo: manifest.bring_in_rule_undo.clone(),
         personal_rule_origins: manifest.personal_rule_origins.clone(),
         personal_rule_history: manifest.personal_rule_history.clone(),

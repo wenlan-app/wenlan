@@ -915,9 +915,7 @@ async fn execute(
             }
         };
         if auto_share_after && result.is_ok() {
-            if let Err(error) = auto_share_after_sync() {
-                tracing::warn!("Could not check one-tool skills after sync: {error:#}");
-            }
+            auto_share_logged(auto_share_after_sync);
         }
         result
     })
@@ -1032,6 +1030,9 @@ pub(crate) fn sync_from_pages(
         return Ok(PageDelivery::NotAdopted);
     }
     let report = setup.sync_for_caller(generated, SyncCaller::Background)?;
+    // A one-tool skill is shared after this sync too, not only after one the
+    // person or an AI tool ran; its failure never stops the delivery.
+    auto_share_logged(auto_share_after_sync);
     if !report.blocked.is_empty() {
         tracing::warn!(
             files = report.blocked.len(),
@@ -2367,6 +2368,22 @@ fn share_held_skills(
 
 pub(crate) fn sync_registry_now() -> Result<RulesSyncReport> {
     let setup = Setup::system()?;
+    let session = RenderSession::new(&setup.binary);
+    sync_registry_in(
+        &setup,
+        |renderer, skills| setup.render_skills(&session, renderer, skills),
+        auto_share_after_sync,
+    )
+}
+
+/// Deliver installed skills, then share one-tool skills that have no
+/// reason to stay. The share is a follow-up: its failure is logged and never
+/// fails the install, removal or share that asked for this sync.
+fn sync_registry_in(
+    setup: &Setup,
+    render: impl Fn(&str, &SkillPackages) -> Result<SkillFiles>,
+    auto_share: impl FnOnce() -> Result<()>,
+) -> Result<RulesSyncReport> {
     let mut result = report("Adopt the tool setup before delivering installed skills");
     if !setup.data.join("personal.json").is_file() {
         return Ok(result);
@@ -2381,19 +2398,18 @@ pub(crate) fn sync_registry_now() -> Result<RulesSyncReport> {
     ensure!(manifest.adopted, "finish restoring the local setup first");
     result.message = "Checked installed skills".into();
     let blocked = setup.pull_back(&root, &mut manifest, &mut result, false)?;
-    let session = RenderSession::new(&setup.binary);
     let saved = rulesync_registry::saved_skill_deliveries(&setup.data)?;
-    setup.sync_registry(
-        &root,
-        &mut manifest,
-        &blocked,
-        &mut result,
-        &saved,
-        |renderer, skills| setup.render_skills(&session, renderer, skills),
-    )?;
+    setup.sync_registry(&root, &mut manifest, &blocked, &mut result, &saved, render)?;
     drop(_lock);
-    auto_share_after_sync()?;
+    auto_share_logged(auto_share);
     Ok(result)
+}
+
+/// Run the automatic share after a sync; a failure is logged, not returned.
+fn auto_share_logged(auto_share: impl FnOnce() -> Result<()>) {
+    if let Err(error) = auto_share() {
+        tracing::warn!("Could not check one-tool skills after sync: {error:#}");
+    }
 }
 
 /// The managed AI tools whose folder holds each named skill now, by the name
@@ -2814,6 +2830,10 @@ struct Manifest<Content = Vec<u8>> {
     /// ownership check; do not repeatedly retry it on every list read.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     skill_share_reasons: BTreeMap<String, String>,
+    /// The skill's files version when each saved reason was recorded; a
+    /// reason is dropped, and the share tried again, once the files change.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    skill_share_reason_versions: BTreeMap<String, String>,
     /// Origins are valid only for the exact layer digest they name.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     personal_rule_origins: Vec<wenlan_types::personal_rules::PersonalRuleLayerOrigins>,
@@ -3000,6 +3020,7 @@ impl Manifest {
             skill_share_undo: BTreeMap::new(),
             skill_keep_only: BTreeSet::new(),
             skill_share_reasons: BTreeMap::new(),
+            skill_share_reason_versions: BTreeMap::new(),
             personal_rule_origins: Vec::new(),
             personal_rule_history: Vec::new(),
             bring_in_rule_undo: None,
@@ -16108,6 +16129,34 @@ mod tests {
             "{:?}",
             f.setup.load().unwrap().unwrap().skill_share_reasons
         );
+    }
+
+    #[test]
+    fn ux_skill_42_a_failed_auto_share_never_fails_the_skill_delivery() {
+        let f = Fixture::new();
+        let skill = f.setup.home.join(".claude/skills/solo/SKILL.md");
+        fs::create_dir_all(skill.parent().unwrap()).unwrap();
+        fs::write(
+            &skill,
+            "---\nname: solo\ndescription: Fixture\nversion: 1\n---\n\nDo the work.\n",
+        )
+        .unwrap();
+        let plan = f
+            .setup
+            .preview_adoption_using(fixture_rule_renderer, fixture_skill_renderer)
+            .unwrap();
+        f.setup
+            .adopt_using(&plan.token, fixture_rule_renderer, fixture_skill_renderer)
+            .unwrap();
+        f.sync_with("");
+        let ran = std::cell::Cell::new(false);
+        let report = sync_registry_in(&f.setup, fixture_skill_renderer, || {
+            ran.set(true);
+            anyhow::bail!("the automatic share could not save the setup")
+        })
+        .unwrap();
+        assert!(ran.get(), "the automatic share runs after the delivery");
+        assert_eq!(report.message, "Checked installed skills");
     }
 
     #[test]

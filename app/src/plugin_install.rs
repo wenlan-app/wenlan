@@ -861,49 +861,6 @@ pub fn install_client_plugin(client_type: &str) -> Result<(), PluginInstallError
         "claude_code" => install_claude_code_plugin(),
         "codex_cli" => install_codex_plugin(),
         other => Err(PluginInstallError::UnknownClient(other.to_string())),
-    }?;
-    // These tools receive Wenlan skills from the plugin. Reconcile any older
-    // quarantined bundles while leaving current local copies in place.
-    if let Some(skills_dir) = plugin_skills_dir_for(client_type) {
-        crate::skills_install::reconcile_plugin_duplicates_if_enabled(
-            client_type,
-            crate::mcp_config::Reading::Yes,
-            &skills_dir,
-        );
-    }
-    Ok(())
-}
-
-fn plugin_skills_dir_for(client_type: &str) -> Option<PathBuf> {
-    match client_type {
-        "claude_code" => crate::identity_paths::ai_tool_dirs()
-            .0
-            .map(|home| home.join(".claude").join("skills")),
-        "codex_cli" => crate::identity_paths::codex_home_dir().map(|home| home.join("skills")),
-        _ => None,
-    }
-}
-
-/// Startup housekeeping for legacy local bundles under plugin clients. The
-/// config probe is read-only, and reconciliation restores stranded copies
-/// without moving current skill folders.
-pub(crate) fn reconcile_enabled_plugin_duplicates() {
-    let (home, config_dir) = crate::identity_paths::ai_tool_dirs();
-    let codex_home = crate::identity_paths::codex_home_dir();
-    for client_type in ["claude_code", "codex_cli"] {
-        let enabled = crate::mcp_config::client_plugin_enabled_for(
-            client_type,
-            home.as_deref(),
-            config_dir.as_deref(),
-            codex_home.as_deref(),
-        );
-        if let Some(skills_dir) = plugin_skills_dir_for(client_type) {
-            crate::skills_install::reconcile_plugin_duplicates_if_enabled(
-                client_type,
-                enabled,
-                &skills_dir,
-            );
-        }
     }
 }
 
