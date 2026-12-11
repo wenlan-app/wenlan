@@ -410,6 +410,31 @@ pub fn front_matter_field(skill_md: &str, field: &str) -> Option<String> {
     yaml.get(field)?.as_str().map(|s| s.trim().to_string())
 }
 
+/// A list field (`allowed-tools:`) of a SKILL.md's front matter: a YAML
+/// list, or one string of comma-separated entries. `None` when the field is
+/// absent or the front matter cannot be read.
+pub fn front_matter_list(skill_md: &str, field: &str) -> Option<Vec<String>> {
+    let rest = without_leading_bom(skill_md).strip_prefix("---")?;
+    let end = rest.find("\n---")?;
+    let yaml: serde_yaml::Value = serde_yaml::from_str(&rest[..end]).ok()?;
+    match yaml.get(field)? {
+        serde_yaml::Value::Sequence(items) => Some(
+            items
+                .iter()
+                .filter_map(|item| item.as_str().map(|s| s.trim().to_string()))
+                .collect(),
+        ),
+        serde_yaml::Value::String(text) => Some(
+            text.split(',')
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+                .collect(),
+        ),
+        _ => None,
+    }
+}
+
 fn dir_of(skill_md_path: &str) -> &str {
     skill_md_path
         .rsplit_once('/')
