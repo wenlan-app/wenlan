@@ -711,6 +711,10 @@ pub struct RulesReviewList {
     /// Skills the person removed lately. Each can be undone.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub removed: Vec<SkillRemovedLine>,
+    /// Rule lines added in one tool that Wenlan shared with every tool by
+    /// itself. They need nothing from the person; each can be undone.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub shared_lines: Vec<RuleLinesSharedLine>,
 }
 
 /// `<name> removed from <tools>`, with Undo.
@@ -831,6 +835,25 @@ pub struct AppliedChangeUndone {
 
 fn is_zero(count: &usize) -> bool {
     *count == 0
+}
+
+/// `Claude Code added a rule, now also in Codex and Cursor`, with Undo.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RuleLinesSharedLine {
+    /// Names this line for Undo.
+    pub id: String,
+    /// The tool the line was added in, by display name.
+    pub tool: String,
+    /// The other tools that got it, by display name.
+    pub tools: Vec<String>,
+    /// Tools that did not get it yet: their rules file has an edit waiting
+    /// for review, which Wenlan never writes over.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub waiting: Vec<String>,
+    /// The rule lines as written, each a list item.
+    pub lines: Vec<String>,
+    /// Seconds since 1970.
+    pub at: u64,
 }
 
 /// `Wenlan sent your <tool> change to <name> to <tools>`, with Undo.
@@ -955,6 +978,10 @@ pub struct SkillUpdateTaken {
     pub name: String,
     pub to: String,
     pub tools: Vec<String>,
+    /// Tools the undo did not reach: their rules file has an edit waiting
+    /// for review, so the rule line is still there.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub waiting: Vec<String>,
 }
 
 /// The selected action and source as shown to the person before approval.
@@ -1009,6 +1036,10 @@ pub struct SharedRulesProposalRequest {
 pub const NOTHING_NEW_TO_ADOPT_NOTE: &str =
     "No additional tools, commands, subagents or settings found.";
 
+/// The `code` of the refusal when a shared rule line is no longer listed
+/// (undone, kept, or past its days). A screen words it in the person's
+/// language; the terminal shows the `error` text.
+pub const RULE_LINE_NO_LONGER_LISTED_CODE: &str = "rule_line_no_longer_listed";
 /// A confirmed shared edit is based on a superseded approved revision.
 pub const SHARED_EDIT_STALE_REVISION_CODE: &str = "shared_edit_stale_revision";
 pub const SHARED_EDIT_STALE_REVISION_MESSAGE: &str = "The team's rules changed since this edit. Run `wenlan rules sync`, then confirm it again with `wenlan rules shared-edits`.";

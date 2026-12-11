@@ -1461,6 +1461,8 @@ export interface RulesReviewList {
   applied?: AppliedChangeLine[];
   /** Skills the person removed lately: each can be undone. */
   removed?: SkillRemovedLine[];
+  /** Rule lines added in one tool that Wenlan shared with every tool by itself: nothing to answer, each can be undone. */
+  shared_lines?: RuleLinesSharedLine[];
 }
 /** `<name> removed from <tools>`, with Undo (undo-update takes the id). */
 export interface SkillRemovedLine {
@@ -1487,6 +1489,19 @@ export interface AppliedChangeLine {
   waiting?: boolean;
   /** The rules the change touched, in the person's words. */
   texts?: string[];
+}
+export interface RuleLinesSharedLine {
+  /** Names this line for Undo. */
+  id: string;
+  /** The tool the line was added in, by display name. */
+  tool: string;
+  /** The other tools that got it, by display name. */
+  tools: string[];
+  /** Tools that did not get it yet: their rules file has an edit waiting for review. */
+  waiting?: string[];
+  /** The rule lines as written, each a list item. */
+  lines: string[];
+  at: number;
 }
 export interface ToolChangeSentLine {
   /** Names this line for Undo. */
@@ -1624,7 +1639,7 @@ export interface SkillUpdatePlan {
   tools: string[];
   files: { path: string; change: "added" | "changed" | "removed"; runs?: boolean; diff?: string }[];
 }
-export interface SkillUpdateTaken { name: string; to: string; tools: string[] }
+export interface SkillUpdateTaken { name: string; to: string; tools: string[]; waiting?: string[] }
 /** Downloads the new version, so it is asked only when the person presses Update or See changes. */
 export const planRulesSkillUpdate = (id: string) => invoke<SkillUpdatePlan>("rules_setup_update_plan", { id });
 export const takeRulesSkillUpdate = (id: string, token: string) => invoke<SkillUpdateTaken>("rules_setup_take_update", { id, token });
@@ -3817,6 +3832,17 @@ function pageDraftErrorText(error: unknown): string {
  * transport failures.
  */
 export function daemonErrorMessage(error: unknown): string | null {
+  const message = daemonErrorField(error, "error");
+  return message !== null && message.trim() !== "" ? message : null;
+}
+
+/** The stable `code` a daemon refusal carries beside its English `error`
+ * text, for a screen to word in the person's own language. */
+export function daemonErrorCode(error: unknown): string | null {
+  return daemonErrorField(error, "code");
+}
+
+function daemonErrorField(error: unknown, field: "error" | "code"): string | null {
   const text = pageDraftErrorText(error);
   const objectStart = text.indexOf("{");
   if (objectStart < 0) return null;
@@ -3827,8 +3853,8 @@ export function daemonErrorMessage(error: unknown): string | null {
     return null;
   }
   if (typeof payload !== "object" || payload === null) return null;
-  const message = Reflect.get(payload, "error");
-  return typeof message === "string" && message.trim() !== "" ? message : null;
+  const value = Reflect.get(payload, field);
+  return typeof value === "string" ? value : null;
 }
 
 /** True when the daemon refused a page revision card because the page moved

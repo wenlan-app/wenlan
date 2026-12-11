@@ -43,7 +43,7 @@ pub(super) struct Sent<Content = Vec<u8>> {
 
 const ID: &str = "sent:";
 /// How long a sent edit stays listed.
-const LISTED_FOR: u64 = 14 * 24 * 60 * 60;
+pub(super) const LISTED_FOR: u64 = 14 * 24 * 60 * 60;
 const NOT_UNDOABLE: &str = "This change can no longer be undone";
 const MOST_REFUSED: usize = 256;
 
@@ -344,6 +344,7 @@ impl Setup {
             name: sent.name,
             to: sent.tool,
             tools: sent.tools,
+            waiting: Vec::new(),
         })
     }
 }
@@ -506,6 +507,7 @@ mod tests {
         let blocked = f.sync_with("");
         assert!(!blocked.blocked.is_empty(), "{blocked:?}");
         let synced = super::super::sync_then_send(
+            false,
             blocked,
             || skills::send_tool_edits(&f.setup, fixture_skill_renderer).unwrap(),
             || Ok(f.sync_with("")),
