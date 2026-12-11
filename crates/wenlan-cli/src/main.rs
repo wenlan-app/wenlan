@@ -192,7 +192,7 @@ enum Commands {
         #[arg(long, requires = "query", conflicts_with = "resolve_id")]
         print: bool,
     },
-    /// Manage folders and files Wenlan should learn from (add, save, read, remove), and following what your AI tools remember (ai-memory).
+    /// Manage folders and files Wenlan should learn from (add, save, read, remove), and what your AI tools remember (ai-memory).
     Sources {
         #[command(subcommand)]
         command: commands::ingest::SourcesCommand,

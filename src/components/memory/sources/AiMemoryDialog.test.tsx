@@ -28,7 +28,7 @@ beforeEach(() => {
   vi.resetAllMocks();
 });
 
-const UNDO_QUESTION = "Take back what came in from Codex, and stop following Codex? Memories you edited stay, and your other AI tools are still followed.";
+const UNDO_QUESTION = "Take back what came in from Codex? Wenlan also stops reading what Codex remembers. Memories you edited stay, and your other AI tools are still read.";
 
 /** The question Undo asks, inside the dialog (not a second modal on top). */
 function question() {
@@ -45,11 +45,11 @@ describe("AiMemoryDialog", () => {
     expect(await screen.findByText("Claude Code: 12 brought in")).toBeInTheDocument();
     expect(screen.getByText("Codex: 3 brought in")).toBeInTheDocument();
 
-    const undo = screen.getByRole("button", { name: "Undo and stop following Codex" });
-    expect(undo).toHaveTextContent("Undo and stop following");
+    const undo = screen.getByRole("button", { name: "Take back what came in from Codex" });
+    expect(undo).toHaveTextContent(/^Take back$/);
     fireEvent.click(undo);
     expect(tauri.undoAiMemoryTool).not.toHaveBeenCalled();
-    fireEvent.click(within(question()).getByRole("button", { name: "Undo and stop following" }));
+    fireEvent.click(within(question()).getByRole("button", { name: "Take back" }));
     await vi.waitFor(() => expect(tauri.undoAiMemoryTool).toHaveBeenCalledExactlyOnceWith("codex"));
     expect(await screen.findByText("Codex: not followed")).toBeInTheDocument();
     expect(screen.getByTestId("ai-memory-took-back")).toHaveTextContent("Took back 3 memories from Codex.");
@@ -61,7 +61,7 @@ describe("AiMemoryDialog", () => {
   it("takes nothing back when the person says no", async () => {
     vi.mocked(tauri.getAiMemoryImport).mockResolvedValue(following([{ tool: "codex", memories: 3 }]));
     renderDialog();
-    fireEvent.click(await screen.findByRole("button", { name: "Undo and stop following Codex" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Take back what came in from Codex" }));
     fireEvent.click(within(question()).getByRole("button", { name: "Cancel" }));
     expect(tauri.undoAiMemoryTool).not.toHaveBeenCalled();
     expect(screen.queryByTestId("ai-memory-took-back")).not.toBeInTheDocument();
@@ -77,11 +77,11 @@ describe("AiMemoryDialog", () => {
 
   it("says why a tool could not be taken back", async () => {
     vi.mocked(tauri.getAiMemoryImport).mockResolvedValue(following([{ tool: "codex", memories: 1 }]));
-    vi.mocked(tauri.undoAiMemoryTool).mockRejectedValue(new Error("Following AI tools' memory is off."));
+    vi.mocked(tauri.undoAiMemoryTool).mockRejectedValue(new Error("What your AI tools remember is off."));
     renderDialog();
-    fireEvent.click(await screen.findByRole("button", { name: "Undo and stop following Codex" }));
-    fireEvent.click(within(screen.getByRole("group", { name: /Take back what came in from Codex/ })).getByRole("button", { name: "Undo and stop following" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("Following AI tools' memory is off.");
+    fireEvent.click(await screen.findByRole("button", { name: "Take back what came in from Codex" }));
+    fireEvent.click(within(screen.getByRole("group", { name: /Take back what came in from Codex/ })).getByRole("button", { name: "Take back" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("What your AI tools remember is off.");
   });
 
   it("UX-MEM-9 asks inside the dialog: Cancel and Undo never fight over focus, and focus comes back", async () => {
@@ -95,18 +95,18 @@ describe("AiMemoryDialog", () => {
         .mockResolvedValue(following([], ["codex"]));
       vi.mocked(tauri.undoAiMemoryTool).mockResolvedValue({ tool: "codex", taken_back: 3, import: null });
       renderDialog();
-      const undo = await screen.findByRole("button", { name: "Undo and stop following Codex" });
+      const undo = await screen.findByRole("button", { name: "Take back what came in from Codex" });
       undo.focus();
       fireEvent.click(undo);
       expect(screen.getAllByRole("dialog")).toHaveLength(1);
       expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
-      expect(within(question()).getByRole("button", { name: "Undo and stop following" })).toHaveFocus();
+      expect(within(question()).getByRole("button", { name: "Take back" })).toHaveFocus();
       fireEvent.click(within(question()).getByRole("button", { name: "Cancel" }));
       expect(screen.queryByRole("group", { name: UNDO_QUESTION })).not.toBeInTheDocument();
-      expect(screen.getByRole("button", { name: "Undo and stop following Codex" })).toHaveFocus();
+      expect(screen.getByRole("button", { name: "Take back what came in from Codex" })).toHaveFocus();
 
-      fireEvent.click(screen.getByRole("button", { name: "Undo and stop following Codex" }));
-      fireEvent.click(within(question()).getByRole("button", { name: "Undo and stop following" }));
+      fireEvent.click(screen.getByRole("button", { name: "Take back what came in from Codex" }));
+      fireEvent.click(within(question()).getByRole("button", { name: "Take back" }));
       await vi.waitFor(() => expect(tauri.undoAiMemoryTool).toHaveBeenCalledExactlyOnceWith("codex"));
       expect(await screen.findByTestId("ai-memory-took-back")).toHaveTextContent("Took back 3 memories from Codex.");
       await vi.waitFor(() => expect(screen.getByRole("button", { name: "Follow again: Codex" })).toHaveFocus());
@@ -129,7 +129,7 @@ describe("AiMemoryDialog", () => {
     expect(await screen.findByText("Codex: reading…")).toBeInTheDocument();
     expect(screen.queryByText("Codex: not followed")).not.toBeInTheDocument();
     expect(await screen.findByText("Codex: 1 brought in", {}, { timeout: 5000 })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Undo and stop following Codex" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Take back what came in from Codex" })).toBeInTheDocument();
   });
 
   it("UX-MEM-9 a followed tool with nothing in says the truth: not read yet, reading, or nothing kept", async () => {
@@ -144,7 +144,7 @@ describe("AiMemoryDialog", () => {
     await client.invalidateQueries({ queryKey: ["aiMemoryImport"] });
     expect(await screen.findByText("Codex: read, nothing kept")).toBeInTheDocument();
     expect(screen.queryByText(/nothing brought in yet/)).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Undo and stop following Codex" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Take back what came in from Codex" })).not.toBeInTheDocument();
     expect(screen.getAllByTestId("ai-memory-brought-in")).toHaveLength(2);
   });
 
@@ -169,7 +169,7 @@ describe("AiMemoryDialog", () => {
     renderDialog();
     expect(await screen.findByText("Codex: 2 brought in · 5 waiting for background AI")).toBeInTheDocument();
     expect(screen.getByText("Claude Code: 12 brought in")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Undo and stop following Codex" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Take back what came in from Codex" })).toBeInTheDocument();
   });
 
   it("UX-MEM-9 names what the counts on this computer count, so they do not read against what came in", async () => {
@@ -231,13 +231,29 @@ describe("AiMemoryDialog", () => {
     const onClose = vi.fn();
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(<QueryClientProvider client={client}><AiMemoryDialog onClose={onClose} /></QueryClientProvider>);
-    fireEvent.click(await screen.findByRole("button", { name: "Undo and stop following Codex" }));
-    fireEvent.keyDown(within(question()).getByRole("button", { name: "Undo and stop following" }), { key: "Escape" });
+    fireEvent.click(await screen.findByRole("button", { name: "Take back what came in from Codex" }));
+    fireEvent.keyDown(within(question()).getByRole("button", { name: "Take back" }), { key: "Escape" });
     expect(onClose).not.toHaveBeenCalled();
     expect(screen.queryByRole("group", { name: UNDO_QUESTION })).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Undo and stop following Codex" })).toHaveFocus();
+    expect(screen.getByRole("button", { name: "Take back what came in from Codex" })).toHaveFocus();
     expect(tauri.undoAiMemoryTool).not.toHaveBeenCalled();
-    fireEvent.keyDown(screen.getByRole("button", { name: "Undo and stop following Codex" }), { key: "Escape" });
+    fireEvent.keyDown(screen.getByRole("button", { name: "Take back what came in from Codex" }), { key: "Escape" });
     expect(onClose).toHaveBeenCalledOnce();
+  });
+  it("UX-MEM-9 goes by one name, says On with Turn off, and every tool's Take back sits at the same edge", async () => {
+    vi.mocked(tauri.getAiMemoryImport).mockResolvedValue(following([{ tool: "claude-code", memories: 12 }, { tool: "codex", memories: 3 }]));
+    renderDialog();
+    expect(await screen.findByRole("dialog", { name: "What your AI tools remember" })).toBeInTheDocument();
+    expect(await screen.findByText("On")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Turn off" })).toBeInTheDocument();
+    expect(screen.queryByText(/Following|Stop following$|What AI remembers/)).not.toBeInTheDocument();
+    // Each tool's block spans the dialog (a block that shrank to its words
+    // left the buttons staggered), so the buttons line up at its right edge.
+    const blocks = screen.getAllByTestId("ai-memory-brought-in");
+    expect(blocks).toHaveLength(2);
+    for (const block of blocks) {
+      expect(block).toHaveClass("source-ai-memory-tool");
+      expect(within(block).getByRole("button")).toHaveTextContent(/^Take back$/);
+    }
   });
 });

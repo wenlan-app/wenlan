@@ -64,8 +64,9 @@ pub enum SourcesCommand {
         #[arg(long)]
         create_only: bool,
     },
-    /// What Claude Code and Codex remember on this computer, and following
-    /// it (start, stop, undo, follow). Without a command, says what came in.
+    /// What your AI tools remember: what Claude Code and Codex keep on this
+    /// computer, brought into Wenlan (start, stop, undo, follow). Without a
+    /// command, says what came in.
     #[command(name = "ai-memory")]
     AiMemory {
         #[command(subcommand)]

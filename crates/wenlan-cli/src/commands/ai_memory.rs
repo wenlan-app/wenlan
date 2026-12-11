@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-//! `wenlan sources ai-memory`: following what Claude Code and Codex remember
-//! on this computer, without the app. Status for anyone; turning it on or
+//! `wenlan sources ai-memory`: what your AI tools remember (what Claude Code
+//! and Codex keep on this computer, brought into Wenlan), without the app. Status for anyone; turning it on or
 //! off, Undo for one tool and following a tool again are the person's own
 //! (the daemon refuses them to an AI tool).
 
@@ -28,17 +28,17 @@ impl Tool {
 
 #[derive(clap::Subcommand, Debug)]
 pub enum AiMemoryAction {
-    /// Start following (or, when it is on, read the tools again).
+    /// Turn it on (or, when it is on, read the tools again).
     Start,
-    /// Stop following: what it brought in and you did not edit is taken back. Asks first.
+    /// Turn it off: what it brought in and you did not edit is taken back. Asks first.
     Stop {
         /// Do not ask.
         #[arg(short = 'y', long)]
         yes: bool,
     },
-    /// Take back what following brought in from one tool, and stop following
-    /// that tool (with nothing in from it, only stop following it); the
-    /// others are still followed. Asks first.
+    /// Take back what came in from one tool, and stop following that tool
+    /// (with nothing in from it, only stop following it); the others are
+    /// still followed. Asks first.
     Undo {
         tool: Tool,
         /// Do not ask.
@@ -98,10 +98,10 @@ pub async fn run(
         }
         Some(AiMemoryAction::Start) => {
             let summary = client.ai_memory_start().await?;
-            show(format, quiet, &summary, "Following what your AI tools remember. They are read in the background, now or right after a read already running; `wenlan sources ai-memory` shows what came in.")?;
+            show(format, quiet, &summary, "What your AI tools remember: on. They are read in the background, now or right after a read already running; `wenlan sources ai-memory` shows what came in.")?;
         }
         Some(AiMemoryAction::Stop { yes }) => {
-            let question = "Stop following your AI tools' memory? What it brought in and you did not edit is taken back.";
+            let question = "Turn off what your AI tools remember? What it brought in and you did not edit is taken back.";
             if !super::page_tools::confirm(question, yes, "stop")? {
                 if !quiet {
                     println!("Nothing changed.");
@@ -117,9 +117,9 @@ pub async fn run(
                 ResolvedFormat::Table => println!(
                     "{}",
                     if undone.undone.is_some() {
-                        "Stopped following. What it brought in is taken back; `wenlan sources ai-memory start` follows again."
+                        "What your AI tools remember: off. What it brought in is taken back; `wenlan sources ai-memory start` turns it on again."
                     } else {
-                        "Following was already off."
+                        "What your AI tools remember was already off."
                     }
                 ),
             }
@@ -127,7 +127,7 @@ pub async fn run(
         Some(AiMemoryAction::Undo { tool, yes }) => {
             let name = tool_name(tool.id());
             let question = format!(
-                "Take back what following brought in from {name}, and stop following {name}? Memories you edited stay, and your other AI tools are still followed."
+                "Take back what came in from {name}? Wenlan also stops reading what {name} remembers. Memories you edited stay, and your other AI tools are still read."
             );
             if !super::page_tools::confirm(&question, yes, "undo")? {
                 if !quiet {
@@ -197,16 +197,18 @@ fn status_text(status: &AiMemoryImportStatus) -> String {
     }
     let Some(import) = &status.import else {
         if status.ready {
-            out.push_str("Following is off. `wenlan sources ai-memory start` starts it.\n");
+            out.push_str(
+                "What your AI tools remember: off. `wenlan sources ai-memory start` turns it on.\n",
+            );
         } else {
             let _ = writeln!(
                 out,
-                "Following is off, and no AI is set up to read them yet. {NO_MODEL_NEXT}"
+                "What your AI tools remember: off, and no AI is set up to read them yet. {NO_MODEL_NEXT}"
             );
         }
         return out;
     };
-    out.push_str("Following what your AI tools remember.\n");
+    out.push_str("What your AI tools remember: on.\n");
     // Every followed tool gets its line, as in the app: what it brought in,
     // or that it is being read, not read yet, or read with nothing kept.
     let mut followed: Vec<&str> = Vec::new();
@@ -241,7 +243,7 @@ fn status_text(status: &AiMemoryImportStatus) -> String {
             };
             writeln!(
                 out,
-                "{} brought in from {}{more}. Undo: `wenlan sources ai-memory undo {tool}`",
+                "{} brought in from {}{more}. Take back: `wenlan sources ai-memory undo {tool}`",
                 memories(n),
                 tool_name(tool),
             )
@@ -302,9 +304,66 @@ fn status_text(status: &AiMemoryImportStatus) -> String {
     out
 }
 
+/// Memories on hold that `wenlan status` counts at most; past it, it says
+/// "more than" (the same list `wenlan memories --held` reads).
+const HELD_COUNTED: usize = 100;
+
+/// The one line `wenlan status` gives what your AI tools remember: on with
+/// what came in and what is on hold, off, or waiting for background AI.
+/// `held` is how many memories are on hold, when the daemon said.
+pub fn status_line(status: &AiMemoryImportStatus, held: Option<usize>) -> String {
+    let Some(import) = &status.import else {
+        return "What your AI tools remember: off".into();
+    };
+    let state = if status.ready {
+        "on"
+    } else {
+        "waiting for background AI"
+    };
+    // What is in Wenlan now from the tools still followed, as the app's
+    // Sources row counts it.
+    let brought_in: usize = import
+        .brought_in
+        .iter()
+        .filter(|b| !import.stopped.contains(&b.tool))
+        .map(|b| b.memories)
+        .sum();
+    let mut line = format!("What your AI tools remember: {state} · {brought_in} brought in");
+    match held {
+        Some(0) | None => {}
+        Some(n) if n > HELD_COUNTED => line.push_str(&format!(
+            " · more than {HELD_COUNTED} on hold (`{}`)",
+            wenlan_types::memory::HELD_LIST_COMMAND
+        )),
+        Some(n) => line.push_str(&format!(
+            " · {n} on hold (`{}`)",
+            wenlan_types::memory::HELD_LIST_COMMAND
+        )),
+    }
+    line
+}
+
+/// Prints `status_line` for `wenlan status`; says nothing when the daemon
+/// cannot tell (not running, or too old to know).
+pub async fn print_status_line(client: &WenlanClient) {
+    let Ok(status) = client.ai_memory_status().await else {
+        return;
+    };
+    let held = if status.import.is_some() {
+        client
+            .list(Some(HELD_COUNTED + 1), None, None, true)
+            .await
+            .ok()
+            .map(|list| list.memories.len())
+    } else {
+        None
+    };
+    println!("{}", status_line(&status, held));
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{status_text, took_back_line};
+    use super::{status_line, status_text, took_back_line};
     use wenlan_types::ai_memory_import::{
         AiMemoryImportStatus, AiMemoryImportSummary, AiMemoryToolCount,
     };
@@ -338,7 +397,7 @@ mod tests {
             ),
             "{text}"
         );
-        assert!(text.contains("12 memories brought in from Claude Code. Undo: `wenlan sources ai-memory undo claude-code`"), "{text}");
+        assert!(text.contains("12 memories brought in from Claude Code. Take back: `wenlan sources ai-memory undo claude-code`"), "{text}");
         assert!(!text.contains("brought in from Codex"), "{text}");
         assert!(
             text.contains(
@@ -512,7 +571,7 @@ mod tests {
         };
         let text = status_text(&status);
         assert!(
-            text.contains("2 memories brought in from Codex, 5 more waiting for background AI. Undo: `wenlan sources ai-memory undo codex`"),
+            text.contains("2 memories brought in from Codex, 5 more waiting for background AI. Take back: `wenlan sources ai-memory undo codex`"),
             "{text}"
         );
     }
@@ -532,13 +591,54 @@ mod tests {
         );
     }
 
+    /// `wenlan status` says in one line whether it is on, what came in and
+    /// what is on hold, so nobody has to know the subcommand.
+    #[test]
+    fn ux_mem_9_status_has_one_line_for_what_your_ai_tools_remember() {
+        let mut status = AiMemoryImportStatus {
+            found: vec![count("claude-code", 120), count("codex", 4)],
+            ready: true,
+            ..Default::default()
+        };
+        assert_eq!(
+            status_line(&status, None),
+            "What your AI tools remember: off"
+        );
+        status.import = Some(AiMemoryImportSummary {
+            brought_in: vec![
+                count("claude-code", 12),
+                count("codex", 2),
+                count("gone", 5),
+            ],
+            stopped: vec!["gone".into()],
+            ..Default::default()
+        });
+        assert_eq!(
+            status_line(&status, Some(1)),
+            "What your AI tools remember: on · 14 brought in · 1 on hold (`wenlan memories --held`)"
+        );
+        assert_eq!(
+            status_line(&status, Some(0)),
+            "What your AI tools remember: on · 14 brought in"
+        );
+        assert_eq!(
+            status_line(&status, Some(101)),
+            "What your AI tools remember: on · 14 brought in · more than 100 on hold (`wenlan memories --held`)"
+        );
+        status.ready = false;
+        assert_eq!(
+            status_line(&status, None),
+            "What your AI tools remember: waiting for background AI · 14 brought in"
+        );
+    }
+
     #[test]
     fn off_says_how_to_start_or_what_to_set_up_first() {
         let mut status = AiMemoryImportStatus {
             ready: true,
             ..Default::default()
         };
-        assert!(status_text(&status).contains("`wenlan sources ai-memory start` starts it"));
+        assert!(status_text(&status).starts_with("No AI tool keeps memories on this computer.\nWhat your AI tools remember: off. `wenlan sources ai-memory start` turns it on."));
         status.ready = false;
         assert!(status_text(&status).contains("`wenlan steep configure` sets one up"));
     }
