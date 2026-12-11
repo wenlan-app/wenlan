@@ -410,7 +410,7 @@ async fn team_rule_lock_on_the_team_server() {
 
     // The owner locks a Space page the admin may not read; the admin
     // cannot take it off. Admin taken back: refused.
-    let hidden_head = rules::shared_at(h.settings())
+    let hidden_head = rules::shared_at(h.settings(), "")
         .unwrap()
         .scopes
         .into_iter()
