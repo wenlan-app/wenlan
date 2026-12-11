@@ -36,7 +36,7 @@ use wenlan_types::team::{
     TeamMemberRulesScope, TeamMemberSkillScope, TeamRulesOwnOffer, TeamRulesPlace,
     TeamRulesProject, TeamRulesReceived, TeamRulesReceivedScope, TeamRulesReceivedSkill,
     TeamRulesReceivedTeam, TeamRulesRefusal, TeamRulesRefusedScope, TeamRulesRefusedSkill,
-    TeamRulesRepository, TeamSharedSkill, TeamSkillRefusal,
+    TeamRulesRepository, TeamSharedSkill, TeamSkillOwnOffer, TeamSkillRefusal,
 };
 
 use super::remote::{self, RulesAnswer, SyncError};
@@ -77,6 +77,10 @@ pub(super) struct ReceivedRules {
     /// This member's own offers to the team's Rules, as last received.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     offers: Vec<TeamRulesOwnOffer>,
+    /// This member's own offers of a change to a shared skill, as last
+    /// received.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    skill_offers: Vec<TeamSkillOwnOffer>,
     /// The skills the team's owner shared, by place, as last received and
     /// checked.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -105,6 +109,15 @@ impl ReceivedRules {
     /// Whether the member's own offer `id` is among those last received.
     pub(super) fn has_offer(&self, id: &str) -> bool {
         self.offers.iter().any(|offer| offer.id == id)
+            || self.skill_offers.iter().any(|offer| offer.id == id)
+    }
+
+    /// The shared skill `name`, as last received and kept.
+    pub(super) fn skill(&self, name: &str) -> Option<&TeamSharedSkill> {
+        self.skill_scopes
+            .iter()
+            .flat_map(|scope| scope.skills.iter())
+            .find(|skill| skill.name == name)
     }
 }
 
@@ -616,12 +629,14 @@ fn keep_answer(
         scopes: Vec::new(),
         refused: Vec::new(),
         offers: Vec::new(),
+        skill_offers: Vec::new(),
         skill_scopes: Vec::new(),
         refused_skills: Vec::new(),
     };
     let fresh = |etag: Option<String>,
                  scopes: Vec<TeamMemberRulesScope>,
                  offers: Vec<TeamRulesOwnOffer>,
+                 skill_offers: Vec<TeamSkillOwnOffer>,
                  skill_scopes: Vec<TeamMemberSkillScope>| {
         let (scopes, refused) = screen(scopes);
         let (skill_scopes, refused_skills) = screen_skills(skill_scopes);
@@ -632,6 +647,7 @@ fn keep_answer(
             scopes,
             refused,
             offers,
+            skill_offers,
             skill_scopes,
             refused_skills,
             ..empty()
@@ -642,9 +658,12 @@ fn keep_answer(
             Some(rules.etag),
             rules.scopes,
             rules.offers,
+            rules.skill_offers,
             rules.skill_scopes,
         )),
-        Ok(RulesAnswer::NotServed) => Some(fresh(None, Vec::new(), Vec::new(), Vec::new())),
+        Ok(RulesAnswer::NotServed) => {
+            Some(fresh(None, Vec::new(), Vec::new(), Vec::new(), Vec::new()))
+        }
         Ok(RulesAnswer::Unchanged) => {
             // A 304 to a tag this computer no longer has: nothing to keep.
             let mut kept = before?.clone();
@@ -899,6 +918,10 @@ pub fn received_rules_at(
                 .as_ref()
                 .map(|kept| kept.offers.clone())
                 .unwrap_or_default(),
+            skill_offers: kept
+                .as_ref()
+                .map(|kept| kept.skill_offers.clone())
+                .unwrap_or_default(),
             skills: kept
                 .as_ref()
                 .map(|kept| kept.skill_scopes.as_slice())
@@ -969,6 +992,7 @@ pub fn received_rules_at(
             refused: Vec::new(),
             everywhere_off: off.contains(&digest(&url)),
             offers: Vec::new(),
+            skill_offers: Vec::new(),
             skills: Vec::new(),
             refused_skills: Vec::new(),
             url,

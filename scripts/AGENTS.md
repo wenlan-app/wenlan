@@ -195,19 +195,8 @@ pnpm vitest run scripts/prepare-sidecars.test.ts scripts/release-version-sync.te
 # exit status, and prints one verdict. ~50 min; the posix harness is ~26 of it.
 bash scripts/negative-controls/run-all.sh
 
-# Individual harnesses, for iterating on one control. A green here is evidence
-# about that harness only -- it is not a sweep, and must not be reported as one.
-python3 scripts/negative-controls/posix-probes-negative-controls.py
-bash    scripts/negative-controls/lib-ps1-negative-controls.sh
-python3 scripts/negative-controls/authenticode-step-receipt.py
-python3 scripts/negative-controls/a-drift-guard-inventory.py
-python3 scripts/negative-controls/a-drift-guard-replica.py
-bash    scripts/negative-controls/port-precheck-controls.sh
-bash    scripts/negative-controls/dev-runtime-scan-controls.sh
-bash    scripts/negative-controls/dev-runtime-record-controls.sh
-bash    scripts/negative-controls/dev-runtime-stage-controls.sh
-bash    scripts/negative-controls/dev-runtime-lock-race-controls.sh
-python3 scripts/negative-controls/windows-probes-negative-controls.py
+# One harness at a time: scripts/REFERENCE.md ("Individual harnesses"); a green
+# there is not a sweep.
 ```
 
 - Creating and destroying need different evidence. A name being free beforehand

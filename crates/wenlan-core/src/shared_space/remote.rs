@@ -351,10 +351,50 @@ pub(super) async fn library_rules(
 
 /// What a team server answered to a Rules offer, or to taking one back.
 #[derive(Debug)]
-pub(super) enum OfferReply {
-    Done(wenlan_types::team::TeamRulesOfferReceipt),
+pub(super) enum OfferReply<
+    D = wenlan_types::team::TeamRulesOfferReceipt,
+    R = wenlan_types::team::TeamRulesOfferRefusal,
+> {
+    Done(D),
     /// Nothing was written; the server says why.
-    Refused(wenlan_types::team::TeamRulesOfferRefusal),
+    Refused(R),
+}
+
+/// What a team server answered to a skill offer, or to taking one back.
+pub(super) type SkillOfferReply = OfferReply<
+    wenlan_types::team::TeamSkillOfferReceipt,
+    wenlan_types::team::TeamSkillOfferRefusal,
+>;
+
+/// Offers a new copy of one of the team's shared skills, with the member
+/// key. It waits for the owner's decision on the server.
+pub(super) async fn offer_skill(
+    url: &str,
+    key: &str,
+    offer: &wenlan_types::team::TeamSkillOffer,
+) -> Result<SkillOfferReply, SyncError> {
+    let url = check_url(url)?;
+    let request = library_client()?
+        .post(format!("{url}/team/v1/library/skills/offers"))
+        .bearer_auth(key)
+        .json(offer);
+    offer_reply(&url, request).await
+}
+
+/// Takes back the member's own skill offer `id` that still waits, with the
+/// member key.
+pub(super) async fn withdraw_skill_offer(
+    url: &str,
+    key: &str,
+    id: &str,
+) -> Result<SkillOfferReply, SyncError> {
+    let url = check_url(url)?;
+    let id = urlencoding_component(id).map_err(|error| SyncError::Unavailable(error.into()))?;
+    let request = library_client()?
+        .post(format!("{url}/team/v1/library/skills/offers/{id}/withdraw"))
+        .bearer_auth(key)
+        .json(&serde_json::json!({}));
+    offer_reply(&url, request).await
 }
 
 /// The most bytes of an offer answer read: a receipt or a refusal.
@@ -391,7 +431,10 @@ pub(super) async fn withdraw_rules_offer(
     offer_reply(&url, request).await
 }
 
-async fn offer_reply(url: &str, request: reqwest::RequestBuilder) -> Result<OfferReply, SyncError> {
+async fn offer_reply<D: serde::de::DeserializeOwned, R: serde::de::DeserializeOwned>(
+    url: &str,
+    request: reqwest::RequestBuilder,
+) -> Result<OfferReply<D, R>, SyncError> {
     let mut response = request
         .send()
         .await
@@ -429,7 +472,7 @@ async fn offer_reply(url: &str, request: reqwest::RequestBuilder) -> Result<Offe
         reqwest::StatusCode::UNAUTHORIZED => SyncError::Revoked(refused(url, status)),
         // A team server from before members' keys could send offers.
         reqwest::StatusCode::FORBIDDEN | reqwest::StatusCode::NOT_FOUND => SyncError::Refused(
-            "the team server does not take rule change offers yet; the team's Wenlan may need updating"
+            "the team server does not take change offers on this path yet; the team's Wenlan may need updating"
                 .into(),
         ),
         _ => SyncError::Unavailable(refused(url, status)),

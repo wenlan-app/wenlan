@@ -24,11 +24,11 @@ use crate::rulesync_team;
 pub use wenlan_types::team::team_choice::OFFER_ON_THE_HOST;
 
 /// The team membership an offer goes through.
-struct Chosen {
-    url: String,
-    name: Option<String>,
-    key: String,
-    member_id: String,
+pub(super) struct Chosen {
+    pub(super) url: String,
+    pub(super) name: Option<String>,
+    pub(super) key: String,
+    pub(super) member_id: String,
 }
 
 /// The team `team` names (by name or address), among the teams this
@@ -37,7 +37,7 @@ struct Chosen {
 /// first. The team this computer hosts is not one of them: naming it, or
 /// naming none on a host that is on no other team, is refused with
 /// [`OFFER_ON_THE_HOST`]. A host that is also on another team offers there.
-fn choose(
+pub(super) fn choose(
     settings_path: &Path,
     team: Option<&str>,
     offer_id: Option<&str>,

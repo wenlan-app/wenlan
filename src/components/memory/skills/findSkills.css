@@ -184,3 +184,4 @@ button.skills-tile-state { cursor: pointer; }
 .rules-offer-side .rules-store-body > :first-child { margin-top: 0; }
 .rules-offer-side .rules-store-body > :last-child { margin-bottom: 0; }
 .rules-offer-open { font-size: 13px; text-align: start; }
+.rules-offer-text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: 13px/1.55 var(--mem-font-mono); color: var(--mem-text); }

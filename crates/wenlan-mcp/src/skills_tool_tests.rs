@@ -161,7 +161,9 @@ async fn ux_skill_12_search_skills_hides_warned_skills_until_asked() {
 }
 
 /// UX-SKILL-13: an AI tool has no way to put a skill into the person's tool
-/// folders. The skill readers only GET and save_skill only queues proposals.
+/// folders. The skill readers only GET, save_skill only queues proposals,
+/// and offer_team_skill_change only offers the team's owner a change
+/// (UX-SKILL-SHARE-4).
 #[tokio::test]
 async fn ux_skill_13_no_tool_installs_takes_in_or_removes_a_skill() {
     let names: Vec<String> = WenlanMcpServer::tool_router()
@@ -179,6 +181,7 @@ async fn ux_skill_13_no_tool_installs_takes_in_or_removes_a_skill() {
         about_skills,
         [
             "list_skills",
+            "offer_team_skill_change",
             "read_skill",
             "save_skill",
             "search_skills",
@@ -190,7 +193,7 @@ async fn ux_skill_13_no_tool_installs_takes_in_or_removes_a_skill() {
             let hints = tool.annotations.expect("annotations");
             assert_eq!(
                 hints.read_only_hint,
-                Some(tool.name != "save_skill" && tool.name != "withdraw_skill"),
+                Some(!matches!(tool.name.as_ref(), "save_skill" | "offer_team_skill_change" | "withdraw_skill")),
                 "{}",
                 tool.name
             );

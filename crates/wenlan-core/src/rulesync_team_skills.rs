@@ -23,7 +23,7 @@ use std::collections::BTreeMap;
 
 use sha2::{Digest, Sha256};
 use wenlan_types::held_skills::HeldSkillScope;
-use wenlan_types::team::{TeamProjectSkill, TeamSharedSkill};
+use wenlan_types::team::{TeamProjectSkill, TeamSharedSkill, TeamSkillTeammateChange};
 
 use super::*;
 use crate::skill_registry::project_sync::{self, NotShareable};
@@ -83,6 +83,9 @@ pub enum SkillRefusal {
     PlaceFull,
     /// A version of the skill cannot be read yet (still arriving).
     Unreadable,
+    /// The team's copy holds a teammate's change the owner accepted, and
+    /// the share did not say to replace it.
+    TeammateChange,
 }
 
 /// [`NotShareable`], as the share refusal carries it.
@@ -141,6 +144,7 @@ impl SkillRefusal {
             Self::NotShared => "not_shared",
             Self::PlaceFull => "place_full",
             Self::Unreadable => "unreadable",
+            Self::TeammateChange => "teammate_change",
         }
     }
 
@@ -148,7 +152,11 @@ impl SkillRefusal {
     pub fn is_conflict(&self) -> bool {
         matches!(
             self,
-            Self::SharedElsewhere(_) | Self::NotShared | Self::PlaceFull | Self::Unreadable
+            Self::SharedElsewhere(_)
+                | Self::NotShared
+                | Self::PlaceFull
+                | Self::Unreadable
+                | Self::TeammateChange
         )
     }
 
@@ -240,6 +248,10 @@ impl SkillRefusal {
             Self::Unreadable => format!(
                 "Part of the team's copy of {skill} is not on this computer yet (it may still be downloading), so nothing was changed. Try again once it has arrived."
             ),
+            Self::TeammateChange => format!(
+                "The team's copy of {skill} has a teammate's change you accepted, so it was not replaced. To replace it with your own copy, share it again from your own terminal and answer yes when asked: `wenlan team skills share {name} {}`.",
+                if space == SPACE { "--everywhere".to_string() } else { format!("--space \"{space}\"") }
+            ),
         }
     }
 }
@@ -298,6 +310,50 @@ pub struct HostSharedSkill {
     /// The digest of the owner's own copy when it was last shared, when
     /// this computer recorded one.
     pub person_digest: Option<String>,
+    /// The team's copy is a teammate's change the owner accepted, not
+    /// replaced by the owner's own copy since.
+    pub teammate_change: Option<TeamSkillTeammateChange>,
+}
+
+/// Whose accepted change the team's copy `head` of page `id` in `folder`
+/// holds, while the owner has not shared their own copy since (`shared`:
+/// the team version the owner's record says they shared last). The
+/// owner's own accepted change is not a teammate's.
+fn teammate_change(
+    file: &TeamFile,
+    folder: &Path,
+    id: &str,
+    head: &version::PageVersion,
+    shared: Option<&str>,
+) -> Option<TeamSkillTeammateChange> {
+    if shared == Some(head.sha.as_str()) {
+        return None;
+    }
+    let accepted = super::approved_proposal(head)?;
+    let history = version::read_page(folder, id);
+    let offer = history
+        .proposals
+        .get(id)
+        .into_iter()
+        .flatten()
+        .find(|offer| offer.sha == accepted);
+    let author = offer.map(|offer| &offer.meta.author);
+    let owner = host_owner(file).ok().map(|owner| owner.id);
+    if author.is_some_and(|author| {
+        author.kind == version::AuthorKind::Person && Some(&author.member) == owner.as_ref()
+    }) {
+        return None;
+    }
+    Some(TeamSkillTeammateChange {
+        author_name: author.and_then(|author| {
+            file.members
+                .iter()
+                .find(|member| member.id == author.member)
+                .map(|member| member.name.clone())
+        }),
+        by_ai_tool: author.is_some_and(|author| author.kind == version::AuthorKind::Ai),
+        accepted_at: head.meta.ts.clone(),
+    })
 }
 
 // ── The owner's record of what was shared ──────────────────────────────
@@ -531,20 +587,36 @@ pub fn share_skill(
     name: &str,
     held: Option<&HeldSkill>,
 ) -> Result<SkillShared, SkillShareError> {
+    share_skill_replacing(settings_path, space, name, held, false)
+}
+
+/// [`share_skill`]; a team's copy that holds a teammate's accepted change
+/// is replaced only with `replace` (the person said yes to that), and is
+/// refused as [`SkillRefusal::TeammateChange`] otherwise.
+pub fn share_skill_replacing(
+    settings_path: &Path,
+    space: &str,
+    name: &str,
+    held: Option<&HeldSkill>,
+    replace: bool,
+) -> Result<SkillShared, SkillShareError> {
     // Only a follow (with a place) shares nothing.
-    share_in(settings_path, space, name, held, None)?
+    share_in(settings_path, space, name, held, None, replace)?
         .ok_or(SkillShareError::Review(ReviewError::NotConfigured))
 }
 
-/// [`share_skill`]; with `follow` (the store key the owner's record held),
-/// shares only while that record still says the skill is shared there,
+/// [`share_skill`]; with `follow` (the store key and team version the
+/// owner's record held), shares only while that record still says the
+/// skill is shared there and the team's copy is still that version (an
+/// accepted teammate's offer is not written over by the owner's edit),
 /// checked under the team's lock, and is `Ok(None)` otherwise.
 fn share_in(
     settings_path: &Path,
     space: &str,
     name: &str,
     held: Option<&HeldSkill>,
-    follow: Option<&str>,
+    follow: Option<(&str, &str)>,
+    replace: bool,
 ) -> Result<Option<SkillShared>, SkillShareError> {
     let fail = |refusal| refused(refusal, name, space);
     let held = held.ok_or_else(|| fail(SkillRefusal::NotYours))?;
@@ -579,7 +651,7 @@ fn share_in(
     let root = skills_root(&file, settings_path).ok_or(ReviewError::NotConfigured)?;
     let key =
         place_key(&file, settings_path, space)?.ok_or_else(|| fail(SkillRefusal::NotTeamSpace))?;
-    if let Some(place) = follow {
+    if let Some((place, _)) = follow {
         // Stopped, or moved, while the edit was read: nothing follows.
         let recorded = read_book(settings_path)
             .skills
@@ -602,9 +674,24 @@ fn share_in(
         return Err(fail(SkillRefusal::Unreadable));
     }
     let live = head.as_ref().filter(|head| !head.meta.archived);
+    if let Some((_, revision)) = follow {
+        if live.map(|head| head.sha.as_str()) != Some(revision) {
+            return Ok(None);
+        }
+    }
     let (revision, outcome) = match live {
         Some(head) if head.page.body == body => (head.sha.clone(), "unchanged"),
         _ => {
+            if let Some(head) = live.filter(|_| !replace) {
+                let shared = read_book(settings_path)
+                    .skills
+                    .get(name)
+                    .filter(|entry| entry.place == key)
+                    .map(|entry| entry.revision.clone());
+                if teammate_change(&file, &folder, &id, head, shared.as_deref()).is_some() {
+                    return Err(fail(SkillRefusal::TeammateChange));
+                }
+            }
             let others = live_skills(&folder, &key);
             let (count, bytes) = others
                 .iter()
@@ -726,7 +813,14 @@ pub fn follow_person_edit(
     let Some(space) = space else {
         return Ok(None);
     };
-    share_in(settings_path, &space, name, Some(held), Some(&entry.place))
+    share_in(
+        settings_path,
+        &space,
+        name,
+        Some(held),
+        Some((&entry.place, &entry.revision)),
+        false,
+    )
 }
 
 /// Whether this computer's record says the owner shares skill `name`.
@@ -755,17 +849,21 @@ pub fn host_shared_skills(
             continue;
         };
         for (name, (read, _)) in live_skills(&folder, &key) {
-            let person_digest = book
-                .skills
-                .get(&name)
-                .filter(|entry| entry.place == key)
-                .map(|entry| entry.person_digest.clone());
+            let entry = book.skills.get(&name).filter(|entry| entry.place == key);
+            let teammate_change = teammate_change(
+                &file,
+                &folder,
+                &skill_page_id(&key, &name),
+                &read,
+                entry.map(|entry| entry.revision.as_str()),
+            );
             shared.push(HostSharedSkill {
                 name,
                 space: space.clone(),
                 revision: read.sha,
                 approved_at: Some(read.meta.ts).filter(|ts| !ts.is_empty()),
-                person_digest,
+                person_digest: entry.map(|entry| entry.person_digest.clone()),
+                teammate_change,
             });
         }
     }
@@ -830,6 +928,9 @@ pub(crate) const PLACE_LIMITS: (usize, usize) = (
     project_sync::MAX_SHARED_SKILLS,
     project_sync::MAX_SHARED_BYTES,
 );
+
+#[path = "rulesync_team_skill_offers.rs"]
+pub mod offers;
 
 #[cfg(test)]
 #[path = "rulesync_team_skills_test.rs"]
