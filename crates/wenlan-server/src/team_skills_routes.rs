@@ -229,6 +229,15 @@ pub(super) async fn offer(
 ) -> Result<Json<TeamSkillOfferAnswer>, ServerError> {
     let by_ai_tool = crate::rulesync_routes::require_local_person(&headers).is_err();
     let settings = shared_space::settings_path();
+    // On no team (or only its host) the team's refusal comes first, before
+    // this computer's skills are read for a copy to offer.
+    let team = request.team.clone();
+    let check = settings.clone();
+    if let Err(error) =
+        blocking(move || Ok(shared_space::team_skill_offer_team(&check, team.as_deref()))).await?
+    {
+        return offer_answer(settings, Err(error)).await;
+    }
     let copy = match request.files {
         Some(files) => Ok(offers::offered_files(&files)),
         None => {

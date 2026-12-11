@@ -34,6 +34,14 @@ fn chosen(
     })
 }
 
+/// Whether this computer can offer a skill change to the team `team` names
+/// at all (it is on that team, and not only its host): checked before the
+/// skill's copy is looked for, so a computer on no team gets the team
+/// refusal rather than an error from reading its skills.
+pub fn team_skill_offer_team(settings_path: &Path, team: Option<&str>) -> Result<(), WenlanError> {
+    chosen(settings_path, team, None).map(|_| ())
+}
+
 /// A send the team server did not take, as one fixed sentence.
 fn failed(error: SyncError) -> WenlanError {
     log::warn!("[shared_space] team skill offer not sent: {error}");

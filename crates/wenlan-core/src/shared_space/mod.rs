@@ -102,7 +102,7 @@ pub use received_rules::{
     set_everywhere, EverywhereSwitch, ReceivedSkill, EVERYWHERE_OFF,
 };
 pub use team_offer::{offer_team_rules, withdraw_team_offer, OFFER_ON_THE_HOST};
-pub use team_skill_offer::{offer_team_skill, withdraw_team_skill_offer};
+pub use team_skill_offer::{offer_team_skill, team_skill_offer_team, withdraw_team_skill_offer};
 
 pub const OUTDATED_HOST_EDIT_MESSAGE: &str =
     "The team's Wenlan couldn't take this edit; it may need updating.";
