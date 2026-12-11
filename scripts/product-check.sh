@@ -29,6 +29,9 @@
 # names this run. A setup that could not be made or started is listed on the
 # page as not run: never a pass.
 #
+# Every catch the maintainer makes becomes a journey here, or a line in
+# scripts/product_check_catches.json, the same day.
+#
 # Runs under the macOS system bash 3.2.
 set -euo pipefail
 
