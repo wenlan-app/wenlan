@@ -1282,6 +1282,7 @@ export interface RulesSetupTool {
 export interface RulesSetupStatus {
   enabled: boolean;
   adopted: boolean;
+  bring_in_undo_id?: string;
   can_adopt: boolean;
   can_restore: boolean;
   in_sync: boolean;
@@ -1556,6 +1557,7 @@ export interface RulesSyncReport {
   notice_codes?: RulesSetupNotice[];
   proposals: PullbackCard[];
   message: string;
+  bring_in_undo_id?: string;
 }
 
 export const getRulesSetupStatus = () => invoke<RulesSetupStatus>("rules_setup_status");
@@ -1572,34 +1574,57 @@ export const getPersonalRulesOverview = () => invoke<PersonalRulesOverview>("rul
 /** Where a held skill is used: every tool, some tools (Wenlan's tool ids), or one Space. */
 export type HeldSkillScope = { kind: "every" } | { kind: "tools"; tools: string[] } | { kind: "space"; name: string };
 
-/** A skill the person holds: taken in from their tools, saved, or installed. */
+/** A skill the person holds: taken in, saved, installed, or shipped with Wenlan. */
 export interface HeldSkill {
   name: string;
   description: string | null;
-  store: "personal" | "saved" | "registry";
+  store: "personal" | "saved" | "registry" | "builtin";
   scope: HeldSkillScope;
+  /** Whether the daemon read back this skill in every tool that can receive it. */
+  shared?: boolean;
+  /** Why this skill remains in only its named tool or tools. */
+  reason?: string;
+  /** An installed skill no tool gets (its safety check did not pass, or its
+   *  stored files cannot be read whole): listed by name with `reason`. */
+  withheld?: boolean;
+  /** The source tool for an explicit Keep-only choice. */
+  onlyToolId?: string;
+  onlyTool?: string;
+  /** The tools (Wenlan's tool ids) the person removed this skill's copy from
+   *  by hand, which Wenlan leaves it out of; Use in all tools puts it back. */
+  leftOut?: string[];
   /** The managed tools whose skills folder holds it on disk now; absent for
    *  a Space's skill and without a setup. */
   delivered?: string[];
-  /** Where the Skills page lists it: by `delivered` when the daemon says,
-   *  so a skill kept for every tool but sitting in two of them is listed as
-   *  in those two; otherwise by `scope`. Set by `listHeldSkills`. */
+  /** Where the Skills page lists it: the daemon's `shared` flag wins; older
+   *  responses infer it from `delivered` and managed tools. Set by `listHeldSkills`. */
   placed?: HeldSkillScope;
+}
+
+export interface HeldSkillList extends Array<HeldSkill> {
+  /** Number of held skills the daemon confirms shared across tools that can receive them. */
+  sharedCount?: number;
+  tools?: string[];
+  /** One-shot receipts for skills the daemon shared while assembling this response. */
+  autoShared?: SkillAutoShareReceipt[];
 }
 
 /** Every skill the person holds, merged by name (adopted setup, saved, installed).
  *  The daemon's held list carries only what it will send to the tools; an
  *  installed skill whose safety check said "warn" is still the person's, so it
  *  is listed from the installed list too. */
-export async function listHeldSkills(): Promise<HeldSkill[]> {
+export async function listHeldSkills(): Promise<HeldSkillList> {
   const [list, installed] = await Promise.all([
-    invoke<{ skills?: HeldSkill[]; tools?: string[] } | undefined>("rules_setup_held_skills"),
+    invoke<{ skills?: HeldSkill[]; tools?: string[]; sharedCount?: number; autoShared?: SkillAutoShareReceipt[] } | undefined>("rules_setup_held_skills"),
     invoke<InstalledSkill[] | undefined>("skills_installed"),
   ]);
   const managed = new Set(list?.tools ?? []);
   const held = (list?.skills ?? []).map((skill): HeldSkill => {
     const delivered = skill.delivered ? [...new Set(skill.delivered)] : undefined;
-    if (!delivered || !managed.size || skill.scope.kind === "space") return skill;
+    if (skill.scope.kind === "space") return skill;
+    if (skill.shared === true) return { ...skill, ...(delivered ? { delivered } : {}), placed: { kind: "every" } };
+    if (skill.shared === false) return delivered ? { ...skill, delivered, placed: { kind: "tools", tools: delivered } } : skill;
+    if (!delivered || !managed.size) return skill;
     const every = [...managed].every((tool) => delivered.includes(tool));
     return { ...skill, placed: every ? { kind: "every" } : { kind: "tools", tools: delivered } };
   });
@@ -1611,10 +1636,11 @@ export async function listHeldSkills(): Promise<HeldSkill[]> {
       name: skill.name,
       description: skill.description,
       store: "registry",
+      shared: false,
       scope: skill.scope.kind === "space" ? { kind: "space", name: skill.scope.name } : { kind: "every" },
     });
   }
-  return held.sort((a, b) => a.name.localeCompare(b.name));
+  return Object.assign(held.sort((a, b) => a.name.localeCompare(b.name)), { sharedCount: list?.sharedCount, tools: list?.tools, autoShared: list?.autoShared });
 }
 /** Applies a plan only if the daemon still holds the plan the person saw. */
 /** `withAlso`: the person saw the plan's "Also does" steps, so Apply takes them too (UX-SKILL-40). */
@@ -1666,6 +1692,7 @@ export const readHeldSkill = (name: string, file?: string) =>
   invoke<HeldSkillRead>("rules_setup_read_held_skill", { name, ...(file ? { file } : {}) });
 export const previewRulesAdoption = () => invoke<RulesAdoptionPlan>("rules_setup_adopt_preview");
 export const adoptRulesSetup = (token: string) => invoke<RulesSyncReport>("rules_setup_adopt", { token });
+export const undoBringInRules = (previousVersion: string) => invoke<unknown>("rules_setup_undo_bring_in", { previousVersion });
 export const previewUseSharedAgain = (tool: string) => invoke<RulesAdoptionPlan>("rules_setup_use_shared_again_preview", { tool });
 export const applySharedRulesAgain = (tool: string, token: string) => invoke<RulesSyncReport>("rules_setup_use_shared_again", { tool, token });
 export const restoreRulesSetup = () => invoke<RulesSyncReport>("rules_setup_restore");
@@ -3992,6 +4019,16 @@ function daemonErrorField(error: unknown, field: "error" | "code"): string | nul
   if (typeof payload !== "object" || payload === null) return null;
   const value = Reflect.get(payload, field);
   return typeof value === "string" ? value : null;
+}
+
+/** The daemon's refusal of a Bring in Undo because the rules changed after
+ * Bring in (`perform_bring_in_undo`). Nothing was undone. */
+export const BRING_IN_UNDO_STALE = "Rules changed since Bring in.";
+
+/** True when the daemon refused a Bring in Undo because the rules changed
+ * since Bring in, and only then; any other failure is a general one. */
+export function isBringInUndoStale(error: unknown): boolean {
+  return daemonErrorMessage(error)?.startsWith(BRING_IN_UNDO_STALE) ?? false;
 }
 
 /** True when the daemon refused a page revision card because the page moved
@@ -7415,3 +7452,18 @@ export async function scanLocalSkills(): Promise<LocalSkill[]> {
 export async function importLocalSkills(names: string[]): Promise<LocalSkillImport> {
   return invoke("skills_import_local", { names });
 }
+
+/** Copy a held skill to the other managed tools and report only verified deliveries. */
+export interface SkillShareResult { name: string; tools: string[]; onlyTool?: string }
+export interface SkillAutoShareReceipt extends SkillShareResult {
+  onlyToolId: string;
+  onlyTool: string;
+  complete: boolean;
+  reason?: string;
+}
+export const shareSkillAcrossTools = (name: string) => invoke<SkillShareResult>("rules_setup_share_skill", { name });
+
+/** Undo a held-skill share and remember the source tool as Keep-only. */
+export interface SkillShareUndoResult { name: string; keptOnlyToolId: string; keptOnlyTool: string }
+export const undoSkillShare = (name: string) => invoke<SkillShareUndoResult>("rules_setup_undo_share_skill", { name });
+export const dismissSkillShare = (name: string) => invoke<void>("rules_setup_dismiss_share_skill", { name });

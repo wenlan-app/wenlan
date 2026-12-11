@@ -65,6 +65,33 @@ pub struct HeldSkillSummary {
     /// an AI tool reads.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delivered: Option<Vec<String>>,
+    /// Whether every enabled personal target has this skill on disk. This is
+    /// derived from `delivered`, never from the saved scope alone.
+    #[serde(default)]
+    pub shared: bool,
+    /// Why a personal skill is still limited to one or more tools.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    /// A tool-only choice can be remembered when Undo returns the skill there.
+    #[serde(
+        rename = "onlyToolId",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub only_tool_id: Option<String>,
+    #[serde(rename = "onlyTool", default, skip_serializing_if = "Option::is_none")]
+    pub only_tool: Option<String>,
+    /// An installed skill no tool gets: its safety check did not pass, or
+    /// its stored files cannot be read whole. Listed by name (with `reason`)
+    /// so every list counts it, but its files are not listed, and it is not
+    /// read or shared with a team.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub withheld: bool,
+    /// The tools (Wenlan's tool ids) the person removed this shared skill's
+    /// copy from by hand, which Wenlan now leaves it out of. Use in all
+    /// tools (`wenlan skills share`) puts it back there.
+    #[serde(rename = "leftOut", default, skip_serializing_if = "Vec::is_empty")]
+    pub left_out: Vec<String>,
 }
 
 /// `GET /api/rules/personal/skills`.
@@ -76,6 +103,49 @@ pub struct HeldSkillsList {
     /// AI tool reads.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tools: Vec<String>,
+    /// Number of skills delivered to every enabled personal target.
+    #[serde(rename = "sharedCount", default)]
+    pub shared_count: usize,
+    /// Skills automatically shared during this request, for the app's done
+    /// notice with Undo and Keep-only actions.
+    #[serde(rename = "autoShared", default, skip_serializing_if = "Vec::is_empty")]
+    pub auto_shared: Vec<HeldSkillsAutoShare>,
+    /// Skills found in an AI tool's folder that Wenlan does not hold yet,
+    /// each once by name. With `skills`, these are "your skills": the CLI,
+    /// the AI tools and the Skills page list and count the same names.
+    #[serde(rename = "notHeld", default, skip_serializing_if = "Vec::is_empty")]
+    pub not_held: Vec<NotHeldSkill>,
+}
+
+/// A skill an AI tool has in its own folder that Wenlan does not hold yet.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NotHeldSkill {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    /// Every tool whose folder holds a copy (Wenlan's tool ids), in the
+    /// order they were found; empty when no tool is known.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tools: Vec<String>,
+    /// A copy is larger than Wenlan takes in, so it stays in its tool.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub too_large: bool,
+    /// The tools whose copy is too large, when `too_large` and known.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub too_large_in: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HeldSkillsAutoShare {
+    pub name: String,
+    pub tools: Vec<String>,
+    pub only_tool_id: String,
+    pub only_tool: String,
+    pub complete: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
 }
 
 /// `POST /api/rules/personal/skills/read`. Without `file`, the skill's
@@ -104,4 +174,49 @@ pub struct HeldSkillRead {
     /// The last web-app suggestion for this skill and what became of it.
     #[serde(default)]
     pub last_suggestion: Option<crate::personal_rules::WebSuggestionState>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ux_skill_19_held_list_new_fields_match_the_skills_page_wire_names() {
+        let list = HeldSkillsList {
+            skills: vec![HeldSkillSummary {
+                name: "review".into(),
+                description: None,
+                store: HeldSkillStore::Personal,
+                scope: HeldSkillScope::Tools {
+                    tools: vec!["musecode".into()],
+                },
+                files: vec![],
+                version: String::new(),
+                last_suggestion: None,
+                delivered: Some(vec!["musecode".into()]),
+                shared: false,
+                reason: Some("You chose to keep this skill only in Muse Code.".into()),
+                only_tool_id: Some("musecode".into()),
+                only_tool: Some("Muse Code".into()),
+                withheld: false,
+                left_out: Vec::new(),
+            }],
+            tools: vec!["musecode".into(), "codexcli".into()],
+            shared_count: 0,
+            auto_shared: vec![HeldSkillsAutoShare {
+                name: "review".into(),
+                tools: vec!["Muse Code".into(), "Codex".into()],
+                only_tool_id: "musecode".into(),
+                only_tool: "Muse Code".into(),
+                complete: true,
+                reason: None,
+            }],
+            not_held: vec![],
+        };
+        let json = serde_json::to_value(list).unwrap();
+        assert_eq!(json["sharedCount"], 0);
+        assert_eq!(json["autoShared"][0]["onlyToolId"], "musecode");
+        assert_eq!(json["skills"][0]["onlyTool"], "Muse Code");
+        assert!(json.get("shared_count").is_none());
+    }
 }

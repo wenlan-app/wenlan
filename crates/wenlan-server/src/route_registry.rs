@@ -468,7 +468,7 @@ const NON_SENSITIVE_PATHS: &[&str] = &[
     // Other people's skills: skills.sh results, and SKILL.md folders in
     // Wenlan's own folder and the AI tools' folders. Never library text.
     "/api/skills/registry/search", "/api/skills/registry/preview", "/api/skills/registry/installed", "/api/skills/registry/local",
-    "/api/skills/registry/import", "/api/skills/registry/install", "/api/skills/registry/remove",
+    "/api/skills/registry/import", "/api/skills/registry/share", "/api/skills/registry/share/undo", "/api/skills/registry/share/dismiss", "/api/skills/registry/install", "/api/skills/registry/remove",
     "/api/skills/registry/remove/preview",
     // Taking off a rule the person asked to be saved: a receipt with the
     // rule's id and its page's title, never its text.

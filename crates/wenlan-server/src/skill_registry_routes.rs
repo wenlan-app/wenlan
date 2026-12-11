@@ -24,10 +24,12 @@ use wenlan_core::rulesync_personal;
 use wenlan_core::skill_registry::{
     self as registry, actions, Endpoints, Fetch, RegistryError, ReqwestFetch,
 };
+use wenlan_types::held_skills::HeldSkillsAutoShare;
 use wenlan_types::skill_registry::{
     InstalledSkillsResponse, LocalSkill, LocalSkillsResponse, SkillImportRequest,
     SkillImportResult, SkillInstallRequest, SkillInstallResult, SkillPreview, SkillRemovePreview,
     SkillRemovePreviewRequest, SkillRemoveRequest, SkillRemoveResponse, SkillSearchResponse,
+    SkillShareRequest, SkillShareResult, SkillShareUndoRequest, SkillShareUndoResult,
 };
 
 use crate::error::ServerError;
@@ -70,6 +72,15 @@ pub(crate) fn register(router: TrackedRouter<SharedState>) -> TrackedRouter<Shar
         .route(
             "/api/skills/registry/import",
             post(handle_registry_import_local),
+        )
+        .route("/api/skills/registry/share", post(handle_registry_share))
+        .route(
+            "/api/skills/registry/share/undo",
+            post(handle_registry_share_undo),
+        )
+        .route(
+            "/api/skills/registry/share/dismiss",
+            post(handle_registry_share_dismiss),
         )
         .route(
             "/api/skills/registry/install",
@@ -302,11 +313,23 @@ async fn installed_in(world: &World) -> Result<InstalledSkillsResponse, ServerEr
     Ok(InstalledSkillsResponse { skills })
 }
 
+/// The skills found in the AI tools' folders, as the Skills page scans them.
+pub(crate) async fn local_skills_now() -> Result<Vec<LocalSkill>, ServerError> {
+    Ok(scan_local_in(&World::system().await?).await?.skills)
+}
+
 async fn scan_local_in(world: &World) -> Result<LocalSkillsResponse, ServerError> {
     let (root, delivery) = (world.root.clone(), world.delivery.clone());
     let skills = on_disk(move || match delivery {
         Delivery::Legacy(tools) => registry::scan_local(&root, &tools),
-        Delivery::Rulesync(home) => scan_rulesync_sources(&root, home.as_deref()),
+        Delivery::Rulesync(home) => {
+            // A skill the tool setup holds is Wenlan's already, also where
+            // each tool has its own folder of it: the scan leaves it out.
+            let held = crate::rulesync_routes::personal_skill_names();
+            let mut skills = scan_rulesync_sources(&root, home.as_deref());
+            skills.retain(|skill| !held.contains(&skill.name));
+            skills
+        }
     })
     .await?;
     Ok(LocalSkillsResponse { skills })
@@ -387,6 +410,138 @@ async fn import_local_in(
         }
     })
     .await?
+}
+
+async fn share_in(
+    world: &World,
+    headers: &HeaderMap,
+    request: SkillShareRequest,
+) -> Result<SkillShareResult, ServerError> {
+    require_person(world, headers)?;
+    let name = request.name;
+    let delivery = world.delivery.clone();
+    let _one_at_a_time = SKILLS_CHANGE_LOCK.lock().await;
+    on_disk(move || match delivery {
+        Delivery::Rulesync(Some(_)) => {
+            let Some((result, _elsewhere)) =
+                rulesync_registry::use_in_all_tools(vec![name.clone()]).map_err(internal)?
+            else {
+                return Err(ServerError::Conflict(
+                    "Bring in the tool setup before sharing this skill.".into(),
+                ));
+            };
+            if !result.imported.iter().any(|imported| imported == &name) {
+                let reason = result
+                    .failed
+                    .iter()
+                    .find(|(failed, _)| failed == &name)
+                    .map(|(_, reason)| reason.clone())
+                    .unwrap_or_else(|| {
+                        tracing::warn!(skill = %name, "[skills] share found no held skill");
+                        format!("Wenlan does not hold {name} yet. Sync your tools, then try again.")
+                    });
+                return Err(ServerError::Conflict(reason));
+            }
+            // The tools it reached, read back from their folders: the share
+            // itself does not fill `now_in`.
+            let tools = share_reached(&result, &name, crate::rulesync_routes::skill_holders);
+            Ok(SkillShareResult { name, tools })
+        }
+        Delivery::Rulesync(None) => Err(ServerError::Conflict(
+            "Bring in the tool setup before sharing this skill.".into(),
+        )),
+        Delivery::Legacy(_) => Err(ServerError::Conflict(
+            "Bring in the tool setup before sharing this skill.".into(),
+        )),
+    })
+    .await?
+}
+
+/// The tools a share reached: what the result names, else what `holders`
+/// reads back from the tools' folders.
+fn share_reached(
+    result: &SkillImportResult,
+    name: &str,
+    holders: impl FnOnce(&[String]) -> BTreeMap<String, Vec<String>>,
+) -> Vec<String> {
+    match result.now_in.get(name) {
+        Some(tools) if !tools.is_empty() => tools.clone(),
+        _ => holders(&[name.to_owned()]).remove(name).unwrap_or_default(),
+    }
+}
+
+async fn undo_share_in(
+    world: &World,
+    headers: &HeaderMap,
+    request: SkillShareUndoRequest,
+) -> Result<SkillShareUndoResult, ServerError> {
+    require_person(world, headers)?;
+    let name = request.name;
+    let delivery = world.delivery.clone();
+    let _one_at_a_time = SKILLS_CHANGE_LOCK.lock().await;
+    on_disk(move || match delivery {
+        Delivery::Rulesync(Some(_)) => {
+            let has_share_receipt = crate::rulesync_routes::skill_share_source_tool(&name)
+                .map_err(internal)?
+                .is_some();
+            let target_id = crate::rulesync_routes::undo_tool_skill_share_now(name.clone())
+                .map_err(|error| {
+                    let message = error.to_string();
+                    if has_share_receipt
+                        && !message.starts_with("This share can no longer be undone:")
+                        && !message.starts_with(crate::rulesync_routes::UNDO_NOT_FINISHED)
+                    {
+                        internal(error)
+                    } else {
+                        ServerError::Conflict(format!("{error:#}"))
+                    }
+                })?;
+            let target = rulesync_personal::PERSONAL_TARGETS
+                .iter()
+                .find(|target| target.id == target_id)
+                .ok_or_else(|| ServerError::Internal("unknown personal tool".into()))?;
+            Ok(SkillShareUndoResult {
+                name,
+                kept_only_tool_id: target.id.to_owned(),
+                kept_only_tool: target.tool.display_name().to_owned(),
+            })
+        }
+        Delivery::Rulesync(None) | Delivery::Legacy(_) => Err(ServerError::Conflict(
+            "Bring in the tool setup before undoing this share.".into(),
+        )),
+    })
+    .await?
+}
+
+pub(crate) fn auto_share_receipt(
+    name: String,
+    tools: Vec<String>,
+    source: String,
+    enabled_tool_count: usize,
+    reason: Option<String>,
+) -> Result<HeldSkillsAutoShare, ServerError> {
+    let target = rulesync_personal::PERSONAL_TARGETS
+        .iter()
+        .find(|target| target.id == source)
+        .ok_or_else(|| ServerError::Internal("unknown original skill tool".into()))?;
+    let complete = tools.len() == enabled_tool_count;
+    let reason = (!complete).then(|| {
+        reason.unwrap_or_else(|| {
+            format!(
+                "Wenlan can read this skill in {} of {} enabled tools.",
+                tools.len(),
+                enabled_tool_count
+            )
+        })
+    });
+    Ok(HeldSkillsAutoShare {
+        name,
+        tools,
+        only_tool_id: source,
+        only_tool: target.tool.display_name().to_owned(),
+        complete,
+        reason,
+    })
 }
 
 async fn install_in(
@@ -727,6 +882,46 @@ pub async fn handle_registry_import_local(
     Ok(Json(
         import_local_in(&World::system().await?, &headers, request).await?,
     ))
+}
+
+/// Share one held skill across the enabled personal tools. Only the person may ask.
+pub async fn handle_registry_share(
+    headers: HeaderMap,
+    Json(request): Json<SkillShareRequest>,
+) -> Result<Json<SkillShareResult>, ServerError> {
+    Ok(Json(
+        share_in(&World::system().await?, &headers, request).await?,
+    ))
+}
+
+/// Undo a one-skill share and remember its tool-only preference.
+pub async fn handle_registry_share_undo(
+    headers: HeaderMap,
+    Json(request): Json<SkillShareUndoRequest>,
+) -> Result<Json<SkillShareUndoResult>, ServerError> {
+    Ok(Json(
+        undo_share_in(&World::system().await?, &headers, request).await?,
+    ))
+}
+
+/// Dismiss the automatic-share receipt without changing the shared skill.
+pub async fn handle_registry_share_dismiss(
+    headers: HeaderMap,
+    Json(request): Json<SkillShareUndoRequest>,
+) -> Result<Json<()>, ServerError> {
+    let world = World::system().await?;
+    require_person(&world, &headers)?;
+    if !matches!(world.delivery, Delivery::Rulesync(Some(_))) {
+        return Err(ServerError::Conflict(
+            "Bring in the tool setup before dismissing this notice.".into(),
+        ));
+    }
+    on_disk(move || {
+        let _one_at_a_time = SKILLS_CHANGE_LOCK.blocking_lock();
+        crate::rulesync_routes::dismiss_tool_skill_share_now(&request.name).map_err(internal)?;
+        Ok(Json(()))
+    })
+    .await?
 }
 
 /// Install exactly the commit a preview showed. Only the person may ask.

@@ -18,7 +18,7 @@ import { isSkillItem, SpaceRulesWaiting, useSpaceRulesWaiting } from "../skills/
 import { HELD_SKILLS_KEY, LOCAL_SKILLS_KEY } from "../skills/FindSkillsView";
 import { useTileListState } from "../skills/tileListMemory";
 import { useRemovedNote } from "../skills/SkillsNeedYou";
-import { SkillsList } from "../skills/SkillsList";
+import { localSkillsByName, SkillsList } from "../skills/SkillsList";
 import { notHeldSkillEntries, offerSkillEntries, receivedSkillEntries, useHostTeamSkills } from "../skills/TeamSkills";
 import { overviewHasRules, receivedHasRules, RulesStoreList, rulesStoreReadable, rulesTotal, teamHasRules, useHostTeamRules, useReceivedTeamRules, useRulesOverview } from "../skills/RulesStoreList";
 import { reviewItemTools } from "../skills/RulesSetupReviews";
@@ -359,7 +359,9 @@ export function SectionListPage({
   const heldNames = new Set(heldRows.map((skill) => skill.name));
   // The skills the AI tools have that Wenlan doesn't hold yet. The daemon's
   // scan already leaves out the folders it placed for a team (UX-SKILL-SHARE-3).
-  const localLeft = useMemo(() => (ownSkills && heldSkills.isSuccess ? localSkills.data ?? [] : []).filter((skill) => !heldNames.has(skill.name)),
+  // Each name once, with every tool that has a copy: two tools can have the same skill.
+  const localLeft = useMemo(() => localSkillsByName((ownSkills && heldSkills.isSuccess ? localSkills.data ?? [] : [])
+    .filter((skill) => !heldNames.has(skill.name))),
     // `heldNames` follows `heldSkills.data`.
     [ownSkills, heldSkills.isSuccess, heldSkills.data, localSkills.data]);
   // Held skills whose own folder a tool still has: one tool's skill can be given to the rest.
@@ -383,6 +385,7 @@ export function SectionListPage({
     query: skillListState.query, clear: () => skillListState.setQuery(""),
     describe: (name: string) => heldRows.find((skill) => skill.name === name)?.description ?? localLeft.find((skill) => skill.name === name)?.description,
   } : undefined;
+  // Each name once, as `wenlan skills list` and an AI tool's list count them.
   const skillCount = ownSkills && heldSkills.isSuccess && sections.loaded ? heldRows.length + localLeft.length : null;
   // Skills · 37: the count the sidebar shows, once it is known.
   // Rules count the same way as the sidebar and the chips: every rule once (rulesTotal).
@@ -494,7 +497,7 @@ export function SectionListPage({
             pages={shownPageRows.map((page) => ({ page, label: page.status === "draft" && !page.title.trim() ? t("pages.overview.untitledDraft") : displayTitle(howIWorkPageTitle(page, t)) }))}
             toolIds={rulesSetup?.tools?.map((tool) => tool.id)} waitingReviewKeys={waitingReviewKeys} waitingSpaceIds={waitingSpaceIds} applied={waitingReview.data?.applied} openPage={openRow} openMenu={openMenuAt} />}
           {/* Every skill Wenlan holds, in its group; skill pages follow. */}
-          {showSkillList && <SkillsList listState={skillListState} onOpen={(name) => onOpenSkill?.(name)} held={heldRows} local={localLeft} shareable={localHeld} toolIds={rulesSetup?.tools?.map((tool) => tool.id)} canUse={rulesRead.hasData && (!rulesSetup || rulesSetup.adopted)} reviewEnabled={!!rulesSetup}
+          {showSkillList && <SkillsList listState={skillListState} onOpen={(name) => onOpenSkill?.(name)} held={heldRows} local={localLeft} shareable={localHeld} toolIds={rulesSetup?.tools?.map((tool) => tool.id)} sharedCount={heldSkills.data?.sharedCount} autoShared={heldSkills.data?.autoShared} canUse={rulesRead.hasData && (!rulesSetup || rulesSetup.adopted)} reviewEnabled={!!rulesSetup}
             team={{ name: hostSkills.team, shared: hostSkills.rows, tiles: teamSkillTiles, received: receivedSkills }} />}
           {folderCards.length > 0 && (
             <>

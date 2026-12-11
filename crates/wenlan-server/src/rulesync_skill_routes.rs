@@ -192,6 +192,7 @@ async fn save_skill(
                                 notice_codes: Vec::new(),
                                 kept_in_place: Vec::new(),
                                 proposals: Vec::new(),
+                                bring_in_undo_id: None,
                                 message: if sent {
                                     "Sent to your AI tools by itself. Undo is on the Skills page."
                                 } else {
@@ -587,6 +588,105 @@ fn share_tool_skill(
     Ok(true)
 }
 
+/// A new skill the person put in one tool's folder by hand, which Wenlan
+/// holds nothing for yet: the folders a sync left quiet (it asks nothing),
+/// one per name. A name in two tools' folders is not listed: which copy goes
+/// everywhere is the person's question (UX-SKILL-53).
+pub(crate) struct NewToolSkill {
+    pub name: String,
+    pub tool: SavedSkillTool,
+    pub folder: PathBuf,
+}
+
+pub(crate) fn new_tool_skills(data: &Path) -> Result<Vec<NewToolSkill>> {
+    let store = SkillStore::open(data)?;
+    let state = &store.state;
+    let mut by_name: BTreeMap<&str, Vec<NewToolSkill>> = BTreeMap::new();
+    for (id, draft) in &state.proposals {
+        let Candidate::Tool {
+            folder,
+            snapshot,
+            changes: None,
+        } = &draft.source
+        else {
+            continue;
+        };
+        if !state.quiet.contains(id)
+            || draft.web.is_some()
+            || draft.twin.is_some()
+            || state.kept.contains_key(&draft.name)
+            || state.review_holds.contains_key(&draft.name)
+        {
+            continue;
+        }
+        by_name
+            .entry(draft.name.as_str())
+            .or_default()
+            .push(NewToolSkill {
+                name: draft.name.clone(),
+                tool: snapshot.tool,
+                folder: folder.clone(),
+            });
+    }
+    Ok(by_name
+        .into_values()
+        .filter(|copies| copies.len() == 1)
+        .flatten()
+        .collect())
+}
+
+/// Drop the quiet draft of a new skill once Wenlan holds it.
+pub(crate) fn forget_new_tool_skill(data: &Path, folder: &Path) -> Result<()> {
+    let mut store = SkillStore::open(data)?;
+    let before = store.state.proposals.len();
+    let ids: Vec<String> = store
+        .state
+        .proposals
+        .iter()
+        .filter(|(_, draft)| {
+            matches!(&draft.source, Candidate::Tool { folder: at, .. } if at == folder)
+        })
+        .map(|(id, _)| id.clone())
+        .collect();
+    for id in &ids {
+        store.state.proposals.remove(id);
+        store.state.quiet.remove(id);
+    }
+    if store.state.proposals.len() != before {
+        store.save()?;
+    }
+    Ok(())
+}
+
+/// Drop the quiet draft of a new skill Wenlan does not take in, and leave
+/// its folder alone until it changes, as a skill the person left in its tool
+/// is: no sync drafts it again, and it holds no place among the quiet drafts.
+pub(crate) fn settle_new_tool_skill(data: &Path, folder: &Path) -> Result<()> {
+    let mut store = SkillStore::open(data)?;
+    let drafts: Vec<(String, String)> = store
+        .state
+        .proposals
+        .iter()
+        .filter_map(|(id, draft)| match &draft.source {
+            Candidate::Tool {
+                folder: at,
+                snapshot,
+                ..
+            } if at == folder => Some(fingerprint(snapshot).map(|print| (id.clone(), print))),
+            _ => None,
+        })
+        .collect::<Result<_>>()?;
+    if drafts.is_empty() {
+        return Ok(());
+    }
+    for (id, print) in drafts {
+        store.state.proposals.remove(&id);
+        store.state.quiet.remove(&id);
+        store.state.ignored.insert(folder.to_owned(), print);
+    }
+    store.save().map(|_| ())
+}
+
 struct PreparedSkillReview {
     proposal: SkillProposal,
     scope: SavedSkillScope,
@@ -793,6 +893,7 @@ fn saved_with_delivery(name: String, delivery: Result<RulesSyncReport>) -> SaveS
             notice_codes: Vec::new(),
             kept_in_place: Vec::new(),
             proposals: Vec::new(),
+            bring_in_undo_id: None,
             message: format!(
                 "The skill is saved. Run `wenlan rules status --sync` to retry delivery. {error:#}"
             ),
@@ -2598,6 +2699,19 @@ pub(crate) fn keep_for_test(
     Ok(())
 }
 
+/// Put a tool folder on the person's skip list, for tests.
+#[cfg(test)]
+pub(crate) fn ignore_for_test(setup: &Setup, folder: &Path) -> Result<()> {
+    let _lock = setup.lock()?;
+    let mut store = SkillStore::open(&setup.data)?;
+    store
+        .state
+        .ignored
+        .insert(folder.to_owned(), "left out by the person".into());
+    store.save()?;
+    Ok(())
+}
+
 /// Store each tool copy folded into a card as a card of its own again, the
 /// way cards were stored before the fold, for tests.
 #[cfg(test)]
@@ -2762,6 +2876,31 @@ pub(crate) fn kept_skill_names(data: &Path) -> Result<BTreeSet<String>> {
     Ok(SkillStore::open(data)?.state.kept.into_keys().collect())
 }
 
+/// The tool folders the person chose to leave out of Wenlan (removed from
+/// Wenlan, or kept out from a card): Wenlan never puts a skill back there.
+pub(crate) fn ignored_skill_folders(data: &Path) -> Result<BTreeSet<PathBuf>> {
+    if !data.try_exists()? {
+        return Ok(BTreeSet::new());
+    }
+    Ok(SkillStore::open(data)?.state.ignored.into_keys().collect())
+}
+
+/// The skills the person kept for some tools only ("Keep only" on a new
+/// skill's card): the tools each is kept for. A skill kept for every tool
+/// is not listed.
+pub(crate) fn kept_for_tools_only(data: &Path) -> Result<BTreeMap<String, Vec<SavedSkillTool>>> {
+    if !data.try_exists()? {
+        return Ok(BTreeMap::new());
+    }
+    Ok(SkillStore::open(data)?
+        .state
+        .kept
+        .into_iter()
+        .filter(|(_, variants)| variants.shared.is_none() && !variants.tools.is_empty())
+        .map(|(name, variants)| (name, variants.tools.into_keys().collect()))
+        .collect())
+}
+
 /// The skills the person saved and accepted, for `read_skill`: the shared
 /// copy when there is one, otherwise the first tool's copy. Proposals are
 /// never included.
@@ -2854,13 +2993,66 @@ pub(crate) fn leave_kept_copies(
     Ok(())
 }
 
+/// What the skip list holds for a copy the person deleted by hand from one
+/// tool while other tools still hold it (see `Setup::gone_copy`).
+pub(crate) const REMOVED_BY_HAND: &str = "removed by the person";
+
+/// Put each folder on the person's skip list as one they removed by hand:
+/// no sync puts it back, and its tile says they removed it there. Called
+/// under the setup lock.
+pub(crate) fn leave_out_removed_copies(data: &Path, folders: &BTreeSet<PathBuf>) -> Result<()> {
+    let mut store = SkillStore::open(data)?;
+    for folder in folders {
+        store
+            .state
+            .ignored
+            .insert(folder.clone(), REMOVED_BY_HAND.to_owned());
+    }
+    store.save()?;
+    Ok(())
+}
+
+/// The folders on the skip list that the person removed by hand.
+pub(crate) fn removed_by_hand_folders(data: &Path) -> Result<BTreeSet<PathBuf>> {
+    if !data.try_exists()? {
+        return Ok(BTreeSet::new());
+    }
+    Ok(SkillStore::open(data)?
+        .state
+        .ignored
+        .into_iter()
+        .filter(|(_, mark)| mark == REMOVED_BY_HAND)
+        .map(|(folder, _)| folder)
+        .collect())
+}
+
 /// Undo of [`leave_kept_copies`]: the folders are the skill's again.
 pub(crate) fn take_back_kept_copies(data: &Path, folders: &[PathBuf]) -> Result<()> {
     let mut store = SkillStore::open(data)?;
-    if folders
-        .iter()
-        .any(|folder| store.state.ignored.remove(folder).is_some())
-    {
+    // Every folder, not only up to the first one listed.
+    let mut changed = false;
+    for folder in folders {
+        changed |= store.state.ignored.remove(folder).is_some();
+    }
+    if changed {
+        store.save()?;
+    }
+    Ok(())
+}
+
+/// A folder the person removed by hand is in its tool again (they put it
+/// back, or copied it there): it is no longer left out, and its tile no
+/// longer says they removed it. Other skip-list entries stay.
+pub(crate) fn forget_removed_by_hand(data: &Path, folders: &BTreeSet<PathBuf>) -> Result<()> {
+    let mut store = SkillStore::open(data)?;
+    let mut changed = false;
+    for folder in folders {
+        if store.state.ignored.get(folder).map(String::as_str) == Some(REMOVED_BY_HAND) {
+            store.state.ignored.remove(folder);
+            changed = true;
+        }
+    }
+    if changed {
         store.save()?;
     }
     Ok(())
@@ -3246,7 +3438,19 @@ pub(crate) fn collect_tool_proposals_beside(
                             continue;
                         }
                     }
-                    if baseline.is_some_and(|skill| skill.files.contains_key(Path::new("SKILL.md")))
+                    // A managed copy whose whole folder is gone is the
+                    // delivery's to settle (`Setup::gone_copy`: put back, or
+                    // left out of a tool the person removed it from), never
+                    // a notice here; only a folder left without its main
+                    // file is the person's to fix.
+                    let gone = matches!(problem, Ok(None))
+                        && matches!(
+                            std::fs::symlink_metadata(home_path.join(&folder)),
+                            Err(error) if error.kind() == ErrorKind::NotFound
+                        );
+                    if !gone
+                        && baseline
+                            .is_some_and(|skill| skill.files.contains_key(Path::new("SKILL.md")))
                     {
                         let reason = match problem {
                         Err(error) => (Code::SkillUnreadable, format!(
