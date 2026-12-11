@@ -18,7 +18,8 @@ function shownLine(text: string): string {
 /** A row's words as a reader compares them: what the row shows, without
  *  closing punctuation, one space between words, one case. */
 function plainWords(text: string, language: string): string {
-  return shownLine(text).replace(/\s+/gu, " ")
+  // A title cut mid-bold keeps an unpaired "**": it is not a word either.
+  return shownLine(text).replace(/\*\*/gu, "").replace(/\s+/gu, " ")
     .replace(/[\s.。…:：;；!！?？,，]+$/u, "").trim().toLocaleLowerCase(language);
 }
 
@@ -30,6 +31,7 @@ const CUT_TITLE_CHARS = 80;
  *  cut short at the length a followed memory's title is cut to. "Car" over
  *  "Cargo config…" says something else, so it stays. */
 function titleRepeats(title: string, line: string, language: string): boolean {
+  // Measured on the raw title: the cut is made on the raw first line.
   const said = plainWords(line, language);
   const titled = plainWords(title, language);
   if (titled === said) return true;
@@ -113,7 +115,8 @@ export function MemoryInventoryPanel({
             ) : (
               <ul className="notes-page-list">
                 {visibleMemories.map((memory) => {
-                  const content = shownLine(memory.content.trim().split(/\r?\n/)[0] ?? "");
+                  const firstLine = memory.content.trim().split(/\r?\n/)[0] ?? "";
+                  const content = shownLine(firstLine);
                   const title = shownLine(memory.title);
                   const preview = content || title || t("memoryDetail.untitledMemory");
                   const active = currentMemoryId === memory.source_id;
@@ -129,7 +132,7 @@ export function MemoryInventoryPanel({
                         type="button"
                       >
                         <span className="notes-memory-preview">{preview}</span>
-                        {content && title && !titleRepeats(title, content, i18n.language) && <span className="notes-memory-title">{title}</span>}
+                        {content && title && !titleRepeats(memory.title, firstLine, i18n.language) && <span className="notes-memory-title">{title}</span>}
                         {memory.on_hold && <span className="notes-memory-title" title={t("memoryDetail.onHold", { reason: holdReasonText(t, memory.on_hold) })}>{t("memoryList.onHold")}</span>}
                       </button>
                     </li>

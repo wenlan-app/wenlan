@@ -91,6 +91,8 @@ describe("MemoryInventoryPanel", () => {
       memory("bold-title", "**Disk pressure**", "Disk pressure regrows"),
       memory("fence", "Notes", "```\nfn main() {}"),
       memory("numbered", "Steps", "1. Run the tests first"),
+      memory("cut-marks", "- sccache lives in `.cargo/config.toml` and the shared cache keeps every checkout small and quick to build again".slice(0, 80), "- sccache lives in `.cargo/config.toml` and the shared cache keeps every checkout small and quick to build again"),
+      memory("cut-bold", "**Disk pressure regrows when separate checkouts keep their own target folders, every single week** for sure".slice(0, 80), "**Disk pressure regrows when separate checkouts keep their own target folders, every single week** for sure"),
     ]);
     const { container } = renderPanel();
     await screen.findByText("Disk pressure regrows because .cargo/config.toml uses sccache.");
@@ -98,9 +100,11 @@ describe("MemoryInventoryPanel", () => {
     expect(previews).toEqual([
       "Disk pressure regrows because .cargo/config.toml uses sccache.", "__init__ runs first",
       "Disk pressure: regrows", "Disk pressure regrows", "Notes", "Run the tests first",
+      "sccache lives in .cargo/config.toml and the shared cache keeps every checkout small and quick to build again",
+      "Disk pressure regrows when separate checkouts keep their own target folders, every single week for sure",
     ]);
     const titles = [...container.querySelectorAll(".notes-memory-button")].map((row) => row.querySelector(".notes-memory-title")?.textContent ?? null);
-    expect(titles).toEqual([null, null, null, null, null, "Steps"]);
+    expect(titles).toEqual([null, null, null, null, null, "Steps", null, null]);
   });
 
   it("reads only the bounded recent list and opens content-first rows by source ID", async () => {
