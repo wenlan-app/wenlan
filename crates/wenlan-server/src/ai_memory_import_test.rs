@@ -3105,3 +3105,212 @@ async fn ux_mem_7_the_persons_search_finds_held_memories_and_ai_tools_never_do()
         vec!["mem_release"]
     );
 }
+
+/// Held matches are bounded by the same `limit` as the page: with two held
+/// matches and `limit` 1 the person gets one normal and one held result, and
+/// with room for both they get both.
+#[tokio::test]
+async fn ux_mem_7_held_matches_are_at_most_limit() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Arc::new(db_with_a_point(dir.path()).await);
+    db.upsert_documents(
+        [
+            (
+                "mem_release_two",
+                "Releases go out through the merge queue on Fridays.",
+            ),
+            (
+                "mem_queue_note",
+                "The merge queue runs the full checks before releases land.",
+            ),
+            (
+                "mem_queue_more",
+                "Merge queue releases batch several pull requests.",
+            ),
+        ]
+        .into_iter()
+        .map(|(id, content)| wenlan_core::sources::RawDocument {
+            source: "memory".into(),
+            source_id: id.into(),
+            title: "Releases".into(),
+            content: content.into(),
+            last_modified: chrono::Utc::now().timestamp(),
+            memory_type: Some("fact".into()),
+            ..Default::default()
+        })
+        .collect(),
+    )
+    .await
+    .unwrap();
+    for id in ["mem_release", "mem_release_two"] {
+        db.hold_memory(id, "Codex remembers it differently", 100)
+            .await
+            .unwrap();
+    }
+    let state = Arc::new(tokio::sync::RwLock::new(crate::state::ServerState {
+        db: Some(db.clone()),
+        ..Default::default()
+    }));
+    for (body, limit, held_expected) in [
+        (r#"{"query":"merge queue releases","limit":1}"#, 1, 1),
+        (r#"{"query":"merge queue releases","limit":10}"#, 10, 2),
+    ] {
+        let mine = search_as(state.clone(), body, true, None).await;
+        let all = mine["results"].as_array().unwrap();
+        let held = all.iter().filter(|r| r.get("on_hold").is_some()).count();
+        let normal = all.len() - held;
+        assert_eq!(held, held_expected, "limit {limit}: {all:?}");
+        assert!(held <= limit, "never more than `limit` held: {all:?}");
+        assert_eq!(normal, limit.min(2), "limit {limit}: {all:?}");
+    }
+}
+
+// ---- Corrections and dated details (real-notes proof, run 2) ------------
+
+/// A model that reads the rules in the prompts: without the rule that a
+/// correction states what holds now, it calls a "no longer… now…" line
+/// expiring, and without the rule on time-bound details it calls a dated
+/// line expiring, as the real judge did; with them it keeps the fact the
+/// line states now. The match step calls a correction a conflict with the
+/// older point only when its prompt says so.
+struct RuleJudge {
+    prompts: Mutex<Vec<(String, String)>>,
+}
+
+const CORRECTION: &str =
+    "Releases no longer go out only through the merge queue; now they are cut by hand.";
+const CORRECTION_FACT: &str = "Releases are cut by hand, not through the merge queue.";
+const DATED: &str =
+    "Lore (1,200 stars, release v0.4.2, VERIFIED 2026-11-02) must check the license before borrowing outside code.";
+const DATED_FACT: &str = "Lore must check the license before borrowing outside code.";
+
+#[async_trait]
+impl LlmProvider for RuleJudge {
+    async fn generate(&self, request: LlmRequest) -> Result<String, LlmError> {
+        let label = request.label.clone().unwrap_or_default();
+        let prompt = request.user_prompt.clone();
+        self.prompts
+            .lock()
+            .unwrap()
+            .push((label.clone(), prompt.clone()));
+        let mut answers = Vec::new();
+        match label.as_str() {
+            "ai_memory_keep" => {
+                let corrections = prompt.contains("it does not expire for saying \"now\"")
+                    && prompt.contains("state what holds now");
+                let dated = prompt.contains(
+                    "A lasting fact does not expire because the memory also carries time-bound details",
+                );
+                for (m, text) in lines_with_prefix(&prompt, "M") {
+                    let (expires, fact) = if text.contains("no longer") {
+                        (!corrections, corrections.then_some(CORRECTION_FACT))
+                    } else if text.contains("stars") {
+                        (!dated, dated.then_some(DATED_FACT))
+                    } else {
+                        (false, None)
+                    };
+                    let fact = fact.map_or("null".to_string(), |f| format!("\"{f}\""));
+                    answers.push(format!(
+                        r#"{{"m": "{m}", "useful": true, "tool": false, "expires": {expires}, "others": false, "id": false, "alone": true, "personal": false, "fact": {fact}}}"#
+                    ));
+                }
+            }
+            "ai_memory_match" => {
+                let rule = prompt.contains("updates or corrects an earlier fact")
+                    && prompt.contains("answer \"conflict\" and name that one, never \"new\"");
+                for (m, text) in lines_with_prefix(&prompt, "M") {
+                    let older = prompt.lines().find_map(|l| {
+                        let l = l.trim_start();
+                        let (label, rest) = l.split_once(' ')?;
+                        (label.starts_with(&format!("{m}K"))
+                            && rest.contains("Releases go out only through the merge queue."))
+                        .then(|| label.to_string())
+                    });
+                    answers.push(match older {
+                        Some(with) if rule && text.contains("not through the merge queue") => {
+                            format!(r#"{{"m": "{m}", "verdict": "conflict", "with": "{with}"}}"#)
+                        }
+                        _ => format!(r#"{{"m": "{m}", "verdict": "new"}}"#),
+                    });
+                }
+            }
+            _ => return Err(LlmError::NotAvailable),
+        }
+        Ok(format!(r#"{{"answers": [{}]}}"#, answers.join(",")))
+    }
+    fn is_available(&self) -> bool {
+        true
+    }
+    fn name(&self) -> &str {
+        "rule-judge"
+    }
+    fn backend(&self) -> LlmBackend {
+        LlmBackend::Api
+    }
+}
+
+/// A tool's "X no longer happens; now Y" note is kept as what holds now and
+/// puts the older point on hold, so it is no longer handed out; a dated note
+/// is kept as its lasting fact without the star count, release tag or
+/// VERIFIED date. Both were dropped as "not knowledge" before.
+#[tokio::test]
+async fn a_correction_holds_the_older_point_and_a_dated_note_keeps_its_lasting_fact() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let db = db_with_a_point(dir.path()).await;
+    on(&db).await;
+    let model = RuleJudge {
+        prompts: Mutex::new(Vec::new()),
+    };
+    let keep = keep(&db);
+    let pass = follow(
+        &db,
+        Some(&model),
+        &keep,
+        seen(vec![
+            memory_in("a.md", CORRECTION),
+            memory_in("b.md", DATED),
+        ]),
+    )
+    .await
+    .unwrap();
+    let c = &pass.counts;
+    assert_eq!(c.read, 2, "{c:?}");
+    assert_eq!(
+        c.not_knowledge, 0,
+        "neither is lost as not knowledge: {c:?}"
+    );
+    assert_eq!(c.conflicts, 1, "{c:?}");
+    assert_eq!(c.added, 1, "{c:?}");
+
+    // The correction holds the older point, with the fact it states now.
+    let older = db.get_memory_detail("mem_release").await.unwrap().unwrap();
+    assert_eq!(
+        older.on_hold.as_deref(),
+        Some(format!("Claude Code remembers it differently: {CORRECTION_FACT}").as_str())
+    );
+    // The dated note is written as its lasting fact, and nothing else is.
+    let written = keep.2.lock().unwrap().clone();
+    assert_eq!(
+        written
+            .iter()
+            .map(|w| w.content.as_str())
+            .collect::<Vec<_>>(),
+        vec![DATED_FACT]
+    );
+    // The ledger keeps the tool's own words as the key, so the same note is
+    // not asked about again.
+    let asked = model.prompts.lock().unwrap().len();
+    follow(
+        &db,
+        Some(&model),
+        &keep,
+        seen(vec![
+            memory_in("a.md", CORRECTION),
+            memory_in("b.md", DATED),
+        ]),
+    )
+    .await
+    .unwrap();
+    assert_eq!(model.prompts.lock().unwrap().len(), asked, "decided once");
+}

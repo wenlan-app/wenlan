@@ -189,6 +189,110 @@ fn keep_prompt_preserves_every_memory() {
     assert!(prompt.contains("\"useful\": false"));
 }
 
+#[test]
+fn keep_prompt_keeps_corrections_as_what_holds_now_and_leaves_out_time_bound_details() {
+    let prompt =
+        keep_prompt(&["Releases no longer go through the merge queue; now they are cut by hand."]);
+    // A correction is not "expires" for saying "now".
+    for cue in [
+        "\"no longer\"",
+        "\"now\"",
+        "\"used to\"",
+        "\"changed to\"",
+        "\"instead\"",
+    ] {
+        assert!(prompt.contains(cue), "{cue}");
+    }
+    assert!(prompt.contains("it does not expire for saying \"now\""));
+    assert!(prompt.contains("state what holds now"));
+    // Dated details are left out; the lasting fact is kept.
+    assert!(prompt.contains(
+        "A lasting fact does not expire because the memory also carries time-bound details"
+    ));
+    assert!(prompt.contains("a star or download count, a version or release tag, a \"verified\""));
+    assert!(prompt.contains("\"fact\": \"...\" or null"));
+    // Nothing guessed, unsure keeps nothing.
+    assert!(prompt.contains("Add nothing the memory does not say"));
+    assert!(prompt.contains("When you are not sure, answer \"useful\": false."));
+    assert!(!prompt.contains("what is \"current\" or \"now\""));
+}
+
+#[test]
+fn match_prompt_calls_a_correction_a_conflict_with_the_earlier_fact() {
+    let prompt = match_prompt(&[MatchItem {
+        memory: "Releases are cut by hand, not through the merge queue.",
+        candidates: &[],
+    }]);
+    assert!(prompt.contains("updates or corrects an earlier fact"));
+    assert!(prompt.contains("answer \"conflict\" and name that one, never \"new\""));
+}
+
+#[test]
+fn a_kept_memory_takes_the_models_fact_only_when_it_adds_nothing() {
+    let memories = [
+        "Releases no longer go through the merge queue; now they are cut by hand.",
+        "macro-inc/macro (4,200 stars, v0.9.1, VERIFIED 2026-11-02) is an AGPL-3.0 team-brain competitor.",
+        "The database is the source of truth.",
+        "Releases no longer go through the merge queue.",
+        "Disk pressure regrows without a shared target-dir.",
+        "Lore checks licenses.",
+    ];
+    let raw = r#"{"answers": [
+ {"m": "M0", "useful": true, "tool": false, "expires": false, "others": false, "id": false, "alone": true, "personal": false, "fact": "Releases are cut by hand, not through the merge queue."},
+ {"m": "M1", "useful": true, "tool": false, "expires": false, "others": false, "id": false, "alone": true, "personal": false, "fact": "macro-inc/macro is an AGPL-3.0 team-brain competitor."},
+ {"m": "M2", "useful": true, "tool": false, "expires": false, "others": false, "id": false, "alone": true, "personal": false, "fact": null},
+ {"m": "M3", "useful": true, "tool": false, "expires": false, "others": false, "id": false, "alone": true, "personal": false, "fact": "Releases ship through GitHub Actions since v2."},
+ {"m": "M4", "useful": true, "tool": false, "expires": false, "others": false, "id": false, "alone": true, "personal": false, "fact": "Disk pressure regrows; ask dana@example.com."},
+ {"m": "M5", "useful": true, "tool": true, "expires": false, "others": false, "id": false, "alone": true, "personal": false, "fact": "Lore checks licenses first."}
+]}"#;
+    let kept = parse_keep_texts(raw, &memories);
+    assert_eq!(
+        kept,
+        vec![
+            (
+                Keep::Work,
+                "Releases are cut by hand, not through the merge queue.".to_string()
+            ),
+            (
+                Keep::Work,
+                "macro-inc/macro is an AGPL-3.0 team-brain competitor.".to_string()
+            ),
+            (Keep::Work, memories[2].to_string()),
+            // A name and a version the memory never said: guessed.
+            (Keep::Drop, memories[3].to_string()),
+            // Personal data: dropped on the computer.
+            (Keep::Drop, memories[4].to_string()),
+            // Left out by the questions, whatever its fact.
+            (Keep::Drop, memories[5].to_string()),
+        ]
+    );
+    assert_eq!(
+        parse_keep_texts("not json", &memories[..1]),
+        vec![(Keep::Drop, memories[0].to_string())]
+    );
+}
+
+#[test]
+fn a_lasting_fact_brings_in_no_new_number_name_id_or_path() {
+    let memory =
+        "Disk pressure no longer regrows; now `.cargo/config.toml` sets a shared Cargo target-dir.";
+    for ok in [
+        "Disk pressure does not regrow: `.cargo/config.toml` sets a shared Cargo target-dir.",
+        "Cargo shares one target-dir, so disk pressure does not regrow.",
+    ] {
+        assert_eq!(lasting_fact(memory, ok).as_deref(), Some(ok), "{ok}");
+    }
+    for guessed in [
+        "Disk pressure does not regrow since 2026.",
+        "Disk pressure does not regrow thanks to Bazel.",
+        "Disk pressure does not regrow: `~/.cargo/env.sh` sets it.",
+        "Disk pressure does not regrow on macOS.",
+        "   ",
+    ] {
+        assert_eq!(lasting_fact(memory, guessed), None, "{guessed}");
+    }
+}
+
 fn page(id: &str, text: &str) -> Candidate {
     Candidate {
         kind: CandidateKind::Page,

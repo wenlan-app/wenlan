@@ -512,6 +512,63 @@ describe("MemoryDetail Info and history", () => {
     expect(within(relatedMemoriesPanel).getByText("Related memory 5")).toBeInTheDocument();
   });
 
+  it("UX-MEM-7 keeps a held related memory after a full page of normal matches, folded and unfolded", async () => {
+    const user = userEvent.setup();
+    // The daemon hands out a full page (search limit 6) and then the held
+    // match after it; the panel's cuts to 5 and to 3 must not drop it.
+    vi.mocked(tauri.search).mockResolvedValue([
+      ...Array.from({ length: 6 }, (_, index) => ({
+        id: `related-${index + 1}`,
+        source_id: `mem-${index + 2}`,
+        source: "memory",
+        title: `Related memory ${index + 1}`,
+        url: null,
+        content: `Related memory ${index + 1}`,
+        chunk_index: 0,
+        last_modified: index + 2,
+        score: 0.9,
+        memory_type: "fact",
+      })),
+      {
+        id: "held-1",
+        source_id: "mem-held",
+        source: "memory",
+        title: "Held memory",
+        url: null,
+        content: "Releases are cut by hand now",
+        chunk_index: 0,
+        last_modified: 9,
+        score: 0.5,
+        memory_type: "fact",
+        on_hold: "Codex remembers it differently.",
+      },
+    ]);
+
+    render(
+      <MemoryDetail
+        sourceId="mem-1"
+        onBack={vi.fn()}
+        onNavigateEntity={vi.fn()}
+        onNavigateMemory={vi.fn()}
+      />,
+      { wrapper },
+    );
+
+    expect(await screen.findByText("A memory")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Info" }));
+    await user.click(await screen.findByText("Similar memories", { selector: "summary" }));
+    const panel = screen.getByText("Similar memories", { selector: "summary" }).closest("details");
+    if (!panel) throw new Error("Missing related memories panel");
+    expect(within(panel).getByText("Related memory 3")).toBeInTheDocument();
+    expect(within(panel).queryByText("Related memory 4")).toBeNull();
+    expect(within(panel).getByText("Releases are cut by hand now")).toBeInTheDocument();
+    expect(within(panel).getByText("On hold")).toBeInTheDocument();
+    await user.click(within(panel).getByRole("button", { name: /show all 6/i }));
+    expect(within(panel).getByText("Related memory 5")).toBeInTheDocument();
+    expect(within(panel).queryByText("Related memory 6")).toBeNull();
+    expect(within(panel).getByText("Releases are cut by hand now")).toBeInTheDocument();
+  });
+
   it("keeps rendering the memory when enrichment status route is unavailable", async () => {
     vi.mocked(tauri.getEnrichmentStatus).mockRejectedValue(new Error("404"));
 
