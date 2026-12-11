@@ -191,7 +191,7 @@ fn status_text(status: &AiMemoryImportStatus) -> String {
         let kept: Vec<String> = status
             .found
             .iter()
-            .map(|f| format!("{}: {}", tool_name(&f.tool), memories(f.memories)))
+            .map(|f| format!("{} keeps {}", tool_name(&f.tool), memories(f.memories)))
             .collect();
         let _ = writeln!(out, "On this computer: {}.", kept.join(", "));
     }
@@ -333,7 +333,9 @@ mod tests {
         };
         let text = status_text(&status);
         assert!(
-            text.contains("On this computer: Claude Code: 120 memories, Codex: 1 memory."),
+            text.contains(
+                "On this computer: Claude Code keeps 120 memories, Codex keeps 1 memory."
+            ),
             "{text}"
         );
         assert!(text.contains("12 memories brought in from Claude Code. Undo: `wenlan sources ai-memory undo claude-code`"), "{text}");

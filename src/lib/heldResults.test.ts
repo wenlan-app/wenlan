@@ -33,6 +33,11 @@ describe("holdReasonText", () => {
     expect(holdReasonText(i18n.getFixedT("en"), "Claude Code remembers it differently.")).toBe("Claude Code remembers it differently");
   });
 
+  it("takes off only the closing full stop of the tool's words", () => {
+    expect(holdReasonText(i18n.getFixedT("en"), "Codex remembers it differently: wait..."))
+      .toBe("Codex remembers it differently: wait..");
+  });
+
   it("shows any other reason as it is", () => {
     const zh = i18n.getFixedT("zh-Hans");
     expect(holdReasonText(zh, "Cursor remembers it differently: x.")).toBe("Cursor remembers it differently: x");

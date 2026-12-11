@@ -14,7 +14,8 @@ export function firstWithHeld<T extends { on_hold?: string | null }>(results: T[
  * The hold the daemon puts on a memory when an AI tool's own memory disagrees
  * with it, in the English the CLI and AI tools read: "Codex remembers it
  * differently: <the tool's own words>", or with no words when they are not
- * known.
+ * known. The tool names are `MemoryTool::display_name` in
+ * crates/wenlan-core/src/ai_memory_import.rs: a tool added there goes here too.
  */
 const TOOL_DISAGREES = /^(Claude Code|Codex) remembers it differently(?:: ([\s\S]*?))?[.。]?\s*$/u;
 
@@ -31,7 +32,8 @@ export function holdReasonWords(t: TFunction, reason: string): string {
   const match = TOOL_DISAGREES.exec(reason);
   if (!match) return withoutFullStop(reason);
   const [, tool, said = ""] = match;
-  const quote = withoutFullStop(said).trim();
+  // The pattern already took off the closing full stop.
+  const quote = said.trim();
   return quote
     ? t("memoryDetail.toolRemembersOtherwise", { tool, quote })
     : t("memoryDetail.toolRemembersOtherwiseBare", { tool });
