@@ -426,6 +426,9 @@ async fn ux_mem_8_prompt_gets_the_projects_facts_with_the_check_off() {
         .map(|f| f.source.memory_id.as_str())
         .collect();
     assert!(ids.contains(&"mem_sidecar"), "{json}");
+    // A remembered decision is a fact like any other: with the check off it
+    // comes under the facts, not as a reminder.
+    assert!(ids.contains(&"mem_sidecar_decision"), "{json}");
     assert!(!ids.contains(&"mem_other"), "{json}");
     assert!(response
         .context

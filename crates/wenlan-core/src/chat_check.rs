@@ -506,7 +506,9 @@ const RECALL_DEFAULT_LIMIT: usize = 10;
 
 /// The hits of recall's ranking that pass `floor`, best first, at most `max`,
 /// one per memory. Only memory rows that are current count: a page row or an
-/// archived (replaced) memory is never a fact to hand out, as in recall.
+/// archived (replaced) memory is never a fact to hand out, as in recall. A
+/// remembered decision is a fact like any other, as in recall: with the Beta
+/// in-chat check off it still comes, under the facts, not as a reminder.
 pub fn pick_facts<'a>(
     prompt: &str,
     hits: &'a [SearchResult],
