@@ -158,7 +158,7 @@ describe("AiMemoryDialog", () => {
     expect(await screen.findByText("Codex: 12 waiting for background AI")).toBeInTheDocument();
     expect(screen.queryByText("Codex: read, nothing kept")).not.toBeInTheDocument();
     expect(screen.getByText("Claude Code: 12 brought in")).toBeInTheDocument();
-    expect(screen.getByTestId("ai-memory-no-model")).toHaveTextContent("Choose an AI in Settings first.");
+    expect(screen.getByTestId("ai-memory-no-model")).toHaveTextContent("Choose an AI in Settings to read the 12 waiting memories.");
     expect(screen.getByRole("button", { name: "Stop following Codex" })).toBeInTheDocument();
   });
 

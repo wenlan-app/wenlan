@@ -86,12 +86,12 @@ describe("MemoryInventoryPanel", () => {
   it("UX-MEM-1 reads a tool note's first line without its list, code or bold marks", async () => {
     listMemoriesMock.mockResolvedValue([
       memory("code", "Disk pressure", "- Disk pressure regrows because `.cargo/config.toml` uses **sccache**.\nMore."),
-      memory("under", "__Bold__ title", ""),
+      memory("under", "`__init__` runs first", ""),
     ]);
     const { container } = renderPanel();
     await screen.findByText("Disk pressure regrows because .cargo/config.toml uses sccache.");
     const previews = [...container.querySelectorAll(".notes-memory-preview")].map((row) => row.textContent);
-    expect(previews).toEqual(["Disk pressure regrows because .cargo/config.toml uses sccache.", "Bold title"]);
+    expect(previews).toEqual(["Disk pressure regrows because .cargo/config.toml uses sccache.", "__init__ runs first"]);
   });
 
   it("reads only the bounded recent list and opens content-first rows by source ID", async () => {

@@ -14,11 +14,12 @@ function plainWords(text: string, language: string): string {
 }
 
 /** A row's first line as a person reads it: without the list, heading,
- *  code and bold marks a tool's own note may carry. The memory itself keeps
+ *  code and ** bold marks a tool's own note may carry (not __, which names
+ *  like __init__ use). The memory itself keeps
  *  them; the detail renders them. */
 function shownLine(text: string): string {
   return text.replace(/^\s*(?:[-*+>#]+\s+)+/u, "").replace(/`/gu, "")
-    .replace(/(\*\*|__)(?=\S)([\s\S]*?\S)\1/gu, "$2").trim();
+    .replace(/\*\*(?=\S)([\s\S]*?\S)\*\*/gu, "$1").trim();
 }
 
 /** How long a followed memory's title, its own first line, may be. */
