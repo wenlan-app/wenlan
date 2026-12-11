@@ -78,7 +78,7 @@ const LEAD = `(?:\\b(?:${LEAD_WORDS})\\s+)?`;
 
 /**
  * A label always carries its number or letter: "PR #12", "PR 12", "PR B",
- * "issue #5", "#1588". A bare "PR" is a word. "PRs 12, 13 and 14" and "PR A
+ * "issue #5", "#42". A bare "PR" is a word. "PRs 12, 13 and 14" and "PR A
  * and PR B" are each one run.
  */
 const LABEL_ITEM =
