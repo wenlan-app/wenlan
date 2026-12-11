@@ -98,6 +98,18 @@ Official behavior relied on by this design:
 - [Release Please's `skip-github-release` split between PR creation and tagging](https://github.com/googleapis/release-please-action#configuration)
 - [Cargo publish packaging, verification, upload, and `--dry-run` semantics](https://doc.rust-lang.org/cargo/commands/cargo-publish.html)
 
+## Release notes
+
+The release publishes its notes itself, so nobody edits the public release page
+afterwards. Before the Release PR is queued, merge the reviewed highlights for
+that version to `main` as `docs/release-notes/<version>.md` (for example
+`docs/release-notes/0.23.3.md`, matching the Release PR's version). Start the
+file with `## Highlights` (by convention); it must not contain its own `## Install` or
+`## What's Changed` heading, which the workflow refuses. Merge it before the
+last Release PR Maintenance dispatch, like any other change in the release. The
+maintainer's yes on the Release PR covers these notes: show them the file with
+that ask. Without the file the notes are the generated changelog alone.
+
 ## What the release workflow does
 
 The receipt-derived `v*` tag normally triggers `.github/workflows/release.yml`. A constrained `workflow_dispatch` recovery runs from current `main` but accepts only a fully specified historical release SHA, tag, and Release PR CI run identity. `resolve-promotion` is read-only and checks out its immutable control SHA (`${{ github.sha }}`); it fresh-validates the exact receipt chain before the isolated tag-binding job may create a lightweight tag. GitHub requires Workflows write when a new ref targets a historical commit whose workflow files differ from the default branch, and `GITHUB_TOKEN` cannot receive that permission, so recovery confines `RELEASE_TOKEN` to that one exact ref POST (its only other `release.yml` use is the REST-only release-as cleanup step in `finalize-release`, which needs a PR whose CI actually triggers). The PAT-created tag necessarily emits a second, legacy `push` run. Before any publication continues, recovery finds the unique run by workflow path, event, tag, and SHA, cancels it with the job's separate Actions-write `GITHUB_TOKEN`, and confirms its terminal `cancelled` result. Missing, pre-existing, or multiple matching runs fail closed. Every other source checkout is pinned to `${{ env.RELEASE_SHA }}`, never to the mutable tag name or current `main`, and every publication boundary re-reads the live tag ref and requires it still to equal that resolved SHA. `promote-assets` downloads the one receipt-bound `validated-release-assets-*` artifact by exact ID and digest, safely extracts its six archives, and verifies every archive size and SHA-256 from the closed receipt. There is no `cargo build`, toolchain setup, cache restore, or source checkout that could produce different release binaries. Short-lived artifacts used only inside this trusted workflow (`release-promotion-plan-{run}`, Homebrew inputs, Docker inputs, and per-architecture digest receipts) deliberately use stable run-scoped names with `overwrite: true`: a full rerun replaces the old immutable artifact with a new ID, while a failed-jobs-only rerun can reuse a successful producer. These names are retry locators, not trust anchors; the run's concurrency is serialized and downstream steps still strictly parse the plan, verify the closed receipt and archive hashes, or inspect the registry digests before public promotion.
@@ -106,7 +118,7 @@ The receipt-derived `v*` tag normally triggers `.github/workflows/release.yml`. 
 
 1. Resolves and validates the exact main-promotion and closed candidate receipts.
 2. Downloads the receipt-bound validated assets once and verifies all six archive digests and sizes.
-3. Creates or refreshes the gated GitHub prerelease and release notes; an existing stable release fails closed.
+3. Creates or refreshes the gated GitHub prerelease and release notes (reviewed highlights from `docs/release-notes/<version>.md` when present, then the generated changelog and install steps); an existing stable release fails closed.
 4. Uploads the already tested standalone archives to the gated GitHub prerelease.
 5. Publishes `wenlan-types` and `wenlan-mcp` to crates.io. Each real `cargo publish` retains Cargo's package-build verification; there is no duplicate preflight `--dry-run` compilation. `scripts/publish-crate.py` first checks the exact sparse-index name and version, then performs a short bounded visibility check. If Cargo reports its documented post-upload index timeout, the helper accepts the immutable version only after that same exact index proof; otherwise it preserves Cargo's failure. A missing registry token fails unless the exact version is already present.
 6. Publishes `wenlan-mcp` and `wenlan` to npm.
