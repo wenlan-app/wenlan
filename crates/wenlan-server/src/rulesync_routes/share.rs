@@ -215,6 +215,14 @@ fn auto_share_refusal_reason(error: &str) -> Option<String> {
     }
 }
 
+/// A fixed refusal sentence, for a skill that reached some tools only.
+fn partly_shared_reason(reason: &str) -> String {
+    match reason.strip_prefix("Wenlan left this skill where it is because ") {
+        Some(why) => format!("Not in every tool because {why}"),
+        None => reason.to_owned(),
+    }
+}
+
 /// Why a skill's own folder cannot be copied as it is: a link, or another
 /// item that is not a plain file or folder.
 const HOLDS_A_LINK: &str = "it contains a link or another item that is not a plain file";
@@ -225,6 +233,15 @@ const HOLDS_A_LINK: &str = "it contains a link or another item that is not a pla
 /// "stays where it is" refusals count, and each maps to a fixed sentence with
 /// no path, command or tool name.
 fn lasting_refusal_reason(error: &anyhow::Error) -> Option<String> {
+    // A file over the size limit stops the read or the write deep down; it
+    // stays too large until the skill changes.
+    if error.chain().any(|cause| {
+        cause
+            .downcast_ref::<std::io::Error>()
+            .is_some_and(|io| io.kind() == std::io::ErrorKind::FileTooLarge)
+    }) {
+        return auto_share_refusal_reason("too large");
+    }
     let message = error.to_string();
     let (_, why) = message.split_once("stays where it is: ")?;
     auto_share_refusal_reason(why)
@@ -875,7 +892,19 @@ impl Setup {
         // A tool folder inside a Git checkout takes a write only after the
         // person saw it in a plan; this one press shows none.
         let mut worktrees = DeliveryWorktrees::new(&self.home)?;
+        let planned = operations.len();
         operations.retain(|op| !matches!(worktrees.at(&op.path), Ok(Some(_)) | Err(_)));
+        // Tools this share leaves out keep it from being in every tool: the
+        // tile says why, in the same fixed words as a refused share.
+        let partly = if operations.len() < planned {
+            auto_share_refusal_reason("git checkout")
+        } else {
+            listing
+                .stays
+                .iter()
+                .find_map(|stay| auto_share_refusal_reason(&stay.reason))
+        }
+        .map(|reason| partly_shared_reason(&reason));
         let skills: Vec<_> = skills
             .into_iter()
             .filter(|addition| {
@@ -928,7 +957,7 @@ impl Setup {
             name.to_owned(),
             SkillShareUndo {
                 source_tool,
-                source_version: Some(source_version),
+                source_version: Some(source_version.clone()),
                 source_folder: Some(source_folder),
                 source_tree_version: Some(source_tree_version),
                 added: undo,
@@ -939,6 +968,12 @@ impl Setup {
         }
         manifest.skill_share_reasons.remove(name);
         manifest.skill_share_reason_versions.remove(name);
+        if let Some(reason) = partly {
+            manifest
+                .skill_share_reason_versions
+                .insert(name.to_owned(), source_version.clone());
+            manifest.skill_share_reasons.insert(name.to_owned(), reason);
+        }
         manifest.extension_paths.clear();
         self.save(&manifest)?;
         Ok(true)
@@ -2278,6 +2313,54 @@ mod tests {
         assert_eq!(
             f.text(".claude/skills/private/SKILL.md"),
             "---\nname: private\n---\nDifferent local text.\n"
+        );
+    }
+
+    #[test]
+    fn ux_skill_45_a_partial_share_saves_why_it_is_not_in_every_tool() {
+        let f = Fixture::new();
+        write(&f, &[(".codex/skills/private/SKILL.md", SKILL)]);
+        fs::create_dir_all(f.setup.home.join(".cursor")).unwrap();
+        adopt(&f);
+        write(
+            &f,
+            &[(
+                ".claude/skills/private/SKILL.md",
+                "---\nname: private\n---\nDifferent local text.\n",
+            )],
+        );
+        auto_share_unreasoned_skills(&f.setup, vec!["private".into()], fixture_skill_renderer)
+            .unwrap();
+        // The tools that could take it did; the tile says why it is not in
+        // every tool, without promising a sync.
+        assert!(f
+            .setup
+            .home
+            .join(".cursor/skills/private/SKILL.md")
+            .is_file());
+        let manifest = f.setup.load_if_present().unwrap().unwrap();
+        assert_eq!(
+            manifest
+                .skill_share_reasons
+                .get("private")
+                .map(String::as_str),
+            Some(
+                "Not in every tool because another tool has a different skill with the same name."
+            )
+        );
+        assert!(manifest.skill_share_undo.contains_key("private"));
+    }
+
+    #[test]
+    fn ux_skill_45_a_file_over_the_size_limit_is_a_lasting_too_large_reason() {
+        let error = anyhow::Error::new(std::io::Error::new(
+            std::io::ErrorKind::FileTooLarge,
+            "file exceeds the limit",
+        ))
+        .context("Sharing stopped. Run `wenlan rules sync` to roll back the copies");
+        assert_eq!(
+            lasting_refusal_reason(&error).as_deref(),
+            Some("Wenlan left this skill where it is because it is too large to copy safely.")
         );
     }
 

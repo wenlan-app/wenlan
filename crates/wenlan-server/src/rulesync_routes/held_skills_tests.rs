@@ -1042,6 +1042,45 @@ fn held_skills_say_which_managed_tools_hold_each_one_on_disk() {
     assert_eq!(skills.iter().filter(|skill| skill.shared).count(), 1);
 }
 
+/// A skill the setup holds for two of three tools is not promised to the
+/// third by the next sync: no sync copies it there (B4 of the PR walk).
+#[test]
+fn ux_skill_42_a_skill_held_for_some_tools_says_so_and_promises_no_sync() {
+    use wenlan_core::rulesync_personal::personal_target;
+    let home = tempfile::tempdir().unwrap();
+    let root = |tool: &str| personal_target(tool).unwrap().skills.destination;
+    let mut partial = adopted("partial", false, &["claudecode", "codexcli"], "Body.\n");
+    for tool in ["claudecode", "codexcli"] {
+        let folder = Path::new(root(tool)).join("partial");
+        std::fs::create_dir_all(home.path().join(&folder)).unwrap();
+        std::fs::write(home.path().join(&folder).join("SKILL.md"), "Body.\n").unwrap();
+        partial
+            .locations
+            .insert(tool.into(), BTreeSet::from([folder]));
+    }
+    let mut skills = vec![
+        one_skill(
+            "partial".into(),
+            HeldSkillStore::Personal,
+            HeldSkillScope::Tools {
+                tools: vec!["claudecode".into(), "codexcli".into()],
+            },
+            files(&[("SKILL.md", "Body.\n")]),
+            None,
+        )
+        .unwrap()
+        .summary,
+    ];
+    place_on_disk(
+        home.path(),
+        &["claudecode", "codexcli", "cursor"],
+        &[partial],
+        &mut skills,
+    );
+    assert!(!skills[0].shared);
+    assert_eq!(skills[0].reason.as_deref(), Some(IN_SOME_TOOLS_ONLY));
+}
+
 #[test]
 fn held_skills_in_a_large_library_list_every_name_once() {
     // 100 names: the first 60 held personally, 40..80 saved, 50..100 from

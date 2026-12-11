@@ -629,8 +629,13 @@ fn place_on_disk_at(
             .collect();
         skill.shared = !managed.is_empty() && delivered.len() == managed.len();
         if !skill.shared && !managed.is_empty() {
+            // Only a skill kept for every tool is copied to the rest by a
+            // sync; one the setup holds for some tools stays where it is.
+            let some_tools_only = adopted.is_some_and(|held| !held.shared);
             skill.reason = Some(if delivered.is_empty() {
                 NOT_IN_ANY_TOOL.into()
+            } else if some_tools_only {
+                IN_SOME_TOOLS_ONLY.into()
             } else {
                 NOT_IN_EVERY_TOOL.into()
             });
@@ -664,6 +669,9 @@ pub(super) const NOT_IN_ANY_TOOL: &str =
     "This skill is not in any AI tool's folder yet. Syncing your tools copies it there.";
 pub(super) const NOT_IN_EVERY_TOOL: &str =
     "This skill is not in every AI tool's folder yet. Syncing your tools copies it to the rest.";
+/// A skill the setup holds for some tools only, which no sync copies on.
+pub(super) const IN_SOME_TOOLS_ONLY: &str =
+    "This skill is only in some of your AI tools. Wenlan does not copy it to the others by itself.";
 /// A one-tool skill with no reason to stay: the next sync shares it.
 pub(super) const SHARED_ON_NEXT_SYNC: &str = "Will be shared to every tool on the next sync.";
 
