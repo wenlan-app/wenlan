@@ -1824,3 +1824,43 @@ fn scanned_not_in_setup(
     scanned.retain(|skill| !held.contains(&skill.name));
     scanned
 }
+
+/// UX-SKILL-12: a skill added to one tool later that is over the take-in
+/// size limit by bytes (one file over 1 MiB) is not held, and the list route
+/// names it once as not held and too large, from the same scan the Skills
+/// page reads, so the CLI, the AI tools and the page list the same names.
+#[test]
+fn ux_skill_12_a_skill_too_large_by_bytes_is_listed_once_as_not_held() {
+    let f = crate::rulesync_routes::tests::Fixture::new();
+    for folder in [".claude/skills/cite", ".codex"] {
+        std::fs::create_dir_all(f.setup.home.join(folder)).unwrap();
+    }
+    f.write(".claude/skills/cite/SKILL.md", &skill_md("cite", "Cite"));
+    f.adopt_from_plan();
+    f.sync_with("");
+    std::fs::create_dir_all(f.setup.home.join(".claude/skills/big")).unwrap();
+    f.write(".claude/skills/big/SKILL.md", &skill_md("big", "Big"));
+    f.write(".claude/skills/big/blob.txt", &"x".repeat(1024 * 1024 + 1));
+    for _ in 0..2 {
+        assert!(f.sync_with("").blocked.is_empty());
+    }
+    let registry = tempfile::tempdir().unwrap();
+    let (held, _, _) = gather_in(&f.setup, registry.path(), true, false).unwrap();
+    let summaries: Vec<_> = held.into_iter().map(|skill| skill.summary).collect();
+    let scanned =
+        crate::rulesync_registry::scan_sources(registry.path(), &f.setup.home, &BTreeSet::new());
+    // What the Skills page lists beside the held skills.
+    let page: Vec<String> = scanned_not_in_setup(&f.setup, scanned.clone())
+        .into_iter()
+        .filter(|skill| !summaries.iter().any(|held| held.name == skill.name))
+        .map(|skill| skill.name)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let not_held = not_held(&summaries, scanned_not_in_setup(&f.setup, scanned));
+    let listed: Vec<String> = not_held.iter().map(|skill| skill.name.clone()).collect();
+    assert_eq!(listed, ["big"], "{summaries:?}");
+    assert_eq!(listed, page);
+    assert!(not_held[0].too_large && not_held[0].too_large_in == ["claudecode"]);
+    assert!(!summaries.iter().any(|skill| skill.name == "big"));
+}
