@@ -1040,7 +1040,9 @@ pub(super) fn sync(
             let before = prior.unwrap_or_default().replace("\r\n", "\n");
             // A hand edit to the team's locked rules is put back, never
             // offered to the team (UX-RULE-SHARE-9).
-            let restored = (changed && !missing_block)
+            // Only against a block Wenlan has on record: a file it never
+            // wrote is left for review as it is.
+            let restored = (changed && !missing_block && prior.is_some())
                 .then(|| put_back_locked(&before, &existing.unwrap_or_default().replace("\r\n", "\n"), project))
                 .flatten();
             if restored.as_ref().is_some_and(|(fixed, _)| *fixed == before) {
@@ -2587,6 +2589,36 @@ pub(crate) mod tests {
         assert_eq!(
             fs::read_to_string(f.repo.join(".codex/config.toml")).unwrap(),
             codex
+        );
+    }
+
+    /// UX-RULE-SHARE-9: a locked block is put back only against what Wenlan
+    /// has on record; a file it never wrote is left for review as it is.
+    #[test]
+    fn checkout_local_locked_block_without_a_record_is_left_alone() {
+        let mut f = Fixture::new();
+        f.with_a_locked_rule();
+        let mut f = Fixture {
+            claude: None,
+            codex: None,
+            ..f
+        };
+        let rules = local_text(&f.project)
+            .unwrap()
+            .replace("never push to main", "push when sure");
+        let claude = format!("{START}{rules}{END}");
+        fs::write(f.repo.join("CLAUDE.local.md"), &claude).unwrap();
+        let report = f.run();
+        assert_eq!(
+            fs::read_to_string(f.repo.join("CLAUDE.local.md")).unwrap(),
+            claude
+        );
+        assert!(
+            !report
+                .blocked
+                .iter()
+                .any(|line| line.contains("locked rules")),
+            "{report:?}"
         );
     }
 
