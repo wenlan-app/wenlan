@@ -221,3 +221,37 @@ fn ux_skill_53_the_newest_copy_is_used_everywhere_with_undo() {
     assert!(synced.blocked.is_empty(), "{synced:?}");
     assert!(pending(&f).is_empty(), "{:#?}", pending(&f));
 }
+
+/// Two older copies with the same text but their own file modes stay a
+/// card: Undo could not give each its own modes back.
+#[cfg(unix)]
+#[test]
+fn ux_skill_53_older_copies_with_their_own_modes_still_ask() {
+    use std::os::unix::fs::PermissionsExt;
+    let f = Fixture::new();
+    for folder in [".claude/skills", ".agents/skills", ".config/opencode"] {
+        fs::create_dir_all(f.setup.home.join(folder)).unwrap();
+    }
+    f.write(".config/opencode/AGENTS.md", "Be brief.\n");
+    f.adopt_from_plan();
+    const OPENCODE: &str = ".config/opencode/skills/eli5/SKILL.md";
+    for (path, text) in [(CLAUDE, NEWER), (CODEX, OLDER), (OPENCODE, OLDER)] {
+        fs::create_dir_all(f.setup.home.join(path).parent().unwrap()).unwrap();
+        f.write(path, text);
+    }
+    fs::set_permissions(f.setup.home.join(CODEX), fs::Permissions::from_mode(0o600)).unwrap();
+    for path in [CODEX, OPENCODE] {
+        fs::File::options()
+            .write(true)
+            .open(f.setup.home.join(path))
+            .unwrap()
+            .set_modified(SystemTime::now() - Duration::from_secs(3600))
+            .unwrap();
+    }
+    f.sync_with("");
+    assert!(pending(&f).iter().any(|card| card.twin.is_some()));
+    skills::send_tool_edits(&f.setup, fixture_skill_renderer).unwrap();
+    assert!(f.text(CODEX).contains("Older body"));
+    assert!(f.text(OPENCODE).contains("Older body"));
+    assert!(pending(&f).iter().any(|card| card.twin.is_some()));
+}
