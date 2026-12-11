@@ -126,7 +126,8 @@ function EnabledRulesSetupSettings({ status, onSkills, menuSlot, onOpenPageId, o
       await undoBringInRules(id);
       setFeedback({ failed: false, message: t("rulesSetup.bringInUndoDone") });
     } catch (error) {
-      setFeedback({ failed: true, message: t(isBringInUndoStale(error) ? "rulesSetup.bringInUndoFailed" : "rulesSetup.bringInUndoError") });
+      const said = isBringInUndoStale(error) ? null : daemonErrorMessage(error);
+      setFeedback({ failed: true, message: said ?? t(isBringInUndoStale(error) ? "rulesSetup.bringInUndoFailed" : "rulesSetup.bringInUndoError") });
     } finally {
       await refreshRulesSetup(client, true);
       setBusy(false);

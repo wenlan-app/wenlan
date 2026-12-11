@@ -1252,6 +1252,20 @@ describe("setup settings", () => {
     expect(alert).not.toHaveTextContent("Rules changed after Bring in");
   });
 
+  it("UX-SKILL-56: a Bring in Undo the daemon refused shows the daemon's own reason", async () => {
+    mock.mockImplementation(async (command) => {
+      if (command === "rules_setup_status") return { ...status, bring_in_undo_id: "previous-version" };
+      if (command === "rules_setup_review_list") return queue(status);
+      if (command === "rules_setup_undo_bring_in") throw new Error('HTTP 400: {"error":"Codex keeps its own rules file, so its lines stay. Nothing was undone."}');
+      return receipt;
+    });
+    mount(<RulesSetupSettings />);
+    await userEvent.click(await screen.findByRole("button", { name: "Undo shared rules" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Codex keeps its own rules file, so its lines stay. Nothing was undone.");
+    expect(alert).not.toHaveTextContent("Make sure Wenlan is running");
+  });
+
   it.each([
     ["en", "Bring in", "Wenlan imports ~/notes/team rules.md once and leaves the file in place."],
     ["zh-Hans", "搬进来", "Wenlan 只导入一次 ~/notes/team rules.md，原文件会留在原处。"],
