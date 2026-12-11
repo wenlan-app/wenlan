@@ -753,6 +753,7 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
   team_add_member: (a) => post("/api/team/members", { name: String(a.name), spaces: a.spaces ?? [], url: a.url ?? undefined }, AS_PERSON),
   team_update_member: (a) => http("PUT", `/api/team/members/${enc(String(a.id))}`, { name: a.name ?? undefined, spaces: a.spaces ?? undefined }, AS_PERSON),
   team_remove_member: (a) => http("DELETE", `/api/team/members/${enc(String(a.id))}`, undefined, AS_PERSON),
+  team_set_admin: (a) => http("PUT", `/api/team/members/${enc(String(a.id))}/admin`, { admin: a.admin === true }, AS_PERSON),
   team_new_member_key: (a) => post(`/api/team/members/${enc(String(a.id))}/key${a.url ? `?url=${encodeURIComponent(String(a.url))}` : ""}`, {}, AS_PERSON),
   team_invite: (a) => post("/api/team/invites", { name: String(a.name), email: a.email ?? undefined, spaces: a.spaces ?? [] }, AS_PERSON),
   team_new_invite_link: (a) => post(`/api/team/members/${enc(String(a.id))}/invite`, {}, AS_PERSON),

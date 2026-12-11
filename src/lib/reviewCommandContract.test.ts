@@ -91,6 +91,7 @@ const OUTSIDE_THE_REVIEW_SURFACE: readonly string[] = [
   "team_add_member",
   "team_update_member",
   "team_remove_member",
+  "team_set_admin",
   "team_new_member_key",
   "team_invite",
   "team_new_invite_link",

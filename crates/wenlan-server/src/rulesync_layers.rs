@@ -1229,6 +1229,9 @@ pub(crate) mod tests {
             }),
         )
         .unwrap();
+        // Members offer; the owner or an admin decides. This writer decides
+        // in the checkout tests, so the owner made them an admin.
+        let writer = team::set_admin(&team_path, &writer.id, true).unwrap();
         (settings, owner, writer)
     }
 

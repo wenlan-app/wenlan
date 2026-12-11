@@ -2083,6 +2083,67 @@ describe("UX-RULE-SHARE-4: on the team owner's computer each open offer is a til
     expect(section.querySelector("[data-offer]")).toBeNull();
   });
 
+  it("UX-RULE-SHARE-7: on an admin's own computer the same offer tiles show, named by their team, and Accept goes out as the person", async () => {
+    const owner = createOwnerRulesFixture();
+    let offers = ownerOffers().map((offer) => ({ ...offer, team: "Acme" }));
+    const admin: Fixture = (command, args, clear) => {
+      // This computer hosts no team; its person is an admin of Acme.
+      if (command === "team_status") return { spaces: [], members: [] };
+      if (command === "team_memberships") return [{ url: "https://acme.example.test", team: { id: "acme", name: "Acme" }, admin: true }];
+      if (command === "team_rules_shared") throw new Error("team_rules_shared is the host's only");
+      if (command === "team_rules_proposals") return offers;
+      if (command === "team_rules_decide") {
+        offers = offers.filter((offer) => offer.id !== args?.id);
+        // A note here is about this computer's tool files, not a repository the team lacks.
+        return { space: "everyone", accepted: !!args?.accept, note: "accepted; some tool files were not updated" };
+      }
+      return owner(command, args, clear);
+    };
+    mountTabs(admin);
+    const section = await rulesTileSection();
+    const tiles = await offerTiles(section);
+    expect(tiles.map(tagsOf)).toEqual([
+      ["Team: Acme", "Offered by Amy"],
+      ["Team: Acme · Roadmap", "Offered by Amy’s AI tool"],
+      ["Team: Acme", "Offered by Amy"],
+    ]);
+    expect(mock.mock.calls.some(([command]) => command === "team_rules_shared")).toBe(false);
+    const tab = await openTile(section, /^Change to Reviews/);
+    const received = mock.mock.calls.filter(([command]) => command === "team_rules_received").length;
+    await userEvent.click(within(tab).getByRole("button", { name: "Accept" }));
+    await waitFor(() => expect(mock).toHaveBeenCalledWith("team_rules_decide", { id: "offer-amy-reviews", accept: true }));
+    // The note is about this computer's own tool files, never a repository the team lacks.
+    expect(await screen.findByText(/^Accepted\. Teammates get it at their next sync; your own AI tools here were not updated yet/)).toBeInTheDocument();
+    expect(screen.queryByText(/once a repository is linked/)).toBeNull();
+    // The accepted text comes back to this computer as the team's received
+    // rules, so they are read again.
+    await waitFor(() => expect(mock.mock.calls.filter(([command]) => command === "team_rules_received").length).toBeGreaterThan(received));
+  });
+
+  it("UX-RULE-SHARE-7: when the offers cannot be read, the Rules list says so with the terminal command", async () => {
+    const owner = createOwnerRulesFixture();
+    mount(false, (command, args, clear) => {
+      if (command === "team_status") return { spaces: [], members: [] };
+      if (command === "team_memberships") return [{ url: "https://acme.example.test", team: { id: "acme", name: "Acme" }, admin: true }];
+      if (command === "team_rules_proposals") throw new Error("The team server could not be reached.");
+      return owner(command, args, clear);
+    });
+    expect(await screen.findByText(/The changes teammates offered could not be read\./)).toBeInTheDocument();
+    expect(screen.getByText("wenlan team rules proposals")).toBeInTheDocument();
+  });
+
+  it("UX-RULE-SHARE-7: a teammate who is not an admin is not asked for offers", async () => {
+    const owner = createOwnerRulesFixture();
+    mount(false, (command, args, clear) => {
+      if (command === "team_status") return { spaces: [], members: [] };
+      if (command === "team_memberships") return [{ url: "https://acme.example.test", team: { id: "acme", name: "Acme" } }];
+      return owner(command, args, clear);
+    });
+    await rulesTileSection();
+    await waitFor(() => expect(mock.mock.calls.some(([command]) => command === "team_memberships")).toBe(true));
+    expect(mock.mock.calls.some(([command]) => command === "team_rules_proposals")).toBe(false);
+  });
+
   it("UX-RULE-SHARE-4: an offer with no name recorded says a teammate, or a teammate's AI tool", async () => {
     const [person, ai] = ownerOffers();
     mount(false, owning([{ ...person, author_name: null }, { ...ai, author_name: null }]));
@@ -2207,6 +2268,8 @@ describe("UX-RULE-SHARE-4: on the team owner's computer each open offer is a til
     expect(offersTouching(offers, general("Roadmap", lone), team).map((offer) => offer.id)).toEqual(["whole-Roadmap"]);
     // A change to the general group itself still reaches its tile.
     const lead = { ...offers[0], id: "lead", changes: [{ heading: null, before: "- Lead line.", after: "- Lead line, changed." }] };
-    expect(offersTouching([lead], general("everyone", mixed), team).map((offer) => offer.id)).toEqual(["lead"]);
+    expect(offersTouching([lead], general("everyone", mixed), team).map((offer) => offer.id)).toEqual(["lead"]);    // UX-RULE-SHARE-7: an offer to a team hosted elsewhere never marks a
+    // tile hosted here, even on a Space of the same name.
+    expect(offersTouching([{ ...lead, team: "Other" }], general("everyone", mixed), team)).toEqual([]);
   });
 });
