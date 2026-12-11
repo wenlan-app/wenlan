@@ -5,6 +5,7 @@
 import { daemonMeetsFloor } from "../lib/daemonVersion";
 import type { RenamePageResponse, RestorePageResponse } from "../lib/tauri";
 import { archiveFixturePage, restoreFixturePage } from "../../e2e/tauriMock/pageRestore";
+import { readableBriefText } from "../components/memory/space-detail/briefText";
 import { isWebBuild } from "./runtime";
 import { MEMBER_THEME_COMMANDS } from "./memberThemes";
 import { isTeamMemberMode, readTeamKey, resetTeamMe, teamCallAllowed, TeamCallUnavailable, teamCredential, TEAM_GATE_PREFIX } from "./team";
@@ -1477,11 +1478,11 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
     const brief = read?.brief;
     if (!brief) return null;
     const plain = await (get(`/api/brief/plain${qs({ space: name })}`) as Promise<{ summary?: string | null; lines?: Record<string, string>; fallback?: Record<string, string> }>).catch(() => ({} as { summary?: string | null; lines?: Record<string, string>; fallback?: Record<string, string> }));
-    // Items without a plain line show the daemon's cleaned words (ids taken
-    // out, then cut at a word); the local cut only covers an older daemon.
-    const short = (text: string) => { const flat = text.split(/\s+/).join(" ").trim(); return flat.length > 80 ? `${flat.slice(0, 80)}…` : flat; };
-    const active = [...brief.active].sort((x, y) => y.added_at - x.added_at).map(item => ({ id: item.id, line: plain.lines?.[item.id] ?? plain.fallback?.[item.id] ?? short(item.text), raw: !plain.lines?.[item.id] }));
-    const summary = plain.summary ?? (brief.last_session_summary.trim() ? brief.last_session_summary.trim() : null);
+    // The daemon cleans every line it serves (night lines and the cut words
+    // of items without one); the page shows them as given. Only what this
+    // side makes itself (an older daemon, no plain view) is cleaned here.
+    const active = [...brief.active].sort((x, y) => y.added_at - x.added_at).map(item => ({ id: item.id, line: plain.lines?.[item.id] ?? plain.fallback?.[item.id] ?? (readableBriefText(item.text, true) || item.text), raw: !plain.lines?.[item.id] }));
+    const summary = plain.summary ?? (brief.last_session_summary.trim() ? readableBriefText(brief.last_session_summary.trim()) : null);
     if (!summary && active.length === 0) return null;
     return { summary, handed_off_at: brief.last_handoff_at ?? null, active };
   },
