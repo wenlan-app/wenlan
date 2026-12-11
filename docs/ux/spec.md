@@ -1752,7 +1752,10 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   the owner's text in its place with the same one yes (the terminal asks
   "Replace the team's …"; the web dialog marks that place "Replaces the
   team's version", says so before the click, and its button reads
-  "Replace"); it says "Updated" and offers no Undo. A change the owner
+  "Replace"); before the yes both show what goes from the team's copy and
+  what comes in (the Rules review's diff) and name each teammate whose
+  accepted change the owner's text drops ("This undoes Amy's change you
+  accepted on Dec 9."); it says "Updated" and offers no Undo. A change the owner
   makes to their own shared rule, once they said yes to it in Wenlan itself
   (a terminal or the web app), reaches each team copy that still reads as
   their earlier text; a copy that reads otherwise is left as it is, and the
@@ -1768,6 +1771,8 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   `share_then_unshare_then_share_again`,
   `share_again_puts_the_new_text_in_place`,
   `team_rules_share_again_updates_the_team_copy`,
+  `team_rules_share_again_shows_what_it_replaces`,
+  `replace_shows_the_change_and_the_accepted_change_it_drops`,
   `owner_edits_follow_to_the_team_copy_unless_the_team_changed_it`,
   `owner_edits_apply_step_follows_only_a_yes_in_wenlan`,
   `ux_rule_share_1_only_a_yes_in_wenlan_changes_the_team_copy`,

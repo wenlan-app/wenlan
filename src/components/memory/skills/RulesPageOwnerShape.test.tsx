@@ -8,7 +8,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { invoke } from "@tauri-apps/api/core";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -24,7 +24,7 @@ import { setExampleWikiActive } from "../../../lib/exampleWiki/mode";
 import type { Page } from "../../../lib/tauri";
 import { BUSY_RETRY, readHealth } from "./useRulesSetup";
 import { createOwnerRulesFixture, HOSTED_TEAM_STATUS, hostedTeamRules, OWNER_PLAN, OWNER_SKILLS, ownerOffers, ownerOwnChange, teammateReceivedRules } from "../../../../preview/rulesOwnerFixture";
-import type { TeamRulesHostProposal } from "../../../lib/tauri";
+import type { TeamRuleReplace, TeamRulesHostProposal } from "../../../lib/tauri";
 import type { TFunction } from "i18next";
 
 /** Rules the visible tiles hold: each tile's own count, pages included (UX-SKILL-55). */
@@ -1153,7 +1153,7 @@ describe("UX-RULE-SHARE-1, UX-RULE-SHARE-2: the team owner shares a rule from it
   /** The owner's own Delegation tile, and the team's tile of that name. */
   const OWN_DELEGATION = /^Delegation(?!.*Team:)/;
   const TEAM_DELEGATION = /^Delegation.*Fixture team/;
-  const hosting = (pages: { space: string; markdown: string; head?: string; unreadable?: boolean }[], answer: (command: string, args?: Record<string, unknown>) => unknown = () => undefined, status: object = HOST): Fixture => {
+  const hosting = (pages: { space: string; markdown: string; head?: string; unreadable?: boolean; replacing?: TeamRuleReplace[] }[], answer: (command: string, args?: Record<string, unknown>) => unknown = () => undefined, status: object = HOST): Fixture => {
     const owner = createOwnerRulesFixture();
     const scopes = pages.map((scope) => ({ ...scope, head: scope.head ?? null }));
     return (command, args, clear) => {
@@ -1393,10 +1393,13 @@ describe("UX-RULE-SHARE-1, UX-RULE-SHARE-2: the team owner shares a rule from it
     expect(within(section).queryByRole("button", { name: /^Shared practice/ })).toBeNull();
   });
 
-  it("UX-RULE-SHARE-2: a team rule with the same heading but other text is not marked shared, and sharing again asks to replace it and updates it with no Undo", async () => {
+  it("UX-RULE-SHARE-1, UX-RULE-SHARE-2: a team rule with the same heading but other text is not marked shared, and sharing again asks to replace it and updates it with no Undo", async () => {
     const answer = (command: string) => command === "team_rules_share"
       ? { space: "everyone", accepted: true, replaced: true } : undefined;
-    mountTabs(hosting([{ space: "everyone", markdown: "## Delegation\n\n- Cite every source.\n" }], answer));
+    const replacing: TeamRuleReplace[] = [{ heading: "Delegation", text: DELEGATION_TEXT,
+      diff: `--- shared\n+++ shared\n@@ -1,1 +1,8 @@\n-- Cite every source.\n${DELEGATION_TEXT.split("\n").map((line) => `+${line}\n`).join("")}`,
+      undoes: [{ author_name: "Amy", accepted_at: "2025-12-09T12:00:00Z" }] }];
+    mountTabs(hosting([{ space: "everyone", markdown: "## Delegation\n\n- Cite every source.\n", replacing }], answer));
     const section = await rulesTileSection();
     await within(section).findByRole("button", { name: TEAM_DELEGATION });
     expect(tileTags(section)).not.toContain("Also in team rules");
@@ -1410,6 +1413,13 @@ describe("UX-RULE-SHARE-1, UX-RULE-SHARE-2: the team owner shares a rule from it
     // Before anything changes, the dialog says it replaces the team's
     // version and the button says Replace, as the terminal asks "Replace …?".
     expect(within(dialog).getByText("The team’s rules everywhere already have a rule called “Delegation” that says something else. Replace it with your text? This can’t be undone.")).toBeInTheDocument();
+    // It shows what goes from the team's copy and what comes in, and names
+    // the teammate whose accepted change the owner's text drops.
+    expect(within(dialog).getByText(/^This undoes Amy’s change you accepted on Dec (9|10), 2025\.$/u)).toBeInTheDocument();
+    expect(within(dialog).getByText("What changes in the team’s copy")).toBeInTheDocument();
+    expect(within(dialog).getByRole("group", { name: "How to show changes" })).toBeInTheDocument();
+    expect(dialog.querySelector(".rules-setup-diff")).toHaveTextContent("Cite every source.");
+    expect(dialog.querySelector(".rules-setup-diff")).toHaveTextContent("Delegation: rule 8.");
     expect(within(dialog).queryByRole("button", { name: "Share" })).toBeNull();
     expect(mock).not.toHaveBeenCalledWith("team_rules_share", expect.anything());
     await userEvent.click(within(dialog).getByRole("button", { name: "Replace" }));
@@ -1417,6 +1427,26 @@ describe("UX-RULE-SHARE-1, UX-RULE-SHARE-2: the team owner shares a rule from it
     expect(screen.queryByRole("dialog")).toBeNull();
     // Taking it back would not bring the team's earlier text back.
     expect(screen.queryByRole("button", { name: /^Undo/ })).toBeNull();
+  });
+
+  it("UX-RULE-SHARE-1, UX-RULE-SHARE-2: a replace with no accepted change names no one, and one with no read of its change is not offered", async () => {
+    const replacing: TeamRuleReplace[] = [{ heading: "Delegation", text: DELEGATION_TEXT, diff: "--- shared\n+++ shared\n@@ -1,1 +1,1 @@\n-- Cite every source.\n+- Delegation: rule 1.\n" }];
+    mountTabs(hosting([{ space: "everyone", markdown: "## Delegation\n\n- Cite every source.\n", replacing }]));
+    let tab = await openTile(await rulesTileSection(), OWN_DELEGATION);
+    await userEvent.click(within(tab).getByRole("button", { name: "Share with team" }));
+    let dialog = screen.getByRole("dialog");
+    expect(dialog.querySelector(".rules-setup-diff")).toHaveTextContent("Cite every source.");
+    expect(within(dialog).queryByText(/^This undoes/)).toBeNull();
+    expect(within(dialog).getByRole("button", { name: "Replace" })).toBeEnabled();
+    cleanup();
+    mock.mockReset();
+    // The read was made with other text than the tile's: Replace waits.
+    mountTabs(hosting([{ space: "everyone", markdown: "## Delegation\n\n- Cite every source.\n", replacing: [{ ...replacing[0], text: "- Older." }] }]));
+    tab = await openTile(await rulesTileSection(), OWN_DELEGATION);
+    await userEvent.click(within(tab).getByRole("button", { name: "Share with team" }));
+    dialog = screen.getByRole("dialog");
+    expect(within(dialog).getByRole("alert")).toHaveTextContent("Your rule or the team’s copy changed since this opened. Close this and share again to see what changes.");
+    expect(within(dialog).getByRole("button", { name: "Replace" })).toBeDisabled();
   });
 
   it("UX-RULE-SHARE-1: a change applied in Wenlan says what it did to the team's copy", async () => {

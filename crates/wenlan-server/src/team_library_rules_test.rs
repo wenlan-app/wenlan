@@ -914,7 +914,7 @@ impl Host {
     }
 
     fn scope(&self, space: &str) -> Option<wenlan_types::team::TeamRulesSharedScope> {
-        rules::shared_at(self.settings())
+        rules::shared_at(self.settings(), PERSONAL)
             .unwrap()
             .scopes
             .into_iter()
@@ -1057,6 +1057,78 @@ async fn team_rules_share_again_updates_the_team_copy() {
     // A first share is not an update.
     assert!(
         !h.share(rulesync_team::SPACE, "寫作：語氣 & \"quotes\" (v2)")
+            .unwrap()
+            .replaced
+    );
+}
+
+/// Before the owner shares a rule again, the picker's read shows what it
+/// replaces: the team's copy going and the owner's text coming, and the
+/// teammate whose change the owner accepted there and the text would drop.
+/// Text that keeps that change names no one; the same text asks nothing.
+#[tokio::test]
+async fn team_rules_share_again_shows_what_it_replaces() {
+    let h = host().await;
+    h.share(rulesync_team::SPACE, "Writing").unwrap();
+    let amy = h.teammate("Amy", &[]);
+    let library = &h.f.state.library.as_ref().unwrap().library;
+    let reader = library.reader(&amy.member.id, None).unwrap();
+    let amys = format!("{WRITING}- Name the owner of each step.\n");
+    let receipt = rulesync_team::member_offer(
+        h.settings(),
+        &reader,
+        &wenlan_types::team::TeamRulesOffer {
+            space: rulesync_team::SPACE.into(),
+            base: h.head(rulesync_team::SPACE),
+            markdown: amys.clone(),
+            by_ai_tool: false,
+        },
+        wenlan_core::shared_space::version::AuthorKind::Person,
+    )
+    .unwrap();
+    rules::decide_at(h.settings(), &receipt.id, true).unwrap();
+    assert_eq!(h.approved(rulesync_team::SPACE).unwrap(), amys);
+
+    let read = |personal: &str| {
+        rules::shared_at(h.settings(), personal)
+            .unwrap()
+            .scopes
+            .into_iter()
+            .find(|scope| scope.space == rulesync_team::SPACE)
+            .unwrap()
+            .replacing
+    };
+    let replacing = read(EDITED);
+    assert_eq!(replacing.len(), 1, "{replacing:?}");
+    let writing = &replacing[0];
+    assert_eq!(writing.heading, "Writing");
+    assert_eq!(writing.text, seen_text(EDITED, "Writing"));
+    assert!(
+        writing.diff.contains("\n-- Name the owner of each step.\n")
+            && writing.diff.contains("\n+- Keep it shorter still.\n"),
+        "{}",
+        writing.diff
+    );
+    assert_eq!(writing.undoes.len(), 1, "{writing:?}");
+    assert_eq!(writing.undoes[0].author_name.as_deref(), Some("Amy"));
+    assert!(rulesync_team::replace::undone_sentence(&writing.undoes[0])
+        .starts_with("This undoes Amy's change you accepted on "));
+
+    // The owner's text keeps Amy's line: it replaces, and undoes nothing.
+    let keeps = EDITED.replace(
+        "- Keep it shorter still.\n",
+        "- Keep it shorter still.\n- Name the owner of each step.\n",
+    );
+    let replacing = read(&keeps);
+    assert_eq!(replacing.len(), 1, "{replacing:?}");
+    assert!(replacing[0].undoes.is_empty(), "{replacing:?}");
+    // The owner's rule reads as the team's copy: nothing to replace.
+    let same = format!("## Writing\n{}\n", seen_text(&amys, "Writing"));
+    assert!(read(&same).is_empty());
+
+    // The yes goes through as before.
+    assert!(
+        h.share_from(EDITED, rulesync_team::SPACE, "Writing")
             .unwrap()
             .replaced
     );
@@ -1605,7 +1677,7 @@ async fn team_rules_share_names_only_team_spaces() {
     );
 
     h.propose("Roadmap", SPACE_TEXT);
-    let shared = rules::shared_at(h.settings()).unwrap();
+    let shared = rules::shared_at(h.settings(), PERSONAL).unwrap();
     let names: Vec<_> = shared
         .scopes
         .iter()
