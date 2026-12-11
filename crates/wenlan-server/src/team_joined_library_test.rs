@@ -143,6 +143,7 @@ async fn fake_team(
             has_write_grant: None,
             team: Some(fake.team.clone()),
             role: TeamRole::Member,
+            admin: false,
             signed_in_with: None,
             accounts: Vec::new(),
         })
@@ -247,6 +248,7 @@ fn remember(url: &str, team: TeamInfo) {
             has_write_grant: None,
             team: Some(team),
             role: TeamRole::Member,
+            admin: false,
             signed_in_with: None,
             accounts: Vec::new(),
         },

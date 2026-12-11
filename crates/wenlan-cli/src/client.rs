@@ -1952,6 +1952,55 @@ impl WenlanClient {
         resp.json().await.context("parsing the team response")
     }
 
+    /// [`Self::team_call`] as the person: the owner's member management on
+    /// this computer answers only them (an AI tool is refused). Refused here
+    /// first for a command that named an AI tool or runs in an AI session.
+    /// The daemon believes the mark only next to the person key, which goes
+    /// only to a daemon on this computer ([`Self::person_key`]).
+    async fn team_call_as_person<T: serde::de::DeserializeOwned>(
+        &self,
+        method: reqwest::Method,
+        url: String,
+        body: Option<serde_json::Value>,
+    ) -> Result<T> {
+        anyhow::ensure!(
+            !self.names_an_agent() && self.session().is_none(),
+            ONLY_YOU_MANAGE_THE_TEAM
+        );
+        let key = self.person_key().await;
+        // A client of its own: no default header may ride along, and the
+        // key never goes through a proxy or a redirect.
+        let mut http = reqwest::Client::builder();
+        if key.is_some() {
+            http = http.no_proxy().redirect(reqwest::redirect::Policy::none());
+        }
+        let http = http.build().context("building Wenlan HTTP client")?;
+        let mut req = http.request(method.clone(), &url).header(
+            wenlan_types::requests::CALLER_HEADER,
+            wenlan_types::requests::PERSON_CALLER_VALUE,
+        );
+        if let Some(key) = &key {
+            req = req.header(wenlan_types::requests::PERSON_KEY_HEADER, key);
+        }
+        if let Some(body) = body {
+            req = req.json(&body);
+        }
+        let resp = self.send(req, &format!("{method} {url} failed")).await?;
+        if key.is_none() && resp.status().is_client_error() {
+            let status = resp.status();
+            let msg = daemon_error_message(&resp.text().await.unwrap_or_default());
+            if msg.starts_with("Only the person") {
+                anyhow::bail!(NO_PERSON_KEY);
+            }
+            if !msg.is_empty() {
+                anyhow::bail!("{msg}");
+            }
+            anyhow::bail!("daemon returned {status} for {url}");
+        }
+        let resp = ensure_team_success(resp, &url).await?;
+        resp.json().await.context("parsing the team response")
+    }
+
     /// `POST /api/team/start`: make this computer a team's server.
     pub async fn team_start(
         &self,
@@ -2057,7 +2106,7 @@ impl WenlanClient {
         req: &wenlan_types::team::TeamAddMemberRequest,
     ) -> Result<wenlan_types::team::TeamMemberKey> {
         let url = self.team_url(&["api", "team", "members"], &[])?;
-        self.team_call(reqwest::Method::POST, url, Some(serde_json::to_value(req)?))
+        self.team_call_as_person(reqwest::Method::POST, url, Some(serde_json::to_value(req)?))
             .await
     }
 
@@ -2068,14 +2117,28 @@ impl WenlanClient {
         req: &wenlan_types::team::TeamUpdateMemberRequest,
     ) -> Result<wenlan_types::team::TeamMember> {
         let url = self.team_url(&["api", "team", "members", id], &[])?;
-        self.team_call(reqwest::Method::PUT, url, Some(serde_json::to_value(req)?))
+        self.team_call_as_person(reqwest::Method::PUT, url, Some(serde_json::to_value(req)?))
+            .await
+    }
+
+    /// `PUT /api/team/members/{id}/admin`: make a member an admin of the
+    /// team, or an ordinary member again. The person's own, after their yes.
+    pub async fn team_set_admin(
+        &self,
+        id: &str,
+        admin: bool,
+    ) -> Result<wenlan_types::team::TeamMember> {
+        let url = self.team_url(&["api", "team", "members", id, "admin"], &[])?;
+        let body = serde_json::to_value(wenlan_types::team::TeamAdminRequest { admin })?;
+        self.team_call_as_person(reqwest::Method::PUT, url, Some(body))
             .await
     }
 
     /// `DELETE /api/team/members/{id}`: remove a member; their key stops working.
     pub async fn team_remove_member(&self, id: &str) -> Result<wenlan_types::team::TeamMember> {
         let url = self.team_url(&["api", "team", "members", id], &[])?;
-        self.team_call(reqwest::Method::DELETE, url, None).await
+        self.team_call_as_person(reqwest::Method::DELETE, url, None)
+            .await
     }
 
     /// `POST /api/team/members/{id}/key`: a new key for a member.
@@ -2086,7 +2149,8 @@ impl WenlanClient {
     ) -> Result<wenlan_types::team::TeamMemberKey> {
         let query: Vec<(&str, &str)> = server_url.map(|u| ("url", u)).into_iter().collect();
         let url = self.team_url(&["api", "team", "members", id, "key"], &query)?;
-        self.team_call(reqwest::Method::POST, url, None).await
+        self.team_call_as_person(reqwest::Method::POST, url, None)
+            .await
     }
 
     /// `POST /api/team/spaces`: host a Space for the team.
@@ -2561,6 +2625,11 @@ fn validate_personal_rule_id(id: &str) -> Result<()> {
     );
     Ok(())
 }
+
+/// The refusal of the owner's member management to a command that named
+/// an AI tool or runs in an AI session, before the daemon is asked.
+pub(crate) const ONLY_YOU_MANAGE_THE_TEAM: &str = "Only you can change who is on the team and \
+     what they can use. Run this from your own terminal outside an AI session.";
 
 /// A response the daemon answered with a non-success status.
 ///

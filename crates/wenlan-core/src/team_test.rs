@@ -1197,3 +1197,71 @@ fn a_team_started_here_records_its_starter_as_owner() {
     assert_eq!(keyed.id, owner.id);
     assert!(authenticate(&path, &key).unwrap().is_some());
 }
+
+/// The owner makes a member an admin and back (`set_admin`): the flag is
+/// kept in `team.json` only while it is on, never asks for a newer file
+/// format (an older Wenlan reads the file and ignores it, so its admins are
+/// ordinary members there), and reaches the owner's list and the member's
+/// own `/me`. The owner, a removed member and an unknown id are refused.
+#[test]
+fn the_owner_makes_a_member_an_admin_and_takes_it_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(TEAM_FILE);
+    let (owner, _) = owner_key(&path, "Lin").unwrap();
+    let (amy, _) = add_member(&path, "Amy", &[access("Design", TeamAccess::Read)]).unwrap();
+    let (bo, _) = add_member(&path, "Bo", &[]).unwrap();
+    assert!(!amy.admin && !amy.to_wire().admin && !amy.me(&[]).admin);
+    assert!(!std::fs::read_to_string(&path).unwrap().contains("admin"));
+
+    let made = set_admin(&path, &amy.id, true).unwrap();
+    assert!(made.is_admin() && made.to_wire().admin && made.me(&[]).admin);
+    // Being an admin opens no Space and changes no role.
+    assert_eq!(made.role, TeamRole::Member);
+    assert_eq!(made.access("Design"), Some(TeamAccess::Read));
+    assert_eq!(made.access("Other"), None);
+    assert_eq!(raw(&path)["format"], 1);
+    assert!(!bak(&path).exists());
+    let listed = read_team(&path).unwrap();
+    let amy_now = listed.members.iter().find(|m| m.id == amy.id).unwrap();
+    assert!(amy_now.admin);
+    assert!(!listed.members.iter().find(|m| m.id == bo.id).unwrap().admin);
+    // On the wire the flag is left out unless it is on.
+    let wire = serde_json::to_value(made.to_wire()).unwrap();
+    assert_eq!(wire["admin"], true);
+    assert!(serde_json::to_value(bo.to_wire())
+        .unwrap()
+        .get("admin")
+        .is_none());
+
+    let back = set_admin(&path, &amy.id, false).unwrap();
+    assert!(!back.is_admin());
+    assert!(!std::fs::read_to_string(&path).unwrap().contains("admin"));
+
+    let said = |result: Result<Member, WenlanError>| match result.unwrap_err() {
+        WenlanError::Validation(text) | WenlanError::NotFound(text) => text,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(
+        said(set_admin(&path, &owner.id, true)),
+        "Lin owns the team already."
+    );
+    assert_eq!(said(set_admin(&path, "nobody", true)), "member nobody");
+    set_admin(&path, &bo.id, true).unwrap();
+    remove_member(&path, &bo.id).unwrap();
+    assert_eq!(
+        said(set_admin(&path, &bo.id, false)),
+        "Bo is no longer on the team."
+    );
+    // A removed member is no admin, whatever the file still says.
+    let gone = member_by_id(&path, &bo.id).unwrap().unwrap();
+    assert!(gone.admin && !gone.is_admin() && !gone.to_wire().admin);
+    // A guest given only some Spaces is never an admin.
+    let (guest, _) =
+        add_member_with_scope(&path, "Gil", &[access("Design", TeamAccess::Read)], true).unwrap();
+    assert!(said(set_admin(&path, &guest.id, true)).contains("guest with only some Spaces"));
+    assert!(!member_by_id(&path, &guest.id).unwrap().unwrap().admin);
+    // A file an older Wenlan wrote has no flag: nobody there is an admin.
+    let old = r#"{"format":1,"id":"t","members":[{"id":"a","name":"Amy","key_sha256":"00","spaces":{},"added_at":"2026-01-01T00:00:00Z"}]}"#;
+    std::fs::write(&path, old).unwrap();
+    assert!(!read_team(&path).unwrap().members[0].is_admin());
+}

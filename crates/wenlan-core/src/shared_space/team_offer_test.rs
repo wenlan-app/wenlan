@@ -30,6 +30,7 @@ fn me() -> TeamMe {
             name: Some("Acme".into()),
         }),
         role: TeamRole::Member,
+        admin: false,
         signed_in_with: None,
         accounts: Vec::new(),
     }

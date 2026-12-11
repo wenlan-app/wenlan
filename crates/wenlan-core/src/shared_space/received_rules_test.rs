@@ -23,6 +23,7 @@ fn me(member_id: &str) -> TeamMe {
             name: Some("Fixture team".into()),
         }),
         role: TeamRole::Member,
+        admin: false,
         signed_in_with: None,
         accounts: Vec::new(),
     }

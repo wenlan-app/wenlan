@@ -30,8 +30,13 @@ pub(crate) enum Action {
     Read,
     /// Change a Space's pages.
     Write,
-    /// Manage the team itself: members, invites, hosted Spaces.
+    /// Manage the team itself: members, invites, hosted Spaces, admins.
     Manage,
+    /// Govern the team's Rules: accept offered changes and lock safety or
+    /// permission rules, on the pages the member can read. The owner and
+    /// admins. Asked by the admin routes that come next.
+    #[cfg_attr(not(test), allow(dead_code))]
+    Govern,
 }
 
 impl Action {
@@ -40,6 +45,7 @@ impl Action {
             Action::Read => "read",
             Action::Write => "write",
             Action::Manage => "manage",
+            Action::Govern => "govern",
         }
     }
 }
@@ -113,7 +119,7 @@ fn grants(member: &Member) -> (BTreeSet<String>, BTreeSet<String>) {
 }
 
 /// Whether `member` may do `action`: on the Space `space` (read, write),
-/// or on the team (manage). `hosted` says whether this server hosts
+/// or on the team (manage, govern). `hosted` says whether this server hosts
 /// `space`. Anything that cannot be asked answers no.
 pub(crate) fn allowed(member: &Member, action: Action, space: Option<&str>, hosted: bool) -> bool {
     ask(member, action, space, hosted).unwrap_or(false)
@@ -129,6 +135,10 @@ fn ask(member: &Member, action: Action, space: Option<&str>, hosted: bool) -> Op
             (
                 "owner".to_string(),
                 RestrictedExpression::new_bool(member.role == TeamRole::Owner),
+            ),
+            (
+                "admin".to_string(),
+                RestrictedExpression::new_bool(member.is_admin()),
             ),
             (
                 "active".to_string(),
@@ -155,7 +165,7 @@ fn ask(member: &Member, action: Action, space: Option<&str>, hosted: bool) -> Op
         }
     }
     let resource = match action {
-        Action::Manage => {
+        Action::Manage | Action::Govern => {
             let team = uid("Wenlan::Team", "team")?;
             entities.push(Entity::new_no_attrs(team.clone(), HashSet::new()));
             team

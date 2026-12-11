@@ -60,6 +60,7 @@ fn receive_from(
             name: Some(format!("Fixture {team_id}")),
         }),
         role: TeamRole::Member,
+        admin: false,
         signed_in_with: None,
         accounts: Vec::new(),
     };
