@@ -540,3 +540,39 @@ fn ux_skill_46_a_new_skill_wenlan_does_not_take_in_is_settled_once() {
     f.sync_with("");
     assert_eq!(new_tool_skills(&f.setup.data).unwrap().len(), 1);
 }
+
+/// A copy whose folder is back but without its main file is not one the
+/// person removed: the mark goes, and the tile says the main file is
+/// missing, with what to do.
+#[test]
+fn ux_skill_46_a_folder_back_without_its_main_file_says_so_not_removed() {
+    let f = Fixture::new();
+    for copy in [".agents/skills/cite", ".claude/skills/cite"] {
+        fs::create_dir_all(f.setup.home.join(copy)).unwrap();
+        f.write(&format!("{copy}/SKILL.md"), CITE);
+    }
+    f.adopt_from_plan();
+    auto_share(&f);
+    fs::remove_dir_all(f.setup.home.join(".claude/skills/cite")).unwrap();
+    f.sync_with("");
+    assert_eq!(
+        reasons(&f)["cite"].as_deref(),
+        Some("Not in Claude Code because you removed it there.")
+    );
+    fs::create_dir_all(f.setup.home.join(".claude/skills/cite")).unwrap();
+    f.sync_with("");
+    assert!(
+        crate::rulesync_registry::removed_by_hand_folders(&f.setup.data)
+            .unwrap()
+            .is_empty()
+    );
+    let row = summaries(&f)
+        .into_iter()
+        .find(|row| row.name == "cite")
+        .unwrap();
+    assert!(row.left_out.is_empty(), "{row:?}");
+    assert_eq!(
+        row.reason.as_deref(),
+        Some("Not in every tool because the copy in Claude Code is missing its main file. Copy that file back from another tool's copy, then sync your tools.")
+    );
+}
