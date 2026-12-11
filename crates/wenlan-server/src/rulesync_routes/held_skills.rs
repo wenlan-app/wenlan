@@ -831,12 +831,23 @@ pub(super) fn stated_reasons(
     manifest: &super::Manifest,
     summaries: &mut [HeldSkillSummary],
 ) {
+    // A skill the person kept for one tool from its card: that choice is
+    // why it is there, whatever a share said since.
+    let kept_for = crate::rulesync_registry::kept_for_tools_only(data).unwrap_or_default();
     for summary in summaries {
         if manifest.skill_keep_only.contains(&summary.name) {
             summary.reason = summary
                 .only_tool
                 .as_ref()
                 .map(|tool| format!("You chose to keep this skill only in {tool}."));
+        } else if let Some(tools) = kept_for.get(&summary.name).filter(|_| !summary.shared) {
+            let names: Vec<&str> = tools.iter().map(|tool| tool.display_name()).collect();
+            let tools = match names.as_slice() {
+                [] => continue,
+                [one] => (*one).to_owned(),
+                [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+            };
+            summary.reason = Some(format!("You chose to keep this skill only in {tools}."));
         } else if summary.shared {
             // In every tool: a reason saved before it got there (a saved
             // skill of that name copied it, say) is stale.

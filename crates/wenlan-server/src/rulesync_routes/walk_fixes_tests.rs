@@ -129,3 +129,75 @@ fn ux_skill_42_an_auto_shared_skill_is_one_shared_entry_with_every_tool() {
     let again = f.setup.load().unwrap().unwrap();
     assert_eq!(again.master.skills, manifest.master.skills);
 }
+
+/// The tile reason of every held skill, as the Skills list states it.
+fn reasons(f: &Fixture) -> std::collections::BTreeMap<String, Option<String>> {
+    use super::held_skills::{held_skills, place_on_disk, stated_reasons};
+    let manifest = f.setup.load().unwrap().unwrap();
+    let skills = held_skills(
+        &manifest.master.skills,
+        Vec::new(),
+        Default::default(),
+        &Default::default(),
+    );
+    let mut summaries: Vec<_> = skills.iter().map(|skill| skill.summary.clone()).collect();
+    let managed: Vec<&str> = f.setup.enrolled_target_ids().unwrap().into_iter().collect();
+    place_on_disk(
+        &f.setup.home,
+        &managed,
+        &manifest.master.skills,
+        &mut summaries,
+    );
+    stated_reasons(&f.setup.home, &f.setup.data, &manifest, &mut summaries);
+    summaries
+        .into_iter()
+        .map(|summary| (summary.name, summary.reason))
+        .collect()
+}
+
+/// A skill the person kept in one tool from its card says so, not that
+/// another tool has its own copy, and no share moves it.
+#[test]
+fn ux_skill_42_a_skill_kept_in_one_tool_says_the_person_kept_it_there() {
+    use wenlan_types::rulesync_skill::{SavedSkillScope, SavedSkillTool};
+    let f = Fixture::new();
+    fs::create_dir_all(f.setup.home.join(".cursor")).unwrap();
+    fs::create_dir_all(f.setup.home.join(".claude/skills/ship")).unwrap();
+    f.write(".claude/skills/ship/SKILL.md", CITE);
+    f.adopt_from_plan();
+    crate::rulesync_registry::keep_for_test(
+        &f.setup,
+        "ship",
+        SavedSkillScope::Tool {
+            tool: SavedSkillTool::ClaudeCode,
+        },
+        std::collections::BTreeMap::from([("SKILL.md".into(), CITE.as_bytes().to_vec())]),
+    )
+    .unwrap();
+    let mut manifest = f.setup.load().unwrap().unwrap();
+    manifest.skill_share_reasons.insert(
+        "ship".into(),
+        "Wenlan left this skill where it is because another tool has its own copy.".into(),
+    );
+    f.setup.save(&manifest).unwrap();
+    auto_share(&f);
+    assert!(!f.setup.home.join(".cursor/skills/ship").exists());
+    assert_eq!(
+        reasons(&f)["ship"].as_deref(),
+        Some("You chose to keep this skill only in Claude Code.")
+    );
+    // Use in all tools still gives it to every tool.
+    let (result, elsewhere) = crate::rulesync_registry::share_tool_skills(
+        &f.setup,
+        vec!["ship".into()],
+        fixture_skill_renderer,
+    );
+    let (result, _) = crate::rulesync_routes::share_held_skills(
+        &f.setup,
+        result,
+        elsewhere,
+        &fixture_skill_renderer,
+    );
+    assert_eq!(result.imported, ["ship"], "{result:?}");
+    assert!(f.setup.home.join(".cursor/skills/ship/SKILL.md").exists());
+}

@@ -2834,6 +2834,22 @@ pub(crate) fn kept_skill_names(data: &Path) -> Result<BTreeSet<String>> {
     Ok(SkillStore::open(data)?.state.kept.into_keys().collect())
 }
 
+/// The skills the person kept for some tools only ("Keep only" on a new
+/// skill's card): the tools each is kept for. A skill kept for every tool
+/// is not listed.
+pub(crate) fn kept_for_tools_only(data: &Path) -> Result<BTreeMap<String, Vec<SavedSkillTool>>> {
+    if !data.try_exists()? {
+        return Ok(BTreeMap::new());
+    }
+    Ok(SkillStore::open(data)?
+        .state
+        .kept
+        .into_iter()
+        .filter(|(_, variants)| variants.shared.is_none() && !variants.tools.is_empty())
+        .map(|(name, variants)| (name, variants.tools.into_keys().collect()))
+        .collect())
+}
+
 /// The skills the person saved and accepted, for `read_skill`: the shared
 /// copy when there is one, otherwise the first tool's copy. Proposals are
 /// never included.

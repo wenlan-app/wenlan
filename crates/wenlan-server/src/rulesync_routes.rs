@@ -2354,6 +2354,8 @@ fn unreasoned_unshared_skill_names_in(setup: &Setup) -> Result<(Vec<String>, BTr
         return Ok((Vec::new(), BTreeSet::new()));
     };
     let enrolled = setup.enrolled_target_ids()?;
+    // A skill the person kept for one tool from its card stays there.
+    let kept_for = rulesync_registry::kept_for_tools_only(&setup.data)?;
     let names = if enrolled.len() < 2 {
         Vec::new()
     } else {
@@ -2380,6 +2382,7 @@ fn unreasoned_unshared_skill_names_in(setup: &Setup) -> Result<(Vec<String>, BTr
                     && (entries.len() == 1 || lacking);
                 (one_tool || entries.iter().any(|skill| skill.shared) && lacking)
                     && !manifest.skill_keep_only.contains(*name)
+                    && !kept_for.contains_key(*name)
                     && !manifest.skill_share_reasons.contains_key(*name)
                     && entries.iter().any(|skill| {
                         skill
@@ -2414,8 +2417,30 @@ fn share_held_skills(
     render: &impl Fn(&str, &SkillPackages) -> Result<SkillFiles>,
 ) -> (wenlan_types::skill_registry::SkillImportResult, Vec<String>) {
     let kept = rulesync_registry::kept_skill_names(&setup.data).unwrap_or_default();
+    let kept_for = rulesync_registry::kept_for_tools_only(&setup.data).unwrap_or_default();
+    let held: BTreeSet<String> = setup
+        .load_if_present()
+        .ok()
+        .flatten()
+        .map(|manifest| {
+            manifest
+                .master
+                .skills
+                .into_iter()
+                .map(|skill| skill.name)
+                .collect()
+        })
+        .unwrap_or_default();
     let mut elsewhere = Vec::new();
     for name in names {
+        // The person kept a skill the setup holds in one tool from its card,
+        // and now wants it in all: that choice no longer holds it back.
+        if kept_for.contains_key(&name) && held.contains(&name) {
+            if let Err(error) = rulesync_registry::remove_saved_source_in(setup, &name) {
+                result.failed.push((name, format!("{error:#}")));
+                continue;
+            }
+        }
         match setup.share_one_skill(&name, render) {
             Ok(true) => result.imported.push(name),
             Ok(false) if kept.contains(&name) => result.failed.push((
