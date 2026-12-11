@@ -885,7 +885,7 @@ pub enum RulesSetupCmd {
         #[arg(long, conflicts_with = "dry_run")]
         confirm: Option<String>,
     },
-    /// Undo the portable rules moved by Bring in, while that Undo is still available.
+    /// Undo the rules moved by Bring in, while that Undo is still available.
     UndoBringIn {
         /// The Undo id printed after Bring in.
         id: String,
@@ -1171,7 +1171,7 @@ async fn run_inner(
             WenlanClient::for_local_rules_with_identity(agent_name, session.session.as_ref())?;
         let undone = client.undo_bring_in(id).await?;
         return show(format, quiet, &undone, |_| {
-            "Put the portable rules back where they were before Bring in.\n".to_owned()
+            "Put the rules back where they were before Bring in.\n".to_owned()
         });
     }
 

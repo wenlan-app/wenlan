@@ -747,6 +747,18 @@ Options:
 - `--dry-run`: Preview the changes, or list the installed files while offline.
 - `--confirm <CONFIRM>`: Confirm the plan shown to the person.
 
+#### `wenlan rules undo-bring-in`
+
+Undo the rules moved by Bring in, while that Undo is still available.
+
+```text
+wenlan rules undo-bring-in [OPTIONS] <ID>
+```
+
+Arguments:
+
+- `<ID>`: The Undo id printed after Bring in.
+
 #### `wenlan rules share`
 
 Share your rule lines, skills, commands, subagents, MCP servers and hooks with every managed tool that supports them.
@@ -1543,6 +1555,34 @@ List the skills Wenlan holds (what an AI tool gets from list_skills).
 ```text
 wenlan skills list [OPTIONS]
 ```
+
+Options:
+
+- `--json`: Print registry fields and current delivery details as JSON.
+
+#### `wenlan skills undo-share`
+
+Undo a recent share and keep the skill in its original tool only.
+
+```text
+wenlan skills undo-share [OPTIONS] <NAME>
+```
+
+Arguments:
+
+- `<NAME>`: Name shown by `wenlan skills list`.
+
+#### `wenlan skills share`
+
+Share a held skill with every managed AI tool.
+
+```text
+wenlan skills share [OPTIONS] <NAME>
+```
+
+Arguments:
+
+- `<NAME>`: Name shown by `wenlan skills list`.
 
 #### `wenlan skills search`
 
