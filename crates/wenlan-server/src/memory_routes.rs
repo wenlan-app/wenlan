@@ -2636,8 +2636,10 @@ pub async fn handle_update_memory(
         let s = state.read().await;
         s.db.clone().ok_or(ServerError::DbNotInitialized)?
     };
+    // An AI tool changes nothing on a held memory, not its words either:
+    // the person chooses between the two versions as they stand.
+    refuse_ai_deciding_hold(&db, &headers, &id).await?;
     if req.confirmed == Some(true) {
-        refuse_ai_deciding_hold(&db, &headers, &id).await?;
         refuse_ai_confirming_working_memory(&db, &headers, &id).await?;
     }
     let preference_before = crate::skill_grow::is_person_preference(&db, &id).await;

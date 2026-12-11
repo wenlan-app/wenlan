@@ -2287,14 +2287,14 @@ async fn the_persons_own_correction_settles_a_hold_and_a_tools_does_not() {
     };
     let mut tool = axum::http::HeaderMap::new();
     tool.insert("x-agent-name", "codex".parse().unwrap());
-    let _edited = crate::memory_routes::handle_update_memory(
+    let refused = crate::memory_routes::handle_update_memory(
         axum::extract::State(state.clone()),
         tool,
         axum::extract::Path("mem_release".into()),
         axum::Json(edit("Releases are manual now.")),
     )
-    .await
-    .unwrap();
+    .await;
+    assert!(refused.is_err(), "a tool changes nothing on a held memory");
     assert!(held().await, "a tool's edit never settles a hold");
     let mut person = axum::http::HeaderMap::new();
     person.insert(
@@ -3251,9 +3251,7 @@ async fn ux_mem_7_prompt_decides_only_the_hold_it_showed() {
     .await
     .is_err());
     // Ordinary update and forget cannot be used as shortcuts to a decision.
-    let edit =
-        serde_json::from_value(serde_json::json!({"confirmed": true, "content": "not chosen"}))
-            .unwrap();
+    let edit = serde_json::from_value(serde_json::json!({"content": "not chosen"})).unwrap();
     assert!(crate::memory_routes::handle_update_memory(
         state.clone(),
         headers.clone(),
