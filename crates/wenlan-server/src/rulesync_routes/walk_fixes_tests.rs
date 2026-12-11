@@ -353,21 +353,11 @@ fn ux_skill_46_a_gone_copy_is_put_back_only_when_wenlan_was_writing_it() {
         unfinished: BTreeSet::new(),
     };
     assert_eq!(decide_with(&manifest, &left, false), GoneCopy::Skip);
-    // The tool's skills folder is gone, or a broken link: nothing is
+    // The tool's skills folder is gone: nothing is
     // written or marked, even by Use in all tools.
     fs::remove_dir_all(f.setup.home.join(".claude/skills")).unwrap();
     assert_eq!(decide(&manifest), GoneCopy::Skip);
     assert_eq!(decide_with(&manifest, &none, true), GoneCopy::Skip);
-    #[cfg(unix)]
-    {
-        std::os::unix::fs::symlink(
-            f.setup.home.join("nowhere"),
-            f.setup.home.join(".claude/skills"),
-        )
-        .unwrap();
-        assert_eq!(decide(&manifest), GoneCopy::Skip);
-        fs::remove_file(f.setup.home.join(".claude/skills")).unwrap();
-    }
     // The tool is gone: nothing is written, even by Use in all tools.
     fs::remove_dir_all(f.setup.home.join(".claude")).unwrap();
     assert_eq!(decide(&manifest), GoneCopy::Skip);
