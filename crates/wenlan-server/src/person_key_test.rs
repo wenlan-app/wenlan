@@ -901,6 +901,41 @@ async fn team_rules_routes_refuse_an_ai_tool() {
             "{identity}: {answer}"
         );
     }
+    // So is an offer of a change to a team skill (UX-SKILL-SHARE-4): on the
+    // computer that hosts the team, every caller is told to share here.
+    for identity in ["person", "agent", "ai-tool"] {
+        let request = HttpRequest::builder()
+            .method("POST")
+            .uri("/api/team/skills/offer")
+            .header("content-type", "application/json");
+        let request = match identity {
+            "person" => request
+                .header(CALLER_HEADER, PERSON_CALLER_VALUE)
+                .header(PERSON_KEY_HEADER, test_key()),
+            "agent" => request.header("x-agent-name", "codex"),
+            _ => request.header(CALLER_HEADER, wenlan_types::requests::MCP_CALLER_VALUE),
+        };
+        let request = request
+            .body(Body::from(
+                r#"{"name":"ship","files":[{"path":"SKILL.md","text":"---\nname: ship\ndescription: Ship it.\n---\nGo.\n"}]}"#,
+            ))
+            .unwrap();
+        let response = app.clone().oneshot(request).await.unwrap();
+        assert_eq!(
+            response.status(),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "{identity}"
+        );
+        let bytes = axum::body::to_bytes(response.into_body(), 65536)
+            .await
+            .unwrap();
+        let answer: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(
+            refusal(&answer),
+            wenlan_types::team::team_choice::SKILL_OFFER_ON_THE_HOST,
+            "{identity}: {answer}"
+        );
+    }
     for (method, path, body) in [
         ("GET", "/api/team/rules/received", ""),
         ("PUT", "/api/team/rules/everywhere", r#"{"on":false}"#),
@@ -922,6 +957,11 @@ async fn team_rules_routes_refuse_an_ai_tool() {
             r#"{"name":"ship","space":"everyone"}"#,
         ),
         ("POST", "/api/team/skills/unshare", r#"{"name":"ship"}"#),
+        (
+            "POST",
+            "/api/team/skills/offers/abc/decision",
+            r#"{"accept":true}"#,
+        ),
         ("POST", "/api/team/rules/proposals", "{}"),
         (
             "POST",

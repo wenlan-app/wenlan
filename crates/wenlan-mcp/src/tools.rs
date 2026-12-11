@@ -341,6 +341,7 @@ pub const DAILY_TOOL_NAMES: &[&str] = &[
     "propose_personal_rules",
     "ask_to_sync_rules",
     "offer_team_rule_change",
+    "offer_team_skill_change",
     "report_space_rule_use",
     "add_rule",
     "remove_rule",
@@ -494,9 +495,10 @@ const OWNER_ONLY_WEB_TOOL_NAMES: &[&str] = &[
 /// then by the read-when-needed layer in the two personal-rules tools (268),
 /// then by `read_skill`'s (232),
 /// then by `ask_to_sync_rules`'s (165) and `answer_rule_plan`'s (68),
-/// then by `offer_team_rule_change`'s (403).
+/// then by `offer_team_rule_change`'s (403),
+/// then by `offer_team_skill_change`'s (363).
 #[cfg(test)]
-const DESCRIPTION_BUDGET_CHARS: usize = 24361;
+const DESCRIPTION_BUDGET_CHARS: usize = 24724;
 const QUERY_ONLY_REFUSAL_MESSAGE: &str =
     "This tool is not available in the query-only profile. Allowed tools: brief, recall, get_page_sources, read_space_rules.";
 const WEB_WRITE_REFUSAL_MESSAGE: &str =
@@ -7891,6 +7893,9 @@ pub use rule_answer_tool::{AnswerRulePlanParams, AskToSyncRulesParams};
 #[path = "team_rule_offer_tool.rs"]
 mod team_rule_offer_tool;
 pub use team_rule_offer_tool::OfferTeamRuleChangeParams;
+#[path = "team_skill_offer_tool.rs"]
+mod team_skill_offer_tool;
+pub use team_skill_offer_tool::OfferTeamSkillChangeParams;
 #[path = "held_skill_tool.rs"]
 mod held_skill_tool;
 pub use held_skill_tool::ReadSkillParams;
@@ -9156,6 +9161,22 @@ impl WenlanMcpServer {
         self.offer_team_rule_change_impl(params).await
     }
     #[tool(
+        description = "Offer the team's owner a change to a skill the team shares. Change the team's copy in your skills folder and send only its name, or send every file of the changed skill. It goes as the person's AI tool and changes nothing until the owner accepts. If the team's copy changed meanwhile, the reply carries it: make the change on it and offer again. Local stdio only.",
+        annotations(
+            title = "Offer a team skill change",
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = true
+        )
+    )]
+    async fn offer_team_skill_change(
+        &self,
+        Parameters(params): Parameters<OfferTeamSkillChangeParams>,
+    ) -> Result<CallToolResult, McpError> {
+        self.offer_team_skill_change_impl(params).await
+    }
+    #[tool(
         description = "Ask the person, in this app, whether to send the rules from their pages to their AI tools and keep them in sync. Only the person answers; you cannot answer for them.",
         annotations(
             title = "Ask to sync rules",
@@ -9481,8 +9502,10 @@ const LOCAL_ONLY_TOOL_NAMES: &[&str] = &[
     // computer's Wenlan.
     "ask_to_sync_rules",
     "answer_rule_plan",
-    // An offer to a team's rules, sent with this computer's member key.
+    // An offer to a team's rules or skills, sent with this computer's
+    // member key.
     "offer_team_rule_change",
+    "offer_team_skill_change",
     // The person's own skills folders, and a search this computer makes.
     "list_skills",
     "search_skills",
@@ -19391,6 +19414,7 @@ mod tests {
             ("ask_to_sync_rules", (false, false, false)),
             ("answer_rule_plan", (false, false, false)),
             ("offer_team_rule_change", (false, false, true)),
+            ("offer_team_skill_change", (false, false, true)),
             ("add_rule", (false, false, false)),
             ("remove_rule", (false, true, false)),
             ("list_skills", (true, false, false)),
@@ -19835,6 +19859,7 @@ mod tests {
             "ask_to_sync_rules",
             "answer_rule_plan",
             "offer_team_rule_change",
+            "offer_team_skill_change",
             "propose_research_dispute",
             "read_research_dispute",
             "recall",
@@ -19964,6 +19989,10 @@ mod rules_tool_tests;
 #[cfg(test)]
 #[path = "team_rule_offer_tool_tests.rs"]
 mod team_rule_offer_tool_tests;
+
+#[cfg(test)]
+#[path = "team_skill_offer_tool_tests.rs"]
+mod team_skill_offer_tool_tests;
 
 #[cfg(test)]
 #[path = "theme_tool_tests.rs"]

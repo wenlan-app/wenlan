@@ -361,6 +361,8 @@ member_bodies!(
     wenlan_types::team::TeamMemberRules,
     wenlan_types::team::TeamRulesOfferReceipt,
     wenlan_types::team::TeamRulesOfferRefusal,
+    wenlan_types::team::TeamSkillOfferReceipt,
+    wenlan_types::team::TeamSkillOfferRefusal,
 );
 
 trait ForwardedReply: IntoResponse {

@@ -134,6 +134,15 @@ pub(crate) fn register(router: TrackedRouter<SharedState>) -> TrackedRouter<Shar
         .route("/api/team/skills/shared", get(skills::shared))
         .route("/api/team/skills/share", post(skills::share))
         .route("/api/team/skills/unshare", post(skills::unshare))
+        .route("/api/team/skills/offer", post(skills::offer))
+        .route(
+            "/api/team/skills/offer/{id}/withdraw",
+            post(skills::withdraw_offer),
+        )
+        .route(
+            "/api/team/skills/offers/{id}/decision",
+            post(skills::decide),
+        )
         .route("/api/team/rules/offer", post(rules::offer))
         .route(
             "/api/team/rules/offer/{id}/withdraw",
@@ -2797,22 +2806,26 @@ const ROUTE_TABLE: &[(RouteClass, [bool; 3])] = &[
 ];
 
 /// The one library write a member's own key may make: offering a change to
-/// the team's Rules, or taking back their own offer. An offer changes
-/// nothing until the owner accepts it as a person. Tool keys never reach
-/// the library ([`ROUTE_TABLE`]); every other library write needs a person
-/// session.
+/// the team's Rules or to a skill the owner shares, or taking back their
+/// own offer. An offer changes nothing until the owner accepts it as a
+/// person. Tool keys never reach the library ([`ROUTE_TABLE`]); every other
+/// library write needs a person session.
 fn member_key_may_offer(kind: team::CredentialKind, method: &Method, path: &str) -> bool {
-    const OFFERS: &str = "/team/v1/library/rules/offers";
+    const OFFERS: [&str; 2] = [
+        "/team/v1/library/rules/offers",
+        "/team/v1/library/skills/offers",
+    ];
     if kind != team::CredentialKind::LegacyKey || *method != Method::POST {
         return false;
     }
-    if path == OFFERS {
-        return true;
-    }
-    path.strip_prefix(OFFERS)
-        .and_then(|rest| rest.strip_prefix('/'))
-        .and_then(|rest| rest.strip_suffix("/withdraw"))
-        .is_some_and(|id| !id.is_empty() && !id.contains('/'))
+    OFFERS.iter().any(|offers| {
+        path == *offers
+            || path
+                .strip_prefix(offers)
+                .and_then(|rest| rest.strip_prefix('/'))
+                .and_then(|rest| rest.strip_suffix("/withdraw"))
+                .is_some_and(|id| !id.is_empty() && !id.contains('/'))
+    })
 }
 
 fn credential_may_reach(kind: team::CredentialKind, path: &str) -> bool {

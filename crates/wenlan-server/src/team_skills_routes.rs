@@ -10,11 +10,18 @@ use std::path::Path as FilePath;
 
 use axum::http::{HeaderMap, StatusCode};
 use axum::Json;
+use std::collections::BTreeMap;
 use wenlan_core::rulesync_team::skills::{self, SkillShareError};
 use wenlan_core::rulesync_team::{self, ReviewError};
 use wenlan_core::shared_space;
+
+use axum::extract::Path;
+use wenlan_core::error::WenlanError;
+use wenlan_core::rulesync_team::skills::offers;
 use wenlan_types::team::{
-    TeamSkillShareAnswer, TeamSkillShareRequest, TeamSkillsShared, TeamSkillsSharedRow,
+    team_choice, TeamRulesDecisionRequest, TeamRulesOfferWithdrawRequest, TeamSkillOfferAnswer,
+    TeamSkillOfferCode, TeamSkillOfferDecision, TeamSkillOfferRequest, TeamSkillShareAnswer,
+    TeamSkillShareRequest, TeamSkillsShared, TeamSkillsSharedRow,
 };
 
 use super::rules::coded;
@@ -113,9 +120,11 @@ pub(super) fn shared_at(
                     space: skill.space,
                     revision: skill.revision,
                     approved_at: skill.approved_at,
+                    teammate_change: skill.teammate_change,
                 }
             })
             .collect(),
+        offers: offers::host_skill_offers(settings).map_err(review_error)?,
     })
 }
 
@@ -130,11 +139,12 @@ pub(super) fn share_at(
     if !held.skills.contains_key(&request.name) && held.key_like.contains(&request.name) {
         return Err(share_error(skills::key_like_refusal(&request.name, space)));
     }
-    skills::share_skill(
+    skills::share_skill_replacing(
         settings,
         space,
         &request.name,
         held.skills.get(&request.name),
+        request.replace,
     )
     .map(answer)
     .map_err(share_error)
@@ -167,6 +177,124 @@ pub(crate) fn follow_person_edit(name: &str) {
     if let Err(error) = skills::follow_person_edit(&settings, name, held.skills.get(name)) {
         tracing::warn!(%error, "[team skills] the team's copy of an edited skill was not updated");
     }
+}
+
+/// POST /api/team/skills/offers/{id}/decision — on the computer that hosts
+/// the team: the person accepts a teammate's offered copy of a shared skill
+/// (it becomes the team's copy) or sets it aside (UX-SKILL-SHARE-4). No AI
+/// tool can decide.
+pub(super) async fn decide(
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Json(request): Json<TeamRulesDecisionRequest>,
+) -> Result<Json<TeamSkillOfferDecision>, ServerError> {
+    share_person(&headers).await?;
+    blocking(move || {
+        offers::host_decide_skill_offer(&shared_space::settings_path(), &id, request.accept)
+            .map_err(share_error)
+    })
+    .await
+    .map(Json)
+}
+
+/// The copy of skill `name` on this computer a teammate offers when they
+/// name no files: their own skill of that name, else the team's copy they
+/// changed in an AI tool's skills folder (one, or several alike).
+fn own_copy(
+    name: &str,
+) -> Result<Result<BTreeMap<String, Vec<u8>>, TeamSkillOfferCode>, ServerError> {
+    let held = held()?;
+    if let Some(own) = held.skills.get(name) {
+        return Ok(Ok(own.files.clone()));
+    }
+    if held.key_like.contains(name) {
+        return Ok(Err(TeamSkillOfferCode::LooksLikeKey));
+    }
+    let mut copies = crate::rulesync_routes::changed_team_skill_copies(name);
+    Ok(match copies.len() {
+        0 => Err(TeamSkillOfferCode::NoCopy),
+        1 => Ok(copies.remove(0)),
+        _ => Err(TeamSkillOfferCode::CopiesDiffer),
+    })
+}
+
+/// POST /api/team/skills/offer — on a teammate's computer: offers the team's
+/// owner a new copy of a skill the team shares, with this computer's member
+/// key (UX-SKILL-SHARE-4). The person or their AI tool may send it: it
+/// changes nothing until the owner accepts, and the owner sees who sent it.
+/// On the computer that hosts the team its skills change there instead.
+pub(super) async fn offer(
+    headers: HeaderMap,
+    Json(request): Json<TeamSkillOfferRequest>,
+) -> Result<Json<TeamSkillOfferAnswer>, ServerError> {
+    let by_ai_tool = crate::rulesync_routes::require_local_person(&headers).is_err();
+    let settings = shared_space::settings_path();
+    // On no team (or only its host) the team's refusal comes first, before
+    // this computer's skills are read for a copy to offer.
+    let team = request.team.clone();
+    let check = settings.clone();
+    if let Err(error) =
+        blocking(move || Ok(shared_space::team_skill_offer_team(&check, team.as_deref()))).await?
+    {
+        return offer_answer(settings, Err(error)).await;
+    }
+    let copy = match request.files {
+        Some(files) => Ok(offers::offered_files(&files)),
+        None => {
+            let name = request.name.clone();
+            blocking(move || own_copy(&name)).await?
+        }
+    };
+    let answer = shared_space::offer_team_skill(
+        &settings,
+        request.team.as_deref(),
+        &request.name,
+        copy,
+        by_ai_tool,
+    )
+    .await;
+    offer_answer(settings, answer).await
+}
+
+/// POST /api/team/skills/offer/{id}/withdraw — on a teammate's computer:
+/// takes back the member's own skill offer that still waits.
+pub(super) async fn withdraw_offer(
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    request: Option<Json<TeamRulesOfferWithdrawRequest>>,
+) -> Result<Json<TeamSkillOfferAnswer>, ServerError> {
+    let by_ai_tool = crate::rulesync_routes::require_local_person(&headers).is_err();
+    let team = request.and_then(|Json(request)| request.team);
+    let settings = shared_space::settings_path();
+    let answer =
+        shared_space::withdraw_team_skill_offer(&settings, team.as_deref(), &id, by_ai_tool).await;
+    offer_answer(settings, answer).await
+}
+
+/// A skill offer's answer; a host on no other team is told its skills
+/// change here.
+async fn offer_answer(
+    settings: std::path::PathBuf,
+    answer: Result<TeamSkillOfferAnswer, WenlanError>,
+) -> Result<Json<TeamSkillOfferAnswer>, ServerError> {
+    let error = match answer {
+        Ok(answer) => return Ok(Json(answer)),
+        Err(error) => error,
+    };
+    let on_no_team = matches!(
+        &error,
+        WenlanError::Validation(reason) if reason == team_choice::ON_NO_TEAM
+    );
+    if on_no_team
+        && tokio::task::spawn_blocking(move || super::rules::hosts_here(&settings))
+            .await
+            .map_err(|error| ServerError::Internal(error.to_string()))?
+    {
+        return Err(ServerError::ValidationError(
+            team_choice::SKILL_OFFER_ON_THE_HOST.into(),
+        ));
+    }
+    Err(ServerError::from(error))
 }
 
 fn answer(shared: skills::SkillShared) -> TeamSkillShareAnswer {

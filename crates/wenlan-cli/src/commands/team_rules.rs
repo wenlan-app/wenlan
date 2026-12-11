@@ -18,7 +18,7 @@ use wenlan_types::team::{
     TeamRulesEverywhereAnswer, TeamRulesHostProposal, TeamRulesOfferAnswer, TeamRulesOfferCode,
     TeamRulesOfferOutcome, TeamRulesOfferState, TeamRulesOwnOffer, TeamRulesPlace,
     TeamRulesReceived, TeamRulesReceivedTeam, TeamRulesRefusal, TeamRulesRepository, TeamSkillHeld,
-    TeamSkillRefusal,
+    TeamSkillOwnOffer, TeamSkillRefusal,
 };
 
 use crate::client::WenlanClient;
@@ -736,6 +736,7 @@ fn describe_received(received: &TeamRulesReceived) -> String {
         }
         out.push_str(&describe_received_skills(team, received.tool_sync_off));
         out.push_str(&describe_own_offers(&team.offers));
+        out.push_str(&describe_own_skill_offers(&team.skill_offers));
         out.push('\n');
     }
     out.push_str(PROJECT_RULES_GO);
@@ -863,6 +864,44 @@ fn describe_own_offers(offers: &[TeamRulesOwnOffer]) -> String {
         )
     }) {
         out.push_str("  Take back one that waits with: wenlan team rules offer --withdraw ID\n");
+    }
+    out
+}
+
+/// The member's own offers to a team's shared skills and where each
+/// stands, with how to take back one that waits (UX-SKILL-SHARE-4).
+/// Nothing when there are none.
+fn describe_own_skill_offers(offers: &[TeamSkillOwnOffer]) -> String {
+    if offers.is_empty() {
+        return String::new();
+    }
+    let mut out = String::from("\n  Your offers to the team's skills:\n");
+    for offer in offers {
+        let place = if offer.space == "everyone" {
+            "Everywhere".to_string()
+        } else {
+            format!("In the project \"{}\"", one_line(&offer.space))
+        };
+        let state = match offer.state {
+            TeamRulesOfferState::Open => "waiting",
+            TeamRulesOfferState::Accepted => "accepted",
+            TeamRulesOfferState::NotNow => "not now",
+            TeamRulesOfferState::Stale => "out of date – offer again",
+        };
+        out.push_str(&format!(
+            "    {}  {}  {place}  {state}  (offered {})\n",
+            one_line(&offer.id),
+            one_line(&offer.name),
+            one_line(&offer.offered_at)
+        ));
+    }
+    if offers.iter().any(|offer| {
+        matches!(
+            offer.state,
+            TeamRulesOfferState::Open | TeamRulesOfferState::Stale
+        )
+    }) {
+        out.push_str("  Take back one that waits with: wenlan team skills offer --withdraw ID\n");
     }
     out
 }
@@ -1716,6 +1755,30 @@ mod share_command_tests {
         person.by_ai_tool = false;
         assert!(describe_offer(&person, Some(&again), false)
             .ends_with("Read the current text with: wenlan team rules received"));
+    }
+
+    /// The member's own skill offers are listed with their name and state,
+    /// and how to take back one that waits (UX-SKILL-SHARE-4).
+    #[test]
+    fn ux_skill_share_4_received_lists_own_skill_offers() {
+        let offer = |state: &str| -> TeamSkillOwnOffer {
+            serde_json::from_value(serde_json::json!(
+                {"id": "o2", "name": "ship", "space": "Roadmap", "offered_at": "t1", "state": state}
+            ))
+            .unwrap()
+        };
+        assert!(describe_own_skill_offers(&[]).is_empty());
+        let said = describe_own_skill_offers(&[offer("not_now")]);
+        assert!(
+            said.contains("o2  ship  In the project \"Roadmap\"  not now"),
+            "{said}"
+        );
+        assert!(!said.contains("Take back"), "{said}");
+        let said = describe_own_skill_offers(&[offer("open")]);
+        assert!(
+            said.contains("wenlan team skills offer --withdraw ID"),
+            "{said}"
+        );
     }
 
     /// "Take back one that waits" is said only when one waits.

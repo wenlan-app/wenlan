@@ -87,6 +87,7 @@ fn receive_from(
         "fixture-key",
         "m1",
         TeamMemberRules {
+            skill_offers: Vec::new(),
             team: "Fixture team".into(),
             etag: format!("{:0>64}", skill_scopes.len()),
             scopes: vec![TeamMemberRulesScope {
@@ -415,6 +416,7 @@ fn ux_skill_share_3_the_tool_scan_leaves_out_only_folders_placed_for_a_team() {
 /// theirs to keep, so the tool scan lists it and Bring in can take it.
 #[test]
 fn ux_skill_share_3_the_tool_scan_lists_a_placed_team_skill_the_person_edited() {
+    // Also UX-SKILL-SHARE-4: that edited copy is the one a teammate offers.
     let fixture = Fixture::new();
     let home = fixture.setup.home.clone();
     let adopted = fixture.adopt_from_plan();
@@ -427,10 +429,20 @@ fn ux_skill_share_3_the_tool_scan_lists_a_placed_team_skill_the_person_edited() 
     let scan = || tool_scan(&fixture, registry.path());
     assert!(!scan().contains(&"ship".to_string()), "{:?}", scan());
 
+    let copies = || {
+        let manifest = fixture.setup.load().unwrap().unwrap();
+        let root = fixture.setup.home_files().unwrap();
+        super::team_skills::changed_team_skill_copies(&root, &manifest, "ship")
+    };
+    assert!(copies().is_empty(), "an unchanged copy is not offered");
     let edited = home.join(".claude/skills/ship/SKILL.md");
     let text = std::fs::read_to_string(&edited).unwrap();
     std::fs::write(&edited, format!("{text}My own step.\n")).unwrap();
     assert!(scan().contains(&"ship".to_string()), "{:?}", scan());
+    // UX-SKILL-SHARE-4: the edited copy is the one a teammate offers.
+    let found = copies();
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(String::from_utf8_lossy(&found[0]["SKILL.md"]).ends_with("My own step.\n"));
     // The next sync keeps the edit and still holds the folder on record;
     // the scan keeps listing it.
     let synced = fixture.sync_generated(&[]);
