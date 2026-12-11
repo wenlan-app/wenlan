@@ -60,6 +60,18 @@ pub struct Seen {
 /// Whether a pass is running now: only one runs at a time.
 static RUNNING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// Reads asked for in the background (start, Follow again) that have not
+/// finished yet, including one waiting for the running pass.
+static ASKED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Whether the tools are being read now, or a read asked for waits for the
+/// one running: the status says so, so a tool followed again shows that it
+/// is being read rather than nothing (UX-MEM-9).
+pub(crate) fn reading_now() -> bool {
+    RUNNING.load(std::sync::atomic::Ordering::SeqCst)
+        || ASKED.load(std::sync::atomic::Ordering::SeqCst) > 0
+}
+
 /// What a pass answers when another one is running. Two passes asked for at
 /// once both wait for the running one, and one of them then loses the race
 /// to start: that is not a failure, the winner reads the tools for both.
@@ -928,6 +940,7 @@ pub async fn handle_status(
             ready,
             import,
             problem,
+            reading: reading_now(),
         },
     ))
 }
@@ -963,7 +976,16 @@ pub async fn handle_run(
 /// then reads the tools again.
 async fn pass_in_background(state: crate::state::SharedState, db: std::sync::Arc<MemoryDB>) {
     let models = crate::things_intake::models(&state).await;
+    struct Asked;
+    impl Drop for Asked {
+        fn drop(&mut self) {
+            ASKED.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+    ASKED.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    let asked = Asked;
     tokio::spawn(async move {
+        let _asked = asked;
         after_the_running_pass().await;
         let seen = match scan_now().await {
             Ok(seen) => seen,

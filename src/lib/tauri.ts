@@ -2805,6 +2805,8 @@ export interface AiMemoryStatus {
   import: AiMemoryFollow | null;
   /** Why following, though on, cannot read the tools now, and what to do. */
   problem?: string;
+  /** The tools are being read now (or right after the read already running). */
+  reading?: boolean;
 }
 
 /** What AI tools remember on this computer, and following, if it is on. */

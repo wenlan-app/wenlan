@@ -2782,6 +2782,104 @@ async fn ux_mem_9_a_pass_that_loses_the_race_to_start_is_quiet() {
     );
 }
 
+/// A tool followed again reads as being read until its read is done, also
+/// while that read waits for a pass already running, so the app keeps the
+/// tool's row ("Codex: reading…") instead of showing nothing (UX-MEM-9).
+#[tokio::test]
+async fn ux_mem_9_a_tool_followed_again_reads_as_reading_until_its_read_ends() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let db = Arc::new(db_with_a_point(dir.path()).await);
+    let state = Arc::new(tokio::sync::RwLock::new(crate::state::ServerState {
+        db: Some(db.clone()),
+        ..Default::default()
+    }));
+    on(&db).await;
+    db.undo_ai_memory_tool(MemoryTool::Codex).await.unwrap();
+    assert!(!super::reading_now());
+    let mut person = axum::http::HeaderMap::new();
+    person.insert(
+        wenlan_types::requests::CALLER_HEADER,
+        wenlan_types::requests::PERSON_CALLER_VALUE.parse().unwrap(),
+    );
+    super::RUNNING.store(true, std::sync::atomic::Ordering::SeqCst);
+    let followed = handle_follow_tool(
+        axum::extract::State(state.clone()),
+        person,
+        axum::Json(wenlan_types::ai_memory_import::AiMemoryToolRequest {
+            tool: "codex".into(),
+        }),
+    )
+    .await
+    .unwrap()
+    .0;
+    assert!(followed.stopped.is_empty());
+    super::RUNNING.store(false, std::sync::atomic::Ordering::SeqCst);
+    assert!(
+        super::reading_now(),
+        "the read asked for still waits for the pass that was running"
+    );
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while super::reading_now() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the read asked for ends"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+}
+
+/// The read after Follow again counts what it brings back as added, so its
+/// counts agree with what the status says came in from that tool. A later
+/// read with nothing new says so on its own (the CLI status tells the last
+/// read apart from what came in).
+#[tokio::test]
+async fn ux_mem_9_the_read_after_follow_again_counts_what_it_brings_back() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let db = db_with_a_point(dir.path()).await;
+    on(&db).await;
+    let notes = lore_notes(MemoryTool::Codex, 2);
+    let keep = keep(&db);
+    follow(
+        &db,
+        Some(Judge::new(false).as_ref()),
+        &keep,
+        seen(notes.clone()),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        db.undo_ai_memory_tool(MemoryTool::Codex).await.unwrap(),
+        Some(2)
+    );
+    db.follow_ai_memory_tool_again(MemoryTool::Codex)
+        .await
+        .unwrap()
+        .unwrap();
+    let back = follow(
+        &db,
+        Some(Judge::new(false).as_ref()),
+        &keep,
+        seen(notes.clone()),
+    )
+    .await
+    .unwrap();
+    let came_in = db.ai_memory_brought_in().await.unwrap();
+    assert_eq!(came_in, vec![("codex".to_string(), 2)]);
+    assert_eq!(back.counts.added, 2, "{:?}", back.counts);
+    assert_eq!(
+        db.ai_memory_import().await.unwrap().unwrap().counts.added,
+        2,
+        "the status shows the same count"
+    );
+    let next = follow(&db, Some(Judge::new(false).as_ref()), &keep, seen(notes))
+        .await
+        .unwrap();
+    assert_eq!(next.counts.added, 0, "a read with nothing new adds nothing");
+    assert_eq!(db.ai_memory_brought_in().await.unwrap(), came_in);
+}
+
 /// Undo per memory is the person forgetting it: the next pass does not
 /// bring it back, it no longer counts as brought in, and turning following
 /// off leaves it for the person to restore.

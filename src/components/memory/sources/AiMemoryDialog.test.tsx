@@ -1,21 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import * as tauri from "../../../lib/tauri";
-import { confirmAction } from "../../../lib/confirmAction";
 import AiMemoryDialog from "./AiMemoryDialog";
 
 vi.mock("../../../lib/tauri");
-vi.mock("../../../lib/confirmAction", () => ({ confirmAction: vi.fn() }));
 
 const counts = { read: 0, sensitive: 0, not_knowledge: 0, already: 0, added: 0, conflicts: 0, undecided: 0, updated: 0, removed: 0, waiting: 0 };
 
-function following(brought_in: { tool: string; memories: number }[], stopped: string[] = []): tauri.AiMemoryStatus {
+function following(brought_in: { tool: string; memories: number }[], stopped: string[] = [], reading = false): tauri.AiMemoryStatus {
   return {
     found: [{ tool: "claude-code", memories: 120 }, { tool: "codex", memories: 40 }],
     ready: true,
     import: { at: 1, last_at: 2, counts, by_tool: [], brought_in, stopped },
+    ...(reading ? { reading } : {}),
   };
 }
 
@@ -26,8 +25,14 @@ function renderDialog() {
 
 beforeEach(() => {
   vi.resetAllMocks();
-  vi.mocked(confirmAction).mockResolvedValue(true);
 });
+
+const UNDO_QUESTION = "Take back what came in from Codex, and stop following Codex? Memories you edited stay, and your other AI tools are still followed.";
+
+/** The question Undo asks, inside the dialog (not a second modal on top). */
+function question() {
+  return screen.getByRole("group", { name: UNDO_QUESTION });
+}
 
 describe("AiMemoryDialog", () => {
   it("UX-MEM-9 tells what came in from each tool, asks once, takes back one tool only and says how many", async () => {
@@ -42,11 +47,9 @@ describe("AiMemoryDialog", () => {
     const undo = screen.getByRole("button", { name: "Undo and stop following Codex" });
     expect(undo).toHaveTextContent("Undo and stop following");
     fireEvent.click(undo);
+    expect(tauri.undoAiMemoryTool).not.toHaveBeenCalled();
+    fireEvent.click(within(question()).getByRole("button", { name: "Undo and stop following" }));
     await vi.waitFor(() => expect(tauri.undoAiMemoryTool).toHaveBeenCalledExactlyOnceWith("codex"));
-    expect(confirmAction).toHaveBeenCalledExactlyOnceWith(
-      "Take back what came in from Codex, and stop following Codex? Memories you edited stay, and your other AI tools are still followed.",
-      { confirm: "Undo and stop following", cancel: "Cancel" },
-    );
     expect(await screen.findByText("Codex: not followed")).toBeInTheDocument();
     expect(screen.getByTestId("ai-memory-took-back")).toHaveTextContent("Took back 3 memories from Codex.");
     expect(screen.queryByText("Codex: 3 brought in")).not.toBeInTheDocument();
@@ -56,10 +59,9 @@ describe("AiMemoryDialog", () => {
 
   it("takes nothing back when the person says no", async () => {
     vi.mocked(tauri.getAiMemoryImport).mockResolvedValue(following([{ tool: "codex", memories: 3 }]));
-    vi.mocked(confirmAction).mockResolvedValue(false);
     renderDialog();
     fireEvent.click(await screen.findByRole("button", { name: "Undo and stop following Codex" }));
-    await vi.waitFor(() => expect(confirmAction).toHaveBeenCalledOnce());
+    fireEvent.click(within(question()).getByRole("button", { name: "Cancel" }));
     expect(tauri.undoAiMemoryTool).not.toHaveBeenCalled();
     expect(screen.queryByTestId("ai-memory-took-back")).not.toBeInTheDocument();
   });
@@ -77,6 +79,63 @@ describe("AiMemoryDialog", () => {
     vi.mocked(tauri.undoAiMemoryTool).mockRejectedValue(new Error("Following AI tools' memory is off."));
     renderDialog();
     fireEvent.click(await screen.findByRole("button", { name: "Undo and stop following Codex" }));
+    fireEvent.click(within(screen.getByRole("group", { name: /Take back what came in from Codex/ })).getByRole("button", { name: "Undo and stop following" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Following AI tools' memory is off.");
+  });
+
+  it("UX-MEM-9 asks inside the dialog: Cancel and Undo never fight over focus, and focus comes back", async () => {
+    const errors: unknown[] = [];
+    const onError = (event: ErrorEvent) => { errors.push(event.error); };
+    window.addEventListener("error", onError);
+    const consoleError = vi.spyOn(console, "error").mockImplementation((...args: unknown[]) => { errors.push(args[0]); });
+    try {
+      vi.mocked(tauri.getAiMemoryImport)
+        .mockResolvedValueOnce(following([{ tool: "codex", memories: 3 }]))
+        .mockResolvedValue(following([], ["codex"]));
+      vi.mocked(tauri.undoAiMemoryTool).mockResolvedValue({ tool: "codex", taken_back: 3, import: null });
+      renderDialog();
+      const undo = await screen.findByRole("button", { name: "Undo and stop following Codex" });
+      undo.focus();
+      fireEvent.click(undo);
+      expect(screen.getAllByRole("dialog")).toHaveLength(1);
+      expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+      expect(within(question()).getByRole("button", { name: "Undo and stop following" })).toHaveFocus();
+      fireEvent.click(within(question()).getByRole("button", { name: "Cancel" }));
+      expect(screen.queryByRole("group", { name: UNDO_QUESTION })).not.toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Undo and stop following Codex" })).toHaveFocus();
+
+      fireEvent.click(screen.getByRole("button", { name: "Undo and stop following Codex" }));
+      fireEvent.click(within(question()).getByRole("button", { name: "Undo and stop following" }));
+      await vi.waitFor(() => expect(tauri.undoAiMemoryTool).toHaveBeenCalledExactlyOnceWith("codex"));
+      expect(await screen.findByTestId("ai-memory-took-back")).toHaveTextContent("Took back 3 memories from Codex.");
+      await vi.waitFor(() => expect(screen.getByRole("button", { name: "Follow again: Codex" })).toHaveFocus());
+      // React's act() reminders are not errors of the page.
+      expect(errors.filter((error) => !String(error).includes("not wrapped in act("))).toEqual([]);
+    } finally {
+      window.removeEventListener("error", onError);
+      consoleError.mockRestore();
+    }
+  });
+
+  it("UX-MEM-9 keeps a tool's row after Follow again: reading, then what came in, never nothing", async () => {
+    vi.mocked(tauri.getAiMemoryImport)
+      .mockResolvedValueOnce(following([{ tool: "claude-code", memories: 12 }], ["codex"]))
+      .mockResolvedValueOnce(following([{ tool: "claude-code", memories: 12 }], [], true))
+      .mockResolvedValue(following([{ tool: "claude-code", memories: 12 }, { tool: "codex", memories: 1 }]));
+    vi.mocked(tauri.followAiMemoryTool).mockResolvedValue(following([{ tool: "claude-code", memories: 12 }]).import!);
+    renderDialog();
+    fireEvent.click(await screen.findByRole("button", { name: "Follow again: Codex" }));
+    expect(await screen.findByText("Codex: reading…")).toBeInTheDocument();
+    expect(screen.queryByText("Codex: not followed")).not.toBeInTheDocument();
+    expect(await screen.findByText("Codex: 1 brought in", {}, { timeout: 5000 })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Undo and stop following Codex" })).toBeInTheDocument();
+  });
+
+  it("UX-MEM-9 a followed tool that brought nothing in says so", async () => {
+    vi.mocked(tauri.getAiMemoryImport).mockResolvedValue(following([{ tool: "claude-code", memories: 12 }]));
+    renderDialog();
+    expect(await screen.findByText("Codex: nothing brought in yet")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Undo and stop following Codex" })).not.toBeInTheDocument();
+    expect(screen.getAllByTestId("ai-memory-brought-in")).toHaveLength(2);
   });
 });

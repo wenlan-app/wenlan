@@ -192,17 +192,46 @@ fn status_text(status: &AiMemoryImportStatus) -> String {
         return out;
     };
     out.push_str("Following what your AI tools remember.\n");
-    for tool in &import.brought_in {
-        if tool.memories == 0 || import.stopped.contains(&tool.tool) {
-            continue;
+    // Every followed tool gets its line, as in the app: what it brought in,
+    // or that it is being read, or that nothing came in yet.
+    let mut followed: Vec<&str> = Vec::new();
+    for tool in status
+        .found
+        .iter()
+        .chain(&import.brought_in)
+        .map(|t| t.tool.as_str())
+    {
+        if !followed.contains(&tool) && !import.stopped.iter().any(|s| s == tool) {
+            followed.push(tool);
         }
-        let _ = writeln!(
-            out,
-            "{} brought in from {}. Undo: `wenlan sources ai-memory undo {}`",
-            memories(tool.memories),
-            tool_name(&tool.tool),
-            tool.tool
-        );
+    }
+    for tool in followed {
+        let n = import
+            .brought_in
+            .iter()
+            .find(|b| b.tool == tool)
+            .map_or(0, |b| b.memories);
+        let _ = if n > 0 {
+            writeln!(
+                out,
+                "{} brought in from {}. Undo: `wenlan sources ai-memory undo {tool}`",
+                memories(n),
+                tool_name(tool),
+            )
+        } else if status.reading {
+            writeln!(out, "{}: reading now.", tool_name(tool))
+        } else {
+            writeln!(out, "{}: nothing brought in yet.", tool_name(tool))
+        };
+    }
+    // The lines above count everything still in Wenlan from each tool; the
+    // pass counts are only the last read's, so say which is which: a read
+    // with nothing new does not undo what came in before.
+    if import.last_at > 0 && !status.reading {
+        let _ = match import.counts.added {
+            0 => writeln!(out, "The last read found nothing new."),
+            n => writeln!(out, "The last read brought in {}.", memories(n)),
+        };
     }
     for tool in &import.stopped {
         let _ = writeln!(
@@ -244,6 +273,7 @@ mod tests {
                 ..Default::default()
             }),
             problem: None,
+            reading: false,
         };
         let text = status_text(&status);
         assert!(
@@ -258,6 +288,61 @@ mod tests {
             ),
             "{text}"
         );
+    }
+
+    /// After Follow again a tool keeps its line, as in the app: reading
+    /// while the tools are read, then what came in or that nothing did.
+    #[test]
+    fn ux_mem_9_a_followed_tool_keeps_its_line_while_it_is_read() {
+        let mut status = AiMemoryImportStatus {
+            found: vec![count("claude-code", 120), count("codex", 1)],
+            ready: true,
+            import: Some(AiMemoryImportSummary {
+                brought_in: vec![count("claude-code", 12)],
+                ..Default::default()
+            }),
+            problem: None,
+            reading: true,
+        };
+        let text = status_text(&status);
+        assert!(
+            text.contains("12 memories brought in from Claude Code."),
+            "{text}"
+        );
+        assert!(text.contains("Codex: reading now."), "{text}");
+        status.reading = false;
+        let text = status_text(&status);
+        assert!(text.contains("Codex: nothing brought in yet."), "{text}");
+        assert!(!text.contains("reading"), "{text}");
+    }
+
+    /// What came in from each tool is counted over every read; the last
+    /// read's own count is said apart, so "1 brought in from Codex" next to
+    /// a read that found nothing new does not read as a contradiction.
+    #[test]
+    fn ux_mem_9_status_tells_the_last_read_apart_from_what_came_in() {
+        let mut status = AiMemoryImportStatus {
+            found: vec![count("codex", 1)],
+            ready: true,
+            import: Some(AiMemoryImportSummary {
+                last_at: 10,
+                brought_in: vec![count("codex", 1)],
+                ..Default::default()
+            }),
+            problem: None,
+            reading: false,
+        };
+        let text = status_text(&status);
+        assert!(text.contains("1 memory brought in from Codex."), "{text}");
+        assert!(text.contains("The last read found nothing new."), "{text}");
+        status.import.as_mut().unwrap().counts.added = 1;
+        let text = status_text(&status);
+        assert!(
+            text.contains("The last read brought in 1 memory."),
+            "{text}"
+        );
+        status.import.as_mut().unwrap().last_at = 0;
+        assert!(!status_text(&status).contains("The last read"));
     }
 
     #[test]

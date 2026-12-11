@@ -50,7 +50,9 @@ pub struct AiMemoryImportSummary {
     /// When the tools' memory was last read.
     #[serde(default)]
     pub last_at: i64,
-    /// What that last pass did.
+    /// What that last pass did, on its own: a pass with nothing new says
+    /// `added: 0`. What came in over every pass and is still there is
+    /// `brought_in`.
     pub counts: ImportCounts,
     pub by_tool: Vec<AiMemoryToolCount>,
     /// For each tool, the memories following brought in that are still in
@@ -75,6 +77,10 @@ pub struct AiMemoryImportStatus {
     /// Why following, though on, cannot read the tools now, and what to do.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub problem: Option<String>,
+    /// The tools are being read now, or a read asked for waits for the one
+    /// running: what each tool brought in may still grow.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reading: bool,
 }
 
 /// `POST /api/import/ai-memory/undo`: following turned off and what it
