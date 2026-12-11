@@ -130,8 +130,8 @@ Control, or another agent) makes sure the helper's answer reaches the lead's thr
   the project thread will answer.
 - The lead owns a helper's result (Codex often over-tests and over-engineers): it gives
   a narrow brief and cuts tests, unused abstractions and scope beyond what the brief,
-  the spec and these rules require. Real review findings are fixed or stated, never
-  dropped.
+  the spec and these rules require. Real review findings are fixed, or stated with the PR
+  held; never dropped.
 - A helper whose step is refused by a safety check does not retry it or proceed on
   another agent's approval: it reports the step as one question, the lead asks the
   maintainer once, and restarts the helper only with the maintainer's own answer.
