@@ -13773,6 +13773,68 @@ mod tests {
         assert_eq!(f.text(CODEX).matches(REPLY).count(), 1);
     }
 
+    /// A copy of a shared line planted under the tool's own heading: the
+    /// first sync removes it. Recorded as the tool's own line instead (as an
+    /// older build did) and then deleted by hand, the deletion is taken and
+    /// no sync stops on it.
+    #[test]
+    fn ux_skill_56_a_planted_repeat_under_the_tools_heading_never_blocks_sync() {
+        let f = talking_fixture();
+        let planted = f
+            .text(CODEX)
+            .replace("# Codex\n\n", &format!("# Codex\n{REPLY}\n"));
+        f.write(CODEX, &planted);
+        let sync = route_sync(&f);
+        assert!(sync.blocked.is_empty(), "{sync:?}");
+        assert_eq!(f.text(CODEX).matches(REPLY).count(), 1, "{}", f.text(CODEX));
+
+        // The other order: the planted copy is the tool's own authored line.
+        let f = talking_fixture();
+        let planted = f
+            .text(CODEX)
+            .replace("# Codex\n\n", &format!("# Codex\n{REPLY}\n"));
+        f.write(CODEX, &planted);
+        {
+            let _lock = f.setup.lock().unwrap();
+            let mut manifest = f.setup.load().unwrap().unwrap();
+            let overlay = manifest.master.overlays.get_mut("codexcli").unwrap();
+            *overlay = overlay.replace("# Codex\n\n", &format!("# Codex\n{REPLY}\n"));
+            let keys = crate::rulesync_layers::repeated_shared_rule_keys(
+                overlay,
+                &manifest.master.shared,
+                &crate::rulesync_layers::RepeatOwner::tool("codexcli"),
+            );
+            manifest
+                .kept_shared_duplicates
+                .insert("codexcli".into(), keys);
+            f.setup.save(&manifest).unwrap();
+        }
+        let sync = f.sync_with("");
+        assert!(sync.blocked.is_empty(), "{sync:?}");
+        let now = f.text(CODEX);
+        assert_eq!(now.matches(REPLY).count(), 2, "{now}");
+        f.write(
+            CODEX,
+            &now.replace(&format!("# Codex\n{REPLY}"), "# Codex\n"),
+        );
+        for _ in 0..2 {
+            let sync = route_sync(&f);
+            assert!(sync.blocked.is_empty(), "{sync:?}");
+        }
+        assert_eq!(f.text(CODEX).matches(REPLY).count(), 1, "{}", f.text(CODEX));
+        assert_eq!(
+            f.setup
+                .load()
+                .unwrap()
+                .unwrap()
+                .master
+                .shared
+                .matches(REPLY)
+                .count(),
+            1
+        );
+    }
+
     pub(super) fn accept_local_rule_additions(f: &Fixture, additions: &str) {
         accept_local_rule_file(f, &format!("{}{additions}", f.text(CODEX)));
     }

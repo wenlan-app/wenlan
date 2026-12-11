@@ -2760,14 +2760,22 @@ async fn sync_rules_files(
         })
         .await
         {
-            Ok(Ok(PageDelivery::Synced { waiting: 0 })) => ToolFiles::Updated,
-            Ok(Ok(PageDelivery::Synced { .. })) => ToolFiles::NeedsAttention,
+            Ok(Ok(PageDelivery::Synced { waiting: 0 })) => {
+                delivery_stopped_once(None);
+                ToolFiles::Updated
+            }
+            Ok(Ok(PageDelivery::Synced { .. })) => {
+                delivery_stopped_once(None);
+                ToolFiles::NeedsAttention
+            }
             Ok(Ok(PageDelivery::NotAdopted)) => ToolFiles::NotUpdated(
                 "the tool setup on this computer is not finished; see `wenlan rules adopt --dry-run`"
                     .into(),
             ),
             Ok(Err(error)) => {
-                if !crate::rulesync_routes::saved_rules_unreadable(&error) {
+                if !crate::rulesync_routes::saved_rules_unreadable(&error)
+                    && delivery_stopped_once(Some(format!("{error:#}")))
+                {
                     tracing::warn!(%error, "[rules setup] automatic delivery stopped");
                 }
                 ToolFiles::NotUpdated(format!("the tool files could not be written: {error:#}"))
@@ -4910,3 +4918,27 @@ pub(crate) use tool_file_lines::{ToolFileLines, AUTHORED_ONLY};
 #[cfg(test)]
 #[path = "skill_grow_test.rs"]
 pub(crate) mod tests;
+
+/// The automatic delivery runs every few seconds: a refusal that stays the
+/// same is logged when it first happens, not on every round. `None` records a
+/// delivery that went through. True when `error` is new.
+fn delivery_stopped_once(error: Option<String>) -> bool {
+    static LAST: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+    let mut last = LAST.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let new = error.is_some() && *last != error;
+    *last = error;
+    new
+}
+
+#[cfg(test)]
+mod delivery_stopped_tests {
+    #[test]
+    fn the_same_delivery_refusal_is_logged_once_until_it_changes() {
+        use super::delivery_stopped_once as once;
+        assert!(once(Some("refused".into())));
+        assert!(!once(Some("refused".into())));
+        assert!(once(Some("another".into())));
+        assert!(!once(None));
+        assert!(once(Some("another".into())));
+    }
+}
