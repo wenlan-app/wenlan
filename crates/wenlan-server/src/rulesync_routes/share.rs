@@ -461,6 +461,68 @@ fn receipt_state(root: &FileRoot, manifest: &Manifest) -> Result<String> {
     Ok(format!("{:x}", hash.finalize()))
 }
 
+/// The kept Undo receipts that no longer match what is on disk: the skill
+/// changed, its original folder changed, or a copy Wenlan made was edited.
+fn stale_receipts(
+    root: &FileRoot,
+    manifest: &Manifest,
+    render_skills: &impl Fn(&str, &SkillPackages) -> Result<SkillFiles>,
+) -> Result<Vec<String>> {
+    let mut stale = Vec::new();
+    for (name, undo) in &manifest.skill_share_undo {
+        let Some(skill) = manifest
+            .master
+            .skills
+            .iter()
+            .find(|skill| skill.name == *name)
+        else {
+            stale.push(name.clone());
+            continue;
+        };
+        let source = match &undo.source_folder {
+            Some(folder) => disk_tree(root, folder)?,
+            None => None,
+        };
+        if undo.source_version.as_deref()
+            != Some(super::held_skills::files_version(&skill.files).as_str())
+            || source.as_ref().map(skill_tree_version) != undo.source_tree_version
+            || source.is_none()
+        {
+            stale.push(name.clone());
+            continue;
+        }
+        let mut changed = false;
+        for (target_id, folders) in &undo.added {
+            let Some(target) = personal_target(target_id) else {
+                changed = true;
+                break;
+            };
+            let mut rendered = render_personal_skills(
+                target,
+                [(skill.name.as_str(), &skill.files)],
+                render_skills,
+            )?;
+            let expected = rendered
+                .pop()
+                .context("the skill renderer returned no package")?
+                .files;
+            for folder in folders {
+                if disk_tree(root, folder)?.as_ref() != Some(&expected) {
+                    changed = true;
+                    break;
+                }
+            }
+            if changed {
+                break;
+            }
+        }
+        if changed {
+            stale.push(name.clone());
+        }
+    }
+    Ok(stale)
+}
+
 impl Setup {
     fn share_manifest(&self) -> Result<Manifest> {
         let manifest = self
@@ -983,93 +1045,43 @@ impl Setup {
         &self,
         render_skills: &impl Fn(&str, &SkillPackages) -> Result<SkillFiles>,
     ) -> Result<()> {
-        let _lock = self.lock()?;
-        let Some(mut manifest) = self.adoptable_manifest()? else {
+        // The check renders every kept receipt, so it reads and renders
+        // without the setup lock: the Rules and Skills pages stay readable
+        // while it runs. It takes the lock only to drop what went stale.
+        let Some(manifest) = self
+            .load_if_present()?
+            .filter(|manifest| manifest.adopted && !manifest.settings_only)
+        else {
             return Ok(());
         };
         let root = self.home_files()?;
-        // Each check renders every kept receipt: skip it while nothing it
-        // reads changed since the last one.
+        // Skip it while nothing it reads changed since the last one.
         let state = receipt_state(&root, &manifest)?;
         if auto_share_retry::receipts_unchanged(&self.data, &state) {
             return Ok(());
         }
-        match self.prune_receipts(&root, &mut manifest, render_skills) {
-            Ok(()) => {
-                auto_share_retry::receipts_checked(&self.data, receipt_state(&root, &manifest)?);
-                Ok(())
-            }
+        let stale = match stale_receipts(&root, &manifest, render_skills) {
+            Ok(stale) => stale,
             Err(error) => {
                 auto_share_retry::receipt_check_failed(&self.data, &state);
-                Err(error)
+                return Err(error);
             }
-        }
-    }
-
-    fn prune_receipts(
-        &self,
-        root: &FileRoot,
-        manifest: &mut Manifest,
-        render_skills: &impl Fn(&str, &SkillPackages) -> Result<SkillFiles>,
-    ) -> Result<()> {
-        let mut stale = Vec::new();
-        for (name, undo) in &manifest.skill_share_undo {
-            let Some(skill) = manifest
-                .master
-                .skills
-                .iter()
-                .find(|skill| skill.name == *name)
-            else {
-                stale.push(name.clone());
-                continue;
-            };
-            let source = match &undo.source_folder {
-                Some(folder) => disk_tree(root, folder)?,
-                None => None,
-            };
-            if undo.source_version.as_deref()
-                != Some(super::held_skills::files_version(&skill.files).as_str())
-                || source.as_ref().map(skill_tree_version) != undo.source_tree_version
-                || source.is_none()
-            {
-                stale.push(name.clone());
-                continue;
-            }
-            let mut changed = false;
-            for (target_id, folders) in &undo.added {
-                let Some(target) = personal_target(target_id) else {
-                    changed = true;
-                    break;
-                };
-                let mut rendered = render_personal_skills(
-                    target,
-                    [(skill.name.as_str(), &skill.files)],
-                    render_skills,
-                )?;
-                let expected = rendered
-                    .pop()
-                    .context("the skill renderer returned no package")?
-                    .files;
-                for folder in folders {
-                    if disk_tree(root, folder)?.as_ref() != Some(&expected) {
-                        changed = true;
-                        break;
-                    }
-                }
-                if changed {
-                    break;
-                }
-            }
-            if changed {
-                stale.push(name.clone());
-            }
+        };
+        let _lock = self.lock()?;
+        let Some(mut manifest) = self.adoptable_manifest()? else {
+            return Ok(());
+        };
+        // Something changed while it rendered: the next sync checks again.
+        if receipt_state(&root, &manifest)? != state {
+            return Ok(());
         }
         if !stale.is_empty() {
-            for name in stale {
-                manifest.skill_share_undo.remove(&name);
+            for name in &stale {
+                manifest.skill_share_undo.remove(name);
             }
-            self.save(manifest)?;
+            self.save(&manifest)?;
         }
+        auto_share_retry::receipts_checked(&self.data, receipt_state(&root, &manifest)?);
         Ok(())
     }
 
