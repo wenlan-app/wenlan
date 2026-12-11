@@ -50,6 +50,7 @@ const pathOverrideEnvKeys = new Set([
   "TARGET_TRIPLE",
   "TAURI_ENV_DEBUG",
   "TAURI_ENV_TARGET_TRIPLE",
+  "WENLAN_SIDECARS_PREBUILT",
 ]);
 
 afterEach(() => {
@@ -463,6 +464,101 @@ describe("prepare-sidecars backend discovery", () => {
         "utf8",
       ),
     ).toBe("linux gui tray\n");
+  });
+
+  itPosix("stages prebuilt release sidecars on Linux without running cargo", () => {
+    const base = makeTempRoot();
+    const appRoot = resolve(base, "wenlan-app");
+    const backendRoot = resolve(base, "wenlan");
+    const binRoot = resolve(base, "bin");
+    const sourceDir = resolve(backendRoot, "target/x86_64-unknown-linux-gnu/release");
+    const cargoRan = resolve(base, "cargo-ran.txt");
+    writeAppScripts(appRoot);
+    writeBackendRepo(backendRoot);
+    mkdirSync(sourceDir, { recursive: true });
+    for (const name of ["wenlan-server", "wenlan-mcp", "wenlan", "wenlan-tray"]) {
+      writeExecutable(resolve(sourceDir, name), `tested ${name}\n`);
+    }
+    mkdirSync(binRoot, { recursive: true });
+    writeExecutable(
+      resolve(binRoot, "rustc"),
+      "#!/usr/bin/env bash\nprintf 'host: x86_64-unknown-linux-gnu\\n'\n",
+    );
+    writeExecutable(resolve(binRoot, "cargo"), `#!/usr/bin/env bash\ntouch '${cargoRan}'\n`);
+
+    const result = spawnSync("bash", ["scripts/prepare-sidecars.sh", "--release"], {
+      cwd: appRoot,
+      encoding: "utf8",
+      env: childEnv({
+        PATH: `${binRoot}:/usr/bin:/bin`,
+        TARGET_TRIPLE: "x86_64-unknown-linux-gnu",
+        WENLAN_SIDECARS_PREBUILT: "1",
+      }),
+    });
+
+    expect(result.status, result.stderr).toBe(0);
+    expect(() => statSync(cargoRan)).toThrow();
+    expect(
+      readFileSync(resolve(appRoot, "app/binaries/wenlan-tray-x86_64-unknown-linux-gnu"), "utf8"),
+    ).toBe("tested wenlan-tray\n");
+  });
+
+  itPosix("refuses prebuilt release sidecars that are missing instead of compiling", () => {
+    const base = makeTempRoot();
+    const appRoot = resolve(base, "wenlan-app");
+    const backendRoot = resolve(base, "wenlan");
+    const binRoot = resolve(base, "bin");
+    const sourceDir = resolve(backendRoot, "target/aarch64-apple-darwin/release");
+    const cargoRan = resolve(base, "cargo-ran.txt");
+    writeAppScripts(appRoot);
+    writeBackendRepo(backendRoot);
+    mkdirSync(sourceDir, { recursive: true });
+    for (const name of ["wenlan-server", "wenlan-mcp", "wenlan"]) {
+      writeExecutable(resolve(sourceDir, name), `tested ${name}\n`);
+    }
+    mkdirSync(binRoot, { recursive: true });
+    writeExecutable(
+      resolve(binRoot, "rustc"),
+      "#!/usr/bin/env bash\nprintf 'host: aarch64-apple-darwin\\n'\n",
+    );
+    writeExecutable(resolve(binRoot, "cargo"), `#!/usr/bin/env bash\ntouch '${cargoRan}'\n`);
+
+    const result = spawnSync("bash", ["scripts/prepare-sidecars.sh", "--release"], {
+      cwd: appRoot,
+      encoding: "utf8",
+      env: childEnv({
+        PATH: `${binRoot}:/usr/bin:/bin`,
+        TARGET_TRIPLE: "aarch64-apple-darwin",
+        WENLAN_SIDECARS_PREBUILT: "1",
+      }),
+    });
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("wenlan-tray is missing or not executable");
+    expect(() => statSync(cargoRan)).toThrow();
+  });
+
+  itPosix("refuses --force-build together with prebuilt release sidecars", () => {
+    const base = makeTempRoot();
+    const appRoot = resolve(base, "wenlan-app");
+    const backendRoot = resolve(base, "wenlan");
+    const binRoot = resolve(base, "bin");
+    writeAppScripts(appRoot);
+    writeBackendRepo(backendRoot);
+    mkdirSync(binRoot, { recursive: true });
+    writeExecutable(
+      resolve(binRoot, "rustc"),
+      "#!/usr/bin/env bash\nprintf 'host: aarch64-apple-darwin\\n'\n",
+    );
+
+    const result = spawnSync("bash", ["scripts/prepare-sidecars.sh", "--release", "--force-build"], {
+      cwd: appRoot,
+      encoding: "utf8",
+      env: childEnv({ PATH: `${binRoot}:/usr/bin:/bin`, WENLAN_SIDECARS_PREBUILT: "1" }),
+    });
+
+    expect(result.status).toBe(2);
+    expect(result.stderr).toContain("contradict");
   });
 
   itPosix("uses target-specific executable suffixes without copying host tools", () => {
