@@ -314,6 +314,20 @@ fn review_failed(error: SyncError) -> WenlanError {
 
 /// The server's own refusal of a decision, by its status.
 fn review_refused(status: u16, error: String) -> WenlanError {
+    use wenlan_types::team::team_review;
+    // Only Wenlan's own sentences reach the person; a team server's other
+    // words are logged.
+    let error = if team_review::is_known(&error) {
+        error
+    } else {
+        log::warn!("[shared_space] team rules review refused ({status}): {error}");
+        match status {
+            403 => team_review::NOT_GOVERNOR,
+            404 => team_review::NO_SUCH_CHANGE,
+            _ => team_review::NOT_ACCEPTABLE,
+        }
+        .to_string()
+    };
     match status {
         404 => WenlanError::NotFound(error),
         409 => WenlanError::Conflict(error),
@@ -352,10 +366,11 @@ pub async fn governed_proposals(
 }
 
 /// Call only after the daemon checked the person. Accepts the waiting
-/// change `id`, or sets it aside, on whichever team this computer decides
-/// for from here holds it, with the member key; the decision is recorded
-/// as this person's. `None` when no such team holds it. After a decision
-/// this computer reads the team's Rules again.
+/// change `id`, or sets it aside, on the team that lists it among its own
+/// waiting changes, with that team's member key; the decision is recorded
+/// as this person's. The ID goes only to that team, never to the others
+/// this computer decides for. `None` when no such team lists it. After a
+/// decision this computer reads the team's Rules again.
 pub async fn decide_governed(
     settings_path: &Path,
     id: &str,
@@ -363,22 +378,31 @@ pub async fn decide_governed(
 ) -> Result<Option<TeamRulesHostDecision>, WenlanError> {
     let mut failed = None;
     for team in governed(settings_path)? {
-        match remote::rules_decide(&team.url, &team.key, id, accept).await {
+        match remote::rules_review(&team.url, &team.key).await {
+            Ok(ReviewReply::Done(list)) if list.iter().any(|change| change.proposal.id == id) => {}
+            Ok(ReviewReply::Done(_)) => continue,
+            // This team keeps no team library, or no longer counts the
+            // person as its admin: it holds nothing they decide.
+            Ok(ReviewReply::Refused {
+                status: 403 | 404, ..
+            }) => continue,
+            Ok(ReviewReply::Refused { status, error }) => {
+                failed = Some(review_refused(status, error));
+                continue;
+            }
+            Err(error) => {
+                failed = Some(review_failed(error));
+                continue;
+            }
+        }
+        return match remote::rules_decide(&team.url, &team.key, id, accept).await {
             Ok(ReviewReply::Done(decision)) => {
                 received_rules::refresh(settings_path, &team.url, &team.key, &team.member_id).await;
-                return Ok(Some(decision));
+                Ok(Some(decision))
             }
-            Ok(ReviewReply::Refused { status: 404, .. }) => {}
-            // This team no longer counts the person as its admin; another
-            // team may still hold the change.
-            Ok(ReviewReply::Refused { status: 403, error }) => {
-                failed = Some(review_refused(403, error));
-            }
-            Ok(ReviewReply::Refused { status, error }) => {
-                return Err(review_refused(status, error))
-            }
-            Err(error) => failed = Some(review_failed(error)),
-        }
+            Ok(ReviewReply::Refused { status, error }) => Err(review_refused(status, error)),
+            Err(error) => Err(review_failed(error)),
+        };
     }
     failed.map_or(Ok(None), Err)
 }

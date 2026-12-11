@@ -2937,7 +2937,8 @@ async fn ux_rule_share_7_an_admins_daemon_decides_as_the_person() {
     assert_eq!(answer["space"], rulesync_team::SPACE);
     assert!(rules::proposals_at(h.settings()).unwrap().is_empty());
     assert_eq!(read_rules(&h, &amy.key).await.scopes[0].markdown, OFFERED);
-    // Deciding it again is refused with the server's reason.
+    // Decided, it no longer waits on any team, so deciding it again finds
+    // nothing: the ID goes only to a team that lists it.
     let (status, answer) = local_post(
         &app,
         LocalCaller::Person,
@@ -2945,7 +2946,7 @@ async fn ux_rule_share_7_an_admins_daemon_decides_as_the_person() {
         serde_json::json!({ "accept": false }),
     )
     .await;
-    assert_eq!(status, StatusCode::CONFLICT, "{answer}");
+    assert_eq!(status, StatusCode::NOT_FOUND, "{answer}");
 }
 
 /// The member key's library writes: the offer paths and a decision, by

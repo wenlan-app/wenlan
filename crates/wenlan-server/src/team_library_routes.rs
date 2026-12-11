@@ -591,18 +591,10 @@ async fn withdraw_rules_offer(
     offer_reply(answer)
 }
 
-/// The refusal to a member who is neither the owner nor an admin.
-pub(crate) const NOT_GOVERNOR: &str =
-    "Only the team's owner or an admin decides offered changes to the team's rules. To change a rule, offer a change: wenlan team rules offer --space NAME FILE";
-/// A change that is not waiting on a page the caller may decide.
-const NO_SUCH_CHANGE: &str = "No change with that ID is waiting on the team's rules you decide. See the waiting changes with: wenlan team rules proposals";
-const ALREADY_DECIDED: &str =
-    "This change was already decided. See the waiting changes with: wenlan team rules proposals";
-const CHANGED_SINCE: &str = "The team's rules changed after this was offered, so it cannot be accepted. Choose Not now, and the change can be offered again on the new rules.";
-const LOOKS_LIKE_KEY: &str = "This change has a line that looks like a password or key, so it cannot be accepted. Choose Not now.";
-const NOT_ACCEPTABLE: &str =
-    "This change cannot be accepted as it is, so nothing changed. Choose Not now.";
-const PAGE_UNREADABLE: &str = "The team's Rules page for this change cannot be read right now, so nothing changed. Try again in a minute.";
+pub(crate) use wenlan_types::team::team_review::NOT_GOVERNOR;
+use wenlan_types::team::team_review::{
+    ALREADY_DECIDED, CHANGED_SINCE, LOOKS_LIKE_KEY, NOT_ACCEPTABLE, NO_SUCH_CHANGE, PAGE_UNREADABLE,
+};
 const NO_TEAM_LIBRARY: &str =
     "This team server keeps no team library, so no offered changes wait here.";
 const SIGN_IN_TO_DECIDE: &str =

@@ -2106,7 +2106,9 @@ describe("UX-RULE-SHARE-4: on the team owner's computer each open offer is a til
     const received = mock.mock.calls.filter(([command]) => command === "team_rules_received").length;
     await userEvent.click(within(tab).getByRole("button", { name: "Accept" }));
     await waitFor(() => expect(mock).toHaveBeenCalledWith("team_rules_decide", { id: "offer-amy-reviews", accept: true }));
-    expect(await screen.findByText("Accepted. Teammates get it at their next sync.")).toBeInTheDocument();
+    // The note is about this computer's own tool files, never a repository the team lacks.
+    expect(await screen.findByText(/^Accepted\. Teammates get it at their next sync; your own AI tools here were not updated yet/)).toBeInTheDocument();
+    expect(screen.queryByText(/once a repository is linked/)).toBeNull();
     // The accepted text comes back to this computer as the team's received
     // rules, so they are read again.
     await waitFor(() => expect(mock.mock.calls.filter(([command]) => command === "team_rules_received").length).toBeGreaterThan(received));
@@ -2120,7 +2122,7 @@ describe("UX-RULE-SHARE-4: on the team owner's computer each open offer is a til
       if (command === "team_rules_proposals") throw new Error("The team server could not be reached.");
       return owner(command, args, clear);
     });
-    expect(await screen.findByText(/The changes teammates offered could not be read just now\./)).toBeInTheDocument();
+    expect(await screen.findByText(/The changes teammates offered could not be read\./)).toBeInTheDocument();
     expect(screen.getByText("wenlan team rules proposals")).toBeInTheDocument();
   });
 
