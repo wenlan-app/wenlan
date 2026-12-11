@@ -47,6 +47,9 @@ jobs:
         run: |
           set -euo pipefail
           if command -v python3 >/dev/null 2>&1; then py=python3; else py=python; fi
+          # download-assets writes its wrapper beside --output-dir, so the
+          # parent must exist; removing it below also removes the wrapper.
+          mkdir -p "$RUNNER_TEMP/validated"
           "$py" .release-control/scripts/release-promotion.py download-assets \
             --repository "$GITHUB_REPOSITORY" \
             --plan "$RUNNER_TEMP/promotion-plan/release-promotion-plan.json" \
