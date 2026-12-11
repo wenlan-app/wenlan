@@ -601,6 +601,128 @@ pub(super) async fn decide(
     Ok(Json(decision))
 }
 
+// ── Locking a team rule, for safety or permissions ─────────────────────
+
+/// The person check before a lock or an unlock, on the team host or on a
+/// computer whose person owns or is an admin of a team hosted elsewhere.
+/// Only the person's own request is taken: no AI tool, and no Wenlan that
+/// listens beyond this computer. The member key then goes to the team
+/// server for them, and the server asks again whether they may lock.
+fn locker_person(headers: &HeaderMap) -> Result<(), ServerError> {
+    use crate::security::BindScope;
+    use wenlan_types::team::team_lock::ONLY_THE_PERSON;
+    if !matches!(
+        crate::security::bind_scope_from_env(),
+        BindScope::Unset | BindScope::Loopback
+    ) {
+        return Err(coded(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "beyond_this_computer",
+            LOCKED_ON_THIS_COMPUTER_ONLY,
+        ));
+    }
+    if crate::rulesync_routes::require_local_person(headers).is_err() {
+        return Err(coded(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "only_person",
+            ONLY_THE_PERSON,
+        ));
+    }
+    Ok(())
+}
+
+/// The refusal on a Wenlan that listens beyond this computer
+/// (`WENLAN_BIND_ADDR`): no caller there counts as the person.
+const LOCKED_ON_THIS_COMPUTER_ONLY: &str = "This Wenlan listens beyond this computer \
+     (WENLAN_BIND_ADDR), so nobody can lock or unlock a team rule through it. The owner or an \
+     admin does it from a Wenlan that listens on this computer only.";
+
+/// Where this lock or unlock goes, after the person check.
+async fn lock_place(
+    headers: &HeaderMap,
+    team: Option<String>,
+) -> Result<(std::path::PathBuf, shared_space::LockPlace), ServerError> {
+    locker_person(headers)?;
+    let settings = shared_space::settings_path();
+    let hosting = hosting_here(settings.clone()).await?;
+    let place = super::blocking({
+        let settings = settings.clone();
+        move || shared_space::lock_place(&settings, hosting, team.as_deref())
+    })
+    .await?;
+    Ok((settings, place))
+}
+
+/// A lock refused on the team host, with its code beside the sentence.
+fn lock_error(error: rulesync_team::locks::LockError) -> ServerError {
+    match error {
+        rulesync_team::locks::LockError::Refused(refusal) => coded(
+            super::library::lock_status(refusal),
+            refusal.code(),
+            refusal.sentence(),
+        ),
+        rulesync_team::locks::LockError::Failed(error) => error.into(),
+    }
+}
+
+/// POST /api/team/rules/locks — the person locks one rule group on a team
+/// Rules page, for safety or for permissions: on the team this computer
+/// hosts, as its owner; or, with the member key, on a team hosted elsewhere
+/// that they own or are an admin of, recorded as theirs. No AI tool may.
+pub(super) async fn lock(
+    headers: HeaderMap,
+    Json(request): Json<wenlan_types::team::TeamRuleLockRequest>,
+) -> Result<Json<wenlan_types::team::TeamRuleLockAnswer>, ServerError> {
+    let (settings, place) = lock_place(&headers, request.team.clone()).await?;
+    match place {
+        shared_space::LockPlace::Here => tokio::task::spawn_blocking(move || {
+            rulesync_team::locks::host_lock(&settings, &request).map_err(lock_error)
+        })
+        .await
+        .map_err(|error| ServerError::Internal(error.to_string()))?
+        .map(Json),
+        shared_space::LockPlace::Elsewhere => {
+            let team = request.team.clone();
+            shared_space::lock_elsewhere(
+                &settings,
+                team.as_deref(),
+                shared_space::LockChange::Lock(request),
+            )
+            .await
+            .map(Json)
+            .map_err(ServerError::from)
+        }
+    }
+}
+
+/// POST /api/team/rules/unlock — the person takes the lock off one rule
+/// group, in the same places as [`lock`].
+pub(super) async fn unlock(
+    headers: HeaderMap,
+    Json(request): Json<wenlan_types::team::TeamRuleUnlockRequest>,
+) -> Result<Json<wenlan_types::team::TeamRuleLockAnswer>, ServerError> {
+    let (settings, place) = lock_place(&headers, request.team.clone()).await?;
+    match place {
+        shared_space::LockPlace::Here => tokio::task::spawn_blocking(move || {
+            rulesync_team::locks::host_unlock(&settings, &request).map_err(lock_error)
+        })
+        .await
+        .map_err(|error| ServerError::Internal(error.to_string()))?
+        .map(Json),
+        shared_space::LockPlace::Elsewhere => {
+            let team = request.team.clone();
+            shared_space::lock_elsewhere(
+                &settings,
+                team.as_deref(),
+                shared_space::LockChange::Unlock(request),
+            )
+            .await
+            .map(Json)
+            .map_err(ServerError::from)
+        }
+    }
+}
+
 /// No team this computer decides for holds a waiting change with that ID.
 const NO_WAITING_CHANGE: &str = "No change to the team's Rules with that ID is waiting for review. See the waiting changes with: wenlan team rules proposals";
 

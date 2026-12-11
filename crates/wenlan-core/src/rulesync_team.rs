@@ -33,6 +33,9 @@ pub mod skills;
 #[path = "rulesync_team_replace.rs"]
 pub mod replace;
 
+#[path = "rulesync_team_locks.rs"]
+pub mod locks;
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TeamRuleLayer {
     pub id: String,
@@ -57,6 +60,10 @@ pub enum ReviewError {
     Forbidden,
     #[error("this Space has no hosted Rules master")]
     NotConfigured,
+    /// The change would take a locked rule group (by its heading) off the
+    /// page: it is unlocked first.
+    #[error("This change takes out the locked rule \"{0}\". Unlock it first, then accept.")]
+    LockedRuleRemoved(String),
     #[error(transparent)]
     Failed(#[from] WenlanError),
 }
@@ -360,6 +367,8 @@ struct HostedRules {
     project: Option<TeamRulesProject>,
     /// Kept in the team library on the host, not in a hosted Space folder.
     library: bool,
+    /// The team's locks file ([`locks::LOCKS_FILE`]).
+    locks: PathBuf,
 }
 
 fn hosted_rules(
@@ -412,6 +421,7 @@ fn hosted_rules_in(
         folder,
         project,
         library: false,
+        locks: locks::locks_path(settings_path),
     }))
 }
 
@@ -476,6 +486,7 @@ fn scope_rules_in(
         folder,
         project,
         library: true,
+        locks: locks::locks_path(settings_path),
     }))
 }
 
@@ -1660,6 +1671,11 @@ fn decide_locked(
             .into());
         }
         check_markdown(&proposal.page.body)?;
+        // A locked rule stays on the page until it is unlocked; its text
+        // may change.
+        if let Some(heading) = locks::removed_lock(hosted, &proposal.page.body)? {
+            return Err(ReviewError::LockedRuleRemoved(heading));
+        }
         (
             new_page(page_id, &proposal.page.body),
             metadata(
@@ -2005,6 +2021,9 @@ pub enum ShareRefusal {
     /// A version of the team's page there cannot be read yet (a cloud
     /// placeholder, or a file still arriving), so the newest is not known.
     Unreadable,
+    /// The group is locked on the team's page there, so it is not taken
+    /// off until it is unlocked.
+    Locked,
 }
 
 impl ShareRefusal {
@@ -2025,6 +2044,7 @@ impl ShareRefusal {
             Self::Unclean => "unclean",
             Self::Changed => "changed",
             Self::Unreadable => "unreadable",
+            Self::Locked => "locked_rule_removed",
         }
     }
 
@@ -2091,6 +2111,9 @@ impl ShareRefusal {
             ),
             Self::Unreadable => format!(
                 "Part of the team's Rules {place} is not on this computer yet (it may still be downloading), so nothing was changed. Try again once it has arrived."
+            ),
+            Self::Locked => format!(
+                "{name} is locked in the team's Rules {place}, so it was not taken off. Unlock it first, then try again."
             ),
         }
     }
@@ -2215,6 +2238,9 @@ pub fn member_rules(
             Vec::new(),
         ));
     };
+    // A locks file that cannot be read sends nothing new: a page sent
+    // without its locks would let each member's own rule win over it.
+    let all_locks = locks::all_locks(settings_path)?;
     let mut scopes = Vec::new();
     let mut offers = Vec::new();
     let mut skill_scopes = Vec::new();
@@ -2260,6 +2286,7 @@ pub fn member_rules(
         else {
             continue;
         };
+        let locked = locks::for_members(&all_locks, &file, &hosted, &rules.page.body);
         scopes.push(TeamMemberRulesScope {
             space,
             space_id: space_id.cloned(),
@@ -2267,6 +2294,7 @@ pub fn member_rules(
             markdown: rules.page.body,
             revision: rules.sha,
             approved_at: Some(rules.meta.ts).filter(|ts| !ts.is_empty()),
+            locked,
         });
     }
     let skill_offers = skills::offers::own_skill_offers(&file, settings_path, reader);
@@ -2340,8 +2368,9 @@ fn own_offers(
 
 /// [`TeamMemberRules`] with the team-wide page first, then by Space name,
 /// and its ETag: a digest of the team's name, each page's place and
-/// approved version, and where each of the member's offers stands, so a
-/// rename, a newly linked repository or a decision is news too.
+/// approved version, its locks, and where each of the member's offers
+/// stands, so a rename, a newly linked repository, a decision, a lock or an
+/// unlock is news too.
 fn member_rules_answer(
     team: String,
     mut scopes: Vec<TeamMemberRulesScope>,
@@ -2368,6 +2397,18 @@ fn member_rules_answer(
                 scope.revision
             )
         })
+        .chain(scopes.iter().flat_map(|scope| {
+            scope.locked.iter().map(|lock| {
+                format!(
+                    "lock\t{}\t{}\t{}\t{}\t{}",
+                    scope.space_id.as_deref().unwrap_or(SPACE),
+                    lock.heading,
+                    lock.reason.as_str(),
+                    lock.by.as_deref().unwrap_or_default(),
+                    lock.at
+                )
+            })
+        }))
         .chain(
             offers
                 .iter()
@@ -3214,6 +3255,11 @@ fn change_group(
     }
     let next =
         changed_page(body, heading, share).map_err(|refusal| refused(refusal, heading, space))?;
+    // Checked before anything is written, so a refusal leaves no change
+    // waiting behind it.
+    if let Some(locked) = locks::removed_lock(&hosted, &next)? {
+        return Err(refused(ShareRefusal::Locked, &locked, space));
+    }
     let proposal = write_proposal(
         &hosted.folder,
         &hosted.page_id,
