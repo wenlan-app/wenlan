@@ -189,6 +189,43 @@ fn keep_prompt_preserves_every_memory() {
     assert!(prompt.contains("\"useful\": false"));
 }
 
+#[test]
+fn keep_prompt_keeps_corrections_as_what_holds_now_and_leaves_out_time_bound_details() {
+    let prompt =
+        keep_prompt(&["Releases no longer go through the merge queue; now they are cut by hand."]);
+    // A correction is not "expires" for saying "now".
+    for cue in [
+        "\"no longer\"",
+        "\"now\"",
+        "\"used to\"",
+        "\"changed to\"",
+        "\"instead\"",
+    ] {
+        assert!(prompt.contains(cue), "{cue}");
+    }
+    assert!(prompt.contains("it does not expire for saying \"now\""));
+    // A dated note keeps its lasting fact.
+    assert!(prompt.contains(
+        "A lasting fact does not expire because the memory also carries time-bound details"
+    ));
+    assert!(prompt.contains("a star or download count, a version or release tag, a \"verified\""));
+    // The model only judges: it never rewrites the memory.
+    assert!(!prompt.contains("\"fact\""));
+    // Unsure keeps nothing.
+    assert!(prompt.contains("When you are not sure, answer \"useful\": false."));
+    assert!(!prompt.contains("what is \"current\" or \"now\""));
+}
+
+#[test]
+fn match_prompt_calls_a_correction_a_conflict_with_the_earlier_fact() {
+    let prompt = match_prompt(&[MatchItem {
+        memory: "Releases are cut by hand, not through the merge queue.",
+        candidates: &[],
+    }]);
+    assert!(prompt.contains("updates or corrects an earlier fact"));
+    assert!(prompt.contains("answer \"conflict\" and name that one, never \"new\""));
+}
+
 fn page(id: &str, text: &str) -> Candidate {
     Candidate {
         kind: CandidateKind::Page,

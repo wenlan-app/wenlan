@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { i18n } from "../../i18n";
 import type { EntityDetail as EntityDetailRecord, SearchResult } from "../../lib/tauri";
 import EntityDetail from "./EntityDetail";
+import { EntityContextRail } from "./entity-detail/EntityContextRail";
 
 vi.mock("../../lib/tauri", () => ({
   getEntityDetail: vi.fn(),
@@ -477,6 +478,80 @@ describe("EntityDetail characterization", () => {
     expect(defaultProps.onEntityClick).toHaveBeenNthCalledWith(1, "entity-babbage");
     expect(defaultProps.onEntityClick).toHaveBeenNthCalledWith(2, "entity-babbage");
     expect(defaultProps.onMemoryClick).toHaveBeenCalledWith("memory-ada");
+  });
+
+  it("UX-MEM-7 keeps a held linked memory after the cut to 8, in the Info list and the graph count", async () => {
+    // A full page of ten normal matches, then the held one the daemon adds
+    // after it. The Info list (EntityContextRail) and the graph's count
+    // (EntityDetail) each cut to 8 and must both keep the held row.
+    vi.mocked(search).mockResolvedValue([
+      ...Array.from({ length: 10 }, (_, index) => ({
+        ...linkedMemory,
+        id: `chunk-n${index + 1}`,
+        source_id: `memory-n${index + 1}`,
+        content: `Normal linked memory ${index + 1}`,
+      })),
+      {
+        ...linkedMemory,
+        id: "chunk-held",
+        source_id: "memory-held",
+        content: "Ada's notes are now kept in the archive",
+        score: 0.4,
+        on_hold: "Codex remembers it differently.",
+      },
+    ]);
+    const { user } = renderEntity();
+    await screen.findByRole("heading", { name: "Ada Lovelace" });
+
+    await user.click(screen.getByRole("button", { name: "Info" }));
+    expect(
+      await screen.findByRole("button", { name: /Ada's notes are now kept in the archive/ }),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Normal linked memory 8")).toBeInTheDocument();
+    expect(screen.queryByText("Normal linked memory 9")).toBeNull();
+    expect(screen.getByText("On hold")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Full screen" }));
+    const graphDialog = screen.getByRole("dialog", { name: "Full screen" });
+    expect(await within(graphDialog).findByText(/9 related memories/)).toBeInTheDocument();
+  });
+
+  it("UX-MEM-7 the Info list on its own keeps a held linked memory after the cut to 8", async () => {
+    // EntityDetail shares this query's cache key, so render the rail alone to
+    // prove its own cut keeps the held row.
+    vi.mocked(search).mockResolvedValue([
+      ...Array.from({ length: 10 }, (_, index) => ({
+        ...linkedMemory,
+        id: `chunk-n${index + 1}`,
+        source_id: `memory-n${index + 1}`,
+        content: `Normal linked memory ${index + 1}`,
+      })),
+      {
+        ...linkedMemory,
+        id: "chunk-held",
+        source_id: "memory-held",
+        content: "Ada's notes are now kept in the archive",
+        score: 0.4,
+        on_hold: "Codex remembers it differently.",
+      },
+    ]);
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <EntityContextRail
+          entity={detail.entity}
+          locale="en"
+          archived={false}
+          typePending={false}
+          onTypeChange={vi.fn().mockResolvedValue(true)}
+        />
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText("Ada's notes are now kept in the archive")).toBeInTheDocument();
+    expect(screen.getByText("Normal linked memory 8")).toBeInTheDocument();
+    expect(screen.queryByText("Normal linked memory 9")).toBeNull();
+    expect(screen.getByText("On hold")).toBeInTheDocument();
   });
 
   it("opens the Focus graph overlay and closes it on Escape", async () => {

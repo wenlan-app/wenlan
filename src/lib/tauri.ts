@@ -131,6 +131,8 @@ export interface SearchResult {
   is_recap?: boolean;
   structured_fields?: string | null;  // JSON string from Rust
   retrieval_cue?: string | null;
+  /** Why a memory is on hold; only the person's own search returns one. */
+  on_hold?: string | null;
 }
 
 export interface IndexStatus {
@@ -2100,7 +2102,13 @@ export const TEAM_RULES_EVERYONE = "everyone";
 
 /** `GET /api/team/rules/shared`: the approved text of each Rules page this
  *  team host keeps, the team-wide page first. Never a change still waiting. */
-export interface TeamRulesShared { team: string; scopes: { space: string; markdown: string; head: string | null; /** A version there is not on this computer yet; a change there is refused. */ unreadable?: boolean }[] }
+/** What sharing one of the person's own rules again would replace in the
+ *  team's copy there (`wenlan_types::team::TeamRuleReplace`): `text` is the
+ *  person's rule as read, `diff` the change from the team's copy to it, and
+ *  `undoes` the teammates' accepted changes it would drop, oldest first. */
+export interface TeamRuleReplace { heading: string; text: string; diff: string; undoes?: { author_name?: string | null; accepted_at: string }[] }
+export interface TeamRulesShared { team: string; scopes: { space: string; markdown: string; head: string | null; /** A version there is not on this computer yet; a change there is refused. */ unreadable?: boolean;
+  /** The person's own rules this page has with other text: what sharing each again replaces. */ replacing?: TeamRuleReplace[] }[] }
 /** `replaced`: a share put the person's text in place of the team's rule of
  *  that name ("Updated"), so taking it back is not its Undo. */
 export interface TeamRulesDecision { space: string; accepted: boolean; note?: string | null; replaced?: boolean }
@@ -2850,6 +2858,12 @@ export interface AiMemoryFollow {
   last_at: number;
   counts: AiMemoryCounts;
   by_tool: { tool: string; memories: number }[];
+  /** For each tool, what the last read left waiting for a model: not read yet. */
+  waiting_by_tool?: { tool: string; memories: number }[];
+  /** For each tool, what following brought in that Undo for it takes back. */
+  brought_in?: { tool: string; memories: number }[];
+  /** Tools the person stopped following; the others still are. */
+  stopped?: string[];
 }
 
 export interface AiMemoryStatus {
@@ -2860,6 +2874,8 @@ export interface AiMemoryStatus {
   import: AiMemoryFollow | null;
   /** Why following, though on, cannot read the tools now, and what to do. */
   problem?: string;
+  /** The tools are being read now (or right after the read already running). */
+  reading?: boolean;
 }
 
 /** What AI tools remember on this computer, and following, if it is on. */
@@ -2875,6 +2891,17 @@ export async function startAiMemoryImport(): Promise<AiMemoryFollow> {
 /** Turn following off: what it brought in and nobody edited is taken back. */
 export async function stopAiMemoryImport(): Promise<{ undone: AiMemoryFollow | null }> {
   return invoke("stop_ai_memory_import");
+}
+
+/** Undo for one tool: what following brought in from it is taken back, and
+ *  that tool is no longer followed; the others still are. */
+export async function undoAiMemoryTool(tool: string): Promise<{ tool: string; taken_back: number; import: AiMemoryFollow | null }> {
+  return invoke("undo_ai_memory_tool", { tool });
+}
+
+/** Follow a tool the person stopped following again; it is read in the background, now or right after a pass already running. */
+export async function followAiMemoryTool(tool: string): Promise<AiMemoryFollow> {
+  return invoke("follow_ai_memory_tool", { tool });
 }
 
 /** Take back the whole night on the big map (UX-GRAPH-5): every thing whose

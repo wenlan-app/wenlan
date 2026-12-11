@@ -95,6 +95,8 @@ pub(crate) use skill_remove::validate_expected_skill_folders;
 pub(crate) use skill_remove::RemoveRefused;
 mod skill_update;
 mod storage;
+#[cfg(test)]
+mod team_skill_share_test;
 mod team_skills;
 #[cfg(test)]
 mod team_skills_test;
@@ -2461,6 +2463,20 @@ fn auto_share_logged(auto_share: impl FnOnce() -> Result<()>) {
     if let Err(error) = auto_share() {
         tracing::warn!("Could not check one-tool skills after sync: {error:#}");
     }
+}
+
+/// The rules every tool uses, as last saved, read without waiting for the
+/// rules lock (only reads); `None` when they cannot be read now.
+pub(crate) fn own_shared_rules_now() -> Option<String> {
+    Setup::system_read_only()
+        .ok()?
+        .load_if_present()
+        .ok()
+        .map(|manifest| {
+            manifest
+                .map(|manifest| manifest.master.shared)
+                .unwrap_or_default()
+        })
 }
 
 /// The team skills the last sync held back from the AI tools, and why

@@ -30,6 +30,9 @@ const ACCEPTS: &str = "accepts_team_proposal";
 #[path = "rulesync_team_skills.rs"]
 pub mod skills;
 
+#[path = "rulesync_team_replace.rs"]
+pub mod replace;
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TeamRuleLayer {
     pub id: String,
@@ -2035,6 +2038,9 @@ pub struct HostSharedScope {
     /// A version of the page cannot be read yet (a cloud placeholder), so
     /// `markdown` and `head` may be behind; a change there is refused.
     pub unreadable: bool,
+    /// The teammates' offers the owner accepted into the page, oldest
+    /// first: what a share again may undo ([`replace::replacing`]).
+    pub accepted: Vec<replace::AcceptedChange>,
 }
 
 /// Call only after authenticating the person on the team host's loopback
@@ -2044,7 +2050,7 @@ pub fn host_shared_rules(settings_path: &Path) -> Result<HostSharedRules, Review
     let path = team_path(settings_path);
     let _authority = authority_lock(&path)?;
     let file = team::read_team(&path)?;
-    host_owner(&file)?;
+    let owner = host_owner(&file)?;
     let info = file.info().ok_or(ReviewError::NotConfigured)?;
     let mut scopes = Vec::new();
     for space in host_scope_names(&file, settings_path)? {
@@ -2053,15 +2059,16 @@ pub fn host_shared_rules(settings_path: &Path) -> Result<HostSharedRules, Review
         if hosted.is_none() && space != SPACE {
             continue;
         }
-        let (head, unreadable) = match hosted {
+        let (head, unreadable, accepted) = match hosted {
             Some(hosted) => {
                 let history = hosted.history();
                 (
                     approved_head(&history, &hosted.page_id)?.cloned(),
                     history.skipped > 0,
+                    replace::accepted_changes(&file, &owner.id, &history, &hosted.page_id),
                 )
             }
-            None => (None, false),
+            None => (None, false, Vec::new()),
         };
         let entry = HostSharedScope {
             space,
@@ -2071,6 +2078,7 @@ pub fn host_shared_rules(settings_path: &Path) -> Result<HostSharedRules, Review
                 .unwrap_or_default(),
             head: head.map(|head| head.sha),
             unreadable,
+            accepted,
         };
         if entry.space == SPACE {
             scopes.insert(0, entry);

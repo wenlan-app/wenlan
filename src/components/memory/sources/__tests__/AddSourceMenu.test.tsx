@@ -117,7 +117,7 @@ describe("AddSourceMenu", () => {
     render(wrap(<AddSourceMenu start="chats" onQuickChats={onQuickChats} onClose={onClose} />));
     fireEvent.click(await screen.findByTestId("source-chats-quick"));
     const here = await screen.findByTestId("ai-memory-here");
-    await waitFor(() => expect(here).toHaveTextContent("Claude Code: 212, Codex: 100"));
+    await waitFor(() => expect(here).toHaveTextContent("Claude Code keeps 212 memories, Codex keeps 100 memories"));
     fireEvent.click(screen.getByTestId("ai-memory-start"));
     await waitFor(() => expect(mocks.startAiMemoryImport).toHaveBeenCalledTimes(1));
     expect(onClose).not.toHaveBeenCalled();

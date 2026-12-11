@@ -64,6 +64,13 @@ pub enum SourcesCommand {
         #[arg(long)]
         create_only: bool,
     },
+    /// What Claude Code and Codex remember on this computer, and following
+    /// it (start, stop, undo, follow). Without a command, says what came in.
+    #[command(name = "ai-memory")]
+    AiMemory {
+        #[command(subcommand)]
+        action: Option<super::ai_memory::AiMemoryAction>,
+    },
 }
 
 /// The source kinds `sources add` registers.
@@ -197,6 +204,9 @@ pub async fn run_sources(
             run_in_space(client, format, quiet, path, source_type, space).await
         }
         SourcesCommand::Remove { source, yes } => remove_source(client, quiet, &source, yes).await,
+        SourcesCommand::AiMemory { action } => {
+            super::ai_memory::run(client, format, quiet, action).await
+        }
         SourcesCommand::Save {
             url,
             title,

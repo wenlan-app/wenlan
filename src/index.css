@@ -956,6 +956,15 @@ html[data-theme="light"] {
   line-height: 1.5;
 }
 
+/* Inline code in the hold reason, as the memory's own text shows it. */
+.memory-detail-inline-code {
+  font-family: var(--mem-font-mono);
+  font-size: var(--content-code-size, 12px);
+  background-color: var(--mem-hover);
+  padding: 0.15em 0.4em;
+  border-radius: var(--mem-r-3);
+}
+
 .memory-detail-editing-label {
   display: inline-flex;
   margin-top: 6px;

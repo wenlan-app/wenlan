@@ -81,11 +81,14 @@ const LEAD = `(?:\\b(?:${LEAD_WORDS})\\s+)?`;
  * "issue #5", "#42". A bare "PR" is a word. "PRs 12, 13 and 14" and "PR A
  * and PR B" are each one run.
  */
+const NUM_TAIL = "(?:\\s*[\\u2013\\u2014-]\\s*|\\s+to\\s+)#?\\d+";
 const LABEL_ITEM =
-  "(?:\\bPRs?\\s*#?\\d+(?:(?:\\s*,\\s*(?:and\\s+)?|\\s+and\\s+|\\s*&\\s*)#?\\d+)*\\b|\\bPR\\s+[A-Z]\\b|\\b(?:[Ii]ssues?|[Pp]ull\\s+[Rr]equests?)\\s*#\\d+|#\\d{2,}\\b)";
-/** "PR #798 and more" is one run: "and more" only points at further references. */
-const LABEL_RUN = `${LABEL_ITEM}(?:(?:\\s*,\\s*(?:and\\s+)?|\\s+and\\s+|\\s*&\\s*)${LABEL_ITEM})*(?:\\s+and\\s+(?:more|others)\\b)?`;
-const LABEL_RE = new RegExp(`${LEAD}${LABEL_RUN}`, "g");
+  `(?:\\bPRs?\\s*#?\\d+(?:${NUM_TAIL})?(?:(?:\\s*,\\s*(?:and\\s+)?|\\s+and\\s+|\\s*&\\s*)#?\\d+(?:${NUM_TAIL})?)*\\b|\\bPR\\s+[A-Z]\\b|\\b(?:[Ii]ssues?|[Pp]ull\\s+[Rr]equests?)\\s*#\\d+|#\\d{2,}(?:${NUM_TAIL})?\\b)`;
+/** A run is joined by ",", "and", "&" or "+". "PR #798 and more" is one run: "and more" only points at further references. */
+const LABEL_SEP = "(?:\\s*,\\s*(?:and\\s+)?|\\s+and\\s+|\\s*[&+]\\s*)";
+const LABEL_RUN = `${LABEL_ITEM}(?:${LABEL_SEP}${LABEL_ITEM})*(?:\\s+and\\s+(?:more|others)\\b)?`;
+/** "Release PR #12" goes whole: a bare "Release" would be left behind. */
+const LABEL_RE = new RegExp(`${LEAD}(?:\\b[Rr]elease\\s+)?${LABEL_RUN}`, "g");
 const LABEL_RUN_RE = new RegExp(LABEL_RUN, "g");
 const KEYWORD_RE = new RegExp(
   "(?:\\b(?:[Bb]uilt\\s+on|[Ss]ee|[Aa]t|[Tt]o|[Vv]ia)\\s+)?(?:\\b((?:on|in)\\s+))?(?:the\\s+)?\\b(branch|worktree|session|head|commit)[:\\s]+(`[^`]+`|\\S+)",
@@ -187,7 +190,7 @@ function dropEmptyClauses(text: string): string {
 /** Spacing and punctuation a removal left behind: no double spaces, " ,", "( )", doubled marks, or marks at the ends. */
 function tidy(text: string): string {
   return text
-    .replace(/\s*[(（]\s*[,;:/–—-]*\s*[)）]/g, "")
+    .replace(/\s*[(（][\s,;:/–—+&|-]*[)）]/g, "")
     .replace(/\(\s*[,;:]\s*/g, "(")
     .replace(/\s*[,;:]\s*\)/g, ")")
     .replace(/\s{2,}/g, " ")
@@ -196,7 +199,9 @@ function tidy(text: string): string {
     .replace(/[,;:](?:\s*[,;:])+/g, (run) => (run.includes(";") ? ";" : (run[0] as string)))
     // "Remaining: PR 1, PR 2, and the docs" leaves "Remaining: , and the docs".
     .replace(/([:(]\s*)(?:and|or|but)\s+/gi, "$1")
-    .replace(/^[\s,;:]+|[\s,;:]+$/g, "");
+    .replace(/^[\s,;:]+|[\s,;:]+$/g, "")
+    // "… —." and "… —": a dash left right before the final mark or at the end.
+    .replace(/\s*[–—-]+\s*([.!?。！？]*)$/, "$1");
 }
 
 // ---- Holes ------------------------------------------------------------------
@@ -299,15 +304,15 @@ function cleanCjk(body: string): string {
 function labelIsListItem(body: string): boolean {
   for (const m of body.matchAll(LABEL_RUN_RE)) {
     const end = (m.index ?? 0) + m[0].length;
-    if (/^\s*(?:,\s*)?(?:and|&)\s+(?![a-z]+ed\b)\S/i.test(body.slice(end))) return true;
-    if (/\S\s*(?:,\s*)?(?:and|&)\s+$/i.test(body.slice(0, m.index ?? 0))) return true;
+    if (/^\s*(?:,\s*)?(?:and|&|\+)\s+(?![a-z]+ed\b)\S/i.test(body.slice(end))) return true;
+    if (/\S\s*(?:,\s*)?(?:and|&|\+)\s+$/i.test(body.slice(0, m.index ?? 0))) return true;
   }
   return false;
 }
 
-/** A clause (sentence start, or after ";" or ":") whose first word went and now starts in lowercase has lost its subject. */
+/** A clause (sentence start, after ";" or ":", or inside "(") whose first word went and now starts in lowercase has lost its subject. */
 function lostSubject(body: string): boolean {
-  return body.split(/(?<=[;:])(?=\s)/).some((clause) => {
+  return body.split(/(?<=[;:])(?=\s)|(?<=\()/).some((clause) => {
     const original = trimWord(clause.trim().split(/\s+/)[0] ?? "");
     const cleaned = tidy(dropEmptyClauses(removeRefs(clause.trim())));
     const first = trimWord(cleaned.split(/\s+/)[0] ?? "");
@@ -324,6 +329,8 @@ function cleanSentence(body: string): string {
   const cleaned = shortenPaths(tidy(dropEmptyClauses(removed)));
   // Cleaning that would leave nothing keeps the line as written.
   if (cleaned.trim() === "") return original;
+  // A line that would now open on a bracket has lost what the bracket was about.
+  if (cleaned.trimStart().startsWith("(") && !body.trim().startsWith("(")) return original;
   // "merge A first" means nothing once "PR A" is gone: the sentence stays.
   if (/\bPR\s+[A-Z]\b/.test(body) && /\b[A-HJ-Z]\b/.test(body.replace(LABEL_RUN_RE, ""))) return original;
   // A clause that lost its subject, or one item of a list: the sentence stays.
@@ -362,5 +369,18 @@ export function readableBriefText(text: string, firstSentenceOnly = false): stri
   }
   out = out.trim();
   // Clean first, then take the first sentence: an id is never half kept.
-  return firstSentenceOnly ? (out.split(SENTENCE_END)[0] ?? out).trim() : out;
+  return firstSentenceOnly ? cutAtWord((out.split(SENTENCE_END)[0] ?? out).trim(), FALLBACK_MAX) : out;
+}
+
+/** The longest an unrewritten item shows; keep in step with the 80 the daemon passes to `plain_fallback`. */
+export const FALLBACK_MAX = 80;
+
+/** Cut at a word boundary to `max` characters with an ellipsis, as `plain_fallback` does. */
+function cutAtWord(sentence: string, max: number): string {
+  const chars = Array.from(sentence);
+  if (chars.length <= max) return sentence;
+  let cut = chars.slice(0, max).join("");
+  const at = cut.search(/\s\S*$/);
+  if (at > Math.floor(max / 2)) cut = cut.slice(0, at);
+  return `${cut.replace(/[ ,;:.-]+$/, "")}…`;
 }

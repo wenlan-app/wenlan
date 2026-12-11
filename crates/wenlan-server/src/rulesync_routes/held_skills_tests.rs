@@ -1501,3 +1501,167 @@ fn ux_skill_12_not_held_skills_are_each_name_once() {
     assert!(not[1].too_large);
     assert_eq!(not[0].tool.as_deref(), Some("claudecode"));
 }
+
+/// For a team share, the copy every tool holds wins over another copy of
+/// the same name listed first, and its files are the ones shared.
+#[test]
+fn held_for_a_team_share_prefers_the_copy_every_tool_holds() {
+    let other = adopted("glossary", false, &["codexcli"], "Old text.\n");
+    let claude = adopted("glossary", false, &["claudecode"], "Current text.\n");
+    let gemini = adopted("glossary", false, &["geminicli"], "Current text.\n");
+    let personal = [other, claude, gemini];
+    let team = ForTeam {
+        every: PERSONAL_TARGETS
+            .iter()
+            .filter(|target| ["claudecode", "geminicli"].contains(&target.id))
+            .collect(),
+        on_disk: &|_| None,
+    };
+    let (held, _) = held_and_key_like(
+        &personal,
+        Vec::new(),
+        HeldRegistrySkills::default(),
+        &BTreeMap::new(),
+        Some(&team),
+    );
+    assert_eq!(held[0].summary.scope, HeldSkillScope::Every);
+    assert_eq!(held[0].bytes["SKILL.md"], b"Current text.\n");
+    // A person's own list keeps naming the tools of the first copy.
+    let listed = held_skills(
+        &personal,
+        Vec::new(),
+        HeldRegistrySkills::default(),
+        &BTreeMap::new(),
+    );
+    assert_eq!(
+        listed[0].summary.scope,
+        HeldSkillScope::Tools {
+            tools: vec!["codexcli".into()]
+        }
+    );
+}
+
+/// For a team share a saved copy is read first, and an adopted copy of the
+/// same name that holds a key still keeps the name out.
+#[test]
+fn held_for_a_team_share_reads_the_saved_copy_and_still_blocks_a_key() {
+    let team = ForTeam {
+        every: PERSONAL_TARGETS
+            .iter()
+            .filter(|target| target.id == "claudecode")
+            .collect(),
+        on_disk: &|_| None,
+    };
+    let saved = |name: &str, text: &str| {
+        (
+            name.to_string(),
+            HeldSkillScope::Every,
+            files(&[("SKILL.md", text)]),
+        )
+    };
+    let personal = [
+        adopted("ship", true, &["claudecode"], "Adopted text.\n"),
+        adopted("keyed", false, &["claudecode"], KEY_SHAPED),
+    ];
+    let (held, key_like) = held_and_key_like(
+        &personal,
+        vec![saved("ship", "Saved text.\n"), saved("keyed", "Clean.\n")],
+        HeldRegistrySkills::default(),
+        &BTreeMap::new(),
+        Some(&team),
+    );
+    assert_eq!(names(&held), [("ship", HeldSkillStore::Saved)]);
+    assert_eq!(held[0].bytes["SKILL.md"], b"Saved text.\n");
+    assert_eq!(key_like, BTreeSet::from(["keyed".to_string()]));
+}
+
+/// A key in any adopted copy of a name keeps it out of a team share, even
+/// when another, clean copy every tool holds is the one read; and a tool
+/// folder's copy that holds a key never makes a skill count as in every
+/// tool, while a `.DS_Store` beside an equal copy does not make it differ.
+#[test]
+fn held_for_a_team_share_blocks_a_key_in_any_copy_and_ignores_tool_state() {
+    let keyed = adopted("glossary", false, &["codexcli"], KEY_SHAPED);
+    let claude = adopted("glossary", false, &["claudecode"], "Current text.\n");
+    let gemini = adopted("glossary", false, &["geminicli"], "Current text.\n");
+    let every = || {
+        PERSONAL_TARGETS
+            .iter()
+            .filter(|target| ["claudecode", "geminicli"].contains(&target.id))
+            .collect()
+    };
+    let team = ForTeam {
+        every: every(),
+        on_disk: &|_| None,
+    };
+    let (held, key_like) = held_and_key_like(
+        &[keyed, claude.clone(), gemini],
+        Vec::new(),
+        HeldRegistrySkills::default(),
+        &BTreeMap::new(),
+        Some(&team),
+    );
+    assert!(held.is_empty(), "{:?}", names(&held));
+    assert_eq!(key_like, BTreeSet::from(["glossary".to_string()]));
+
+    let gemini_folder = |extra: &'static [(&'static str, &'static str)]| {
+        move |folder: &Path| {
+            folder.starts_with(".gemini").then(|| {
+                let mut copy = files(&[("SKILL.md", "Current text.\n")]);
+                copy.extend(files(extra));
+                copy
+            })
+        }
+    };
+    let read = |on_disk: &dyn Fn(&Path) -> Option<SkillFiles>| {
+        let team = ForTeam {
+            every: every(),
+            on_disk,
+        };
+        held_and_key_like(
+            std::slice::from_ref(&claude),
+            Vec::new(),
+            HeldRegistrySkills::default(),
+            &BTreeMap::new(),
+            Some(&team),
+        )
+        .0[0]
+            .summary
+            .scope
+            .clone()
+    };
+    assert_eq!(
+        read(&gemini_folder(&[(".DS_Store", "finder state")])),
+        HeldSkillScope::Every
+    );
+    assert_eq!(
+        read(&gemini_folder(&[("notes.env", KEY_SHAPED)])),
+        HeldSkillScope::Tools {
+            tools: vec!["claudecode".into()]
+        }
+    );
+}
+
+/// Copies whose front matter differs only in how it is written are the same
+/// skill; a setting with another value, text or not, is not.
+#[test]
+fn same_skill_reads_every_front_matter_setting() {
+    let md = |front: &str| files(&[("SKILL.md", &format!("---\n{front}---\nBody.\n"))]);
+    let plain = md("name: x\ndescription: Do it\ndisable-model-invocation: true\n");
+    assert!(same_skill(
+        &plain,
+        &md("name: x\ndescription: \"Do it\"\ndisable-model-invocation: true\n")
+    ));
+    assert!(!same_skill(
+        &plain,
+        &md("name: x\ndescription: Do it\ndisable-model-invocation: false\n")
+    ));
+    assert!(!same_skill(
+        &md("name: x\nmetadata:\n  a:\n    b: 1\n"),
+        &md("name: x\nmetadata:\n  a:\n  b: 1\n")
+    ));
+    assert!(!same_skill(
+        &md("name: x\ndescription: Do it\nallowed-tools:\n  - Read\n"),
+        &md("name: x\ndescription: Do it\nallowed-tools:\n  - Bash\n")
+    ));
+}

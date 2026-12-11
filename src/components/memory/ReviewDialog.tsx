@@ -32,6 +32,7 @@ import { mergeReasonText } from "../../lib/mergeOverlap";
 import { displayTitle } from "../../lib/displayTitle";
 import { useActivity } from "../../lib/useActivity";
 import { SteepNeedsAiToolError } from "../../lib/steepMode";
+import { firstWithHeld, holdReasonText } from "../../lib/heldResults";
 import { useAskAiCommand } from "./askAi/AskAiHint";
 
 // The writer id the desktop app sends on its own saves and rebuilds.
@@ -587,7 +588,7 @@ function ReviewEvidencePane({
   const { t } = useTranslation();
   const evidence = useReviewEvidence(query);
   if (query == null) return null;
-  const results = (evidence.data ?? []).slice(0, 3);
+  const results = firstWithHeld(evidence.data ?? [], 3);
   return (
     <div>
       <p style={paneLabelStyle}>{t("review.mentionedIn")}</p>
@@ -620,6 +621,17 @@ function ReviewEvidencePane({
                 }}
               >
                 {result.title || truncateReviewText(result.content, 60)}
+                {result.on_hold && (
+                  <>
+                    {" "}
+                    <span
+                      className="memory-list-row-archived"
+                      title={t("memoryDetail.onHold", { reason: holdReasonText(t, result.on_hold) })}
+                    >
+                      {t("memoryList.onHold")}
+                    </span>
+                  </>
+                )}
               </div>
               <div
                 style={{

@@ -2267,7 +2267,7 @@ use wenlan_core::shared_space::{self, HostLink, Scope, SpaceMember};
 
 /// The sharing settings in which each of `spaces` syncs through a team server,
 /// written through the settings' own API.
-fn share_with_team(dir: &std::path::Path, spaces: &[&str]) -> PathBuf {
+pub(crate) fn share_with_team(dir: &std::path::Path, spaces: &[&str]) -> PathBuf {
     let path = dir.join("shared-spaces.json");
     for space in spaces {
         let scope = Scope::Space((*space).into());

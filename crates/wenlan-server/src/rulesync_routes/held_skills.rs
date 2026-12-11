@@ -13,6 +13,7 @@ use wenlan_core::rulesync_adopt::AdoptedSkill;
 use wenlan_core::rulesync_personal::credentials::contains_credential_bytes;
 use wenlan_core::rulesync_personal::{PersonalTarget, PERSONAL_TARGETS};
 use wenlan_core::rulesync_skill::SkillFiles;
+use wenlan_core::rulesync_team::skills::ToAllTools;
 use wenlan_core::skill_registry::{self, HeldRegistrySkills};
 use wenlan_types::held_skills::{
     HeldSkillFileEntry, HeldSkillRead, HeldSkillReadRequest, HeldSkillScope, HeldSkillStore,
@@ -22,7 +23,7 @@ use wenlan_types::personal_rules::WebSuggestionState;
 use wenlan_types::skill_registry::Scope;
 
 use super::personal_rules::require_local_reader;
-use super::Setup;
+use super::{Setup, Snapshot};
 use crate::error::ServerError;
 
 const DESCRIPTION_MAX_CHARS: usize = 300;
@@ -273,24 +274,50 @@ pub(super) fn held_skills(
     registry: HeldRegistrySkills,
     states: &BTreeMap<String, WebSuggestionState>,
 ) -> Vec<HeldSkill> {
-    held_and_key_like(personal, saved, registry, states).0
+    held_and_key_like(personal, saved, registry, states, None).0
+}
+
+/// How a team share reads the person's skills.
+pub(super) struct ForTeam<'a> {
+    /// The tools `wenlan rules share` gives skills to.
+    pub(super) every: Vec<&'static PersonalTarget>,
+    /// The files of the skill folder at this path under home, as a tool
+    /// holds it now; `None` when there is none or it can't be read.
+    pub(super) on_disk: &'a dyn Fn(&Path) -> Option<SkillFiles>,
 }
 
 /// [`held_skills`], and the names left out because a file in some store
-/// looks like a password or key.
+/// looks like a password or key. With `team`, a copy saved in Wenlan wins
+/// over an adopted one, since that is the copy the tools get, and an adopted
+/// skill each tool `wenlan rules share` gives skills to holds is kept for
+/// every tool (see [`in_every_tool`]).
 fn held_and_key_like(
     personal: &[AdoptedSkill],
     saved: Vec<(String, HeldSkillScope, SkillFiles)>,
     registry: HeldRegistrySkills,
     states: &BTreeMap<String, WebSuggestionState>,
+    team: Option<&ForTeam>,
 ) -> (Vec<HeldSkill>, BTreeSet<String>) {
     let mut candidates: Vec<(String, HeldSkillStore, HeldSkillScope, SkillFiles)> = Vec::new();
+    let saved_names: BTreeSet<String> = saved.iter().map(|(name, ..)| name.clone()).collect();
+    let saved: Vec<_> = saved
+        .into_iter()
+        .map(|(name, scope, files)| (name, HeldSkillStore::Saved, scope, files))
+        .collect();
+    // A team share reads a saved copy first: it is the copy the tools get.
+    let (saved_first, saved_after) = match team {
+        Some(_) => (saved, Vec::new()),
+        None => (Vec::new(), saved),
+    };
+    candidates.extend(saved_first);
 
+    // A Wenlan plugin copy of one of its own skills is listed by its own
+    // name, unless the person has a skill of that name.
     let person_names: BTreeSet<_> = personal
         .iter()
         .filter(|skill| canonical_wenlan_copy(&skill.name, &skill.files).is_none())
         .map(|skill| skill.name.as_str())
-        .chain(saved.iter().map(|(name, _, _)| name.as_str()))
+        .chain(saved_names.iter().map(String::as_str))
         .chain(
             registry
                 .ready
@@ -298,27 +325,53 @@ fn held_and_key_like(
                 .map(|(record, _)| record.name.as_str()),
         )
         .collect();
-    let mut picked: BTreeMap<String, &AdoptedSkill> = BTreeMap::new();
-    for skill in personal {
-        let name = match canonical_wenlan_copy(&skill.name, &skill.files) {
-            Some(name) => {
-                let mut name = name.to_owned();
-                while person_names.contains(name.as_str()) {
-                    name = format!("wenlan-{name}");
-                }
-                name
+    let listed_name = |skill: &AdoptedSkill| match canonical_wenlan_copy(&skill.name, &skill.files)
+    {
+        Some(name) => {
+            let mut name = name.to_owned();
+            while person_names.contains(name.as_str()) {
+                name = format!("wenlan-{name}");
             }
-            None => skill.name.clone(),
-        };
-        let keep = picked
-            .get(&name)
-            .is_none_or(|old| !old.shared && skill.shared);
-        if keep {
-            picked.insert(name, skill);
+            name
         }
+        None => skill.name.clone(),
+    };
+    let mut by_name: BTreeMap<String, Vec<&AdoptedSkill>> = BTreeMap::new();
+    // A key in any adopted copy keeps the name out, whichever copy is read.
+    let mut adopted_keys: BTreeSet<String> = BTreeSet::new();
+    for skill in personal {
+        let name = listed_name(skill);
+        if skill
+            .files
+            .values()
+            .any(|bytes| contains_credential_bytes(bytes))
+        {
+            adopted_keys.insert(name.clone());
+        }
+        by_name.entry(name).or_default().push(skill);
     }
-    for (name, skill) in picked {
-        let scope = if skill.shared || canonical_wenlan_copy(&skill.name, &skill.files).is_some() {
+    for (name, records) in by_name {
+        // A copy in the shared folder wins, then one every tool holds. A
+        // team share reads a saved copy instead, so it is not looked for.
+        let in_every = |skill: &AdoptedSkill| {
+            !skill.shared
+                && !saved_names.contains(&name)
+                && team.is_some_and(|team| in_every_tool(&records, skill, team))
+        };
+        let mut picked: Option<(&AdoptedSkill, (bool, bool))> = None;
+        for skill in &records {
+            let rank = (skill.shared, in_every(skill));
+            if picked.is_none_or(|(_, old)| old < rank) {
+                picked = Some((skill, rank));
+            }
+        }
+        let Some((skill, rank)) = picked else {
+            continue;
+        };
+        // Wenlan's own skills reach every tool through its plugin.
+        let scope = if rank != (false, false)
+            || canonical_wenlan_copy(&skill.name, &skill.files).is_some()
+        {
             HeldSkillScope::Every
         } else {
             HeldSkillScope::Tools {
@@ -332,9 +385,7 @@ fn held_and_key_like(
             skill.files.clone(),
         ));
     }
-    for (name, scope, files) in saved {
-        candidates.push((name, HeldSkillStore::Saved, scope, files));
-    }
+    candidates.extend(saved_after);
     let mut blocked: BTreeSet<String> = registry.withheld;
     for (record, files) in registry.ready {
         let scope = match record.scope {
@@ -344,6 +395,10 @@ fn held_and_key_like(
         candidates.push((record.name, HeldSkillStore::Registry, scope, files));
     }
     let mut key_like = BTreeSet::new();
+    for name in adopted_keys {
+        blocked.insert(name.clone());
+        key_like.insert(name);
+    }
     for (name, _, _, files) in &candidates {
         if files.values().any(|bytes| contains_credential_bytes(bytes)) {
             blocked.insert(name.clone());
@@ -362,6 +417,106 @@ fn held_and_key_like(
         }
     }
     (held.into_values().collect(), key_like)
+}
+
+/// Whether each tool `wenlan rules share` gives skills to holds this
+/// adopted skill: the setup gave it there (after `wenlan rules share` or Use
+/// in all tools, or each tool had it when the setup was taken in), or the
+/// tool's folder holds the same skill (see [`same_skill`]). With no such
+/// tool, nothing is.
+fn in_every_tool(personal: &[&AdoptedSkill], skill: &AdoptedSkill, team: &ForTeam) -> bool {
+    let mine = as_adopted(skill.files.clone());
+    let same = |files: &SkillFiles| same_skill(&as_adopted(files.clone()), &mine);
+    let plain = safe_request_path(&skill.name) && !skill.name.contains('/');
+    !team.every.is_empty()
+        && team.every.iter().all(|target| {
+            personal.iter().any(|other| {
+                other.name == skill.name && other.targets.contains(target.id) && same(&other.files)
+            }) || plain
+                && (team.on_disk)(&Path::new(target.skills.destination).join(&skill.name))
+                    .map(as_adopted)
+                    .is_some_and(|files| {
+                        same(&files)
+                            && !files.values().any(|bytes| contains_credential_bytes(bytes))
+                    })
+        })
+}
+
+/// A tool folder's files as taking the setup in reads them: without the
+/// local tool state, version control and caches it leaves out (`.DS_Store`
+/// and the like).
+fn as_adopted(files: SkillFiles) -> SkillFiles {
+    files
+        .into_iter()
+        .filter(|(path, _)| {
+            !path.components().any(|part| {
+                part.as_os_str().to_str().is_some_and(|part| {
+                    wenlan_core::rulesync_adopt::skip_skill_asset(part)
+                        || part.starts_with("._")
+                        || part.eq_ignore_ascii_case("thumbs.db")
+                        || part.eq_ignore_ascii_case("desktop.ini")
+                        || part.eq_ignore_ascii_case(".ds_store")
+                })
+            })
+        })
+        .collect()
+}
+
+/// Whether two copies are the same skill as a tool reads it. Copying a
+/// skill to a tool rewrites its SKILL.md front matter (quoting, folding,
+/// blank lines after it), so `wenlan rules share` finds such a copy already
+/// there: the same front matter settings with the same values, the same
+/// text after it and the same other files count as the same skill.
+fn same_skill(first: &SkillFiles, second: &SkillFiles) -> bool {
+    let skill_md = Path::new("SKILL.md");
+    super::skill_files_equal_ignoring_blank_lines(first, second)
+        || first.len() == second.len()
+            && first
+                .iter()
+                .all(|(path, bytes)| path == skill_md || second.get(path) == Some(bytes))
+            && read_skill_md(first).is_some_and(|read| read_skill_md(second) == Some(read))
+}
+
+/// Front matter settings by key, with each value as a reader takes it (or
+/// its raw lines, for a value that is not text).
+type FrontMatter = BTreeMap<String, Option<String>>;
+
+/// Each top-level front matter setting of the SKILL.md in `files`, with its
+/// value as a reader takes it, and the text after the front matter; `None`
+/// without a front matter that names the skill.
+fn read_skill_md(files: &SkillFiles) -> Option<(FrontMatter, Vec<u8>)> {
+    let bytes = files.get(Path::new("SKILL.md"))?;
+    let (front, _, body) = super::split_skill_frontmatter(bytes)?;
+    let (front, text) = (
+        std::str::from_utf8(front).ok()?,
+        std::str::from_utf8(bytes).ok()?,
+    );
+    // Each top-level key with the raw lines of its value, for a value a
+    // reader does not take as text (a list, a map, true or a number).
+    let mut raw: Vec<(String, Vec<&str>)> = Vec::new();
+    for line in front.lines().skip(1) {
+        if line.starts_with([' ', '\t', '-']) {
+            if let Some((_, value)) = raw.last_mut() {
+                value.push(line.trim_end());
+            }
+        } else if line.starts_with('#') {
+            continue;
+        } else if let Some((key, value)) = line.split_once(':') {
+            raw.push((key.trim().to_string(), vec![value.trim()]));
+        }
+    }
+    let settings: FrontMatter = raw
+        .into_iter()
+        .map(|(key, value)| {
+            let read = skill_registry::front_matter_field(text, &key)
+                .or_else(|| Some(value.join("\n")).filter(|_| key != "name"));
+            (key, read)
+        })
+        .collect();
+    settings
+        .get("name")
+        .is_some_and(Option::is_some)
+        .then(|| (settings, body.to_vec()))
 }
 
 fn one_skill(
@@ -777,13 +932,120 @@ pub(crate) struct TeamHeld {
 /// an error, never an empty list, so a share is not refused as "not yours"
 /// by mistake.
 pub(crate) fn held_for_team() -> anyhow::Result<TeamHeld> {
-    let (held, _, key_like) = gather_with(false)?;
+    // Read-only: no entry recovery, so a read never removes a pending file.
+    held_for_team_in(
+        &Setup::system_read_only()?,
+        &skill_registry::default_wenlan_root(),
+    )
+}
+
+/// [`held_for_team`] for the setup `setup` and the registry at `registry`.
+pub(super) fn held_for_team_in(setup: &Setup, registry: &Path) -> anyhow::Result<TeamHeld> {
+    let (held, _, key_like) = gather_in(setup, registry, false, true)?;
+    // `wenlan rules share` passes over the names saved in Wenlan or held
+    // for a review that was cut off.
+    let (kept, held_for_review) = crate::rulesync_registry::kept_and_held_skill_names(&setup.data)?;
+    let manifest = setup.load_if_present()?;
+    let every = match &manifest {
+        Some(manifest) => setup.share_targets(manifest),
+        None => Vec::new(),
+    };
+    let adopted = manifest
+        .as_ref()
+        .map(|manifest| manifest.master.skills.as_slice())
+        .unwrap_or_default();
+    let root = setup.home_files().ok();
+    // A tool that already holds another skill or folder of the name: `wenlan
+    // rules share` leaves it there and so passes the name over.
+    // The tools with another copy, and whether the setup keeps any apart.
+    let own_copies = |skill: &HeldSkill| -> (Vec<String>, bool) {
+        let (HeldSkillScope::Tools { tools }, HeldSkillStore::Personal, Some(root)) =
+            (&skill.summary.scope, skill.summary.store, root.as_ref())
+        else {
+            return (Vec::new(), false);
+        };
+        let name = &skill.summary.name;
+        if !safe_request_path(name) || name.contains('/') {
+            return (Vec::new(), false);
+        }
+        // The adopted copy this skill is: the record kept for these tools.
+        let listed: SkillFiles = skill
+            .bytes
+            .iter()
+            .map(|(path, bytes)| (PathBuf::from(path), bytes.clone()))
+            .collect();
+        let mine = adopted
+            .iter()
+            .find(|record| {
+                record.name == *name
+                    && record.targets.len() == tools.len()
+                    && tools.iter().all(|id| record.targets.contains(id))
+            })
+            .map_or(&listed, |record| &record.files);
+        let mine = as_adopted(mine.clone());
+        let mut named: Vec<String> = Vec::new();
+        let mut kept_apart = false;
+        for target in every
+            .iter()
+            .filter(|target| !tools.iter().any(|id| id == target.id))
+        {
+            let folder = Path::new(target.skills.destination).join(name);
+            // The setup records this path: removing a folder there by hand
+            // does not free it for `wenlan rules share`.
+            let recorded = || {
+                adopted
+                    .iter()
+                    .any(|record| record.name == *name && record.targets.contains(target.id))
+                    || manifest.as_ref().is_some_and(|manifest| {
+                        super::path_blocked(&manifest.unmanaged_skills, &folder)
+                            || super::share::owned_by_setup(root, manifest, &folder).unwrap_or(true)
+                    })
+            };
+            let (other, apart) = match root.read(&folder, false) {
+                Ok(Snapshot::Absent) => (recorded(), true),
+                // Another skill or an empty folder of the tool's own.
+                Ok(snapshot) if snapshot.is_directory() => {
+                    let same = super::share::disk_tree(root, &folder)
+                        .ok()
+                        .flatten()
+                        .map(as_adopted)
+                        .is_some_and(|own| !own.is_empty() && same_skill(&own, &mine));
+                    (!same, recorded())
+                }
+                // A link, a file, or a path that can't be read: never one to
+                // ask the person to remove.
+                _ => (true, true),
+            };
+            if other {
+                kept_apart |= apart;
+                let tool = target.tool.display_name().to_string();
+                if !named.contains(&tool) {
+                    named.push(tool);
+                }
+            }
+        }
+        (named, kept_apart)
+    };
+    let to_all_tools = |skill: &HeldSkill| {
+        let name = &skill.summary.name;
+        if held_for_review.contains(name) {
+            ToAllTools::FinishReview
+        } else if kept.contains(name) {
+            ToAllTools::SaveAgain
+        } else {
+            match own_copies(skill) {
+                (tools, _) if tools.is_empty() => ToAllTools::RulesShare,
+                (tools, kept_apart) => ToAllTools::OwnCopy { tools, kept_apart },
+            }
+        }
+    };
     let skills = held
         .into_iter()
         .map(|skill| {
             (
                 skill.summary.name.clone(),
                 wenlan_core::rulesync_team::skills::HeldSkill {
+                    to_all_tools: to_all_tools(&skill),
                     scope: skill.summary.scope,
                     files: skill.bytes,
                 },
@@ -793,18 +1055,50 @@ pub(crate) fn held_for_team() -> anyhow::Result<TeamHeld> {
     Ok(TeamHeld { skills, key_like })
 }
 
-fn gather_with(with_disk: bool) -> anyhow::Result<(Vec<HeldSkill>, Vec<String>, BTreeSet<String>)> {
+fn gather_with(with_disk: bool) -> anyhow::Result<(Vec<HeldSkill>, Vec<String>)> {
     // Read-only: no entry recovery, so a read never removes a pending file.
     let setup = Setup::system_read_only()?;
+    let registry = skill_registry::default_wenlan_root();
+    gather_in(&setup, &registry, with_disk, false).map(|(held, tools, _)| (held, tools))
+}
+
+/// With `for_team`, an adopted skill given to every tool `wenlan rules
+/// share` reaches counts as kept for every tool, so the owner can share it
+/// with the team; the person's own lists keep naming its tools.
+fn gather_in(
+    setup: &Setup,
+    registry: &Path,
+    with_disk: bool,
+    for_team: bool,
+) -> anyhow::Result<(Vec<HeldSkill>, Vec<String>, BTreeSet<String>)> {
     let manifest = setup.load_if_present()?;
     let personal = manifest
         .as_ref()
         .map(|manifest| manifest.master.skills.as_slice())
         .unwrap_or_default();
     let saved = crate::rulesync_registry::kept_skill_sources(&setup.data)?;
-    let states = super::web_suggestions::skill_states(&setup)?;
-    let registry = skill_registry::held_ready_skills(&skill_registry::default_wenlan_root())?;
-    let (mut held, key_like) = held_and_key_like(personal, saved, registry, &states);
+    let states = super::web_suggestions::skill_states(setup)?;
+    let registry = skill_registry::held_ready_skills(registry)?;
+    // A home Wenlan can't open holds no tool's copy.
+    let root = for_team.then(|| setup.home_files().ok()).flatten();
+    let on_disk = |folder: &Path| {
+        let root = root.as_ref()?;
+        super::share::disk_tree(root, folder).ok().flatten()
+    };
+    let team = match (&manifest, for_team) {
+        (Some(manifest), true) => Some(ForTeam {
+            every: setup.share_targets(manifest),
+            on_disk: &on_disk,
+        }),
+        _ => None,
+    };
+    let (mut held, mut key_like) =
+        held_and_key_like(personal, saved, registry, &states, team.as_ref());
+    // A key in any saved copy of a name keeps it out too, not only in the
+    // copy listed.
+    let saved_keys = crate::rulesync_registry::kept_skill_key_names(&setup.data)?;
+    held.retain(|skill| !saved_keys.contains(&skill.summary.name));
+    key_like.extend(saved_keys);
     let tools = match manifest.as_ref().filter(|_| with_disk) {
         Some(manifest) => {
             let config_dir = personal_config_dir();
@@ -855,15 +1149,13 @@ async fn gathered_with(
     // Like the personal rules, these belong to no Space: the route is
     // Global, and the MCP server and relay refuse Space-bound callers.
     require_local_reader(headers)?;
-    tokio::task::spawn_blocking(move || {
-        gather_with(with_disk).map(|(held, tools, _)| (held, tools))
-    })
-    .await
-    .map_err(|_| ServerError::Internal(UNAVAILABLE.into()))?
-    .map_err(|error| {
-        tracing::warn!(error = %error, "held skills could not be read");
-        ServerError::Internal(UNAVAILABLE.into())
-    })
+    tokio::task::spawn_blocking(move || gather_with(with_disk))
+        .await
+        .map_err(|_| ServerError::Internal(UNAVAILABLE.into()))?
+        .map_err(|error| {
+            tracing::warn!(error = %error, "held skills could not be read");
+            ServerError::Internal(UNAVAILABLE.into())
+        })
 }
 
 pub(super) async fn list(headers: HeaderMap) -> Result<Json<HeldSkillsList>, ServerError> {

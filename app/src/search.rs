@@ -1850,7 +1850,9 @@ pub async fn search(
         source_filter,
         space: None,
     };
-    let resp: responses::SearchResponse = client.post_json("/api/search", &req).await?;
+    // As the person: their own search also finds memories on hold, marked
+    // (UX-MEM-7), which no AI tool is given.
+    let resp: responses::SearchResponse = client.post_json_as_person("/api/search", &req).await?;
     Ok(search_results_from_response(resp))
 }
 
@@ -2091,6 +2093,7 @@ pub async fn list_memories_cmd(
         space: domain,
         limit: limit.unwrap_or(200),
         confirmed,
+        held: false,
     };
     let resp: responses::ListMemoriesResponse =
         client.post_json("/api/memory/list", &daemon_req).await?;
@@ -5088,25 +5091,10 @@ pub async fn get_space_brief(
     Ok(space_brief_view(brief, plain))
 }
 
-/// The first sentence of an item an AI wrote, cut short, until the night
-/// writes its plain line.
+/// The first sentence of an item an AI wrote, cleaned of ids and cut short,
+/// until the night writes its plain line. The page shows it as given.
 fn first_sentence(text: &str) -> String {
-    const MAX: usize = 80;
-    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    let end = text
-        .char_indices()
-        .find(|(i, c)| {
-            matches!(c, '。' | '！' | '？')
-                || (matches!(c, '.' | '!' | '?') && text[i + c.len_utf8()..].starts_with(' '))
-        })
-        .map(|(i, c)| i + c.len_utf8())
-        .unwrap_or(text.len());
-    let sentence = text[..end].trim();
-    if sentence.chars().count() <= MAX {
-        sentence.to_string()
-    } else {
-        format!("{}…", sentence.chars().take(MAX).collect::<String>())
-    }
+    wenlan_core::brief_text::plain_fallback(text, 80)
 }
 
 fn space_brief_view(brief: Brief, plain: BriefPlainView) -> Option<SpaceBriefView> {
@@ -5115,7 +5103,11 @@ fn space_brief_view(brief: Brief, plain: BriefPlainView) -> Option<SpaceBriefVie
     let summary = plain
         .summary
         .filter(|s| !s.trim().is_empty())
-        .or_else(|| Some(brief.last_session_summary.trim().to_string()))
+        .or_else(|| {
+            Some(wenlan_core::brief_text::clean(
+                brief.last_session_summary.trim(),
+            ))
+        })
         .filter(|s| !s.is_empty());
     let mut active: Vec<_> = brief.active.into_iter().collect();
     active.sort_by(|a, b| b.added_at.cmp(&a.added_at).then_with(|| a.id.cmp(&b.id)));
@@ -6820,6 +6812,7 @@ mod search_response_type_tests {
 
     fn search_result(source: &str, source_id: &str) -> SearchResult {
         SearchResult {
+            on_hold: None,
             basis: Vec::new(),
             code_basis: Vec::new(),
             matched_section: None,
@@ -7225,6 +7218,26 @@ pub async fn stop_ai_memory_import(
 ) -> Result<wenlan_types::ai_memory_import::AiMemoryImportUndo, String> {
     let client = { state.read().await.client.clone() };
     client.stop_ai_memory_import().await
+}
+
+/// The person takes back what following brought in from one AI tool.
+#[tauri::command]
+pub async fn undo_ai_memory_tool(
+    state: tauri::State<'_, State>,
+    tool: String,
+) -> Result<wenlan_types::ai_memory_import::AiMemoryToolUndo, String> {
+    let client = { state.read().await.client.clone() };
+    client.undo_ai_memory_tool(&tool).await
+}
+
+/// The person follows an AI tool they stopped following again.
+#[tauri::command]
+pub async fn follow_ai_memory_tool(
+    state: tauri::State<'_, State>,
+    tool: String,
+) -> Result<wenlan_types::ai_memory_import::AiMemoryImportSummary, String> {
+    let client = { state.read().await.client.clone() };
+    client.follow_ai_memory_tool(&tool).await
 }
 
 /// Move a conversation between things (UX-THING-1): into `to_thing_id`, or
@@ -9571,7 +9584,7 @@ mod working_on_tests {
             }
         );
         let raw = space_brief_view(b, BriefPlainView::default()).unwrap();
-        assert_eq!(raw.summary.as_deref(), Some("Trust fixes merged (#1236)."));
+        assert_eq!(raw.summary.as_deref(), Some("Trust fixes merged."));
         assert!(raw.active.iter().all(|line| line.raw));
 
         // The daemon's cleaned words win over the local cut for an item without a plain line.

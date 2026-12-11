@@ -113,6 +113,9 @@ pub struct ListMemoriesRequest {
     pub limit: usize,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub confirmed: Option<bool>,
+    /// Only memories on hold (UX-MEM-7).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub held: bool,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -1268,6 +1271,7 @@ mod list_memories_confirmed_test {
             space: None,
             limit: 20,
             confirmed: Some(false),
+            held: false,
         };
         let s = serde_json::to_string(&req).unwrap();
         assert!(s.contains("\"confirmed\":false"), "got: {s}");
@@ -1280,6 +1284,7 @@ mod list_memories_confirmed_test {
             space: None,
             limit: 20,
             confirmed: None,
+            held: false,
         };
         let s = serde_json::to_string(&req).unwrap();
         assert!(!s.contains("confirmed"), "got: {s}");

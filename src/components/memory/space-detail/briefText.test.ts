@@ -118,3 +118,13 @@ describe("shared fixtures", () => {
     expect(withoutMetadataLines("Session: planning\nNext.")).toBe("Session: planning\nNext.");
   });
 });
+
+describe("readableBriefText firstSentenceOnly", () => {
+  it("cuts a long first sentence at a word, near 80 characters, with an ellipsis", () => {
+    const long = `${"Reworked the sync flow ".repeat(8)}end.`;
+    const out = r(long, true);
+    expect(out.endsWith("…")).toBe(true);
+    expect(Array.from(out).length).toBeLessThanOrEqual(81);
+    expect(r("Short line. Second.", true)).toBe("Short line.");
+  });
+});

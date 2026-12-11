@@ -387,7 +387,13 @@ pub async fn look_once(
     )
     .await
     {
-        tracing::warn!("[ai-memory] background pass: {error}");
+        if crate::ai_memory_import::pass_error_level(&error) == tracing::Level::DEBUG {
+            tracing::debug!(
+                "[ai-memory] background pass: {error}; the running one reads the tools"
+            );
+        } else {
+            tracing::warn!("[ai-memory] background pass: {error}");
+        }
     }
     if NIGHT_HOURS.contains(&local_hour) && still_quiet() {
         crate::skill_grow::spawn_nightly_if_idle(shared.clone(), models.group.clone());
@@ -1814,4 +1820,4 @@ async fn group(
 
 #[cfg(test)]
 #[path = "things_intake_test.rs"]
-mod tests;
+pub(crate) mod tests;

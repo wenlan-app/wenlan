@@ -5,6 +5,7 @@
 import { daemonMeetsFloor } from "../lib/daemonVersion";
 import type { RenamePageResponse, RestorePageResponse } from "../lib/tauri";
 import { archiveFixturePage, restoreFixturePage } from "../../e2e/tauriMock/pageRestore";
+import { readableBriefText } from "../components/memory/space-detail/briefText";
 import { isWebBuild } from "./runtime";
 import { MEMBER_THEME_COMMANDS } from "./memberThemes";
 import { isTeamMemberMode, readTeamKey, resetTeamMe, teamCallAllowed, TeamCallUnavailable, teamCredential, TEAM_GATE_PREFIX } from "./team";
@@ -1359,8 +1360,9 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
   get_memory_stats_cmd: () => get("/api/memory/stats").then((r) => r.stats),
   get_memory_revisions: (a) => get(`/api/memory/${enc(a.sourceId)}/revisions`),
   get_version_chain_cmd: (a) => get(`/api/memory/${enc(a.sourceId)}/versions`),
+  // As the person: their own search also finds memories on hold (UX-MEM-7).
   search: (a) =>
-    post("/api/search", { query: a.query, limit: a?.limit ?? 20 }).then((r) => r.results ?? []),
+    post("/api/search", { query: a.query, limit: a?.limit ?? 20 }, AS_PERSON).then((r) => r.results ?? []),
 
   // --- entities / knowledge ---
   list_entities_cmd: (a) =>
@@ -1476,11 +1478,11 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
     const brief = read?.brief;
     if (!brief) return null;
     const plain = await (get(`/api/brief/plain${qs({ space: name })}`) as Promise<{ summary?: string | null; lines?: Record<string, string>; fallback?: Record<string, string> }>).catch(() => ({} as { summary?: string | null; lines?: Record<string, string>; fallback?: Record<string, string> }));
-    // Items without a plain line show the daemon's cleaned words (ids taken
-    // out, then cut at a word); the local cut only covers an older daemon.
-    const short = (text: string) => { const flat = text.split(/\s+/).join(" ").trim(); return flat.length > 80 ? `${flat.slice(0, 80)}…` : flat; };
-    const active = [...brief.active].sort((x, y) => y.added_at - x.added_at).map(item => ({ id: item.id, line: plain.lines?.[item.id] ?? plain.fallback?.[item.id] ?? short(item.text), raw: !plain.lines?.[item.id] }));
-    const summary = plain.summary ?? (brief.last_session_summary.trim() ? brief.last_session_summary.trim() : null);
+    // The daemon cleans every line it serves (night lines and the cut words
+    // of items without one); the page shows them as given. Only what this
+    // side makes itself (an older daemon, no plain view) is cleaned here.
+    const active = [...brief.active].sort((x, y) => y.added_at - x.added_at).map(item => ({ id: item.id, line: plain.lines?.[item.id] ?? plain.fallback?.[item.id] ?? (readableBriefText(item.text, true) || item.text), raw: !plain.lines?.[item.id] }));
+    const summary = plain.summary ?? (brief.last_session_summary.trim() ? readableBriefText(brief.last_session_summary.trim()) : null);
     if (!summary && active.length === 0) return null;
     return { summary, handed_off_at: brief.last_handoff_at ?? null, active };
   },
@@ -1639,6 +1641,8 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
   get_ai_memory_import: () => get("/api/import/ai-memory"),
   start_ai_memory_import: () => post("/api/import/ai-memory", {}, AS_PERSON),
   stop_ai_memory_import: () => post("/api/import/ai-memory/undo", {}, AS_PERSON),
+  undo_ai_memory_tool: (a) => post("/api/import/ai-memory/undo-tool", { tool: a.tool }, AS_PERSON),
+  follow_ai_memory_tool: (a) => post("/api/import/ai-memory/follow-tool", { tool: a.tool }, AS_PERSON),
   answer_thing_map_proposal: (a) => post(`/api/things/${enc(String(a?.id ?? ""))}/map/ops`, {
     expected_revision: Number(a?.revision ?? 0),
     ops: [{ op: a?.accept ? "accept" : "reject", proposal_id: String(a?.proposalId ?? "") }],

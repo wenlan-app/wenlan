@@ -1414,6 +1414,9 @@ async fn run_inner(
                 let undone = client.undo_rules_skill_update(id).await?;
                 return show(format, quiet, &undone, shared_undone);
             }
+            if answer.is_some() {
+                refuse_answer_for_shared_lines(&review, id)?;
+            }
             let tools = review.review_tools;
             let all_items = review.items.clone();
             let item = review_item(review.items, id)?;
@@ -1864,6 +1867,19 @@ fn shared_undone(undone: &wenlan_types::rulesync::SkillUpdateTaken) -> String {
     };
     format!(
         "Took \u{201c}{rule}\u{201d} out of {out_of}. {waiting} {has} an edit waiting for review, so the line is still there until that edit is answered. Run `{TO_REVIEW_COMMAND}` to see it.\n"
+    )
+}
+
+/// Shared rule lines are undone without an answer word: an extra word says
+/// the usage, never that a listed ID does not exist.
+fn refuse_answer_for_shared_lines(review: &RulesReviewList, id: &str) -> Result<()> {
+    let listed = shared_line(review, id).map(|line| line.id.as_str());
+    if listed.is_none() && !unlisted_shared_id(review, id) {
+        return Ok(());
+    }
+    bail!(
+        "Shared lines are undone without an answer word. To undo, run: {TO_REVIEW_COMMAND} {}",
+        one_line(listed.unwrap_or(id))
     )
 }
 
@@ -6104,6 +6120,42 @@ mod tests {
             &RulesReviewList::default(),
             "sent:rule:dbd"
         ));
+    }
+
+    /// An extra answer word after a shared-lines ID gets the usage, not "no such ID".
+    #[test]
+    fn ux_skill_10_an_answer_word_after_a_shared_lines_id_gets_the_usage() {
+        let review = RulesReviewList {
+            shared_lines: vec![wenlan_types::rulesync::RuleLinesSharedLine {
+                id: "sent:rule:dbd32f235a31".into(),
+                tool: "Claude Code".into(),
+                tools: vec!["Codex".into()],
+                waiting: Vec::new(),
+                lines: vec!["- Use pnpm.".into()],
+                at: 0,
+            }],
+            ..RulesReviewList::default()
+        };
+        for id in [
+            "sent:rule:dbd32f235a31",
+            "sent:rule:dbd",
+            "sent:rule:ffffffffffff",
+        ] {
+            let result = refuse_answer_for_shared_lines(&review, id);
+            if id == "sent:rule:dbd" {
+                // A short start of a listed ID is found, as without a word.
+                let error = result.unwrap_err().to_string();
+                assert!(error.contains("sent:rule:dbd32f235a31"), "{error}");
+                continue;
+            }
+            let error = result.unwrap_err().to_string();
+            assert!(
+                error.contains(&format!("To undo, run: {TO_REVIEW_COMMAND} {id}"))
+                    && !error.contains("exist"),
+                "{error}"
+            );
+        }
+        assert!(refuse_answer_for_shared_lines(&review, "update:abc").is_ok());
     }
 
     /// A start of an ID that names a sent edit and shared lines is refused,

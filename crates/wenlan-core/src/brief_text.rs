@@ -160,18 +160,30 @@ fn shorten_paths(text: &str) -> String {
 /// Words that only point at the reference after them, taken out with it.
 const LEAD: &str = r"(?:\b(?:[Bb]uilt\s+on|[Ss]ee|[Aa]t|[Ii]n|[Oo]n|[Tt]o|[Vv]ia)\s+)?";
 
-/// A label always carries its number or letter: "PR #12", "PR 12", "PR B",
-/// "issue #5", "#1588". A bare "PR" is a word. "PRs 12, 13 and 14" and "PR A
-/// and PR B" are each one run.
-const LABEL_ITEM: &str = r"(?:\bPRs?\s*#?[0-9]+(?:(?:\s*,\s*(?:and\s+)?|\s+and\s+|\s*&\s*)#?[0-9]+)*\b|\bPR\s+[A-Z]\b|\b(?:[Ii]ssues?|[Pp]ull\s+[Rr]equests?)\s*#[0-9]+|#[0-9]{2,}\b)";
-const LABEL_SEP: &str = r"(?:\s*,\s*(?:and\s+)?|\s+and\s+|\s*&\s*)";
+const NUM_TAIL: &str = r"(?:\s*[\x{2013}\x{2014}-]\s*|\s+to\s+)#?[0-9]+";
 
-/// "PR #798 and more" is one run: "and more" only points at further references.
-fn label_run() -> String {
-    format!(r"{LABEL_ITEM}(?:{LABEL_SEP}{LABEL_ITEM})*(?:\s+and\s+(?:more|others)\b)?")
+/// A label always carries its number or letter: "PR #12", "PR 12", "PR B",
+/// "issue #5", "#1588", and ranges of them ("PRs #1507-#1511", "PR 12 to 14").
+/// A bare "PR" is a word. "PRs 12, 13 and 14" and "PR A and PR B" are each
+/// one run.
+fn label_item() -> String {
+    format!(
+        r"(?:\bPRs?\s*#?[0-9]+(?:{NUM_TAIL})?(?:(?:\s*,\s*(?:and\s+)?|\s+and\s+|\s*&\s*)#?[0-9]+(?:{NUM_TAIL})?)*\b|\bPR\s+[A-Z]\b|\b(?:[Ii]ssues?|[Pp]ull\s+[Rr]equests?)\s*#[0-9]+|#[0-9]{{2,}}(?:{NUM_TAIL})?\b)"
+    )
 }
 
-static LABEL_REF: LazyLock<Regex> = LazyLock::new(|| re(&format!("{LEAD}{}", label_run())));
+/// A run is joined by ",", "and", "&" or "+". "PR #798 and more" is one run:
+/// "and more" only points at further references.
+const LABEL_SEP: &str = r"(?:\s*,\s*(?:and\s+)?|\s+and\s+|\s*[&+]\s*)";
+
+fn label_run() -> String {
+    let item = label_item();
+    format!(r"{item}(?:{LABEL_SEP}{item})*(?:\s+and\s+(?:more|others)\b)?")
+}
+
+/// "Release PR #12" goes whole: a bare "Release" would be left behind.
+static LABEL_REF: LazyLock<Regex> =
+    LazyLock::new(|| re(&format!(r"{LEAD}(?:\b[Rr]elease\s+)?{}", label_run())));
 static LABEL_RUN: LazyLock<Regex> = LazyLock::new(|| re(&label_run()));
 static KEYWORD_REF: LazyLock<Regex> = LazyLock::new(|| {
     re(
@@ -315,7 +327,7 @@ fn drop_empty_clauses(text: &str) -> String {
 }
 
 static EMPTY_BRACKET: LazyLock<Regex> =
-    LazyLock::new(|| re(r"\s*[(（]\s*[,;:/\x{2013}\x{2014}-]*\s*[)）]"));
+    LazyLock::new(|| re(r"\s*[(（][\s,;:/\x{2013}\x{2014}+&|-]*[)）]"));
 static PUNCT_AFTER_OPEN: LazyLock<Regex> = LazyLock::new(|| re(r"\(\s*[,;:]\s*"));
 static PUNCT_BEFORE_CLOSE: LazyLock<Regex> = LazyLock::new(|| re(r"\s*[,;:]\s*\)"));
 static SPACES: LazyLock<Regex> = LazyLock::new(|| re(r"\s{2,}"));
@@ -325,6 +337,9 @@ static REPEATED_PUNCT: LazyLock<Regex> = LazyLock::new(|| re(r"[,;:](?:\s*[,;:])
 static LEADING_CONJUNCTION: LazyLock<Regex> =
     LazyLock::new(|| re(r"(?i)([:(]\s*)(?:and|or|but)\s+"));
 static EDGE_PUNCT: LazyLock<Regex> = LazyLock::new(|| re(r"^[\s,;:]+|[\s,;:]+$"));
+/// "… —." and "… —": a dash left right before the final mark or at the end.
+static DASH_BEFORE_END: LazyLock<Regex> =
+    LazyLock::new(|| re(r"\s*[\x{2013}\x{2014}-]+\s*([.!?。！？]*)$"));
 
 /// Spacing and punctuation a removal left behind: no double spaces, " ,",
 /// "( )", doubled marks, or marks at the ends. A ";" stays a ";".
@@ -345,7 +360,8 @@ fn tidy(text: &str) -> String {
     });
     // "Remaining: PR 1, PR 2, and the docs" leaves "Remaining: , and the docs".
     let out = LEADING_CONJUNCTION.replace_all(&out, "$1");
-    EDGE_PUNCT.replace_all(&out, "").into_owned()
+    let out = EDGE_PUNCT.replace_all(&out, "");
+    DASH_BEFORE_END.replace(&out, "$1").into_owned()
 }
 
 // ---- Holes ------------------------------------------------------------------
@@ -500,8 +516,8 @@ fn clean_cjk(body: &str) -> String {
     }
 }
 
-static LIST_AFTER: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^\s*(?:,\s*)?(?:and|&)\s+(\S+)"));
-static LIST_BEFORE: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)\S\s*(?:,\s*)?(?:and|&)\s+$"));
+static LIST_AFTER: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^\s*(?:,\s*)?(?:and|&|\+)\s+(\S+)"));
+static LIST_BEFORE: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)\S\s*(?:,\s*)?(?:and|&|\+)\s+$"));
 
 /// A label run joined by "and" or "&" to other content: one item of a list,
 /// so the sentence stays.
@@ -529,14 +545,16 @@ fn list_after(rest: &str) -> bool {
     })
 }
 
-/// A clause (sentence start, or after ";" or ":") whose first word went and
+/// A clause (sentence start, after ";" or ":", or inside "(") whose first word went and
 /// now starts in lowercase has lost its subject.
 fn lost_subject(body: &str) -> bool {
     let mut clauses = Vec::new();
     let mut start = 0;
     let bytes: Vec<(usize, char)> = body.char_indices().collect();
     for (k, &(i, c)) in bytes.iter().enumerate() {
-        if matches!(c, ';' | ':') && bytes.get(k + 1).is_some_and(|n| n.1.is_whitespace()) {
+        let at_break =
+            matches!(c, ';' | ':') && bytes.get(k + 1).is_some_and(|n| n.1.is_whitespace());
+        if at_break || c == '(' {
             clauses.push(&body[start..i + 1]);
             start = i + 1;
         }
@@ -572,6 +590,10 @@ fn clean_sentence(body: &str) -> String {
     let cleaned = shorten_paths(&tidy(&drop_empty_clauses(&removed)));
     // Cleaning that would leave nothing keeps the line as written.
     if cleaned.trim().is_empty() {
+        return original;
+    }
+    // A line that would now open on a bracket has lost what the bracket was about.
+    if cleaned.trim_start().starts_with('(') && !body.starts_with('(') {
         return original;
     }
     // "merge A first" means nothing once "PR A" is gone: the sentence stays.
@@ -629,7 +651,7 @@ pub fn plain_fallback(text: &str, max: usize) -> String {
     }
     let cut: String = sentence.chars().take(max).collect();
     let cut = match cut.rfind(char::is_whitespace) {
-        Some(i) if i > max / 2 => &cut[..i],
+        Some(i) if cut[..i].chars().count() > max / 2 => &cut[..i],
         _ => cut.as_str(),
     };
     format!("{}…", cut.trim_end_matches([' ', ',', ';', ':', '.', '-']))

@@ -434,6 +434,7 @@ pub fn search_hit(page: Page) -> wenlan_types::SearchResult {
     // page hit solely from the projected page every time.
     let member = self::page(page);
     let mut hit = wenlan_types::SearchResult {
+        on_hold: None,
         id: member.id.clone(),
         source_id: member.id,
         title: member.title,

@@ -42,15 +42,19 @@ describe("A Space's page", () => {
     expect(getSpaceBrief).toHaveBeenCalledWith(a.name);
   });
 
-  it("UX-SPACE-1 shows a hand-off as short readable lines, without paths, branches or sessions", async () => {
+  it("UX-SPACE-1 shows the lines as the daemon cleaned them, each once", async () => {
     vi.mocked(getSpaceBrief).mockResolvedValue({
-      summary: "Worked in /Users/me/Repos/wenlan on branch fix/space-page (session night-owl-42).",
+      summary: "Worked in wenlan. Skills page as tiles with tool filters.",
       handed_off_at: Math.floor(Date.now() / 1000) - 60,
-      active: [{ id: "a", line: "Finish the review in ~/Repos/wenlan-site/docs on branch seo-1. Then merge it.", raw: true, filled_by_wenlan: false }],
+      active: [
+        { id: "a", line: "Finish the review in docs.", raw: true, filled_by_wenlan: false },
+        { id: "b", line: "Skills page as tiles with tool filters", raw: false, filled_by_wenlan: false },
+        { id: "c", line: "Finish the review in docs.", raw: true, filled_by_wenlan: false },
+      ],
     });
     workspace();
     const brief = await screen.findByRole("region", { name: "Where this stands" });
-    expect(within(brief).getByText("Worked in wenlan.")).toBeInTheDocument();
+    expect(within(brief).getByText(/^Worked in wenlan/)).toBeInTheDocument();
     expect(within(brief).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["Finish the review in docs."]);
   });
 

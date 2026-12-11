@@ -1934,14 +1934,19 @@ impl SkillState<Vec<u8>> {
                 snapshot,
                 changes,
             } => {
-                ensure!(
-                    if draft.twin.is_some() {
-                        scope == draft.scope
-                    } else {
-                        matches!(scope, SavedSkillScope::Shared) || scope == draft.scope
-                    },
-                    "accept for the tool that changed the skill or share across tools"
-                );
+                // Each refusal names a step that works (`wenlan skills
+                // review` sends no scope without --tool or --shared).
+                if draft.twin.is_some() {
+                    ensure!(
+                        scope == draft.scope,
+                        "This skill is in more than one AI tool with different text, so it is reviewed only for the tools that hold it. Run `wenlan skills review {id} accept` with no --shared or --tool to use the newer copy in each tool that has it, or `wenlan skills review {id} dismiss` to keep each tool's own."
+                    );
+                } else {
+                    ensure!(
+                        matches!(scope, SavedSkillScope::Shared) || scope == draft.scope,
+                        "This skill came from another AI tool. Run `wenlan skills review {id} accept` without --tool to keep it there, or with --shared to use it in all AI tools."
+                    );
+                }
                 if interrupted.is_none() {
                     // The other tools' copies hold this same change: taken with it.
                     for (copy_folder, copy) in twin::unchanged_same(home, &draft.same)? {
@@ -2712,6 +2717,45 @@ pub(crate) fn authored_rows() -> Result<Vec<InstalledSkillRow>> {
     SkillStore::open(&setup.data)?.state.rows()
 }
 
+/// The names of the skills saved or accepted into Wenlan's skill store,
+/// and of those whose review was cut off, from one read of the store.
+pub(crate) fn kept_and_held_skill_names(
+    data: &Path,
+) -> Result<(BTreeSet<String>, BTreeSet<String>)> {
+    if !data.try_exists()? {
+        return Ok(Default::default());
+    }
+    let state = SkillStore::open(data)?.state;
+    Ok((
+        state.kept.into_keys().collect(),
+        state.review_holds.into_keys().collect(),
+    ))
+}
+
+/// The saved skills with a key-like file in any of their copies (the one
+/// for all tools or one tool's own).
+pub(crate) fn kept_skill_key_names(data: &Path) -> Result<BTreeSet<String>> {
+    if !data.try_exists()? {
+        return Ok(BTreeSet::new());
+    }
+    let state = SkillStore::open(data)?.state;
+    Ok(state
+        .kept
+        .into_iter()
+        .filter(|(_, variants)| {
+            variants
+                .shared
+                .iter()
+                .chain(variants.tools.values())
+                .flat_map(|files| files.values())
+                .any(|bytes| {
+                    wenlan_core::rulesync_personal::credentials::contains_credential_bytes(bytes)
+                })
+        })
+        .map(|(name, _)| name)
+        .collect())
+}
+
 /// The names of the skills saved or accepted into Wenlan's skill store.
 pub(crate) fn kept_skill_names(data: &Path) -> Result<BTreeSet<String>> {
     if !data.try_exists()? {
@@ -2741,12 +2785,20 @@ pub(crate) fn kept_skill_sources(
     for (name, variants) in state.kept {
         if let Some(files) = variants.shared {
             out.push((name, HeldSkillScope::Every, files));
-        } else if let Some((tool, files)) = variants.tools.into_iter().next() {
-            let tool = serde_json::to_value(tool)?
-                .as_str()
-                .context("saved skill tool id")?
-                .to_string();
-            out.push((name, HeldSkillScope::Tools { tools: vec![tool] }, files));
+        } else if let Some(files) = variants.tools.values().next().cloned() {
+            // Every tool kept with these same files.
+            let mut tools = Vec::new();
+            for (tool, kept) in &variants.tools {
+                if *kept == files {
+                    tools.push(
+                        serde_json::to_value(tool)?
+                            .as_str()
+                            .context("saved skill tool id")?
+                            .to_string(),
+                    );
+                }
+            }
+            out.push((name, HeldSkillScope::Tools { tools }, files));
         }
     }
     Ok(out)

@@ -737,9 +737,70 @@ impl WenlanClient {
         limit: Option<usize>,
         memory_type: Option<String>,
         confirmed: Option<bool>,
+        held: bool,
     ) -> Result<ListMemoriesResponse> {
-        let req = build_list_request(limit, memory_type, confirmed);
+        let req = build_list_request(limit, memory_type, confirmed, held);
         self.post_json("/api/memory/list", &req).await
+    }
+
+    /// GET /api/import/ai-memory — what AI tools remember on this computer,
+    /// and following, with what came in from each tool. Counts only.
+    pub async fn ai_memory_status(
+        &self,
+    ) -> Result<wenlan_types::ai_memory_import::AiMemoryImportStatus> {
+        self.get_json("/api/import/ai-memory", true).await
+    }
+
+    /// POST /api/import/ai-memory — the person starts following (or reads
+    /// the tools now).
+    pub async fn ai_memory_start(
+        &self,
+    ) -> Result<wenlan_types::ai_memory_import::AiMemoryImportSummary> {
+        self.post_json_as_person("/api/import/ai-memory", &serde_json::json!({}), None, true)
+            .await
+    }
+
+    /// POST /api/import/ai-memory/undo — the person stops following.
+    pub async fn ai_memory_stop(
+        &self,
+    ) -> Result<wenlan_types::ai_memory_import::AiMemoryImportUndo> {
+        self.post_json_as_person(
+            "/api/import/ai-memory/undo",
+            &serde_json::json!({}),
+            None,
+            true,
+        )
+        .await
+    }
+
+    /// POST /api/import/ai-memory/undo-tool — the person takes back what
+    /// following brought in from one tool.
+    pub async fn ai_memory_undo_tool(
+        &self,
+        tool: &str,
+    ) -> Result<wenlan_types::ai_memory_import::AiMemoryToolUndo> {
+        self.post_json_as_person(
+            "/api/import/ai-memory/undo-tool",
+            &wenlan_types::ai_memory_import::AiMemoryToolRequest { tool: tool.into() },
+            None,
+            true,
+        )
+        .await
+    }
+
+    /// POST /api/import/ai-memory/follow-tool — the person follows a tool
+    /// again.
+    pub async fn ai_memory_follow_tool(
+        &self,
+        tool: &str,
+    ) -> Result<wenlan_types::ai_memory_import::AiMemoryImportSummary> {
+        self.post_json_as_person(
+            "/api/import/ai-memory/follow-tool",
+            &wenlan_types::ai_memory_import::AiMemoryToolRequest { tool: tool.into() },
+            None,
+            true,
+        )
+        .await
     }
 
     /// GET /api/agents — list registered agents.
@@ -2758,12 +2819,14 @@ fn build_list_request(
     limit: Option<usize>,
     memory_type: Option<String>,
     confirmed: Option<bool>,
+    held: bool,
 ) -> ListMemoriesRequest {
     ListMemoriesRequest {
         memory_type,
         space: None,
         limit: limit.unwrap_or(100),
         confirmed,
+        held,
     }
 }
 
@@ -3003,14 +3066,22 @@ mod tests {
 
     #[test]
     fn list_request_can_filter_unconfirmed_memories() {
-        let request = build_list_request(Some(20), None, Some(false));
+        let request = build_list_request(Some(20), None, Some(false), false);
         let json = serde_json::to_value(request).expect("serialize list request");
         assert_eq!(json["confirmed"], false);
+        assert!(json.get("held").is_none());
+    }
+
+    #[test]
+    fn list_request_can_ask_for_held_memories_only() {
+        let request = build_list_request(Some(20), None, None, true);
+        let json = serde_json::to_value(request).expect("serialize list request");
+        assert_eq!(json["held"], true);
     }
 
     #[test]
     fn list_request_omits_confirmation_filter_by_default() {
-        let request = build_list_request(Some(20), None, None);
+        let request = build_list_request(Some(20), None, None, false);
         let json = serde_json::to_value(request).expect("serialize list request");
         assert!(json.get("confirmed").is_none());
     }
