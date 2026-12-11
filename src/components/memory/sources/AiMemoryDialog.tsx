@@ -71,6 +71,11 @@ export default function AiMemoryDialog({ onClose, onPaste }: {
   const nothingIn = (tool: string) => reading ? t("sourceAccess.aiMemoryToolReading", { tool: toolName(tool) })
     : waitingFor(tool) > 0 ? t("sourceAccess.aiMemoryToolWaiting", { tool: toolName(tool), count: waitingFor(tool) })
     : t(readTools.includes(tool) ? "sourceAccess.aiMemoryToolNothingKept" : "sourceAccess.aiMemoryToolNotRead", { tool: toolName(tool) });
+  // What came in, and beside it what the last read left waiting (not while
+  // a read runs: it may read them now).
+  const broughtInLine = (tool: string, count: number) => !reading && waitingFor(tool) > 0
+    ? t("sourceAccess.aiMemoryBroughtInWaiting", { tool: toolName(tool), count, waiting: waitingFor(tool) })
+    : t("sourceAccess.aiMemoryBroughtIn", { tool: toolName(tool), count });
   const followed = [...new Set([...found.map((f) => f.tool), ...broughtIn.map((b) => b.tool)])].filter((tool) => !stopped.includes(tool))
     .map((tool) => ({ tool, memories: broughtIn.find((b) => b.tool === tool)?.memories ?? 0 }));
   return <SourceDialog title={t("sourceAccess.aiMemory")} onClose={onClose}>
@@ -87,8 +92,7 @@ export default function AiMemoryDialog({ onClose, onPaste }: {
             : <button type="button" className="page-editor-action" data-testid="ai-memory-start" disabled={busy} onClick={() => start.mutate()}>{t(start.isPending ? "sourceAccess.aiMemoryReading" : "sourceAccess.aiMemoryStart")}</button>}
         {following && followed.map((b) => <div key={b.tool} data-testid="ai-memory-brought-in">
           <div className="source-ai-memory-row">
-            <span>{b.memories > 0 ? t("sourceAccess.aiMemoryBroughtIn", { tool: toolName(b.tool), count: b.memories })
-              : nothingIn(b.tool)}</span>
+            <span>{b.memories > 0 ? broughtInLine(b.tool, b.memories) : nothingIn(b.tool)}</span>
             {b.memories > 0 && asking !== b.tool && <button type="button" className="page-editor-action" disabled={busy} data-focus-key={`undo:${b.tool}`} aria-label={t("sourceAccess.aiMemoryUndoToolLabel", { tool: toolName(b.tool) })} onClick={() => { setTookBack(null); setAsking(b.tool); }}>{t("sourceAccess.aiMemoryUndoTool")}</button>}
             {/* Nothing to take back: stopping is the whole Undo, so no question.
                 Not while a read runs: it may have brought something in since. */}

@@ -153,7 +153,7 @@ export default function MemoryListRow({
           {(isConversationText || memory.domain || memory.pinned || memory.is_archived || memory.on_hold) && (
             <div className="memory-list-row-context">
               {memory.on_hold && (
-                <span className="memory-list-row-archived" title={t("memoryDetail.onHold", { reason: holdReasonText(memory.on_hold) })}>{t("memoryList.onHold")}</span>
+                <span className="memory-list-row-archived" title={t("memoryDetail.onHold", { reason: holdReasonText(t, memory.on_hold) })}>{t("memoryList.onHold")}</span>
               )}
               {isConversationText && (
                 <span data-testid="memory-list-row-conversation-text">{t("memoryList.conversationText")}</span>

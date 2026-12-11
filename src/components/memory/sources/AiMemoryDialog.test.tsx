@@ -162,6 +162,22 @@ describe("AiMemoryDialog", () => {
     expect(screen.getByRole("button", { name: "Stop following Codex" })).toBeInTheDocument();
   });
 
+  it("UX-MEM-9 a tool with some memories brought in and some waiting says both", async () => {
+    const both = following([{ tool: "claude-code", memories: 12 }, { tool: "codex", memories: 2 }]);
+    both.import!.waiting_by_tool = [{ tool: "codex", memories: 5 }];
+    vi.mocked(tauri.getAiMemoryImport).mockResolvedValue(both);
+    renderDialog();
+    expect(await screen.findByText("Codex: 2 brought in · 5 waiting for background AI")).toBeInTheDocument();
+    expect(screen.getByText("Claude Code: 12 brought in")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Undo and stop following Codex" })).toBeInTheDocument();
+  });
+
+  it("UX-MEM-9 names what the counts on this computer count, so they do not read against what came in", async () => {
+    vi.mocked(tauri.getAiMemoryImport).mockResolvedValue({ ...following([{ tool: "codex", memories: 2 }]), found: [{ tool: "claude-code", memories: 4 }, { tool: "codex", memories: 1 }] });
+    renderDialog();
+    expect(await screen.findByText("Claude Code keeps 4 memories, Codex keeps 1 memory")).toBeInTheDocument();
+  });
+
   it("UX-MEM-9 with a model set up, waiting memories still keep their tool from looking read, with no setup step", async () => {
     const waiting = following([]);
     waiting.import!.waiting_by_tool = [{ tool: "codex", memories: 1 }];

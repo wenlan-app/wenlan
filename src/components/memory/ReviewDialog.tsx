@@ -626,7 +626,7 @@ function ReviewEvidencePane({
                     {" "}
                     <span
                       className="memory-list-row-archived"
-                      title={t("memoryDetail.onHold", { reason: holdReasonText(result.on_hold) })}
+                      title={t("memoryDetail.onHold", { reason: holdReasonText(t, result.on_hold) })}
                     >
                       {t("memoryList.onHold")}
                     </span>

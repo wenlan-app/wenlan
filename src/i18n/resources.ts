@@ -2339,6 +2339,8 @@ const en = {
   },
   memoryDetail: {
     onHold: "On hold: {{reason}}. Your AI tools are not given it until you decide: confirm it to keep it, or correct or forget it.",
+    toolRemembersOtherwise: "{{tool}} remembers it differently: {{quote}}",
+    toolRemembersOtherwiseBare: "{{tool}} remembers it differently",
     dossierLabel: "Memory dossier",
     information: "Memory information",
     actions: "Memory actions",
@@ -6814,6 +6816,8 @@ const zhHans = {
   },
   memoryDetail: {
     onHold: "已搁置：{{reason}}。你决定之前不会交给 AI 工具：确认即保留，也可以修正或忘记它。",
+    toolRemembersOtherwise: "{{tool}} 记得不一样：{{quote}}",
+    toolRemembersOtherwiseBare: "{{tool}} 记得不一样",
     dossierLabel: "记忆档案",
     information: "记忆信息",
     actions: "记忆操作",
@@ -11255,6 +11259,8 @@ const zhHant = {
   },
   memoryDetail: {
     onHold: "已擱置：{{reason}}。你決定之前不會交給 AI 工具：確認即保留，也可以修正或忘記它。",
+    toolRemembersOtherwise: "{{tool}} 記得不一樣：{{quote}}",
+    toolRemembersOtherwiseBare: "{{tool}} 記得不一樣",
     dossierLabel: "記憶檔案",
     information: "記憶資訊",
     actions: "記憶操作",

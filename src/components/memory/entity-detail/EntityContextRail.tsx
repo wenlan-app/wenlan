@@ -116,7 +116,7 @@ export function EntityContextRail({ entity, locale, onMemoryClick, archived, typ
                       <span className="memory-detail-related-meta">{t("entityDetail.archived")}</span>
                     ) : null}
                     {memory.on_hold ? (
-                      <span className="memory-detail-related-meta" title={t("memoryDetail.onHold", { reason: holdReasonText(memory.on_hold) })}>{t("memoryList.onHold")}</span>
+                      <span className="memory-detail-related-meta" title={t("memoryDetail.onHold", { reason: holdReasonText(t, memory.on_hold) })}>{t("memoryList.onHold")}</span>
                     ) : null}
                   </span>
                 </button>

@@ -226,10 +226,22 @@ fn status_text(status: &AiMemoryImportStatus) -> String {
             .iter()
             .find(|b| b.tool == tool)
             .map_or(0, |b| b.memories);
+        // Memories the last read left for a model to read, said beside what
+        // came in (not while a read runs: it may read them now).
+        let waiting = import
+            .waiting_by_tool
+            .iter()
+            .find(|w| w.tool == tool)
+            .map_or(0, |w| w.memories);
         let _ = if n > 0 {
+            let more = if waiting > 0 && !status.reading {
+                format!(", {waiting} more waiting for background AI")
+            } else {
+                String::new()
+            };
             writeln!(
                 out,
-                "{} brought in from {}. Undo: `wenlan sources ai-memory undo {tool}`",
+                "{} brought in from {}{more}. Undo: `wenlan sources ai-memory undo {tool}`",
                 memories(n),
                 tool_name(tool),
             )
@@ -239,11 +251,6 @@ fn status_text(status: &AiMemoryImportStatus) -> String {
             // stops following it, as the app's Stop following on its row.
             // Memories still waiting for a model are not read: the tool is
             // never called read while some wait.
-            let waiting = import
-                .waiting_by_tool
-                .iter()
-                .find(|w| w.tool == tool)
-                .map_or(0, |w| w.memories);
             let state = if status.reading {
                 "reading now".to_string()
             } else if waiting > 0 {
@@ -482,6 +489,30 @@ mod tests {
             "{text}"
         );
         assert!(!text.contains("steep configure"), "{text}");
+    }
+
+    /// A tool with some memories brought in and some still waiting for a
+    /// model says both on its line, as the app does.
+    #[test]
+    fn ux_mem_9_a_tool_with_some_in_and_some_waiting_says_both() {
+        let status = AiMemoryImportStatus {
+            found: vec![count("codex", 7)],
+            ready: true,
+            import: Some(AiMemoryImportSummary {
+                last_at: 10,
+                by_tool: vec![count("codex", 7)],
+                brought_in: vec![count("codex", 2)],
+                waiting_by_tool: vec![count("codex", 5)],
+                ..Default::default()
+            }),
+            problem: None,
+            reading: false,
+        };
+        let text = status_text(&status);
+        assert!(
+            text.contains("2 memories brought in from Codex, 5 more waiting for background AI. Undo: `wenlan sources ai-memory undo codex`"),
+            "{text}"
+        );
     }
 
     #[test]

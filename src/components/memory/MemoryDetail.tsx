@@ -857,7 +857,7 @@ export default function MemoryDetail({
                                 </span>
                               )}
                               <span>{formatTimeAgo(related.last_modified)}</span>
-                              {related.on_hold && <span title={t("memoryDetail.onHold", { reason: holdReasonText(related.on_hold) })}>{t("memoryList.onHold")}</span>}
+                              {related.on_hold && <span title={t("memoryDetail.onHold", { reason: holdReasonText(t, related.on_hold) })}>{t("memoryList.onHold")}</span>}
                             </div>
                           </div>
                         </button>

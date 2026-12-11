@@ -121,7 +121,7 @@ export function MemoryInventoryPanel({
                       >
                         <span className="notes-memory-preview">{preview}</span>
                         {content && title && !titleRepeats(title, content, i18n.language) && <span className="notes-memory-title">{title}</span>}
-                        {memory.on_hold && <span className="notes-memory-title" title={t("memoryDetail.onHold", { reason: holdReasonText(memory.on_hold) })}>{t("memoryList.onHold")}</span>}
+                        {memory.on_hold && <span className="notes-memory-title" title={t("memoryDetail.onHold", { reason: holdReasonText(t, memory.on_hold) })}>{t("memoryList.onHold")}</span>}
                       </button>
                     </li>
                   );
