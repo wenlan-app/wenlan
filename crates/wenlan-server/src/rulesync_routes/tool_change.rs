@@ -832,6 +832,32 @@ mod tests {
         assert!(skill.locations.contains_key("claudecode"));
         assert!(!skill.locations.contains_key("codexcli"));
         assert!(!skill.locations.contains_key("cursor"));
+
+        // Undo leaves the skill shareable: the person's own Use in all tools
+        // copies it again, with nothing left over from the first share.
+        assert!(
+            manifest
+                .backup
+                .keys()
+                .chain(manifest.delivered.keys())
+                .all(|path| !path.starts_with(".agents/skills/solo")
+                    && !path.starts_with(".cursor/skills/solo")),
+            "{:?}",
+            manifest.backup.keys().collect::<Vec<_>>()
+        );
+        assert!(f
+            .setup
+            .share_one_skill("solo", &fixture_skill_renderer)
+            .unwrap());
+        assert!(f.setup.home.join(".agents/skills/solo/SKILL.md").is_file());
+        assert!(f.setup.home.join(".cursor/skills/solo/SKILL.md").is_file());
+        let manifest = f.setup.load().unwrap().unwrap();
+        assert!(!manifest.skill_keep_only.contains("solo"));
+        // And that share can be undone again.
+        f.setup
+            .undo_one_skill_share("solo", &fixture_skill_renderer)
+            .unwrap();
+        assert!(!f.setup.home.join(".agents/skills/solo").exists());
     }
 
     #[test]

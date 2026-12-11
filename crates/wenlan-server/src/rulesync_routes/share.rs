@@ -196,7 +196,7 @@ fn auto_share_refusal_reason(error: &str) -> Option<String> {
                 .into(),
         )
     } else if lower.contains("restore copy") {
-        Some("Wenlan left this skill where it is because it still has a saved restore copy.".into())
+        Some("Wenlan left this skill where it is because it keeps an earlier skill with this name for Restore. Rename the skill to share it.".into())
     } else if lower.contains("bundle") || lower.contains("wenlan's own") {
         Some("Wenlan left this skill where it is because it belongs to Wenlan's managed skill bundle.".into())
     } else if lower.contains("different skill with this name")
@@ -1217,6 +1217,15 @@ impl Setup {
                 path.display()
             );
         }
+        // The share created these folders, so their restore copies say
+        // "nothing was here". The folders are gone again: forget those
+        // copies, or a later share would find the name still claimed.
+        let removed: Vec<&PathBuf> = undo.added.values().flatten().collect();
+        let under_removed = |path: &Path| removed.iter().any(|folder| path.starts_with(folder));
+        manifest.backup.retain(|path, original| {
+            !(under_removed(path) && matches!(original, Snapshot::Absent))
+        });
+        manifest.delivered.retain(|path, _| !under_removed(path));
         let skill = &mut manifest.master.skills[index];
         for (target, folders) in &undo.added {
             if let Some(locations) = skill.locations.get_mut(target) {
@@ -1552,7 +1561,7 @@ impl Setup {
             if owned_by_setup(root, manifest, &folder)? {
                 stays_for(
                     listing,
-                    format!("Wenlan still keeps a restore copy for this name in {tool}"),
+                    format!("Wenlan still keeps a restore copy of an earlier skill with this name in {tool}, so it writes nothing there. Rename this skill, then share it again"),
                 );
                 continue;
             }
@@ -1754,7 +1763,7 @@ impl Setup {
             if owned_by_setup(root, manifest, &destination)? {
                 stays_for(
                     listing,
-                    format!("Wenlan still keeps a restore copy for this name in {tool}"),
+                    format!("Wenlan still keeps a restore copy of an earlier skill with this name in {tool}, so it writes nothing there. Rename this skill, then share it again"),
                 );
                 continue;
             }
@@ -2416,7 +2425,7 @@ mod tests {
             "Codex has its own skill with this name that Wenlan does not manage",
             "its name in Codex matches another path in the setup by case",
             "Codex already has a different skill with this name",
-            "Wenlan still keeps a restore copy for this name in Codex",
+            "Wenlan still keeps a restore copy of an earlier skill with this name in Codex, so it writes nothing there. Rename this skill, then share it again",
             "your other tools already have their own copy of it, which Wenlan left alone",
             "your other tools keep their skills inside a Git checkout. Run `wenlan rules share` to see and approve those copies",
             HOLDS_A_LINK,
