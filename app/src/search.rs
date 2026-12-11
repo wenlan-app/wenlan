@@ -3830,7 +3830,7 @@ pub async fn team_add_member(
 ) -> Result<team::TeamMemberKey, String> {
     let client = daemon_client(&state).await;
     client
-        .post_json(
+        .post_json_as_person(
             "/api/team/members",
             &team::TeamAddMemberRequest { name, spaces, url },
         )
@@ -3847,7 +3847,7 @@ pub async fn team_update_member(
 ) -> Result<team::TeamMember, String> {
     let client = daemon_client(&state).await;
     client
-        .put_json(
+        .put_json_as_person(
             &format!("/api/team/members/{}", percent_encode_path_segment(&id)),
             &team::TeamUpdateMemberRequest { name, spaces },
         )
@@ -3862,7 +3862,7 @@ pub async fn team_remove_member(
 ) -> Result<team::TeamMember, String> {
     let client = daemon_client(&state).await;
     client
-        .delete_path(&format!(
+        .delete_path_as_person(&format!(
             "/api/team/members/{}",
             percent_encode_path_segment(&id)
         ))
@@ -3881,7 +3881,7 @@ pub async fn team_new_member_key(
     if let Some(url) = url.filter(|u| !u.trim().is_empty()) {
         path.push_str(&format!("?url={}", percent_encode_path_segment(&url)));
     }
-    client.post_empty(&path).await
+    client.post_empty_as_person(&path).await
 }
 
 /// Invites a person to sign in with their own Google or GitHub account; the
@@ -3895,7 +3895,7 @@ pub async fn team_invite(
 ) -> Result<team::TeamInviteLink, String> {
     let client = daemon_client(&state).await;
     client
-        .post_json(
+        .post_json_as_person(
             "/api/team/invites",
             &team::TeamInviteRequest {
                 name,
@@ -3914,7 +3914,7 @@ pub async fn team_new_invite_link(
 ) -> Result<team::TeamInviteLink, String> {
     let client = daemon_client(&state).await;
     client
-        .post_empty(&format!(
+        .post_empty_as_person(&format!(
             "/api/team/members/{}/invite",
             percent_encode_path_segment(&id)
         ))
@@ -3929,7 +3929,7 @@ pub async fn team_approve_member(
 ) -> Result<team::TeamMember, String> {
     let client = daemon_client(&state).await;
     client
-        .post_empty(&format!(
+        .post_empty_as_person(&format!(
             "/api/team/members/{}/approve",
             percent_encode_path_segment(&id)
         ))
@@ -3952,7 +3952,7 @@ pub async fn team_member_compromised(
     if let Some(url) = url.filter(|u| !u.trim().is_empty()) {
         path.push_str(&format!("?url={}", percent_encode_path_segment(&url)));
     }
-    client.post_empty(&path).await
+    client.post_empty_as_person(&path).await
 }
 
 /// A person's AI tools (their tool keys, never the keys), for the owner.
@@ -3980,7 +3980,7 @@ pub async fn team_remove_member_tool(
 ) -> Result<Vec<team::TeamToolKey>, String> {
     let client = daemon_client(&state).await;
     client
-        .delete_path(&format!(
+        .delete_path_as_person(&format!(
             "/api/team/members/{}/keys/{}",
             percent_encode_path_segment(&id),
             percent_encode_path_segment(&key)

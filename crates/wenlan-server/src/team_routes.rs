@@ -34,9 +34,9 @@ use wenlan_core::rulesync_team;
 use wenlan_core::shared_space::{self, remote, Scope};
 use wenlan_core::team::{self, Member};
 use wenlan_types::team::{
-    TeamAccess, TeamAddMemberRequest, TeamHostSpaceRequest, TeamJoinRequest, TeamJoinResponse,
-    TeamMember, TeamMemberKey, TeamMembershipRequest, TeamRenameRequest, TeamRole,
-    TeamRulesDecisionRequest, TeamStartRequest, TeamStatus, TeamUpdateMemberRequest,
+    TeamAccess, TeamAddMemberRequest, TeamAdminRequest, TeamHostSpaceRequest, TeamJoinRequest,
+    TeamJoinResponse, TeamMember, TeamMemberKey, TeamMembershipRequest, TeamRenameRequest,
+    TeamRole, TeamRulesDecisionRequest, TeamStartRequest, TeamStatus, TeamUpdateMemberRequest,
     DEFAULT_TEAM_PORT,
 };
 
@@ -111,6 +111,7 @@ pub(crate) fn register(router: TrackedRouter<SharedState>) -> TrackedRouter<Shar
             "/api/team/members/{id}/compromised",
             post(handle_compromised),
         )
+        .route("/api/team/members/{id}/admin", put(handle_set_admin))
         .route("/api/team/members/{id}/keys", get(handle_member_keys))
         .route("/api/team/my-tools", get(handle_my_tools))
         .route(
@@ -453,11 +454,33 @@ fn member_key(
     })
 }
 
+/// The refusal of the owner's member management to anyone but the person
+/// at this computer: an AI tool, an AI session, or a caller without the
+/// person's key.
+pub(crate) const ONLY_THE_PERSON_MANAGES: &str = "Only the person can change who is on the team \
+     and what they can use. They do it in their own terminal (wenlan team invite, update, \
+     remove or new-key) or on the Team page in Wenlan.";
+
+/// The refusal of making someone an admin, or an ordinary member again, to
+/// anyone but the person.
+pub(crate) const ONLY_THE_PERSON_GRANTS_ADMIN: &str = "Only the person can make someone an admin \
+     of the team or take it back. They run: wenlan team role MEMBER admin";
+
+/// The owner's member management answers only the person using this
+/// computer: checked before anything is read, changed or forwarded to a
+/// team server this person manages from here.
+fn manager_person(headers: &HeaderMap) -> Result<(), ServerError> {
+    crate::rulesync_routes::require_local_person(headers)
+        .map_err(|_| ServerError::ValidationError(ONLY_THE_PERSON_MANAGES.into()))
+}
+
 /// POST /api/team/members: adds a member. Their key is in the answer this
 /// once; only its hash is kept.
 pub async fn handle_add_member(
+    headers: HeaderMap,
     Json(mut req): Json<TeamAddMemberRequest>,
 ) -> Result<Json<TeamMemberKey>, ServerError> {
+    manager_person(&headers)?;
     if let Some(owned) = managed_elsewhere().await? {
         return Ok(Json(
             on_server(&owned, reqwest::Method::POST, "/members", json_of(&req)).await?,
@@ -479,9 +502,11 @@ pub async fn handle_add_member(
 
 /// PUT /api/team/members/{id} — renames a member or changes their Spaces.
 pub async fn handle_update_member(
+    headers: HeaderMap,
     Path(id): Path<String>,
     Json(req): Json<TeamUpdateMemberRequest>,
 ) -> Result<Json<TeamMember>, ServerError> {
+    manager_person(&headers)?;
     if let Some(owned) = managed_elsewhere().await? {
         let path = format!("/members/{}", encoded(&id));
         return Ok(Json(
@@ -502,7 +527,11 @@ pub async fn handle_update_member(
 
 /// DELETE /api/team/members/{id} — removes a member: their key stops
 /// working at once. What their computer already synced stays there.
-pub async fn handle_remove_member(Path(id): Path<String>) -> Result<Json<TeamMember>, ServerError> {
+pub async fn handle_remove_member(
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Result<Json<TeamMember>, ServerError> {
+    manager_person(&headers)?;
     if let Some(owned) = managed_elsewhere().await? {
         let path = format!("/members/{}", encoded(&id));
         return Ok(Json(
@@ -524,9 +553,11 @@ pub struct NewKeyQuery {
 /// POST /api/team/members/{id}/key: a new key for a member; the old one
 /// stops working. The key is in the answer this once.
 pub async fn handle_new_member_key(
+    headers: HeaderMap,
     Path(id): Path<String>,
     Query(query): Query<NewKeyQuery>,
 ) -> Result<Json<TeamMemberKey>, ServerError> {
+    manager_person(&headers)?;
     if let Some(owned) = managed_elsewhere().await? {
         let mut path = format!("/members/{}/key", encoded(&id));
         if let Some(url) = query.url.as_deref().filter(|url| !url.trim().is_empty()) {
@@ -566,8 +597,10 @@ fn invite_link_of(member: Member, token: &str, base: &str) -> wenlan_types::team
 /// POST /api/team/invites: a member with no key and a sign-in invite link,
 /// for the owner to give them. The link is in the answer this once.
 pub async fn handle_create_invite(
+    headers: HeaderMap,
     Json(req): Json<wenlan_types::team::TeamInviteRequest>,
 ) -> Result<Json<wenlan_types::team::TeamInviteLink>, ServerError> {
+    manager_person(&headers)?;
     if let Some(owned) = managed_elsewhere().await? {
         return Ok(Json(
             on_server(&owned, reqwest::Method::POST, "/invites", json_of(&req)).await?,
@@ -589,8 +622,10 @@ pub async fn handle_create_invite(
 /// POST /api/team/members/{id}/invite: a new sign-in invite link for a
 /// member; the old one stops working.
 pub async fn handle_reissue_invite(
+    headers: HeaderMap,
     Path(id): Path<String>,
 ) -> Result<Json<wenlan_types::team::TeamInviteLink>, ServerError> {
+    manager_person(&headers)?;
     if let Some(owned) = managed_elsewhere().await? {
         let path = format!("/members/{}/invite", encoded(&id));
         return Ok(Json(
@@ -605,8 +640,10 @@ pub async fn handle_reissue_invite(
 /// POST /api/team/members/{id}/approve: lets in the account waiting on the
 /// member's invite.
 pub async fn handle_approve_member(
+    headers: HeaderMap,
     Path(id): Path<String>,
 ) -> Result<Json<TeamMember>, ServerError> {
+    manager_person(&headers)?;
     if let Some(owned) = managed_elsewhere().await? {
         let path = format!("/members/{}/approve", encoded(&id));
         return Ok(Json(
@@ -621,9 +658,11 @@ pub async fn handle_approve_member(
 /// over: every sign-in, AI tool key and linked account ends, and a new key
 /// is made (in the answer this once).
 pub async fn handle_compromised(
+    headers: HeaderMap,
     Path(id): Path<String>,
     Query(query): Query<NewKeyQuery>,
 ) -> Result<Json<TeamMemberKey>, ServerError> {
+    manager_person(&headers)?;
     if let Some(owned) = managed_elsewhere().await? {
         let path = format!("/members/{}/compromised", encoded(&id));
         return Ok(Json(
@@ -664,7 +703,13 @@ pub async fn handle_member_keys(Path(id): Path<String>) -> Response {
 
 /// DELETE /api/team/members/{id}/keys/{key}: the owner removes one of a
 /// member's AI tools; it is refused at its next request.
-pub async fn handle_revoke_member_key(Path((id, key)): Path<(String, String)>) -> Response {
+pub async fn handle_revoke_member_key(
+    headers: HeaderMap,
+    Path((id, key)): Path<(String, String)>,
+) -> Response {
+    if let Err(refused) = manager_person(&headers) {
+        return refused.into_response();
+    }
     match managed_elsewhere().await {
         Ok(Some((url, owner_key))) => {
             let path = format!("/members/{}/keys/{}", encoded(&id), encoded(&key));
@@ -676,6 +721,30 @@ pub async fn handle_revoke_member_key(Path((id, key)): Path<(String, String)>) -
         Ok(None) => revoke_member_tool_key(&team::team_path(), &LIVE_MCP, &id, &key).await,
         Err(error) => error.into_response(),
     }
+}
+
+/// PUT /api/team/members/{id}/admin `{admin}`: the owner makes a member an
+/// admin of the team, or an ordinary member again. Only the person: an AI
+/// tool is refused, and no MCP tool calls it. For a team this person owns
+/// on another server, the server does it ([`team_admin`]).
+pub async fn handle_set_admin(
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Json(req): Json<TeamAdminRequest>,
+) -> Result<Json<TeamMember>, ServerError> {
+    if crate::rulesync_routes::require_local_person(&headers).is_err() {
+        return Err(ServerError::ValidationError(
+            ONLY_THE_PERSON_GRANTS_ADMIN.into(),
+        ));
+    }
+    if let Some(owned) = managed_elsewhere().await? {
+        let path = format!("/members/{}/admin", encoded(&id));
+        return Ok(Json(
+            on_server(&owned, reqwest::Method::PUT, &path, json_of(&req)).await?,
+        ));
+    }
+    let member = blocking(move || team::set_admin(&team::team_path(), &id, req.admin)).await?;
+    Ok(Json(member.to_wire()))
 }
 
 /// The address put in invite links when the caller gives none: the one
@@ -2982,7 +3051,10 @@ async fn team_admin(
             _ => {}
         }
     }
-    // A member's AI tools, from this server's own file too.
+    // A member's AI tools, and the team's people, from this server's own
+    // file too. This Wenlan's own `/api/team/members…` answer only the
+    // person at this computer, and the owner's call from their computer is
+    // not that person: their own Wenlan checked them before sending it.
     if plain {
         match (
             method.as_str(),
@@ -2994,23 +3066,21 @@ async fn team_admin(
             ("DELETE", ["", "members", id, "keys", key]) => {
                 return revoke_member_tool_key(&state.team_path, &state.mcp, id, key).await
             }
+            ("POST", ["", "members"]) => return add_member_here(&state, req).await,
+            ("PUT", ["", "members", id]) => return update_member_here(&state, id, req).await,
+            ("DELETE", ["", "members", id]) => return remove_member_here(&state, id).await,
+            ("POST", ["", "members", id, "key"]) => return new_key_here(&state, id, req).await,
+            ("PUT", ["", "members", id, "admin"]) => return set_admin_here(&state, id, req).await,
             _ => {}
         }
     }
-    let removed_member = match rest.split('/').collect::<Vec<_>>().as_slice() {
-        ["", "members", id] if plain && method.as_str() == "DELETE" => Some((*id).to_string()),
-        _ => None,
-    };
     let allowed = plain
         && matches!(
             (
                 method.as_str(),
                 rest.split('/').collect::<Vec<_>>().as_slice(),
             ),
-            ("GET" | "PUT", [""])
-                | ("POST", ["", "members" | "spaces"])
-                | ("PUT" | "DELETE", ["", "members", _])
-                | ("POST", ["", "members", _, "key"])
+            ("GET" | "PUT", [""]) | ("POST", ["", "spaces"])
         );
     if !allowed {
         return (StatusCode::NOT_FOUND, "no such team call").into_response();
@@ -3059,14 +3129,6 @@ async fn team_admin(
         Ok(answer) => {
             let status = StatusCode::from_u16(answer.status().as_u16())
                 .unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
-            // A removed member's browsers sign out here too; the daemon's
-            // own removal call cannot reach this process's sessions, and
-            // `require_session` rejects them on the next request anyway.
-            if status.is_success() {
-                if let Some(id) = &removed_member {
-                    state.sessions.delete_member(id);
-                }
-            }
             let bytes = answer.bytes().await.unwrap_or_default();
             (
                 status,
@@ -3110,6 +3172,150 @@ async fn reset_compromised(state: &TeamState, id: &str) -> Response {
             (StatusCode::BAD_REQUEST, what).into_response()
         }
         _ => StatusCode::SERVICE_UNAVAILABLE.into_response(),
+    }
+}
+
+/// The JSON body of an owner's management call, or the refusal to send.
+async fn json_body<T: serde::de::DeserializeOwned>(req: Request) -> Result<T, Response> {
+    let Ok(body) = axum::body::to_bytes(req.into_body(), 64 * 1024).await else {
+        return Err((StatusCode::BAD_REQUEST, "the request is too large").into_response());
+    };
+    serde_json::from_slice(&body)
+        .map_err(|_| (StatusCode::BAD_REQUEST, "not a team request").into_response())
+}
+
+/// The address put in a new member's link when the owner gives none:
+/// `WENLAN_TEAM_URL`, else the team's saved one.
+async fn saved_link_address(state: &TeamState) -> Option<String> {
+    if let Some(url) = env_value(TEAM_URL_ENV) {
+        return Some(url);
+    }
+    let path = state.team_path.clone();
+    tokio::task::spawn_blocking(move || team::read_team(&path).ok()?.url)
+        .await
+        .ok()
+        .flatten()
+}
+
+/// A member and their new key, with the link put together from `url`.
+fn key_answer(member: Member, key: String, url: Option<&str>) -> Response {
+    match member_key(member, key, url) {
+        Ok(answer) => {
+            let mut response = Json(answer).into_response();
+            // A key is shown once and must never be cached.
+            response
+                .headers_mut()
+                .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+            response
+        }
+        Err(error) => error.into_response(),
+    }
+}
+
+/// `POST /team/v1/admin/members`: the owner adds a member from their own
+/// computer; their key is in this answer only.
+async fn add_member_here(state: &TeamState, req: Request) -> Response {
+    let request: TeamAddMemberRequest = match json_body(req).await {
+        Ok(request) => request,
+        Err(refused) => return refused,
+    };
+    let url = match request.url.as_deref().map(str::trim) {
+        Some(url) if !url.is_empty() => Some(url.to_string()),
+        _ => saved_link_address(state).await,
+    };
+    if let Some(url) = url.as_deref().filter(|url| !url.trim().is_empty()) {
+        if let Err(error) = remote::check_url(url) {
+            return (StatusCode::BAD_REQUEST, error).into_response();
+        }
+    }
+    let path = state.team_path.clone();
+    let made = tokio::task::spawn_blocking(move || {
+        team::invite_with_key(&path, &request.name, &request.spaces)
+    })
+    .await;
+    match made {
+        Ok(Ok((member, key))) => key_answer(member, key, url.as_deref()),
+        Ok(Err(error)) => invite_failure(error),
+        Err(_) => StatusCode::SERVICE_UNAVAILABLE.into_response(),
+    }
+}
+
+/// `PUT /team/v1/admin/members/{id}`: renames a member or changes their
+/// Spaces.
+async fn update_member_here(state: &TeamState, id: &str, req: Request) -> Response {
+    let request: TeamUpdateMemberRequest = match json_body(req).await {
+        Ok(request) => request,
+        Err(refused) => return refused,
+    };
+    let path = state.team_path.clone();
+    let id = id.to_string();
+    let changed = tokio::task::spawn_blocking(move || {
+        team::update_member(
+            &path,
+            &id,
+            request.name.as_deref(),
+            request.spaces.as_deref(),
+        )
+    })
+    .await;
+    match changed {
+        Ok(Ok(member)) => Json(member.to_wire()).into_response(),
+        Ok(Err(error)) => invite_failure(error),
+        Err(_) => StatusCode::SERVICE_UNAVAILABLE.into_response(),
+    }
+}
+
+/// `DELETE /team/v1/admin/members/{id}`: removes a member. Their key,
+/// AI tools and browsers stop working at once.
+async fn remove_member_here(state: &TeamState, id: &str) -> Response {
+    let path = state.team_path.clone();
+    let id = id.to_string();
+    match tokio::task::spawn_blocking(move || team::remove_member(&path, &id)).await {
+        Ok(Ok(member)) => {
+            state.sessions.delete_member(&member.id);
+            drop_member_mcp(&state.mcp, &member.id);
+            Json(member.to_wire()).into_response()
+        }
+        Ok(Err(error)) => invite_failure(error),
+        Err(_) => StatusCode::SERVICE_UNAVAILABLE.into_response(),
+    }
+}
+
+/// `POST /team/v1/admin/members/{id}/key?url=`: a new key for a member;
+/// the old one stops working. The key is in this answer only.
+async fn new_key_here(state: &TeamState, id: &str, req: Request) -> Response {
+    let given = Query::<NewKeyQuery>::try_from_uri(req.uri())
+        .ok()
+        .and_then(|Query(query)| query.url)
+        .filter(|url| !url.trim().is_empty());
+    let url = match given {
+        Some(url) => Some(url),
+        None => saved_link_address(state).await,
+    };
+    let path = state.team_path.clone();
+    let id = id.to_string();
+    match tokio::task::spawn_blocking(move || team::new_member_key(&path, &id)).await {
+        Ok(Ok((member, key))) => key_answer(member, key, url.as_deref()),
+        Ok(Err(error)) => invite_failure(error),
+        Err(_) => StatusCode::SERVICE_UNAVAILABLE.into_response(),
+    }
+}
+
+/// `PUT /team/v1/admin/members/{id}/admin` `{admin}`: the owner makes a
+/// member an admin of the team, or an ordinary member again, from their
+/// own computer, after their own Wenlan checked it is them. Only the owner
+/// reaches it ([`team_admin`]); an admin cannot make anyone an admin.
+async fn set_admin_here(state: &TeamState, id: &str, req: Request) -> Response {
+    let request: TeamAdminRequest = match json_body(req).await {
+        Ok(request) => request,
+        Err(refused) => return refused,
+    };
+    let path = state.team_path.clone();
+    let id = id.to_string();
+    match tokio::task::spawn_blocking(move || team::set_admin(&path, &id, request.admin)).await {
+        Ok(Ok(member)) => Json(member.to_wire()).into_response(),
+        Ok(Err(error)) => invite_failure(error),
+        Err(_) => StatusCode::SERVICE_UNAVAILABLE.into_response(),
     }
 }
 

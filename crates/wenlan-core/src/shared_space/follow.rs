@@ -289,6 +289,7 @@ mod tests {
             has_write_grant: None,
             team: None,
             role: Default::default(),
+            admin: false,
             signed_in_with: None,
             accounts: Vec::new(),
         }
@@ -563,9 +564,23 @@ mod tests {
                 url: URL.to_string(),
                 team: Some(acme),
                 owner: false,
-                library_spaces: vec![roadmap],
+                admin: false,
+                library_spaces: vec![roadmap.clone()],
             }]
         );
+        // The owner made this person an admin: kept as the server said it,
+        // only for showing; the server checks it again on every admin call.
+        let admin = TeamMe {
+            admin: true,
+            ..member.clone()
+        };
+        super::super::remember_membership(&settings, URL, "wlt_secret", &admin).unwrap();
+        let listed = super::super::membership_infos_at(&settings).unwrap();
+        assert!(listed[0].admin && !listed[0].owner);
+        assert_eq!(serde_json::to_value(&listed[0]).unwrap()["admin"], true);
+        // Taken back on the next round.
+        super::super::remember_membership(&settings, URL, "wlt_secret", &member).unwrap();
+        assert!(!super::super::membership_infos_at(&settings).unwrap()[0].admin);
         assert!(!serde_json::to_string(&listed)
             .unwrap()
             .contains("wlt_secret"));

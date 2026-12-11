@@ -74,6 +74,12 @@ pub struct Member {
     /// the owner is the person at the server's own computer.
     #[serde(default, skip_serializing_if = "TeamRole::is_member")]
     pub role: TeamRole,
+    /// The owner made this member an admin ([`set_admin`]): they may accept
+    /// offered changes to the team's Rules and lock safety or permission
+    /// rules, on the pages they can read. Never set on the owner. An older
+    /// server ignores it, so its admins are ordinary members there.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub admin: bool,
     /// Accounts at an identity provider linked to this member.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub identities: Vec<Identity>,
@@ -187,6 +193,12 @@ impl Member {
         self.removed_at.is_none()
     }
 
+    /// An active member the owner made an admin. The owner is not one: the
+    /// owner may already do everything an admin may.
+    pub fn is_admin(&self) -> bool {
+        self.admin && self.is_active() && self.role != TeamRole::Owner
+    }
+
     pub fn library_access(&self) -> Option<TeamAccess> {
         if !self.is_active() {
             return None;
@@ -236,6 +248,7 @@ impl Member {
             added_at: self.added_at.clone(),
             removed_at: self.removed_at.clone(),
             role: self.role,
+            admin: self.is_admin(),
             sign_in: self.sign_in(),
         }
     }
@@ -332,6 +345,7 @@ impl Member {
             has_write_grant: None,
             team: self.team.clone(),
             role: self.role,
+            admin: self.is_admin(),
             signed_in_with: None,
             accounts: self.linked_accounts(),
         }
@@ -652,6 +666,7 @@ pub fn set_owner_hash(path: &Path, name: &str, hash: &str) -> Result<Member, Wen
                     added_at: now(),
                     removed_at: None,
                     role: TeamRole::Owner,
+                    admin: false,
                     identities: Vec::new(),
                     keys: Vec::new(),
                     invite: None,
@@ -744,6 +759,7 @@ pub fn ensure_owner(path: &Path, name: &str) -> Result<Member, WenlanError> {
             added_at: now(),
             removed_at: None,
             role: TeamRole::Owner,
+            admin: false,
             identities: Vec::new(),
             keys: Vec::new(),
             invite: None,
@@ -818,6 +834,7 @@ fn add_member_with_scope(
         added_at: now(),
         removed_at: None,
         role: TeamRole::Member,
+        admin: false,
         identities: Vec::new(),
         keys: Vec::new(),
         invite: None,
@@ -1014,6 +1031,36 @@ pub fn reset_compromised(path: &Path, member_id: &str) -> Result<(Member, String
         Ok(member.clone())
     })?;
     Ok((member, key))
+}
+
+/// Makes an active member an admin of the team (`admin`), or an ordinary
+/// member again. Refused for the owner, who may do everything an admin may
+/// already, for a removed member and for an unknown id. The caller has
+/// checked that the person who owns the team asked for it.
+pub fn set_admin(path: &Path, id: &str, admin: bool) -> Result<Member, WenlanError> {
+    change_team(path, |file| {
+        let info = file.info();
+        let everyone = file.everyone.clone();
+        let member = find_mut(file, id)?;
+        if member.role == TeamRole::Owner {
+            return Err(WenlanError::Validation(format!(
+                "{} owns the team already.",
+                member.name
+            )));
+        }
+        if !member.is_active() {
+            return Err(WenlanError::Validation(format!(
+                "{} is no longer on the team.",
+                member.name
+            )));
+        }
+        member.admin = admin;
+        Ok(Member {
+            everyone,
+            team: info,
+            ..member.clone()
+        })
+    })
 }
 
 /// Removes a member: their key stops working at once. What their computer
@@ -1260,6 +1307,7 @@ pub fn create_invited_member(
         added_at: now(),
         removed_at: None,
         role: TeamRole::Member,
+        admin: false,
         identities: Vec::new(),
         keys: Vec::new(),
         invite: Some(invite),

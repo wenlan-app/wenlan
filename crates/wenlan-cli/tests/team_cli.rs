@@ -35,6 +35,7 @@ fn team_subcommands_help_exits_zero() {
         &["team", "update", "--help"][..],
         &["team", "remove", "--help"][..],
         &["team", "new-key", "--help"][..],
+        &["team", "role", "--help"][..],
         &["team", "host", "--help"][..],
         &["team", "join", "--help"][..],
         &["team", "rules", "proposals", "--help"][..],
@@ -999,25 +1000,112 @@ fn ux_cli_4_a_daemon_refusal_is_shown_as_its_own_sentence() {
     assert!(!stderr.contains("/api/team"), "{stderr}");
 }
 
+/// The owner's member management and `team role` answer only the person:
+/// an AI tool's terminal is refused before any daemon is asked (port 1
+/// never answers), and `team role` also needs a terminal for its yes.
+#[test]
+fn team_member_changes_refuse_an_ai_tool_before_the_daemon() {
+    for (name, value) in [
+        ("WENLAN_SESSION", "codex:fixture"),
+        ("WENLAN_AGENT_NAME", "codex"),
+    ] {
+        for (args, said) in [
+            (
+                &["team", "invite", "Amy"][..],
+                "Only you can change who is on the team",
+            ),
+            (
+                &["team", "update", "Amy", "--name", "Amy B"][..],
+                "Only you can change who is on the team",
+            ),
+            (
+                &["team", "remove", "Amy"][..],
+                "Only you can change who is on the team",
+            ),
+            (
+                &["team", "new-key", "Amy"][..],
+                "Only you can change who is on the team",
+            ),
+            (
+                &["team", "role", "Amy", "admin"][..],
+                "Only you can make someone an admin",
+            ),
+            (
+                &["team", "role", "Amy", "member"][..],
+                "Only you can make someone an admin",
+            ),
+        ] {
+            let out = cli()
+                .env("WENLAN_HOST", "http://127.0.0.1:1")
+                .env(name, value)
+                .args(args)
+                .assert()
+                .failure();
+            let stderr = String::from_utf8_lossy(&out.get_output().stderr).to_string();
+            assert!(stderr.contains(said), "{name} {args:?}: {stderr}");
+        }
+    }
+    // Without a terminal there is nobody to say yes.
+    let out = cli()
+        .env("WENLAN_HOST", "http://127.0.0.1:1")
+        .args(["team", "role", "Amy", "admin"])
+        .assert()
+        .failure();
+    let stderr = String::from_utf8_lossy(&out.get_output().stderr).to_string();
+    assert!(
+        stderr.contains("Run this command in your own terminal"),
+        "{stderr}"
+    );
+    // Only `admin` or `member`.
+    cli()
+        .args(["team", "role", "Amy", "owner"])
+        .assert()
+        .failure()
+        .stderr(predicates::str::contains("invalid value"));
+}
+
+/// The owner's list says who is an admin.
+#[test]
+fn status_names_the_team_s_admins() {
+    let mut amy = member("m1", "Amy");
+    amy["admin"] = json!(true);
+    let (host, _requests) = common::spawn_stub(vec![
+        ("GET /api/team", team_status(vec![amy, member("m2", "Bo")])),
+        ("GET /api/team/membership", "[]".to_string()),
+        ("GET /api/shared", json!({"shares": []}).to_string()),
+    ]);
+    let (ok, stdout, stderr) = run(&host, &["team", "status"]);
+    assert!(ok, "{stderr}");
+    assert!(stdout.contains("Amy · admin"), "{stdout}");
+    assert!(!stdout.contains("Bo · admin"), "{stdout}");
+}
+
 #[test]
 fn invite_says_which_spaces_the_person_gets() {
     let mut status: serde_json::Value = serde_json::from_str(&team_status(vec![])).unwrap();
     status["everyone"] = json!([{ "space": "Product", "access": "read" }]);
+    let data = scratch_person_key();
+    let health =
+        json!({"status":"ok","db_initialized":true,"version":"test","data_root":data.path()});
+    // The member is added as the person: with the person key, or refused.
+    let added = format!(
+        "AUTH403 {} {} {}",
+        wenlan_types::requests::PERSON_KEY_HEADER,
+        "ab".repeat(32),
+        json!({ "member": member("m1", "Amy"), "key": "wlt_abc", "join_code": LINK })
+    );
     let (host, requests) = common::spawn_stub(vec![
         ("GET /api/team", status.to_string()),
-        (
-            "POST /api/team/members",
-            json!({ "member": member("m1", "Amy"), "key": "wlt_abc", "join_code": LINK })
-                .to_string(),
-        ),
+        ("GET /api/health", health.to_string()),
+        ("POST /api/team/members", added),
     ]);
-    let (ok, stdout, stderr) = run(&host, &["team", "invite", "Amy"]);
+    let (ok, stdout, stderr) = run_with_data(&host, data.path(), &["team", "invite", "Amy"]);
     assert!(ok, "{stderr}");
     assert!(stdout.contains(&format!("Invite link: {LINK}")), "{stdout}");
     assert!(stdout.contains("They can use: Product (read)"), "{stdout}");
     // The id is never something to read or type.
     assert!(!stdout.contains("m1"), "{stdout}");
-    assert_eq!(served(&requests).len(), 2);
+    assert_eq!(served(&requests).len(), 3);
 }
 
 #[test]
@@ -1036,20 +1124,56 @@ fn invite_refuses_a_name_already_on_the_team() {
 
 #[test]
 fn remove_takes_a_name_and_removes_that_member() {
+    let data = scratch_person_key();
+    let health =
+        json!({"status":"ok","db_initialized":true,"version":"test","data_root":data.path()});
     let (host, requests) = common::spawn_stub(vec![
         (
             "GET /api/team",
             team_status(vec![member("m1", "Amy"), member("m2", "Bo")]),
         ),
+        ("GET /api/health", health.to_string()),
         (
             "DELETE /api/team/members/m2",
-            member("m2", "Bo").to_string(),
+            format!(
+                "AUTH403 {} {} {}",
+                wenlan_types::requests::PERSON_KEY_HEADER,
+                "ab".repeat(32),
+                member("m2", "Bo")
+            ),
         ),
     ]);
-    let (ok, stdout, stderr) = run(&host, &["team", "remove", "bo"]);
+    let (ok, stdout, stderr) = run_with_data(&host, data.path(), &["team", "remove", "bo"]);
     assert!(ok, "{stderr}");
     assert!(stdout.contains("Removed Bo"), "{stdout}");
-    assert_eq!(served(&requests)[1].0, "DELETE /api/team/members/m2");
+    assert_eq!(served(&requests)[2].0, "DELETE /api/team/members/m2");
+}
+
+/// A refusal because Wenlan cannot tell this is the person (no key here)
+/// says so, and how to do it instead.
+#[test]
+fn a_member_change_wenlan_cannot_tell_is_the_person_s_says_so() {
+    let (host, _requests) = common::spawn_stub(vec![
+        (
+            "GET /api/team",
+            team_status(vec![member("m1", "Amy"), member("m2", "Bo")]),
+        ),
+        (
+            "GET /api/health",
+            json!({"status":"ok","db_initialized":true,"version":"test"}).to_string(),
+        ),
+        (
+            "DELETE /api/team/members/m2",
+            "422:{\"error\":\"Only the person can change who is on the team\"}".to_string(),
+        ),
+    ]);
+    let data = tempfile::tempdir().unwrap();
+    let (ok, _stdout, stderr) = run_with_data(&host, data.path(), &["team", "remove", "bo"]);
+    assert!(!ok);
+    assert!(
+        stderr.contains("Wenlan cannot tell this is you"),
+        "{stderr}"
+    );
 }
 
 #[test]

@@ -300,6 +300,11 @@ pub struct Membership {
     /// They own the team: they manage it from this computer.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub owner: bool,
+    /// The owner made them an admin of the team, as the server last said
+    /// (`TeamMe::admin`). Only for showing: the server checks it again on
+    /// every admin call.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub admin: bool,
     /// Per-Space grants from the last authenticated response. A refused
     /// grant also fences any earlier pull that hasn't completed yet.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -327,6 +332,7 @@ pub fn remember_membership(
         key: key.to_string(),
         member_id: me.member_id.clone(),
         owner: me.role == wenlan_types::team::TeamRole::Owner,
+        admin: me.admin && me.role != wenlan_types::team::TeamRole::Owner,
         rule_grants: Some(grants.clone()),
         library_spaces: me.library_spaces.clone(),
     };
@@ -638,6 +644,7 @@ pub fn membership_infos_at(
             url: url.clone(),
             team: store.teams.get(url).cloned(),
             owner: membership.owner,
+            admin: membership.admin,
             library_spaces: membership.library_spaces.clone(),
         })
         .collect())

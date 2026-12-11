@@ -43,6 +43,18 @@ permit (
 )
 when { principal.owner };
 
+// The owner, or a member the owner made an admin, governs the team's Rules:
+// accepts offered changes and locks safety or permission rules. Which Rules
+// pages they may govern is the page's own check: those they can read.
+// Managing the team (`manage`) stays the owner's alone.
+@id("owner-or-admin-governs-rules")
+permit (
+    principal is Wenlan::Member,
+    action == Wenlan::Action::"govern",
+    resource is Wenlan::Team
+)
+when { principal.owner || principal.admin };
+
 // Someone removed from the team may do nothing, whatever else says yes.
 @id("removed-member-does-nothing")
 forbid (principal is Wenlan::Member, action, resource)

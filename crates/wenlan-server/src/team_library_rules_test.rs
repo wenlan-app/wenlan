@@ -1821,6 +1821,7 @@ async fn team_rules_share_routes_refuse_a_computer_that_is_not_the_host() {
             has_write_grant: None,
             team: None,
             role: wenlan_types::team::TeamRole::Owner,
+            admin: false,
             signed_in_with: None,
             accounts: Vec::new(),
         },
@@ -2666,6 +2667,7 @@ async fn ux_rule_share_5_a_teammates_daemon_offers_as_the_person_or_their_ai_too
             name: Some("Acme".into()),
         }),
         role: wenlan_types::team::TeamRole::Member,
+        admin: false,
         signed_in_with: None,
         accounts: Vec::new(),
     };

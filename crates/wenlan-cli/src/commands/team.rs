@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! `wenlan team start/stop/status/invite/update/remove/new-key/host/join/leave`
+//! `wenlan team start/stop/status/invite/update/remove/new-key/role/host/join/leave`
 //! — run a team from this computer (its people, the Spaces it hosts) or
 //! join one with an invite link.
 
@@ -112,6 +112,17 @@ pub enum TeamCmd {
         #[arg(value_name = "MEMBER")]
         member: String,
     },
+    /// Make a member an admin of the team, or an ordinary member again,
+    /// after you type yes. An admin accepts offered changes to the team's
+    /// rules and locks safety or permission rules, from their own computer.
+    Role {
+        /// The member's name, or their id from `wenlan team status --format json`.
+        #[arg(value_name = "MEMBER")]
+        member: String,
+        /// `admin`, or `member` to take it back.
+        #[arg(value_enum, value_name = "ROLE")]
+        role: RoleChoice,
+    },
     /// Give a member a new invite link; the old one stops working.
     NewKey {
         /// The member's name, or their id from `wenlan team status --format json`.
@@ -193,6 +204,15 @@ pub enum TeamCmd {
     },
 }
 
+/// What `wenlan team role` makes a member.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
+pub enum RoleChoice {
+    /// An admin of the team.
+    Admin,
+    /// An ordinary member again.
+    Member,
+}
+
 fn parse_everyone(raw: &str) -> Result<TeamEveryone, String> {
     match raw.trim().to_lowercase().as_str() {
         "write" => Ok(TeamEveryone::Write),
@@ -227,6 +247,20 @@ pub async fn run(
     quiet: bool,
     cmd: TeamCmd,
 ) -> Result<()> {
+    // The owner's member management answers only the person: refused here,
+    // before the daemon is asked, from a terminal an AI tool runs.
+    if matches!(
+        cmd,
+        TeamCmd::Invite { .. }
+            | TeamCmd::Update { .. }
+            | TeamCmd::Remove { .. }
+            | TeamCmd::NewKey { .. }
+    ) {
+        anyhow::ensure!(
+            !client.names_an_agent() && client.session().is_none(),
+            crate::client::ONLY_YOU_MANAGE_THE_TEAM
+        );
+    }
     match cmd {
         TeamCmd::Draft { kind, id } => library::draft(client, kind, &id).await,
         TeamCmd::Publish(args) => library::publish(client, args).await,
@@ -305,6 +339,10 @@ pub async fn run(
                 );
             })
         }
+        TeamCmd::Role {
+            member,
+            role: choice,
+        } => role(client, format, quiet, &member, choice).await,
         TeamCmd::NewKey { member, url } => {
             let member_id = member_id(client, &member).await?;
             let issued = client
@@ -466,6 +504,86 @@ async fn start(
     })
 }
 
+/// The refusal of `wenlan team role` from an AI tool's terminal.
+const ONLY_YOU_MAKE_ADMINS: &str = "Only you can make someone an admin of the team or take it \
+     back. Run this from your own terminal outside an AI session.";
+
+/// `wenlan team role MEMBER admin|member`: the owner makes a member an
+/// admin of the team, or an ordinary member again. Only the person, at a
+/// terminal, after their yes; refused before the daemon is asked otherwise.
+async fn role(
+    client: &WenlanClient,
+    format: ResolvedFormat,
+    quiet: bool,
+    given: &str,
+    choice: RoleChoice,
+) -> Result<()> {
+    use std::io::{self, IsTerminal};
+    anyhow::ensure!(
+        !client.names_an_agent() && client.session().is_none(),
+        ONLY_YOU_MAKE_ADMINS
+    );
+    anyhow::ensure!(
+        io::stdin().is_terminal() && io::stdout().is_terminal(),
+        "{}",
+        crate::commands::skills::NEEDS_A_TERMINAL
+    );
+    let status = client.team_status().await?;
+    let member = resolve_member(&status.members, given)?;
+    let name = crate::commands::skills::one_line(&member.name);
+    let team = status
+        .team
+        .as_ref()
+        .and_then(|team| team.name.as_deref())
+        .map(crate::commands::skills::one_line)
+        .unwrap_or_else(|| "the team".to_string());
+    if member.removed_at.is_some() {
+        bail!("{name} is no longer on the team. See who is: wenlan team status");
+    }
+    if member.role == TeamRole::Owner {
+        bail!("{name} owns the team already.");
+    }
+    let admin = choice == RoleChoice::Admin;
+    if member.admin == admin {
+        if !quiet {
+            match format {
+                ResolvedFormat::Json => crate::output::print_json(member)?,
+                ResolvedFormat::Table if admin => println!("{name} is already an admin of {team}."),
+                ResolvedFormat::Table => println!("{name} is not an admin of {team}."),
+            }
+        }
+        return Ok(());
+    }
+    let question = if admin {
+        format!(
+            "Make {name} an admin of {team}? An admin accepts offered changes to the team's rules and locks safety or permission rules, from their own computer."
+        )
+    } else {
+        format!(
+            "Make {name} an ordinary member of {team} again? They no longer accept offered rule changes or lock rules."
+        )
+    };
+    if !crate::commands::skills::person_says_yes(
+        &mut io::stdin().lock(),
+        &mut io::stdout(),
+        &question,
+    )? {
+        println!("Nothing changed.");
+        return Ok(());
+    }
+    let member = client.team_set_admin(&member.id, admin).await?;
+    output(format, quiet, &member, || {
+        // The name as typed undoes it, unless two people share the name.
+        let undo = if admin { "member" } else { "admin" };
+        if admin {
+            println!("{name} is now an admin of {team}.");
+        } else {
+            println!("{name} is no longer an admin of {team}.");
+        }
+        println!("To undo: wenlan team role \"{}\" {undo}", given.trim());
+    })
+}
+
 /// A team member's id from what was typed: their id, or their name when
 /// exactly one member still on the team has it. Never a silent pick.
 async fn member_id(client: &WenlanClient, given: &str) -> Result<String> {
@@ -587,6 +705,7 @@ fn joined_teams(
                 url: host.clone(),
                 team: share.team.clone(),
                 owner: false,
+                admin: false,
                 library_spaces: Vec::new(),
             });
         }
@@ -702,11 +821,12 @@ fn print_own_team(status: &TeamStatus) {
         } else {
             ""
         };
-        println!(
-            "{:<20} {}{link_only}",
-            member.name,
-            access_list(&member.spaces)
-        );
+        let name = if member.admin {
+            format!("{} · admin", member.name)
+        } else {
+            member.name.clone()
+        };
+        println!("{:<20} {}{link_only}", name, access_list(&member.spaces));
     }
 }
 
@@ -1129,6 +1249,7 @@ mod tests {
             added_at: "2026-11-15T00:00:00Z".into(),
             removed_at: removed.then(|| "2026-11-15T01:00:00Z".into()),
             role: Default::default(),
+            admin: false,
             sign_in: None,
         }
     }
@@ -1236,6 +1357,7 @@ mod tests {
                 name: Some(name.into()),
             }),
             owner: false,
+            admin: false,
             library_spaces: Vec::new(),
         }
     }

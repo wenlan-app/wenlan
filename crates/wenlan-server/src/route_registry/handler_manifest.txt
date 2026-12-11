@@ -379,6 +379,7 @@ main|post|/api/team/invites|wenlan_server::team_routes::handle_create_invite
 main|post|/api/team/members/{id}/invite|wenlan_server::team_routes::handle_reissue_invite
 main|post|/api/team/members/{id}/approve|wenlan_server::team_routes::handle_approve_member
 main|post|/api/team/members/{id}/compromised|wenlan_server::team_routes::handle_compromised
+main|put|/api/team/members/{id}/admin|wenlan_server::team_routes::handle_set_admin
 main|get|/api/team/members/{id}/keys|wenlan_server::team_routes::handle_member_keys
 main|delete|/api/team/members/{id}/keys/{key}|wenlan_server::team_routes::handle_revoke_member_key
 main|get|/api/team/my-tools|wenlan_server::team_routes::handle_my_tools
