@@ -145,5 +145,20 @@
   ["Remaining: PR 1605, PR 1606, and the docs update.", "Remaining: PR 1605, PR 1606, and the docs update."],
   ["Todo: PR 1605 and the changelog.", "Todo: PR 1605 and the changelog."],
   ["PR #12.", "PR #12."],
-  ["Next: PR #12 and PR #13.", "Next."]
+  ["Next: PR #12 and PR #13.", "Next."],
+  ["The Rules/Skills redesign shipped in PRs #1507–#1511, all merged: tiles and filters.", "The Rules/Skills redesign shipped, all merged: tiles and filters."],
+  ["Shipped in PRs #1507-#1511, all merged.", "Shipped, all merged."],
+  ["Landed PR 12–14 today.", "Landed today."],
+  ["Landed PRs 12 to 14 today.", "Landed today."],
+  ["Rules/Skills pushed, not opened: (claude/rules-tiles-1 / claude/skills-tiles-1).", "Rules/Skills pushed, not opened."],
+  ["Rules/Skills pushed, not opened: (PR #12 / PR #13).", "Rules/Skills pushed, not opened."],
+  ["PR previews (dev-channel.sh `previews`, #1501 + #1502) proven on a copy.", "PR previews (dev-channel.sh `previews`) proven on a copy."],
+  ["Fixed it (PR #1501 + PR #1502).", "Fixed it."],
+  ["Rules shipped in 1a2b3c4d5 (PR #1 + docs).", "Rules shipped in 1a2b3c4d5 (PR #1 + docs)."],
+  ["0.23.0 released (stable ~19:25Z; Release PR #1600; cleanup done)", "0.23.0 released (stable ~19:25Z; cleanup done)"],
+  ["Walked the page at http://127.0.0.1:7878/ and it works.", "Walked the page and it works."],
+  ["Preview is up (see http://127.0.0.1:7907/spaces).", "Preview is up."],
+  ["Preview is up (localhost:7878), tested.", "Preview is up, tested."],
+  ["localhost is down.", "localhost is down."],
+  ["Edited AGENTS.md and dev-channel.sh today.", "Edited AGENTS.md and dev-channel.sh today."]
 ]

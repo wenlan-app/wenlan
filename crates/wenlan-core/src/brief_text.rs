@@ -160,18 +160,37 @@ fn shorten_paths(text: &str) -> String {
 /// Words that only point at the reference after them, taken out with it.
 const LEAD: &str = r"(?:\b(?:[Bb]uilt\s+on|[Ss]ee|[Aa]t|[Ii]n|[Oo]n|[Tt]o|[Vv]ia)\s+)?";
 
-/// A label always carries its number or letter: "PR #12", "PR 12", "PR B",
-/// "issue #5", "#1588". A bare "PR" is a word. "PRs 12, 13 and 14" and "PR A
-/// and PR B" are each one run.
-const LABEL_ITEM: &str = r"(?:\bPRs?\s*#?[0-9]+(?:(?:\s*,\s*(?:and\s+)?|\s+and\s+|\s*&\s*)#?[0-9]+)*\b|\bPR\s+[A-Z]\b|\b(?:[Ii]ssues?|[Pp]ull\s+[Rr]equests?)\s*#[0-9]+|#[0-9]{2,}\b)";
-const LABEL_SEP: &str = r"(?:\s*,\s*(?:and\s+)?|\s+and\s+|\s*&\s*)";
+const NUM_TAIL: &str = r"(?:\s*[\x{2013}\x{2014}-]\s*|\s+to\s+)#?[0-9]+";
 
-/// "PR #798 and more" is one run: "and more" only points at further references.
-fn label_run() -> String {
-    format!(r"{LABEL_ITEM}(?:{LABEL_SEP}{LABEL_ITEM})*(?:\s+and\s+(?:more|others)\b)?")
+/// A label always carries its number or letter: "PR #12", "PR 12", "PR B",
+/// "issue #5", "#1588", and ranges of them ("PRs #1507-#1511", "PR 12 to 14").
+/// A bare "PR" is a word. "PRs 12, 13 and 14" and "PR A and PR B" are each
+/// one run.
+fn label_item() -> String {
+    format!(
+        r"(?:\bPRs?\s*#?[0-9]+(?:{NUM_TAIL})?(?:(?:\s*,\s*(?:and\s+)?|\s+and\s+|\s*&\s*)#?[0-9]+(?:{NUM_TAIL})?)*\b|\bPR\s+[A-Z]\b|\b(?:[Ii]ssues?|[Pp]ull\s+[Rr]equests?)\s*#[0-9]+|#[0-9]{{2,}}(?:{NUM_TAIL})?\b)"
+    )
 }
 
-static LABEL_REF: LazyLock<Regex> = LazyLock::new(|| re(&format!("{LEAD}{}", label_run())));
+/// A run is joined by ",", "and", "&" or "+". "PR #798 and more" is one run:
+/// "and more" only points at further references.
+const LABEL_SEP: &str = r"(?:\s*,\s*(?:and\s+)?|\s+and\s+|\s*[&+]\s*)";
+
+fn label_run() -> String {
+    let item = label_item();
+    format!(r"{item}(?:{LABEL_SEP}{item})*(?:\s+and\s+(?:more|others)\b)?")
+}
+
+/// "Release PR #12" goes whole: a bare "Release" would be left behind.
+static LABEL_REF: LazyLock<Regex> =
+    LazyLock::new(|| re(&format!(r"{LEAD}(?:\b[Rr]elease\s+)?{}", label_run())));
+/// A link to the person's own machine: http://127.0.0.1:7878/, localhost:3000/x.
+/// A bare "localhost" is a word.
+static LOCAL_URL_REF: LazyLock<Regex> = LazyLock::new(|| {
+    re(&format!(
+        r"(?i){LEAD}(?:https?://(?:127\.0\.0\.1|localhost|\[::1\])(?::[0-9]+)?|(?:127\.0\.0\.1|localhost):[0-9]+)(?:/[^\s)\]]*[^\s)\].,;:!?])?/?"
+    ))
+});
 static LABEL_RUN: LazyLock<Regex> = LazyLock::new(|| re(&label_run()));
 static KEYWORD_REF: LazyLock<Regex> = LazyLock::new(|| {
     re(
@@ -257,6 +276,7 @@ fn remove_refs(text: &str) -> String {
             )
         }
     });
+    let out = replace_refs(&out, &LOCAL_URL_REF, |_| Some(String::new()));
     let out = replace_refs(&out, &LABEL_REF, |_| Some(String::new()));
     let out = replace_refs(&out, &HEX_REF, |caps| is_hex_id(&caps[1]).then(String::new));
     replace_refs(&out, &SLASH_REF, |caps| {
@@ -315,7 +335,7 @@ fn drop_empty_clauses(text: &str) -> String {
 }
 
 static EMPTY_BRACKET: LazyLock<Regex> =
-    LazyLock::new(|| re(r"\s*[(（]\s*[,;:/\x{2013}\x{2014}-]*\s*[)）]"));
+    LazyLock::new(|| re(r"\s*[(（][\s,;:/\x{2013}\x{2014}+&|-]*[)）]"));
 static PUNCT_AFTER_OPEN: LazyLock<Regex> = LazyLock::new(|| re(r"\(\s*[,;:]\s*"));
 static PUNCT_BEFORE_CLOSE: LazyLock<Regex> = LazyLock::new(|| re(r"\s*[,;:]\s*\)"));
 static SPACES: LazyLock<Regex> = LazyLock::new(|| re(r"\s{2,}"));
@@ -500,8 +520,8 @@ fn clean_cjk(body: &str) -> String {
     }
 }
 
-static LIST_AFTER: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^\s*(?:,\s*)?(?:and|&)\s+(\S+)"));
-static LIST_BEFORE: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)\S\s*(?:,\s*)?(?:and|&)\s+$"));
+static LIST_AFTER: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^\s*(?:,\s*)?(?:and|&|\+)\s+(\S+)"));
+static LIST_BEFORE: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)\S\s*(?:,\s*)?(?:and|&|\+)\s+$"));
 
 /// A label run joined by "and" or "&" to other content: one item of a list,
 /// so the sentence stays.

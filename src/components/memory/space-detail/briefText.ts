@@ -81,12 +81,20 @@ const LEAD = `(?:\\b(?:${LEAD_WORDS})\\s+)?`;
  * "issue #5", "#42". A bare "PR" is a word. "PRs 12, 13 and 14" and "PR A
  * and PR B" are each one run.
  */
+const NUM_TAIL = "(?:\\s*[\\u2013\\u2014-]\\s*|\\s+to\\s+)#?\\d+";
 const LABEL_ITEM =
-  "(?:\\bPRs?\\s*#?\\d+(?:(?:\\s*,\\s*(?:and\\s+)?|\\s+and\\s+|\\s*&\\s*)#?\\d+)*\\b|\\bPR\\s+[A-Z]\\b|\\b(?:[Ii]ssues?|[Pp]ull\\s+[Rr]equests?)\\s*#\\d+|#\\d{2,}\\b)";
-/** "PR #798 and more" is one run: "and more" only points at further references. */
-const LABEL_RUN = `${LABEL_ITEM}(?:(?:\\s*,\\s*(?:and\\s+)?|\\s+and\\s+|\\s*&\\s*)${LABEL_ITEM})*(?:\\s+and\\s+(?:more|others)\\b)?`;
-const LABEL_RE = new RegExp(`${LEAD}${LABEL_RUN}`, "g");
+  `(?:\\bPRs?\\s*#?\\d+(?:${NUM_TAIL})?(?:(?:\\s*,\\s*(?:and\\s+)?|\\s+and\\s+|\\s*&\\s*)#?\\d+(?:${NUM_TAIL})?)*\\b|\\bPR\\s+[A-Z]\\b|\\b(?:[Ii]ssues?|[Pp]ull\\s+[Rr]equests?)\\s*#\\d+|#\\d{2,}(?:${NUM_TAIL})?\\b)`;
+/** A run is joined by ",", "and", "&" or "+". "PR #798 and more" is one run: "and more" only points at further references. */
+const LABEL_SEP = "(?:\\s*,\\s*(?:and\\s+)?|\\s+and\\s+|\\s*[&+]\\s*)";
+const LABEL_RUN = `${LABEL_ITEM}(?:${LABEL_SEP}${LABEL_ITEM})*(?:\\s+and\\s+(?:more|others)\\b)?`;
+/** "Release PR #12" goes whole: a bare "Release" would be left behind. */
+const LABEL_RE = new RegExp(`${LEAD}(?:\\b[Rr]elease\\s+)?${LABEL_RUN}`, "g");
 const LABEL_RUN_RE = new RegExp(LABEL_RUN, "g");
+/** A link to the person's own machine: http://127.0.0.1:7878/, localhost:3000/x. A bare "localhost" is a word. */
+const LOCAL_URL_RE = new RegExp(
+  `${LEAD}(?:https?://(?:127\\.0\\.0\\.1|localhost|\\[::1\\])(?::\\d+)?|(?:127\\.0\\.0\\.1|localhost):\\d+)(?:/[^\\s)\\]]*[^\\s)\\].,;:!?])?/?`,
+  "gi",
+);
 const KEYWORD_RE = new RegExp(
   "(?:\\b(?:[Bb]uilt\\s+on|[Ss]ee|[Aa]t|[Tt]o|[Vv]ia)\\s+)?(?:\\b((?:on|in)\\s+))?(?:the\\s+)?\\b(branch|worktree|session|head|commit)[:\\s]+(`[^`]+`|\\S+)",
   "gi",
@@ -138,6 +146,7 @@ function removeRefs(text: string): string {
       ? (m[3] as string).startsWith("`") ? "" : (TRAILING_PUNCT.exec(m[3] as string)?.[0] ?? "")
       : null,
   );
+  out = replaceRefs(out, LOCAL_URL_RE, () => "");
   out = replaceRefs(out, LABEL_RE, () => "");
   out = replaceRefs(out, HEX_RE, (m) => (HEX_ID.test(m[1] as string) ? "" : null));
   const before = out;
@@ -187,7 +196,7 @@ function dropEmptyClauses(text: string): string {
 /** Spacing and punctuation a removal left behind: no double spaces, " ,", "( )", doubled marks, or marks at the ends. */
 function tidy(text: string): string {
   return text
-    .replace(/\s*[(（]\s*[,;:/–—-]*\s*[)）]/g, "")
+    .replace(/\s*[(（][\s,;:/–—+&|-]*[)）]/g, "")
     .replace(/\(\s*[,;:]\s*/g, "(")
     .replace(/\s*[,;:]\s*\)/g, ")")
     .replace(/\s{2,}/g, " ")
@@ -299,8 +308,8 @@ function cleanCjk(body: string): string {
 function labelIsListItem(body: string): boolean {
   for (const m of body.matchAll(LABEL_RUN_RE)) {
     const end = (m.index ?? 0) + m[0].length;
-    if (/^\s*(?:,\s*)?(?:and|&)\s+(?![a-z]+ed\b)\S/i.test(body.slice(end))) return true;
-    if (/\S\s*(?:,\s*)?(?:and|&)\s+$/i.test(body.slice(0, m.index ?? 0))) return true;
+    if (/^\s*(?:,\s*)?(?:and|&|\+)\s+(?![a-z]+ed\b)\S/i.test(body.slice(end))) return true;
+    if (/\S\s*(?:,\s*)?(?:and|&|\+)\s+$/i.test(body.slice(0, m.index ?? 0))) return true;
   }
   return false;
 }
