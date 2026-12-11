@@ -1245,6 +1245,20 @@ impl WenlanClient {
             .await
     }
 
+    pub(crate) async fn undo_bring_in(
+        &self,
+        id: &str,
+    ) -> Result<wenlan_types::personal_rules::PersonalRuleVersion> {
+        validate_personal_rule_id(id)?;
+        self.post_json_as_person(
+            &format!("/api/rules/personal/history/{id}/undo-bring-in"),
+            &serde_json::json!({}),
+            None,
+            true,
+        )
+        .await
+    }
+
     pub(crate) async fn propose_personal_rule_restore(
         &self,
         id: &str,
@@ -1426,6 +1440,21 @@ impl WenlanClient {
         self.post_json_as_person(
             "/api/skills/registry/share/undo",
             &wenlan_types::skill_registry::SkillShareUndoRequest {
+                name: name.to_owned(),
+            },
+            None,
+            true,
+        )
+        .await
+    }
+
+    pub async fn share_skill(
+        &self,
+        name: &str,
+    ) -> Result<wenlan_types::skill_registry::SkillShareResult> {
+        self.post_json_as_person(
+            "/api/skills/registry/share",
+            &wenlan_types::skill_registry::SkillShareRequest {
                 name: name.to_owned(),
             },
             None,

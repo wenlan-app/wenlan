@@ -248,6 +248,7 @@ pub(crate) fn remove_repeated_shared_lines(
     shared: &str,
     kept: &BTreeSet<String>,
 ) -> Result<String> {
+    let scoped_shared = scoped_shared_rule_lines(shared);
     let shared = shared_rule_lines(shared);
     if shared.is_empty() {
         return Ok(text.to_owned());
@@ -257,19 +258,28 @@ pub(crate) fn remove_repeated_shared_lines(
     let mut output = String::with_capacity(text.len());
     let eligible = standalone_rule_lines(text);
     let mut occurrences = BTreeMap::<String, usize>::new();
+    let mut section = Vec::new();
     let mut start = 0;
     for (index, line) in text.split_inclusive('\n').enumerate() {
         let end = start + line.len();
         let managed = ranges
             .iter()
             .any(|range| range.start < end && start < range.end);
+        if !managed && eligible[index] {
+            if let Some(heading) = rule_heading(line) {
+                update_rule_heading(&mut section, heading);
+            }
+        }
         let (key, bullet) = rule_line(line);
         let raw = line.trim_end_matches(['\r', '\n']).to_owned();
         let ordinal = occurrences.entry(raw.clone()).or_default();
         *ordinal += 1;
-        let matches = shared
-            .get(&key)
-            .is_some_and(|shared_bullet| bullet || *shared_bullet);
+        let shared_bullet = if section.is_empty() {
+            shared.get(&key)
+        } else {
+            scoped_shared.get(&(section.clone(), key.clone()))
+        };
+        let matches = shared_bullet.is_some_and(|shared_bullet| bullet || *shared_bullet);
         if managed
             || !eligible[index]
             || !matches
@@ -280,6 +290,45 @@ pub(crate) fn remove_repeated_shared_lines(
         start = end;
     }
     Ok(output)
+}
+
+fn rule_heading(line: &str) -> Option<(usize, String)> {
+    let line = line.trim();
+    let body = line.trim_start_matches('#');
+    (body.len() < line.len() && body.starts_with(char::is_whitespace))
+        .then(|| (line.len() - body.len(), body.trim().to_lowercase()))
+}
+
+fn update_rule_heading(section: &mut Vec<(usize, String)>, heading: (usize, String)) {
+    while section.last().is_some_and(|(level, _)| *level >= heading.0) {
+        section.pop();
+    }
+    section.push(heading);
+}
+
+fn scoped_shared_rule_lines(text: &str) -> BTreeMap<(Vec<(usize, String)>, String), bool> {
+    let eligible = standalone_rule_lines(text);
+    let mut section = Vec::new();
+    let mut rules = BTreeMap::new();
+    for (index, line) in text.lines().enumerate() {
+        if !eligible[index] {
+            continue;
+        }
+        if let Some(heading) = rule_heading(line) {
+            update_rule_heading(&mut section, heading);
+            continue;
+        }
+        if !section.is_empty() {
+            let (key, bullet) = rule_line(line);
+            if !key.is_empty() && !key.starts_with('#') {
+                rules
+                    .entry((section.clone(), key))
+                    .and_modify(|seen: &mut bool| *seen |= bullet)
+                    .or_insert(bullet);
+            }
+        }
+    }
+    rules
 }
 
 pub(crate) fn repeated_shared_rule_keys(text: &str, shared: &str) -> BTreeSet<String> {
@@ -313,6 +362,22 @@ pub(crate) fn repeated_shared_rule_key_at(
 
 fn rule_line_digest(raw: &str, ordinal: usize) -> String {
     hex::encode(Sha256::digest(format!("{raw}\0{ordinal}").as_bytes()))
+}
+
+/// A restored duplicate remains protected until that exact occurrence leaves
+/// the person's own text. Editing another line does not revoke their Undo.
+pub(crate) fn retain_kept_shared_duplicate_keys(kept: &mut BTreeSet<String>, text: &str) {
+    let mut occurrences = BTreeMap::<String, usize>::new();
+    let present: BTreeSet<_> = text
+        .split_inclusive('\n')
+        .map(|line| {
+            let raw = line.trim_end_matches(['\r', '\n']).to_owned();
+            let ordinal = occurrences.entry(raw.clone()).or_default();
+            *ordinal += 1;
+            rule_line_digest(&raw, *ordinal)
+        })
+        .collect();
+    kept.retain(|key| present.contains(key));
 }
 
 fn shared_rule_lines(text: &str) -> BTreeMap<String, bool> {
@@ -833,6 +898,31 @@ pub(crate) mod tests {
                 personal
             );
         }
+    }
+
+    #[test]
+    fn ux_skill_51_same_bullet_under_a_different_heading_stays_local() {
+        let shared = "# Deploy\n- Run the checklist.\n";
+        let local = "# Review\n- Run the checklist.\n";
+        assert_eq!(
+            remove_repeated_shared_lines(local, shared, &BTreeSet::new()).unwrap(),
+            local
+        );
+        let same = "# Deploy\n- Run the checklist.\n";
+        assert_eq!(
+            remove_repeated_shared_lines(same, shared, &BTreeSet::new()).unwrap(),
+            "# Deploy\n"
+        );
+    }
+
+    #[test]
+    fn ux_skill_51_same_child_heading_under_different_parents_stays_local() {
+        let shared = "# Deploy\n## Production\n- Run the checklist.\n";
+        let local = "# Review\n## Production\n- Run the checklist.\n";
+        assert_eq!(
+            remove_repeated_shared_lines(local, shared, &BTreeSet::new()).unwrap(),
+            local
+        );
     }
 
     #[test]

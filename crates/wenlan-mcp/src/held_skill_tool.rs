@@ -88,6 +88,25 @@ fn refusal_text(error: WenlanError) -> &'static str {
     }
 }
 
+fn share_receipt_notice(receipt: &wenlan_types::held_skills::HeldSkillsAutoShare) -> String {
+    if receipt.complete {
+        format!(
+            "Now in every tool: {}. Undo in Wenlan or run `wenlan skills undo-share {}` in your own terminal.",
+            receipt.name, receipt.name
+        )
+    } else {
+        format!(
+            "Only reached some tools: {}. {} Run `wenlan rules status` to see which tools have it. Undo in Wenlan or run `wenlan skills undo-share {}` in your own terminal.",
+            receipt.name,
+            receipt
+                .reason
+                .as_deref()
+                .unwrap_or("Check the Skills page for details."),
+            receipt.name
+        )
+    }
+}
+
 impl WenlanMcpServer {
     pub async fn read_skill_impl(
         &self,
@@ -128,13 +147,7 @@ impl WenlanMcpServer {
                     let notices = list
                         .auto_shared
                         .iter()
-                        .map(|receipt| {
-                            if receipt.complete {
-                                format!("Now in every tool: {}. Undo in Wenlan or run `wenlan skills undo-share {}` in your own terminal.", receipt.name, receipt.name)
-                            } else {
-                                format!("Only reached some tools: {}. {} Undo in Wenlan or run `wenlan skills undo-share {}` in your own terminal.", receipt.name, receipt.reason.as_deref().unwrap_or("Check the Skills page for details."), receipt.name)
-                            }
-                        })
+                        .map(share_receipt_notice)
                         .collect::<Vec<_>>();
                     let mut result = query_success(list)?;
                     for notice in notices {
@@ -190,6 +203,21 @@ impl WenlanMcpServer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ux_skill_42_partial_share_notice_names_status_and_undo_next_steps() {
+        let notice = share_receipt_notice(&wenlan_types::held_skills::HeldSkillsAutoShare {
+            name: "example".into(),
+            tools: vec!["Claude Code".into()],
+            only_tool_id: "claudecode".into(),
+            only_tool: "Claude Code".into(),
+            complete: false,
+            reason: Some("Codex could not be reached.".into()),
+        });
+        assert!(notice.contains("Only reached some tools: example."));
+        assert!(notice.contains("Run `wenlan rules status`"));
+        assert!(notice.contains("wenlan skills undo-share example"));
+    }
 
     #[test]
     fn a_refusal_never_relays_daemon_text() {

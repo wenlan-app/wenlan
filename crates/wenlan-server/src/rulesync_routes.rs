@@ -838,13 +838,14 @@ async fn execute(
         && !personal_rules::merge_snapshot_within(&state)
             .await?
             .has_candidates();
+    let auto_share_after = matches!(operation, Operation::Sync | Operation::Adopt(_));
     let result = tokio::task::spawn_blocking(move || {
         let setup = if matches!(operation, Operation::Restore(_)) {
             Setup::system()?
         } else {
             Setup::system_ready()?
         };
-        match operation {
+        let result: Result<RulesSyncReport> = match operation {
             Operation::Adopt(request) => {
                 if ai_caller || request.confirmed_plan_id.is_some() {
                     let home = request
@@ -912,11 +913,35 @@ async fn execute(
                 }
                 setup.review(&request, &generated)
             }
+        };
+        if auto_share_after && result.is_ok() {
+            if let Err(error) = auto_share_after_sync() {
+                tracing::warn!("Could not check one-tool skills after sync: {error:#}");
+            }
         }
+        result
     })
     .await
     .map_err(|error| ServerError::Internal(error.to_string()))?;
     result.map(Json).map_err(personal_rules::server_error)
+}
+
+fn auto_share_after_sync() -> Result<()> {
+    let setup = Setup::system()?;
+    let session = RenderSession::new(&setup.binary);
+    auto_share_after_sync_in(&setup, |renderer, skills| {
+        setup.render_skills(&session, renderer, skills)
+    })
+}
+
+fn auto_share_after_sync_in(
+    setup: &Setup,
+    render: impl Fn(&str, &SkillPackages) -> Result<SkillFiles>,
+) -> Result<()> {
+    share::clear_stale_skill_share_preferences(setup)?;
+    let (names, _) = unreasoned_unshared_skill_names_in(setup)?;
+    share::auto_share_unreasoned_skills(setup, names, &render)?;
+    setup.prune_stale_skill_share_undo(&render)
 }
 
 /// A plain edit a tool made is sent on without a question (UX-SKILL-44,
@@ -2245,14 +2270,6 @@ pub(crate) fn share_tool_skills_now(
     Ok(Some(share_held_skills(&setup, result, elsewhere, &render)))
 }
 
-pub(crate) fn prune_stale_skill_share_undo() -> Result<()> {
-    let setup = Setup::system()?;
-    let session = RenderSession::new(&setup.binary);
-    let render =
-        |renderer: &str, skills: &SkillPackages| setup.render_skills(&session, renderer, skills);
-    setup.prune_stale_skill_share_undo(&render)
-}
-
 pub(crate) fn undo_tool_skill_share_now(name: String) -> Result<String> {
     let setup = Setup::system()?;
     let session = RenderSession::new(&setup.binary);
@@ -2288,6 +2305,10 @@ fn pending_skill_share_names_from_manifest(manifest: &Manifest) -> Vec<String> {
 
 pub(crate) fn unreasoned_unshared_skill_names() -> Result<(Vec<String>, BTreeSet<String>)> {
     let setup = Setup::system_read_only()?;
+    unreasoned_unshared_skill_names_in(&setup)
+}
+
+fn unreasoned_unshared_skill_names_in(setup: &Setup) -> Result<(Vec<String>, BTreeSet<String>)> {
     let Some(manifest) = setup.load_if_present()? else {
         return Ok((Vec::new(), BTreeSet::new()));
     };
@@ -2367,6 +2388,8 @@ pub(crate) fn sync_registry_now() -> Result<RulesSyncReport> {
         &saved,
         |renderer, skills| setup.render_skills(&session, renderer, skills),
     )?;
+    drop(_lock);
+    auto_share_after_sync()?;
     Ok(result)
 }
 
@@ -5568,6 +5591,11 @@ impl Setup {
         let mut next = manifest.master.clone();
         let mut changed = false;
         for (target, overlay) in &mut next.overlays {
+            if manifest.master.kept_own_rule_files.contains(target)
+                || manifest.master.unenrolled_overlays.contains(target)
+            {
+                continue;
+            }
             let kept = manifest
                 .kept_shared_duplicates
                 .get(target)
@@ -9448,7 +9476,9 @@ fn record_rule_edit(setup: &Setup, manifest: &mut Manifest, draft: &Draft) -> Re
     let authored =
         restore_rules::AuthoredRules::for_tool_edit(manifest, &draft.path, &draft.current)?;
     let before = manifest.clone();
-    manifest.kept_shared_duplicates.remove(&target);
+    if let Some(kept) = manifest.kept_shared_duplicates.get_mut(&target) {
+        rulesync_layers::retain_kept_shared_duplicate_keys(kept, &overlay);
+    }
     manifest.master.overlays.insert(target.clone(), overlay);
     manifest
         .delivered
@@ -9836,6 +9866,9 @@ fn accept_tool_edit(manifest: &mut Manifest, draft: &Draft) -> Result<()> {
     } else {
         merge_rule_text(&before, &after, &previous)?
     };
+    if let Some(kept) = manifest.kept_shared_duplicates.get_mut(target) {
+        rulesync_layers::retain_kept_shared_duplicate_keys(kept, &edited);
+    }
     manifest.master.overrides.insert(
         target.clone(),
         LocalText {
@@ -9843,7 +9876,6 @@ fn accept_tool_edit(manifest: &mut Manifest, draft: &Draft) -> Result<()> {
             edited,
         },
     );
-    manifest.kept_shared_duplicates.remove(target);
     delivery.observe(draft.current.clone());
     if let Some(authored) = authored {
         manifest.authored_rules.insert(draft.path.clone(), authored);
@@ -16042,6 +16074,40 @@ mod tests {
     }
 
     #[test]
+    fn ux_skill_42_regular_sync_shares_a_new_one_tool_skill_without_listing() {
+        let f = Fixture::new();
+        let skill = f.setup.home.join(".claude/skills/solo/SKILL.md");
+        fs::create_dir_all(skill.parent().unwrap()).unwrap();
+        fs::write(
+            &skill,
+            "---\nname: solo\ndescription: Fixture\nversion: 1\n---\n\nDo the work.\n",
+        )
+        .unwrap();
+        let plan = f
+            .setup
+            .preview_adoption_using(fixture_rule_renderer, fixture_skill_renderer)
+            .unwrap();
+        f.setup
+            .adopt_using(&plan.token, fixture_rule_renderer, fixture_skill_renderer)
+            .unwrap();
+        f.sync_with("");
+        assert!(!f.setup.home.join(".agents/skills/solo/SKILL.md").exists());
+        let (candidates, enrolled) = unreasoned_unshared_skill_names_in(&f.setup).unwrap();
+        assert_eq!(
+            candidates,
+            ["solo"],
+            "enrolled: {enrolled:?}, skills: {:?}",
+            f.setup.load().unwrap().unwrap().master.skills
+        );
+        auto_share_after_sync_in(&f.setup, fixture_skill_renderer).unwrap();
+        assert!(
+            f.setup.home.join(".agents/skills/solo/SKILL.md").exists(),
+            "{:?}",
+            f.setup.load().unwrap().unwrap().skill_share_reasons
+        );
+    }
+
+    #[test]
     fn rulesync_large_adopted_skill_proposes_only_the_changed_file() {
         let f = Fixture::new();
         fs::remove_dir_all(f.setup.home.join(".claude")).unwrap();
@@ -20377,6 +20443,35 @@ mod tests {
         assert!(state.master.overrides.is_empty());
         assert!(state.master.kept_own_rule_files.contains("claudecode"));
         assert!(!state.delivered.contains_key(Path::new(CLAUDE)));
+    }
+
+    #[test]
+    fn ux_skill_51_cleanup_leaves_kept_own_and_unenrolled_tool_rules_alone() {
+        let f = Fixture::new();
+        f.adopt_from_plan();
+        let mut manifest = f.setup.load().unwrap().unwrap();
+        manifest.master.shared = "- Repeat this.\n".into();
+        manifest
+            .master
+            .overlays
+            .insert("claudecode".into(), "- Repeat this.\n".into());
+        manifest
+            .master
+            .overlays
+            .insert("codexcli".into(), "- Repeat this.\n".into());
+        manifest
+            .master
+            .kept_own_rule_files
+            .insert("claudecode".into());
+        manifest
+            .master
+            .unenrolled_overlays
+            .insert("codexcli".into());
+        f.setup
+            .cleanup_repeated_shared_lines(&mut manifest)
+            .unwrap();
+        assert_eq!(manifest.master.overlays["claudecode"], "- Repeat this.\n");
+        assert_eq!(manifest.master.overlays["codexcli"], "- Repeat this.\n");
     }
 
     #[test]

@@ -2485,6 +2485,50 @@ fn ux_skill_51_sync_drops_only_tool_lines_that_repeat_shared_rules_and_can_undo(
     let next_sync = fixture.sync_generated(&[]);
     assert!(next_sync.blocked.is_empty(), "{next_sync:?}");
     assert!(fixture.text(CLAUDE).contains("*   One   rule."));
+
+    let changed = fixture.setup.load().unwrap().unwrap().master.overlays[CLAUDE_RULES]
+        .replace("Keep this local.", "Keep this local too.");
+    apply(
+        &fixture,
+        &propose(
+            &fixture,
+            vec![PersonalRuleEdit {
+                layer: PersonalRuleLayer::Tool {
+                    tool: CLAUDE_RULES.into(),
+                },
+                text: changed,
+                remove: false,
+            }],
+        ),
+    )
+    .unwrap();
+    fixture.sync_generated(&[]);
+    assert!(
+        fixture.setup.load().unwrap().unwrap().master.overlays[CLAUDE_RULES]
+            .contains("*   One   rule.")
+    );
+
+    let shared = format!(
+        "{}Another shared rule.\n",
+        fixture.setup.load().unwrap().unwrap().master.shared
+    );
+    apply(
+        &fixture,
+        &propose(
+            &fixture,
+            vec![PersonalRuleEdit {
+                layer: PersonalRuleLayer::Shared,
+                text: shared,
+                remove: false,
+            }],
+        ),
+    )
+    .unwrap();
+    fixture.sync_generated(&[]);
+    assert!(
+        fixture.setup.load().unwrap().unwrap().master.overlays[CLAUDE_RULES]
+            .contains("*   One   rule.")
+    );
 }
 
 #[test]

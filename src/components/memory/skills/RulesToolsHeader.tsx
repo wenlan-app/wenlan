@@ -37,6 +37,7 @@ const MANAGED_TOOLS = new Set(MANAGED_ORDER);
 const MANAGED_NAMES: Readonly<Record<string, string>> = {
   "claude-code": "Claude Code", codex: "Codex", cursor: "Cursor", opencode: "OpenCode",
   antigravity: "Antigravity", "gemini-cli": "Gemini CLI", "copilot-cli": "GitHub Copilot CLI", "muse-code": "Muse Code",
+  "kimi-code": "Kimi Code", "kimi-desktop": "Kimi Desktop",
 };
 /** The name the header shows for a tool id; an unknown id stays as it is. */
 export function toolDisplayName(id: string): string {
@@ -45,7 +46,7 @@ export function toolDisplayName(id: string): string {
 /** Rules name tools by their personal target id; the header names them by agent id. */
 const TARGET_AGENTS: Readonly<Record<string, string>> = {
   claudecode: "claude-code", codexcli: "codex", geminicli: "gemini-cli", "antigravity-ide": "antigravity",
-  copilotcli: "copilot-cli", musecode: "muse-code",
+  copilotcli: "copilot-cli", musecode: "muse-code", kimi_code: "kimi-code", kimi_desktop: "kimi-desktop",
 };
 export function targetDisplayName(id: string): string {
   return toolDisplayName(targetAgentId(id));

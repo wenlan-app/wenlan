@@ -38,6 +38,118 @@ fn adopted(name: &str, shared: bool, targets: &[&str], body: &str) -> AdoptedSki
     }
 }
 
+#[test]
+fn ux_skill_42_personal_brief_and_wenlan_brief_are_both_readable() {
+    let root = tempfile::tempdir().unwrap();
+    let mut own_copy = adopted(
+        "wenlan-brief",
+        true,
+        &["muse_code"],
+        &skill_md("brief", "Wenlan"),
+    );
+    own_copy.files.insert(
+        PathBuf::from(".wenlan-managed"),
+        b"0123456789abcdef".to_vec(),
+    );
+    let personal = adopted(
+        "brief",
+        false,
+        &["claudecode"],
+        &skill_md("brief", "Personal"),
+    );
+    let adopted = [personal, own_copy];
+    let held = held_skills(
+        &adopted,
+        Vec::new(),
+        held_ready_skills(root.path()).unwrap(),
+        &BTreeMap::new(),
+    );
+    assert_eq!(
+        names(&held),
+        [
+            ("brief", HeldSkillStore::Personal),
+            ("wenlan-brief", HeldSkillStore::Personal)
+        ]
+    );
+    assert!(read_one(&held, "brief", None)
+        .unwrap()
+        .text
+        .contains("Personal"));
+    assert!(read_one(&held, "wenlan-brief", None)
+        .unwrap()
+        .text
+        .contains("Wenlan"));
+    let kimi_copy = root.path().join(".agents/skills/wenlan-brief");
+    std::fs::create_dir_all(&kimi_copy).unwrap();
+    std::fs::write(kimi_copy.join("SKILL.md"), skill_md("brief", "Wenlan")).unwrap();
+    std::fs::write(kimi_copy.join(".wenlan-managed"), "test-version").unwrap();
+    let mut summaries: Vec<_> = held.iter().map(|skill| skill.summary.clone()).collect();
+    place_on_disk_at(
+        root.path(),
+        None,
+        None,
+        &["kimi_code"],
+        &adopted,
+        &mut summaries,
+    );
+    assert!(
+        !summaries[0].shared,
+        "the person's brief must not claim Kimi"
+    );
+    assert!(summaries[1].shared, "Wenlan's brief is present in Kimi");
+}
+
+#[test]
+fn ux_skill_42_saved_brief_and_wenlan_brief_are_both_readable() {
+    let mut own_copy = adopted(
+        "wenlan-brief",
+        true,
+        &["musecode"],
+        &skill_md("brief", "Wenlan"),
+    );
+    own_copy.files.insert(
+        PathBuf::from(".wenlan-managed"),
+        b"0123456789abcdef".to_vec(),
+    );
+    let held = held_skills(
+        &[own_copy],
+        vec![(
+            "brief".into(),
+            HeldSkillScope::Every,
+            files(&[("SKILL.md", &skill_md("brief", "Saved by person"))]),
+        )],
+        HeldRegistrySkills {
+            ready: Vec::new(),
+            withheld: BTreeSet::new(),
+        },
+        &BTreeMap::new(),
+    );
+    assert_eq!(
+        names(&held),
+        [
+            ("brief", HeldSkillStore::Saved),
+            ("wenlan-brief", HeldSkillStore::Personal),
+        ]
+    );
+    assert!(read_one(&held, "brief", None)
+        .unwrap()
+        .text
+        .contains("Saved by person"));
+    assert!(read_one(&held, "wenlan-brief", None)
+        .unwrap()
+        .text
+        .contains("Wenlan"));
+}
+
+#[test]
+fn ux_skill_42_a_failed_share_receipt_read_does_not_fail_the_skills_list() {
+    let receipts = receipts_or_empty(Err("unreadable receipt".into()));
+    let list = skills_list(Vec::new(), Vec::new(), receipts, &BTreeMap::new());
+    assert!(list.skills.is_empty());
+    assert_eq!(list.shared_count, 0);
+    assert!(list.auto_shared.is_empty());
+}
+
 fn author_hash(files: &[SkillFile]) -> String {
     let mut sorted: Vec<&SkillFile> = files.iter().collect();
     sorted.sort_by(|a, b| a.path.cmp(&b.path));
@@ -903,6 +1015,7 @@ fn ux_skill_42_kimi_code_and_desktop_bundle_copies_share_the_owned_skill_rows() 
     assert!(held
         .iter()
         .all(|skill| skill.summary.store == HeldSkillStore::Builtin));
+    assert!(read_one(&held, "brief", None).is_ok());
 
     let mut summaries: Vec<_> = held.iter().map(|skill| skill.summary.clone()).collect();
     let tools = place_on_disk_at(

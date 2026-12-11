@@ -862,8 +862,8 @@ pub fn install_client_plugin(client_type: &str) -> Result<(), PluginInstallError
         "codex_cli" => install_codex_plugin(),
         other => Err(PluginInstallError::UnknownClient(other.to_string())),
     }?;
-    // These tools receive Wenlan skills from the plugin. Remove an old local
-    // bundle only when every byte still matches what Wenlan installed.
+    // These tools receive Wenlan skills from the plugin. Reconcile any older
+    // quarantined bundles while leaving current local copies in place.
     if let Some(skills_dir) = plugin_skills_dir_for(client_type) {
         crate::skills_install::reconcile_plugin_duplicates_if_enabled(
             client_type,
@@ -885,8 +885,8 @@ fn plugin_skills_dir_for(client_type: &str) -> Option<PathBuf> {
 }
 
 /// Startup housekeeping for legacy local bundles under plugin clients. The
-/// config probe is read-only, and only a measured enabled plugin can trigger
-/// exact-copy removal.
+/// config probe is read-only, and reconciliation restores stranded copies
+/// without moving current skill folders.
 pub(crate) fn reconcile_enabled_plugin_duplicates() {
     let (home, config_dir) = crate::identity_paths::ai_tool_dirs();
     let codex_home = crate::identity_paths::codex_home_dir();

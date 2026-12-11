@@ -3205,9 +3205,16 @@ fn stage_master_history_with_origin(
     if !preserve_kept_duplicates {
         for change in &changes {
             match &change.layer {
-                PersonalRuleLayer::Shared => kept_shared_duplicates.clear(),
+                PersonalRuleLayer::Shared => {}
                 PersonalRuleLayer::Tool { tool } => {
-                    kept_shared_duplicates.remove(tool);
+                    if let (Some(kept), Some(text)) = (
+                        kept_shared_duplicates.get_mut(tool),
+                        next.overlays.get(tool),
+                    ) {
+                        crate::rulesync_layers::retain_kept_shared_duplicate_keys(kept, text);
+                    } else if !next.overlays.contains_key(tool) {
+                        kept_shared_duplicates.remove(tool);
+                    }
                 }
                 PersonalRuleLayer::ReadWhenNeeded { .. } => {}
             }
@@ -3674,9 +3681,16 @@ impl Setup {
             for rule in &held.response.changes {
                 match &rule.layer {
                     PersonalRuleLayer::Tool { tool } => {
-                        kept_shared_duplicates.remove(tool);
+                        if let (Some(kept), Some(text)) = (
+                            kept_shared_duplicates.get_mut(tool),
+                            prepared.next_master.overlays.get(tool),
+                        ) {
+                            crate::rulesync_layers::retain_kept_shared_duplicate_keys(kept, text);
+                        } else if !prepared.next_master.overlays.contains_key(tool) {
+                            kept_shared_duplicates.remove(tool);
+                        }
                     }
-                    PersonalRuleLayer::Shared => kept_shared_duplicates.clear(),
+                    PersonalRuleLayer::Shared => {}
                     PersonalRuleLayer::ReadWhenNeeded { .. } => {}
                 }
             }

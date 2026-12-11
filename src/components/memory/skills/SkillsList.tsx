@@ -219,7 +219,7 @@ function SkillItem({ skill, autoShared, onOpen, waiting, updated, onNote, source
   const where = placed(skill);
   const names = toolNames(skill);
   const use = useInAllTools(skill.name, onUsed);
-  const canShareLegacy = skill.shared === undefined && !!source && !waiting && skill.store === "personal" && where.kind === "tools" && names.length === 1 && !use.refusedForKey && !use.refusedForSize;
+  const canShare = (skill.shared === undefined || (skill.shared === false && !!skill.onlyToolId)) && !!source && !waiting && skill.store === "personal" && where.kind === "tools" && names.length === 1 && !use.refusedForKey && !use.refusedForSize;
   const stays = use.refused && /stays where it is: /u.test(use.refused[1]) ? use.refused[1] : undefined;
   return (
     <li className="skills-list-tile" data-skill={skill.name} data-reach={reachOf(skillWhere(skill), names.length > 0)}>
@@ -229,7 +229,7 @@ function SkillItem({ skill, autoShared, onOpen, waiting, updated, onNote, source
         {skill.description && <span id={`${detailId}-description`} className="skills-tile-description" title={skill.description}>{skill.description}</span>}
         <span id={`${detailId}-tag`} className="skills-tile-tags"><SkillTags skill={skill} tile /></span>
       </button>
-      {canShareLegacy && <button type="button" className="find-skills-link-button skills-list-use" disabled={use.isPending} aria-label={t("rulesSetup.skillList.useInAllToolsNamed", { name: skill.name })} onClick={() => use.mutate()}>{t(use.isPending ? "rulesSetup.skillList.usingInAllTools" : "rulesSetup.skillList.useInAllTools")}</button>}
+      {canShare && <button type="button" className="find-skills-link-button skills-list-use" disabled={use.isPending} aria-label={t("rulesSetup.skillList.useInAllToolsNamed", { name: skill.name })} onClick={() => use.mutate()}>{t(use.isPending ? "rulesSetup.skillList.usingInAllTools" : "rulesSetup.skillList.useInAllTools")}</button>}
       {waiting ? <TileWaiting name={skill.name} item={waiting} /> : updated && <TileUpdate line={updated} onNote={onNote} />}
       {!skill.shared && skill.reason && !autoShared && <p className="find-skills-muted skills-list-reason" role="note">{skill.reason}</p>}
       {!waiting && skill.store === "personal" && skill.shared === false && where.kind === "tools" && names.length === 1 && !autoShared &&

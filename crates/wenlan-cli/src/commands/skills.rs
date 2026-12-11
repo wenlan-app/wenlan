@@ -45,6 +45,11 @@ pub enum SkillsCmd {
         /// Name shown by `wenlan skills list`.
         name: String,
     },
+    /// Share a held skill with every managed AI tool.
+    Share {
+        /// Name shown by `wenlan skills list`.
+        name: String,
+    },
     /// Search skills.sh (what an AI tool gets from search_skills).
     #[command(alias = "find")]
     Search {
@@ -172,11 +177,14 @@ pub async fn run_skills(
             let held = client.held_skills().await?;
             // Keep the registry's provenance and personal additions in the
             // human list while the held endpoint supplies the shared count.
-            let installed = if format == ResolvedFormat::Table && !quiet {
+            let installed = if !quiet {
                 Some(client.list_skills().await?)
             } else {
                 None
             };
+            if format == ResolvedFormat::Json && !quiet {
+                return show_held_skills_json(&held, installed.as_ref());
+            }
             show(format, quiet, &held, |held| {
                 held_for_a_person(held, installed.as_ref())
             })
@@ -193,6 +201,17 @@ pub async fn run_skills(
             show(format, quiet, &undone, |result| {
                 format!("Keep in {} only: {}\n", result.kept_only_tool, result.name)
             })
+        }
+        SkillsCmd::Share { name } => {
+            require_undo_share_terminal(
+                std::io::stdin().is_terminal(),
+                std::io::stdout().is_terminal(),
+            )?;
+            let shared = personal_skill_client(client)?
+                .share_skill(name.trim())
+                .await
+                .map_err(terminal_error)?;
+            show(format, quiet, &shared, skill_share_result_for_a_person)
         }
         SkillsCmd::Search { query, warnings } => {
             let query = query.join(" ");
@@ -298,7 +317,7 @@ pub async fn run_skills(
 fn personal_skill_client(client: &WenlanClient) -> Result<WenlanClient> {
     ensure!(
         !client.names_an_agent() && client.session().is_none(),
-        "Use your own terminal to save or review personal skills. AI tools can propose them with save_skill."
+        "Use your own terminal to share, save or review personal skills. AI tools can propose them with save_skill."
     );
     ensure!(
         std::env::var_os("WENLAN_SPACE")
@@ -311,9 +330,110 @@ fn personal_skill_client(client: &WenlanClient) -> Result<WenlanClient> {
 fn require_undo_share_terminal(stdin_is_terminal: bool, stdout_is_terminal: bool) -> Result<()> {
     ensure!(
         stdin_is_terminal && stdout_is_terminal,
-        "Only you can undo a skill share. Run this command in your own terminal, or use the Wenlan app."
+        "Only you can change a skill's sharing. Run this command in your own terminal, or use the Wenlan app."
     );
     Ok(())
+}
+
+fn skill_share_result_for_a_person(
+    result: &wenlan_types::skill_registry::SkillShareResult,
+) -> String {
+    format!(
+        "{} is in {}. Run `wenlan rules status` for delivery details. Undo: wenlan skills undo-share {}\n",
+        one_line(&result.name),
+        tool_names(&result.tools),
+        one_line(&result.name)
+    )
+}
+
+fn show_held_skills_json(
+    held: &HeldSkillsList,
+    installed: Option<&InstalledSkillsResponse>,
+) -> Result<()> {
+    println!("{}", held_skills_json(held, installed)?);
+    Ok(())
+}
+
+fn held_skills_json(
+    held: &HeldSkillsList,
+    installed: Option<&InstalledSkillsResponse>,
+) -> Result<String> {
+    let mut value = serde_json::to_value(held)?;
+    if let (Some(installed), Some(skills)) = (installed, value["skills"].as_array_mut()) {
+        for row in &installed.skills {
+            let legacy = serde_json::to_value(row)?;
+            let Some(object) = legacy.as_object() else {
+                continue;
+            };
+            let Some(index) = skills
+                .iter_mut()
+                .position(|skill| skill.get("name") == Some(&object["name"]))
+            else {
+                continue;
+            };
+            let Some(target) = skills[index].as_object_mut() else {
+                continue;
+            };
+            // Registry fields keep their original names and values for old
+            // callers. Held-only fields are added; a conflicting held value
+            // gets a `held` prefix (for example `heldScope`).
+            for (key, value) in object {
+                target.insert(key.clone(), value.clone());
+            }
+            let held = serde_json::to_value(&held.skills[index])?;
+            if let Some(fields) = held.as_object() {
+                for (key, value) in fields {
+                    if target.get(key).is_some_and(|old| old != value) {
+                        let alias = format!("held{}", key[..1].to_ascii_uppercase() + &key[1..]);
+                        target.insert(alias, value.clone());
+                    } else {
+                        target.insert(key.clone(), value.clone());
+                    }
+                }
+            }
+        }
+    }
+    terminal_json(&value)
+}
+
+#[cfg(test)]
+mod held_skills_json_tests {
+    use super::held_skills_json;
+    use wenlan_types::held_skills::HeldSkillsList;
+    use wenlan_types::skill_registry::InstalledSkillsResponse;
+
+    #[test]
+    fn ux_skill_12_list_json_keeps_registry_fields_with_held_fields() {
+        let held: HeldSkillsList = serde_json::from_value(serde_json::json!({
+            "skills": [{
+                "name": "meeting-notes", "store": "registry",
+                "scope": {"kind": "every"}, "files": [], "shared": true
+            }],
+            "tools": ["codexcli"], "sharedCount": 1
+        }))
+        .unwrap();
+        let installed: InstalledSkillsResponse = serde_json::from_value(serde_json::json!({
+            "skills": [{
+                "name": "meeting-notes", "source": "o/r", "skillId": "meeting-notes",
+                "repoPath": "skills/meeting-notes", "commit": "c", "hash": "h",
+                "verdict": "pass", "scope": {"kind": "all"}, "description": "Notes",
+                "installedAt": 1, "updatedAt": 2, "additions": "Use our template."
+            }]
+        }))
+        .unwrap();
+        let output = held_skills_json(&held, Some(&installed)).unwrap();
+        let value: serde_json::Value = serde_json::from_str(&output).unwrap();
+        let skill = &value["skills"][0];
+        assert_eq!(skill["source"], "o/r");
+        assert_eq!(skill["skillId"], "meeting-notes");
+        assert_eq!(skill["repoPath"], "skills/meeting-notes");
+        assert_eq!(skill["additions"], "Use our template.");
+        assert_eq!(skill["scope"]["kind"], "all");
+        assert_eq!(skill["heldScope"]["kind"], "every");
+        assert_eq!(skill["store"], "registry");
+        assert_eq!(skill["shared"], true);
+        assert_eq!(value["sharedCount"], 1);
+    }
 }
 
 fn skill_save_request(args: SaveSkillArgs) -> Result<SaveSkillRequest> {
@@ -2078,6 +2198,34 @@ mod tests {
         .is_err());
         assert!(
             SkillsInput::try_parse_from(["skills", "review", "card", "accept", "--yes"]).is_err()
+        );
+    }
+
+    #[test]
+    fn ux_skill_42_share_is_a_named_person_action_and_prints_undo() {
+        use clap::Parser;
+
+        #[derive(Parser)]
+        struct SkillsInput {
+            #[command(subcommand)]
+            command: SkillsCmd,
+        }
+
+        assert!(matches!(
+            SkillsInput::try_parse_from(["skills", "share", "example"])
+                .unwrap()
+                .command,
+            SkillsCmd::Share { name } if name == "example"
+        ));
+        assert!(require_undo_share_terminal(false, true).is_err());
+        assert!(require_undo_share_terminal(true, false).is_err());
+        assert!(require_undo_share_terminal(true, true).is_ok());
+        assert_eq!(
+            skill_share_result_for_a_person(&wenlan_types::skill_registry::SkillShareResult {
+                name: "example".into(),
+                tools: vec!["Claude Code".into(), "Codex".into()],
+            }),
+            "example is in Claude Code and Codex. Run `wenlan rules status` for delivery details. Undo: wenlan skills undo-share example\n"
         );
     }
 

@@ -14,8 +14,7 @@ use wenlan_types::requests::{CALLER_HEADER, PERSON_CALLER_VALUE};
 use wenlan_types::skill_registry::{Scope, SearchVia, Verdict};
 
 const SHA: &str = "0123456789abcdef0123456789abcdef01234567";
-const SKILL_MD: &str =
-    "---\nname: Meeting Notes\ndescription: Turn transcripts into decisions.\n---\n\n1. Read it all.\n";
+const SKILL_MD: &str = "---\nname: Meeting Notes\ndescription: Turn transcripts into decisions.\n---\n\n1. Read it all.\n";
 const AUDIT_PASS: &str = r#"{"audits":[{"provider":"Snyk","status":"pass","summary":"ok"}]}"#;
 const AUDIT_FAIL: &str = r#"{"audits":[{"provider":"Snyk","status":"fail","summary":"bad"}]}"#;
 const AUDIT_URL: &str = "https://s/api/v1/skills/audit/o/r/meeting-notes";

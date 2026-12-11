@@ -74,6 +74,39 @@ fn ux_skill_12_skills_list_reads_the_held_skills() {
         .stdout(predicate::str::contains("\"sharedCount\": 1"));
 }
 
+/// UX-SKILL-12: piped JSON keeps the installed registry fields callers already
+/// use while adding the held skill's current scope and delivery fields.
+#[test]
+fn ux_skill_12_skills_list_json_keeps_registry_and_held_fields() {
+    let (base, received) = spawn_stub(vec![
+        ("GET /api/rules/personal/skills", held()),
+        ("GET /api/skills/registry/installed", installed()),
+    ]);
+    let output = cli(&base)
+        .args(["--format", "json", "skills", "list"])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let value: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let skill = &value["skills"][0];
+    assert_eq!(skill["source"], "o/r");
+    assert_eq!(skill["skillId"], "meeting-notes");
+    assert_eq!(skill["repoPath"], "skills/meeting-notes");
+    assert_eq!(skill["additions"], "Use our template.");
+    assert_eq!(skill["store"], "registry");
+    assert_eq!(skill["scope"]["kind"], "all");
+    assert_eq!(skill["heldScope"]["kind"], "every");
+    assert_eq!(skill["shared"], true);
+    assert_eq!(
+        received.try_recv().unwrap().0,
+        "GET /api/rules/personal/skills"
+    );
+    assert_eq!(
+        received.try_recv().unwrap().0,
+        "GET /api/skills/registry/installed"
+    );
+}
+
 /// UX-SKILL-12: `wenlan skills search` (and its other name, `find`) asks
 /// the daemon with the words encoded and prints one line per skill.
 #[test]

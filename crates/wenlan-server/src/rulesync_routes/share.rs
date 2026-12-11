@@ -173,6 +173,130 @@ fn plain_folder_name(name: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
 }
 
+/// Stable, safe-to-show explanations for automatic sharing refusals. Keep
+/// these independent of paths and raw renderer/applier errors.
+fn auto_share_refusal_reason(error: &str) -> Option<String> {
+    let lower = error.to_ascii_lowercase();
+    if lower.contains("credential") {
+        Some("Wenlan left this skill where it is because it may contain a key.".into())
+    } else if lower.contains("git checkout") {
+        Some(
+            "Wenlan left this skill where it is because the destination is inside a Git checkout."
+                .into(),
+        )
+    } else if lower.contains("plain ascii") || lower.contains("name cannot be copied safely") {
+        Some("Wenlan left this skill where it is because its name cannot be checked safely.".into())
+    } else if lower.contains("does not manage")
+        || lower.contains("other tools already have their own copy")
+    {
+        Some("Wenlan left this skill where it is because another tool has its own copy.".into())
+    } else if lower.contains("matches another path") && lower.contains("by case") {
+        Some(
+            "Wenlan left this skill where it is because its name matches another path by case."
+                .into(),
+        )
+    } else if lower.contains("restore copy") {
+        Some("Wenlan left this skill where it is because it still has a saved restore copy.".into())
+    } else if lower.contains("bundle") || lower.contains("wenlan's own") {
+        Some("Wenlan left this skill where it is because it belongs to Wenlan's managed skill bundle.".into())
+    } else if lower.contains("different skill with this name")
+        || lower.contains("different skill with the same name")
+    {
+        Some("Wenlan left this skill where it is because another tool has a different skill with the same name.".into())
+    } else if lower.contains("too large") || lower.contains("size limit") {
+        Some("Wenlan left this skill where it is because it is too large to copy safely.".into())
+    } else {
+        None
+    }
+}
+
+/// Run the unattended one-tool skill share after the regular setup sync. The
+/// caller supplies names selected from the synced manifest; each refusal is
+/// recorded so later syncs do not keep retrying it and the Skills list can
+/// explain why it stayed in one tool.
+pub(super) fn auto_share_unreasoned_skills(
+    setup: &Setup,
+    names: Vec<String>,
+    render: impl Fn(&str, &SkillPackages) -> Result<SkillFiles>,
+) -> Result<()> {
+    for name in names {
+        let Some(manifest) = setup.load_if_present()? else {
+            continue;
+        };
+        let Some(skill) = manifest
+            .master
+            .skills
+            .iter()
+            .find(|skill| skill.name == name)
+        else {
+            continue;
+        };
+        if manifest.skill_keep_only.contains(&name)
+            || manifest.skill_share_reasons.contains_key(&name)
+            || skill.shared
+            || skill.targets.len() != 1
+        {
+            continue;
+        }
+        let is_bundle = is_wenlan_owned_bundle_copy(skill);
+        if is_bundle {
+            let reason = auto_share_refusal_reason("wenlan managed bundle")
+                .expect("bundle refusal has a stable reason");
+            let _lock = setup.lock()?;
+            if let Some(mut manifest) = setup.adoptable_manifest()? {
+                manifest.skill_share_reasons.insert(name, reason);
+                setup.save(&manifest)?;
+            }
+            continue;
+        }
+        if let Err(error) = setup.share_one_skill(&name, &render) {
+            let Some(reason) = auto_share_refusal_reason(&format!("{error:#}")) else {
+                continue;
+            };
+            let _lock = setup.lock()?;
+            if let Some(mut manifest) = setup.adoptable_manifest()? {
+                if manifest
+                    .master
+                    .skills
+                    .iter()
+                    .any(|skill| skill.name == name)
+                {
+                    manifest.skill_share_reasons.insert(name, reason);
+                    setup.save(&manifest)?;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn clear_stale_skill_share_preferences(setup: &Setup) -> Result<()> {
+    let _lock = setup.lock()?;
+    let Some(mut manifest) = setup.load_if_present()? else {
+        return Ok(());
+    };
+    let held: BTreeSet<_> = manifest
+        .master
+        .skills
+        .iter()
+        .map(|skill| skill.name.as_str())
+        .collect();
+    let old_keep_only = manifest.skill_keep_only.len();
+    let old_reasons = manifest.skill_share_reasons.len();
+    manifest
+        .skill_keep_only
+        .retain(|name| held.contains(name.as_str()));
+    manifest
+        .skill_share_reasons
+        .retain(|name, _| held.contains(name.as_str()));
+    if old_keep_only != manifest.skill_keep_only.len()
+        || old_reasons != manifest.skill_share_reasons.len()
+    {
+        setup.save(&manifest)?;
+    }
+    Ok(())
+}
+
 /// The regular files under a folder, or None when it holds anything else.
 fn disk_tree(root: &FileRoot, folder: &Path) -> Result<Option<BTreeMap<PathBuf, Vec<u8>>>> {
     let mut files = BTreeMap::new();
@@ -862,7 +986,9 @@ impl Setup {
         if source.is_none() || source.as_ref().map(skill_tree_version) != undo.source_tree_version {
             manifest.skill_share_undo.remove(name);
             self.save(&manifest)?;
-            bail!("This share can no longer be undone: the original skill changed. Review it in Skills.");
+            bail!(
+                "This share can no longer be undone: the original skill changed. Review it in Skills."
+            );
         }
         let mut operations = Vec::new();
         for (target_id, folders) in &undo.added {
@@ -881,7 +1007,10 @@ impl Setup {
                 if current.as_ref() != Some(&expected) {
                     manifest.skill_share_undo.remove(name);
                     self.save(&manifest)?;
-                    bail!("This share can no longer be undone: {name} changed in {} since sharing; it was left in place. Review it in Skills.", display(target_id));
+                    bail!(
+                        "This share can no longer be undone: {name} changed in {} since sharing; it was left in place. Review it in Skills.",
+                        display(target_id)
+                    );
                 }
                 let current = current.expect("checked above");
                 for relative in current.keys() {
@@ -1490,7 +1619,7 @@ mod tests {
         accept_local_rule_additions, fixture_rule_renderer, fixture_skill_renderer, tree, Fixture,
         Tree, SHARED_RULES,
     };
-    use std::cell::RefCell;
+    use std::cell::{Cell, RefCell};
 
     thread_local! {
         static BEFORE_SHARE_ENROLLMENT: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) };
@@ -1846,12 +1975,18 @@ mod tests {
         let second = "work notes/codex.md";
         let claude_source = format!("{COMMON_RULE}\nClaude source rule.\n");
         let codex_source = format!("{COMMON_RULE}\nCodex source rule.\n");
-        write(&f, &[
-            (first, &claude_source),
-            (second, &codex_source),
-            (CLAUDE_RULES, "@~/notes/claude.md\nClaude overlay.\n"),
-            (CODEX_RULES, "<!-- Generated by generator. Source: `~/work notes/codex.md` -->\nCodex overlay.\n"),
-        ]);
+        write(
+            &f,
+            &[
+                (first, &claude_source),
+                (second, &codex_source),
+                (CLAUDE_RULES, "@~/notes/claude.md\nClaude overlay.\n"),
+                (
+                    CODEX_RULES,
+                    "<!-- Generated by generator. Source: `~/work notes/codex.md` -->\nCodex overlay.\n",
+                ),
+            ],
+        );
         adopt(&f);
 
         let saved = f.setup.load().unwrap().unwrap();
@@ -1936,6 +2071,127 @@ mod tests {
     }
 
     #[test]
+    fn ux_skill_45_auto_share_persists_a_redacted_conflict_reason_in_the_fake_home() {
+        let f = Fixture::new();
+        write(&f, &[(".codex/skills/private/SKILL.md", SKILL)]);
+        adopt(&f);
+        write(
+            &f,
+            &[(
+                ".claude/skills/private/SKILL.md",
+                "---\nname: private\n---\nDifferent local text.\n",
+            )],
+        );
+
+        let renders = Cell::new(0);
+        let render = |target: &str, skills: &SkillPackages| {
+            renders.set(renders.get() + 1);
+            fixture_skill_renderer(target, skills)
+        };
+        auto_share_unreasoned_skills(&f.setup, vec!["private".into()], &render).unwrap();
+        let first_sync_renders = renders.get();
+        assert!(first_sync_renders > 0);
+        auto_share_unreasoned_skills(&f.setup, vec!["private".into()], &render).unwrap();
+        assert_eq!(renders.get(), first_sync_renders, "stable refusal retried");
+
+        let manifest = f.setup.load_if_present().unwrap().unwrap();
+        let reason = manifest.skill_share_reasons.get("private").unwrap();
+        assert!(
+            reason.contains("different skill with the same name"),
+            "{reason}"
+        );
+        assert_eq!(
+            f.text(".claude/skills/private/SKILL.md"),
+            "---\nname: private\n---\nDifferent local text.\n"
+        );
+    }
+
+    #[test]
+    fn ux_skill_45_identical_tool_copy_has_a_stable_reason() {
+        let reason = auto_share_refusal_reason(
+            "your other tools already have their own copy of it, which Wenlan left alone",
+        );
+        assert_eq!(
+            reason.as_deref(),
+            Some("Wenlan left this skill where it is because another tool has its own copy.")
+        );
+    }
+
+    #[test]
+    fn ux_skill_45_identical_own_copy_refusal_is_saved_and_not_retried() {
+        let f = Fixture::new();
+        write(&f, &[(".codex/skills/private/SKILL.md", SKILL)]);
+        adopt(&f);
+        write(&f, &[(".claude/skills/private/SKILL.md", SKILL)]);
+        let renders = Cell::new(0);
+        let render = |target: &str, skills: &SkillPackages| {
+            renders.set(renders.get() + 1);
+            fixture_skill_renderer(target, skills)
+        };
+        auto_share_unreasoned_skills(&f.setup, vec!["private".into()], &render).unwrap();
+        let first_sync_renders = renders.get();
+        assert!(first_sync_renders > 0);
+        let reason = f
+            .setup
+            .load_if_present()
+            .unwrap()
+            .unwrap()
+            .skill_share_reasons
+            .get("private")
+            .cloned();
+        assert_eq!(
+            reason.as_deref(),
+            Some("Wenlan left this skill where it is because another tool has its own copy.")
+        );
+        auto_share_unreasoned_skills(&f.setup, vec!["private".into()], &render).unwrap();
+        assert_eq!(renders.get(), first_sync_renders);
+    }
+
+    #[test]
+    fn ux_skill_45_disappearance_clears_only_stale_keep_and_refusal_state() {
+        let f = Fixture::new();
+        write(
+            &f,
+            &[
+                (".codex/skills/codex-only/SKILL.md", SKILL),
+                (
+                    ".codex/skills/still-held/SKILL.md",
+                    "---\nname: still-held\ndescription: A fixture skill.\n---\nKeep it.\n",
+                ),
+            ],
+        );
+        adopt(&f);
+        let mut manifest = f.setup.load_if_present().unwrap().unwrap();
+        manifest.skill_keep_only.insert("codex-only".into());
+        manifest
+            .skill_share_reasons
+            .insert("codex-only".into(), "old refusal".into());
+        manifest.skill_keep_only.insert("still-held".into());
+        manifest
+            .skill_share_reasons
+            .insert("still-held".into(), "current refusal".into());
+        manifest
+            .master
+            .skills
+            .retain(|skill| skill.name != "codex-only");
+        f.setup.save(&manifest).unwrap();
+
+        clear_stale_skill_share_preferences(&f.setup).unwrap();
+
+        let manifest = f.setup.load_if_present().unwrap().unwrap();
+        assert!(!manifest.skill_keep_only.contains("codex-only"));
+        assert!(!manifest.skill_share_reasons.contains_key("codex-only"));
+        assert!(manifest.skill_keep_only.contains("still-held"));
+        assert_eq!(
+            manifest
+                .skill_share_reasons
+                .get("still-held")
+                .map(String::as_str),
+            Some("current refusal")
+        );
+    }
+
+    #[test]
     fn ux_skill_34_share_keeps_the_persons_heading_and_spacing() {
         let f = Fixture::new();
         write(
@@ -1945,7 +2201,10 @@ mod tests {
                     CLAUDE_RULES,
                     "# My rules\n\n- Always run the tests.\n\n- Keep commits small.\n\nClaude Code only: use the plan mode.\n",
                 ),
-                (CODEX_RULES, "- Always run the tests.\n\n- Keep commits small.\n"),
+                (
+                    CODEX_RULES,
+                    "- Always run the tests.\n\n- Keep commits small.\n",
+                ),
             ],
         );
         adopt_for_manual_share(&f);
@@ -2772,12 +3031,9 @@ mod tests {
         }
         let manifest = f.setup.load().unwrap().unwrap();
         let entries = &manifest.personal_settings[Path::new(".codex/config.toml")];
-        assert!(entries.iter().any(|entry| entry
-            .key
-            .name
-            .last()
-            .is_some_and(|name| name == "context7")
-            && entry.receipt.is_some()));
+        assert!(entries.iter().any(|entry| {
+            entry.key.name.last().is_some_and(|name| name == "context7") && entry.receipt.is_some()
+        }));
         assert!(manifest
             .backup
             .contains_key(Path::new(".codex/config.toml")));
@@ -2818,11 +3074,23 @@ mod tests {
             )],
         );
         let first = f.setup.preview_share_using(fixture_skill_renderer).unwrap();
-        write(&f, &[
-            (".codex/config.toml", "[mcp_servers.one]\ncommand = 'server-one'\n[mcp_servers.two]\ncommand = 'server-two'\n"),
-            (".claude.json", "{\"mcpServers\":{\"two\":{\"command\":\"server-two\"}}}\n"),
-            (".gemini/settings.json", "{\"mcpServers\":{\"two\":{\"command\":\"server-two\"}}}\n"),
-        ]);
+        write(
+            &f,
+            &[
+                (
+                    ".codex/config.toml",
+                    "[mcp_servers.one]\ncommand = 'server-one'\n[mcp_servers.two]\ncommand = 'server-two'\n",
+                ),
+                (
+                    ".claude.json",
+                    "{\"mcpServers\":{\"two\":{\"command\":\"server-two\"}}}\n",
+                ),
+                (
+                    ".gemini/settings.json",
+                    "{\"mcpServers\":{\"two\":{\"command\":\"server-two\"}}}\n",
+                ),
+            ],
+        );
         let second = f.setup.preview_share_using(fixture_skill_renderer).unwrap();
         assert_ne!(first.plan_id, second.plan_id);
         assert!(f
@@ -3406,13 +3674,29 @@ mod tests {
     #[test]
     fn rulesync_adopt_uses_singular_and_plural_personal_settings() {
         for (config, expected) in [
-            ("[mcp_servers.one]\ncommand = 'server-one'\n", "Imported 1 personal setting."),
-            ("[mcp_servers.one]\ncommand = 'server-one'\n[mcp_servers.two]\ncommand = 'server-two'\n", "Imported 2 personal settings."),
+            (
+                "[mcp_servers.one]\ncommand = 'server-one'\n",
+                "Imported 1 personal setting.",
+            ),
+            (
+                "[mcp_servers.one]\ncommand = 'server-one'\n[mcp_servers.two]\ncommand = 'server-two'\n",
+                "Imported 2 personal settings.",
+            ),
         ] {
             let f = Fixture::new();
             write(&f, &[(".codex/config.toml", config)]);
-            let preview = f.setup.preview_adoption_using(fixture_rule_renderer, fixture_skill_renderer).unwrap();
-            let report = f.setup.adopt_using(&preview.token, fixture_rule_renderer, fixture_skill_renderer).unwrap();
+            let preview = f
+                .setup
+                .preview_adoption_using(fixture_rule_renderer, fixture_skill_renderer)
+                .unwrap();
+            let report = f
+                .setup
+                .adopt_using(
+                    &preview.token,
+                    fixture_rule_renderer,
+                    fixture_skill_renderer,
+                )
+                .unwrap();
             assert!(report.message.contains(expected), "{report:?}");
         }
     }

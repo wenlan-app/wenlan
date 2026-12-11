@@ -9,7 +9,7 @@ import { resources } from "../../../i18n/resources";
 import type { PullbackAction, PullbackCard, RulesAdoptionPlan, RulesReviewList, RulesSetupStatus } from "../../../lib/tauri";
 import { plainRulesSetupDiff, RulesSetupDiff, RulesSetupDiffArea } from "./RulesSetupDiff";
 import { RulesSetupReviews } from "./RulesSetupReviews";
-import { rulesSetupDiffParts, skillSummary, toolList } from "./rulesSetupText";
+import { rulesSetupDiffParts, rulesSetupNotice, skillSummary, toolList } from "./rulesSetupText";
 import { RulesSetupSettings } from "./RulesSetupSettings";
 import { useRulesSetupReview } from "./useRulesSetup";
 import { createRulesSetupFixture } from "../../../../preview/rulesSetupFixture";
@@ -1015,6 +1015,15 @@ describe("setup review", () => {
 });
 
 describe("setup settings", () => {
+  it.each([
+    ["en", "Cursor and Codex · Portable rules are shared with every enrolled tool by default."],
+    ["zh-Hans", "Cursor和Codex · 通用规则默认会与所有已加入的工具共用。"],
+    ["zh-Hant", "Cursor和Codex · 通用規則預設會與所有已加入的工具共用。"],
+  ] as const)("UX-SKILL-42: Bring in names the source tools in %s", async (locale, expected) => {
+    await i18n.changeLanguage(locale);
+    expect(rulesSetupNotice(i18n.t, locale, { code: "brought_in_rules_shared", tools: ["Cursor", "Codex"] })).toBe(expected);
+  });
+
   function answers(setup: RulesSetupStatus, adoption: RulesAdoptionPlan = plan) {
     mock.mockImplementation(async (command) => {
       if (command === "rules_setup_status") return setup;
@@ -1180,13 +1189,14 @@ describe("setup settings", () => {
       if (command === "rules_setup_status") return { ...status, adopted: false, can_restore: false };
       if (command === "rules_setup_review_list") return queue(status);
       if (command === "rules_setup_adopt_preview") return plan;
-      if (command === "rules_setup_adopt") return { ...receipt, bring_in_undo_id: "previous-version" };
+      if (command === "rules_setup_adopt") return { ...receipt, bring_in_undo_id: "previous-version", notice_codes: [{ code: "brought_in_rules_shared", tools: ["Cursor", "Codex"] }] };
       return receipt;
     });
     const user = userEvent.setup();
     const view = mount(<RulesSetupSettings />);
     await user.click(await screen.findByRole("button", { name: "Bring in" }));
     await user.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Bring in" }));
+    expect(await screen.findByText("Cursor and Codex · Portable rules are shared with every enrolled tool by default.")).toBeVisible();
     expect(await screen.findByRole("button", { name: "Undo shared rules" })).toBeVisible();
     view.unmount();
     mock.mockImplementation(async (command) => {
@@ -1199,7 +1209,19 @@ describe("setup settings", () => {
     const undo = await screen.findByRole("button", { name: "Undo shared rules" });
     await user.click(undo);
     expect(mock).toHaveBeenCalledWith("rules_setup_undo_bring_in", { previousVersion: "previous-version" });
-    expect(await screen.findByText("The rules are back in Claude Code only.")).toBeVisible();
+    expect(await screen.findByText("The rules you brought in are back where they were.")).toBeVisible();
+  });
+
+  it("UX-SKILL-51: a refused Bring in Undo says what to do next", async () => {
+    mock.mockImplementation(async (command) => {
+      if (command === "rules_setup_status") return { ...status, bring_in_undo_id: "previous-version" };
+      if (command === "rules_setup_review_list") return queue(status);
+      if (command === "rules_setup_undo_bring_in") throw new Error("Rules changed since Bring in.");
+      return receipt;
+    });
+    mount(<RulesSetupSettings />);
+    await userEvent.click(await screen.findByRole("button", { name: "Undo shared rules" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Rules changed after Bring in, so nothing was undone. Check the current rules, then bring them in again if needed.");
   });
 
   it.each([

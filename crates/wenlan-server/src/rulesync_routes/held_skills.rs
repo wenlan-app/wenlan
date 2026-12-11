@@ -172,7 +172,15 @@ fn add_observed_wenlan_skills(
 ) {
     let default_codex_home = home.join(".codex");
     for (name, text) in WENLAN_OWN_SKILL_SOURCES {
-        if skills.iter().any(|skill| skill.summary.name == *name) {
+        let listed_name = if skills
+            .iter()
+            .any(|skill| skill.summary.name == *name && !skill.wenlan_owned)
+        {
+            format!("wenlan-{name}")
+        } else {
+            (*name).to_owned()
+        };
+        if skills.iter().any(|skill| skill.summary.name == listed_name) {
             continue;
         }
         let observed = managed.iter().any(|target_id| {
@@ -198,7 +206,7 @@ fn add_observed_wenlan_skills(
         }
         let files = BTreeMap::from([(PathBuf::from("SKILL.md"), text.as_bytes().to_vec())]);
         if let Some(skill) = one_skill(
-            (*name).to_owned(),
+            listed_name,
             HeldSkillStore::Builtin,
             HeldSkillScope::Every,
             files,
@@ -242,6 +250,7 @@ fn plugin_enabled_at(home: &Path, codex_home: &Path, target: &str) -> bool {
 pub(super) struct HeldSkill {
     summary: HeldSkillSummary,
     bytes: BTreeMap<String, Vec<u8>>,
+    wenlan_owned: bool,
 }
 
 /// Merge the three stores. A name is listed once: the personal setup wins,
@@ -256,9 +265,22 @@ pub(super) fn held_skills(
 ) -> Vec<HeldSkill> {
     let mut candidates: Vec<(String, HeldSkillStore, HeldSkillScope, SkillFiles)> = Vec::new();
 
+    let person_names: BTreeSet<_> = personal
+        .iter()
+        .filter(|skill| canonical_wenlan_copy(&skill.name, &skill.files).is_none())
+        .map(|skill| skill.name.as_str())
+        .chain(saved.iter().map(|(name, _, _)| name.as_str()))
+        .chain(
+            registry
+                .ready
+                .iter()
+                .map(|(record, _)| record.name.as_str()),
+        )
+        .collect();
     let mut picked: BTreeMap<String, &AdoptedSkill> = BTreeMap::new();
     for skill in personal {
         let name = canonical_wenlan_copy(&skill.name, &skill.files)
+            .filter(|name| !person_names.contains(name))
             .unwrap_or(&skill.name)
             .to_owned();
         let keep = picked
@@ -320,6 +342,8 @@ fn one_skill(
     files: SkillFiles,
     last_suggestion: Option<WebSuggestionState>,
 ) -> Option<HeldSkill> {
+    let wenlan_owned =
+        store == HeldSkillStore::Builtin || canonical_wenlan_copy(&name, &files).is_some();
     let bytes: BTreeMap<String, Vec<u8>> = files
         .into_iter()
         .filter_map(|(path, bytes)| listed_path(&path).map(|path| (path, bytes)))
@@ -355,6 +379,7 @@ fn one_skill(
             only_tool: None,
         },
         bytes,
+        wenlan_owned,
     })
 }
 
@@ -485,11 +510,25 @@ fn place_on_disk_at(
 ) -> Vec<String> {
     let managed: Vec<_> = managed.to_vec();
     for skill in skills.iter_mut() {
+        let adopted = adopted
+            .iter()
+            .find(|held| held.name == skill.name)
+            .or_else(|| {
+                adopted.iter().find(|held| {
+                    canonical_wenlan_copy(&held.name, &held.files) == Some(skill.name.as_str())
+                })
+            });
+        let owned = if skill.store == HeldSkillStore::Builtin {
+            let name = skill.name.strip_prefix("wenlan-").unwrap_or(&skill.name);
+            WENLAN_OWN_SKILLS.contains(&name).then_some(name)
+        } else {
+            adopted.and_then(|held| canonical_wenlan_copy(&held.name, &held.files))
+        };
         let managed: Vec<_> = managed
             .iter()
             .copied()
             .filter(|target| {
-                WENLAN_OWN_SKILLS.contains(&skill.name.as_str())
+                owned.is_some()
                     || PERSONAL_TARGETS
                         .iter()
                         .any(|personal| personal.id == *target)
@@ -504,13 +543,12 @@ fn place_on_disk_at(
         if !safe_request_path(&skill.name) || skill.name.contains('/') {
             continue;
         }
-        let adopted = adopted.iter().find(|held| held.name == skill.name);
         let holds = |folder: &Path| home.join(folder).join("SKILL.md").is_file();
         let delivered: Vec<String> = managed
             .iter()
             .filter(|target_id| {
                 let default_codex_home = home.join(".codex");
-                let plugin_delivers = WENLAN_OWN_SKILLS.contains(&skill.name.as_str())
+                let plugin_delivers = owned.is_some()
                     && plugin_enabled_at(
                         home,
                         codex_home.unwrap_or(&default_codex_home),
@@ -519,7 +557,7 @@ fn place_on_disk_at(
                 let target = PERSONAL_TARGETS
                     .iter()
                     .find(|target| target.id == **target_id);
-                let bundle_delivers = wenlan_bundle_copy_name(&skill.name).is_some_and(|copy| {
+                let bundle_delivers = owned.and_then(wenlan_bundle_copy_name).is_some_and(|copy| {
                     target.is_some_and(|target| {
                         target.skill_roots().any(|root| {
                             let folder = Path::new(root).join(&copy);
@@ -527,7 +565,7 @@ fn place_on_disk_at(
                         })
                     })
                 });
-                let kimi_delivers = wenlan_bundle_copy_name(&skill.name).is_some_and(|copy| {
+                let kimi_delivers = owned.and_then(wenlan_bundle_copy_name).is_some_and(|copy| {
                     kimi_skill_roots(home, config_dir, target_id)
                         .iter()
                         .any(|root| {
@@ -664,10 +702,66 @@ async fn gathered_with(
 }
 
 pub(super) async fn list(headers: HeaderMap) -> Result<Json<HeldSkillsList>, ServerError> {
-    let (auto_shared, reasons) =
-        crate::skill_registry_routes::auto_share_unreasoned(&headers).await?;
+    // Auto-sharing is performed by the setup sync worker. Listing only reads
+    // the durable Undo receipts, so opening Skills can never initiate writes.
+    let auto_shared = if crate::memory_routes::caller_is_person(&headers) {
+        let receipts = tokio::task::spawn_blocking(|| {
+            let (_, enrolled) =
+                crate::rulesync_routes::unreasoned_unshared_skill_names().map_err(|error| {
+                    ServerError::Internal(format!("could not read skill share state: {error:#}"))
+                })?;
+            let mut receipts = Vec::new();
+            for name in crate::rulesync_routes::pending_skill_share_names().map_err(|error| {
+                ServerError::Internal(format!("could not read skill share state: {error:#}"))
+            })? {
+                let tools = crate::rulesync_routes::skill_holders(std::slice::from_ref(&name))
+                    .remove(&name)
+                    .unwrap_or_default();
+                let source = crate::rulesync_routes::skill_share_source_tool(&name)
+                    .map_err(|error| {
+                        ServerError::Internal(format!(
+                            "could not read skill share state: {error:#}"
+                        ))
+                    })?
+                    .ok_or_else(|| {
+                        ServerError::Internal("the skill share has no undo source".into())
+                    })?;
+                receipts.push(crate::skill_registry_routes::auto_share_receipt(
+                    name,
+                    tools,
+                    source,
+                    enrolled.len(),
+                    None,
+                )?);
+            }
+            Ok::<_, ServerError>(receipts)
+        })
+        .await
+        .map_err(|error| error.to_string())
+        .and_then(|result| result.map_err(|error| error.to_string()));
+        receipts_or_empty(receipts)
+    } else {
+        Vec::new()
+    };
     let (skills, tools) = gathered_with(&headers, true).await?;
-    Ok(Json(skills_list(skills, tools, auto_shared, &reasons)))
+    Ok(Json(skills_list(
+        skills,
+        tools,
+        auto_shared,
+        &BTreeMap::new(),
+    )))
+}
+
+fn receipts_or_empty(
+    receipts: Result<Vec<HeldSkillsAutoShare>, String>,
+) -> Vec<HeldSkillsAutoShare> {
+    match receipts {
+        Ok(receipts) => receipts,
+        Err(error) => {
+            tracing::warn!(error, "skill share Undo receipts could not be read");
+            Vec::new()
+        }
+    }
 }
 
 fn skills_list(
@@ -694,8 +788,7 @@ pub(super) async fn read(
     headers: HeaderMap,
     Json(request): Json<HeldSkillReadRequest>,
 ) -> Result<Json<HeldSkillRead>, ServerError> {
-    let (skills, _) =
-        gathered_with(&headers, crate::memory_routes::caller_is_person(&headers)).await?;
+    let (skills, _) = gathered_with(&headers, true).await?;
     read_held(&skills, request).map(Json)
 }
 

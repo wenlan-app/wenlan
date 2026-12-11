@@ -3388,8 +3388,8 @@ and wait for evidence that people need them.
   card says "This file is missing from Claude Code. Your other tools still have it."
   with Remove from all tools, Remove from Claude Code only and Put it back), and "3 skills have new versions". A skill one tool has
   that Wenlan does not hold yet is never in that list and never counted in
-  the pill (the person's approved direction, 2026-12-02: a new skill in one
-  tool stays there and asks nothing). While the page loads it says "Loading skills…"; a first
+  the pill: a new skill in one tool asks nothing of the person, and Wenlan
+  shares it by itself when safe. While the page loads it says "Loading skills…"; a first
   read of the list that runs past two minutes, or stops without an answer,
   gives way to "Wenlan is still busy" with Try again, never an endless
   "Loading…". The new-versions row opens one line per skill
@@ -3411,19 +3411,22 @@ and wait for evidence that people need them.
   "Updated 1 of 2 skills." and keeps their lines, and the note goes once
   those lines are answered or the list changes. An answered line goes at
   once, and the row goes with its last line. A skill one tool has that Wenlan does not hold yet is a tile,
-  counted in the header; its tile carries Use in
-  all tools, and one press gives it to the other tools while the original
+  counted in the header; Wenlan gives it to the other tools by itself while the original
   stays. From then on an edit made in the original's folder reaches the
   other tools the same way as an edit of any shared skill (UX-SKILL-45), not
   as a new skill, and Restore leaves that folder as the person wrote it;
-  Remove is its own question, below. The page then says what the press did: "last30days is now in every
+  Remove is its own question, below. The page then says what happened: "last30days is now in every
   AI tool.", or which tools have it when not every tool got it, or only
   "last30days is in Wenlan now." when Wenlan cannot see the tools' folders. While the tools are not managed by
-  Wenlan yet, the tile has no button. A skill Wenlan already holds that sits
-  in one tool only ("Only in Codex") carries the same Use in all tools, with
-  the same press and the same sentence after it; when sharing succeeds,
+  Wenlan yet, the tile says why it stayed. A skill Wenlan already holds that sits
+  in one tool only ("Only in Codex") is shared by itself when no reason keeps it there; when sharing succeeds,
   the line says "Now in every tool" and offers one-step Undo, which restores
-  the prior one-tool state and remembers Keep in <tool> only. Every non-shared
+  the prior one-tool state and remembers Keep in <tool> only. A skill kept in
+  one tool still shows Use in all tools, so the person can share it later.
+  The Bring in note names each tool whose portable rules moved, using the tool
+  names returned with that note. If Undo cannot run because the rules changed,
+  the page says nothing was undone and tells the person to check the current
+  rules and bring them in again if needed. Every non-shared
   tile states why it is limited to that tool or tools. A tile whose skill waits for
   an answer, sits in two or more tools, or was saved for one tool, has no such
   button. That press copies the skill to the tools that lack it as the same

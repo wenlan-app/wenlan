@@ -15,6 +15,7 @@ import { readRecentPlaces } from "../../../lib/recentPlaces";
 import { createOwnerRulesFixture } from "../../../../preview/rulesOwnerFixture";
 import { shortVersion } from "./SkillsNeedYou";
 import { reviewItemTitles } from "./RulesSetupReviews";
+import { targetDisplayName } from "./RulesToolsHeader";
 import type { PullbackCard, RulesReviewItem, RulesReviewList } from "../../../lib/tauri";
 
 vi.mock("../IdentityCard", () => ({ default: () => null }));
@@ -73,6 +74,23 @@ beforeEach(async () => {
 });
 
 describe("UX-SKILL-42: the Skills page", () => {
+  it("ux_skill_42_kimi_targets_have_person_facing_names", () => {
+    expect(targetDisplayName("kimi_code")).toBe("Kimi Code");
+    expect(targetDisplayName("kimi_desktop")).toBe("Kimi Desktop");
+    expect(targetDisplayName("kimi-code")).toBe("Kimi Code");
+    expect(targetDisplayName("kimi-desktop")).toBe("Kimi Desktop");
+  });
+
+  it.each([
+    ["zh-Hans", "{{name}} 现在每个工具都有了。", "文澜没有送到每个工具。", "撤销 · 只保留在 {{tool}}"],
+    ["zh-Hant", "{{name}} 現在每個工具都有了。", "文瀾沒有送到每個工具。", "復原 · 只保留在 {{tool}}"],
+  ] as const)("UX-SKILL-42: skill sharing copy uses the right Chinese script in %s", async (locale, everyTool, incomplete, undo) => {
+    await i18n.changeLanguage(locale);
+    expect(i18n.t("rulesSetup.skillList.nowInEveryTool", { name: "example" })).toBe(everyTool.replace("{{name}}", "example"));
+    expect(i18n.t("rulesSetup.skillList.incompleteDelivery")).toBe(incomplete);
+    expect(i18n.t("rulesSetup.skillList.undoShare")).toBe(undo);
+  });
+
   it("ux_skill_42_builtin_skill_origin_names_wenlan", async () => {
     const owner = createOwnerRulesFixture();
     mountTab("hooks-setup", async (command, args, clear) => {
@@ -202,6 +220,7 @@ describe("UX-SKILL-42: the Skills page", () => {
     const owner = createOwnerRulesFixture();
     let kept = false;
     mount(async (command, args, clear) => {
+      if (command === "skills_import_local") return { imported: ["hooks-setup"], failed: [], nowIn: { "hooks-setup": ["codexcli", "claudecode"] } };
       if (command === "rules_setup_undo_share_skill") {
         kept = true;
         return { name: "hooks-setup", keptOnlyToolId: "claudecode", keptOnlyTool: "Claude Code" };
@@ -222,6 +241,10 @@ describe("UX-SKILL-42: the Skills page", () => {
     const tile = openSkill("hooks-setup").closest("li") as HTMLElement;
     await userEvent.click(within(tile).getByRole("button", { name: "Keep in Claude Code only" }));
     expect(await within(tile).findByRole("status")).toHaveTextContent("Kept in Claude Code only.");
+    const useEverywhere = within(tile).getByRole("button", { name: "Use hooks-setup in all tools" });
+    expect(useEverywhere).toBeVisible();
+    await userEvent.click(useEverywhere);
+    expect(mock).toHaveBeenCalledWith("skills_import_local", { names: ["hooks-setup"] });
     expect(mock).toHaveBeenCalledWith("rules_setup_undo_share_skill", { name: "hooks-setup" });
   });
 

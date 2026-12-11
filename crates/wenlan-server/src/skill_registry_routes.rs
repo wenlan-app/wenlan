@@ -481,7 +481,7 @@ async fn undo_share_in(
     .await?
 }
 
-fn auto_share_receipt(
+pub(crate) fn auto_share_receipt(
     name: String,
     tools: Vec<String>,
     source: String,
@@ -510,75 +510,6 @@ fn auto_share_receipt(
         complete,
         reason,
     })
-}
-
-/// The Skills page asks for the held list as the person. Skills with exactly
-/// one managed location and no recorded Keep-only choice are shared before
-/// the list is returned, so an unstated old scope does not silently persist.
-pub(crate) async fn auto_share_unreasoned(
-    headers: &HeaderMap,
-) -> Result<(Vec<HeldSkillsAutoShare>, BTreeMap<String, String>), ServerError> {
-    if !crate::memory_routes::caller_is_person(headers) {
-        return Ok((Vec::new(), BTreeMap::new()));
-    }
-    let world = World::system().await?;
-    require_person(&world, headers)?;
-    let Delivery::Rulesync(Some(_)) = world.delivery else {
-        return Ok((Vec::new(), BTreeMap::new()));
-    };
-    on_disk(|| {
-        let _one_at_a_time = SKILLS_CHANGE_LOCK.blocking_lock();
-        crate::rulesync_routes::prune_stale_skill_share_undo().map_err(internal)?;
-        let (names, enrolled) =
-            crate::rulesync_routes::unreasoned_unshared_skill_names().map_err(internal)?;
-        let mut reasons = BTreeMap::new();
-        if !names.is_empty() {
-            if let Some((result, _elsewhere)) =
-                crate::rulesync_routes::share_tool_skills_now(names.clone()).map_err(internal)?
-            {
-                for name in names {
-                    let tools = crate::rulesync_routes::skill_holders(std::slice::from_ref(&name))
-                        .remove(&name)
-                        .unwrap_or_default();
-                    if tools.len() != enrolled.len() {
-                        let failed = result
-                            .failed
-                            .iter()
-                            .find(|(failed, _)| failed == &name)
-                            .map(|(_, reason)| reason.clone());
-                        reasons.insert(
-                            name.clone(),
-                            failed.unwrap_or_else(|| {
-                                format!("Wenlan could not deliver {name} to every enabled tool.")
-                            }),
-                        );
-                    }
-                }
-            }
-        }
-        // Receipts remain in the list after refetch until the person presses Undo.
-        // This keeps the action reversible even if a status refresh happens first.
-        let mut receipts = Vec::new();
-        for name in crate::rulesync_routes::pending_skill_share_names().map_err(internal)? {
-            let tools = crate::rulesync_routes::skill_holders(std::slice::from_ref(&name))
-                .remove(&name)
-                .unwrap_or_default();
-            let source = crate::rulesync_routes::skill_share_source_tool(&name)
-                .map_err(internal)?
-                .ok_or_else(|| {
-                    ServerError::Internal("the skill share has no undo source".into())
-                })?;
-            receipts.push(auto_share_receipt(
-                name.clone(),
-                tools,
-                source,
-                enrolled.len(),
-                reasons.get(&name).cloned(),
-            )?);
-        }
-        Ok((receipts, reasons))
-    })
-    .await?
 }
 
 async fn install_in(
