@@ -4924,7 +4924,16 @@ pub(crate) mod tests;
 /// delivery that went through. True when `error` is new.
 fn delivery_stopped_once(error: Option<String>) -> bool {
     static LAST: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
-    let mut last = LAST.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    delivery_stopped_once_in(&LAST, error)
+}
+
+/// [`delivery_stopped_once`] over the last refusal kept in `last`, so a test
+/// reads its own state, never the one the running delivery changes.
+fn delivery_stopped_once_in(
+    last: &std::sync::Mutex<Option<String>>,
+    error: Option<String>,
+) -> bool {
+    let mut last = last.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let new = error.is_some() && *last != error;
     *last = error;
     new
@@ -4934,7 +4943,8 @@ fn delivery_stopped_once(error: Option<String>) -> bool {
 mod delivery_stopped_tests {
     #[test]
     fn the_same_delivery_refusal_is_logged_once_until_it_changes() {
-        use super::delivery_stopped_once as once;
+        let last = std::sync::Mutex::new(None);
+        let once = |error: Option<String>| super::delivery_stopped_once_in(&last, error);
         assert!(once(Some("refused".into())));
         assert!(!once(Some("refused".into())));
         assert!(once(Some("another".into())));

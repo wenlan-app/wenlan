@@ -269,10 +269,15 @@ fn an_undelivered_line_is_logged_once_per_state() {
         tools: Vec::new(),
         path: None,
     }];
-    assert_eq!(super::newly_undelivered(&line, &codes).len(), 1);
-    assert!(super::newly_undelivered(&line, &codes).is_empty());
-    assert!(super::newly_undelivered(&[], &[]).is_empty());
-    assert_eq!(super::newly_undelivered(&line, &codes).len(), 1);
+    // Its own state: the running syncs of other tests change the static.
+    let last = std::sync::Mutex::new(std::collections::BTreeSet::new());
+    let newly = |blocked: &[String], codes: &[RulesSetupNotice]| {
+        super::newly_undelivered_in(&last, blocked, codes).len()
+    };
+    assert_eq!(newly(&line, &codes), 1);
+    assert_eq!(newly(&line, &codes), 0);
+    assert_eq!(newly(&[], &[]), 0);
+    assert_eq!(newly(&line, &codes), 1);
 }
 
 /// A Bring in that imported settings and left skill paths in place says so

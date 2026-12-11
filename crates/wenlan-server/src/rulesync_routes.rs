@@ -958,7 +958,17 @@ fn newly_undelivered<'a>(
     codes: &'a [RulesSetupNotice],
 ) -> Vec<(&'a String, &'a RulesSetupNotice)> {
     static LAST: std::sync::Mutex<BTreeSet<String>> = std::sync::Mutex::new(BTreeSet::new());
-    let mut last = LAST.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    newly_undelivered_in(&LAST, blocked, codes)
+}
+
+/// [`newly_undelivered`] against the lines kept in `last`, so a test reads
+/// its own state, never the one the running syncs change.
+fn newly_undelivered_in<'a>(
+    last: &std::sync::Mutex<BTreeSet<String>>,
+    blocked: &'a [String],
+    codes: &'a [RulesSetupNotice],
+) -> Vec<(&'a String, &'a RulesSetupNotice)> {
+    let mut last = last.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let now: BTreeSet<String> = blocked.iter().cloned().collect();
     let new = blocked
         .iter()
@@ -2594,9 +2604,6 @@ pub(crate) fn changed_team_skill_copies(name: &str) -> Vec<BTreeMap<String, Vec<
     team_skills::changed_team_skill_copies(&root, &manifest, name)
 }
 
-/// The managed AI tools whose folder holds each named skill now, by the name
-/// a person knows the tool by. Only reads; a name that is not one plain
-/// folder name, or a setup that cannot be read, gives nothing.
 /// The names of the skills the tool setup holds (taken in from a tool, or
 /// saved in Wenlan). Only reads; no setup gives none.
 pub(crate) fn personal_skill_names() -> BTreeSet<String> {
@@ -2620,6 +2627,9 @@ pub(crate) fn personal_skill_names() -> BTreeSet<String> {
     names
 }
 
+/// The managed AI tools whose folder holds each named skill now, by the name
+/// a person knows the tool by. Only reads; a name that is not one plain
+/// folder name, or a setup that cannot be read, gives nothing.
 pub(crate) fn skill_holders(names: &[String]) -> BTreeMap<String, Vec<String>> {
     let Ok(setup) = Setup::system_read_only() else {
         return BTreeMap::new();
