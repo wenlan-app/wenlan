@@ -20,7 +20,7 @@ import { ToolMarks } from "./ToolMarks";
 import { useTileListState } from "./tileListMemory";
 import "./findSkills.css";
 import { RulesReadState } from "./RulesReadState";
-import { useTeamStatus } from "../sharing/team";
+import { useTeamMemberships, useTeamStatus } from "../sharing/team";
 import { confirmAction } from "../../../lib/confirmAction";
 import { ShareRuleDialog, staleShareRefusal, teamPlace, teamShareRefusal } from "./ShareRuleDialog";
 import "./rulesSetup.css";
@@ -196,13 +196,19 @@ function useHostTeamRulesState(showStore: boolean): { team: TeamRulesShared | un
   // managed on a server elsewhere shares from there.
   const hosting = Boolean(host.data?.team) && !host.data?.remote;
   const shared = useQuery({ queryKey: TEAM_RULES_SHARED_QUERY_KEY, queryFn: teamRulesShared, enabled: showStore && hosting, retry: false });
+  // The owner of a team hosted elsewhere, or an admin, decides offers from
+  // here too (UX-RULE-SHARE-7); the team server checks again on each call.
+  const memberships = useTeamMemberships({ enabled: showStore });
+  const decides = (memberships.data ?? []).some((membership) => membership.owner === true || membership.admin === true);
+  const reviews = hosting || decides;
   // The changes teammates offer to those Rules (UX-RULE-SHARE-4), read as the person.
-  const offers = useQuery({ queryKey: TEAM_RULES_OFFERS_QUERY_KEY, queryFn: teamRulesProposals, enabled: showStore && hosting, retry: false });
+  const offers = useQuery({ queryKey: TEAM_RULES_OFFERS_QUERY_KEY, queryFn: teamRulesProposals, enabled: showStore && reviews, retry: false });
   const statusSettled = host.isSuccess || host.isError;
+  const membershipsSettled = memberships.isSuccess || memberships.isError;
   return {
-    offers: showStore && hosting ? offers.data : undefined,
-    offersSettled: !showStore || (statusSettled && (!hosting || offers.data !== undefined || offers.isError)),
-    offersFailed: showStore && hosting && offers.isError && offers.data === undefined,
+    offers: showStore && reviews ? offers.data : undefined,
+    offersSettled: !showStore || (statusSettled && membershipsSettled && (!reviews || offers.data !== undefined || offers.isError)),
+    offersFailed: showStore && reviews && offers.isError && offers.data === undefined,
     team: showStore && hosting ? shared.data : undefined,
     hosting: showStore && hosting,
     settled: !showStore || (statusSettled && (!hosting || shared.data !== undefined || shared.isError)),
@@ -631,7 +637,8 @@ export const offerKey = (offer: TeamRulesHostProposal) => `offer-${offer.id}`;
  *  applies and who offers it. */
 export function offerRuleEntries(team: TeamRulesShared | undefined, offers: readonly TeamRulesHostProposal[], t: TFunction, language: string | undefined): RuleTile[] {
   return offers.map((offer) => {
-    const chip = hostedTeamChip(t, team?.team, offer.space);
+    // An offer on a team hosted elsewhere names its own team.
+    const chip = hostedTeamChip(t, offer.team ?? team?.team, offer.space);
     const changes = offer.changes ?? [];
     const names = [...new Set(changes.map((change) => change.heading?.trim() || t("rulesSetup.store.general")))];
     const title = names.length === 0 ? t("rulesSetup.store.teamOffer.titleNone")

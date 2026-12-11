@@ -500,9 +500,10 @@ pub struct TeamRulesHostProposal {
     /// accepts it.
     #[serde(default)]
     pub by_ai_tool: bool,
-    /// The host's owner wrote it as a person (`wenlan team rules propose`
-    /// or the shared-rules propose route): the owner's own change, not a
-    /// teammate's offer. It still waits for the owner's Accept.
+    /// The person who decides it wrote it as a person: on the team host,
+    /// the owner's own change (`wenlan team rules propose` or the
+    /// shared-rules propose route); on an admin's computer, the admin's own
+    /// offer. It still waits for their Accept.
     #[serde(default)]
     pub by_owner: bool,
     /// The page's approved Rules changed after this was offered: it cannot
@@ -513,6 +514,10 @@ pub struct TeamRulesHostProposal {
     /// and after (`""` for a group it adds or takes away).
     #[serde(default)]
     pub changes: Vec<TeamRuleGroupChange>,
+    /// The team's name, on a computer that decides for a team hosted
+    /// elsewhere (a remote owner's or an admin's). Left out on the host.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub team: Option<String>,
     #[serde(flatten)]
     pub proposal: TeamRulesProposal,
 }
@@ -1528,6 +1533,15 @@ pub mod team_choice {
     /// skill changes.
     pub const SKILL_TEAM_SERVER_TOO_OLD: &str = "The team server is too old to take skill change offers, so nothing was sent. The team's owner updates Wenlan on the computer that hosts the team; then offer the change again.";
 
+    /// A decision (or the list of waiting changes) for a team server from
+    /// before an admin, or an owner on their own computer, could decide.
+    pub const TEAM_SERVER_TOO_OLD_TO_DECIDE: &str = "The team server is too old to take an admin's decisions, so nothing changed. The team's owner updates Wenlan on the computer that hosts the team; until then the owner decides there.";
+    /// The waiting changes of a team server that could not be reached.
+    pub const REVIEW_UNREACHABLE: &str = "The team server could not be reached or did not answer, so its waiting changes are not shown and nothing changed. Try again later.";
+    /// A decision or list refused because this computer's member key was
+    /// removed or replaced.
+    pub const REVIEW_KEY_REVOKED: &str = "The team server no longer accepts this computer's member key, so nothing changed. The person asks the team's owner for a new invite, then joins again with: wenlan team join <INVITE LINK>";
+
     /// Whether `reason` is exactly one of the refusals above.
     pub fn is_fixed(reason: &str) -> bool {
         [
@@ -1541,6 +1555,9 @@ pub mod team_choice {
             TEAM_SERVER_TOO_OLD,
             SKILL_OFFER_ON_THE_HOST,
             SKILL_TEAM_SERVER_TOO_OLD,
+            TEAM_SERVER_TOO_OLD_TO_DECIDE,
+            REVIEW_UNREACHABLE,
+            REVIEW_KEY_REVOKED,
         ]
         .contains(&reason)
     }

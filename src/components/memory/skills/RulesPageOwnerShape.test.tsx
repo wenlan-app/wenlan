@@ -2077,6 +2077,47 @@ describe("UX-RULE-SHARE-4: on the team owner's computer each open offer is a til
     expect(section.querySelector("[data-offer]")).toBeNull();
   });
 
+  it("UX-RULE-SHARE-7: on an admin's own computer the same offer tiles show, named by their team, and Accept goes out as the person", async () => {
+    const owner = createOwnerRulesFixture();
+    let offers = ownerOffers().map((offer) => ({ ...offer, team: "Acme" }));
+    const admin: Fixture = (command, args, clear) => {
+      // This computer hosts no team; its person is an admin of Acme.
+      if (command === "team_status") return { spaces: [], members: [] };
+      if (command === "team_memberships") return [{ url: "https://acme.example.test", team: { id: "acme", name: "Acme" }, admin: true }];
+      if (command === "team_rules_shared") throw new Error("team_rules_shared is the host's only");
+      if (command === "team_rules_proposals") return offers;
+      if (command === "team_rules_decide") {
+        offers = offers.filter((offer) => offer.id !== args?.id);
+        return { space: "everyone", accepted: !!args?.accept };
+      }
+      return owner(command, args, clear);
+    };
+    mountTabs(admin);
+    const section = await rulesTileSection();
+    const tiles = await offerTiles(section);
+    expect(tiles.map(tagsOf)).toEqual([
+      ["Team: Acme", "Offered by Amy"],
+      ["Team: Acme · Roadmap", "Offered by Amy’s AI tool"],
+      ["Team: Acme", "Offered by Amy"],
+    ]);
+    expect(mock.mock.calls.some(([command]) => command === "team_rules_shared")).toBe(false);
+    const tab = await openTile(section, /^Change to Reviews/);
+    await userEvent.click(within(tab).getByRole("button", { name: "Accept" }));
+    await waitFor(() => expect(mock).toHaveBeenCalledWith("team_rules_decide", { id: "offer-amy-reviews", accept: true }));
+  });
+
+  it("UX-RULE-SHARE-7: a teammate who is not an admin is not asked for offers", async () => {
+    const owner = createOwnerRulesFixture();
+    mount(false, (command, args, clear) => {
+      if (command === "team_status") return { spaces: [], members: [] };
+      if (command === "team_memberships") return [{ url: "https://acme.example.test", team: { id: "acme", name: "Acme" } }];
+      return owner(command, args, clear);
+    });
+    await rulesTileSection();
+    await waitFor(() => expect(mock.mock.calls.some(([command]) => command === "team_memberships")).toBe(true));
+    expect(mock.mock.calls.some(([command]) => command === "team_rules_proposals")).toBe(false);
+  });
+
   it("UX-RULE-SHARE-4: an offer with no name recorded says a teammate, or a teammate's AI tool", async () => {
     const [person, ai] = ownerOffers();
     mount(false, owning([{ ...person, author_name: null }, { ...ai, author_name: null }]));

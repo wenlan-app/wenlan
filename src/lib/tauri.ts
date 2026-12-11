@@ -1794,6 +1794,9 @@ export interface TeamMember {
   /** "owner" for the person who manages the team from their own computer
    *  (a server nobody sits at); left out for everyone else. */
   role?: TeamRole;
+  /** The owner made them an admin: they decide the changes teammates offer
+   *  to the team's rules. Left out when not, and by an older server. */
+  admin?: boolean;
   /** How they sign in. Left out for someone who has only a key, and by an
    *  older server. */
   sign_in?: TeamMemberSignIn | null;
@@ -1855,6 +1858,8 @@ export interface TeamMembershipInfo {
   url: string;
   team?: TeamInfo | null;
   owner?: boolean;
+  /** The team's owner made this person an admin, as the server last said. */
+  admin?: boolean;
   library_spaces?: TeamSpaceAccess[];
 }
 
@@ -2154,17 +2159,21 @@ export interface TeamRulesHostProposal {
   author_name?: string | null;
   /** The member's AI tool sent it (the member says so). */
   by_ai_tool?: boolean;
-  /** The host's owner wrote it as a person (`wenlan team rules propose`):
-   *  the owner's own change, still the owner's to accept. */
+  /** The person deciding wrote it: the host owner's own change, or an
+   *  admin's own offer; still theirs to accept. */
   by_owner?: boolean;
   /** The page's Rules changed after it was offered: it can only be set aside. */
   stale?: boolean;
   changes?: TeamRuleGroupChange[];
+  /** The team's name, on a computer that decides for a team hosted
+   *  elsewhere (an admin's, or the owner's own). */
+  team?: string | null;
   markdown: string;
   base: string;
   proposed_at: string;
 }
-/** The changes waiting on this team host's Rules pages. Person only. */
+/** The changes waiting on this team host's Rules pages, and on those of a
+ *  team hosted elsewhere whose owner or admin this person is. Person only. */
 export async function teamRulesProposals(): Promise<TeamRulesHostProposal[]> { return teamRulesCall("team_rules_proposals"); }
 /** Accepts (`accept`) or sets aside one waiting change, as the person.
  *  The daemon answers `wenlan_types::team::TeamRulesHostDecision`, which has
@@ -2311,6 +2320,12 @@ export async function teamAddMember(name: string, spaces: TeamSpaceAccess[], url
 
 export async function teamUpdateMember(id: string, update: { name?: string; spaces?: TeamSpaceAccess[] }): Promise<TeamMember> {
   return invoke("team_update_member", { id, name: update.name ?? null, spaces: update.spaces ?? null });
+}
+
+/** Makes a member an admin of the team, or an ordinary member again; the
+ *  daemon takes it only from the person. */
+export async function teamSetAdmin(id: string, admin: boolean): Promise<TeamMember> {
+  return invoke("team_set_admin", { id, admin });
 }
 
 export async function teamRemoveMember(id: string): Promise<TeamMember> {

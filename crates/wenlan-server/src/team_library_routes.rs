@@ -20,7 +20,8 @@ use wenlan_core::team_library::{
 };
 use wenlan_mcp::tools::team_library as tools;
 use wenlan_types::team::{
-    TeamAccess, TeamPerson, TeamRole, TeamRulesOffer, TeamRulesOfferCode, TeamRulesOfferReceipt,
+    TeamAccess, TeamPerson, TeamRole, TeamRulesDecisionRequest, TeamRulesOffer, TeamRulesOfferCode,
+    TeamRulesOfferReceipt,
 };
 use wenlan_types::team_library::{
     TeamAuthorship, TeamDraft, TeamDraftOriginal, TeamGroup, TeamGroupCreate, TeamItem,
@@ -370,6 +371,9 @@ pub(super) fn routes() -> Router<TeamState> {
     let router = post(offer_skill).install(router, "/team/v1/library/skills/offers");
     let router =
         post(withdraw_skill_offer).install(router, "/team/v1/library/skills/offers/{id}/withdraw");
+    let router = get(rules_review).install(router, "/team/v1/library/rules/review");
+    let router =
+        post(decide_rules_offer).install(router, "/team/v1/library/rules/review/{id}/decision");
     let router = post(preview).install(router, "/team/v1/library/preview");
     let router = post(publish).install(router, "/team/v1/library/publish");
     let router = post(withdraw).install(router, "/team/v1/library/withdraw/{id}");
@@ -585,6 +589,127 @@ async fn withdraw_rules_offer(
     })
     .await;
     offer_reply(answer)
+}
+
+/// The refusal to a member who is neither the owner nor an admin.
+pub(crate) const NOT_GOVERNOR: &str =
+    "Only the team's owner or an admin decides offered changes to the team's rules. To change a rule, offer a change: wenlan team rules offer --space NAME FILE";
+/// A change that is not waiting on a page the caller may decide.
+const NO_SUCH_CHANGE: &str = "No change with that ID is waiting on the team's rules you decide. See the waiting changes with: wenlan team rules proposals";
+const ALREADY_DECIDED: &str =
+    "This change was already decided. See the waiting changes with: wenlan team rules proposals";
+const CHANGED_SINCE: &str = "The team's rules changed after this was offered, so it cannot be accepted. Choose Not now, and the change can be offered again on the new rules.";
+const LOOKS_LIKE_KEY: &str = "This change has a line that looks like a password or key, so it cannot be accepted. Choose Not now.";
+
+/// The refusal when `member` may not decide offered changes to the team's
+/// Rules with `credential`; they may as the owner or an admin (the permission rules' `govern`),
+/// never by an AI tool's own key. The page each change is on is checked
+/// after this, against what the member may read.
+fn not_governing(member: &Member, credential: &team::Credential) -> Option<MemberResponse> {
+    if credential.kind() == team::CredentialKind::ToolKey {
+        return Some(failure(LibraryError::Denied));
+    }
+    if !crate::team_policy::allowed(member, crate::team_policy::Action::Govern, None, false) {
+        return Some(MemberResponse::problem(StatusCode::FORBIDDEN, NOT_GOVERNOR));
+    }
+    None
+}
+
+/// `GET /team/v1/library/rules/review`: the changes waiting on the team's
+/// Rules pages the owner or an admin may read, for them to decide from
+/// their own computer (its daemon checked the person before sending the
+/// member key) or a signed-in browser.
+async fn rules_review(
+    State(state): State<TeamState>,
+    Extension(member): Extension<Member>,
+    Extension(credential): Extension<team::Credential>,
+) -> MemberResponse {
+    if let Some(refused) = not_governing(&member, &credential) {
+        return refused;
+    }
+    let reader = match async { host(&state)?.reader(&state, &member).await }.await {
+        Ok(reader) => reader,
+        Err(error) => return failure(error),
+    };
+    let settings = state.settings_path.clone();
+    let answer = tokio::task::spawn_blocking(move || {
+        wenlan_core::rulesync_team::member_review(&settings, &reader)
+    })
+    .await;
+    match answer {
+        Ok(Ok(list)) => MemberResponse::json(StatusCode::OK, list),
+        Ok(Err(error)) => review_refusal(error),
+        Err(error) => {
+            tracing::warn!(%error, "Team Rules review stopped");
+            MemberResponse::status(StatusCode::INTERNAL_SERVER_ERROR)
+        }
+    }
+}
+
+/// `POST /team/v1/library/rules/review/{id}/decision`: the owner or an
+/// admin accepts a waiting change, or sets it aside, recorded as theirs. A
+/// member key (their own computer, which checked the person) or a browser
+/// signed in within the last few minutes; never an AI tool's own key.
+async fn decide_rules_offer(
+    State(state): State<TeamState>,
+    Extension(member): Extension<Member>,
+    Extension(credential): Extension<team::Credential>,
+    headers: HeaderMap,
+    UrlPath(id): UrlPath<String>,
+    Json(decision): Json<TeamRulesDecisionRequest>,
+) -> MemberResponse {
+    if let Some(refused) = not_governing(&member, &credential) {
+        return refused;
+    }
+    if credential.kind() == team::CredentialKind::BrowserSession {
+        if let Err(error) = human(&state, &credential, &headers) {
+            return failure(error);
+        }
+    }
+    let reader = match async { host(&state)?.reader(&state, &member).await }.await {
+        Ok(reader) => reader,
+        Err(error) => return failure(error),
+    };
+    let settings = state.settings_path.clone();
+    let answer = tokio::task::spawn_blocking(move || {
+        wenlan_core::rulesync_team::member_decide(&settings, &reader, &id, decision.accept)
+    })
+    .await;
+    match answer {
+        Ok(Ok(decided)) => MemberResponse::json(StatusCode::OK, decided),
+        Ok(Err(error)) => review_refusal(error),
+        Err(error) => {
+            tracing::warn!(%error, "Team Rules decision stopped");
+            MemberResponse::status(StatusCode::INTERNAL_SERVER_ERROR)
+        }
+    }
+}
+
+/// A review or decision that did not happen, with a plain next step.
+fn review_refusal(error: wenlan_core::rulesync_team::ReviewError) -> MemberResponse {
+    use wenlan_core::error::WenlanError;
+    use wenlan_core::rulesync_team::ReviewError;
+    match error {
+        ReviewError::Forbidden => MemberResponse::problem(StatusCode::FORBIDDEN, NOT_GOVERNOR),
+        ReviewError::NotConfigured | ReviewError::Failed(WenlanError::NotFound(_)) => {
+            MemberResponse::problem(StatusCode::NOT_FOUND, NO_SUCH_CHANGE)
+        }
+        ReviewError::Failed(WenlanError::Conflict(reason)) => MemberResponse::problem(
+            StatusCode::CONFLICT,
+            if reason.contains("already decided") {
+                ALREADY_DECIDED
+            } else {
+                CHANGED_SINCE
+            },
+        ),
+        ReviewError::Failed(WenlanError::Validation(_)) => {
+            MemberResponse::problem(StatusCode::UNPROCESSABLE_ENTITY, LOOKS_LIKE_KEY)
+        }
+        ReviewError::Failed(error) => {
+            tracing::warn!(%error, "Team Rules review unavailable");
+            MemberResponse::status(StatusCode::SERVICE_UNAVAILABLE)
+        }
+    }
 }
 
 /// 404 for a page (or offer) that is not there or may not be read, 409 when

@@ -1888,6 +1888,7 @@ pub fn run() {
             search::team_add_member,
             search::team_update_member,
             search::team_remove_member,
+            search::team_set_admin,
             search::team_new_member_key,
             search::team_invite,
             search::team_new_invite_link,
