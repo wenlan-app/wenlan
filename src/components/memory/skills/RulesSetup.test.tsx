@@ -1183,7 +1183,7 @@ describe("setup settings", () => {
     expect(mock.mock.calls.filter(([command]) => command === "rules_setup_adopt")).toEqual([["rules_setup_adopt", { token: plan.token }]]);
   });
 
-  it("UX-SKILL-51: offers one-step Undo for rules moved by Bring in", async () => {
+  it("UX-SKILL-56: offers one-step Undo for rules moved by Bring in", async () => {
     answers({ ...status, adopted: false, can_restore: false });
     mock.mockImplementation(async (command) => {
       if (command === "rules_setup_status") return { ...status, adopted: false, can_restore: false };
@@ -1212,7 +1212,7 @@ describe("setup settings", () => {
     expect(await screen.findByText("The rules you brought in are back where they were.")).toBeVisible();
   });
 
-  it("UX-SKILL-51: a refused Bring in Undo says what to do next", async () => {
+  it("UX-SKILL-56: a refused Bring in Undo says what to do next", async () => {
     mock.mockImplementation(async (command) => {
       if (command === "rules_setup_status") return { ...status, bring_in_undo_id: "previous-version" };
       if (command === "rules_setup_review_list") return queue(status);
@@ -1224,7 +1224,7 @@ describe("setup settings", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("Rules changed after Bring in, so nothing was undone. Check the current rules, then bring them in again if needed.");
   });
 
-  it("UX-SKILL-51: a Bring in Undo that fails for another reason says to try again", async () => {
+  it("UX-SKILL-56: a Bring in Undo that fails for another reason says to try again", async () => {
     mock.mockImplementation(async (command) => {
       if (command === "rules_setup_status") return { ...status, bring_in_undo_id: "previous-version" };
       if (command === "rules_setup_review_list") return queue(status);

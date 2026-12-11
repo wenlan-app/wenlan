@@ -2891,7 +2891,7 @@ mod bring_in_undo_tests {
     }
 
     #[test]
-    fn ux_skill_51_bring_in_prints_and_accepts_its_one_step_undo() {
+    fn ux_skill_56_bring_in_prints_and_accepts_its_one_step_undo() {
         assert_eq!(
             bring_in_undo_line(Some("v-123")),
             Some("To undo Bring in: wenlan rules undo-bring-in v-123".into())

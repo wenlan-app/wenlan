@@ -3423,7 +3423,7 @@ and wait for evidence that people need them.
   the line says "Now in every tool" and offers one-step Undo, which restores
   the prior one-tool state and remembers Keep in <tool> only. A skill kept in
   one tool still shows Use in all tools, so the person can share it later.
-  The Bring in note names each tool whose portable rules moved, using the tool
+  The Bring in note names each tool whose rules moved, using the tool
   names returned with that note. If Undo cannot run because the rules changed,
   the page says nothing was undone and tells the person to check the current
   rules and bring them in again if needed. Every non-shared
@@ -3597,7 +3597,9 @@ and wait for evidence that people need them.
   is one of the person's own that its tools hold the same way: one they
   brought in from their tools with the same files in each, or one Wenlan
   has saved for all tools. A connected tool that does not have the skill
-  is left without it and is not asked about it. An edit stays a question
+  does not get it from the edit and is not asked about it; a skill that sits
+  in one tool only is shared to every tool by itself, with Undo, unless a
+  stated reason keeps it there (UX-SKILL-42, UX-SKILL-46). An edit stays a question
   (UX-SKILL-42) when it is not plain: the skill came from an author, a tool
   has its own version of it, the edit adds or
   deletes a file or changes a file's permissions, a tool cannot take the
@@ -3608,9 +3610,11 @@ and wait for evidence that people need them.
   question. A sync names the files a send wrote.
   Qi-Xuan chose "Yes, all of it" (changes flow by themselves, with Undo),
   2026-12-02.
+  Sharing a one-tool skill to every tool follows Qi-Xuan's 2026-12-09 product
+  goal (top of this file).
   Tests named `ux_skill_45_*`.
 - **UX-SKILL-46** `shipped` An edit of a skill that only one connected tool
-  has asks nothing and tells nothing: the edit is already in the only tool
+  has (one a stated reason keeps there, UX-SKILL-42) asks nothing and tells nothing: the edit is already in the only tool
   that uses the skill, and no other tool gets it. This holds for any edit,
   also one that adds or deletes a file or changes something that can run,
   because nothing leaves the tool the person edited. It is still a
@@ -3625,11 +3629,15 @@ and wait for evidence that people need them.
   as the person wrote them. A skill the person
   left in its tool (dismissed, or removed from Wenlan) says nothing on
   later syncs. A skill
-  the person adds to a tool by hand asks nothing either: it stays in that
-  tool, is listed under it with Use in all tools (UX-SKILL-42), is not in
+  the person adds to a tool by hand asks nothing either: Wenlan shares it to
+  every tool by itself and says so after, with one-step Undo (UX-SKILL-42).
+  It stays in that tool only when a stated reason keeps it there: it holds
+  text that looks like a key, it is too large, it is held back, or the person
+  chose Keep in <tool> only (also by that Undo); the tile says which. Such a
+  skill is listed under its tool with Use in all tools, is not in
   `wenlan rules review` or the sync's notices, and does not hold up other
   deliveries. `wenlan skills import <name>` gives it to all tools from the
-  terminal. One too large for Wenlan stays as quietly; one that
+  terminal. One that
   holds text that looks like a key is never taken in, and pressing Use in
   all tools on it says "walk-key holds text that looks like a key, so it
   stays only in this tool.". It is a question only when Wenlan already holds a
@@ -3637,6 +3645,8 @@ and wait for evidence that people need them.
   under that name; a folder that holds a key is still reported.
   Qi-Xuan chose "Yes, all of it" (a new skill in one tool stays there, no
   badge), 2026-12-02.
+  Sharing a hand-added skill to every tool with Undo follows Qi-Xuan's
+  2026-12-09 product goal (top of this file).
   Tests named `ux_skill_46_*`.
 - **UX-SKILL-47** `shipped` A Space's page has a group "Applies here": what
   an AI tool working in this Space goes by. First the Space's own: a tile for
@@ -3906,14 +3916,14 @@ and wait for evidence that people need them.
   of `weekly_retro.rs`, `WeeklyRulesSetting.test.tsx` and `RulesAppliedLine.test.tsx`.
   原文：「Yes on a schedule, so it improves weekly, updating rules/skills/and all that」「weekly retro yes」（2026-12-09 01:31Z/01:46Z）；「some AI lessons are useful though」「Should be based on evidence not guess」（2026-12-09 05:24Z）。此段英文字句待 Qi-Xuan 確認。
 
-- **UX-SKILL-51** `shipped` Bring in moves portable rules from a tool's own
+- **UX-SKILL-56** `shipped` Bring in moves rules from a tool's own
   rules file into shared rules by default. Rules that name a tool, require
   keeping a Markdown/import block together, or that the person chose to keep
   only in that tool stay there; the Bring in preview says why. On first Bring
   in, history retains the original tool-only rules and the Rules page offers a
   one-step Undo. Undo restores those lines to the source tool and removes them
   from other rendered tool files. It refuses if the rules changed after Bring
-  in. Tests named `ux_skill_51_*`.
+  in. Tests named `ux_skill_56_*` and `UX-SKILL-56: …`.
 
 ## From the terminal
 

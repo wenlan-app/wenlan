@@ -2315,7 +2315,7 @@ fn personal_rule_history_restore_applies_as_one_new_history_entry() {
 }
 
 #[test]
-fn ux_skill_51_first_bring_in_shares_portable_claude_rules_and_undo_keeps_them_claude_only() {
+fn ux_skill_56_first_bring_in_shares_portable_claude_rules_and_undo_keeps_them_claude_only() {
     let fixture = Fixture::new();
     std::fs::create_dir_all(fixture.setup.home.join(".gemini")).unwrap();
     fixture.write(
@@ -2399,7 +2399,7 @@ fn ux_skill_51_first_bring_in_shares_portable_claude_rules_and_undo_keeps_them_c
 }
 
 #[test]
-fn ux_skill_51_sync_drops_only_tool_lines_that_repeat_shared_rules_and_can_undo() {
+fn ux_skill_56_sync_drops_only_tool_lines_that_repeat_shared_rules_and_can_undo() {
     let fixture = adopted_fixture();
     // The repeated line sits under the same heading as the shared one: a
     // line under another heading, or under none, is not a repeat.
@@ -6649,7 +6649,7 @@ fn a_tool_layer_is_found_by_any_spelling_of_its_name() {
 }
 
 #[test]
-fn ux_skill_51_bring_in_later_undo_restores_cursor_only_rule() {
+fn ux_skill_56_bring_in_later_undo_restores_cursor_only_rule() {
     let fixture = adopted_fixture();
     fixture.sync_generated(&[]);
     std::fs::create_dir_all(fixture.setup.home.join(".cursor")).unwrap();
@@ -6680,7 +6680,7 @@ fn ux_skill_51_bring_in_later_undo_restores_cursor_only_rule() {
 }
 
 #[test]
-fn ux_skill_51_bring_in_preserves_rules_when_shared_source_changes() {
+fn ux_skill_56_bring_in_preserves_rules_when_shared_source_changes() {
     let fixture = adopted_fixture();
     let mut current = fixture.setup.load().unwrap().unwrap().master;
     current.shared = "Existing rule.\n".into();
@@ -6693,7 +6693,7 @@ fn ux_skill_51_bring_in_preserves_rules_when_shared_source_changes() {
 }
 
 #[test]
-fn ux_skill_51_bring_in_keeps_local_bullet_duplicates_and_undo_available() {
+fn ux_skill_56_bring_in_keeps_local_bullet_duplicates_and_undo_available() {
     let fixture = Fixture::new();
     fixture.write(SHARED_RULES, "- Use Claude Code's plan mode.\n");
     fixture.write(
@@ -6723,7 +6723,7 @@ fn ux_skill_51_bring_in_keeps_local_bullet_duplicates_and_undo_available() {
 }
 
 #[test]
-fn ux_skill_51_bring_in_keeps_two_protected_identical_occurrences() {
+fn ux_skill_56_bring_in_keeps_two_protected_identical_occurrences() {
     let fixture = Fixture::new();
     fixture.write(SHARED_RULES, "- Use Claude Code's plan mode.\n");
     fixture.write(
@@ -6753,7 +6753,7 @@ fn ux_skill_51_bring_in_keeps_two_protected_identical_occurrences() {
 }
 
 #[test]
-fn ux_skill_51_overlapping_import_sources_keep_canonical_unique_rules_once() {
+fn ux_skill_56_overlapping_import_sources_keep_canonical_unique_rules_once() {
     let fixture = Fixture::new();
     fixture.write(SHARED_RULES, "Shared line.\nCanonical unique line.\n");
     fixture.write(".agents/other.md", "Shared line.\nOther unique line.\n");
@@ -6789,7 +6789,7 @@ fn ux_skill_51_overlapping_import_sources_keep_canonical_unique_rules_once() {
 }
 
 #[test]
-fn ux_skill_51_unrelated_pointer_does_not_hide_canonical_import_lines() {
+fn ux_skill_56_unrelated_pointer_does_not_hide_canonical_import_lines() {
     let fixture = Fixture::new();
     fixture.write(SHARED_RULES, "Shared line.\nCanonical unique line.\n");
     fixture.write(".agents/other.md", "Shared line.\nOther unique line.\n");
@@ -6813,7 +6813,7 @@ fn ux_skill_51_unrelated_pointer_does_not_hide_canonical_import_lines() {
 }
 
 #[test]
-fn ux_skill_51_overlapping_structured_imports_are_refused_without_changing_files() {
+fn ux_skill_56_overlapping_structured_imports_are_refused_without_changing_files() {
     let fixture = Fixture::new();
     let canonical = "# Shared\nShared line.\nCanonical unique line.\n";
     let other = "# Shared\nShared line.\nOther unique line.\n";
@@ -6830,7 +6830,7 @@ fn ux_skill_51_overlapping_structured_imports_are_refused_without_changing_files
 }
 
 #[test]
-fn ux_skill_51_bring_in_keeps_matching_text_inside_a_code_fence() {
+fn ux_skill_56_bring_in_keeps_matching_text_inside_a_code_fence() {
     let fixture = Fixture::new();
     fixture.write(SHARED_RULES, "echo hello\n");
     let mut adoption = fixture.setup.discover_for_adoption(None).unwrap();
@@ -6842,7 +6842,7 @@ fn ux_skill_51_bring_in_keeps_matching_text_inside_a_code_fence() {
 }
 
 #[test]
-fn ux_skill_51_bring_in_preserves_canonical_line_order_and_repeats() {
+fn ux_skill_56_bring_in_preserves_canonical_line_order_and_repeats() {
     let fixture = Fixture::new();
     fixture.write(SHARED_RULES, "First.\nFirst.\nSecond.\n");
     let mut adoption = fixture.setup.discover_for_adoption(None).unwrap();

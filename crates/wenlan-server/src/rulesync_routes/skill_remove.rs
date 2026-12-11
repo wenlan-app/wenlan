@@ -4149,7 +4149,7 @@ mod tests {
     }
 
     #[test]
-    fn ux_skill_51_auto_share_undo_survives_remove_refresh_and_undo() {
+    fn ux_skill_42_auto_share_undo_survives_remove_refresh_and_undo() {
         let f = Fixture::new();
         for tool in [".codex", ".cursor"] {
             fs::create_dir_all(f.setup.home.join(tool)).unwrap();

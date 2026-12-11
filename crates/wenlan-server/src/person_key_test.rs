@@ -584,7 +584,7 @@ async fn ux_skill_13_skill_changes_refuse_the_marker_without_the_right_key() {
 }
 
 #[tokio::test]
-async fn ux_skill_51_bring_in_undo_requires_the_person_key() {
+async fn ux_skill_56_bring_in_undo_requires_the_person_key() {
     test_key();
     for headers in marker_without_the_key() {
         let headers: Vec<_> = headers

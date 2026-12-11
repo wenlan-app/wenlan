@@ -16062,7 +16062,7 @@ mod tests {
     }
 
     #[test]
-    fn ux_skill_51_added_tool_shares_a_portable_rule_and_keeps_its_own_edits() {
+    fn ux_skill_56_added_tool_shares_a_portable_rule_and_keeps_its_own_edits() {
         let f = Fixture::new();
         f.adopt_from_plan();
         let cursor = ".cursor/AGENTS.md";
@@ -20498,7 +20498,7 @@ mod tests {
     }
 
     #[test]
-    fn ux_skill_51_cleanup_leaves_kept_own_and_unenrolled_tool_rules_alone() {
+    fn ux_skill_56_cleanup_leaves_kept_own_and_unenrolled_tool_rules_alone() {
         let f = Fixture::new();
         f.adopt_from_plan();
         let mut manifest = f.setup.load().unwrap().unwrap();

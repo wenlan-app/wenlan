@@ -676,7 +676,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn ux_skill_51_test_data_root_uses_the_same_scratch_root_as_config() {
+    fn ux_skill_56_test_data_root_uses_the_same_scratch_root_as_config() {
         assert_eq!(default_data_root(), default_config_root());
         assert!(default_data_root().starts_with(std::env::temp_dir()));
     }

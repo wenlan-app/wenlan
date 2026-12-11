@@ -874,7 +874,7 @@ pub(crate) mod tests {
     pub(crate) const APPROVED: &str = "Use the approved checklist.\n";
 
     #[test]
-    fn ux_skill_51_repeated_shared_rule_key_strips_any_bullet_spacing() {
+    fn ux_skill_56_repeated_shared_rule_key_strips_any_bullet_spacing() {
         assert_eq!(rule_line("*   One   rule.  \n"), ("One rule.".into(), true));
         assert_eq!(
             remove_repeated_shared_lines(
@@ -888,7 +888,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn ux_skill_51_cleanup_preserves_nested_bullets() {
+    fn ux_skill_56_cleanup_preserves_nested_bullets() {
         let personal = "- Parent\n  - One rule.\n";
         assert_eq!(
             remove_repeated_shared_lines(personal, "- One rule.\n", &BTreeSet::new()).unwrap(),
@@ -897,7 +897,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn ux_skill_51_cleanup_preserves_wrapped_bullets() {
+    fn ux_skill_56_cleanup_preserves_wrapped_bullets() {
         for personal in [
             "- One rule.\n  with an important continuation.\n",
             "- One rule.\nwith an important continuation.\n",
@@ -911,7 +911,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn ux_skill_51_cleanup_preserves_fenced_lines() {
+    fn ux_skill_56_cleanup_preserves_fenced_lines() {
         let personal = "```text\n- One rule.\n```\n";
         assert_eq!(
             remove_repeated_shared_lines(personal, "- One rule.\n", &BTreeSet::new()).unwrap(),
@@ -920,7 +920,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn ux_skill_51_cleanup_preserves_setext_headings() {
+    fn ux_skill_56_cleanup_preserves_setext_headings() {
         for underline in ["---", "==="] {
             let personal = format!("One rule.\n{underline}\n");
             assert_eq!(
@@ -931,7 +931,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn ux_skill_51_same_bullet_under_a_different_heading_stays_local() {
+    fn ux_skill_56_same_bullet_under_a_different_heading_stays_local() {
         let shared = "# Deploy\n- Run the checklist.\n";
         let local = "# Review\n- Run the checklist.\n";
         assert_eq!(
@@ -946,7 +946,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn ux_skill_51_a_line_with_no_heading_is_not_a_repeat_of_one_under_a_heading() {
+    fn ux_skill_56_a_line_with_no_heading_is_not_a_repeat_of_one_under_a_heading() {
         let shared = "# Deploy\n- Run the checklist.\n";
         let local = "- Run the checklist.\n";
         assert_eq!(
@@ -967,7 +967,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn ux_skill_51_same_child_heading_under_different_parents_stays_local() {
+    fn ux_skill_56_same_child_heading_under_different_parents_stays_local() {
         let shared = "# Deploy\n## Production\n- Run the checklist.\n";
         let local = "# Review\n## Production\n- Run the checklist.\n";
         assert_eq!(
@@ -977,7 +977,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn ux_skill_51_cleanup_preserves_a_setext_underline_even_when_shared_repeats_it() {
+    fn ux_skill_56_cleanup_preserves_a_setext_underline_even_when_shared_repeats_it() {
         for underline in ["----", "===="] {
             let personal = format!("One rule.\n{underline}\n");
             assert_eq!(
@@ -988,7 +988,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn ux_skill_51_cleanup_does_not_match_partial_shared_items() {
+    fn ux_skill_56_cleanup_does_not_match_partial_shared_items() {
         let personal = "- One rule.\n";
         for shared in [
             "- Parent\n  - One rule.\n",
@@ -1003,7 +1003,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn ux_skill_51_cleanup_protects_only_the_imported_occurrence() {
+    fn ux_skill_56_cleanup_protects_only_the_imported_occurrence() {
         let shared = "- One rule.\n";
         let imported = "* One rule.\n";
         let protected = repeated_shared_rule_keys(imported, shared);
