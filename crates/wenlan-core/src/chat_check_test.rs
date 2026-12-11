@@ -382,13 +382,38 @@ fn ux_mem_8_fact_floor_by_shared_words_keeps_order_and_the_most() {
         hit("c", "Windows runners cache the sidecar between jobs.", 0.6),
         hit("d", "Sidecar builds are signed on Windows runners.", 0.5),
     ];
-    let picked: Vec<&str> = pick_facts(prompt, &hits, FactFloor::SharedWords(2), 2)
+    let words = |shared_words| FactFloor {
+        score: 0.0,
+        shared_words,
+    };
+    let picked: Vec<&str> = pick_facts(prompt, &hits, words(2), 2)
         .into_iter()
         .map(|h| h.source_id.as_str())
         .collect();
     // Best first, one per memory, no unrelated hit, at most the max.
     assert_eq!(picked, vec!["a", "c"]);
-    assert!(pick_facts("hello", &hits, FactFloor::SharedWords(1), 5).is_empty());
+    assert!(pick_facts("hello", &hits, words(1), 5).is_empty());
+}
+
+#[test]
+fn ux_mem_8_a_fact_must_pass_both_bars() {
+    let prompt = "Why does the sidecar build fail on Windows runners?";
+    let hits = vec![
+        // Shares words but scores low: a small Space's noise or a weak match.
+        hit("low", "The sidecar build on Windows runners is slow.", 0.1),
+        // Scores high but shares no words with the prompt.
+        hit("off", "Tailwind styles the desktop app.", 0.9),
+        hit(
+            "both",
+            "The sidecar build on Windows runners needs the SDK.",
+            0.3,
+        ),
+    ];
+    let picked: Vec<&str> = pick_facts(prompt, &hits, FACT_FLOOR, FACTS_PER_PROMPT)
+        .into_iter()
+        .map(|h| h.source_id.as_str())
+        .collect();
+    assert_eq!(picked, vec!["both"]);
 }
 
 #[test]
@@ -404,7 +429,11 @@ fn ux_mem_8_fact_floor_by_score_and_only_current_memories() {
         hit("b", "anything", 0.4),
         hit("c", "anything", f32::NAN),
     ];
-    let picked: Vec<&str> = pick_facts("sidecar windows", &hits, FactFloor::Score(0.5), 10)
+    let floor = FactFloor {
+        score: 0.5,
+        shared_words: 0,
+    };
+    let picked: Vec<&str> = pick_facts("sidecar windows", &hits, floor, 10)
         .into_iter()
         .map(|h| h.source_id.as_str())
         .collect();
@@ -428,6 +457,14 @@ async fn store_fact(db: &MemoryDB, source_id: &str, content: &str, space: Option
     .await
     .unwrap();
 }
+
+/// The measured bar with no score floor: recall's score in a library of a
+/// few memories is far below one on a real library (one match scores about
+/// 0.004), so these tests check the plumbing, and the word bar, not the score.
+const PLUMBING: FactFloor = FactFloor {
+    score: 0.0,
+    ..FACT_FLOOR
+};
 
 #[tokio::test]
 async fn ux_mem_8_facts_come_from_the_projects_space_only_and_never_held_or_forgotten() {
@@ -476,9 +513,16 @@ async fn ux_mem_8_facts_come_from_the_projects_space_only_and_never_held_or_forg
         .unwrap();
 
     let prompt = "Why does the sidecar build fail on the Windows runners?";
-    let facts = fact_context(&db, prompt, &work, &HashSet::new())
-        .await
-        .unwrap();
+    let facts = fact_context(
+        &db,
+        prompt,
+        &work,
+        &HashSet::new(),
+        PLUMBING,
+        FACTS_PER_PROMPT,
+    )
+    .await
+    .unwrap();
     let ids: Vec<&str> = facts.iter().map(|f| f.source.memory_id.as_str()).collect();
     assert_eq!(ids, vec!["mem_sidecar"], "{facts:?}");
     assert!(facts[0].fact.contains("Windows SDK"));
@@ -486,25 +530,39 @@ async fn ux_mem_8_facts_come_from_the_projects_space_only_and_never_held_or_forg
 
     // A memory already handed out in the same answer is not given twice.
     let shown: HashSet<String> = ["mem_sidecar".to_string()].into();
-    assert!(fact_context(&db, prompt, &work, &shown)
-        .await
-        .unwrap()
-        .is_empty());
-    // With no Space, or only the unsorted memories, the project is unknown
-    // and no fact is handed out (UX-MEM-6).
-    for scope in [ReadScope::Global, ReadScope::Uncategorized] {
-        assert!(fact_context(&db, prompt, &scope, &HashSet::new())
-            .await
-            .unwrap()
-            .is_empty());
-    }
-    // Nothing that passes the bar gives nothing.
     assert!(
-        fact_context(&db, "Rename the helper.", &work, &HashSet::new())
+        fact_context(&db, prompt, &work, &shown, PLUMBING, FACTS_PER_PROMPT)
             .await
             .unwrap()
             .is_empty()
     );
+    // With no Space, or only the unsorted memories, the project is unknown
+    // and no fact is handed out (UX-MEM-6).
+    for scope in [ReadScope::Global, ReadScope::Uncategorized] {
+        assert!(fact_context(
+            &db,
+            prompt,
+            &scope,
+            &HashSet::new(),
+            PLUMBING,
+            FACTS_PER_PROMPT
+        )
+        .await
+        .unwrap()
+        .is_empty());
+    }
+    // Nothing that passes the bar gives nothing.
+    assert!(fact_context(
+        &db,
+        "Rename the helper.",
+        &work,
+        &HashSet::new(),
+        PLUMBING,
+        FACTS_PER_PROMPT,
+    )
+    .await
+    .unwrap()
+    .is_empty());
 
     let block = context_block(&[], &facts);
     assert_eq!(

@@ -342,9 +342,21 @@ async fn store_in(db: &MemoryDB, source_id: &str, memory_type: &str, content: &s
     .unwrap();
 }
 
+/// Drops the score floor of the fact bar, keeping the measured word bar and
+/// most per prompt: recall's score in a library of a few memories is far
+/// below one on a real library, so the plumbing is tested apart from it.
+async fn loosen_fact_bar(state: &Arc<RwLock<ServerState>>) {
+    let mut s = state.write().await;
+    s.fact_floor = wenlan_core::chat_check::FactFloor {
+        score: 0.0,
+        ..wenlan_core::chat_check::FACT_FLOOR
+    };
+}
+
 /// UX-MEM-8: the per-prompt call hands out the remembered facts of the
 /// project's Space without the in-chat check (which keeps the decisions),
-/// never another project's, and records what it served (UX-MEM-5).
+/// never another project's, and records what it served (UX-MEM-5). The route
+/// applies the measured bar, so a weak match is not handed out by default.
 #[tokio::test]
 async fn ux_mem_8_prompt_gets_the_projects_facts_with_the_check_off() {
     let _off = check_setting(false).await;
@@ -376,18 +388,34 @@ async fn ux_mem_8_prompt_gets_the_projects_facts_with_the_check_off() {
     )
     .await;
     let prompt = "Why does the sidecar build fail on the Windows runners?";
+    let body = serde_json::json!({
+        "prompt": prompt,
+        "space": "work",
+        "session": "codex:019a-77b",
+    });
+
+    // The daemon's own bar: the measured floor and most per prompt. In this
+    // tiny library recall scores the matching fact far under the floor, so
+    // it is a weak match and nothing is handed out.
+    {
+        let s = state.read().await;
+        assert_eq!(s.fact_floor, wenlan_core::chat_check::FACT_FLOOR);
+        assert_eq!(
+            s.facts_per_prompt,
+            wenlan_core::chat_check::FACTS_PER_PROMPT
+        );
+    }
+    let (status, json) = call(&state, "POST", "/api/check/context", Some(body.clone())).await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    let response: ChatContextResponse = serde_json::from_value(json.clone()).unwrap();
+    assert!(
+        response.facts.is_empty() && response.context.is_empty(),
+        "{json}"
+    );
+
+    loosen_fact_bar(&state).await;
     let before = chrono::Utc::now().timestamp_millis();
-    let (status, json) = call(
-        &state,
-        "POST",
-        "/api/check/context",
-        Some(serde_json::json!({
-            "prompt": prompt,
-            "space": "work",
-            "session": "codex:019a-77b",
-        })),
-    )
-    .await;
+    let (status, json) = call(&state, "POST", "/api/check/context", Some(body)).await;
     assert_eq!(status, StatusCode::OK, "{json}");
     let response: ChatContextResponse = serde_json::from_value(json.clone()).unwrap();
     assert!(response.decisions.is_empty(), "{json}");
@@ -434,6 +462,7 @@ async fn ux_mem_8_prompt_gets_the_projects_facts_with_the_check_off() {
 async fn ux_mem_8_decisions_and_facts_are_each_given_once() {
     let _on = check_setting(true).await;
     let (state, db, _tmp) = state_with_db().await;
+    loosen_fact_bar(&state).await;
     db.create_space("work", None, false).await.unwrap();
     store_in(
         &db,

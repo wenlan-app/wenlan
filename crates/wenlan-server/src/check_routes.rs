@@ -173,6 +173,10 @@ pub async fn handle_check_context(
         }));
     }
     let db = db_of(&state).await?;
+    let (fact_floor, facts_per_prompt) = {
+        let s = state.read().await;
+        (s.fact_floor, s.facts_per_prompt)
+    };
     let deadline = tokio::time::Instant::now() + CHECK_BUDGET;
     let first = async {
         let scope = crate::read_scope::effective_read_scope(
@@ -207,8 +211,15 @@ pub async fn handle_check_context(
             .map(|d| d.source.memory_id.clone())
             .collect();
         let work = async {
-            let mut facts =
-                wenlan_core::chat_check::fact_context(&db, &req.prompt, &scope, &shown).await?;
+            let mut facts = wenlan_core::chat_check::fact_context(
+                &db,
+                &req.prompt,
+                &scope,
+                &shown,
+                fact_floor,
+                facts_per_prompt,
+            )
+            .await?;
             let mut sources: Vec<&mut DecisionSource> =
                 facts.iter_mut().map(|f| &mut f.source).collect();
             hide_unservable_pages(&db, &view, &mut sources).await?;

@@ -472,26 +472,36 @@ pub async fn decision_context(
 }
 
 /// How closely a remembered fact must match the prompt to be handed out
-/// with it (UX-MEM-8). Either bar can be picked in [`FACT_FLOOR`].
+/// with it (UX-MEM-8): both bars must pass.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub enum FactFloor {
+pub struct FactFloor {
     /// recall's own score for the hit (`SearchResult::score`, normalized by
     /// `search_memory`) is at least this.
-    Score(f32),
+    pub score: f32,
     /// The fact and the prompt share at least this many content words
     /// (the words [`decision_context`] compares).
-    SharedWords(usize),
+    pub shared_words: usize,
 }
 
-/// The bar a fact must pass to come with a prompt. Placeholder: set from the
-/// measurement cited in the PR.
-pub const FACT_FLOOR: FactFloor = FactFloor::SharedWords(2);
-/// The most facts handed out with one prompt. Placeholder: set from the
-/// measurement cited in the PR.
-pub const FACTS_PER_PROMPT: usize = 3;
-/// Hits read from recall's ranking before [`FACT_FLOOR`] is applied: recall's
+/// The bar a fact must pass to come with a prompt, and how many may come.
+/// Set from a measurement on a copy of the maintainer's real library
+/// (2026-12-11, 40 of his own prompts in 4 Spaces, every recall hit
+/// labelled): sending recall's top 10 was 0.08 precise (about 950 tokens a
+/// prompt); a score or a word bar alone never passed 0.17, because recall's
+/// score follows the Space's size (a 9-memory Space scores every memory
+/// 0.26-0.50 for any prompt). Both bars together, at most 2, was the most
+/// precise (0.67, about 8 tokens a prompt on average; 9 prompts in 10 get
+/// nothing). Kept strict on purpose: a wrong fact in every prompt costs more
+/// than a missed one, which a tool can still find with recall.
+pub const FACT_FLOOR: FactFloor = FactFloor {
+    score: 0.15,
+    shared_words: 3,
+};
+/// The most facts handed out with one prompt (see [`FACT_FLOOR`]).
+pub const FACTS_PER_PROMPT: usize = 2;
+/// Hits read from recall's ranking before the fact bar is applied: recall's
 /// own default limit (`SearchMemoryRequest::limit` default, and MCP `recall`'s
-/// `limit.unwrap_or(10)`), or [`FACTS_PER_PROMPT`] when that is more.
+/// `limit.unwrap_or(10)`), or the most facts asked for when that is more.
 const RECALL_DEFAULT_LIMIT: usize = 10;
 
 /// The hits of recall's ranking that pass `floor`, best first, at most `max`,
@@ -507,13 +517,11 @@ pub fn pick_facts<'a>(
     let mut seen = HashSet::new();
     hits.iter()
         .filter(|hit| hit.source == "memory" && !hit.is_archived)
-        .filter(|hit| match floor {
-            FactFloor::Score(min) => hit.score.is_finite() && hit.score >= min,
-            FactFloor::SharedWords(min) => {
-                let mut words = tokens(&hit.content);
-                words.extend(tokens(&hit.title));
-                words.intersection(&prompt_tokens).count() >= min
-            }
+        .filter(|hit| hit.score.is_finite() && hit.score >= floor.score)
+        .filter(|hit| {
+            let mut words = tokens(&hit.content);
+            words.extend(tokens(&hit.title));
+            words.intersection(&prompt_tokens).count() >= floor.shared_words
         })
         .filter(|hit| seen.insert(hit.source_id.clone()))
         .take(max)
@@ -524,7 +532,10 @@ pub fn pick_facts<'a>(
 ///
 /// Ranked by recall's own search (`MemoryDB::search_memory`, which already
 /// leaves out held, forgotten, pending and superseded memories) in `scope`,
-/// then cut by [`FACT_FLOOR`] and [`FACTS_PER_PROMPT`]. Facts come only when
+/// then cut by `floor` and `max`: the daemon passes [`FACT_FLOOR`] and
+/// [`FACTS_PER_PROMPT`]; a test of the plumbing may pass a looser bar, since
+/// recall's score in a tiny test library is far below one measured on a real
+/// library. Facts come only when
 /// `scope` is one Space: with no Space (or only the unsorted memories) the
 /// project is unknown, and such facts are kept out of project work rather
 /// than guessed (UX-MEM-6). `leave_out` names memories already handed out in
@@ -534,6 +545,8 @@ pub async fn fact_context(
     prompt: &str,
     scope: &ReadScope,
     leave_out: &HashSet<String>,
+    floor: FactFloor,
+    max: usize,
 ) -> Result<Vec<RememberedFact>, WenlanError> {
     if !matches!(scope, ReadScope::Space(_)) || prompt.trim().is_empty() {
         return Ok(Vec::new());
@@ -541,7 +554,7 @@ pub async fn fact_context(
     let hits = db
         .search_memory(
             prompt,
-            RECALL_DEFAULT_LIMIT.max(FACTS_PER_PROMPT),
+            RECALL_DEFAULT_LIMIT.max(max),
             None,
             scope,
             None,
@@ -554,7 +567,7 @@ pub async fn fact_context(
         .into_iter()
         .filter(|hit| !leave_out.contains(&hit.source_id))
         .collect();
-    let picked: Vec<String> = pick_facts(prompt, &hits, FACT_FLOOR, FACTS_PER_PROMPT)
+    let picked: Vec<String> = pick_facts(prompt, &hits, floor, max)
         .into_iter()
         .map(|hit| hit.source_id.clone())
         .collect();
