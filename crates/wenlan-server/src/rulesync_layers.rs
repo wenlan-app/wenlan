@@ -249,8 +249,8 @@ pub(crate) fn remove_repeated_shared_lines(
     kept: &BTreeSet<String>,
 ) -> Result<String> {
     let scoped_shared = scoped_shared_rule_lines(shared);
-    let shared = shared_rule_lines(shared);
-    if shared.is_empty() {
+    let top_level = top_level_shared_rule_lines(shared);
+    if top_level.is_empty() && scoped_shared.is_empty() {
         return Ok(text.to_owned());
     }
     let blocks = blocks(text)?;
@@ -275,7 +275,7 @@ pub(crate) fn remove_repeated_shared_lines(
         let ordinal = occurrences.entry(raw.clone()).or_default();
         *ordinal += 1;
         let shared_bullet = if section.is_empty() {
-            shared.get(&key)
+            top_level.get(&key)
         } else {
             scoped_shared.get(&(section.clone(), key.clone()))
         };
@@ -447,6 +447,14 @@ pub(crate) fn standalone_rule_lines(text: &str) -> Vec<bool> {
 }
 
 fn markdown_rule_lines(text: &str) -> Vec<(String, bool)> {
+    markdown_rule_lines_at(text)
+        .into_iter()
+        .map(|(_, key, bullet)| (key, bullet))
+        .collect()
+}
+
+/// [`markdown_rule_lines`] with each rule's line index.
+fn markdown_rule_lines_at(text: &str) -> Vec<(usize, String, bool)> {
     let eligible = standalone_rule_lines(text);
     text.lines()
         .enumerate()
@@ -464,9 +472,31 @@ fn markdown_rule_lines(text: &str) -> Vec<(String, bool)> {
                 return None;
             }
             let (key, bullet) = rule_line(raw);
-            (!key.is_empty() && !key.starts_with('#')).then_some((key, bullet))
+            (!key.is_empty() && !key.starts_with('#')).then_some((index, key, bullet))
         })
         .collect()
+}
+
+/// Shared rule lines that sit under no heading. A local line with no heading
+/// repeats only these: the same words under a heading are another rule.
+fn top_level_shared_rule_lines(text: &str) -> BTreeMap<String, bool> {
+    let eligible = standalone_rule_lines(text);
+    let first_heading = text
+        .lines()
+        .enumerate()
+        .position(|(index, line)| eligible[index] && rule_heading(line).is_some())
+        .unwrap_or(usize::MAX);
+    let mut rules = BTreeMap::new();
+    for (_, key, bullet) in markdown_rule_lines_at(text)
+        .into_iter()
+        .filter(|(index, _, _)| *index < first_heading)
+    {
+        rules
+            .entry(key)
+            .and_modify(|seen_bullet: &mut bool| *seen_bullet |= bullet)
+            .or_insert(bullet);
+    }
+    rules
 }
 
 fn rule_line(line: &str) -> (String, bool) {
@@ -849,7 +879,7 @@ pub(crate) mod tests {
         assert_eq!(
             remove_repeated_shared_lines(
                 "*   One   rule.  \n\nKeep this local.\n",
-                "# Shared\n\nOne rule.\n",
+                "One rule.\n# Shared\n\nAnother rule.\n",
                 &BTreeSet::new(),
             )
             .unwrap(),
@@ -912,6 +942,27 @@ pub(crate) mod tests {
         assert_eq!(
             remove_repeated_shared_lines(same, shared, &BTreeSet::new()).unwrap(),
             "# Deploy\n"
+        );
+    }
+
+    #[test]
+    fn ux_skill_51_a_line_with_no_heading_is_not_a_repeat_of_one_under_a_heading() {
+        let shared = "# Deploy\n- Run the checklist.\n";
+        let local = "- Run the checklist.\n";
+        assert_eq!(
+            remove_repeated_shared_lines(local, shared, &BTreeSet::new()).unwrap(),
+            local
+        );
+        let top = "- Run the checklist.\n# Deploy\n- Ship it.\n";
+        assert_eq!(
+            remove_repeated_shared_lines(local, top, &BTreeSet::new()).unwrap(),
+            ""
+        );
+        let under_heading = "# Review\n- Run the checklist.\n";
+        assert_eq!(
+            remove_repeated_shared_lines(under_heading, "- Run the checklist.\n", &BTreeSet::new())
+                .unwrap(),
+            under_heading
         );
     }
 

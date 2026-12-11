@@ -2401,6 +2401,8 @@ fn ux_skill_51_first_bring_in_shares_portable_claude_rules_and_undo_keeps_them_c
 #[test]
 fn ux_skill_51_sync_drops_only_tool_lines_that_repeat_shared_rules_and_can_undo() {
     let fixture = adopted_fixture();
+    // The repeated line sits under the same heading as the shared one: a
+    // line under another heading, or under none, is not a repeat.
     let shared_edit = PersonalRuleEdit {
         layer: PersonalRuleLayer::Shared,
         text: format!(
@@ -2415,7 +2417,7 @@ fn ux_skill_51_sync_drops_only_tool_lines_that_repeat_shared_rules_and_can_undo(
         layer: PersonalRuleLayer::Tool {
             tool: CLAUDE_RULES.into(),
         },
-        text: "*   One   rule.  \n\nKeep this local.\n# Formatting\nA prose explanation.\n```text\nExample only.\n```\n".into(),
+        text: "# Shared\n*   One   rule.  \n\nKeep this local.\n# Formatting\nA prose explanation.\n```text\nExample only.\n```\n".into(),
         remove: false,
     };
     let plan = propose(&fixture, vec![edit]);
@@ -2434,7 +2436,7 @@ fn ux_skill_51_sync_drops_only_tool_lines_that_repeat_shared_rules_and_can_undo(
             &kept_duplicate_keys,
         )
         .unwrap(),
-        "\nKeep this local.\n# Formatting\nA prose explanation.\n```text\nExample only.\n```\n",
+        "# Shared\n\nKeep this local.\n# Formatting\nA prose explanation.\n```text\nExample only.\n```\n",
         "shared={:?}, overlay={:?}",
         before_sync.master.shared,
         before_sync.master.overlays[CLAUDE_RULES]
@@ -2444,7 +2446,7 @@ fn ux_skill_51_sync_drops_only_tool_lines_that_repeat_shared_rules_and_can_undo(
     assert!(synced.blocked.is_empty(), "{synced:?}");
     let cleaned = fixture.setup.load().unwrap().unwrap();
     let own_after_cleanup =
-        "\nKeep this local.\n# Formatting\nA prose explanation.\n```text\nExample only.\n```\n";
+        "# Shared\n\nKeep this local.\n# Formatting\nA prose explanation.\n```text\nExample only.\n```\n";
     assert_eq!(cleaned.master.overlays[CLAUDE_RULES], own_after_cleanup);
     assert!(fixture.text(CLAUDE).contains("Keep this local."));
     assert_eq!(fixture.text(CLAUDE).matches("One rule.").count(), 1);
@@ -2459,7 +2461,7 @@ fn ux_skill_51_sync_drops_only_tool_lines_that_repeat_shared_rules_and_can_undo(
                 tool: CLAUDE_RULES.into(),
             })
             && rule.text
-                == "*   One   rule.  \n\nKeep this local.\n# Formatting\nA prose explanation.\n```text\nExample only.\n```\n"
+                == "# Shared\n*   One   rule.  \n\nKeep this local.\n# Formatting\nA prose explanation.\n```text\nExample only.\n```\n"
     }));
 
     let restore = propose_with_origin(
@@ -2471,14 +2473,14 @@ fn ux_skill_51_sync_drops_only_tool_lines_that_repeat_shared_rules_and_can_undo(
     apply(&fixture, &restore).unwrap();
     assert_eq!(
         fixture.setup.load().unwrap().unwrap().master.overlays[CLAUDE_RULES],
-        "*   One   rule.  \n\nKeep this local.\n# Formatting\nA prose explanation.\n```text\nExample only.\n```\n"
+        "# Shared\n*   One   rule.  \n\nKeep this local.\n# Formatting\nA prose explanation.\n```text\nExample only.\n```\n"
     );
     assert!(fixture.text(CLAUDE).contains("*   One   rule."));
     let after_undo_sync = fixture.sync_generated(&[]);
     assert!(after_undo_sync.blocked.is_empty(), "{after_undo_sync:?}");
     assert_eq!(
         fixture.setup.load().unwrap().unwrap().master.overlays[CLAUDE_RULES],
-        "*   One   rule.  \n\nKeep this local.\n# Formatting\nA prose explanation.\n```text\nExample only.\n```\n",
+        "# Shared\n*   One   rule.  \n\nKeep this local.\n# Formatting\nA prose explanation.\n```text\nExample only.\n```\n",
         "sync must respect the one-step Undo"
     );
     assert!(fixture.text(CLAUDE).contains("*   One   rule."));
