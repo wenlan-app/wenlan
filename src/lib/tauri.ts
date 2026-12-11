@@ -3836,6 +3836,16 @@ export function daemonErrorMessage(error: unknown): string | null {
   return typeof message === "string" && message.trim() !== "" ? message : null;
 }
 
+/** The daemon's refusal of a Bring in Undo because the rules changed after
+ * Bring in (`perform_bring_in_undo`). Nothing was undone. */
+export const BRING_IN_UNDO_STALE = "Rules changed since Bring in.";
+
+/** True when the daemon refused a Bring in Undo because the rules changed
+ * since Bring in, and only then; any other failure is a general one. */
+export function isBringInUndoStale(error: unknown): boolean {
+  return daemonErrorMessage(error)?.startsWith(BRING_IN_UNDO_STALE) ?? false;
+}
+
 /** True when the daemon refused a page revision card because the page moved
  * past the version the card was proposed on. The daemon has already discarded
  * the card; it can never apply. */

@@ -1216,12 +1216,26 @@ describe("setup settings", () => {
     mock.mockImplementation(async (command) => {
       if (command === "rules_setup_status") return { ...status, bring_in_undo_id: "previous-version" };
       if (command === "rules_setup_review_list") return queue(status);
-      if (command === "rules_setup_undo_bring_in") throw new Error("Rules changed since Bring in.");
+      if (command === "rules_setup_undo_bring_in") throw new Error('HTTP 409: {"error":"Rules changed since Bring in. This Undo was not applied."}');
       return receipt;
     });
     mount(<RulesSetupSettings />);
     await userEvent.click(await screen.findByRole("button", { name: "Undo shared rules" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Rules changed after Bring in, so nothing was undone. Check the current rules, then bring them in again if needed.");
+  });
+
+  it("UX-SKILL-51: a Bring in Undo that fails for another reason says to try again", async () => {
+    mock.mockImplementation(async (command) => {
+      if (command === "rules_setup_status") return { ...status, bring_in_undo_id: "previous-version" };
+      if (command === "rules_setup_review_list") return queue(status);
+      if (command === "rules_setup_undo_bring_in") throw new Error("Failed to fetch");
+      return receipt;
+    });
+    mount(<RulesSetupSettings />);
+    await userEvent.click(await screen.findByRole("button", { name: "Undo shared rules" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Couldn’t undo the rules you brought in. Make sure Wenlan is running, then press Undo again.");
+    expect(alert).not.toHaveTextContent("Rules changed after Bring in");
   });
 
   it.each([

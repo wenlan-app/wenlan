@@ -4,7 +4,7 @@ import { createPortal } from "react-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import {
-  adoptRulesSetup, daemonErrorMessage, previewRulesAdoption, previewUseSharedAgain, restoreRulesSetup, applySharedRulesAgain, syncRulesSetup, getRulesDelivery, undoBringInRules,
+  adoptRulesSetup, daemonErrorMessage, previewRulesAdoption, previewUseSharedAgain, restoreRulesSetup, applySharedRulesAgain, syncRulesSetup, getRulesDelivery, undoBringInRules, isBringInUndoStale,
   type RulesAdoptionPlan, type RulesSetupNotice, type RulesSetupStatus, type RulesSyncReport,
 } from "../../../lib/tauri";
 import { RulesAppliedLine } from "./RulesAppliedLine";
@@ -124,8 +124,8 @@ function EnabledRulesSetupSettings({ status, onSkills, menuSlot, onOpenPageId, o
     try {
       await undoBringInRules(id);
       setFeedback({ failed: false, message: t("rulesSetup.bringInUndoDone") });
-    } catch {
-      setFeedback({ failed: true, message: t("rulesSetup.bringInUndoFailed") });
+    } catch (error) {
+      setFeedback({ failed: true, message: t(isBringInUndoStale(error) ? "rulesSetup.bringInUndoFailed" : "rulesSetup.bringInUndoError") });
     } finally {
       await refreshRulesSetup(client, true);
       setBusy(false);
