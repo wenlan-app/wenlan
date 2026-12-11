@@ -4964,7 +4964,6 @@ impl Setup {
             ),
             &mut result,
         )?;
-        self.migrate_legacy_cursor_rule(root, manifest, &mut result)?;
         if !checkouts.notice_codes.is_empty() {
             rulesync_layers::report_rejection(&mut result);
         }
@@ -5291,6 +5290,7 @@ impl Setup {
         R: Fn(&str, &str) -> Result<SkillFiles>,
         S: Fn(&str, &SkillPackages) -> Result<SkillFiles>,
     {
+        self.migrate_legacy_cursor_rule(root, manifest, result)?;
         let added = additional_targets(&self.home, &manifest.master)?;
         if !added.is_empty() && manifest.extension_paths.is_empty() {
             let tools = added
@@ -5566,16 +5566,26 @@ impl Setup {
     ) -> Result<()> {
         let old_path = Path::new(".cursor/AGENTS.md");
         let new_path = Path::new(".cursor/rules/wenlan.mdc");
-        if !manifest.delivered.contains_key(new_path) {
-            return Ok(());
-        }
         let Some(legacy) = manifest.delivered.get(old_path) else {
             return Ok(());
         };
         if !matches!(&legacy.kind, Kind::Rule { target, .. } if target == "cursor") {
             return Ok(());
         }
-
+        // An install from before Cursor read ~/.cursor/rules knows only the
+        // old file: the new one starts as not written yet, and this sync
+        // writes it.
+        if !manifest.delivered.contains_key(new_path) {
+            let fresh = Delivery {
+                kind: legacy.kind.clone(),
+                delivered: Snapshot::Absent,
+                observed: None,
+                reviewed: false,
+                at: legacy.at,
+                rule_revision: None,
+            };
+            manifest.delivered.insert(new_path.to_owned(), fresh);
+        }
         let Some(legacy) = manifest.delivered.get(old_path) else {
             return Ok(());
         };
@@ -12847,11 +12857,17 @@ mod tests {
                 f.write(".cursor/AGENTS.md", "Edited old Cursor rules.\n");
             }
             let expected = root.read(old_path, false).unwrap();
-            let mut first_report = report("Checked the local tool setup");
-
-            f.setup
-                .migrate_legacy_cursor_rule(&root, &mut manifest, &mut first_report)
-                .unwrap();
+            // An install from before this change knows only the old file.
+            manifest.delivered.remove(new_path);
+            fs::remove_file(f.setup.home.join(new_path)).unwrap();
+            f.setup.save(&manifest).unwrap();
+            let first_report = f.sync_with("");
+            let mut manifest = f.setup.load().unwrap().unwrap();
+            assert!(
+                f.text(".cursor/rules/wenlan.mdc")
+                    .starts_with(CURSOR_RULE_HEADER),
+                "{first_report:?}"
+            );
 
             assert!(manifest.delivered.contains_key(new_path));
             assert!(matches!(
