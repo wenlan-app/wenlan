@@ -461,7 +461,9 @@ fn use_the_newest(
     let first = older.first().context("no copy differs")?;
     let (before, before_modes) = (first.files(), first.modes());
     ensure!(
-        older.iter().all(|copy| copy.files() == before),
+        older
+            .iter()
+            .all(|copy| copy.files() == before && copy.modes() == before_modes),
         "the older copies differ from each other"
     );
     let runs = |files: &BTreeMap<PathBuf, Vec<u8>>, modes: &SkillModes| {
@@ -523,7 +525,11 @@ fn undo_newest(
     render: impl Fn(&str, &SkillPackages) -> Result<SkillFiles>,
 ) -> Result<SkillUpdateTaken> {
     ensure!(
-        still_holds_newer(&store.state, &sent, |kept, after| kept == after),
+        still_holds_newer(
+            &store.state,
+            &sent,
+            crate::rulesync_routes::skill_files_equal_ignoring_blank_lines
+        ),
         "The skill changed since, so {NOT_UNDOABLE}"
     );
     for &tool in &sent.tools {
