@@ -5,20 +5,17 @@ import { useTranslation } from "react-i18next";
 import { followAiMemoryTool, getAiMemoryImport, startAiMemoryImport, stopAiMemoryImport, undoAiMemoryTool } from "../../../lib/tauri";
 import { InlineConfirm } from "../remoteAccessParts";
 import SourceDialog from "./SourceDialog";
+import { aiToolName as toolName, followedAiTools } from "./aiMemoryFollowed";
 
-/** How each AI tool is named to the person. */
-const TOOL_NAMES: Record<string, string> = { "claude-code": "Claude Code", codex: "Codex" };
-
-/** What AI tools remember, in one place: the tools on this computer are
- *  followed one way once the person turns it on; tools whose memory lives in
- *  their cloud are pasted in once (the quick way). */
+/** What your AI tools remember, in one place: the tools on this computer
+ *  are followed one way once the person turns it on; tools whose memory lives
+ *  in their cloud are pasted in once (the quick way). */
 export default function AiMemoryDialog({ onClose, onPaste }: {
   onClose: () => void;
   /** The quick way: copy a prompt into the AI, paste its answer back. */
   onPaste?: () => void;
 }) {
   const { t } = useTranslation();
-  const toolName = (tool: string) => TOOL_NAMES[tool] ?? tool;
   const qc = useQueryClient();
   const [failure, setFailure] = useState<string | null>(null);
   // What the last Undo for one tool took back, said after it (UX-MEM-9).
@@ -57,7 +54,6 @@ export default function AiMemoryDialog({ onClose, onPaste }: {
   const found = status.data?.found ?? [];
   const following = status.data?.import != null;
   const busy = start.isPending || stop.isPending || undoTool.isPending || followTool.isPending;
-  const broughtIn = status.data?.import?.brought_in ?? [];
   const stopped = status.data?.import?.stopped ?? [];
   const reading = status.data?.reading === true || start.isPending;
   // A tool counts as read only when the last finished read covered it.
@@ -77,8 +73,7 @@ export default function AiMemoryDialog({ onClose, onPaste }: {
   const broughtInLine = (tool: string, count: number) => !reading && waitingFor(tool) > 0
     ? t("sourceAccess.aiMemoryBroughtInWaiting", { tool: toolName(tool), count, waiting: waitingFor(tool) })
     : t("sourceAccess.aiMemoryBroughtIn", { tool: toolName(tool), count });
-  const followed = [...new Set([...found.map((f) => f.tool), ...broughtIn.map((b) => b.tool)])].filter((tool) => !stopped.includes(tool))
-    .map((tool) => ({ tool, memories: broughtIn.find((b) => b.tool === tool)?.memories ?? 0 }));
+  const followed = followedAiTools(status.data);
   return <SourceDialog title={t("sourceAccess.aiMemory")} onClose={onClose}>
     <section className="source-ai-memory" data-testid="ai-memory-here" ref={here}>
       <h3>{t("sourceAccess.aiMemoryHere")}</h3>
@@ -91,13 +86,15 @@ export default function AiMemoryDialog({ onClose, onPaste }: {
           : !status.data?.ready
             ? <p>{t("sourceAccess.aiMemoryNoModel")}</p>
             : <button type="button" className="page-editor-action" data-testid="ai-memory-start" disabled={busy} onClick={() => start.mutate()}>{t(start.isPending ? "sourceAccess.aiMemoryReading" : "sourceAccess.aiMemoryStart")}</button>}
-        {following && followed.map((b) => <div key={b.tool} data-testid="ai-memory-brought-in">
+        {/* Each tool's block spans the dialog, so every tool's button sits at
+            the same right edge however long its line is. */}
+        {following && followed.map((b) => <div key={b.tool} className="source-ai-memory-tool" data-testid="ai-memory-brought-in">
           <div className="source-ai-memory-row">
             <span>{b.memories > 0 ? broughtInLine(b.tool, b.memories) : nothingIn(b.tool)}</span>
             {b.memories > 0 && asking !== b.tool && <button type="button" className="page-editor-action" disabled={busy} data-focus-key={`undo:${b.tool}`} aria-label={t("sourceAccess.aiMemoryUndoToolLabel", { tool: toolName(b.tool) })} onClick={() => { setTookBack(null); setAsking(b.tool); }}>{t("sourceAccess.aiMemoryUndoTool")}</button>}
             {/* Nothing to take back: stopping is the whole Undo, so no question.
                 Not while a read runs: it may have brought something in since. */}
-            {b.memories === 0 && !reading && <button type="button" className="page-editor-action" disabled={busy} data-focus-key={`undo:${b.tool}`} aria-label={t("sourceAccess.aiMemoryStopToolLabel", { tool: toolName(b.tool) })} onClick={() => undoTool.mutate(b.tool)}>{t("sourceAccess.aiMemoryStop")}</button>}
+            {b.memories === 0 && !reading && <button type="button" className="page-editor-action" disabled={busy} data-focus-key={`undo:${b.tool}`} aria-label={t("sourceAccess.aiMemoryStopToolLabel", { tool: toolName(b.tool) })} onClick={() => undoTool.mutate(b.tool)}>{t("sourceAccess.aiMemoryStopTool")}</button>}
           </div>
           {asking === b.tool && <InlineConfirm message={t("sourceAccess.aiMemoryUndoToolConfirm", { tool: toolName(b.tool) })} confirmLabel={t("sourceAccess.aiMemoryUndoTool")} busy={busy}
             onConfirm={() => { setAsking(null); undoTool.mutate(b.tool); }}

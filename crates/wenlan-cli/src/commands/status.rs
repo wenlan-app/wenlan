@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `wenlan status` — answer whether Wenlan is running (service, health, Steep),
-//! and, inside a git repository, which Space the folder uses.
+//! whether what your AI tools remember is on, and, inside a git repository,
+//! which Space the folder uses.
 //! The full diagnosis (keys, models, reranker, logs) lives in `wenlan doctor`.
 
 use anyhow::Result;
@@ -41,6 +42,7 @@ pub async fn run(client: &WenlanClient, format: ResolvedFormat, quiet: bool) -> 
             println!("Wenlan runtime");
             service::print_status().await?;
             setup::print_steep_summary().await;
+            super::ai_memory::print_status_line(client).await;
             super::init::print_folder(client).await;
         }
     }
