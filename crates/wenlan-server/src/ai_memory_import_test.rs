@@ -3179,10 +3179,8 @@ struct RuleJudge {
 
 const CORRECTION: &str =
     "Releases no longer go out only through the merge queue; now they are cut by hand.";
-const CORRECTION_FACT: &str = "Releases are cut by hand, not through the merge queue.";
 const DATED: &str =
     "Lore (1,200 stars, release v0.4.2, VERIFIED 2026-11-02) must check the license before borrowing outside code.";
-const DATED_FACT: &str = "Lore must check the license before borrowing outside code.";
 
 #[async_trait]
 impl LlmProvider for RuleJudge {
@@ -3196,22 +3194,20 @@ impl LlmProvider for RuleJudge {
         let mut answers = Vec::new();
         match label.as_str() {
             "ai_memory_keep" => {
-                let corrections = prompt.contains("it does not expire for saying \"now\"")
-                    && prompt.contains("state what holds now");
+                let corrections = prompt.contains("it does not expire for saying \"now\"");
                 let dated = prompt.contains(
                     "A lasting fact does not expire because the memory also carries time-bound details",
                 );
                 for (m, text) in lines_with_prefix(&prompt, "M") {
-                    let (expires, fact) = if text.contains("no longer") {
-                        (!corrections, corrections.then_some(CORRECTION_FACT))
+                    let expires = if text.contains("no longer") {
+                        !corrections
                     } else if text.contains("stars") {
-                        (!dated, dated.then_some(DATED_FACT))
+                        !dated
                     } else {
-                        (false, None)
+                        false
                     };
-                    let fact = fact.map_or("null".to_string(), |f| format!("\"{f}\""));
                     answers.push(format!(
-                        r#"{{"m": "{m}", "useful": true, "tool": false, "expires": {expires}, "others": false, "id": false, "alone": true, "personal": false, "fact": {fact}}}"#
+                        r#"{{"m": "{m}", "useful": true, "tool": false, "expires": {expires}, "others": false, "id": false, "alone": true, "personal": false}}"#
                     ));
                 }
             }
@@ -3227,7 +3223,11 @@ impl LlmProvider for RuleJudge {
                         .then(|| label.to_string())
                     });
                     answers.push(match older {
-                        Some(with) if rule && text.contains("not through the merge queue") => {
+                        Some(with)
+                            if rule
+                                && text
+                                    .contains("no longer go out only through the merge queue") =>
+                        {
                             format!(r#"{{"m": "{m}", "verdict": "conflict", "with": "{with}"}}"#)
                         }
                         _ => format!(r#"{{"m": "{m}", "verdict": "new"}}"#),
@@ -3249,12 +3249,12 @@ impl LlmProvider for RuleJudge {
     }
 }
 
-/// A tool's "X no longer happens; now Y" note is kept as what holds now and
-/// puts the older point on hold, so it is no longer handed out; a dated note
-/// is kept as its lasting fact without the star count, release tag or
-/// VERIFIED date. Both were dropped as "not knowledge" before.
+/// A tool's "X no longer happens; now Y" note is kept and puts the older
+/// point on hold, so it is no longer handed out; a dated note is kept for its
+/// lasting fact. Both were dropped as "not knowledge" before. Both are kept in
+/// the tool's own words.
 #[tokio::test]
-async fn a_correction_holds_the_older_point_and_a_dated_note_keeps_its_lasting_fact() {
+async fn a_correction_holds_the_older_point_and_a_dated_note_is_kept() {
     let _one = ONE_AT_A_TIME.lock().await;
     let dir = tempfile::tempdir().unwrap();
     let db = db_with_a_point(dir.path()).await;
@@ -3283,23 +3283,22 @@ async fn a_correction_holds_the_older_point_and_a_dated_note_keeps_its_lasting_f
     assert_eq!(c.conflicts, 1, "{c:?}");
     assert_eq!(c.added, 1, "{c:?}");
 
-    // The correction holds the older point, with the fact it states now.
+    // The correction holds the older point, quoting the tool's own words.
     let older = db.get_memory_detail("mem_release").await.unwrap().unwrap();
     assert_eq!(
         older.on_hold.as_deref(),
-        Some(format!("Claude Code remembers it differently: {CORRECTION_FACT}").as_str())
+        Some(format!("Claude Code remembers it differently: {CORRECTION}").as_str())
     );
-    // The dated note is written as its lasting fact, and nothing else is.
+    // The dated note is written in its own words, and nothing else is.
     let written = keep.2.lock().unwrap().clone();
     assert_eq!(
         written
             .iter()
             .map(|w| w.content.as_str())
             .collect::<Vec<_>>(),
-        vec![DATED_FACT]
+        vec![DATED]
     );
-    // The ledger keeps the tool's own words as the key, so the same note is
-    // not asked about again.
+    // The same note is not asked about again.
     let asked = model.prompts.lock().unwrap().len();
     follow(
         &db,

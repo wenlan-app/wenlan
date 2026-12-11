@@ -356,8 +356,8 @@ async fn follow_with_facts(
         }
         let texts: Vec<&str> = batch.iter().map(|f| f.memory.text.as_str()).collect();
         if let Some(answer) = ask(model, gates::keep_prompt(&texts), "ai_memory_keep").await {
-            let keeps = gates::parse_keep_texts(&answer, &texts);
-            for (mut f, (keep, text)) in batch.into_iter().zip(keeps) {
+            let keeps = gates::parse_keep(&answer, texts.len());
+            for (f, keep) in batch.into_iter().zip(keeps) {
                 let personal = match keep {
                     gates::Keep::Work => false,
                     gates::Keep::Personal => true,
@@ -367,10 +367,6 @@ async fn follow_with_facts(
                         continue;
                     }
                 };
-                // Kept in the words of the fact it states now (time-bound
-                // details left out, a correction as what holds now); the
-                // ledger key stays the tool's own text.
-                f.memory.text = text;
                 let space = space_of(db, facts, &known_folders, &mut spaces, &f, personal).await;
                 waiting.push(Sorted {
                     fresh: f,
