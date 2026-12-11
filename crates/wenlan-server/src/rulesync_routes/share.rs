@@ -248,7 +248,7 @@ fn auto_share_refusal_reason(error: &str) -> Option<String> {
                 .into(),
         )
     } else if lower.contains("restore copy") {
-        Some("Wenlan left this skill where it is because it keeps an earlier skill with this name for Restore. Rename the skill to share it.".into())
+        Some("Wenlan left this skill where it is because Wenlan keeps an earlier skill with this name for Restore. Rename the skill to share it.".into())
     } else if lower.contains("bundle") || lower.contains("wenlan's own") {
         Some(WENLAN_OWN_SKILL_REASON.into())
     } else if lower.contains("different skill with this name")
@@ -1106,6 +1106,9 @@ impl Setup {
         let Some(manifest) = self
             .load_if_present()?
             .filter(|manifest| manifest.adopted && !manifest.settings_only)
+            // A pending setup write is refused under the lock below anyway;
+            // stop here so a stuck write does not re-render every poll.
+            .filter(|manifest| manifest.pending.is_empty() && manifest.extension_paths.is_empty())
         else {
             return Ok(());
         };
@@ -2622,8 +2625,14 @@ mod tests {
         for stay in stays {
             let error = anyhow!("solo stays where it is: {stay}");
             let reason = lasting_refusal_reason(&error).unwrap_or_else(|| panic!("{stay}"));
-            for banned in ["`", "~/", "/", "Codex", "wenlan "] {
-                assert!(!reason.contains(banned), "{reason}");
+            let partly = partly_shared_reason(&reason);
+            for text in [&reason, &partly] {
+                for banned in ["`", "~/", "/", "Codex", "wenlan "] {
+                    assert!(!text.contains(banned), "{text}");
+                }
+                // The partly-shared form drops the opening clause, so each
+                // reason must still name who keeps what on its own.
+                assert!(!text.contains("because it keeps"), "{text}");
             }
         }
         for one_off in [

@@ -126,8 +126,17 @@ function EnabledRulesSetupSettings({ status, onSkills, menuSlot, onOpenPageId, o
       await undoBringInRules(id);
       setFeedback({ failed: false, message: t("rulesSetup.bringInUndoDone") });
     } catch (error) {
-      const said = isBringInUndoStale(error) ? null : daemonErrorMessage(error);
-      setFeedback({ failed: true, message: said ?? t(isBringInUndoStale(error) ? "rulesSetup.bringInUndoFailed" : "rulesSetup.bringInUndoError") });
+      // The daemon's own text can hold ids, paths or commands, so only fixed
+      // sentences are shown: which one depends on whether it answered at all.
+      const said = daemonErrorMessage(error);
+      const key = isBringInUndoStale(error)
+        ? "rulesSetup.bringInUndoFailed"
+        : said === null || said === undefined
+          ? "rulesSetup.bringInUndoError"
+          : said.includes("no longer available")
+            ? "rulesSetup.bringInUndoGone"
+            : "rulesSetup.bringInUndoRefused";
+      setFeedback({ failed: true, message: t(key) });
     } finally {
       await refreshRulesSetup(client, true);
       setBusy(false);

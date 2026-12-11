@@ -1252,17 +1252,22 @@ describe("setup settings", () => {
     expect(alert).not.toHaveTextContent("Rules changed after Bring in");
   });
 
-  it("UX-SKILL-56: a Bring in Undo the daemon refused shows the daemon's own reason", async () => {
+  it.each([
+    ["a plain refusal", "Codex keeps its own rules file, so its lines stay. Nothing was undone.", "Wenlan didn’t undo the rules you brought in"],
+    ["an internal error", "personal_rule_credential: layer=shared line=3. Run `wenlan rules sync` (os error 13)", "Wenlan didn’t undo the rules you brought in"],
+    ["a gone receipt", "The Bring in Undo is no longer available.", "This Undo is no longer available"],
+  ])("UX-SKILL-56: a Bring in Undo the daemon refused with %s shows a fixed sentence", async (_case, said, shown) => {
     mock.mockImplementation(async (command) => {
       if (command === "rules_setup_status") return { ...status, bring_in_undo_id: "previous-version" };
       if (command === "rules_setup_review_list") return queue(status);
-      if (command === "rules_setup_undo_bring_in") throw new Error('HTTP 400: {"error":"Codex keeps its own rules file, so its lines stay. Nothing was undone."}');
+      if (command === "rules_setup_undo_bring_in") throw new Error(`HTTP 400: ${JSON.stringify({ error: said })}`);
       return receipt;
     });
     mount(<RulesSetupSettings />);
     await userEvent.click(await screen.findByRole("button", { name: "Undo shared rules" }));
     const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent("Codex keeps its own rules file, so its lines stay. Nothing was undone.");
+    expect(alert).toHaveTextContent(shown);
+    expect(alert).not.toHaveTextContent(said);
     expect(alert).not.toHaveTextContent("Make sure Wenlan is running");
   });
 
