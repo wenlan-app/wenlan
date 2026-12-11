@@ -6,20 +6,20 @@ import { Funnel } from "@phosphor-icons/react";
 import { getMemoryDetail, listMemoriesRich } from "../../../lib/tauri";
 import { holdReasonText } from "../../../lib/heldResults";
 
-/** A row's words as a reader compares them: no list or heading marks, code
- *  marks or closing punctuation, one space between words, one case. */
-function plainWords(text: string, language: string): string {
-  return text.replace(/^\s*(?:[-*+>#]+\s+)+/u, "").replace(/`/gu, "").replace(/\s+/gu, " ")
-    .replace(/[\s.。…:：;；!！?？,，]+$/u, "").trim().toLocaleLowerCase(language);
-}
-
 /** A row's first line as a person reads it: without the list, heading,
  *  code and ** bold marks a tool's own note may carry (not __, which names
- *  like __init__ use). The memory itself keeps
- *  them; the detail renders them. */
+ *  like __init__ use). The memory itself keeps them; the detail renders
+ *  them. */
 function shownLine(text: string): string {
-  return text.replace(/^\s*(?:[-*+>#]+\s+)+/u, "").replace(/`/gu, "")
+  return text.replace(/^\s*(?:(?:[-*+>#]+|\d+[.)])\s+)+/u, "").replace(/`/gu, "")
     .replace(/\*\*(?=\S)([\s\S]*?\S)\*\*/gu, "$1").trim();
+}
+
+/** A row's words as a reader compares them: what the row shows, without
+ *  closing punctuation, one space between words, one case. */
+function plainWords(text: string, language: string): string {
+  return shownLine(text).replace(/\s+/gu, " ")
+    .replace(/[\s.。…:：;；!！?？,，]+$/u, "").trim().toLocaleLowerCase(language);
 }
 
 /** How long a followed memory's title, its own first line, may be. */
@@ -113,9 +113,9 @@ export function MemoryInventoryPanel({
             ) : (
               <ul className="notes-page-list">
                 {visibleMemories.map((memory) => {
-                  const content = memory.content.trim().split(/\r?\n/)[0]?.trim() ?? "";
-                  const title = memory.title.trim();
-                  const preview = shownLine(content) || shownLine(title) || t("memoryDetail.untitledMemory");
+                  const content = shownLine(memory.content.trim().split(/\r?\n/)[0] ?? "");
+                  const title = shownLine(memory.title);
+                  const preview = content || title || t("memoryDetail.untitledMemory");
                   const active = currentMemoryId === memory.source_id;
                   return (
                     <li key={memory.source_id}>
@@ -129,7 +129,7 @@ export function MemoryInventoryPanel({
                         type="button"
                       >
                         <span className="notes-memory-preview">{preview}</span>
-                        {content && title && !titleRepeats(title, content, i18n.language) && <span className="notes-memory-title">{shownLine(title)}</span>}
+                        {content && title && !titleRepeats(title, content, i18n.language) && <span className="notes-memory-title">{title}</span>}
                         {memory.on_hold && <span className="notes-memory-title" title={t("memoryDetail.onHold", { reason: holdReasonText(t, memory.on_hold) })}>{t("memoryList.onHold")}</span>}
                       </button>
                     </li>

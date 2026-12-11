@@ -87,11 +87,20 @@ describe("MemoryInventoryPanel", () => {
     listMemoriesMock.mockResolvedValue([
       memory("code", "Disk pressure", "- Disk pressure regrows because `.cargo/config.toml` uses **sccache**.\nMore."),
       memory("under", "`__init__` runs first", ""),
+      memory("bold", "Disk pressure", "- **Disk pressure**: regrows"),
+      memory("bold-title", "**Disk pressure**", "Disk pressure regrows"),
+      memory("fence", "Notes", "```\nfn main() {}"),
+      memory("numbered", "Steps", "1. Run the tests first"),
     ]);
     const { container } = renderPanel();
     await screen.findByText("Disk pressure regrows because .cargo/config.toml uses sccache.");
     const previews = [...container.querySelectorAll(".notes-memory-preview")].map((row) => row.textContent);
-    expect(previews).toEqual(["Disk pressure regrows because .cargo/config.toml uses sccache.", "__init__ runs first"]);
+    expect(previews).toEqual([
+      "Disk pressure regrows because .cargo/config.toml uses sccache.", "__init__ runs first",
+      "Disk pressure: regrows", "Disk pressure regrows", "Notes", "Run the tests first",
+    ]);
+    const titles = [...container.querySelectorAll(".notes-memory-button")].map((row) => row.querySelector(".notes-memory-title")?.textContent ?? null);
+    expect(titles).toEqual([null, null, null, null, null, "Steps"]);
   });
 
   it("reads only the bounded recent list and opens content-first rows by source ID", async () => {
