@@ -130,10 +130,21 @@ fn canonical_wenlan_copy(name: &str, files: &SkillFiles) -> Option<&'static str>
     if marker.len() != 16 || !marker.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         return None;
     }
-    WENLAN_OWN_SKILLS
-        .iter()
-        .copied()
-        .find(|owned| name == *owned || name == format!("wenlan-{owned}"))
+    canonical_wenlan_name(name)
+}
+
+fn canonical_wenlan_name(name: &str) -> Option<&'static str> {
+    let mut candidate = name;
+    loop {
+        if let Some(owned) = WENLAN_OWN_SKILLS
+            .iter()
+            .copied()
+            .find(|owned| candidate == *owned)
+        {
+            return Some(owned);
+        }
+        candidate = candidate.strip_prefix("wenlan-")?;
+    }
 }
 
 fn wenlan_bundle_copy_name(name: &str) -> Option<String> {
@@ -172,16 +183,14 @@ fn add_observed_wenlan_skills(
 ) {
     let default_codex_home = home.join(".codex");
     for (name, text) in WENLAN_OWN_SKILL_SOURCES {
-        let listed_name = if skills
-            .iter()
-            .any(|skill| skill.summary.name == *name && !skill.wenlan_owned)
-        {
-            format!("wenlan-{name}")
-        } else {
-            (*name).to_owned()
-        };
-        if skills.iter().any(|skill| skill.summary.name == listed_name) {
+        if skills.iter().any(|skill| {
+            skill.wenlan_owned && canonical_wenlan_name(&skill.summary.name) == Some(*name)
+        }) {
             continue;
+        }
+        let mut listed_name = (*name).to_owned();
+        while skills.iter().any(|skill| skill.summary.name == listed_name) {
+            listed_name = format!("wenlan-{listed_name}");
         }
         let observed = managed.iter().any(|target_id| {
             let regular_copy = PERSONAL_TARGETS
@@ -279,10 +288,16 @@ pub(super) fn held_skills(
         .collect();
     let mut picked: BTreeMap<String, &AdoptedSkill> = BTreeMap::new();
     for skill in personal {
-        let name = canonical_wenlan_copy(&skill.name, &skill.files)
-            .filter(|name| !person_names.contains(name))
-            .unwrap_or(&skill.name)
-            .to_owned();
+        let name = match canonical_wenlan_copy(&skill.name, &skill.files) {
+            Some(name) => {
+                let mut name = name.to_owned();
+                while person_names.contains(name.as_str()) {
+                    name = format!("wenlan-{name}");
+                }
+                name
+            }
+            None => skill.name.clone(),
+        };
         let keep = picked
             .get(&name)
             .is_none_or(|old| !old.shared && skill.shared);
@@ -510,17 +525,27 @@ fn place_on_disk_at(
 ) -> Vec<String> {
     let managed: Vec<_> = managed.to_vec();
     for skill in skills.iter_mut() {
-        let adopted = adopted
-            .iter()
-            .find(|held| held.name == skill.name)
-            .or_else(|| {
-                adopted.iter().find(|held| {
-                    canonical_wenlan_copy(&held.name, &held.files) == Some(skill.name.as_str())
-                })
-            });
+        let canonical_name = canonical_wenlan_name(&skill.name);
+        let adopted = (skill.store == HeldSkillStore::Personal)
+            .then(|| {
+                adopted
+                    .iter()
+                    .find(|held| {
+                        held.name == skill.name
+                            && canonical_wenlan_copy(&held.name, &held.files).is_none()
+                    })
+                    .or_else(|| adopted.iter().find(|held| held.name == skill.name))
+                    .or_else(|| {
+                        canonical_name.and_then(|name| {
+                            adopted.iter().find(|held| {
+                                canonical_wenlan_copy(&held.name, &held.files) == Some(name)
+                            })
+                        })
+                    })
+            })
+            .flatten();
         let owned = if skill.store == HeldSkillStore::Builtin {
-            let name = skill.name.strip_prefix("wenlan-").unwrap_or(&skill.name);
-            WENLAN_OWN_SKILLS.contains(&name).then_some(name)
+            canonical_name
         } else {
             adopted.and_then(|held| canonical_wenlan_copy(&held.name, &held.files))
         };
@@ -591,9 +616,9 @@ fn place_on_disk_at(
         skill.shared = !managed.is_empty() && delivered.len() == managed.len();
         if !skill.shared && !managed.is_empty() {
             skill.reason = Some(if delivered.is_empty() {
-                "No enabled tool folder holds this skill yet.".into()
+                "No enabled tool folder holds this skill yet. Run `wenlan skills list --json` to see which tools have it.".into()
             } else {
-                "This skill is not in every enabled tool's folder.".into()
+                "This skill is not in every enabled tool's folder. Run `wenlan skills list --json` to see which tools have it.".into()
             });
             if let HeldSkillScope::Tools { tools } = &skill.scope {
                 if tools.len() == 1 {

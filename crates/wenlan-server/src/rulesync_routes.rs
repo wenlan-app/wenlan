@@ -1648,7 +1648,10 @@ fn append_brought_in_rule_notes(plan: &mut AdoptionPlan, notes: &BroughtInRuleNo
         push(
             Code::BroughtInRulesShared,
             &notes.moved_tools,
-            "Portable rules from these tools are shared with every enrolled tool by default.",
+            &format!(
+                "Bring in will share rules from {} with your tools.",
+                notes.moved_tools.join(", ")
+            ),
         );
     }
     if !notes.stayed_local_tools.is_empty() {

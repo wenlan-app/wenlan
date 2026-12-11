@@ -4073,6 +4073,82 @@ mod tests {
     }
 
     #[test]
+    fn ux_skill_45_removing_kept_skill_does_not_keep_a_new_same_named_skill() {
+        use crate::rulesync_routes::tests::fixture_skill_renderer;
+
+        let f = Fixture::new();
+        fs::create_dir_all(f.setup.home.join(".claude/skills/forget")).unwrap();
+        fs::create_dir_all(f.setup.home.join(".cursor/skills")).unwrap();
+        f.write(".claude/skills/forget/SKILL.md", SKILL);
+        f.adopt_from_plan();
+        assert!(f.sync_with("").blocked.is_empty());
+        f.setup
+            .undo_one_skill_share("forget", &fixture_skill_renderer)
+            .unwrap();
+        assert!(f
+            .setup
+            .load()
+            .unwrap()
+            .unwrap()
+            .skill_keep_only
+            .contains("forget"));
+
+        let removed = remove_adopted(&f, "forget").unwrap().unwrap();
+        assert!(removed.kept.is_empty(), "{removed:?}");
+        assert!(!f
+            .setup
+            .load()
+            .unwrap()
+            .unwrap()
+            .skill_keep_only
+            .contains("forget"));
+        assert!(!f.setup.home.join(".claude/skills/forget").exists());
+
+        fs::create_dir_all(f.setup.home.join(".claude/skills/forget")).unwrap();
+        let replacement = "---\nname: forget\ndescription: A different skill\n---\nNew work.\n";
+        f.write(".claude/skills/forget/SKILL.md", replacement);
+        let synced = f.sync_with("");
+        assert!(synced.blocked.is_empty(), "{synced:?}");
+        let (shared, _) = crate::rulesync_registry::share_tool_skills(
+            &f.setup,
+            vec!["forget".into()],
+            fixture_skill_renderer,
+        );
+        assert_eq!(shared.imported, ["forget"], "{shared:?}");
+        assert_eq!(f.text(".agents/skills/forget/SKILL.md"), replacement);
+    }
+
+    #[test]
+    fn ux_skill_45_undo_removed_kept_skill_restores_its_preference() {
+        let f = Fixture::new();
+        fs::create_dir_all(f.setup.home.join(".claude/skills/forget")).unwrap();
+        f.write(".claude/skills/forget/SKILL.md", SKILL);
+        f.adopt_from_plan();
+        assert!(f.sync_with("").blocked.is_empty());
+        f.setup
+            .undo_one_skill_share(
+                "forget",
+                &crate::rulesync_routes::tests::fixture_skill_renderer,
+            )
+            .unwrap();
+        let removed = remove_adopted(&f, "forget").unwrap().unwrap();
+        assert!(!f
+            .setup
+            .load()
+            .unwrap()
+            .unwrap()
+            .skill_keep_only
+            .contains("forget"));
+
+        f.setup
+            .undo_removed_skill(removed.undo_id.as_deref().unwrap())
+            .unwrap();
+        let manifest = f.setup.load().unwrap().unwrap();
+        assert!(manifest.skill_keep_only.contains("forget"));
+        assert_eq!(f.text(".claude/skills/forget/SKILL.md"), SKILL);
+    }
+
+    #[test]
     fn ux_skill_51_auto_share_undo_survives_remove_refresh_and_undo() {
         let f = Fixture::new();
         for tool in [".codex", ".cursor"] {

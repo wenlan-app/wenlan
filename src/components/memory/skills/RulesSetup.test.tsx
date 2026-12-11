@@ -1016,9 +1016,9 @@ describe("setup review", () => {
 
 describe("setup settings", () => {
   it.each([
-    ["en", "Cursor and Codex · Portable rules are shared with every enrolled tool by default."],
-    ["zh-Hans", "Cursor和Codex · 通用规则默认会与所有已加入的工具共用。"],
-    ["zh-Hant", "Cursor和Codex · 通用規則預設會與所有已加入的工具共用。"],
+    ["en", "Cursor and Codex · Rules that apply across tools are shared with your tools by default."],
+    ["zh-Hans", "Cursor和Codex · 通用规则默认会与所有工具共用。"],
+    ["zh-Hant", "Cursor和Codex · 通用規則預設會與所有工具共用。"],
   ] as const)("UX-SKILL-42: Bring in names the source tools in %s", async (locale, expected) => {
     await i18n.changeLanguage(locale);
     expect(rulesSetupNotice(i18n.t, locale, { code: "brought_in_rules_shared", tools: ["Cursor", "Codex"] })).toBe(expected);
@@ -1196,7 +1196,7 @@ describe("setup settings", () => {
     const view = mount(<RulesSetupSettings />);
     await user.click(await screen.findByRole("button", { name: "Bring in" }));
     await user.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Bring in" }));
-    expect(await screen.findByText("Cursor and Codex · Portable rules are shared with every enrolled tool by default.")).toBeVisible();
+    expect(await screen.findByText("Cursor and Codex · Rules that apply across tools are shared with your tools by default.")).toBeVisible();
     expect(await screen.findByRole("button", { name: "Undo shared rules" })).toBeVisible();
     view.unmount();
     mock.mockImplementation(async (command) => {

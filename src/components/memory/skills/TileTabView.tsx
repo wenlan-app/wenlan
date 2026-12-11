@@ -151,7 +151,7 @@ export function SkillTabView({ name, onBackToList, onTitle }: { readonly name: s
   const installed = installedList.data?.find((item) => item.name === name);
   const autoShared = held.data?.autoShared?.find((receipt) => receipt.name === name);
   const [used, setUsed] = useState(false);
-  const use = useInAllTools(name, () => setUsed(true));
+  const use = useInAllTools(name, () => setUsed(true), !!skill?.onlyToolId);
   useEffect(() => { if (skill) recordRecentPlace({ kind: "skill", id: name, title: name }); }, [skill !== undefined, name]); // eslint-disable-line react-hooks/exhaustive-deps
   const liveName = skill?.name;
   useEffect(() => { if (liveName) onTitle?.(liveName); }, [liveName]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -183,7 +183,7 @@ export function SkillTabView({ name, onBackToList, onTitle }: { readonly name: s
   </DetailReadingFrame></div>;
   const description = read.data?.description ?? skill.description;
   const more = (read.data?.files.length ?? 1) - 1;
-  const canShare = !!source && !waiting && skill.store === "personal" && placed(skill).kind === "tools" && toolNames(skill).length === 1 && !use.refusedForKey && !use.refusedForSize;
+  const canShare = (!!source || !!skill.onlyToolId) && !waiting && skill.store === "personal" && placed(skill).kind === "tools" && toolNames(skill).length === 1 && !use.refusedForKey && !use.refusedForSize;
   const names = toolNames(skill);
   const canKeepOnly = skill.store === "personal" && skill.shared === false && placed(skill).kind === "tools" && names.length === 1 && !autoShared;
   // A skill Wenlan took in is shared to every tool and can be undone; one it installed or saved asks as it always did.

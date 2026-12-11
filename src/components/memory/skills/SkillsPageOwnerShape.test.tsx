@@ -220,7 +220,7 @@ describe("UX-SKILL-42: the Skills page", () => {
     const owner = createOwnerRulesFixture();
     let kept = false;
     mount(async (command, args, clear) => {
-      if (command === "skills_import_local") return { imported: ["hooks-setup"], failed: [], nowIn: { "hooks-setup": ["codexcli", "claudecode"] } };
+      if (command === "rules_setup_share_skill") { kept = false; return { name: "hooks-setup", tools: ["codexcli", "claudecode"] }; }
       if (command === "rules_setup_undo_share_skill") {
         kept = true;
         return { name: "hooks-setup", keptOnlyToolId: "claudecode", keptOnlyTool: "Claude Code" };
@@ -244,7 +244,7 @@ describe("UX-SKILL-42: the Skills page", () => {
     const useEverywhere = within(tile).getByRole("button", { name: "Use hooks-setup in all tools" });
     expect(useEverywhere).toBeVisible();
     await userEvent.click(useEverywhere);
-    expect(mock).toHaveBeenCalledWith("skills_import_local", { names: ["hooks-setup"] });
+    expect(mock).toHaveBeenCalledWith("rules_setup_share_skill", { name: "hooks-setup" });
     expect(mock).toHaveBeenCalledWith("rules_setup_undo_share_skill", { name: "hooks-setup" });
   });
 

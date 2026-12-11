@@ -39,7 +39,11 @@ use crate::output::{print_json, ResolvedFormat};
 #[derive(Subcommand, Debug)]
 pub enum SkillsCmd {
     /// List the skills Wenlan holds (what an AI tool gets from list_skills).
-    List,
+    List {
+        /// Print registry fields and current delivery details as JSON.
+        #[arg(long)]
+        json: bool,
+    },
     /// Undo a recent share and keep the skill in its original tool only.
     UndoShare {
         /// Name shown by `wenlan skills list`.
@@ -172,22 +176,19 @@ pub async fn run_skills(
     quiet: bool,
     command: Option<SkillsCmd>,
 ) -> Result<()> {
-    match command.unwrap_or(SkillsCmd::List) {
-        SkillsCmd::List => {
+    match command.unwrap_or(SkillsCmd::List { json: false }) {
+        SkillsCmd::List { json } => {
             let held = client.held_skills().await?;
-            // Keep the registry's provenance and personal additions in the
-            // human list while the held endpoint supplies the shared count.
-            let installed = if !quiet {
-                Some(client.list_skills().await?)
-            } else {
-                None
-            };
-            if format == ResolvedFormat::Json && !quiet {
-                return show_held_skills_json(&held, installed.as_ref());
+            if quiet {
+                return Ok(());
             }
-            show(format, quiet, &held, |held| {
-                held_for_a_person(held, installed.as_ref())
-            })
+            let installed = client.list_skills().await?;
+            if json || format == ResolvedFormat::Json {
+                println!("{}", held_skills_json(&held, &installed)?);
+            } else {
+                print!("{}", held_for_a_person(&held, Some(&installed)));
+            }
+            Ok(())
         }
         SkillsCmd::UndoShare { name } => {
             require_undo_share_terminal(
@@ -346,54 +347,34 @@ fn skill_share_result_for_a_person(
     )
 }
 
-fn show_held_skills_json(
-    held: &HeldSkillsList,
-    installed: Option<&InstalledSkillsResponse>,
-) -> Result<()> {
-    println!("{}", held_skills_json(held, installed)?);
-    Ok(())
-}
-
-fn held_skills_json(
-    held: &HeldSkillsList,
-    installed: Option<&InstalledSkillsResponse>,
-) -> Result<String> {
-    let mut value = serde_json::to_value(held)?;
-    if let (Some(installed), Some(skills)) = (installed, value["skills"].as_array_mut()) {
-        for row in &installed.skills {
-            let legacy = serde_json::to_value(row)?;
-            let Some(object) = legacy.as_object() else {
-                continue;
-            };
-            let Some(index) = skills
-                .iter_mut()
-                .position(|skill| skill.get("name") == Some(&object["name"]))
-            else {
-                continue;
-            };
-            let Some(target) = skills[index].as_object_mut() else {
-                continue;
-            };
-            // Registry fields keep their original names and values for old
-            // callers. Held-only fields are added; a conflicting held value
-            // gets a `held` prefix (for example `heldScope`).
-            for (key, value) in object {
-                target.insert(key.clone(), value.clone());
-            }
-            let held = serde_json::to_value(&held.skills[index])?;
-            if let Some(fields) = held.as_object() {
-                for (key, value) in fields {
-                    if target.get(key).is_some_and(|old| old != value) {
-                        let alias = format!("held{}", key[..1].to_ascii_uppercase() + &key[1..]);
-                        target.insert(alias, value.clone());
-                    } else {
-                        target.insert(key.clone(), value.clone());
-                    }
+fn held_skills_json(held: &HeldSkillsList, installed: &InstalledSkillsResponse) -> Result<String> {
+    let mut result = serde_json::to_value(held)?;
+    let rows = result["skills"]
+        .as_array_mut()
+        .context("expected skill rows")?;
+    let mut registry: std::collections::BTreeMap<_, _> = installed
+        .skills
+        .iter()
+        .map(|row| (row.skill.name.as_str(), row))
+        .collect();
+    for row in rows.iter_mut() {
+        let Some(installed) = row["name"].as_str().and_then(|name| registry.remove(name)) else {
+            continue;
+        };
+        let fields = row.as_object_mut().context("expected a held skill")?;
+        let legacy = serde_json::to_value(installed)?;
+        for (key, value) in legacy.as_object().context("expected an installed skill")? {
+            if let Some(held_value) = fields.insert(key.clone(), value.clone()) {
+                if held_value != *value {
+                    // Both stores describe scope and description. Keep the
+                    // registry's original keys for callers of older versions.
+                    let alias = format!("held{}{}", key[..1].to_ascii_uppercase(), &key[1..]);
+                    fields.insert(alias, held_value);
                 }
             }
         }
     }
-    terminal_json(&value)
+    terminal_json(&result)
 }
 
 #[cfg(test)]
@@ -421,7 +402,7 @@ mod held_skills_json_tests {
             }]
         }))
         .unwrap();
-        let output = held_skills_json(&held, Some(&installed)).unwrap();
+        let output = held_skills_json(&held, &installed).unwrap();
         let value: serde_json::Value = serde_json::from_str(&output).unwrap();
         let skill = &value["skills"][0];
         assert_eq!(skill["source"], "o/r");
@@ -1129,14 +1110,9 @@ fn held_for_a_person(held: &HeldSkillsList, installed: Option<&InstalledSkillsRe
             ));
         } else {
             out.push_str(&format!(
-                "Only reached some tools: {}. {} Undo: wenlan skills undo-share {}\n",
+                "Only reached some tools: {}. {}Run `wenlan skills list --json` to see which tools have it. Undo: wenlan skills undo-share {}\n",
                 one_line(&receipt.name),
-                one_line(
-                    receipt
-                        .reason
-                        .as_deref()
-                        .unwrap_or("Check the Skills page for details.")
-                ),
+                receipt.reason.as_deref().map(|reason| format!("{} ", one_line(reason))).unwrap_or_default(),
                 one_line(&receipt.name)
             ));
         }
@@ -2278,6 +2254,10 @@ mod tests {
         let text = held_for_a_person(&partial, None);
         assert!(text.contains("Only reached some tools: example. Codex could not be reached."));
         assert!(!text.contains("Now in every tool: example"));
+        partial.auto_shared[0].reason = None;
+        assert!(held_for_a_person(&partial, None).contains(
+            "Only reached some tools: example. Run `wenlan skills list --json` to see which tools have it."
+        ));
     }
 
     #[test]

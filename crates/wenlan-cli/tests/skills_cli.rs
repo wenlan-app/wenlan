@@ -65,7 +65,10 @@ fn ux_skill_12_skills_list_reads_the_held_skills() {
             "GET /api/skills/registry/installed"
         );
     }
-    let (base, _received) = spawn_stub(vec![("GET /api/rules/personal/skills", held())]);
+    let (base, _received) = spawn_stub(vec![
+        ("GET /api/rules/personal/skills", held()),
+        ("GET /api/skills/registry/installed", installed()),
+    ]);
     cli(&base)
         .args(["skills", "list"])
         .assert()
@@ -78,21 +81,33 @@ fn ux_skill_12_skills_list_reads_the_held_skills() {
 /// use while adding the held skill's current scope and delivery fields.
 #[test]
 fn ux_skill_12_skills_list_json_keeps_registry_and_held_fields() {
+    let mut registry: serde_json::Value = serde_json::from_str(&installed()).unwrap();
+    // A registry entry that did not pass is absent from the readable held set.
+    let mut registry_only = registry["skills"][0].clone();
+    registry_only["name"] = json!("awaiting-check");
+    registry_only["verdict"] = json!("warn");
+    registry["skills"]
+        .as_array_mut()
+        .unwrap()
+        .push(registry_only);
     let (base, received) = spawn_stub(vec![
         ("GET /api/rules/personal/skills", held()),
-        ("GET /api/skills/registry/installed", installed()),
+        ("GET /api/skills/registry/installed", registry.to_string()),
     ]);
     let output = cli(&base)
-        .args(["--format", "json", "skills", "list"])
+        .args(["skills", "list", "--json"])
         .output()
         .unwrap();
     assert!(output.status.success());
     let value: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     let skill = &value["skills"][0];
-    assert_eq!(skill["source"], "o/r");
-    assert_eq!(skill["skillId"], "meeting-notes");
-    assert_eq!(skill["repoPath"], "skills/meeting-notes");
-    assert_eq!(skill["additions"], "Use our template.");
+    for original in registry["skills"].as_array().unwrap().iter().take(1) {
+        for (key, expected) in original.as_object().unwrap() {
+            assert_eq!(&skill[key], expected, "legacy field {key}");
+        }
+    }
+    assert_eq!(value["skills"].as_array().unwrap().len(), 1);
+    assert_eq!(value["sharedCount"], 1);
     assert_eq!(skill["store"], "registry");
     assert_eq!(skill["scope"]["kind"], "all");
     assert_eq!(skill["heldScope"]["kind"], "every");

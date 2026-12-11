@@ -2088,10 +2088,10 @@ mod tests {
             renders.set(renders.get() + 1);
             fixture_skill_renderer(target, skills)
         };
-        auto_share_unreasoned_skills(&f.setup, vec!["private".into()], &render).unwrap();
+        auto_share_unreasoned_skills(&f.setup, vec!["private".into()], render).unwrap();
         let first_sync_renders = renders.get();
         assert!(first_sync_renders > 0);
-        auto_share_unreasoned_skills(&f.setup, vec!["private".into()], &render).unwrap();
+        auto_share_unreasoned_skills(&f.setup, vec!["private".into()], render).unwrap();
         assert_eq!(renders.get(), first_sync_renders, "stable refusal retried");
 
         let manifest = f.setup.load_if_present().unwrap().unwrap();
@@ -2128,7 +2128,7 @@ mod tests {
             renders.set(renders.get() + 1);
             fixture_skill_renderer(target, skills)
         };
-        auto_share_unreasoned_skills(&f.setup, vec!["private".into()], &render).unwrap();
+        auto_share_unreasoned_skills(&f.setup, vec!["private".into()], render).unwrap();
         let first_sync_renders = renders.get();
         assert!(first_sync_renders > 0);
         let reason = f
@@ -2143,7 +2143,7 @@ mod tests {
             reason.as_deref(),
             Some("Wenlan left this skill where it is because another tool has its own copy.")
         );
-        auto_share_unreasoned_skills(&f.setup, vec!["private".into()], &render).unwrap();
+        auto_share_unreasoned_skills(&f.setup, vec!["private".into()], render).unwrap();
         assert_eq!(renders.get(), first_sync_renders);
     }
 
@@ -2162,6 +2162,11 @@ mod tests {
         );
         adopt(&f);
         let mut manifest = f.setup.load_if_present().unwrap().unwrap();
+        assert!(manifest
+            .master
+            .skills
+            .iter()
+            .any(|skill| skill.name == "still-held"));
         manifest.skill_keep_only.insert("codex-only".into());
         manifest
             .skill_share_reasons
@@ -2189,6 +2194,33 @@ mod tests {
                 .map(String::as_str),
             Some("current refusal")
         );
+    }
+
+    #[test]
+    fn ux_skill_45_missing_tool_folder_during_sync_preserves_keep_only() {
+        let f = Fixture::new();
+        write(&f, &[(".codex/skills/codex-only/SKILL.md", SKILL)]);
+        adopt(&f);
+        let mut manifest = f.setup.load_if_present().unwrap().unwrap();
+        assert!(manifest
+            .master
+            .skills
+            .iter()
+            .any(|skill| skill.name == "codex-only"));
+        manifest.skill_keep_only.insert("codex-only".into());
+        f.setup.save(&manifest).unwrap();
+
+        // An older plugin reconciliation moved a skill away from the path
+        // rulesync reads. Its temporary absence is not a change of preference.
+        let source = f.setup.home.join(".codex/skills/codex-only");
+        let aside = f.setup.home.join(".codex/old-plugin-move");
+        fs::rename(&source, &aside).unwrap();
+        f.sync_generated(&[]);
+        clear_stale_skill_share_preferences(&f.setup).unwrap();
+
+        let manifest = f.setup.load_if_present().unwrap().unwrap();
+        assert!(manifest.skill_keep_only.contains("codex-only"));
+        assert_eq!(fs::read_to_string(aside.join("SKILL.md")).unwrap(), SKILL);
     }
 
     #[test]

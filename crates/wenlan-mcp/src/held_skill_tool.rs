@@ -96,12 +96,13 @@ fn share_receipt_notice(receipt: &wenlan_types::held_skills::HeldSkillsAutoShare
         )
     } else {
         format!(
-            "Only reached some tools: {}. {} Run `wenlan rules status` to see which tools have it. Undo in Wenlan or run `wenlan skills undo-share {}` in your own terminal.",
+            "Only reached some tools: {}. {}Run `wenlan skills list --json` to see which tools have it. Undo in Wenlan or run `wenlan skills undo-share {}` in your own terminal.",
             receipt.name,
             receipt
                 .reason
                 .as_deref()
-                .unwrap_or("Check the Skills page for details."),
+                .map(|reason| format!("{reason} "))
+                .unwrap_or_default(),
             receipt.name
         )
     }
@@ -215,7 +216,7 @@ mod tests {
             reason: Some("Codex could not be reached.".into()),
         });
         assert!(notice.contains("Only reached some tools: example."));
-        assert!(notice.contains("Run `wenlan rules status`"));
+        assert!(notice.contains("Codex could not be reached. Run `wenlan skills list --json`"));
         assert!(notice.contains("wenlan skills undo-share example"));
     }
 

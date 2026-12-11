@@ -9,7 +9,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import {
-  LOCAL_SKILL_SOURCE, importLocalSkills, undoSkillShare, dismissSkillShare, setSkillAdditions,
+  LOCAL_SKILL_SOURCE, importLocalSkills, shareSkillAcrossTools, undoSkillShare, dismissSkillShare, setSkillAdditions,
   type HeldSkill, type InstalledSkill, type LocalSkill,
 } from "../../../lib/tauri";
 import { isWebBuild } from "../../../web/runtime";
@@ -218,8 +218,8 @@ function SkillItem({ skill, autoShared, onOpen, waiting, updated, onNote, source
   const detailId = useId();
   const where = placed(skill);
   const names = toolNames(skill);
-  const use = useInAllTools(skill.name, onUsed);
-  const canShare = (skill.shared === undefined || (skill.shared === false && !!skill.onlyToolId)) && !!source && !waiting && skill.store === "personal" && where.kind === "tools" && names.length === 1 && !use.refusedForKey && !use.refusedForSize;
+  const use = useInAllTools(skill.name, onUsed, !!skill.onlyToolId);
+  const canShare = (skill.shared === undefined || (skill.shared === false && !!skill.onlyToolId)) && (!!source || !!skill.onlyToolId) && !waiting && skill.store === "personal" && where.kind === "tools" && names.length === 1 && !use.refusedForKey && !use.refusedForSize;
   const stays = use.refused && /stays where it is: /u.test(use.refused[1]) ? use.refused[1] : undefined;
   return (
     <li className="skills-list-tile" data-skill={skill.name} data-reach={reachOf(skillWhere(skill), names.length > 0)}>
@@ -235,6 +235,7 @@ function SkillItem({ skill, autoShared, onOpen, waiting, updated, onNote, source
       {!waiting && skill.store === "personal" && skill.shared === false && where.kind === "tools" && names.length === 1 && !autoShared &&
         <KeepOnlyAction name={skill.name} tool={skill.onlyTool ?? names[0]} alreadyKept={!!skill.onlyToolId} />}
       {stays && <p className="find-skills-note" role="alert">{stays}</p>}
+      {use.isError && <p className="find-skills-note" role="alert">{t("rulesSetup.skillList.useRefused", { message: refusalText(use.error, t) })}</p>}
       <AutoShareNotice name={skill.name} onlyTool={skill.onlyTool} receipt={autoShared} />
     </li>
   );
@@ -266,10 +267,12 @@ function TileWaiting({ name, item }: { readonly name: string; readonly item: imp
 
 /** The press "Use in all tools" for one skill a tool has: Wenlan copies it to
  *  the other tools, then the lists are read again. */
-export function useInAllTools(skillName: string, onUsed: () => void) {
+export function useInAllTools(skillName: string, onUsed: () => void, keptOnly = false) {
   const client = useQueryClient();
   const use = useMutation({
-    mutationFn: () => importLocalSkills([skillName]),
+    mutationFn: async () => keptOnly
+      ? (await shareSkillAcrossTools(skillName), { imported: [skillName], failed: [] as [string, string][] })
+      : importLocalSkills([skillName]),
     onSuccess: async (outcome) => {
       if (!outcome.imported.length) return;
       onUsed();
@@ -296,9 +299,11 @@ export function useUndoShare(skillName: string) {
   const client = useQueryClient();
   const mutation = useMutation({
     mutationFn: () => undoSkillShare(skillName),
-    onSuccess: () => {
-      void client.invalidateQueries({ queryKey: HELD_SKILLS_KEY });
-      void client.invalidateQueries({ queryKey: LOCAL_SKILLS_KEY });
+    onSuccess: async () => {
+      await Promise.all([
+        client.invalidateQueries({ queryKey: HELD_SKILLS_KEY }),
+        client.invalidateQueries({ queryKey: LOCAL_SKILLS_KEY }),
+      ]);
     },
   });
   return { mutation };
