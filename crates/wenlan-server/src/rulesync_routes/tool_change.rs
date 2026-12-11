@@ -1660,8 +1660,11 @@ mod tests {
         assert!(restored.blocked.is_empty(), "{restored:?}");
     }
 
+    /// The sync itself asks nothing and copies nothing. The automatic share
+    /// that runs after a sync (`auto_share_after_sync_in`) then gives such a
+    /// skill to every tool, with Undo (UX-SKILL-42).
     #[test]
-    fn ux_skill_46_a_skill_added_by_hand_stays_in_its_tool_and_asks_nothing() {
+    fn ux_skill_46_a_skill_added_by_hand_stays_in_its_tool_and_asks_nothing_on_sync() {
         use crate::rulesync_registry as skills;
 
         let f = Fixture::new();
