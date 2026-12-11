@@ -1201,6 +1201,19 @@ Arguments:
 
 - `<MEMBER>`: The member's name, or their id from `wenlan team status --format json`.
 
+#### `wenlan team role`
+
+Make a member an admin of the team, or an ordinary member again, after you type yes. An admin accepts offered changes to the team's rules and locks safety or permission rules, from their own computer.
+
+```text
+wenlan team role [OPTIONS] <MEMBER> <ROLE>
+```
+
+Arguments:
+
+- `<MEMBER>`: The member's name, or their id from `wenlan team status --format json`.
+- `<ROLE>`: `admin`, or `member` to take it back. Possible values: `admin` (An admin of the team), `member` (An ordinary member again).
+
 #### `wenlan team new-key`
 
 Give a member a new invite link; the old one stops working.

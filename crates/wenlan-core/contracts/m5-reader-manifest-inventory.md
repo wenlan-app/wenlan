@@ -726,6 +726,7 @@ load-bearing: the shape gate holds even when this one is bypassed.
 | `POST` | `/api/team/members/{id}/invite` | main | no | not_applicable | `none` | — | receipt only: the member and their new one-time sign-in link, shown once; no page text |
 | `POST` | `/api/team/members/{id}/approve` | main | no | not_applicable | `none` | — | receipt only: the member as the owner's list shows them; no page text |
 | `POST` | `/api/team/members/{id}/compromised` | main | no | not_applicable | `none` | — | receipt only: the member and their new key, shown once; no page text |
+| `PUT` | `/api/team/members/{id}/admin` | main | no | not_applicable | `none` | — | receipt only: the member's name, Spaces and whether they are an admin; no page text |
 | `GET` | `/api/team/members/{id}/keys` | main | no | not_applicable | `none` | — | status only: the names and dates of a member's AI tools, for the owner; never a key, no page text |
 | `DELETE` | `/api/team/members/{id}/keys/{key}` | main | no | not_applicable | `none` | — | receipt only: the member's AI tools left, names and dates; never a key, no page text |
 | `GET` | `/api/team/my-tools` | main | no | not_applicable | `none` | — | status only: this person's AI tools on each team they joined, names and dates; never a key, no page text |

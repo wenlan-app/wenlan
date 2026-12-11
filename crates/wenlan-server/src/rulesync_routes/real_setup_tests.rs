@@ -687,6 +687,7 @@ fn with_team_rules_saying(settings: &Path, rule: &str) -> Vec<String> {
             name: Some("Fixture team".into()),
         }),
         role: TeamRole::Member,
+        admin: false,
         signed_in_with: None,
         accounts: Vec::new(),
     };

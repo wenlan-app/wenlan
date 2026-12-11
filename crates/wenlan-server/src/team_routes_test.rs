@@ -3268,3 +3268,214 @@ async fn me_lists_team_only_library_spaces_apart_from_synced_ones() {
     );
     assert!(me.spaces.iter().all(|space| space.id.is_some()), "{me:?}");
 }
+
+/// The owner manages the team's people from their own computer
+/// (`/team/v1/admin/members…`), after their own Wenlan checked it is them.
+/// The server does those calls on its own file: this Wenlan's
+/// `/api/team/members…` answer only the person at this computer, which the
+/// owner's call is not. Only the owner reaches them: an admin cannot make
+/// anyone an admin, or manage anyone.
+#[tokio::test]
+async fn the_owner_manages_people_and_admins_on_the_server_itself() {
+    let f = fixture();
+    let (_, owner_key) = team::owner_key(&f.state.team_path, "Owner").unwrap();
+    let amy = &f.writer.0.id;
+    let admin_uri = format!("/team/v1/admin/members/{amy}/admin");
+    let on = br#"{"admin":true}"#.to_vec();
+
+    // Nobody but the owner, an admin included, reaches the call.
+    let (status, _) = call(
+        &f.state,
+        Method::PUT,
+        &admin_uri,
+        Some(&f.reader.1),
+        on.clone(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, body) = call(
+        &f.state,
+        Method::PUT,
+        &admin_uri,
+        Some(&owner_key),
+        on.clone(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    let member: TeamMember = serde_json::from_slice(&body).unwrap();
+    assert!(member.admin);
+    let (status, _) = call(
+        &f.state,
+        Method::PUT,
+        &admin_uri,
+        Some(&f.writer.1),
+        on.clone(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "an admin manages nobody");
+    let bo_admin = format!("/team/v1/admin/members/{}/admin", f.reader.0.id);
+    let (status, _) = call(
+        &f.state,
+        Method::PUT,
+        &bo_admin,
+        Some(&f.writer.1),
+        on.clone(),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::FORBIDDEN,
+        "an admin makes nobody an admin"
+    );
+    assert!(
+        !team::member_by_id(&f.state.team_path, &f.reader.0.id)
+            .unwrap()
+            .unwrap()
+            .admin
+    );
+    // Amy's own Wenlan learns it from /me; the server checks it every time.
+    let (status, body) = call(
+        &f.state,
+        Method::GET,
+        "/team/v1/me",
+        Some(&f.writer.1),
+        vec![],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let me: wenlan_types::team::TeamMe = serde_json::from_slice(&body).unwrap();
+    assert!(me.admin);
+    // The owner is never made an admin; the answer says why.
+    let owner_id = team::read_team(&f.state.team_path)
+        .unwrap()
+        .members
+        .into_iter()
+        .find(|member| member.role == TeamRole::Owner)
+        .unwrap()
+        .id;
+    let (status, body) = call(
+        &f.state,
+        Method::PUT,
+        &format!("/team/v1/admin/members/{owner_id}/admin"),
+        Some(&owner_key),
+        on.clone(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        String::from_utf8_lossy(&body),
+        "Owner owns the team already."
+    );
+
+    // The other member calls are served here too, never passed on (this
+    // Wenlan is not running in the test, so a passed call would be 502).
+    let (status, body) = call(
+        &f.state,
+        Method::POST,
+        "/team/v1/admin/members",
+        Some(&owner_key),
+        br#"{"name":"Dee","url":"http://100.64.1.2:7879"}"#.to_vec(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    let added: wenlan_types::team::TeamMemberKey = serde_json::from_slice(&body).unwrap();
+    assert!(added
+        .join_code
+        .as_deref()
+        .is_some_and(|code| code.starts_with("http://100.64.1.2:7879")));
+    let dee = added.member.id.clone();
+    let (status, body) = call(
+        &f.state,
+        Method::PUT,
+        &format!("/team/v1/admin/members/{dee}"),
+        Some(&owner_key),
+        br#"{"name":"Dee Lee"}"#.to_vec(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        serde_json::from_slice::<TeamMember>(&body).unwrap().name,
+        "Dee Lee"
+    );
+    // A link that cannot be made leaves the old key working.
+    let (status, _) = call(
+        &f.state,
+        Method::POST,
+        &format!("/team/v1/admin/members/{dee}/key?url=not-a-url"),
+        Some(&owner_key),
+        vec![],
+    )
+    .await;
+    assert!(status.is_client_error(), "{status}");
+    assert!(team::authenticate(&f.state.team_path, &added.key)
+        .unwrap()
+        .is_some());
+    // A stolen account's credentials end whatever the address: the key comes
+    // without a link.
+    let (_, tool) = team::issue_tool_key(&f.state.team_path, &dee, "Cursor").unwrap();
+    let (status, body) = call(
+        &f.state,
+        Method::POST,
+        &format!("/team/v1/admin/members/{dee}/compromised?url=not-a-url"),
+        Some(&owner_key),
+        vec![],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    let reset: wenlan_types::team::TeamMemberKey = serde_json::from_slice(&body).unwrap();
+    assert!(reset.join_code.is_none());
+    assert!(team::authenticate(&f.state.team_path, &added.key)
+        .unwrap()
+        .is_none());
+    assert!(team::authenticate(&f.state.team_path, &tool)
+        .unwrap()
+        .is_none());
+    let added = reset;
+    let (status, body) = call(
+        &f.state,
+        Method::POST,
+        &format!("/team/v1/admin/members/{dee}/key?url=http%3A%2F%2F100.64.1.2%3A7879"),
+        Some(&owner_key),
+        vec![],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let renewed: wenlan_types::team::TeamMemberKey = serde_json::from_slice(&body).unwrap();
+    assert!(team::authenticate(&f.state.team_path, &added.key)
+        .unwrap()
+        .is_none());
+    assert!(team::authenticate(&f.state.team_path, &renewed.key)
+        .unwrap()
+        .is_some());
+    let (status, _) = call(
+        &f.state,
+        Method::DELETE,
+        &format!("/team/v1/admin/members/{dee}"),
+        Some(&owner_key),
+        vec![],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(team::authenticate(&f.state.team_path, &renewed.key)
+        .unwrap()
+        .is_none());
+    // An admin removed is an admin no more.
+    let (status, _) = call(
+        &f.state,
+        Method::DELETE,
+        &format!("/team/v1/admin/members/{amy}"),
+        Some(&owner_key),
+        vec![],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = call(
+        &f.state,
+        Method::GET,
+        "/team/v1/me",
+        Some(&f.writer.1),
+        vec![],
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+}

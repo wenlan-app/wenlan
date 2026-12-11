@@ -78,6 +78,10 @@ pub struct TeamMember {
     pub removed_at: Option<String>,
     #[serde(default, skip_serializing_if = "TeamRole::is_member")]
     pub role: TeamRole,
+    /// The owner made them an admin of the team. Left out when not (and by
+    /// an older server, whose admins are ordinary members there).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub admin: bool,
     /// How they sign in, for the owner's list. Left out when all they have
     /// is a key (and by an older server).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -197,10 +201,22 @@ pub struct TeamMembershipInfo {
     /// This person owns the team and manages it from this computer.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub owner: bool,
+    /// The team's owner made this person an admin, as the server last said
+    /// (`TeamMe::admin`). The server checks it again on every admin call.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub admin: bool,
     /// Team-only library Spaces open to this person, as the server last
     /// said (`TeamMe::library_spaces`). Not synced here.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub library_spaces: Vec<TeamSpaceAccess>,
+}
+
+/// Body of `PUT /api/team/members/{id}/admin` (and the team server's
+/// `PUT /team/v1/admin/members/{id}/admin`): the owner makes a member an
+/// admin of the team, or an ordinary member again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TeamAdminRequest {
+    pub admin: bool,
 }
 
 /// Body of `POST /api/team/members`.
@@ -364,6 +380,10 @@ pub struct TeamMe {
     pub team: Option<TeamInfo>,
     #[serde(default, skip_serializing_if = "TeamRole::is_member")]
     pub role: TeamRole,
+    /// The owner made this member an admin of the team. Left out when not
+    /// (and by an older server, which has no admins).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub admin: bool,
     /// How this request signed in. Left out by an older server.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub signed_in_with: Option<TeamSignedInWith>,

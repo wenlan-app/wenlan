@@ -646,6 +646,9 @@ const NON_SENSITIVE_PATHS: &[&str] = &[
     // masked emails only. No page text.
     "/api/team/invites", "/api/team/members/{id}/invite",
     "/api/team/members/{id}/approve", "/api/team/members/{id}/compromised",
+    // Making a member an admin of the team, or an ordinary member again:
+    // answers the member's name, Spaces and role. Never a key, no page text.
+    "/api/team/members/{id}/admin",
     // A member's AI tools, by name and date, for the owner and for this
     // person on the teams they joined; removing one. Never a key.
     "/api/team/members/{id}/keys", "/api/team/members/{id}/keys/{key}",
