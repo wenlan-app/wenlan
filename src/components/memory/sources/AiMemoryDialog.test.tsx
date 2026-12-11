@@ -178,6 +178,13 @@ describe("AiMemoryDialog", () => {
     expect(await screen.findByText("Claude Code keeps 4 memories, Codex keeps 1 memory")).toBeInTheDocument();
   });
 
+  it("UX-MEM-9 writes large counts the way the person reads numbers", async () => {
+    vi.mocked(tauri.getAiMemoryImport).mockResolvedValue({ ...following([{ tool: "codex", memories: 1234 }]), found: [{ tool: "claude-code", memories: 1665 }, { tool: "codex", memories: 2482 }] });
+    renderDialog();
+    expect(await screen.findByText("Claude Code keeps 1,665 memories, Codex keeps 2,482 memories")).toBeInTheDocument();
+    expect(screen.getByText("Codex: 1,234 brought in")).toBeInTheDocument();
+  });
+
   it("UX-MEM-9 with a model set up, waiting memories still keep their tool from looking read, with no setup step", async () => {
     const waiting = following([]);
     waiting.import!.waiting_by_tool = [{ tool: "codex", memories: 1 }];

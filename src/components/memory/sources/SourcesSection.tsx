@@ -289,7 +289,7 @@ export default function SourcesSection({ onQuickChats }: { onQuickChats?: () => 
                   >
                     {aiMemory.data?.reading
                       ? t("sourceAccess.aiMemoryRowReading", { tools: aiTools })
-                      : t("sourceAccess.aiMemoryRowBroughtIn", { tools: aiTools, count: aiBroughtIn, n: aiBroughtIn.toLocaleString() })}
+                      : t("sourceAccess.aiMemoryRowBroughtIn", { tools: aiTools, count: aiBroughtIn })}
                   </p>
                 </div>
                 <div className="flex items-center gap-2 ml-3">
