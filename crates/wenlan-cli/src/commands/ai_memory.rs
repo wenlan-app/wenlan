@@ -373,7 +373,7 @@ pub fn status_line(status: &AiMemoryImportStatus, held: Option<usize>) -> String
     let state = if status.ready {
         "on"
     } else {
-        "waiting for background AI"
+        "on · waiting for background AI"
     };
     // What is in Wenlan now from the tools still followed, as the app's
     // Sources row counts it.
@@ -713,7 +713,7 @@ mod tests {
         status.ready = false;
         assert_eq!(
             status_line(&status, None),
-            "What your AI tools remember: waiting for background AI · 14 brought in"
+            "What your AI tools remember: on · waiting for background AI · 14 brought in"
         );
     }
 
