@@ -33,10 +33,6 @@
 set -euo pipefail
 
 REPO="$(cd "$(dirname "$0")/.." && pwd -P)"
-# Settings that send AI tools' folders somewhere other than HOME: left set, the
-# scratch setups would read and write the real folders they name.
-unset XDG_CONFIG_HOME XDG_DATA_HOME XDG_STATE_HOME XDG_CACHE_HOME COPILOT_HOME \
-  CLAUDE_CONFIG_DIR CODEX_HOME GEMINI_HOME CURSOR_HOME
 FRESH=0; YOURS=0; BIN=""; OUT=""; EMBED=""; PUBLISH=0; SHA=""
 while (($#)); do
   case "$1" in
@@ -83,7 +79,13 @@ remove_setup() {
 }
 
 # Runs the journeys against one prepared setup directory.
-check_setup() {
+# Runs in a subshell: settings that send AI tools' folders somewhere other than
+# HOME are dropped for the scratch setup only (left set, it would read and write
+# the real folders they name), while the copy step and the publish step still
+# see them and so find the person's real library.
+check_setup() (
+  unset XDG_CONFIG_HOME XDG_DATA_HOME XDG_STATE_HOME XDG_CACHE_HOME COPILOT_HOME \
+    CLAUDE_CONFIG_DIR CODEX_HOME GEMINI_HOME CURSOR_HOME
   local name="$1" dir="$2" port="$3"
   if ! WENLAN_BIN_DIR="$BIN" bash "$REPO/scripts/real-data-daemon.sh" "$dir" --port "$port" >>"$LOGF" 2>&1; then
     log "$name: the scratch daemon did not start; see $LOGF"
@@ -95,7 +97,7 @@ check_setup() {
       || { log "fresh: wenlan setup failed; see $LOGF"; return 1; }
   fi
   python3 "$REPO/scripts/product_check.py" run --env "$dir/scratch.env" --setup "$name" --out "$OUT" 2>&1 | tee -a "$LOGF" >&2
-}
+)
 
 if ((FRESH)); then
   EXPECT="fresh"
