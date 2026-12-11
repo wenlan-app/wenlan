@@ -294,6 +294,21 @@ async fn team_rule_lock_on_the_team_server() {
     );
     let (status, _) = review_decide(&h, &Caller::Key(&bo.key), &removal, false).await;
     assert_eq!(status, StatusCode::OK);
+    // So is one that repeats the heading: no one group would be locked.
+    let (_, offered) = offer(
+        &h,
+        &Caller::Key(&amy.key),
+        "everyone",
+        Some(&head),
+        &format!("{LOCKED_TEXT}\n## Never push to main\n- Unless it is a hotfix.\n"),
+    )
+    .await;
+    let repeat = offered["id"].as_str().unwrap().to_string();
+    let (status, refused) = review_decide(&h, &Caller::Key(&bo.key), &repeat, true).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{refused}");
+    assert_eq!(refused["error"], team_lock::LOCKED_RULE_REMOVED);
+    let (status, _) = review_decide(&h, &Caller::Key(&bo.key), &repeat, false).await;
+    assert_eq!(status, StatusCode::OK);
     let (status, code, _) = coded(h.unshare(rulesync_team::SPACE, HEADING).unwrap_err());
     assert_eq!(
         (status, code.as_str()),
@@ -337,6 +352,21 @@ async fn team_rule_lock_on_the_team_server() {
         member_rules(&h, Some(&amy.key), None).await.status(),
         StatusCode::SERVICE_UNAVAILABLE
     );
+    // A lock whose rule is no longer on the page (an older server took it
+    // off) is not sent, and blocks no other change.
+    let mut orphaned: serde_json::Value = serde_json::from_slice(&kept).unwrap();
+    let mut gone = orphaned["locks"][0].clone();
+    gone["heading"] = "Gone rule".into();
+    orphaned["locks"].as_array_mut().unwrap().push(gone);
+    std::fs::write(locks_file(&h), orphaned.to_string()).unwrap();
+    assert_eq!(everyone(&read_rules(&h, &amy.key).await).locked.len(), 1);
+    let base = revision_of(&read_rules(&h, &amy.key).await, rulesync_team::SPACE);
+    let more = format!("{changed}\n## Review\n- Read the diff twice.\n");
+    let (_, offered) = offer(&h, &Caller::Key(&amy.key), "everyone", Some(&base), &more).await;
+    let more_id = offered["id"].as_str().unwrap().to_string();
+    let (status, decided) = review_decide(&h, &Caller::Key(&bo.key), &more_id, true).await;
+    assert_eq!(status, StatusCode::OK, "{decided}");
+    let edited = read_rules(&h, &amy.key).await;
     std::fs::write(locks_file(&h), &kept).unwrap();
 
     // Any governor who may read the page takes it off: here the owner.

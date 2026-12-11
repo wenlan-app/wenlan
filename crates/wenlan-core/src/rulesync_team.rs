@@ -61,7 +61,8 @@ pub enum ReviewError {
     #[error("this Space has no hosted Rules master")]
     NotConfigured,
     /// The change would take a locked rule group (by its heading) off the
-    /// page: it is unlocked first.
+    /// page, or repeat its heading so no one group is locked: it is
+    /// unlocked first.
     #[error("This change takes out the locked rule \"{0}\". Unlock it first, then accept.")]
     LockedRuleRemoved(String),
     #[error(transparent)]
@@ -1673,7 +1674,7 @@ fn decide_locked(
         check_markdown(&proposal.page.body)?;
         // A locked rule stays on the page until it is unlocked; its text
         // may change.
-        if let Some(heading) = locks::removed_lock(hosted, &proposal.page.body)? {
+        if let Some(heading) = locks::removed_lock(hosted, &head.page.body, &proposal.page.body)? {
             return Err(ReviewError::LockedRuleRemoved(heading));
         }
         (
@@ -3257,7 +3258,7 @@ fn change_group(
         changed_page(body, heading, share).map_err(|refusal| refused(refusal, heading, space))?;
     // Checked before anything is written, so a refusal leaves no change
     // waiting behind it.
-    if let Some(locked) = locks::removed_lock(&hosted, &next)? {
+    if let Some(locked) = locks::removed_lock(&hosted, body, &next)? {
         return Err(refused(ShareRefusal::Locked, &locked, space));
     }
     let proposal = write_proposal(

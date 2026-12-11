@@ -544,6 +544,11 @@ pub async fn lock_elsewhere(
 ) -> Result<wenlan_types::team::TeamRuleLockAnswer, WenlanError> {
     let chosen = governed_team(settings_path, team)?
         .ok_or_else(|| WenlanError::NotFound(team_choice::NO_SUCH_TEAM.into()))?;
+    // The receipt names what was asked, never what a server says it was.
+    let (space, heading) = match &change {
+        LockChange::Lock(request) => (request.space.clone(), request.heading.clone()),
+        LockChange::Unlock(request) => (request.space.clone(), request.heading.clone()),
+    };
     // The team's name stays on this computer.
     let reply = match change {
         LockChange::Lock(mut request) => {
@@ -565,6 +570,8 @@ pub async fn lock_elsewhere(
             answer.note = answer
                 .note
                 .filter(|note| note == wenlan_types::team::team_lock::OLDER_MEMBERS);
+            answer.space = space;
+            answer.heading = heading;
             answer.team = chosen.name;
             Ok(answer)
         }

@@ -1628,6 +1628,7 @@ pub mod team_review {
             NOT_ACCEPTABLE,
             PAGE_UNREADABLE,
             LOCKED_RULE_REMOVED,
+            super::team_lock::LOCKS_UNREADABLE,
         ]
         .contains(&reason)
     }

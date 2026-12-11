@@ -139,11 +139,16 @@ pub(super) fn read_locks(path: &Path) -> Result<Vec<Stored>, LockRefusal> {
         log::warn!("[rulesync-team] the team's locks file is damaged: {error}");
         LockRefusal::LocksUnreadable
     })?;
+    // Only the file's shape is checked here: the key-like check may grow
+    // stricter in a later release, and a lock taken before must still read.
     if file.locks.iter().any(|lock| {
         lock.page.is_empty()
             || lock.by.is_empty()
             || lock.at.is_empty()
-            || heading_refusal(&lock.heading).is_some()
+            || matches!(
+                heading_refusal(&lock.heading),
+                Some(LockRefusal::NoHeading | LockRefusal::HeadingTooLong)
+            )
     }) {
         log::warn!("[rulesync-team] the team's locks file holds a lock Wenlan never writes");
         return Err(LockRefusal::LocksUnreadable);
@@ -213,11 +218,14 @@ fn groups_under(body: &str, heading: &str) -> usize {
         .count()
 }
 
-/// The first lock on `hosted`'s page whose group `body` no longer has:
-/// `body` would take a locked rule off the page. The caller holds the
+/// The first lock in force on `hosted`'s page (its group stands once on
+/// the approved text `head`) that the new text `body` would end: the group
+/// is gone, or stands more than once so no one group is locked. A lock
+/// whose group is not on `head` already ends nothing. The caller holds the
 /// page's lock. A locks file that cannot be read refuses every change.
 pub(super) fn removed_lock(
     hosted: &HostedRules,
+    head: &str,
     body: &str,
 ) -> Result<Option<String>, ReviewError> {
     let locks = read_locks(&hosted.locks).map_err(|refusal| {
@@ -227,7 +235,8 @@ pub(super) fn removed_lock(
     Ok(locks
         .into_iter()
         .filter(|lock| lock.page == page)
-        .find(|lock| groups_under(body, &lock.heading) == 0)
+        .filter(|lock| groups_under(head, &lock.heading) == 1)
+        .find(|lock| groups_under(body, &lock.heading) != 1)
         .map(|lock| lock.heading))
 }
 

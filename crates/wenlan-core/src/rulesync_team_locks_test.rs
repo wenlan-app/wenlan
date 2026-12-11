@@ -39,6 +39,11 @@ fn locks_are_written_whole_and_read_back() {
     assert_eq!(names, vec![std::ffi::OsString::from(LOCKS_FILE)]);
     write_locks(&path, &[]).unwrap();
     assert_eq!(read_locks(&path), Ok(Vec::new()));
+    // The key-like check is made when a lock is taken, not on each read: a
+    // stricter check later never makes the whole file unreadable.
+    let kept = vec![stored(SPACE, "ghp_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")];
+    write_locks(&path, &kept).unwrap();
+    assert_eq!(read_locks(&path), Ok(kept));
 }
 
 /// A damaged file, an unknown reason or a lock no release writes is
