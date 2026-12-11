@@ -1122,6 +1122,16 @@ pub struct TeamRulesReceivedSkill {
     /// when it is not; `None` when nothing holds it back.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub held: Option<TeamSkillHeld>,
+    /// What the skill says it does: its SKILL.md description, when it
+    /// has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    /// Its SKILL.md text, for the person to read the team's skill.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    /// When the team's owner shared this version.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approved_at: Option<String>,
     /// The repository a team Space's skill goes to. Not sent: the daemon
     /// uses it to match what each copy of that repository here did.
     #[serde(skip)]

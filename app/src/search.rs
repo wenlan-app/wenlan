@@ -4147,6 +4147,49 @@ pub async fn team_rules_unshare(
         .await
 }
 
+/// The skills the owner shares with the team this computer hosts.
+#[tauri::command]
+pub async fn team_skills_shared(
+    state: tauri::State<'_, State>,
+) -> Result<wenlan_types::team::TeamSkillsShared, String> {
+    daemon_client(&state).await.team_skills_shared().await
+}
+
+/// Shares one of the person's skills with the team, Everywhere or in one
+/// team Space; again, it sends their current copy.
+#[tauri::command]
+pub async fn team_skills_share(
+    state: tauri::State<'_, State>,
+    name: String,
+    space: String,
+) -> Result<wenlan_types::team::TeamSkillShareAnswer, String> {
+    daemon_client(&state)
+        .await
+        .team_skills_share(
+            "share",
+            &wenlan_types::team::TeamSkillShareRequest {
+                name,
+                space: Some(space),
+            },
+        )
+        .await
+}
+
+/// Stops sharing one skill with the team.
+#[tauri::command]
+pub async fn team_skills_unshare(
+    state: tauri::State<'_, State>,
+    name: String,
+) -> Result<wenlan_types::team::TeamSkillShareAnswer, String> {
+    daemon_client(&state)
+        .await
+        .team_skills_share(
+            "unshare",
+            &wenlan_types::team::TeamSkillShareRequest { name, space: None },
+        )
+        .await
+}
+
 /// Lists the team-library Spaces available to the person choosing a publish
 /// destination. This is a read, but it remains person-only because the local
 /// daemon must not expose the host library to an AI caller.

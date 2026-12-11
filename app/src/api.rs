@@ -1222,6 +1222,19 @@ impl WenlanClient {
             .await
     }
 
+    pub async fn team_skills_shared(&self) -> Result<wenlan_types::team::TeamSkillsShared, String> {
+        self.get_json_as_person("/api/team/skills/shared").await
+    }
+
+    pub async fn team_skills_share(
+        &self,
+        action: &str,
+        request: &wenlan_types::team::TeamSkillShareRequest,
+    ) -> Result<wenlan_types::team::TeamSkillShareAnswer, String> {
+        self.post_json_as_person(&format!("/api/team/skills/{action}"), request)
+            .await
+    }
+
     pub async fn team_library_spaces(
         &self,
     ) -> Result<Vec<wenlan_types::team_library::TeamGroup>, String> {

@@ -1995,8 +1995,15 @@ pub fn scan_local(root: &Path, tool_dirs: &[PathBuf]) -> Vec<LocalSkill> {
 
 /// The opt-in writer's scan reads only source folders under the selected
 /// AI-tool home. This also keeps a scratch scan from following links into the
-/// person's usual setup.
-pub fn scan_local_in_home(root: &Path, tool_dirs: &[PathBuf], home: &Path) -> Vec<LocalSkill> {
+/// person's usual setup. A folder `leave_out` names (as found, before any
+/// link is resolved) is not the person's and is not listed, nor does it hide
+/// a same-named skill in a later tool.
+pub fn scan_local_in_home(
+    root: &Path,
+    tool_dirs: &[PathBuf],
+    home: &Path,
+    leave_out: impl Fn(&Path) -> bool,
+) -> Vec<LocalSkill> {
     if !std::fs::symlink_metadata(home).is_ok_and(|meta| meta.is_dir()) {
         return Vec::new();
     }
@@ -2011,7 +2018,8 @@ pub fn scan_local_in_home(root: &Path, tool_dirs: &[PathBuf], home: &Path) -> Ve
         .cloned()
         .collect();
     scan_local_where(root, &tool_dirs, |dir| {
-        under_home(dir)
+        !leave_out(dir)
+            && under_home(dir)
             && std::fs::symlink_metadata(dir.join("SKILL.md")).is_ok_and(|m| m.is_file())
     })
 }

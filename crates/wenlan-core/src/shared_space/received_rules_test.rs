@@ -711,6 +711,17 @@ fn received_skills_follow_the_switch_and_key_like_ones_are_kept_out() {
     assert_eq!(team.skills.len(), most + 2, "{team:?}");
     assert!(team.skills.iter().any(|skill| skill.name == "review"
         && matches!(&skill.place, TeamRulesPlace::Project { space, .. } if space == "Roadmap")));
+    // The listing carries what the web tile and tab show (UX-SKILL-SHARE-3).
+    let review = team
+        .skills
+        .iter()
+        .find(|skill| skill.name == "review")
+        .unwrap();
+    assert_eq!(review.description.as_deref(), Some("A step"));
+    assert!(review
+        .text
+        .as_deref()
+        .is_some_and(|text| text.starts_with("---\nname: review\n")));
     let mut reasons: Vec<_> = team
         .refused_skills
         .iter()

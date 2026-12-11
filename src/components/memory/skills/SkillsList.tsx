@@ -23,6 +23,9 @@ import { useTileListState } from "./tileListMemory";
 import { toolList } from "./rulesSetupText";
 import { dropAnswered, readHealth, refreshRulesSetup, useRulesSetupReview } from "./useRulesSetup";
 import { isSkillItem } from "./RulesNeedYou";
+import { RefusedSkillLines, TeamSkillTile, teamSkillChip, teamSkillMatches, type TeamSkillEntry } from "./TeamSkills";
+import { ReceivedStateLines } from "./RulesStoreList";
+import type { TeamRulesReceived, TeamSkillsSharedRow } from "../../../lib/tauri";
 import { reviewItemTitle } from "./RulesSetupReviews";
 import { TileRemoved, TileUpdate, useRemovedNote } from "./SkillsNeedYou";
 import "./findSkills.css";
@@ -90,7 +93,7 @@ const toolsOf = (skill: HeldSkill) => {
   return [...seen.values()];
 };
 
-export function SkillsList({ onOpen, held, local = [], shareable = [], canUse = true, toolIds: knownTools = [], after, reviewEnabled = true, listState }: {
+export function SkillsList({ onOpen, held, local = [], shareable = [], canUse = true, toolIds: knownTools = [], after, reviewEnabled = true, listState, team }: {
   /** Open a held skill as a tab. */
   readonly onOpen: (name: string) => void;
   readonly held: readonly HeldSkill[];
@@ -108,6 +111,10 @@ export function SkillsList({ onOpen, held, local = [], shareable = [], canUse = 
   readonly reviewEnabled?: boolean;
   /** The filters and search, when the page also narrows the cards above the list with them. */
   readonly listState?: ReturnType<typeof useTileListState>;
+  /** Team skills (UX-SKILL-SHARE-3): the owner's shared ones, by name, for
+   *  their chip; and the team tiles after the person's own (received, or
+   *  shared and no longer held), under All only and outside the counts. */
+  readonly team?: { readonly name?: string; readonly shared?: readonly TeamSkillsSharedRow[]; readonly tiles: readonly TeamSkillEntry[]; readonly received?: TeamRulesReceived };
 }) {
   const { t, i18n } = useTranslation();
   const ownState = useTileListState("skills");
@@ -166,6 +173,10 @@ export function SkillsList({ onOpen, held, local = [], shareable = [], canUse = 
     .filter((entry) => matchesQuery(query, entry.skill.name, entry.skill.description));
   // A card above the tiles that the search found (a new skill has no tile yet) means something matched,
   // unless a chip emptied the tiles: then the line stays, with its Clear search.
+  // Team tiles show under All only, after the person's own, and the search reads them too.
+  const teamTiles = !shownFilter && shownPlace.kind === "all" ? (team?.tiles ?? []).filter((entry) => teamSkillMatches(query, entry)) : [];
+  const shownTeams = new Set(teamTiles.flatMap((entry) => entry.received ? [entry.received.team.url] : []));
+  const sharedRow = (name: string) => team?.shared?.find((row) => row.name === name && !row.not_held);
   const describe = (name: string) => held.find((skill) => skill.name === name)?.description ?? local.find((skill) => skill.name === name)?.description;
   const cardMatches = !!query.trim() && !shownFilter && shownPlace.kind === "all" && !!data && data.items.some((item) => isSkillItem(item) && reviewItemMatches(query, reviewItemTitle(t, item, data), item, describe));
   const openTile = (name: string) => onOpen(name);
@@ -179,17 +190,23 @@ export function SkillsList({ onOpen, held, local = [], shareable = [], canUse = 
       {removedLines.map((line) => <TileRemoved key={line.id} name={line.name} undoId={line.undoId} kept={line.kept} folders={line.folders} undoUnavailable={line.undoUnavailable} recoveryPending={!!line.recoveryPending} onNote={setNote} />)}
       {note && <p className="rules-setup-note" role={note.failed ? "alert" : "status"}>{note.message}</p>}
       <TileSearch value={query} onChange={setQuery} label={t("rulesSetup.skillList.search")} />
-      <ToolFilterChips all={entries.length} active={shownFilter} onChange={setFilter} label={t("rulesSetup.where.placeLabel")} toolsLabel={t("rulesSetup.skillList.filterLabel")}
+      {/* With only team tiles, the chips would all read 0: they are left out, as on Rules. */}
+      {(entries.length > 0 || !team?.tiles.length) && <ToolFilterChips all={entries.length} active={shownFilter} onChange={setFilter} label={t("rulesSetup.where.placeLabel")} toolsLabel={t("rulesSetup.skillList.filterLabel")}
         everywhere={entries.filter((entry) => whereOf(entry) === null).length} some={entries.filter(someOf).length} place={shownPlace} onPlace={setPlace}
         spaces={spaceNames.map((name) => ({ name, count: entries.filter((entry) => whereOf(entry) === name).length }))}
-        tools={tools.map(([name, id]) => ({ name, id, count: entries.filter(has(name)).length }))} />
+        tools={tools.map(([name, id]) => ({ name, id, count: entries.filter(has(name)).length }))} />}
+      {/* Over the tiles, as on Rules: what holds the team's skills back here. */}
+      {team?.received && shownTeams.size > 0 && <ReceivedStateLines received={team.received} teams={shownTeams} kind="skills" />}
       <ul className="skills-list-tiles" data-place={shownPlace.kind}>
         {visible.map((entry) => entry.kind === "held"
-          ? <SkillItem key={`held-${entry.skill.name}`} skill={entry.skill} onOpen={() => openTile(entry.skill.name)} waiting={waiting(entry.skill.name)} updated={updated(entry.skill.name)} onNote={setNote}
+          ? <SkillItem key={`held-${entry.skill.name}`} skill={entry.skill} teamChip={sharedRow(entry.skill.name) ? teamSkillChip(t, team?.name, sharedRow(entry.skill.name)!.space) : undefined}
+            changedSinceShared={!!sharedRow(entry.skill.name)?.changed_since_shared} onOpen={() => openTile(entry.skill.name)} waiting={waiting(entry.skill.name)} updated={updated(entry.skill.name)} onNote={setNote}
             source={canUse ? shareable.find((skill) => skill.name === entry.skill.name && !skill.tooLarge) : undefined} onUsed={() => setUsed((names) => [...names, entry.skill.name])} />
           : <LocalSkillItem key={`local-${entry.skill.name}-${entry.skill.tool ?? ""}`} skill={entry.skill} onOpen={() => openTile(entry.skill.name)} waiting={waiting(entry.skill.name)} canUse={canUse} onUsed={() => setUsed((names) => [...names, entry.skill.name])} />)}
+        {teamTiles.map((entry) => <TeamSkillTile key={entry.key} entry={entry} onOpen={() => openTile(entry.key)} />)}
       </ul>
-      {visible.length === 0 && entries.length > 0 && !cardMatches && <p className="skills-list-none" role="status">{query.trim() ? t("rulesSetup.skillList.searchNone", { query: query.trim() }) : t("rulesSetup.where.none")}{query.trim() && <> <button type="button" className="rules-need-link" onClick={() => setQuery("")}>{t("rulesSetup.where.clearSearch")}</button></>}</p>}
+      {team?.received && !shownFilter && shownPlace.kind === "all" && !query.trim() && <RefusedSkillLines received={team.received} />}
+      {visible.length === 0 && teamTiles.length === 0 && entries.length > 0 && !cardMatches && <p className="skills-list-none" role="status">{query.trim() ? t("rulesSetup.skillList.searchNone", { query: query.trim() }) : t("rulesSetup.where.none")}{query.trim() && <> <button type="button" className="rules-need-link" onClick={() => setQuery("")}>{t("rulesSetup.where.clearSearch")}</button></>}</p>}
       {after}
     </section>
       {!shownFilter && shownPlace.kind === "all" && !query.trim() && otherUpdates.length > 0 && <ul className="skills-list-tiles skills-other-updates" aria-label={t("rulesSetup.skillList.otherUpdates")}>
@@ -202,8 +219,10 @@ export function SkillsList({ onOpen, held, local = [], shareable = [], canUse = 
   );
 }
 
-function SkillItem({ skill, onOpen, waiting, updated, onNote, source, onUsed }: {
+function SkillItem({ skill, onOpen, waiting, updated, onNote, source, onUsed, teamChip, changedSinceShared }: {
   readonly skill: HeldSkill; readonly onOpen: () => void;
+  /** Shared with the team this computer hosts: "Team: Acme · Everywhere". */
+  readonly teamChip?: string; readonly changedSinceShared?: boolean;
   /** The skill's own folder in its one tool, when Wenlan can copy it to the rest. */
   readonly source?: LocalSkill; readonly onUsed: () => void;
   readonly waiting?: import("../../../lib/tauri").RulesReviewItem; readonly updated?: import("./SkillsNeedYou").DoneLine;
@@ -226,7 +245,9 @@ function SkillItem({ skill, onOpen, waiting, updated, onNote, source, onUsed }: 
         aria-label={t("rulesSetup.skillList.open", { name: skill.name })} aria-describedby={`${skill.description ? `${detailId}-description ` : ""}${detailId}-tag`} onClick={onOpen}>
         <span className="skills-tile-title" title={skill.name}>{skill.name}</span>
         {skill.description && <span id={`${detailId}-description`} className="skills-tile-description" title={skill.description}>{skill.description}</span>}
-        <span id={`${detailId}-tag`} className="skills-tile-tags"><SkillTags skill={skill} tile /></span>
+        <span id={`${detailId}-tag`} className="skills-tile-tags"><SkillTags skill={skill} tile />
+          {teamChip && <span className="skills-tile-tag" data-team>{teamChip}</span>}
+          {teamChip && changedSinceShared && <span className="skills-tile-tag">{t("rulesSetup.store.teamSkill.changedTag")}</span>}</span>
       </button>
       {canShare && <button type="button" className="find-skills-link-button skills-list-use" disabled={use.isPending}
         aria-label={t("rulesSetup.skillList.useInAllToolsNamed", { name: skill.name })} onClick={() => use.mutate()}>

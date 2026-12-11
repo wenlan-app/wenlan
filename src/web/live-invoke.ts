@@ -722,6 +722,9 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
   team_rules_proposals: () => post("/api/team/rules/proposals", {}, AS_PERSON),
   team_rules_decide: (a) => post(`/api/team/rules/proposals/${enc(String(a.id))}/decision`, { accept: a.accept === true }, AS_PERSON),
   team_rules_everywhere: (a) => http("PUT", "/api/team/rules/everywhere", { team: a.team, on: a.on }, AS_PERSON),
+  team_skills_shared: () => get("/api/team/skills/shared", AS_PERSON),
+  team_skills_share: (a) => post("/api/team/skills/share", { name: a.name, space: a.space }, AS_PERSON),
+  team_skills_unshare: (a) => post("/api/team/skills/unshare", { name: a.name }, AS_PERSON),
   team_memberships: () => get("/api/team/membership", AS_PERSON),
   team_library_spaces: () => teamRequest("spaces", get("/api/team/library/spaces", AS_PERSON)),
   team_library_sent: (a) => teamRequest(

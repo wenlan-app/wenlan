@@ -267,21 +267,24 @@ export function receivedNameClashes(received: TeamRulesReceived | undefined, tea
 /** The terminal command that turns tool sync on (`wenlan rules on`). */
 export const TOOL_SYNC_ON_COMMAND = "wenlan rules on";
 
-/** The plain lines over received team rules (UX-RULE-SHARE-3): tool sync is
- *  off, with the command that turns it on as text (nothing here turns it on),
- *  and each team whose server could not be reached, with how old its rules
- *  are. `teams` names the teams (by address) whose rules show. */
-export function ReceivedStateLines({ received, teams }: { readonly received: TeamRulesReceived; readonly teams: ReadonlySet<string> }) {
+/** The plain lines over received team rules (UX-RULE-SHARE-3), or over
+ *  received team skills on the Skills page (`kind="skills"`,
+ *  UX-SKILL-SHARE-3): tool sync is off, with the command that turns it on as
+ *  text (nothing here turns it on), and each team whose server could not be
+ *  reached, with how old what it sent is. `teams` names the teams (by
+ *  address) whose tiles show. */
+export function ReceivedStateLines({ received, teams, kind = "rules" }: { readonly received: TeamRulesReceived; readonly teams: ReadonlySet<string>; readonly kind?: "rules" | "skills" }) {
   const { t, i18n } = useTranslation();
   const unreachable = received.teams.filter((team) => teams.has(team.url) && !team.reachable);
+  const words = kind === "skills" ? "rulesSetup.store.teamSkill" : "rulesSetup.store.teamReceived";
   return <>
-    {received.tool_sync_off && <CommandText className="rules-received-line" i18nKey="rulesSetup.store.teamReceived.syncOff" command={TOOL_SYNC_ON_COMMAND} />}
+    {received.tool_sync_off && <CommandText className="rules-received-line" i18nKey={`${words}.syncOff`} command={TOOL_SYNC_ON_COMMAND} />}
     {unreachable.map((team) => {
       const name = team.team?.trim() || t("rulesSetup.store.teamReceived.theTeam");
       const when = receivedWhen(t, i18n.resolvedLanguage, team.fetched_at);
       return <p key={team.url} className="rules-received-line">{when
-        ? t("rulesSetup.store.teamReceived.unreachable", { team: name, when })
-        : t("rulesSetup.store.teamReceived.unreachableNoTime", { team: name })}</p>;
+        ? t(`${words}.unreachable`, { team: name, when })
+        : t(`${words}.unreachableNoTime`, { team: name })}</p>;
     })}
   </>;
 }

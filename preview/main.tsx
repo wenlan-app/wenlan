@@ -186,7 +186,7 @@ function Harness() {
           </button>
         </div>}
         <div style={{ flex: 1, minHeight: 0, position: "relative" }}>
-          <Main initialView={{ kind: "pages", section: state === "skill" || state === "ownerskills" ? "skills" : "rules" }} />
+          <Main initialView={{ kind: "pages", section: state === "skill" || state === "ownerskills" || state === "ownerteamskills" || state.startsWith("teammateskills") ? "skills" : "rules" }} />
         </div>
       </div>
     );

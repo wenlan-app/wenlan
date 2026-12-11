@@ -13,7 +13,7 @@
 // skills on the computer that Wenlan doesn't hold yet.
 import type {
   HeldSkill, InstalledSkill, LocalSkill, Page, PersonalRulePlan, RulesReviewItem, RulesReviewList, RulesSetupStatus,
-  SkillLine, SkillUpdatePlan, SpaceRulesSuggestion, TeamRulesHostProposal, TeamRulesReceived, TeamRulesShared, ToolRulesDelivery,
+  SkillLine, SkillUpdatePlan, SpaceRulesSuggestion, TeamRulesHostProposal, TeamRulesReceived, TeamRulesShared, TeamSkillsShared, ToolRulesDelivery,
 } from "../src/lib/tauri";
 
 const TOOLS = [
@@ -482,4 +482,55 @@ export function ownerOwnChange(now = Date.now()): TeamRulesHostProposal {
     proposed_at: new Date(now - 3_600_000).toISOString(),
     markdown: "## Roadmap releases\n\n- Tag a release only from main, after CI passes.\n",
     changes: [{ heading: "Roadmap releases", before: "- Tag a release only from main.", after: "- Tag a release only from main, after CI passes." }] };
+}
+
+/** The team the owner's computer hosts in the team skills states
+ *  (UX-SKILL-SHARE-3), as `team_status` reads it. */
+export const HOSTED_SKILLS_TEAM_STATUS = { team: { id: "harbor", name: "Harbor" }, members: [], spaces: ["Roadmap", "Website"], everyone: [], listening: "127.0.0.1:7879", url: null, suggested_urls: [], remote: null };
+
+/** The skills the owner shares with Harbor: changelog everywhere, changed in
+ *  an AI tool since; code-review in Roadmap; and old-standup, which the
+ *  owner no longer holds. */
+export function hostedTeamSkills(): TeamSkillsShared {
+  return { team: "Harbor", skills: [
+    { name: "changelog", space: "everyone", revision: "r2", changed_since_shared: true },
+    { name: "code-review", space: "Roadmap", revision: "r1" },
+    { name: "old-standup", space: "everyone", revision: "r1", not_held: true },
+  ] };
+}
+
+const teamSkillText = (name: string, description: string, body: string) => `---\nname: ${name}\ndescription: ${description}\n---\n\n${body}\n`;
+
+/** A teammate's computer with the skills two teams shared (UX-SKILL-SHARE-2):
+ *  Harbor's release-checklist reaches the tools; its code-review is held
+ *  back because the person has their own (the fixture's own code-review);
+ *  its pr-proof shares a name with another team's; its Roadmap skill has no
+ *  copy of the repository here; one skill was not kept. Fixture team's
+ *  Everywhere rules and skills are switched off here. */
+export function teammateReceivedSkills({ toolSyncOff = false, now = Date.now() }: { toolSyncOff?: boolean; now?: number } = {}): TeamRulesReceived {
+  const daysAgo = (days: number) => new Date(now - days * 86_400_000).toISOString();
+  const roadmap = { kind: "project" as const, space: "Roadmap", repository: "not_here" as const };
+  return {
+    tool_sync_off: toolSyncOff || undefined,
+    teams: [
+      { team: "Harbor", url: "https://harbor.example.test", fetched_at: daysAgo(0), reachable: true, scopes: [
+        { place: { kind: "everywhere" }, approved_at: daysAgo(3), markdown: "## Reviews\n\n- Keep pull requests small.\n" },
+      ], skills: [
+        { name: "release-checklist", place: { kind: "everywhere" }, approved_at: daysAgo(2), description: "Walks through the steps before a release goes out.",
+          text: teamSkillText("release-checklist", "Walks through the steps before a release goes out.", "# Release checklist\n\n1. Read the changelog aloud.\n2. Check every changed screen.\n3. Tag the release from main.") },
+        { name: "code-review", place: { kind: "everywhere" }, held: "yours_used", approved_at: daysAgo(4), description: "Reviews a change the way the team does.",
+          text: teamSkillText("code-review", "Reviews a change the way the team does.", "Read the whole change before commenting.") },
+        { name: "pr-proof", place: { kind: "everywhere" }, held: "same_name", approved_at: daysAgo(4), description: "Shows a pull request works.",
+          text: teamSkillText("pr-proof", "Shows a pull request works.", "Attach the test run and a screenshot.") },
+        { name: "roadmap-triage", place: roadmap, approved_at: daysAgo(1), description: "Sorts new roadmap requests.",
+          text: teamSkillText("roadmap-triage", "Sorts new roadmap requests.", "Label each request by size first.") },
+      ], refused_skills: [{ place: { kind: "everywhere" }, reason: "key_like" }] },
+      { team: "Fixture team", url: "https://fixture.example.test", fetched_at: daysAgo(0), reachable: true, everywhere_off: true, scopes: [], skills: [
+        { name: "pr-proof", place: { kind: "everywhere" }, held: "same_name", approved_at: daysAgo(5), description: "Proves a pull request with screenshots.",
+          text: teamSkillText("pr-proof", "Proves a pull request with screenshots.", "Shoot every changed screen.") },
+        { name: "writing-style", place: { kind: "everywhere" }, approved_at: daysAgo(5), description: "Writes in short, plain sentences.",
+          text: teamSkillText("writing-style", "Writes in short, plain sentences.", "Say the main point first.") },
+      ] },
+    ],
+  };
 }
