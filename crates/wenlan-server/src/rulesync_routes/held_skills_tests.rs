@@ -1215,6 +1215,11 @@ fn ux_skill_42_wenlan_plugin_and_muse_bundle_copy_are_one_shared_skill_row() {
     }));
 
     let mut summaries: Vec<_> = held.iter().map(|skill| skill.summary.clone()).collect();
+    // Held for one tool though every tool has it (as deliver-work was on a
+    // walk): in every tool means kept for every tool, so the two agree.
+    summaries[0].scope = HeldSkillScope::Tools {
+        tools: vec!["claudecode".into()],
+    };
     let tools = place_on_disk(
         home.path(),
         &["claudecode", "codexcli", "musecode"],
@@ -1223,6 +1228,7 @@ fn ux_skill_42_wenlan_plugin_and_muse_bundle_copy_are_one_shared_skill_row() {
     );
     assert_eq!(tools, ["claudecode", "codexcli", "musecode"]);
     assert_eq!(summaries.len(), 6);
+    assert_eq!(summaries[0].scope, HeldSkillScope::Every);
     assert_eq!(
         summaries[0]
             .delivered

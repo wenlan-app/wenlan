@@ -858,6 +858,11 @@ fn place_on_disk_at(
             .map(|target| target.to_string())
             .collect();
         skill.shared = !managed.is_empty() && delivered.len() == managed.len();
+        // In every tool: kept for every tool too, so `scope` and `shared`
+        // never disagree.
+        if skill.shared {
+            skill.scope = HeldSkillScope::Every;
+        }
         if !skill.shared && !managed.is_empty() {
             // Only a skill kept for every tool is copied to the rest by a
             // sync; one the setup holds for some tools stays where it is.
