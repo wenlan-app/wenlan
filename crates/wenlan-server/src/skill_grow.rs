@@ -2792,7 +2792,8 @@ async fn sync_rules_files(
             }
         }
     }
-    for (folder, (name, lines)) in layers_by_disk_folder(layers, FOLDER_NAMES_IGNORE_CASE) {
+    let ignore_case = folder_names_ignore_case(&spaces);
+    for (folder, (name, lines)) in layers_by_disk_folder(layers, ignore_case) {
         let files = skill_grow::rules_layer_files(Some(&name), &lines);
         let folder = spaces.join(folder);
         sync_rules_layer(&home, &folder, &files);
@@ -2804,9 +2805,35 @@ async fn sync_rules_files(
     Ok(tool_files)
 }
 
-/// Whether this system's default file system treats `Wenlan` and `wenlan`
-/// as one folder (macOS and Windows do).
-const FOLDER_NAMES_IGNORE_CASE: bool = cfg!(any(target_os = "macos", windows));
+/// Whether `Wenlan` and `wenlan` are one folder where the Spaces' folders
+/// live. Asked of the disk itself, since a Mac can use a volume that tells
+/// case apart; before the folder exists, the system's usual answer (macOS and
+/// Windows ignore case).
+fn folder_names_ignore_case(spaces: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let swapped = spaces
+            .file_name()
+            .and_then(|name| name.to_str())
+            .map(|name| {
+                name.chars()
+                    .map(|c| {
+                        if c.is_ascii_lowercase() {
+                            c.to_ascii_uppercase()
+                        } else {
+                            c.to_ascii_lowercase()
+                        }
+                    })
+                    .collect::<String>()
+            });
+        if let (Ok(here), Some(swapped)) = (std::fs::metadata(spaces), swapped) {
+            return std::fs::metadata(spaces.with_file_name(swapped))
+                .is_ok_and(|there| there.dev() == here.dev() && there.ino() == here.ino());
+        }
+    }
+    cfg!(any(target_os = "macos", windows))
+}
 
 /// The Space layers by the folder they land in on disk. Where folder names
 /// differ only in case and the file system ignores case, two Spaces
