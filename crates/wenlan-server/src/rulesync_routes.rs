@@ -2471,6 +2471,22 @@ fn team_skill_folders_in(root: &FileRoot, manifest: &Manifest) -> BTreeSet<PathB
     team_skills::unchanged_team_skill_folders(root, manifest)
 }
 
+/// The copies of the team's skill `name` that Wenlan placed in the AI tools
+/// and the person changed since, one per distinct copy (UX-SKILL-SHARE-4).
+/// Only reads; no setup gives none.
+pub(crate) fn changed_team_skill_copies(name: &str) -> Vec<BTreeMap<String, Vec<u8>>> {
+    let Ok(setup) = Setup::system_read_only() else {
+        return Vec::new();
+    };
+    let Ok(Some(manifest)) = setup.load_if_present() else {
+        return Vec::new();
+    };
+    let Ok(root) = setup.home_files() else {
+        return Vec::new();
+    };
+    team_skills::changed_team_skill_copies(&root, &manifest, name)
+}
+
 /// The managed AI tools whose folder holds each named skill now, by the name
 /// a person knows the tool by. Only reads; a name that is not one plain
 /// folder name, or a setup that cannot be read, gives nothing.

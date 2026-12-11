@@ -203,7 +203,7 @@ export function SkillsList({ onOpen, held, local = [], shareable = [], canUse = 
       <ul className="skills-list-tiles" data-place={shownPlace.kind}>
         {visible.map((entry) => entry.kind === "held"
           ? <SkillItem key={`held-${entry.skill.name}`} skill={entry.skill} autoShared={autoShared.find((receipt) => receipt.name === entry.skill.name)} teamChip={sharedRow(entry.skill.name) ? teamSkillChip(t, team?.name, sharedRow(entry.skill.name)!.space) : undefined}
-            changedSinceShared={!!sharedRow(entry.skill.name)?.changed_since_shared} onOpen={() => openTile(entry.skill.name)} waiting={waiting(entry.skill.name)} updated={updated(entry.skill.name)} onNote={setNote}
+            changedSinceShared={!!sharedRow(entry.skill.name)?.changed_since_shared} teammateChange={!!sharedRow(entry.skill.name)?.teammate_change} onOpen={() => openTile(entry.skill.name)} waiting={waiting(entry.skill.name)} updated={updated(entry.skill.name)} onNote={setNote}
             source={canUse ? shareable.find((skill) => skill.name === entry.skill.name && !skill.tooLarge) : undefined} onUsed={() => setUsed((names) => [...names, entry.skill.name])} />
           : <LocalSkillItem key={`local-${entry.skill.name}-${entry.skill.tool ?? ""}`} skill={entry.skill} onOpen={() => openTile(entry.skill.name)} waiting={waiting(entry.skill.name)} canUse={canUse} onUsed={() => setUsed((names) => [...names, entry.skill.name])} />)}
         {teamTiles.map((entry) => <TeamSkillTile key={entry.key} entry={entry} onOpen={() => openTile(entry.key)} />)}
@@ -222,11 +222,13 @@ export function SkillsList({ onOpen, held, local = [], shareable = [], canUse = 
   );
 }
 
-function SkillItem({ skill, autoShared, onOpen, waiting, updated, onNote, source, onUsed, teamChip, changedSinceShared }: {
+function SkillItem({ skill, autoShared, onOpen, waiting, updated, onNote, source, onUsed, teamChip, changedSinceShared, teammateChange }: {
   readonly skill: HeldSkill; readonly onOpen: () => void;
   readonly autoShared?: import("../../../lib/tauri").SkillAutoShareReceipt;
   /** Shared with the team this computer hosts: "Team: Acme · Everywhere". */
   readonly teamChip?: string; readonly changedSinceShared?: boolean;
+  /** The team's copy holds a teammate's change the owner accepted. */
+  readonly teammateChange?: boolean;
   /** The skill's own folder in its one tool, when Wenlan can copy it to the rest. */
   readonly source?: LocalSkill;
   readonly onUsed: () => void;
@@ -248,7 +250,7 @@ function SkillItem({ skill, autoShared, onOpen, waiting, updated, onNote, source
         {skill.description && <span id={`${detailId}-description`} className="skills-tile-description" title={skill.description}>{skill.description}</span>}
         <span id={`${detailId}-tag`} className="skills-tile-tags"><SkillTags skill={skill} tile />
           {teamChip && <span className="skills-tile-tag" data-team>{teamChip}</span>}
-          {teamChip && changedSinceShared && <span className="skills-tile-tag">{t("rulesSetup.store.teamSkill.changedTag")}</span>}</span>
+          {teamChip && (teammateChange || changedSinceShared) && <span className="skills-tile-tag">{t(teammateChange ? "rulesSetup.store.teamSkill.teammate.tag" : "rulesSetup.store.teamSkill.changedTag")}</span>}</span>
       </button>
       {canShare && <button type="button" className="find-skills-link-button skills-list-use" disabled={use.isPending} aria-label={t("rulesSetup.skillList.useInAllToolsNamed", { name: skill.name })} onClick={() => use.mutate()}>{t(use.isPending ? "rulesSetup.skillList.usingInAllTools" : "rulesSetup.skillList.useInAllTools")}</button>}
       {waiting ? <TileWaiting name={skill.name} item={waiting} /> : updated && <TileUpdate line={updated} onNote={onNote} />}

@@ -10,6 +10,7 @@ use wenlan_types::team::{
 };
 
 use super::*;
+use wenlan_types::team::{TeamSkillOfferCode, TeamSkillOfferOutcome};
 
 const KEY: &str = "fixture-key";
 const OLD: &str = "- Write the test first.\n";
@@ -48,6 +49,7 @@ fn rules(markdown: &str, revision: char, offers: Vec<TeamRulesOwnOffer>) -> Team
         }],
         offers,
         skill_scopes: Vec::new(),
+        skill_offers: Vec::new(),
     }
 }
 
@@ -365,4 +367,152 @@ async fn the_team_host_is_pointed_to_propose() {
         assert!(refused.to_string().contains(OFFER_ON_THE_HOST), "{refused}");
     }
     assert!(server.seen.lock().unwrap().is_empty());
+}
+
+// ── UX-SKILL-SHARE-4: a teammate's computer offers a skill change ──────
+
+const SKILL_OLD: &str = "---\nname: ship\ndescription: Ship it.\n---\nRun the tests.\n";
+const SKILL_NEW: &str = "---\nname: ship\ndescription: Ship it.\n---\nRun the tests, then tag.\n";
+
+fn with_skill(mut rules: TeamMemberRules) -> TeamMemberRules {
+    rules.skill_scopes = vec![wenlan_types::team::TeamMemberSkillScope {
+        space: rulesync_team::SPACE.into(),
+        space_id: None,
+        repo_id: None,
+        skills: vec![wenlan_types::team::TeamSharedSkill {
+            name: "ship".into(),
+            revision: "b".repeat(64),
+            approved_at: None,
+            files: vec![wenlan_types::team::TeamProjectSkillFile {
+                path: "SKILL.md".into(),
+                text: SKILL_OLD.into(),
+            }],
+        }],
+    }];
+    rules
+}
+
+fn skill_member(url: &str) -> Member {
+    let member = member(url);
+    received_rules::keep_received_for_test(
+        &member.settings,
+        url,
+        KEY,
+        "m1",
+        with_skill(rules(OLD, 'a', Vec::new())),
+    )
+    .unwrap();
+    member
+}
+
+fn files(text: &str) -> std::collections::BTreeMap<String, Vec<u8>> {
+    std::collections::BTreeMap::from([("SKILL.md".to_string(), text.as_bytes().to_vec())])
+}
+
+/// UX-SKILL-SHARE-4: the offer names the received version and goes as the
+/// AI tool when asked; a script or key-like line is refused here with its
+/// fixed sentence and nothing is sent; the same copy is not sent either.
+#[tokio::test]
+async fn ux_skill_share_4_a_skill_offer_names_the_received_version_and_screens_first() {
+    let server = fake_server(Arc::new(|request: &str, _: &str| match request {
+        "POST /team/v1/library/skills/offers" => (
+            200,
+            r#"{"id":"offer-9","name":"ship","space":"everyone"}"#.into(),
+        ),
+        _ => (304, String::new()),
+    }))
+    .await;
+    let member = skill_member(&server.url);
+    let answer = crate::shared_space::offer_team_skill(
+        &member.settings,
+        None,
+        "ship",
+        Ok(files(SKILL_NEW)),
+        true,
+    )
+    .await
+    .unwrap();
+    assert!(
+        matches!(&answer.outcome, TeamSkillOfferOutcome::Sent { id, .. } if id == "offer-9"),
+        "{answer:?}"
+    );
+    let sent = server.seen.lock().unwrap().clone();
+    let (_, body) = sent
+        .iter()
+        .find(|(request, _)| request == "POST /team/v1/library/skills/offers")
+        .expect("an offer");
+    let body: serde_json::Value = serde_json::from_str(body).unwrap();
+    assert_eq!(body["base"], "b".repeat(64));
+    assert_eq!(body["by_ai_tool"], true);
+    assert_eq!(body["files"][0]["path"], "SKILL.md");
+
+    for (copy, code) in [
+        (
+            std::collections::BTreeMap::from([
+                ("SKILL.md".to_string(), SKILL_NEW.as_bytes().to_vec()),
+                ("run.sh".to_string(), b"echo hi\n".to_vec()),
+            ]),
+            TeamSkillOfferCode::RunnableFile,
+        ),
+        (
+            files(&format!(
+                "{SKILL_NEW}aws_secret_access_key = AKIAABCDEFGHIJKLMNOP\n"
+            )),
+            TeamSkillOfferCode::LooksLikeKey,
+        ),
+        (files(SKILL_OLD), TeamSkillOfferCode::SameText),
+    ] {
+        let before = server.seen.lock().unwrap().len();
+        let answer =
+            crate::shared_space::offer_team_skill(&member.settings, None, "ship", Ok(copy), false)
+                .await
+                .unwrap();
+        let TeamSkillOfferOutcome::Refused {
+            code: got, error, ..
+        } = &answer.outcome
+        else {
+            panic!("{answer:?}");
+        };
+        assert_eq!(*got, code);
+        assert_eq!(
+            *error,
+            rulesync_team::skills::offers::offer_sentence(code, "ship")
+        );
+        assert!(!error.contains("AKIA"), "{error}");
+        assert_eq!(server.seen.lock().unwrap().len(), before, "nothing sent");
+    }
+}
+
+/// UX-SKILL-SHARE-4: a stale offer carries the team's copy as this
+/// computer reads it again; the host is pointed to share instead.
+#[tokio::test]
+async fn ux_skill_share_4_a_stale_skill_offer_carries_the_team_copy_now() {
+    let server = fake_server(Arc::new(|request: &str, _: &str| match request {
+        "POST /team/v1/library/skills/offers" => (
+            409,
+            r#"{"code":"stale","error":"changed","current_revision":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"}"#.into(),
+        ),
+        _ => (304, String::new()),
+    }))
+    .await;
+    let member = skill_member(&server.url);
+    let answer = crate::shared_space::offer_team_skill(
+        &member.settings,
+        None,
+        "ship",
+        Ok(files(SKILL_NEW)),
+        false,
+    )
+    .await
+    .unwrap();
+    let TeamSkillOfferOutcome::Refused {
+        code,
+        current_files,
+        ..
+    } = &answer.outcome
+    else {
+        panic!("{answer:?}");
+    };
+    assert_eq!(*code, TeamSkillOfferCode::Stale);
+    assert_eq!(current_files.as_ref().unwrap()[0].text, SKILL_OLD);
 }

@@ -1461,6 +1461,41 @@ Arguments:
 
 - `<SKILL>`
 
+##### `wenlan team skills offer`
+
+On a teammate's computer: offer the team's owner a change to a skill the team shares; the owner decides. Your copy is your own skill of that name, else the team's copy you changed in an AI tool's skills folder, else the folder you name with --from. Or take back your offer while it waits, with --withdraw.
+
+```text
+wenlan team skills offer [OPTIONS] <SKILL|--withdraw <ID>>
+```
+
+Arguments:
+
+- `[SKILL]`: The team skill's name, as `wenlan team rules received` lists it.
+
+Options:
+
+- `--from <FOLDER>`: The folder that holds your changed copy (its SKILL.md and other files).
+- `--team <NAME>`: The team's name or address; needed when you are on more than one team.
+- `--withdraw <ID>`: Take back your offer with this ID while it waits (see the IDs with `wenlan team rules received`).
+
+##### `wenlan team skills decide`
+
+On the computer that hosts the team: show a teammate's offered change to a shared skill, then accept it or set it aside (not now) after you type yes.
+
+```text
+wenlan team skills decide [OPTIONS] <--accept|--not-now> <ID>
+```
+
+Arguments:
+
+- `<ID>`: The offer's ID, from `wenlan team skills shared`.
+
+Options:
+
+- `--accept`: Make the offered copy the team's copy.
+- `--not-now`: Keep the team's copy and set the offer aside.
+
 ### `wenlan login`
 
 Connect an AI tool on this computer to a team with a short code you allow in a browser.

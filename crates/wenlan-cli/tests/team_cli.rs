@@ -44,6 +44,8 @@ fn team_subcommands_help_exits_zero() {
         &["team", "rules", "share", "--help"][..],
         &["team", "rules", "unshare", "--help"][..],
         &["team", "rules", "offer", "--help"][..],
+        &["team", "skills", "offer", "--help"][..],
+        &["team", "skills", "decide", "--help"][..],
     ] {
         cli().args(args).assert().success();
     }
@@ -336,7 +338,9 @@ fn team_skills_shared_reads_the_host_route() {
             "GET /api/team/skills/shared",
             json!({"team":"Fixture team","skills":[
                 {"name":"ship","space":"everyone","revision":"a","changed_since_shared":true},
-                {"name":"review","space":"Roadmap","revision":"b"}
+                {"name":"review","space":"Roadmap","revision":"b"},
+                {"name":"notes","space":"everyone","revision":"c","changed_since_shared":true,
+                 "teammate_change":{"author_name":"Amy","accepted_at":"2026-12-10T09:30:00+00:00"}}
             ]})
             .to_string(),
         ),
@@ -347,6 +351,7 @@ fn team_skills_shared_reads_the_host_route() {
     assert!(stdout.contains("Team: Fixture team"), "{stdout}");
     assert!(stdout.contains("ship · everywhere\n  Changed since shared: run wenlan team skills share ship --everywhere to update the team's copy."), "{stdout}");
     assert!(stdout.contains("review · in \"Roadmap\""), "{stdout}");
+    assert!(stdout.contains("notes · everywhere\n  The team's copy has a change from Amy you accepted on 2026-12-10, so it differs from your own skill."), "{stdout}");
     assert!(served(&requests)
         .iter()
         .any(|(line, _)| line == "GET /api/team/skills/shared"));
@@ -522,6 +527,138 @@ fn ux_rule_share_5_team_rules_offer_goes_as_the_person_or_their_ai_tool() {
     assert!(served(&requests)
         .iter()
         .any(|(line, _)| line == "POST /api/team/rules/offer/offer-1/withdraw"));
+}
+
+/// UX-SKILL-SHARE-4: `team skills offer --from` sends the folder's text
+/// files (hidden ones left out) as the person, and as their AI tool from a
+/// terminal that named one; a refusal fails with the person's own next
+/// step; `--withdraw` takes an offer back; `decide` needs a terminal.
+#[test]
+fn ux_skill_share_4_team_skills_offer_goes_as_the_person_or_their_ai_tool() {
+    let data_root = tempfile::tempdir().unwrap();
+    std::fs::write(
+        wenlan_types::person_key::path_in(data_root.path()),
+        "ab".repeat(32),
+    )
+    .unwrap();
+    let folder = data_root.path().join("ship");
+    std::fs::create_dir_all(folder.join("notes")).unwrap();
+    std::fs::write(folder.join("SKILL.md"), "---\nname: ship\n---\nShip it.\n").unwrap();
+    std::fs::write(folder.join("notes/steps.md"), "1. Tag.\n").unwrap();
+    std::fs::write(folder.join(".DS_Store"), "x").unwrap();
+    let from = folder.to_str().unwrap();
+    let health =
+        json!({"status":"ok","db_initialized":true,"version":"test","data_root":data_root.path()});
+    let sent = json!({"team":"Acme","url":SERVER,"by_ai_tool":false,
+        "outcome":"sent","id":"offer-1","name":"ship","space":"everyone"});
+
+    let (host, requests) = common::spawn_stub(vec![
+        ("GET /api/health", health.to_string()),
+        (
+            "POST /api/team/skills/offer",
+            format!("AUTH403 x-wenlan-caller person {sent}"),
+        ),
+    ]);
+    let (ok, stdout, stderr) = run_with_data_root(
+        &host,
+        &["team", "skills", "offer", "ship", "--from", from],
+        data_root.path(),
+    );
+    assert!(ok, "{stderr}");
+    assert!(stdout.starts_with("Sent. Acme's owner decides"), "{stdout}");
+    assert!(
+        stdout.contains("wenlan team skills offer --withdraw offer-1"),
+        "{stdout}"
+    );
+    let (_, body) = served(&requests)
+        .into_iter()
+        .find(|(line, _)| line == "POST /api/team/skills/offer")
+        .expect("offer sent");
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&body).unwrap(),
+        json!({"name":"ship","files":[
+            {"path":"SKILL.md","text":"---\nname: ship\n---\nShip it.\n"},
+            {"path":"notes/steps.md","text":"1. Tag.\n"}
+        ]})
+    );
+
+    // A terminal that named an AI tool: not refused, and it goes as that.
+    let (host, requests) = common::spawn_stub(vec![
+        ("GET /api/health", health.to_string()),
+        (
+            "POST /api/team/skills/offer",
+            format!("AUTH403 x-agent-name codex {sent}"),
+        ),
+    ]);
+    let output = cli()
+        .env("WENLAN_HOST", &host)
+        .env("WENLAN_DATA_DIR", data_root.path())
+        .env("WENLAN_AGENT_NAME", "codex")
+        .args(["--format", "table", "team", "skills", "offer", "ship"])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(served(&requests)
+        .iter()
+        .any(|(line, _)| line == "POST /api/team/skills/offer"));
+
+    // Refused: nothing was sent, and the last step is the person's own.
+    let (host, _requests) = common::spawn_stub(vec![
+        ("GET /api/health", health.to_string()),
+        (
+            "POST /api/team/skills/offer",
+            json!({"team":"Acme","url":SERVER,"outcome":"refused","code":"no_copy",
+                "error":"This computer has no changed copy of \"ship\" to offer, so nothing was sent."})
+            .to_string(),
+        ),
+    ]);
+    let (ok, _, stderr) = run_with_data_root(
+        &host,
+        &["team", "skills", "offer", "ship"],
+        data_root.path(),
+    );
+    assert!(!ok);
+    assert!(
+        stderr.contains("Offer it again with: wenlan team skills offer ship"),
+        "{stderr}"
+    );
+
+    // Taken back.
+    let (host, requests) = common::spawn_stub(vec![
+        ("GET /api/health", health.to_string()),
+        (
+            "POST /api/team/skills/offer/offer-1/withdraw",
+            json!({"team":"Acme","url":SERVER,"outcome":"withdrawn",
+                "id":"offer-1","name":"ship","space":"everyone"})
+            .to_string(),
+        ),
+    ]);
+    let (ok, stdout, stderr) = run_with_data_root(
+        &host,
+        &["team", "skills", "offer", "--withdraw", "offer-1"],
+        data_root.path(),
+    );
+    assert!(ok, "{stderr}");
+    assert_eq!(stdout, "Taken back. The team's skill stays as it was.\n");
+    assert!(served(&requests)
+        .iter()
+        .any(|(line, _)| line == "POST /api/team/skills/offer/offer-1/withdraw"));
+
+    // Deciding is the host person's, at their own terminal.
+    let out = cli()
+        .env("WENLAN_HOST", "http://127.0.0.1:1")
+        .args(["team", "skills", "decide", "offer-1", "--accept"])
+        .assert()
+        .failure();
+    let stderr = String::from_utf8_lossy(&out.get_output().stderr).to_string();
+    assert!(
+        stderr.contains("answer y at its \"Type y to go on\" prompt"),
+        "{stderr}"
+    );
 }
 
 #[test]

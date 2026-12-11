@@ -7,7 +7,7 @@ import IdentityCard from "./IdentityCard";
 import { PrimaryNavigation, SIDEBAR_RECENT_LISTED, type RecentNavigationPage } from "./navigation/PrimaryNavigation";
 import { sectionCounts, useRecentPlaces, useRecentSectionPages, useSectionPages } from "./pages/useSectionPages";
 import { howIWorkPageTitle } from "./skills/howIWorkModel";
-import { rulePreview, rulesStoreReadable, rulesTotal, storeRuleTiles, useRulesOverview } from "./skills/RulesStoreList";
+import { rulePreview, rulesStoreReadable, rulesTotal, storeRuleTiles, useRulesOverview, useRulesStoreShown } from "./skills/RulesStoreList";
 import { useRulesSetup, useRulesSetupRead } from "./skills/useRulesSetup";
 import { ReviewEnvironmentBadge } from "./navigation/ReviewEnvironmentBadge";
 import { SearchEntry } from "./SearchEntry";
@@ -133,11 +133,15 @@ export default function Sidebar({
   const rulesSetup = useRulesSetup(!teamMember, { quiet: true });
   const rulesSetupRead = useRulesSetupRead(!teamMember, { quiet: true });
   const rulesOverview = rulesStoreReadable(rulesSetup) ? rulesQuery.data : undefined;
+  const rulesStoreShown = useRulesStoreShown();
   const counts = sectionCounts(sections);
   // The same number as the Rules page's header and chips: every rule once.
   // Still loading: no number, rather than a count that grows when it arrives.
   if (counts.rules !== undefined) {
-    if ((rulesQuery.isPending && rulesQuery.fetchStatus !== "idle") || (!teamMember && rulesSetupRead.loading)) delete counts.rules;
+    // The saved rules answer only to the person (a tab that is not signed in as them gets none):
+    // then the header has no number either, so the sidebar shows none rather than the pages alone.
+    const storeUnread = !teamMember && rulesStoreShown && rulesStoreReadable(rulesSetup) && rulesQuery.data === undefined;
+    if ((rulesQuery.isPending && rulesQuery.fetchStatus !== "idle") || (!teamMember && rulesSetupRead.loading) || storeUnread) delete counts.rules;
     else counts.rules = rulesTotal(rulesOverview, sections.bySection.rules);
   }
   // A joined team's pages live on its server; Docs lists them, so count them.

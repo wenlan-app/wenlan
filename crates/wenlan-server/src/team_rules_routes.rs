@@ -249,7 +249,7 @@ async fn offer_answer(
 
 /// Whether this computer is a team's server: it then has no membership of
 /// its own team to receive Rules through.
-fn hosts_here(settings: &FilePath) -> bool {
+pub(super) fn hosts_here(settings: &FilePath) -> bool {
     let hosted = wenlan_core::team::hosted_spaces(settings).map(|spaces| spaces.len());
     match (
         wenlan_core::team::read_team(&wenlan_core::team::team_path()),

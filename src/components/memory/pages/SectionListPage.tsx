@@ -19,7 +19,7 @@ import { HELD_SKILLS_KEY, LOCAL_SKILLS_KEY } from "../skills/FindSkillsView";
 import { useTileListState } from "../skills/tileListMemory";
 import { useRemovedNote } from "../skills/SkillsNeedYou";
 import { SkillsList } from "../skills/SkillsList";
-import { notHeldSkillEntries, receivedSkillEntries, useHostTeamSkills } from "../skills/TeamSkills";
+import { notHeldSkillEntries, offerSkillEntries, receivedSkillEntries, useHostTeamSkills } from "../skills/TeamSkills";
 import { overviewHasRules, receivedHasRules, RulesStoreList, rulesStoreReadable, rulesTotal, teamHasRules, useHostTeamRules, useReceivedTeamRules, useRulesOverview } from "../skills/RulesStoreList";
 import { reviewItemTools } from "../skills/RulesSetupReviews";
 import { targetAgentId } from "../skills/RulesToolsHeader";
@@ -353,7 +353,8 @@ export function SectionListPage({
   const teamSkillsShown = ownSkills && !__WENLAN_REVIEW__;
   const hostSkills = useHostTeamSkills(teamSkillsShown);
   const { received: receivedSkills } = useReceivedTeamRules(teamSkillsShown);
-  const teamSkillTiles = ownSkills ? [...receivedSkillEntries(receivedSkills, t), ...notHeldSkillEntries(hostSkills.rows, hostSkills.team, t)] : [];
+  // A change offered to a shared skill waits for the owner (UX-SKILL-SHARE-4): its tile comes first.
+  const teamSkillTiles = ownSkills ? [...offerSkillEntries(hostSkills.offers, hostSkills.team, t), ...receivedSkillEntries(receivedSkills, t), ...notHeldSkillEntries(hostSkills.rows, hostSkills.team, t)] : [];
   const heldRows = ownSkills ? heldSkills.data ?? [] : [];
   const heldNames = new Set(heldRows.map((skill) => skill.name));
   // The skills the AI tools have that Wenlan doesn't hold yet. The daemon's

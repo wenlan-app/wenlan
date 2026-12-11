@@ -420,3 +420,38 @@ fn ux_skill_53_an_edit_one_tool_holds_differently_stays_a_card() {
     assert_eq!(pending(&f).len(), before, "{:#?}", pending(&f));
     assert!(skills::sent_edit_lines(&f.setup.data).unwrap().is_empty());
 }
+
+/// Two older copies of a skill Wenlan does not hold yet, with the same text
+/// but their own file modes, stay a card: Undo could not give each its own
+/// modes back (UX-SKILL-53).
+#[cfg(unix)]
+#[test]
+fn ux_skill_53_older_copies_with_their_own_modes_still_ask() {
+    use std::os::unix::fs::PermissionsExt;
+    use std::time::{Duration, SystemTime};
+    let f = Fixture::new();
+    for folder in [".claude/skills", ".agents/skills", ".config/opencode"] {
+        fs::create_dir_all(f.setup.home.join(folder)).unwrap();
+    }
+    f.write(".config/opencode/AGENTS.md", "Be brief.\n");
+    f.adopt_from_plan();
+    let newer = ELI5.replace("{}", "in a newer way");
+    let older = ELI5.replace("{}", "in an older way");
+    write_copy(&f, ".claude/skills", "eli5", &newer);
+    for root in [".agents/skills", ".config/opencode/skills"] {
+        write_copy(&f, root, "eli5", &older);
+        fs::File::options()
+            .write(true)
+            .open(f.setup.home.join(root).join("eli5/SKILL.md"))
+            .unwrap()
+            .set_modified(SystemTime::now() - Duration::from_secs(3600))
+            .unwrap();
+    }
+    let codex = f.setup.home.join(".agents/skills/eli5/SKILL.md");
+    fs::set_permissions(&codex, fs::Permissions::from_mode(0o600)).unwrap();
+    f.sync_with("");
+    assert!(pending(&f).iter().any(|card| card.twin.is_some()));
+    skills::send_tool_edits(&f.setup, fixture_skill_renderer).unwrap();
+    assert!(fs::read_to_string(&codex).unwrap().contains("older way"));
+    assert!(pending(&f).iter().any(|card| card.twin.is_some()));
+}

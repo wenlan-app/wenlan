@@ -4,6 +4,16 @@
 ## How to test
 <!-- Steps to verify the change works -->
 
+## Intent served
+<!-- Which product intent line(s) this serves, by id from scripts/product_check.py LINES
+(every-tool, spreads, newest-wins, asks-rarely, layer-who, project, team-reach, team-lock,
+keys, memory-private, confirm-in-tool), or "none" for internal work. The nightly check
+reports each line; a line this PR breaks shows there. -->
+
+## How verified
+<!-- How you know it works, as a person would use it: the journey or screen you ran and what it showed
+(`scripts/product-check.sh --fresh` covers rules, skills, sync and keys). "None" is a fine answer; say why. -->
+
 ## Overlaps checked
 <!-- PRs merged since you branched that touched the same files:
 git log --oneline $(git merge-base origin/main HEAD)..origin/main -- $(git diff --name-only origin/main...HEAD)

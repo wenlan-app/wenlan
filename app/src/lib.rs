@@ -1912,6 +1912,7 @@ pub fn run() {
             search::team_rules_proposals,
             search::team_rules_decide,
             search::team_skills_shared,
+            search::team_skills_decide,
             search::team_skills_share,
             search::team_skills_unshare,
             search::team_library_sent,

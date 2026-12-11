@@ -705,6 +705,7 @@ fn with_team_rules_saying(settings: &Path, rule: &str) -> Vec<String> {
         "fixture-key",
         "m1",
         TeamMemberRules {
+            skill_offers: Vec::new(),
             team: "Fixture team".into(),
             etag: "b".repeat(64),
             scopes: vec![

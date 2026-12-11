@@ -64,6 +64,7 @@ selected explicitly with `-p wenlan-app`.
   also run the changed journey on a copy of a real setup (`scripts/real-data-copy.sh`,
   then `scripts/real-data-daemon.sh <copy>`). The copy reads the real folders and never
   writes them; sample data hides what real setups hold (dead links, old lines, huge skills).
+- Rules, skills, sync or keys work: run `scripts/product-check.sh --fresh`; report it in "How verified".
 - Test lists for completeness and readability with `crates/wenlan-server/src/large_library_fixture.rs`.
 - A missing fixture or unavailable gate is `unchecked`, never a pass. Follow
   `docs/ci-flake-policy.md` before rerunning or quarantining an intermittent CI failure.
@@ -116,6 +117,8 @@ Control, or another agent) makes sure the helper's answer reaches the lead's thr
 - The helper writes its final report to a file first, then sends it to the lead. On
   the Mac the file is `~/Repos/sol-reviews/helper-reports/<date>-<topic>.md`. If its
   send tool is missing or fails, it says so on its last line and stops.
+- A lead that hands work to the Mac sets its own check-in when it does, so the
+  work never sits unseen; a missed report is looked into and said, not waited on.
 - The lead closes the helper's connection only after reading the final report. A
   closed helper cannot be messaged, so if no report arrived the lead starts a new
   helper to read the report file back, and tells the maintainer the report is missing
@@ -249,7 +252,7 @@ changes, and anything posted outside the project. The `Maintainer gate` check de
 this from `.github/maintainer-gate.txt`, not from judgment: red means wait. The
 independent reviewer adds the `needs-maintainer` label when a PR changes direction or
 adds an unapproved feature; only after the maintainer's yes does the agent add
-`maintainer-ok`. Never edit the rule file to get a PR through. Keep PRs small. Put half-done
+`maintainer-ok`. Never edit the rule file to get a PR through. Keep PRs small; split one that still has findings after 2 review rounds. Put half-done
 features behind a switch that is off by default. When the maintainer reports a
 merged change as wrong, revert it or fix forward the same day.
 

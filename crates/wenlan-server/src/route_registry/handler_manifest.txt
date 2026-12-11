@@ -394,6 +394,9 @@ main|post|/api/team/rules/unshare|wenlan_server::team_routes::rules::unshare
 main|get|/api/team/skills/shared|wenlan_server::team_routes::skills::shared
 main|post|/api/team/skills/share|wenlan_server::team_routes::skills::share
 main|post|/api/team/skills/unshare|wenlan_server::team_routes::skills::unshare
+main|post|/api/team/skills/offer|wenlan_server::team_routes::skills::offer
+main|post|/api/team/skills/offer/{id}/withdraw|wenlan_server::team_routes::skills::withdraw_offer
+main|post|/api/team/skills/offers/{id}/decision|wenlan_server::team_routes::skills::decide
 main|post|/api/team/rules/offer|wenlan_server::team_routes::rules::offer
 main|post|/api/team/rules/offer/{id}/withdraw|wenlan_server::team_routes::rules::withdraw_offer
 main|post|/api/team/rules/proposals|wenlan_server::team_routes::rules::proposals

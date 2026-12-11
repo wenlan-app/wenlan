@@ -187,3 +187,37 @@ fn twin_card_or_first(f: &Fixture) -> SkillProposal {
         .find(|card| card.twin.is_some())
         .expect("a twin card")
 }
+
+/// Copies that differ ask nothing: the newest is used in every tool that
+/// holds the skill, the Rules page says so once, and Undo gives the older
+/// tool its own copy back (the 12-10 intent: newest wins, told once, Undo).
+#[test]
+fn ux_skill_53_the_newest_copy_is_used_everywhere_with_undo() {
+    let f = two_tools(NEWER, OLDER);
+    codex_is_older(&f);
+    f.sync_with("");
+    assert_eq!(pending(&f).len(), 1);
+    let sent = skills::send_tool_edits(&f.setup, fixture_skill_renderer).unwrap();
+    assert!(sent.answered);
+    assert!(pending(&f).is_empty(), "{:#?}", pending(&f));
+    assert!(f.text(CODEX).contains("Newer body"));
+    assert!(f.text(CLAUDE).contains("Newer body"));
+    assert!(!f.setup.home.join(".cursor/skills/eli5").exists());
+    let [line] = skills::sent_edit_lines(&f.setup.data)
+        .unwrap()
+        .try_into()
+        .unwrap();
+    assert_eq!(line.tool, "Claude Code");
+    assert_eq!(line.tools, ["Codex"]);
+    let synced = f.sync_with("");
+    assert!(synced.blocked.is_empty(), "{synced:?}");
+    assert!(pending(&f).is_empty(), "{:#?}", pending(&f));
+
+    skills::undo_sent_edit(&f.setup, &line.id, fixture_skill_renderer).unwrap();
+    assert!(f.text(CODEX).contains("Older body"), "{}", f.text(CODEX));
+    assert!(f.text(CLAUDE).contains("Newer body"));
+    assert!(skills::sent_edit_lines(&f.setup.data).unwrap().is_empty());
+    let synced = f.sync_with("");
+    assert!(synced.blocked.is_empty(), "{synced:?}");
+    assert!(pending(&f).is_empty(), "{:#?}", pending(&f));
+}

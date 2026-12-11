@@ -367,6 +367,9 @@ pub(super) fn routes() -> Router<TeamState> {
     let router = post(offer_rules).install(router, "/team/v1/library/rules/offers");
     let router =
         post(withdraw_rules_offer).install(router, "/team/v1/library/rules/offers/{id}/withdraw");
+    let router = post(offer_skill).install(router, "/team/v1/library/skills/offers");
+    let router =
+        post(withdraw_skill_offer).install(router, "/team/v1/library/skills/offers/{id}/withdraw");
     let router = post(preview).install(router, "/team/v1/library/preview");
     let router = post(publish).install(router, "/team/v1/library/publish");
     let router = post(withdraw).install(router, "/team/v1/library/withdraw/{id}");
@@ -613,6 +616,93 @@ fn offer_reply(
         }
         Err(error) => {
             tracing::warn!(%error, "Team Rules offer stopped");
+            MemberResponse::status(StatusCode::INTERNAL_SERVER_ERROR)
+        }
+    }
+}
+
+/// A member offers a new copy of one of the skills the owner shares in a
+/// place they may read (read access is enough), waiting for the owner's
+/// decision (UX-SKILL-SHARE-4). As with Rules offers, a member key offers
+/// as the person or, when the request says so, their AI tool; this route
+/// and its withdraw route join the Rules offer routes as the only library
+/// writes `require_member` lets a member key make. Tool keys are refused.
+async fn offer_skill(
+    State(state): State<TeamState>,
+    Extension(member): Extension<Member>,
+    Extension(credential): Extension<team::Credential>,
+    Json(offer): Json<wenlan_types::team::TeamSkillOffer>,
+) -> MemberResponse {
+    let kind = match credential.kind() {
+        team::CredentialKind::BrowserSession => version::AuthorKind::Person,
+        team::CredentialKind::LegacyKey if offer.by_ai_tool => version::AuthorKind::Ai,
+        team::CredentialKind::LegacyKey => version::AuthorKind::Person,
+        team::CredentialKind::ToolKey => return failure(LibraryError::Denied),
+    };
+    let reader = match async { host(&state)?.reader(&state, &member).await }.await {
+        Ok(reader) => reader,
+        Err(error) => return failure(error),
+    };
+    let settings = state.settings_path.clone();
+    let answer = tokio::task::spawn_blocking(move || {
+        wenlan_core::rulesync_team::skills::offers::member_skill_offer(
+            &settings, &reader, &offer, kind,
+        )
+    })
+    .await;
+    skill_offer_reply(answer)
+}
+
+/// A member takes back their own skill offer that still waits.
+async fn withdraw_skill_offer(
+    State(state): State<TeamState>,
+    Extension(member): Extension<Member>,
+    UrlPath(id): UrlPath<String>,
+) -> MemberResponse {
+    let reader = match async { host(&state)?.reader(&state, &member).await }.await {
+        Ok(reader) => reader,
+        Err(error) => return failure(error),
+    };
+    let settings = state.settings_path.clone();
+    let answer = tokio::task::spawn_blocking(move || {
+        wenlan_core::rulesync_team::skills::offers::member_withdraw_skill_offer(
+            &settings, &reader, &id,
+        )
+    })
+    .await;
+    skill_offer_reply(answer)
+}
+
+/// 404 for a skill (or offer) that is not there or may not be read, 409
+/// when the team's copy changed since the member received it, 422 for a
+/// copy that cannot be offered; each with its code and a plain next step.
+fn skill_offer_reply(
+    answer: Result<
+        Result<
+            wenlan_types::team::TeamSkillOfferReceipt,
+            wenlan_core::rulesync_team::skills::offers::SkillOfferError,
+        >,
+        tokio::task::JoinError,
+    >,
+) -> MemberResponse {
+    use wenlan_core::rulesync_team::skills::offers::SkillOfferError;
+    use wenlan_types::team::TeamSkillOfferCode;
+    match answer {
+        Ok(Ok(receipt)) => MemberResponse::json(StatusCode::OK, receipt),
+        Ok(Err(SkillOfferError::Refused(refusal))) => {
+            let status = match refusal.code {
+                TeamSkillOfferCode::NotFound => StatusCode::NOT_FOUND,
+                TeamSkillOfferCode::Stale => StatusCode::CONFLICT,
+                _ => StatusCode::UNPROCESSABLE_ENTITY,
+            };
+            MemberResponse::json(status, refusal)
+        }
+        Ok(Err(SkillOfferError::Failed(error))) => {
+            tracing::warn!(%error, "Team skill offer not recorded");
+            MemberResponse::status(StatusCode::SERVICE_UNAVAILABLE)
+        }
+        Err(error) => {
+            tracing::warn!(%error, "Team skill offer stopped");
             MemberResponse::status(StatusCode::INTERNAL_SERVER_ERROR)
         }
     }

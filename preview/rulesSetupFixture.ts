@@ -200,6 +200,12 @@ export function createRulesSetupFixture() {
         hostedSkills = { ...team(), skills: [...team().skills.filter((item) => item.name !== name), { name, space, revision: "r9" }] };
         return { name, space, outcome: row ? "updated" : "shared" };
       }
+      if (command === "team_skills_decide") {
+        const offer = (team().offers ?? []).find((item) => item.id === args?.id);
+        if (!offer) throw new Error(`HTTP POST /api/team/skills/offers/${String(args?.id)}/decision returned 404: ${JSON.stringify({ error: "No change with that ID is waiting." })}`);
+        hostedSkills = { ...team(), offers: (team().offers ?? []).filter((item) => item.id !== offer.id) };
+        return { name: offer.name, space: offer.space, accepted: args?.accept === true };
+      }
       if (command === "team_skills_unshare") {
         hostedSkills = { ...team(), skills: team().skills.filter((item) => item.name !== args?.name) };
         return { name: args?.name, space: "everyone", outcome: "stopped" };

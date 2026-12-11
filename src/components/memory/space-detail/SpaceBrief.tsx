@@ -48,12 +48,15 @@ export function SpaceBrief({ spaceName }: { readonly spaceName: string }) {
         <div className="space-brief-items">
           <h2 className="space-brief-heading">{t("spaceDetail.brief.inProgress")}</h2>
           <ul>
-            {shown.map((item) => (
-              <li key={item.id}>
-                {readableBriefText(item.line, item.raw)}
-                {item.filled_by_wenlan ? <span className="space-brief-filled">{t("spaceDetail.brief.filledByWenlan")}</span> : null}
-              </li>
-            ))}
+            {shown.map((item) => {
+              const text = readableBriefText(item.line, item.raw) || item.line;
+              return (
+                <li key={item.id}>
+                  {text}
+                  {item.filled_by_wenlan ? <span className="space-brief-filled">{t("spaceDetail.brief.filledByWenlan")}</span> : null}
+                </li>
+              );
+            })}
           </ul>
           {hidden > 0 ? (
             <button type="button" className="space-brief-more" aria-expanded={open} onClick={() => setOpen((value) => !value)}>

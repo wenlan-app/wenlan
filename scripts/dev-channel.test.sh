@@ -128,6 +128,7 @@ case "\$1" in
     case "\$2" in
       origin/main) cat "$st/main_sha" ;;
       HEAD) cat "\$dir/.git/HEAD" ;;
+      --verify) echo "\${4%%^*}00000000" ;;
       --git-common-dir) if [ -f "\$dir/.foreign" ]; then echo /elsewhere/.git; else echo "$root/home/.wenlan-dev/src/.git"; fi ;;
     esac ;;
   checkout)
@@ -141,6 +142,7 @@ case "\$1" in
     esac ;;
   log) echo "change \$last" ;;
   cat-file) exit 0 ;;
+  show) f=\${2#*:}; [ -f "\$dir/\$f" ] || exit 128; cat "\$dir/\$f" ;;
 esac
 EOF
   # cargo writes four fake binaries for this tree's sha. A sha listed in
@@ -212,6 +214,9 @@ run() {
   env -i PATH="$root/fake-bin:/usr/bin:/bin" HOME="$root/home" \
     WENLAN_DEV_ROOT="$root/home/.wenlan-dev" \
     WENLAN_DEV_GH_DIRS= WENLAN_DEV_OSASCRIPT="$root/fake-bin/osascript" \
+    ${WENLAN_DEV_CARGO_TARGET:+WENLAN_DEV_CARGO_TARGET="$WENLAN_DEV_CARGO_TARGET"} \
+    ${CARGO_TARGET_DIR:+CARGO_TARGET_DIR="$CARGO_TARGET_DIR"} \
+    WENLAN_DEV_NIGHTLY_HOUR="${NIGHTLY_HOUR:-12}" \
     bash "$REPO_ROOT/scripts/dev-channel.sh" "$@"
 }
 
@@ -417,8 +422,8 @@ check "previews skip a fork, a draft and the release PR" \
 check "tried PRs share a key that is not the real one" \
   'cmp -s "$pr/51/home/Library/Application Support/wenlan/person.key" "$pr/52/home/Library/Application Support/wenlan/person.key" && ! grep -q "real key" "$pr/52/home/Library/Application Support/wenlan/person.key"'
 run "$root" previews >/dev/null 2>&1 || true
-check "each PR builds in a folder of its own" \
-  'grep -qx "$pr/51/target" "$root/state/cargo-targets.log" && grep -qx "$pr/52/target" "$root/state/cargo-targets.log"'
+check "every PR builds in the one shared build folder" \
+  '[ "$(sort -u "$root/state/cargo-targets.log" | wc -l | tr -d " ")" = 1 ] && grep -qx "$(dev "$root")/cargo-target" "$root/state/cargo-targets.log"'
 check "a built preview keeps no build folder" \
   '[ ! -e "$pr/51/target" ] && [ ! -e "$pr/52/target" ] && [ -x "$pr/51/bin/wenlan-server" ]'
 check "an unchanged running preview is left alone" '[ "$(wc -l <"$root/state/7951.starts" | tr -d " ")" = 1 ]'
@@ -493,15 +498,15 @@ echo aaaaaaaa11 >"$root/state/main_sha"
 echo abcdabcd77 >"$root/state/pr_sha"
 run "$root" install >/dev/null 2>&1 || true
 printf '[%s]\n' "$(pr_json 71 abcdabcd77 wenlan-app/wenlan feat/a false)" >"$root/state/prs.json"
-mkdir -p "$(dev "$root")/src/target/release/.fingerprint/wenlan-core-1" "$(dev "$root")/src/target/release/.fingerprint/serde-1"
+mkdir -p "$(dev "$root")/cargo-target/release/.fingerprint/wenlan-core-1" "$(dev "$root")/cargo-target/release/.fingerprint/serde-1" "$(dev "$root")/cargo-target/release/incremental/x"
 touch "$(dev "$root")/previews.off"
 run "$root" update >/dev/null 2>&1 || true
 check "update starts no preview while previews are off" '[ ! -e "$(dev "$root")/pr/71" ]'
 rm "$(dev "$root")/previews.off"
 run "$root" update >/dev/null 2>&1 || true
 check "update keeps the previews" '[ -s "$root/state/7971" ]'
-check "a PR's build folder starts from main's, without Wenlan's own crates" \
-  'grep -qx serde-1 "$root/state/pr-build-seen" && ! grep -q wenlan-core "$root/state/pr-build-seen"'
+check "a PR build reuses outside crates, not Wenlan's own, and drops incremental data" \
+  'grep -qx serde-1 "$root/state/pr-build-seen" && ! grep -q wenlan-core "$root/state/pr-build-seen" && [ ! -e "$(dev "$root")/cargo-target/release/incremental" ]'
 check "main stays live next to a preview" '[ "$(served "$root")" = "$VERSION+gaaaaaaaa" ]'
 
 # 17. Old backups go even when they hold read-only folders, a link in the
@@ -600,6 +605,163 @@ check "a hand-made PR folder keeps its build folder" '[ -d "$(dev "$root")/pr/83
 mkdir -p "$p81/target"
 run "$root" cleanup >/dev/null 2>&1 || true
 check "cleanup removes leftover build folders" '[ ! -e "$p81/target" ]'
+
+# 19b. The nightly product check: only between 2 and 5 AM, once a day, from
+# main's own copy of the script, on main's build, in the background.
+rm -f "$(dev "$root")/previews.off"
+mkdir -p "$(dev "$root")/src/scripts"
+for f in product_check.py product_check_catches.json real-data-copy.sh real-data-daemon.sh; do
+  echo "# $f" >"$(dev "$root")/src/scripts/$f"
+done
+printf '#!/usr/bin/env bash\necho "$*" >>"%s/state/product-check.log"\n' "$root" >"$(dev "$root")/src/scripts/product-check.sh"
+NIGHTLY_HOUR=13 run "$root" nightly >/dev/null 2>&1 || true
+check "the product check does not start in the day" '[ ! -e "$root/state/product-check.log" ] && [ ! -e "$(dev "$root")/product-check" ]'
+NIGHTLY_HOUR=03 run "$root" nightly >/dev/null 2>&1 || true
+for _ in 1 2 3 4 5 6 7 8 9 10; do [ -s "$root/state/product-check.log" ] && break; /bin/sleep 0.5; done
+check "the product check starts at night on main's build" \
+  'grep -q -- "--fresh --your-setup --bin $(dev "$root")/builds/current --out $(dev "$root")/product-check/" "$root/state/product-check.log" && grep -q -- "--publish --sha " "$root/state/product-check.log"'
+check "the product check runs from its own copy of main's scripts" \
+  '[ -f "$(ls -d "$(dev "$root")"/product-check/*/ | head -1)check/scripts/product-check.sh" ]'
+NIGHTLY_HOUR=04 run "$root" update >/dev/null 2>&1 || true
+/bin/sleep 1
+check "the product check runs once a night" '[ "$(wc -l <"$root/state/product-check.log")" -eq 1 ]'
+rm -rf "$(dev "$root")/product-check" "$root/state/product-check.log"
+touch "$(dev "$root")/product-check.off"
+NIGHTLY_HOUR=03 run "$root" nightly >/dev/null 2>&1 || true
+/bin/sleep 1
+check "product-check.off turns it off" '[ ! -e "$root/state/product-check.log" ]'
+rm -f "$(dev "$root")/product-check.off" "$(dev "$root")/src/scripts/real-data-daemon.sh"
+NIGHTLY_HOUR=03 run "$root" nightly >/dev/null 2>&1 || true
+/bin/sleep 1
+check "a build without every check script skips the night" '[ ! -e "$root/state/product-check.log" ]'
+
+# 20. Low disk frees space first (incremental data, Wenlan's own crates, old
+# builds of main) and builds when that is
+# enough; when it is not, the build is skipped and `status` says why.
+root=$(make_fixture free_space)
+d=$(dev "$root")
+st="$root/state"
+echo aaaaaaaa11 >"$st/main_sha"
+run "$root" install >/dev/null 2>&1 || true
+mkdir -p "$d/cargo-target/release/incremental/x" "$d/cargo-target/release/.fingerprint/wenlan-core-1" \
+  "$d/cargo-target/release/.fingerprint/serde-1" "$d/cargo-target/release/deps"
+touch "$d/cargo-target/release/deps/libwenlan_core-1.rlib" "$d/cargo-target/release/deps/libserde-1.rlib"
+mkdir -p "$d/builds/old1" "$d/builds/old2"
+printf '[]\n' >"$st/prs.json"
+echo bbbbbbbb22 >"$st/main_sha"
+# df is faked: 10 GB free while the path named in state/df-needs-gone exists.
+cat >"$root/fake-bin/df" <<EOF
+#!/usr/bin/env bash
+need=\$(cat "$st/df-needs-gone" 2>/dev/null || true)
+if [ -n "\$need" ] && [ -e "\$need" ]; then free=10485760; else free=900000000; fi
+echo "Filesystem 1K-blocks Used Available Capacity Mounted"
+echo "/dev/fake 999999999 1 \$free 1% /"
+EOF
+chmod +x "$root/fake-bin/df"
+log="$d/dev-channel.log"
+# Enough once incremental data is gone: nothing else is removed.
+echo "$d/cargo-target/release/incremental" >"$st/df-needs-gone"
+run "$root" update >/dev/null 2>&1 || true
+check "low disk first removes incremental data, then builds" \
+  '[ ! -e "$d/cargo-target/release/incremental" ] && [ "$(served "$root")" = "$VERSION+gbbbbbbbb" ] && grep -q "freeing space before a build" "$log"'
+check "incremental data was enough: Wenlan crates of the shared folder and old builds stay until needed" \
+  '[ -d "$d/builds/old1" ] && [ -d "$d/builds/old2" ]'
+# Enough only once the old builds are gone.
+echo cccccccc33 >"$st/main_sha"
+echo "$d/builds/old1" >"$st/df-needs-gone"
+run "$root" update >/dev/null 2>&1 || true
+check "low disk then removes old builds of main, keeping the live one" \
+  '[ ! -e "$d/builds/old1" ] && [ ! -e "$d/builds/old2" ] && [ "$(served "$root")" = "$VERSION+gcccccccc" ]'
+check "outside crates stay in the shared build folder" \
+  '[ -e "$d/cargo-target/release/.fingerprint/serde-1" ] && [ -e "$d/cargo-target/release/deps/libserde-1.rlib" ] && [ ! -e "$d/cargo-target/release/deps/libwenlan_core-1.rlib" ]'
+# Still low after everything: skipped, said in status, nothing asked of the person.
+echo eeeeeeee55 >"$st/main_sha"
+echo "$d" >"$st/df-needs-gone"
+: >"$log"
+run "$root" update >/dev/null 2>&1 || true
+out=$(run "$root" status 2>/dev/null || true)
+check "still low: main is not built" '[ "$(served "$root")" = "$VERSION+gcccccccc" ] && [ ! -e "$d/builds/eeeeeeee" ]'
+check "the free-space steps each run once, in order, and end (bounded)" \
+  '[ "$(grep -c "low disk; freeing space" "$log")" = 1 ] && [ "$(grep -c "refusing" "$log")" = 0 ]'
+check "status says builds are paused and why" \
+  'printf "%s\n" "$out" | grep -q "builds paused: only 10 GB free, under the 40 GB a build needs; skipping the build of main eeeeeeee"'
+
+# 21. Main's old build folder moves into the shared one (or is removed).
+root=$(make_fixture legacy_target)
+d=$(dev "$root")
+run "$root" install >/dev/null 2>&1 || true
+mkdir -p "$d/src/target/release/deps"; touch "$d/src/target/release/deps/libserde-1.rlib"
+run "$root" cleanup >/dev/null 2>&1 || true
+check "main's old build folder moves to the shared one" \
+  '[ -e "$d/cargo-target/release/deps/libserde-1.rlib" ] && [ ! -e "$d/src/target" ]'
+
+# 22. The old build folder moves before the free-space check, so a full disk
+# cannot skip a build while the folder that fills it sits unused; and it is
+# the first free-space step.
+root=$(make_fixture legacy_order)
+d=$(dev "$root"); st="$root/state"
+echo aaaaaaaa11 >"$st/main_sha"
+run "$root" install >/dev/null 2>&1 || true
+rm -rf "$d/cargo-target"
+mkdir -p "$d/src/target/release/deps"; touch "$d/src/target/release/deps/libserde-1.rlib"
+echo bbbbbbbb22 >"$st/main_sha"
+cat >"$root/fake-bin/df" <<EOF2
+#!/usr/bin/env bash
+echo "Filesystem 1K-blocks Used Available Capacity Mounted"
+if [ -e "$d/src/target" ]; then free=10485760; else free=900000000; fi
+echo "/dev/fake 999999999 1 \$free 1% /"
+EOF2
+chmod +x "$root/fake-bin/df"
+run "$root" update >/dev/null 2>&1 || true
+check "a legacy build folder is moved before the disk check, so the build is not skipped" \
+  '[ -e "$d/cargo-target/release/deps/libserde-1.rlib" ] && [ ! -e "$d/src/target" ] && [ -d "$d/builds/bbbbbbbb" ] && ! grep -q "skipping" "$d/dev-channel.log"'
+check "the move comes before any low-disk warning" \
+  '! grep -q "low disk" "$d/dev-channel.log"'
+
+# 22b. A legacy folder that cannot be moved is logged and left; the update
+# still goes on to the build. A relative override falls back to the dev root's folder.
+root=$(make_fixture legacy_fail)
+d=$(dev "$root"); st="$root/state"
+echo aaaaaaaa11 >"$st/main_sha"
+run "$root" install >/dev/null 2>&1 || true
+mkdir -p "$d/src/target/release/deps"; touch "$d/src/target/release/deps/libserde-1.rlib"
+touch "$root/afile"
+echo bbbbbbbb22 >"$st/main_sha"
+WENLAN_DEV_CARGO_TARGET="$root/afile/target" run "$root" update >/dev/null 2>&1 || true
+check "a legacy folder that cannot be moved is logged and kept, and the update goes on" \
+  '[ -e "$d/src/target/release/deps/libserde-1.rlib" ] && grep -q "could not move" "$d/dev-channel.log" && grep -q "did not build" "$d/dev-channel.log"'
+root=$(make_fixture relative_override)
+d=$(dev "$root")
+run "$root" install >/dev/null 2>&1 || true
+mkdir -p "$d/src/target/release/deps"; touch "$d/src/target/release/deps/libserde-1.rlib"
+WENLAN_DEV_CARGO_TARGET="relative/target" run "$root" cleanup >/dev/null 2>&1 || true
+check "a relative build-folder override falls back to the dev root's folder" \
+  '[ -e "$d/cargo-target/release/deps/libserde-1.rlib" ]'
+
+# 23. trim_target refuses folders that are not the dev channel's own build
+# folder, and keeps the files in them.
+root=$(make_fixture trim_refuse)
+d=$(dev "$root"); st="$root/state"
+echo aaaaaaaa11 >"$st/main_sha"
+run "$root" install >/dev/null 2>&1 || true
+outside="$root/elsewhere"
+mkdir -p "$outside/release/incremental/x" "$outside/release/deps"; touch "$outside/release/deps/libwenlan_core-1.rlib"
+echo bbbbbbbb22 >"$st/main_sha"
+# The override points outside the dev root at a plain folder: accepted only when
+# it is exactly the override and has a cargo layout. A non-cargo folder is refused.
+plain="$root/plain"; mkdir -p "$plain/keep"; touch "$plain/keep/file"
+WENLAN_DEV_CARGO_TARGET="$plain" run "$root" update >/dev/null 2>&1 || true
+check "trim refuses a folder that is not shaped like a cargo target" \
+  '[ -e "$plain/keep/file" ] && grep -q "refusing to trim $plain" "$d/dev-channel.log"'
+echo cccccccc33 >"$st/main_sha"
+WENLAN_DEV_CARGO_TARGET="$outside" run "$root" update >/dev/null 2>&1 || true
+check "trim accepts exactly the override folder when it has a cargo layout" \
+  '[ ! -e "$outside/release/incremental" ] && [ ! -e "$outside/release/deps/libwenlan_core-1.rlib" ]'
+# An ambient CARGO_TARGET_DIR is ignored; a folder outside the dev root is never trimmed.
+other="$root/ambient"; mkdir -p "$other/release/incremental/x"
+echo dddddddd44 >"$st/main_sha"
+CARGO_TARGET_DIR="$other" run "$root" update >/dev/null 2>&1 || true
+check "an ambient CARGO_TARGET_DIR is ignored" '[ -e "$other/release/incremental/x" ]'
 
 if [ "$failures" -ne 0 ]; then
   echo "$failures failure(s)"

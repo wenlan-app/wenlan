@@ -500,6 +500,31 @@ pub async fn global_routes_enforce_scope_contracts() {
         assert_eq!(selected, baseline, "Global route honored Space: {uri}");
         executed.push((Method::Post, "/api/team/rules/proposals/{id}/decision"));
     }
+    // The team host's decision on a teammate's skill offer is person-only
+    // too (UX-SKILL-SHARE-4).
+    {
+        let uri = "/api/team/skills/offers/missing-offer/decision";
+        let body = Some(serde_json::json!({"accept": false}));
+        let baseline = response_parts(
+            fixture
+                .send(HttpMethod::POST, uri, body.clone(), None)
+                .await,
+        )
+        .await;
+        assert!(
+            baseline.0.is_client_error(),
+            "team skill offer decision ran without the person's key: {}",
+            baseline.0
+        );
+        let selected = response_parts(
+            fixture
+                .send(HttpMethod::POST, uri, body, Some("missing-space"))
+                .await,
+        )
+        .await;
+        assert_eq!(selected, baseline, "Global route honored Space: {uri}");
+        executed.push((Method::Post, "/api/team/skills/offers/{id}/decision"));
+    }
     // A teammate's offer to a team's Rules, and taking one back, go to the
     // team the request names, never to a Space: on a computer on no team
     // they refuse the same whatever Space is sent.
@@ -512,6 +537,16 @@ pub async fn global_routes_enforce_scope_contracts() {
         (
             "/api/team/rules/offer/missing-offer/withdraw",
             "/api/team/rules/offer/{id}/withdraw",
+            serde_json::json!({}),
+        ),
+        (
+            "/api/team/skills/offer",
+            "/api/team/skills/offer",
+            serde_json::json!({"name":"fixture"}),
+        ),
+        (
+            "/api/team/skills/offer/missing-offer/withdraw",
+            "/api/team/skills/offer/{id}/withdraw",
             serde_json::json!({}),
         ),
     ] {

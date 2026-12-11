@@ -496,6 +496,14 @@ export function hostedTeamSkills(): TeamSkillsShared {
     { name: "changelog", space: "everyone", revision: "r2", changed_since_shared: true },
     { name: "code-review", space: "Roadmap", revision: "r1" },
     { name: "old-standup", space: "everyone", revision: "r1", not_held: true },
+  ], offers: [
+    // UX-SKILL-SHARE-4: a teammate's AI tool offers a change to a shared
+    // skill; another offer was made on a copy the owner has since changed.
+    { id: "skill-offer-amy-changelog", name: "changelog", space: "everyone", author_name: "Amy", by_ai_tool: true, offered_at: "2026-12-09T10:00:00Z",
+      changes: [{ path: "SKILL.md", before: "---\nname: changelog\ndescription: Writes the changelog.\n---\n\nList each change.\n", after: "---\nname: changelog\ndescription: Writes the changelog.\n---\n\nList each change, newest first.\n" },
+        { path: "examples.md", before: "", after: "- Fixed the sign-in loop.\n" }] },
+    { id: "skill-offer-amy-review", name: "code-review", space: "Roadmap", author_name: "Amy", stale: true, offered_at: "2026-12-08T10:00:00Z",
+      changes: [{ path: "SKILL.md", before: "---\nname: code-review\ndescription: Reviews a change.\n---\n\nRead the diff.\n", after: "---\nname: code-review\ndescription: Reviews a change.\n---\n\nRead the whole diff first.\n" }] },
   ] };
 }
 
