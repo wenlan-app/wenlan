@@ -32,7 +32,7 @@ import { mergeReasonText } from "../../lib/mergeOverlap";
 import { displayTitle } from "../../lib/displayTitle";
 import { useActivity } from "../../lib/useActivity";
 import { SteepNeedsAiToolError } from "../../lib/steepMode";
-import { firstWithHeld } from "../../lib/heldResults";
+import { firstWithHeld, holdReasonText } from "../../lib/heldResults";
 import { useAskAiCommand } from "./askAi/AskAiHint";
 
 // The writer id the desktop app sends on its own saves and rebuilds.
@@ -626,7 +626,7 @@ function ReviewEvidencePane({
                     {" "}
                     <span
                       className="memory-list-row-archived"
-                      title={t("memoryDetail.onHold", { reason: result.on_hold.replace(/[.。]\s*$/, "") })}
+                      title={t("memoryDetail.onHold", { reason: holdReasonText(result.on_hold) })}
                     >
                       {t("memoryList.onHold")}
                     </span>

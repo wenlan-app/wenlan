@@ -65,6 +65,22 @@ describe("MemoryInventoryPanel", () => {
     getMemoryMock.mockReset().mockResolvedValue(null);
   });
 
+  it("UX-MEM-1 shows a row's sentence once when its title only repeats it", async () => {
+    const long = "Lore rule 0: check the license of borrowed code before copying any of it into the repository, always.";
+    listMemoriesMock.mockResolvedValue([
+      memory("same", "Releases are cut by hand.", "Releases are cut by hand."),
+      memory("stop", "Releases are cut by hand", "Releases are cut by hand.\nSince the merge queue broke."),
+      memory("bullet", "- sccache lives in `.cargo/config.toml`", "- sccache lives in `.cargo/config.toml`"),
+      memory("cut", long.slice(0, 80), long),
+      memory("own", "Release process", "Releases are cut by hand."),
+    ]);
+    const { container } = renderPanel();
+    await screen.findByRole("button", { name: "Open Release process" });
+    const rows = [...container.querySelectorAll(".notes-memory-button")];
+    const titles = rows.map((row) => row.querySelector(".notes-memory-title")?.textContent ?? null);
+    expect(titles).toEqual([null, null, null, null, "Release process"]);
+  });
+
   it("reads only the bounded recent list and opens content-first rows by source ID", async () => {
     listMemoriesMock.mockResolvedValue([
       memory("a", "Decision title", "First saved line\nLater line"),

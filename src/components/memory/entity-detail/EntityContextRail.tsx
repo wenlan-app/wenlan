@@ -4,7 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { search, type Entity } from "../../../lib/tauri";
 import { resolveAgentDisplayName } from "../../../lib/agents";
-import { firstWithHeld } from "../../../lib/heldResults";
+import { firstWithHeld, holdReasonText } from "../../../lib/heldResults";
 import { MetadataRow, RailPanelTitle } from "../MemoryDetailPrimitives";
 import { EntityTypeControl } from "./EntityTypeControl";
 import {
@@ -116,7 +116,7 @@ export function EntityContextRail({ entity, locale, onMemoryClick, archived, typ
                       <span className="memory-detail-related-meta">{t("entityDetail.archived")}</span>
                     ) : null}
                     {memory.on_hold ? (
-                      <span className="memory-detail-related-meta" title={t("memoryDetail.onHold", { reason: memory.on_hold.replace(/[.。]\s*$/, "") })}>{t("memoryList.onHold")}</span>
+                      <span className="memory-detail-related-meta" title={t("memoryDetail.onHold", { reason: holdReasonText(memory.on_hold) })}>{t("memoryList.onHold")}</span>
                     ) : null}
                   </span>
                 </button>

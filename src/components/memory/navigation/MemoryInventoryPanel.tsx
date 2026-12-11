@@ -4,6 +4,23 @@ import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { Funnel } from "@phosphor-icons/react";
 import { getMemoryDetail, listMemoriesRich } from "../../../lib/tauri";
+import { holdReasonText } from "../../../lib/heldResults";
+
+/** A row's words as a reader compares them: no list or heading marks, code
+ *  marks or closing punctuation, one space between words, one case. */
+function plainWords(text: string, language: string): string {
+  return text.replace(/^\s*(?:[-*+>#]+\s+)+/u, "").replace(/`/gu, "").replace(/\s+/gu, " ")
+    .replace(/[\s.。…:：;；!！?？,，]+$/u, "").trim().toLocaleLowerCase(language);
+}
+
+/** A title says nothing the row's first line does not already say: the
+ *  same words, or those words cut short (a followed memory's title is its
+ *  own first line, at most 80 characters). */
+function titleRepeats(title: string, line: string, language: string): boolean {
+  const said = plainWords(line, language);
+  const titled = plainWords(title, language);
+  return titled === said || (titled.length > 0 && said.startsWith(titled));
+}
 
 type MemoryInventoryPanelProps = {
   readonly currentMemoryId?: string | null;
@@ -96,8 +113,8 @@ export function MemoryInventoryPanel({
                         type="button"
                       >
                         <span className="notes-memory-preview">{preview}</span>
-                        {content && title && title !== content && <span className="notes-memory-title">{title}</span>}
-                        {memory.on_hold && <span className="notes-memory-title" title={t("memoryDetail.onHold", { reason: memory.on_hold.replace(/[.。]\s*$/, "") })}>{t("memoryList.onHold")}</span>}
+                        {content && title && !titleRepeats(title, content, i18n.language) && <span className="notes-memory-title">{title}</span>}
+                        {memory.on_hold && <span className="notes-memory-title" title={t("memoryDetail.onHold", { reason: holdReasonText(memory.on_hold) })}>{t("memoryList.onHold")}</span>}
                       </button>
                     </li>
                   );

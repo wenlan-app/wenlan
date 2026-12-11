@@ -43,7 +43,8 @@ import { DisclosureButton, PinIcon, RailPanelTitle } from "./MemoryDetailPrimiti
 import { MemorySessionSource } from "./sessions/SessionSourceSection";
 import { formatRelativeEntityTime } from "./entity-detail/formatEntityMetadata";
 import { useExampleWikiActive } from "../../lib/exampleWiki/mode";
-import { firstWithHeld } from "../../lib/heldResults";
+import { firstWithHeld, holdReasonText } from "../../lib/heldResults";
+import { HoldReason } from "./HoldReason";
 import "./memoryDetailReading.css";
 
 interface MemoryDetailProps {
@@ -571,7 +572,7 @@ export default function MemoryDetail({
       <section className="memory-detail-reading reading-surface" aria-label={t("memoryDetail.readingLabel")}>
         <h2 className="sr-only">{title}</h2>
 
-        {memory.on_hold && <p role="status" className="memory-detail-on-hold">{t("memoryDetail.onHold", { reason: memory.on_hold.replace(/[.。]\s*$/, "") })}</p>}
+        {memory.on_hold && <p role="status" className="memory-detail-on-hold"><HoldReason reason={memory.on_hold} /></p>}
         {memory.memory_type === "recap" ? (
           <div className="memory-detail-body-text"><ContentRenderer content={memory.content} structuredFields={memory.structured_fields} variant="detail" /></div>
         ) : (
@@ -856,7 +857,7 @@ export default function MemoryDetail({
                                 </span>
                               )}
                               <span>{formatTimeAgo(related.last_modified)}</span>
-                              {related.on_hold && <span title={t("memoryDetail.onHold", { reason: related.on_hold.replace(/[.。]\s*$/, "") })}>{t("memoryList.onHold")}</span>}
+                              {related.on_hold && <span title={t("memoryDetail.onHold", { reason: holdReasonText(related.on_hold) })}>{t("memoryList.onHold")}</span>}
                             </div>
                           </div>
                         </button>
