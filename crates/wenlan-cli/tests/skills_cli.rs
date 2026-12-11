@@ -297,12 +297,26 @@ fn skills_review_is_listed_and_needs_no_argument() {
         .assert()
         .success()
         .stdout(predicate::str::contains("review"));
-    // It gets past argument parsing: the person-key check is what stops it here.
+    // It gets past argument parsing: listing what waits needs no terminal,
+    // only the person key, so that check is what stops it here. An empty
+    // data root keeps a real key on this computer out of the test.
+    let empty = tempfile::tempdir().unwrap();
     cli("http://127.0.0.1:9")
+        .env("WENLAN_DATA_DIR", empty.path())
         .args(["skills", "review"])
         .assert()
         .failure()
-        .stderr(predicate::str::contains("person key"));
+        .stderr(predicate::str::contains("person key"))
+        .stderr(predicate::str::contains("Run this from your own account"));
+    // Answering one asks the person a question, so without a terminal it
+    // stops before any key is read, and says where to run it.
+    cli("http://127.0.0.1:9")
+        .env("WENLAN_DATA_DIR", empty.path())
+        .args(["skills", "review", "abc", "accept"])
+        .write_stdin("y\n")
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("Run this command in your own terminal"));
 }
 
 /// `--tool` and `--shared` only mean something with a proposal to accept.
