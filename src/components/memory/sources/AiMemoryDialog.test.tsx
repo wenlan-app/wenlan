@@ -39,7 +39,7 @@ describe("AiMemoryDialog", () => {
     expect(await screen.findByText("Claude Code: 12 brought in")).toBeInTheDocument();
     expect(screen.getByText("Codex: 3 brought in")).toBeInTheDocument();
 
-    const undo = screen.getByRole("button", { name: "Take back what came in from Codex and stop following it" });
+    const undo = screen.getByRole("button", { name: "Undo and stop following Codex" });
     expect(undo).toHaveTextContent("Undo and stop following");
     fireEvent.click(undo);
     await vi.waitFor(() => expect(tauri.undoAiMemoryTool).toHaveBeenCalledExactlyOnceWith("codex"));
@@ -48,7 +48,7 @@ describe("AiMemoryDialog", () => {
       { confirm: "Undo and stop following", cancel: "Cancel" },
     );
     expect(await screen.findByText("Codex: not followed")).toBeInTheDocument();
-    expect(screen.getByTestId("ai-memory-took-back")).toHaveTextContent("Took back 3 from Codex.");
+    expect(screen.getByTestId("ai-memory-took-back")).toHaveTextContent("Took back 3 memories from Codex.");
     expect(screen.queryByText("Codex: 3 brought in")).not.toBeInTheDocument();
     expect(screen.getByText("Claude Code: 12 brought in")).toBeInTheDocument();
     expect(tauri.stopAiMemoryImport).not.toHaveBeenCalled();
@@ -58,7 +58,7 @@ describe("AiMemoryDialog", () => {
     vi.mocked(tauri.getAiMemoryImport).mockResolvedValue(following([{ tool: "codex", memories: 3 }]));
     vi.mocked(confirmAction).mockResolvedValue(false);
     renderDialog();
-    fireEvent.click(await screen.findByRole("button", { name: "Take back what came in from Codex and stop following it" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Undo and stop following Codex" }));
     await vi.waitFor(() => expect(confirmAction).toHaveBeenCalledOnce());
     expect(tauri.undoAiMemoryTool).not.toHaveBeenCalled();
     expect(screen.queryByTestId("ai-memory-took-back")).not.toBeInTheDocument();
@@ -68,7 +68,7 @@ describe("AiMemoryDialog", () => {
     vi.mocked(tauri.getAiMemoryImport).mockResolvedValue(following([], ["codex"]));
     vi.mocked(tauri.followAiMemoryTool).mockResolvedValue(following([]).import!);
     renderDialog();
-    fireEvent.click(await screen.findByRole("button", { name: "Follow Codex again" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Follow again: Codex" }));
     await vi.waitFor(() => expect(tauri.followAiMemoryTool).toHaveBeenCalledExactlyOnceWith("codex"));
   });
 
@@ -76,7 +76,7 @@ describe("AiMemoryDialog", () => {
     vi.mocked(tauri.getAiMemoryImport).mockResolvedValue(following([{ tool: "codex", memories: 1 }]));
     vi.mocked(tauri.undoAiMemoryTool).mockRejectedValue(new Error("Following AI tools' memory is off."));
     renderDialog();
-    fireEvent.click(await screen.findByRole("button", { name: "Take back what came in from Codex and stop following it" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Undo and stop following Codex" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Following AI tools' memory is off.");
   });
 });

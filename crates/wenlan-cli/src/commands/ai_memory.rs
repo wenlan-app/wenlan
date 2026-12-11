@@ -61,6 +61,16 @@ fn memories(n: usize) -> String {
     format!("{n} memor{}", if n == 1 { "y" } else { "ies" })
 }
 
+/// What Undo for one tool says it did: the same words as the app's
+/// "Took back 3 memories from Codex.", then how to follow it again.
+fn took_back_line(tool: &str, taken_back: usize) -> String {
+    format!(
+        "Took back {} from {}. Stopped following it: `wenlan sources ai-memory follow {tool}` follows it again.",
+        memories(taken_back),
+        tool_name(tool)
+    )
+}
+
 pub async fn run(
     client: &WenlanClient,
     format: ResolvedFormat,
@@ -123,11 +133,9 @@ pub async fn run(
             }
             match format {
                 ResolvedFormat::Json => print_json(&undone)?,
-                ResolvedFormat::Table => println!(
-                    "Took back {} from {name}, and stopped following it. `wenlan sources ai-memory follow {}` follows it again.",
-                    memories(undone.taken_back),
-                    tool.id()
-                ),
+                ResolvedFormat::Table => {
+                    println!("{}", took_back_line(tool.id(), undone.taken_back))
+                }
             }
         }
         Some(AiMemoryAction::Follow { tool }) => {
@@ -211,7 +219,7 @@ fn status_text(status: &AiMemoryImportStatus) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::status_text;
+    use super::{status_text, took_back_line};
     use wenlan_types::ai_memory_import::{
         AiMemoryImportStatus, AiMemoryImportSummary, AiMemoryToolCount,
     };
@@ -249,6 +257,17 @@ mod tests {
                 "Codex: not followed. `wenlan sources ai-memory follow codex` follows it again."
             ),
             "{text}"
+        );
+    }
+
+    #[test]
+    fn ux_mem_9_undo_reads_as_the_app_says_it() {
+        assert_eq!(
+            took_back_line("codex", 3),
+            "Took back 3 memories from Codex. Stopped following it: `wenlan sources ai-memory follow codex` follows it again."
+        );
+        assert!(
+            took_back_line("claude-code", 1).starts_with("Took back 1 memory from Claude Code.")
         );
     }
 

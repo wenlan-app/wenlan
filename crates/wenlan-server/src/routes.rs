@@ -393,10 +393,13 @@ async fn handle_search_inner(
 
 /// The person's own search also finds memories on hold, each marked with
 /// why (UX-MEM-7), so they can find and decide them; every other caller,
-/// AI tools included, never gets a held memory. Held matches only fill the
-/// places normal results leave free, and score below every normal result:
-/// their keyword rank is not comparable with the normal scores, so a held
-/// memory never pushes out or sorts above one Wenlan hands out.
+/// AI tools included, never gets a held memory. Held matches come after the
+/// page, in addition to it: searches have no score cutoff, so a full page
+/// would otherwise never leave room for one. They are bounded by the same
+/// `limit` (at most `limit` normal plus `limit` held results) and score below
+/// every normal result: their keyword rank is not comparable with the normal
+/// scores, so a held memory never pushes out or sorts above one Wenlan hands
+/// out.
 async fn with_held_for_person(
     db: &wenlan_core::db::MemoryDB,
     headers: &HeaderMap,
@@ -406,10 +409,6 @@ async fn with_held_for_person(
 ) -> Result<Vec<wenlan_types::memory::SearchResult>, ServerError> {
     let memories_asked = matches!(req.source_filter.as_deref(), None | Some("memory"));
     if !memories_asked || !crate::memory_routes::caller_is_person(headers) {
-        return Ok(results);
-    }
-    let free = req.limit.saturating_sub(results.len());
-    if free == 0 {
         return Ok(results);
     }
     let held = db
@@ -426,7 +425,6 @@ async fn with_held_for_person(
     let held: Vec<_> = held
         .into_iter()
         .filter(|h| !results.iter().any(|r| r.source_id == h.source_id))
-        .take(free)
         .enumerate()
         .map(|(rank, mut hit)| {
             if let Some(lowest) = lowest {

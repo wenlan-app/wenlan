@@ -32,6 +32,7 @@ import { mergeReasonText } from "../../lib/mergeOverlap";
 import { displayTitle } from "../../lib/displayTitle";
 import { useActivity } from "../../lib/useActivity";
 import { SteepNeedsAiToolError } from "../../lib/steepMode";
+import { firstWithHeld } from "../../lib/heldResults";
 import { useAskAiCommand } from "./askAi/AskAiHint";
 
 // The writer id the desktop app sends on its own saves and rebuilds.
@@ -587,7 +588,7 @@ function ReviewEvidencePane({
   const { t } = useTranslation();
   const evidence = useReviewEvidence(query);
   if (query == null) return null;
-  const results = (evidence.data ?? []).slice(0, 3);
+  const results = firstWithHeld(evidence.data ?? [], 3);
   return (
     <div>
       <p style={paneLabelStyle}>{t("review.mentionedIn")}</p>

@@ -60,6 +60,21 @@ pub struct Seen {
 /// Whether a pass is running now: only one runs at a time.
 static RUNNING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// What a pass answers when another one is running. Two passes asked for at
+/// once both wait for the running one, and one of them then loses the race
+/// to start: that is not a failure, the winner reads the tools for both.
+const ALREADY_RUNNING: &str = "the AI memory pass is already running";
+
+/// How loudly a background pass's error is logged: a pass that lost the
+/// race to start is quiet, anything else is a warning.
+pub(crate) fn pass_error_level(error: &str) -> tracing::Level {
+    if error == ALREADY_RUNNING {
+        tracing::Level::DEBUG
+    } else {
+        tracing::Level::WARN
+    }
+}
+
 /// Wait until no pass is running. A pass reads the tools as they were
 /// when it began, so a tool followed again (or a pass asked for) while one
 /// runs is read by a new pass right after it, not an hour later.
@@ -220,7 +235,7 @@ async fn follow_with_facts(
         }
     }
     if RUNNING.swap(true, std::sync::atomic::Ordering::SeqCst) {
-        return Err("the AI memory pass is already running".into());
+        return Err(ALREADY_RUNNING.into());
     }
     let _running = Running;
     let Some(mut record) = db.ai_memory_import().await.map_err(|e| e.to_string())? else {
@@ -953,7 +968,11 @@ async fn pass_in_background(state: crate::state::SharedState, db: std::sync::Arc
         let writer = crate::things_intake::DaemonWriter(state.clone());
         let model = models.as_ref().map(|m| m.group.as_ref());
         if let Err(error) = follow(&db, model, &writer, seen).await {
-            tracing::warn!("[ai-memory] pass: {error}");
+            if pass_error_level(&error) == tracing::Level::DEBUG {
+                tracing::debug!("[ai-memory] pass: {error}; the running one reads the tools");
+            } else {
+                tracing::warn!("[ai-memory] pass: {error}");
+            }
         }
     });
 }

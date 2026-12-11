@@ -2762,6 +2762,26 @@ async fn ux_mem_9_a_pass_asked_for_while_one_runs_waits_for_it() {
         .unwrap();
 }
 
+/// Two passes asked for at once both wait, and one loses the race to start:
+/// the winner reads the tools for both, so the loser is quiet, not a warning.
+#[tokio::test]
+async fn ux_mem_9_a_pass_that_loses_the_race_to_start_is_quiet() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let db = db_with_a_point(dir.path()).await;
+    on(&db).await;
+    super::RUNNING.store(true, std::sync::atomic::Ordering::SeqCst);
+    let judge = Judge::new(false);
+    let lost = follow(&db, Some(judge.as_ref()), &keep(&db), seen(Vec::new())).await;
+    super::RUNNING.store(false, std::sync::atomic::Ordering::SeqCst);
+    let error = lost.expect_err("only one pass runs at a time");
+    assert_eq!(super::pass_error_level(&error), tracing::Level::DEBUG);
+    assert_eq!(
+        super::pass_error_level("following AI tools' memory is off"),
+        tracing::Level::WARN
+    );
+}
+
 /// Undo per memory is the person forgetting it: the next pass does not
 /// bring it back, it no longer counts as brought in, and turning following
 /// off leaves it for the person to restore.
@@ -2985,43 +3005,66 @@ async fn ux_mem_7_the_persons_search_finds_held_memories_and_ai_tools_never_do()
         assert!(hit(&both, "mem_release").is_none());
     }
 
-    // Held matches only fill free places, below every normal result.
-    let one = search_as(
-        state.clone(),
+    // A full page of normal matches (more than `limit`, the default 10)
+    // still shows the held memory, after the page and below every normal
+    // result; no AI tool and no unnamed caller gets it.
+    db.upsert_documents(
+        (0..12)
+            .map(|i| wenlan_core::sources::RawDocument {
+                source: "memory".into(),
+                source_id: format!("mem_queue_{i}"),
+                title: format!("Queue {i}"),
+                content: format!("Merge queue releases note {i}: the queue batches releases."),
+                last_modified: chrono::Utc::now().timestamp(),
+                memory_type: Some("fact".into()),
+                ..Default::default()
+            })
+            .collect(),
+    )
+    .await
+    .unwrap();
+    for body in [
+        r#"{"query":"merge queue releases"}"#,
+        r#"{"query":"merge queue releases","source_filter":"memory"}"#,
         r#"{"query":"merge queue releases","limit":1}"#,
-        true,
-        None,
-    )
-    .await;
-    let one = one["results"].as_array().unwrap();
-    assert_eq!(one.len(), 1);
-    assert!(
-        one[0].get("on_hold").is_none(),
-        "a held memory pushed out a normal one"
-    );
-    let all = search_as(
-        state.clone(),
-        r#"{"query":"merge queue releases","limit":10}"#,
-        true,
-        None,
-    )
-    .await;
-    let all = all["results"].as_array().unwrap();
-    let held_at = all
-        .iter()
-        .position(|r| r["source_id"] == "mem_release")
-        .expect("found with free places");
-    let held_score = all[held_at]["score"].as_f64().unwrap();
-    for (i, normal) in all
-        .iter()
-        .enumerate()
-        .filter(|(_, r)| r.get("on_hold").is_none())
-    {
-        assert!(i < held_at, "held after every normal result: {all:?}");
-        assert!(
-            normal["score"].as_f64().unwrap() > held_score,
-            "held scores below every normal result: {all:?}"
+    ] {
+        let limit = if body.contains("\"limit\":1") { 1 } else { 10 };
+        let mine = search_as(state.clone(), body, true, None).await;
+        let all = mine["results"].as_array().unwrap();
+        let normal = all.iter().filter(|r| r.get("on_hold").is_none()).count();
+        assert_eq!(normal, limit, "a full page of normal results: {all:?}");
+        assert_eq!(all.len(), limit + 1, "the held one comes in addition");
+        let held_at = all
+            .iter()
+            .position(|r| r["source_id"] == "mem_release")
+            .expect("the person sees the held memory with a full page");
+        assert_eq!(
+            all[held_at]["on_hold"],
+            "Codex remembers it differently: manual releases"
         );
+        let held_score = all[held_at]["score"].as_f64().unwrap();
+        for (i, normal) in all
+            .iter()
+            .enumerate()
+            .filter(|(_, r)| r.get("on_hold").is_none())
+        {
+            assert!(i < held_at, "held after every normal result: {all:?}");
+            assert!(
+                normal["score"].as_f64().unwrap() > held_score,
+                "held scores below every normal result: {all:?}"
+            );
+        }
+        for (person, agent) in [(false, Some("codex")), (false, None), (true, Some("codex"))] {
+            let other = search_as(state.clone(), body, person, agent).await;
+            let other = other["results"].as_array().unwrap();
+            assert!(
+                other
+                    .iter()
+                    .all(|r| r["source_id"] != "mem_release" && r.get("on_hold").is_none()),
+                "{agent:?} never gets a held memory: {other:?}"
+            );
+            assert_eq!(other.len(), limit);
+        }
     }
 
     let recall = db
