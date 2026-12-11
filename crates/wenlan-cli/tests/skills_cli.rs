@@ -354,7 +354,10 @@ fn ux_skill_13_install_import_and_remove_refuse_without_the_person_at_a_terminal
             .failure()
             .stderr(predicate::str::contains(
                 "only the person can install, take in or remove a skill",
-            ));
+            ))
+            // The next step is the exact command, not the app.
+            .stderr(predicate::str::contains(format!("`wenlan {}`", args.join(" "))))
+            .stderr(predicate::str::contains("app").not());
         cli(&base)
             .env("WENLAN_AGENT_NAME", "claude-code")
             .args(&args)

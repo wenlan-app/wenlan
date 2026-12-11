@@ -1471,22 +1471,24 @@ fn import_result_for_a_person(result: &SkillImportResult) -> String {
 /// the person may ask (UX-SKILL-13): the command must be typed by them in a
 /// terminal, where they can read what is shown and answer. A pipe, a script
 /// or an AI tool that named itself is refused before anything is asked of
-/// the daemon, and there is no flag that answers for the person.
+/// the daemon, and there is no flag that answers for the person. The refusal
+/// names `command`, the exact command to type, so it needs no app.
 fn require_the_person_at_a_terminal(
     stdin_is_terminal: bool,
     stdout_is_terminal: bool,
     names_an_agent: bool,
+    command: &str,
 ) -> Result<()> {
     if names_an_agent {
         bail!(
             "only the person can install, take in or remove a skill, and this command is running \
-             as an AI tool. Ask them to run it in their own terminal or to use the Wenlan app"
+             as an AI tool. Ask them to run `{command}` in their own terminal"
         );
     }
     if !stdin_is_terminal || !stdout_is_terminal {
         bail!(
-            "only the person can install, take in or remove a skill: run this in a terminal and \
-             answer the question yourself (there is no flag to skip it), or use the Wenlan app"
+            "only the person can install, take in or remove a skill: run `{command}` in your own \
+             terminal and answer the question yourself (there is no flag to skip it)"
         );
     }
     Ok(())
@@ -1560,6 +1562,7 @@ async fn install(
         std::io::stdin().is_terminal(),
         std::io::stdout().is_terminal(),
         client.names_an_agent(),
+        &format!("wenlan skills install {}", one_line(skill.trim())),
     )?;
     let scope = match only_in.map(|name| name.trim().to_string()) {
         Some(name) if !name.is_empty() => Scope::Space { name },
@@ -1604,10 +1607,15 @@ async fn import(
     quiet: bool,
     names: Vec<String>,
 ) -> Result<()> {
+    let command = std::iter::once("wenlan skills import".to_string())
+        .chain(names.iter().map(|name| one_line(name)))
+        .collect::<Vec<_>>()
+        .join(" ");
     require_the_person_at_a_terminal(
         std::io::stdin().is_terminal(),
         std::io::stdout().is_terminal(),
         client.names_an_agent(),
+        &command,
     )?;
     let mut found = client.scan_local_skills().await?;
     if !names.is_empty() {
@@ -1828,10 +1836,19 @@ async fn remove(
     name: &str,
     tool: Option<&str>,
 ) -> Result<()> {
+    let command = match tool {
+        Some(tool) => format!(
+            "wenlan skills remove {} --tool {}",
+            one_line(name),
+            one_line(tool)
+        ),
+        None => format!("wenlan skills remove {}", one_line(name)),
+    };
     require_the_person_at_a_terminal(
         std::io::stdin().is_terminal(),
         std::io::stdout().is_terminal(),
         client.names_an_agent(),
+        &command,
     )?;
     let tool = tool
         .map(|tool| {
@@ -3550,20 +3567,24 @@ mod tests {
     /// not.
     #[test]
     fn ux_skill_13_install_and_import_need_the_person_at_a_terminal() {
-        assert!(require_the_person_at_a_terminal(true, true, false).is_ok());
+        let command = "wenlan skills install o/r/notes";
+        assert!(require_the_person_at_a_terminal(true, true, false, command).is_ok());
         for (stdin, stdout, agent) in [
             (false, true, false),
             (true, false, false),
             (false, false, false),
             (true, true, true),
         ] {
-            let refusal = require_the_person_at_a_terminal(stdin, stdout, agent)
+            let refusal = require_the_person_at_a_terminal(stdin, stdout, agent, command)
                 .unwrap_err()
                 .to_string();
             assert!(
                 refusal.starts_with("only the person can install"),
                 "{refusal}"
             );
+            // The next step is the command itself, never the app.
+            assert!(refusal.contains("`wenlan skills install o/r/notes`"), "{refusal}");
+            assert!(!refusal.contains("app"), "{refusal}");
         }
     }
 

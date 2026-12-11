@@ -248,18 +248,32 @@ pub(crate) fn remove_repeated_shared_lines(
     shared: &str,
     kept: &BTreeSet<String>,
 ) -> Result<String> {
+    let mut output = String::with_capacity(text.len());
+    for (line, repeat) in shared_repeats(text, shared)? {
+        if repeat.is_none_or(|key| kept.contains(&key)) {
+            output.push_str(line);
+        }
+    }
+    Ok(output)
+}
+
+/// Each line of `text`, with its occurrence key when it repeats a shared
+/// rule under the same heading path and could be removed on its own. This is
+/// the one rule both the cleanup and the record of kept duplicates use, so a
+/// line is protected exactly when the cleanup would otherwise remove it.
+fn shared_repeats<'a>(text: &'a str, shared: &str) -> Result<Vec<(&'a str, Option<String>)>> {
     let scoped_shared = scoped_shared_rule_lines(shared);
     let top_level = top_level_shared_rule_lines(shared);
     if top_level.is_empty() && scoped_shared.is_empty() {
-        return Ok(text.to_owned());
+        return Ok(text.split_inclusive('\n').map(|line| (line, None)).collect());
     }
     let blocks = blocks(text)?;
     let ranges: Vec<_> = blocks.values().map(|block| block.range.clone()).collect();
-    let mut output = String::with_capacity(text.len());
     let eligible = standalone_rule_lines(text);
     let mut occurrences = BTreeMap::<String, usize>::new();
     let mut section = Vec::new();
     let mut start = 0;
+    let mut lines = Vec::new();
     for (index, line) in text.split_inclusive('\n').enumerate() {
         let end = start + line.len();
         let managed = ranges
@@ -280,16 +294,12 @@ pub(crate) fn remove_repeated_shared_lines(
             scoped_shared.get(&(section.clone(), key.clone()))
         };
         let matches = shared_bullet.is_some_and(|shared_bullet| bullet || *shared_bullet);
-        if managed
-            || !eligible[index]
-            || !matches
-            || kept.contains(&rule_line_digest(&raw, *ordinal))
-        {
-            output.push_str(line);
-        }
+        let repeat =
+            (!managed && eligible[index] && matches).then(|| rule_line_digest(&raw, *ordinal));
+        lines.push((line, repeat));
         start = end;
     }
-    Ok(output)
+    Ok(lines)
 }
 
 fn rule_heading(line: &str) -> Option<(usize, String)> {
@@ -331,33 +341,19 @@ fn scoped_shared_rule_lines(text: &str) -> BTreeMap<(Vec<(usize, String)>, Strin
     rules
 }
 
+/// The occurrence keys of the lines `remove_repeated_shared_lines` would
+/// remove from `text`: the same heading-aware rule, so keeping these keys
+/// keeps exactly those lines. A text Wenlan cannot read as rules has none.
 pub(crate) fn repeated_shared_rule_keys(text: &str, shared: &str) -> BTreeSet<String> {
-    let shared = shared_rule_lines(shared);
-    let mut occurrences = BTreeMap::<String, usize>::new();
-    text.split_inclusive('\n')
-        .filter_map(|line| {
-            let (key, bullet) = rule_line(line);
-            let raw = line.trim_end_matches(['\r', '\n']).to_owned();
-            let ordinal = occurrences.entry(raw.clone()).or_default();
-            *ordinal += 1;
-            shared
-                .get(&key)
-                .is_some_and(|shared_bullet| bullet || *shared_bullet)
-                .then(|| rule_line_digest(&raw, *ordinal))
-        })
-        .collect()
+    shared_repeats(text, shared)
+        .map(|lines| lines.into_iter().filter_map(|(_, key)| key).collect())
+        .unwrap_or_default()
 }
 
-pub(crate) fn repeated_shared_rule_key_at(
-    line: &str,
-    shared: &str,
-    ordinal: usize,
-) -> Option<String> {
-    let (key, bullet) = rule_line(line);
-    shared_rule_lines(shared)
-        .get(&key)
-        .is_some_and(|shared_bullet| bullet || *shared_bullet)
-        .then(|| rule_line_digest(line.trim_end_matches(['\r', '\n']), ordinal))
+/// The key of the `ordinal`-th occurrence of `line` in a text, as
+/// `repeated_shared_rule_keys` and the kept set name it.
+pub(crate) fn shared_line_key(line: &str, ordinal: usize) -> String {
+    rule_line_digest(line.trim_end_matches(['\r', '\n']), ordinal)
 }
 
 fn rule_line_digest(raw: &str, ordinal: usize) -> String {
@@ -378,17 +374,6 @@ pub(crate) fn retain_kept_shared_duplicate_keys(kept: &mut BTreeSet<String>, tex
         })
         .collect();
     kept.retain(|key| present.contains(key));
-}
-
-fn shared_rule_lines(text: &str) -> BTreeMap<String, bool> {
-    let mut rules = BTreeMap::new();
-    for (key, bullet) in markdown_rule_lines(text) {
-        rules
-            .entry(key)
-            .and_modify(|seen_bullet| *seen_bullet |= bullet)
-            .or_insert(bullet);
-    }
-    rules
 }
 
 // Only single, top-level lines can be removed without changing a larger
@@ -446,14 +431,7 @@ pub(crate) fn standalone_rule_lines(text: &str) -> Vec<bool> {
     eligible
 }
 
-fn markdown_rule_lines(text: &str) -> Vec<(String, bool)> {
-    markdown_rule_lines_at(text)
-        .into_iter()
-        .map(|(_, key, bullet)| (key, bullet))
-        .collect()
-}
-
-/// [`markdown_rule_lines`] with each rule's line index.
+/// The standalone rule lines of `text`, each with its line index.
 fn markdown_rule_lines_at(text: &str) -> Vec<(usize, String, bool)> {
     let eligible = standalone_rule_lines(text);
     text.lines()
@@ -1000,6 +978,29 @@ pub(crate) mod tests {
                 personal
             );
         }
+    }
+
+    /// The kept set and the cleanup read headings the same way: a line under
+    /// another heading than the shared rule is no repeat, so it is not
+    /// recorded as a kept duplicate, and every recorded key keeps a line the
+    /// cleanup would otherwise remove.
+    #[test]
+    fn ux_skill_56_kept_keys_follow_the_same_heading_rule_as_cleanup() {
+        let shared = "# Build\n\n- Run the checks.\n";
+        let overlay = "# Build\n\n- Run the checks.\n\n# Deploy\n\n- Run the checks.\n\n```\n- Run the checks.\n```\n";
+        let kept = repeated_shared_rule_keys(overlay, shared);
+        assert_eq!(kept.len(), 1, "{kept:?}");
+        let cleaned = remove_repeated_shared_lines(overlay, shared, &BTreeSet::new()).unwrap();
+        assert_eq!(
+            cleaned,
+            "# Build\n\n\n# Deploy\n\n- Run the checks.\n\n```\n- Run the checks.\n```\n"
+        );
+        assert_eq!(
+            remove_repeated_shared_lines(overlay, shared, &kept).unwrap(),
+            overlay
+        );
+        // A top-level line does not repeat a shared rule under a heading.
+        assert!(repeated_shared_rule_keys("- Run the checks.\n", shared).is_empty());
     }
 
     #[test]

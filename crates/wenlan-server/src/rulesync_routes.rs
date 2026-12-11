@@ -1475,6 +1475,7 @@ fn apply_brought_in_rule_defaults(
             continue;
         };
         let mut protected = BTreeSet::new();
+        let repeats = rulesync_layers::repeated_shared_rule_keys(&overlay, &shared);
         let mut occurrences = BTreeMap::<String, usize>::new();
         let imported_remaining = RefCell::new(
             imported_lines_by_tool
@@ -1519,9 +1520,8 @@ fn apply_brought_in_rule_defaults(
             let ordinal = occurrences.entry(raw).or_default();
             *ordinal += 1;
             if reason.is_some() {
-                if let Some(key) =
-                    rulesync_layers::repeated_shared_rule_key_at(line, &shared, *ordinal)
-                {
+                let key = rulesync_layers::shared_line_key(line, *ordinal);
+                if repeats.contains(&key) {
                     protected.insert(key);
                 }
             }
