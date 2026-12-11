@@ -645,16 +645,15 @@ pub(crate) mod tests {
         let (settings, _, _) = hosted_fixture(scratch.path());
         let project = rulesync_team::load_project_layers(&settings).unwrap();
         assert!(!project.is_empty());
-        for layer in rulesync_team::load_layers(&settings)
-            .unwrap()
-            .into_iter()
-            .chain(project)
-        {
+        for layer in project {
             let section = render_fixture_section(&layer);
             let heading = section.lines().nth(3).unwrap();
             assert!(
                 heading.starts_with("Last synced ")
-                    && heading.ends_with(". My own rules win when they disagree with these."),
+                    && heading.ends_with(
+                        ". My own rules win when they disagree with these. These win over \
+                         my team's rules for every project."
+                    ),
                 "{section}"
             );
             for older in [

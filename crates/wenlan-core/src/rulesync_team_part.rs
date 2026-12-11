@@ -26,10 +26,15 @@ macro_rules! own_rules_win {
 /// found, so it stays as written.
 pub const TEAM_RULES_LAYERING: &str = own_rules_win!("above");
 
-/// The sentence for a team's project section in a checkout: the
+/// The sentences for a team's project section in a checkout: the
 /// person's own rules come first there too, but some are in another file
-/// (their own tool rule file), so this says no place.
-pub const TEAM_RULES_LOSE_TO_OWN: &str = own_rules_win!();
+/// (their own tool rule file), so this says no place. A project's rules
+/// still win over the team's rules for every project, as they did when
+/// the later rule won.
+pub const TEAM_RULES_LOSE_TO_OWN: &str = concat!(
+    own_rules_win!(),
+    " These win over my team's rules for every project."
+);
 
 /// Every team section starts with this heading, then the team's name.
 pub const TEAM_PART_HEADING: &str = "## Team rules for ";

@@ -1671,7 +1671,10 @@ mod tests {
             assert!(personal < project, "{file}: {output}");
             // A member's own rule wins over the team's project rules.
             assert!(
-                output.contains("My own rules win when they disagree with these."),
+                output.contains(
+                    "My own rules win when they disagree with these. These win over my \
+                     team's rules for every project."
+                ),
                 "{file}: {output}"
             );
             assert!(

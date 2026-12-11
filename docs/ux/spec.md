@@ -1510,8 +1510,10 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   yet get a project's rules in each repository.
   In a checkout, the personal rules come first, then the project sections.
   Each project section says "My own rules win when they disagree with
-  these.": a member's own rule wins over the team's project rules, as over
-  the team-wide rules (UX-RULE-SHARE-3). An offline member keeps the
+  these. These win over my team's rules for every project.": a member's own
+  rule wins over the team's project rules, as over the team-wide rules
+  (UX-RULE-SHARE-3), and a project's rules still win over the team-wide
+  ones. An offline member keeps the
   last synced layer and sees its date. A refused sync removes its access and
   layer. Read holders and AI tools can submit proposals. Tool-file edits can be sent as proposals after the person confirms.
   A person with Write on that Space can decide each proposal once. Shared
@@ -1534,7 +1536,8 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   repository name in the proposed rule. A preference with no Space still goes
   into the person's own rules; a Space without bound project rules also uses
   personal rules. Claude Code reads `CLAUDE.local.md` after the personal file, so its
-  project rules come after personal rules across those files.
+  project rules come after personal rules across those files; the personal
+  rules still win.
   A team-library Space (one the team host makes with `wenlan team
   create-space` or from the app's share window) is different for now.
   Making it also makes its empty Rules page, and the team-wide page if there
