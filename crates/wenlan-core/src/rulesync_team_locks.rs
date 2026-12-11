@@ -98,6 +98,23 @@ impl LockRefusal {
         }
     }
 
+    /// The refusal a team server's sentence names, when it is one of these.
+    pub fn from_sentence(sentence: &str) -> Option<Self> {
+        [
+            Self::NotGovernor,
+            Self::NoHeading,
+            Self::HeadingTooLong,
+            Self::LooksLikeKey,
+            Self::NoRulesThere,
+            Self::NotOnPage,
+            Self::Repeated,
+            Self::Stale,
+            Self::LocksUnreadable,
+        ]
+        .into_iter()
+        .find(|refusal| refusal.sentence() == sentence)
+    }
+
     /// The plain sentence for it; it names no team, rule or text.
     pub fn sentence(self) -> &'static str {
         match self {
@@ -458,9 +475,11 @@ fn change(
     let _file = lock_the_file(path)?;
     let mut locks = read_locks(path).map_err(LockError::Refused)?;
     let page = page_key(&hosted).to_string();
-    let at = locks
-        .iter()
-        .position(|stored| stored.page == page && stored.heading == heading);
+    let same = |stored: &Stored| stored.page == page && stored.heading == heading;
+    // A file that holds the same lock twice (a hand edit, a copy put back)
+    // is put right by the next change: every copy goes.
+    let copies = locks.iter().filter(|stored| same(stored)).count();
+    let at = (copies == 1).then(|| locks.iter().position(same)).flatten();
     let answer =
         |locked: bool, reason: Option<TeamLockReason>, unchanged: bool| TeamRuleLockAnswer {
             space: space.to_string(),
@@ -475,24 +494,21 @@ fn change(
         (Some((reason, _)), Some(index)) if locks[index].reason == reason => {
             Ok(answer(true, Some(reason), true))
         }
-        (Some((reason, _)), found) => {
-            let stored = Stored {
+        (Some((reason, _)), _) => {
+            locks.retain(|stored| !same(stored));
+            locks.push(Stored {
                 page,
                 heading: heading.to_string(),
                 reason,
                 by: member.id,
                 at: now(),
-            };
-            match found {
-                Some(index) => locks[index] = stored,
-                None => locks.push(stored),
-            }
+            });
             write_locks(path, &locks)?;
             Ok(answer(true, Some(reason), false))
         }
-        (None, None) => Ok(answer(false, None, true)),
-        (None, Some(index)) => {
-            locks.remove(index);
+        (None, _) if copies == 0 => Ok(answer(false, None, true)),
+        (None, _) => {
+            locks.retain(|stored| !same(stored));
             write_locks(path, &locks)?;
             Ok(answer(false, None, false))
         }

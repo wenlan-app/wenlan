@@ -386,6 +386,13 @@ async fn team_rule_lock_on_the_team_server() {
     assert_eq!(status, StatusCode::OK, "{answer}");
     assert_eq!(answer["unchanged"], true);
 
+    // A file holding the same lock twice (a hand edit) loses every copy on
+    // unlock, never only the first.
+    let mut doubled: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(locks_file(&h)).unwrap()).unwrap();
+    let copy = doubled["locks"][0].clone();
+    doubled["locks"].as_array_mut().unwrap().push(copy);
+    std::fs::write(locks_file(&h), doubled.to_string()).unwrap();
     // Any governor who may read the page takes it off: here the owner.
     let (_, owner_key) = team::owner_key(&h.f.state.team_path, "Owner").unwrap();
     let (status, unlocked) = unlock_post(&h, &Caller::Key(&owner_key), "everyone", HEADING).await;
@@ -393,6 +400,9 @@ async fn team_rule_lock_on_the_team_server() {
     assert_eq!(unlocked["locked"], false);
     let open = read_rules(&h, &amy.key).await;
     assert!(everyone(&open).locked.is_empty());
+    assert!(!std::fs::read_to_string(locks_file(&h))
+        .unwrap()
+        .contains(HEADING));
     assert_ne!(open.etag, edited.etag);
     let (status, again) = unlock_post(&h, &Caller::Key(&bo.key), "everyone", HEADING).await;
     assert_eq!(status, StatusCode::OK, "{again}");

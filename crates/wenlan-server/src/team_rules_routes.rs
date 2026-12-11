@@ -665,6 +665,25 @@ fn lock_error(error: rulesync_team::locks::LockError) -> ServerError {
     }
 }
 
+/// A refusal from a team hosted elsewhere, with the same code as on the
+/// host when it is one of the lock refusals.
+fn elsewhere_error(error: WenlanError) -> ServerError {
+    let sentence = match &error {
+        WenlanError::Validation(sentence)
+        | WenlanError::Conflict(sentence)
+        | WenlanError::NotFound(sentence) => sentence,
+        _ => return error.into(),
+    };
+    match rulesync_team::locks::LockRefusal::from_sentence(sentence) {
+        Some(refusal) => coded(
+            super::library::lock_status(refusal),
+            refusal.code(),
+            refusal.sentence(),
+        ),
+        None => error.into(),
+    }
+}
+
 /// POST /api/team/rules/locks — the person locks one rule group on a team
 /// Rules page, for safety or for permissions: on the team this computer
 /// hosts, as its owner; or, with the member key, on a team hosted elsewhere
@@ -690,7 +709,7 @@ pub(super) async fn lock(
             )
             .await
             .map(Json)
-            .map_err(ServerError::from)
+            .map_err(elsewhere_error)
         }
     }
 }
@@ -718,7 +737,7 @@ pub(super) async fn unlock(
             )
             .await
             .map(Json)
-            .map_err(ServerError::from)
+            .map_err(elsewhere_error)
         }
     }
 }

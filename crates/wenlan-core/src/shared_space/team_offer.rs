@@ -448,8 +448,8 @@ fn governed_team(settings_path: &Path, team: Option<&str>) -> Result<Option<Chos
 /// Call only after the daemon checked the person. Where a lock (or unlock)
 /// for `team` goes: the team this computer hosts (`hosting`), or the one
 /// team hosted elsewhere this person owns or is an admin of. With no team
-/// named, a computer that could lock in more than one place asks for the
-/// name. A computer that governs no team is refused: one on no team is
+/// named, a computer that hosts a team locks there; one that governs
+/// several teams elsewhere asks for the name. A computer that governs no team is refused: one on no team is
 /// told so, one on a team only as a member is told who may lock.
 pub fn lock_place(
     settings_path: &Path,
@@ -474,8 +474,9 @@ pub fn lock_place(
     }
     match (governed_team(settings_path, named)?, hosting, named) {
         (Some(_), false, _) | (Some(_), true, Some(_)) => Ok(LockPlace::Elsewhere),
-        (Some(_), true, None) => Err(WenlanError::Validation(team_choice::SEVERAL_TEAMS.into())),
-        (None, true, None) => Ok(LockPlace::Here),
+        // With no name, the team this computer hosts: another team is
+        // always reached by naming it.
+        (_, true, None) => Ok(LockPlace::Here),
         (None, _, Some(_)) => Err(WenlanError::NotFound(team_choice::NO_SUCH_TEAM.into())),
         (None, false, None) => {
             let on_a_team = !read_settings(settings_path)?.memberships.is_empty();
