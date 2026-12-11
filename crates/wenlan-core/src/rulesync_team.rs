@@ -1712,6 +1712,9 @@ fn decide_locked(
         page_id,
         &text,
     )?;
+    if accept {
+        locks::drop_orphans(hosted, &page.body);
+    }
     Ok(())
 }
 

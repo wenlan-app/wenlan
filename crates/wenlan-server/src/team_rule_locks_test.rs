@@ -367,7 +367,24 @@ async fn team_rule_lock_on_the_team_server() {
     let (status, decided) = review_decide(&h, &Caller::Key(&bo.key), &more_id, true).await;
     assert_eq!(status, StatusCode::OK, "{decided}");
     let edited = read_rules(&h, &amy.key).await;
-    std::fs::write(locks_file(&h), &kept).unwrap();
+    assert!(
+        !std::fs::read_to_string(locks_file(&h))
+            .unwrap()
+            .contains("Gone rule"),
+        "the accept dropped the lock whose rule is gone"
+    );
+    assert_eq!(everyone(&edited).locked.len(), 1);
+    // An unlock checks the heading's shape only, so a lock taken before a
+    // stricter key-like check still comes off.
+    let (status, answer) = unlock_post(
+        &h,
+        &Caller::Key(&bo.key),
+        "everyone",
+        "ghp_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert_eq!(answer["unchanged"], true);
 
     // Any governor who may read the page takes it off: here the owner.
     let (_, owner_key) = team::owner_key(&h.f.state.team_path, "Owner").unwrap();

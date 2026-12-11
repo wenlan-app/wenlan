@@ -240,6 +240,34 @@ pub(super) fn removed_lock(
         .map(|lock| lock.heading))
 }
 
+/// Call after an accepted change made `body` the page's approved text,
+/// holding the page's lock: drops the locks on that page whose rule is not
+/// on it (once), so a rule shared again later under an old heading is not
+/// locked again by a lock nobody remembers. Best effort: a lock left behind
+/// still blocks nothing and is not sent.
+pub(super) fn drop_orphans(hosted: &HostedRules, body: &str) {
+    let path = &hosted.locks;
+    let dropped = (|| -> Result<(), WenlanError> {
+        let _file = lock_the_file(path)?;
+        let Ok(locks) = read_locks(path) else {
+            return Ok(());
+        };
+        let page = page_key(hosted);
+        let kept: Vec<Stored> = locks
+            .iter()
+            .filter(|lock| lock.page != page || groups_under(body, &lock.heading) == 1)
+            .cloned()
+            .collect();
+        if kept.len() != locks.len() {
+            write_locks(path, &kept)?;
+        }
+        Ok(())
+    })();
+    if let Err(error) = dropped {
+        log::warn!("[rulesync-team] a lock whose rule is gone was not dropped: {error}");
+    }
+}
+
 /// The locks on `hosted`'s page as members receive them with its approved
 /// text `body`, by heading. A lock whose group is not on that text is left
 /// out (and logged), never sent.
@@ -398,8 +426,12 @@ fn change(
     heading: &str,
     lock: Option<(TeamLockReason, &str)>,
 ) -> Result<TeamRuleLockAnswer, LockError> {
-    if let Some(refusal) = heading_refusal(heading) {
-        return Err(LockError::Refused(refusal));
+    // An unlock checks the heading's shape only: a lock taken before a
+    // stricter key-like check must still come off.
+    match heading_refusal(heading) {
+        Some(LockRefusal::LooksLikeKey) if lock.is_none() => {}
+        Some(refusal) => return Err(LockError::Refused(refusal)),
+        None => {}
     }
     let team_path = team_path(settings_path);
     let _authority = authority_lock(&team_path)?;

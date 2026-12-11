@@ -1659,12 +1659,12 @@ pub mod team_lock {
     pub const LOOKS_LIKE_KEY: &str =
         "That heading looks like a password or key, so it cannot be locked.";
     /// The page has no approved version, or no page by that name is kept.
-    pub const NO_RULES_THERE: &str = "The team has no approved rules there to lock. See the team's rules with: wenlan team rules received";
+    pub const NO_RULES_THERE: &str = "The team has no approved rules there to lock. See the team's rules with: wenlan team rules received (on the computer that hosts the team: wenlan team rules shared)";
     /// The approved page has no group under that heading.
-    pub const NOT_ON_PAGE: &str = "The team's approved rules there have no rule under that heading, so nothing was locked. See the team's rules with: wenlan team rules received";
+    pub const NOT_ON_PAGE: &str = "The team's approved rules there have no rule under that heading, so nothing was locked. See the team's rules with: wenlan team rules received (on the computer that hosts the team: wenlan team rules shared)";
     pub const REPEATED: &str = "That heading appears more than once in the team's rules there, so Wenlan cannot tell which rule to lock. Give each its own heading first.";
     /// The approved page moved on since the person read it.
-    pub const STALE: &str = "The team's rules changed since you read them, so nothing was locked. See them again with: wenlan team rules received";
+    pub const STALE: &str = "The team's rules changed since you read them, so nothing was locked. See them again with: wenlan team rules received (on the computer that hosts the team: wenlan team rules shared)";
     /// The team server's list of locks is damaged or cannot be read.
     pub const LOCKS_UNREADABLE: &str = "The team server cannot read its list of locked rules, so nothing changed. The team's owner checks the computer that hosts the team, then tries again.";
     /// An accept (or a take-back) that would take a locked group off the

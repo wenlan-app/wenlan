@@ -480,8 +480,12 @@ Wenlan (`POST /api/team/rules/locks` with the page, the heading, the reason
 and the approved version they read; `POST /api/team/rules/unlock` to take it
 off); an admin's or a remote owner's Wenlan sends it with their member key
 to the team server, which checks again that they are the owner or an admin
-and can read that page. No AI tool can lock or unlock, and there is no MCP
-tool for it. Only a heading on the page's approved version can be locked
+and can read that page. Wenlan takes a lock or an unlock only from the
+person, and there is no MCP tool for it. As with deciding offers, the team
+server cannot tell the person from a program that holds their member key,
+so an AI tool that can read that key on an admin's computer could call the
+team server directly; every lock names who locked it, and the owner can
+unlock it and take admin back. Only a heading on the page's approved version can be locked
 (the text before the first heading cannot), at most one line of 200
 characters and not one that looks like a key; a page that changed since it
 was read is refused. Skills cannot be locked.

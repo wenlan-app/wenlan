@@ -464,7 +464,12 @@ pub fn lock_place(
             .as_deref()
             .is_some_and(|name| name.trim().eq_ignore_ascii_case(wanted))
         {
-            return Ok(LockPlace::Here);
+            // A team governed elsewhere with the same name is told apart
+            // by its address.
+            return match governed_team(settings_path, named)? {
+                Some(_) => Err(WenlanError::Validation(team_choice::NAME_CLASH.into())),
+                None => Ok(LockPlace::Here),
+            };
         }
     }
     match (governed_team(settings_path, named)?, hosting, named) {
