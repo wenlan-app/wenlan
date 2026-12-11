@@ -9,7 +9,7 @@ part of packaging behavior, not generic local helpers.
 
 | Task | Location | Notes |
 | --- | --- | --- |
-| Stage sidecars | `prepare-sidecars.sh` | compiles from the checked-out backend; with `WENLAN_SIDECARS_PREBUILT=1` (release bundles) takes the tested release binaries `stage-validated-sidecars.py` put in place and never compiles |
+| Stage sidecars | `prepare-sidecars.sh` | compiles from the checked-out backend; release bundles set `WENLAN_SIDECARS_PREBUILT=1` to use the tested binaries instead |
 | Tauri build hook | `prepare-tauri-build-sidecars.sh` | picks debug vs release based on `TAURI_ENV_DEBUG` |
 | Resolve backend checkout | `resolve-backend-dir.sh` | validates the current checkout, or `WENLAN_BACKEND_DIR`; a sibling checkout is only a legacy fallback |
 | Isolated dev runtime | `dev-runtime.sh`, `dev-all.sh` | worktree-owned daemon/UI ports, data dir, debug MCP socket, PID, and teardown |

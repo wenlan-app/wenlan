@@ -72,7 +72,8 @@ jobs:
             # check only the four executables here.
             ls -l target/$TARGET_TRIPLE/release/
             for b in wenlan wenlan-server wenlan-mcp wenlan-tray; do test -s "target/$TARGET_TRIPLE/release/$b.exe"; done
-            "target/$TARGET_TRIPLE/release/wenlan.exe" --version
+            # Running them needs the MSVC runtime DLLs, which the real job
+            # stages into app/binaries; the staged bytes are receipt-checked.
           else
             bash scripts/prepare-sidecars.sh --release
             ls -l app/binaries
