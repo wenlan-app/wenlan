@@ -250,6 +250,21 @@ describe("UX-SKILL-42: Remove asks first, in the words of the skill's kind", () 
     await waitFor(() => expect(onBackToList).toHaveBeenCalledOnce());
   });
 
+  it("UX-SKILL-13: a Remove refused because the web is not connected as the person says what to do, with no code", async () => {
+    const base = world().answer;
+    const answer: Answer = (command, args, clear) => {
+      if (command === "skills_remove_preview") throw new Error("skills_need_the_person: only the person can install, take in or remove a skill. Ask them");
+      return base(command, args, clear);
+    };
+    mountTab("orca-cli", answer);
+    const tab = await tabOf("orca-cli");
+    await userEvent.click(await within(tab).findByRole("button", { name: "Remove" }));
+    const note = await within(tab).findByRole("alert");
+    expect(note).toHaveTextContent("Only you can install, take in or remove skills. Open Wenlan with wenlan open on this computer, then try again.");
+    expect(note.textContent).not.toMatch(/skills_need|Ask them|Couldn't check/);
+    expect(ask).not.toHaveBeenCalled();
+  });
+
   it("UX-SKILL-42: a skill Wenlan took in asks about every tool it copied it to and is removed by name", async () => {
     const base = world().answer;
     const folders = ["~/.claude/skills/orca-cli", "~/.codex/skills/orca-cli"];

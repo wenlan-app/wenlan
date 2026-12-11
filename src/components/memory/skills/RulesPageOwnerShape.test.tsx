@@ -767,6 +767,22 @@ describe("UX-SKILL-25: one tap answers on the Rules and Skills pages", () => {
     expect(within(skill).getByRole("button", { name: "Claude Code only" })).toBeEnabled();
   });
 
+  it("UX-SKILL-53: a tool keeping its own, different copy says so and what is left to do", async () => {
+    const owner = createOwnerRulesFixture();
+    const fixture: Fixture = (command, args, clear) => {
+      const answer = owner(command, args, clear) as { status?: string; delivery?: object };
+      const request = (args as { request?: { action: string; scope?: { kind: string } } } | undefined)?.request;
+      if (command === "rules_setup_skill_review" && request?.action === "preview" && request.scope?.kind === "shared") {
+        return { ...answer, delivery: { ...answer.delivery, blocked: [".cursor/skills/ship"], blocked_own_copy: [".cursor/skills/ship"] } };
+      }
+      return answer;
+    };
+    mount(false, fixture, false, "skills");
+    const skill = row(await skillList(), "New skill: Ship");
+    expect(await within(skill).findByText("Use in all tools is off: Cursor keeps its own, different Ship. Keep this one where it is, or leave it out.")).toBeInTheDocument();
+    expect(within(skill).getByRole("button", { name: "Claude Code only" })).toBeEnabled();
+  });
+
   it("UX-SKILL-16: an answer refused because the skill changed says so and checks again", async () => {
     const owner = createOwnerRulesFixture();
     const fixture: Fixture = (command, args, clear) => {

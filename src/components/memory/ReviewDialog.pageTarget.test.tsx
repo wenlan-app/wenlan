@@ -415,3 +415,56 @@ describe("ReviewDialog proposer label", () => {
     await i18n.changeLanguage("en");
   });
 });
+
+describe("ReviewDialog page cleanup pane label", () => {
+  const cleanup: ReviewItem = {
+    kind: "refinement",
+    id: "cleanup-1",
+    action: "page_keep_or_archive",
+    sourceIds: [PAGE_ID],
+    payload: { action: "page_keep_or_archive", page_id: PAGE_ID, source_count: 1 },
+    confidence: 1,
+    timestampMs: 0,
+  };
+
+  beforeEach(async () => {
+    await i18n.changeLanguage("en");
+    vi.mocked(getPage).mockReset();
+  });
+
+  it("never shows the raw id while the page is still loading", async () => {
+    vi.mocked(getPage).mockReturnValue(new Promise(() => {}) as never);
+    const dialog = await openDialog(cleanup);
+    expect(within(dialog).queryByText(PAGE_ID, { exact: false })).toBeNull();
+    expect(dialog.textContent).not.toContain(PAGE_ID);
+  });
+
+  it("never shows the raw id when the page is gone", async () => {
+    vi.mocked(getPage).mockResolvedValue(null as never);
+    const dialog = await openDialog(cleanup);
+    await waitFor(() => expect(getPage).toHaveBeenCalled());
+    expect(dialog.textContent).not.toContain(PAGE_ID);
+    expect(within(dialog).getAllByText("Page cleanup").length).toBeGreaterThan(0);
+  });
+
+  it("names a card from the queue payload with no page fetch, and waits with a plain placeholder", async () => {
+    const named: ReviewItem = {
+      ...cleanup,
+      payload: { action: "page_keep_or_archive", page_id: PAGE_ID, page_title: "Weekly notes (section_h2)", source_count: 1 },
+    };
+    const { result } = renderHook(() => useReviewItemSummary(named), { wrapper: wrapper() });
+    expect(result.current.title).toBe("Weekly notes");
+    expect(getPage).not.toHaveBeenCalled();
+
+    vi.mocked(getPage).mockReturnValue(new Promise(() => {}) as never);
+    const waiting = renderHook(() => useReviewItemSummary(cleanup), { wrapper: wrapper() });
+    expect(waiting.result.current.title).toBe("Loading name…");
+  });
+});
+
+function wrapper() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return ({ children }: { children: React.ReactNode }) => (
+    <QueryClientProvider client={client}>{children}</QueryClientProvider>
+  );
+}

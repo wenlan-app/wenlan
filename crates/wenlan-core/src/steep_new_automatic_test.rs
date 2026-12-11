@@ -320,6 +320,10 @@ async fn the_first_set_aside_record_is_read_and_migrated_without_names() {
     assert!(groups
         .iter()
         .all(|g| g.reason == SteepSetAsideReason::Other));
+    assert!(
+        groups.iter().all(|g| g.from_before),
+        "migrated groups are from before"
+    );
 
     // A turn skips them and takes the one item the old record did not hold.
     let model = Scripted::new("TOPIC: Third\nITEMS: lg_3", BODY);
@@ -327,6 +331,8 @@ async fn the_first_set_aside_record_is_read_and_migrated_without_names() {
     let groups = set_aside_groups(&db, &ReadScope::Global).await.unwrap();
     assert_eq!(groups.len(), 3, "the migrated groups are kept on write");
     assert_eq!(groups[0].name, "Third", "newest first");
+    assert!(!groups[0].from_before);
+    assert_eq!(groups.iter().filter(|g| g.from_before).count(), 2);
     assert!(turn(&db, &model).await.is_none());
 
     // An unreadable record is not fatal.
@@ -337,6 +343,48 @@ async fn the_first_set_aside_record_is_read_and_migrated_without_names() {
         .await
         .unwrap()
         .is_empty());
+}
+
+#[tokio::test]
+async fn a_stored_record_without_the_marker_reads_unnamed_groups_as_from_before_and_names_are_plain(
+) {
+    let (db, _dir) = test_db().await;
+    let now = chrono::Utc::now().timestamp();
+    row(&db, "fb_1", BREAD_1, "claude-code", now).await;
+    row(&db, "fb_2", BREAD_2, "claude-code", now).await;
+    // The shape already stored on a real library: no `from_before` key, the
+    // migrated group unnamed, a named group carrying a change number.
+    let stored = serde_json::json!({"groups": [
+        {"name": "", "reason": "other", "set_aside_at": now,
+         "items": [{"item_id": "fb_1", "last_modified": now}]},
+        {"name": "Memories now renew with use: PR #798 and more", "reason": "other", "set_aside_at": now + 5,
+         "items": [{"item_id": "fb_2", "last_modified": now}]},
+    ]});
+    db.set_app_metadata(super::SET_ASIDE_KEY, &stored.to_string())
+        .await
+        .unwrap();
+    let groups = set_aside_groups(&db, &ReadScope::Global).await.unwrap();
+    assert_eq!(groups.len(), 2);
+    assert!(!groups[0].from_before);
+    assert!(!groups[0].name.contains('#'), "{:?}", groups[0].name);
+    assert!(groups[1].from_before);
+}
+
+#[tokio::test]
+async fn an_unnamed_too_short_group_is_not_from_before() {
+    let (db, _dir) = test_db().await;
+    let now = chrono::Utc::now().timestamp();
+    row(&db, "fb_1", BREAD_1, "claude-code", now).await;
+    let stored = serde_json::json!({"groups": [
+        {"name": "", "reason": "too_short", "set_aside_at": now,
+         "items": [{"item_id": "fb_1", "last_modified": now}]},
+    ]});
+    db.set_app_metadata(super::SET_ASIDE_KEY, &stored.to_string())
+        .await
+        .unwrap();
+    let groups = set_aside_groups(&db, &ReadScope::Global).await.unwrap();
+    assert_eq!(groups.len(), 1);
+    assert!(!groups[0].from_before);
 }
 
 #[test]

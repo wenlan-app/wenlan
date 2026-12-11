@@ -1336,6 +1336,8 @@ pub struct PageDraftResponse {
 #[derive(Debug, Serialize, Deserialize)]
 pub struct MemoryDetailResponse {
     pub memory: Option<MemoryItem>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub also_from: Vec<String>,
 }
 
 /// Detailed chunk-level view of a stored memory, returned by `/api/chunks/{source_id}`.
@@ -1882,6 +1884,12 @@ pub enum RefinementPayload {
     PageMerge {
         left_page_id: String,
         right_page_id: String,
+        /// Page names, added by the daemon when the queue is listed so a card
+        /// can name its pages without fetching each one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        left_title: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        right_title: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         similarity: Option<f64>,
         source_overlap: usize,
@@ -1894,6 +1902,9 @@ pub enum RefinementPayload {
     },
     PageKeepOrArchive {
         page_id: String,
+        /// Page name, added by the daemon when the queue is listed.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        page_title: Option<String>,
         source_count: usize,
         allowed_actions: Vec<RefinementCardAction>,
     },
@@ -2059,6 +2070,7 @@ mod refinement_wire_tests {
         match parsed {
             RefinementPayload::PageKeepOrArchive {
                 ref page_id,
+                page_title: _,
                 source_count,
                 ref allowed_actions,
             } => {

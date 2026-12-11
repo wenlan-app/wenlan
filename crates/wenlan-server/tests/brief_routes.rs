@@ -471,12 +471,20 @@ async fn ux_space_2_plain_route_reads_the_nights_lines_for_the_resolved_space() 
     assert_eq!(empty.summary, None);
 
     let space = db.get_space("work").await.unwrap().unwrap();
+    let item_id = db
+        .get_brief_by_space_name("work")
+        .await
+        .unwrap()
+        .unwrap()
+        .active[0]
+        .id
+        .clone();
     let plain = wenlan_core::brief_plain::BriefPlain {
         brief_version: 1,
         language: "English".into(),
         summary: Some("Sharing is nearly done.".into()),
-        lines: [("item-1".to_string(), "Merge sharing".to_string())].into(),
-        written_at: 1,
+        lines: [(item_id.clone(), "Merge sharing".to_string())].into(),
+        written_at: i64::MAX / 2,
     };
     db.set_app_metadata(
         &wenlan_core::brief_plain::metadata_key(&space.id),
@@ -491,7 +499,7 @@ async fn ux_space_2_plain_route_reads_the_nights_lines_for_the_resolved_space() 
     let view: wenlan_types::BriefPlainView = serde_json::from_value(body).unwrap();
     assert_eq!(view.brief_version, Some(1));
     assert_eq!(view.summary.as_deref(), Some("Sharing is nearly done."));
-    assert_eq!(view.lines["item-1"], "Merge sharing");
+    assert_eq!(view.lines[&item_id], "Merge sharing");
 
     // another Space never sees these lines; an unknown one is rejected
     db.create_space("personal", None, false).await.unwrap();
@@ -501,4 +509,72 @@ async fn ux_space_2_plain_route_reads_the_nights_lines_for_the_resolved_space() 
     assert!(other.lines.is_empty());
     let (status, _) = get_request(app, "/api/brief/plain", Some("missing")).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+}
+
+#[tokio::test]
+async fn ux_space_2_plain_lines_outlive_a_version_bump_for_unchanged_items() {
+    let (app, _temp, db) = fixture().await;
+    for (op, text) in [
+        ("op-1", "Ship the share flow"),
+        (
+            "op-2",
+            "PR #1444 (branch claude/import-only, head 16e25880): import flow split",
+        ),
+    ] {
+        let (status, _) =
+            json_request(app.clone(), Method::PATCH, update("work", op, text), None).await;
+        assert_eq!(status, StatusCode::OK);
+    }
+    let brief = db.get_brief_by_space_name("work").await.unwrap().unwrap();
+    let space = db.get_space("work").await.unwrap().unwrap();
+    let id_of = |text: &str| {
+        brief
+            .active
+            .iter()
+            .find(|item| item.text == text)
+            .unwrap()
+            .id
+            .clone()
+    };
+    let kept = id_of("Ship the share flow");
+    let edited = id_of("PR #1444 (branch claude/import-only, head 16e25880): import flow split");
+    // Written at an older version (as the night's lines are after many
+    // hand-offs), later than every item here: nothing has changed since.
+    let write = |written_at: i64| {
+        let plain = wenlan_core::brief_plain::BriefPlain {
+            brief_version: brief.version - 1,
+            language: "English".into(),
+            summary: Some("Sharing is nearly done.".into()),
+            lines: [
+                (kept.clone(), "Plain share line".to_string()),
+                (edited.clone(), "Plain import line".to_string()),
+            ]
+            .into(),
+            written_at,
+        };
+        let db = db.clone();
+        let key = wenlan_core::brief_plain::metadata_key(&space.id);
+        async move {
+            db.set_app_metadata(&key, &serde_json::to_string(&plain).unwrap())
+                .await
+                .unwrap()
+        }
+    };
+    write(i64::MAX / 2).await;
+    let (_, body) = get_request(app.clone(), "/api/brief/plain?space=work", None).await;
+    let view: wenlan_types::BriefPlainView = serde_json::from_value(body).unwrap();
+    assert_eq!(
+        view.lines.len(),
+        2,
+        "unchanged items keep their plain lines"
+    );
+    assert!(view.fallback.is_empty());
+
+    // Lines written before the items changed fall back to cleaned Brief words.
+    write(1).await;
+    let (_, body) = get_request(app, "/api/brief/plain?space=work", None).await;
+    let view: wenlan_types::BriefPlainView = serde_json::from_value(body).unwrap();
+    assert!(view.lines.is_empty());
+    assert_eq!(view.fallback[&kept], "Ship the share flow");
+    assert_eq!(view.fallback[&edited], "import flow split");
 }

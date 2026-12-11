@@ -1588,6 +1588,13 @@ describe("a skill's description written as a YAML block", () => {
 });
 
 describe("plain rules setup diff", () => {
+  it("UX-SKILL-50: Plain keeps a slash word such as /eli5 and still hides a real path", () => {
+    const result = plainRulesSetupDiff(
+      "--- a/SKILL.md\n+++ b/SKILL.md\n@@ -0,0 +1,2 @@\n+Use when asked for ELI5, /eli5, or a simple answer.\n+Read ~/notes/plan.md first.\n",
+    );
+    expect(result.rows.map((row) => row.text)).toEqual(["Use when asked for ELI5, /eli5, or a simple answer. Read first."]);
+  });
+
   it("pairs changed lines and keeps standalone additions and removals", () => {
     const result = plainRulesSetupDiff(
       "--- a/rules.md\n+++ b/rules.md\n@@ -1,1 +1,1 @@\n"

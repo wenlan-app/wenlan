@@ -256,6 +256,8 @@ export interface RegisteredSource {
   queued_files?: number;
   /** okf sources: files not yet handed to the queue after the last sync. */
   waiting_files?: number;
+  /** A `directory` source that is one file, not a folder. */
+  is_file?: boolean;
 }
 
 export interface SyncStats {
@@ -423,6 +425,8 @@ export async function deleteUploadedFile(path: string): Promise<void> {
 export interface IndexedFileInfo {
   source: string;
   source_id: string;
+  /** Set when a note kept as several stored sections is shown as one row: the stored ids, in reading order. */
+  section_ids?: string[];
   title: string;
   url?: string | null;
   summary?: string;
@@ -1368,6 +1372,8 @@ export interface RulesSkillProposal {
   reaches_tools?: string[];
   /** Other AI tools that saved a different version while this one waits (UX-SKILL-50). */
   also_saved_by?: string[];
+  /** Other tools whose own copy holds exactly this change: one card covers them (UX-SKILL-53). */
+  same_in?: string[];
   /** Those other versions, each as its own change; leaving the card out brings the newest up. */
   other_versions?: RulesSkillProposal[];
   /** A web AI app suggested it, not a tool on this computer. */
@@ -1516,6 +1522,8 @@ export interface RulesSkillReviewRequest {
 export type RulesSkillReviewResult =
   | { status: "review_preview"; proposal: RulesSkillProposal; delivery: {
       token: string; blocked: string[];
+      /** The blocked paths where the tool keeps its own copy of the skill. */
+      blocked_own_copy?: string[];
       /** `path`: home-relative, including the tool's folder. */
       files: { path?: string; before?: { permissions: string } | null; after?: { permissions: string } | null }[];
       /** The tools (as saved-skill tool ids, such as `cursor`) whose own version the shared one replaces. */
@@ -2774,6 +2782,8 @@ export interface AiMemoryStatus {
   /** A model to read them with is set up. */
   ready: boolean;
   import: AiMemoryFollow | null;
+  /** Why following, though on, cannot read the tools now, and what to do. */
+  problem?: string;
 }
 
 /** What AI tools remember on this computer, and following, if it is on. */
@@ -4013,6 +4023,8 @@ export interface DistillReviewResponse {
   pending: DistillPendingCluster[];
   stale_pages: DistillStalePage[];
   stale_truncated: boolean;
+  /** True number of out-of-date pages; `stale_pages` may list fewer when the daemon bounds the list. */
+  stale_total?: number | null;
   orphan_topics: DistillOrphanTopic[];
 }
 
@@ -4515,6 +4527,8 @@ export interface SetAsideGroup {
   items: SetAsideItem[];
   /** Unix seconds. */
   set_aside_at: number;
+  /** Carried over from the first record, which kept no reason: one "from before" line. */
+  from_before?: boolean;
 }
 
 export interface SetAsideList {
@@ -5127,6 +5141,9 @@ export type RefinementPayload =
       action: "page_merge";
       left_page_id: string;
       right_page_id: string;
+      /** Page names, filled in by the daemon so a card needs no per-page fetch. */
+      left_title?: string | null;
+      right_title?: string | null;
       source_overlap: number;
       source_overlap_ratio: number;
     }
@@ -5138,6 +5155,7 @@ export type RefinementPayload =
   | {
       action: "page_keep_or_archive";
       page_id: string;
+      page_title?: string | null;
       source_count: number;
       allowed_actions?: Array<"accept" | "dismiss" | "pick_space">;
     }

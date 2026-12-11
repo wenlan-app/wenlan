@@ -88,6 +88,26 @@ pub async fn handle_list_refinements(
         std::collections::HashSet::new()
     };
 
+    let mut page_ids = Vec::new();
+    for p in &pending {
+        if p.status != "awaiting_review" {
+            continue;
+        }
+        if let Some(raw) = p.payload.as_deref() {
+            if let Ok(v) = serde_json::from_str::<serde_json::Value>(raw) {
+                for key in ["left_page_id", "right_page_id", "page_id"] {
+                    if let Some(id) = v.get(key).and_then(|x| x.as_str()) {
+                        page_ids.push(id.to_string());
+                    }
+                }
+            }
+        }
+    }
+    let page_titles = db
+        .page_titles_by_id(&page_ids, &scope)
+        .await
+        .map_err(ServerError::from)?;
+
     let proposals: Vec<RefinementProposalSummary> = pending
         .into_iter()
         .filter(|p| p.status == "awaiting_review")
@@ -109,6 +129,7 @@ pub async fn handle_list_refinements(
             };
             let mut payload =
                 parse_payload_for_proposal(&p.id, &p.source_ids, p.payload.as_deref(), &p.action);
+            fill_page_titles(&mut payload, &page_titles);
             if !crate::research_dispute_routes::scope_research_payload(
                 &p.action,
                 &mut payload,
@@ -387,6 +408,31 @@ fn parse_payload(payload: Option<&str>, action: &str) -> Option<RefinementPayloa
     serde_json::from_value(serde_json::Value::Object(tagged)).ok()
 }
 
+/// Names the pages a Review card is about, so the card needs no per-page fetch.
+fn fill_page_titles(
+    payload: &mut Option<RefinementPayload>,
+    titles: &std::collections::HashMap<String, String>,
+) {
+    match payload {
+        Some(RefinementPayload::PageMerge {
+            left_page_id,
+            right_page_id,
+            left_title,
+            right_title,
+            ..
+        }) => {
+            *left_title = titles.get(left_page_id.as_str()).cloned();
+            *right_title = titles.get(right_page_id.as_str()).cloned();
+        }
+        Some(RefinementPayload::PageKeepOrArchive {
+            page_id,
+            page_title,
+            ..
+        }) => *page_title = titles.get(page_id.as_str()).cloned(),
+        _ => {}
+    }
+}
+
 fn parse_payload_for_proposal(
     id: &str,
     source_ids: &[String],
@@ -505,6 +551,28 @@ mod parse_payload_tests {
     }
 
     #[test]
+    fn queue_payloads_carry_page_titles() {
+        let titles: std::collections::HashMap<String, String> =
+            [("pa".to_string(), "Alpha".to_string())].into();
+        let mut merge = parse_payload(
+            Some(
+                r#"{"left_page_id":"pa","right_page_id":"pb","source_overlap":1,"source_overlap_ratio":0.5}"#,
+            ),
+            "page_merge",
+        );
+        fill_page_titles(&mut merge, &titles);
+        let v = serde_json::to_value(&merge).unwrap();
+        assert_eq!(v["left_title"], "Alpha");
+        assert!(v.get("right_title").is_none());
+        let mut keep = parse_payload(
+            Some(r#"{"page_id":"pa","source_count":1,"allowed_actions":["dismiss"]}"#),
+            "page_keep_or_archive",
+        );
+        fill_page_titles(&mut keep, &titles);
+        assert_eq!(serde_json::to_value(&keep).unwrap()["page_title"], "Alpha");
+    }
+
+    #[test]
     fn parses_page_keep_or_archive_payload() {
         let raw =
             r#"{"page_id":"page_stub","source_count":1,"allowed_actions":["dismiss","accept"]}"#;
@@ -512,10 +580,12 @@ mod parse_payload_tests {
         match parsed {
             RefinementPayload::PageKeepOrArchive {
                 page_id,
+                page_title,
                 source_count,
                 allowed_actions,
             } => {
                 assert_eq!(page_id, "page_stub");
+                assert_eq!(page_title, None);
                 assert_eq!(source_count, 1);
                 assert_eq!(
                     allowed_actions,

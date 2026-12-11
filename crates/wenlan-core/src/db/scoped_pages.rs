@@ -962,7 +962,8 @@ impl MemoryDB {
     /// it nameable outside `db`'s private module tree.
     pub fn fold_orphan_labels(rows: Vec<OrphanLinkRow>, min_count: i64) -> Vec<(String, i64)> {
         let mut groups: HashMap<String, (String, HashSet<String>)> = HashMap::new();
-        for row in rows {
+        // Rows stay stored; only labels that are not topics are left out of the fold.
+        for row in rows.into_iter().filter(|row| is_topic_label(&row.label)) {
             let group = groups
                 .entry(row.label_key)
                 .or_insert_with(|| (row.label.clone(), HashSet::new()));
@@ -1922,4 +1923,61 @@ impl MemoryDB {
         }
         Ok(pages)
     }
+}
+
+/// True when an unresolved `[[label]]` reads as a topic a person could write a
+/// page on. Citations (`[[1]]`), source chunk ids (`vault::/a.md::0`), file
+/// names, tag codes (`P0`, `Q4`), UUIDs and the copied prompt placeholder
+/// ("Topic Name") are not.
+pub fn is_topic_label(label: &str) -> bool {
+    let label = label.trim();
+    if label.is_empty()
+        || label.chars().all(|c| c.is_ascii_digit())
+        || label.contains("::")
+        || label.eq_ignore_ascii_case("topic name")
+    {
+        return false;
+    }
+    // Tag codes: P0, Q4 (priority/quarter) and version numbers (v2, v1.2.3).
+    // Product names such as S3, EC2, M1 or H1 stay topics.
+    let mut chars = label.chars();
+    let first = chars.next().unwrap_or(' ');
+    let digits = &label[first.len_utf8()..];
+    if matches!(first, 'P' | 'p' | 'Q' | 'q')
+        && (1..=2).contains(&digits.len())
+        && digits.chars().all(|c| c.is_ascii_digit())
+    {
+        return false;
+    }
+    if first == 'v' && !digits.is_empty() {
+        let mut parts = digits.split('.');
+        if parts.all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit())) {
+            return false;
+        }
+    }
+    let bytes = label.as_bytes();
+    let uuid = bytes.len() == 36
+        && bytes.iter().enumerate().all(|(i, b)| match i {
+            8 | 13 | 18 | 23 => *b == b'-',
+            _ => b.is_ascii_hexdigit(),
+        });
+    if uuid {
+        return false;
+    }
+    // Ends in a known document extension (so Node.js, Next.js, ASP.NET and
+    // Socket.IO stay topics).
+    if let Some((stem, ext)) = label.rsplit_once('.') {
+        const DOCUMENT_EXTENSIONS: [&str; 15] = [
+            "md", "markdown", "pdf", "txt", "doc", "docx", "pptx", "xlsx", "csv", "html", "json",
+            "png", "jpg", "jpeg", "gif",
+        ];
+        if !stem.is_empty()
+            && DOCUMENT_EXTENSIONS
+                .iter()
+                .any(|e| ext.eq_ignore_ascii_case(e))
+        {
+            return false;
+        }
+    }
+    true
 }

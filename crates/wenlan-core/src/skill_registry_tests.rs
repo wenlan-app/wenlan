@@ -1606,3 +1606,45 @@ fn a_test_run_never_reads_skills_from_the_real_home() {
         );
     });
 }
+
+#[test]
+fn one_stored_skill_failing_its_checks_still_lists_every_held_name() {
+    let tmp = tempfile::tempdir().unwrap();
+    for name in ["fine-one", "broken-one"] {
+        let files = vec![SkillFile {
+            path: "SKILL.md".into(),
+            bytes: format!("---\nname: {name}\ndescription: A skill.\n---\nBody.\n").into_bytes(),
+        }];
+        let fetched = FetchedSkill {
+            source: "o/r".into(),
+            skill_id: name.into(),
+            commit: SHA.into(),
+            repo_path: "".into(),
+            hash: hash_files(&files),
+            files,
+        };
+        store_skill(tmp.path(), &fetched, Verdict::Pass, Scope::All, 1).unwrap();
+    }
+    // The stored author files of one no longer match what Wenlan took in.
+    std::fs::write(
+        tmp.path().join("skills/broken-one/.wenlan/author/SKILL.md"),
+        "changed",
+    )
+    .unwrap();
+    // The snapshot for delivery refuses as a whole ...
+    assert!(personal_sources(tmp.path()).is_err());
+    // ... but both are still held, so a copy of either is not a new skill,
+    // and the one that passes keeps its files to compare a copy with.
+    let held = held_personal_sources(tmp.path()).unwrap();
+    assert_eq!(
+        held.keys().map(String::as_str).collect::<Vec<_>>(),
+        ["broken-one", "fine-one"]
+    );
+    assert!(held["broken-one"].is_empty());
+    assert!(held["fine-one"].contains_key(std::path::Path::new("SKILL.md")));
+    // The names alone, read from the records, are the same.
+    assert_eq!(
+        held_personal_names(tmp.path()).unwrap(),
+        held.keys().cloned().collect()
+    );
+}

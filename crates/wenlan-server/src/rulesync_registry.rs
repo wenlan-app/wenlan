@@ -19,6 +19,7 @@ pub(crate) use saved_skills::remove_saved_source_in;
 pub(crate) use saved_skills::{
     accept_only_tool_proposal, flow_agent_save_where, hold_for_test, keep_for_test,
     propose_for_test, review_and_settle, review_only_tool_proposal, stack_for_test,
+    unfold_same_for_test,
 };
 pub(crate) use saved_skills::{
     authored_rows, check_skill_format, clear_delivery_state, collect_tool_proposals_beside,
@@ -46,6 +47,23 @@ pub(crate) fn with_sources_lock<T>(work: impl FnOnce() -> T) -> Result<T> {
 
 pub(crate) fn installed_sources() -> Result<BTreeMap<String, BTreeMap<PathBuf, Vec<u8>>>> {
     with_sources_lock(|| registry::personal_sources(&registry::default_wenlan_root()))?
+}
+
+/// What Wenlan holds, by name, for telling a new skill from a copy of a held
+/// one. A stored skill that fails its checks is held by name only, so it never
+/// makes the other skills in the tools look new. `None` when the store cannot
+/// be listed at all.
+pub(crate) fn held_for_review() -> Option<BTreeMap<String, BTreeMap<PathBuf, Vec<u8>>>> {
+    with_sources_lock(|| registry::held_personal_sources(&registry::default_wenlan_root()))
+        .ok()?
+        .ok()
+}
+
+/// The names `held_for_review` holds, without reading each skill's files.
+pub(crate) fn held_names_for_review() -> Option<std::collections::BTreeSet<String>> {
+    with_sources_lock(|| registry::held_personal_names(&registry::default_wenlan_root()))
+        .ok()?
+        .ok()
 }
 
 /// A person can also take skills in from each of the delivery folders. The

@@ -301,6 +301,9 @@ pub struct DistillReviewResponse {
     pub pending: Vec<DistillPendingCluster>,
     pub stale_pages: Vec<DistillStalePage>,
     pub stale_truncated: bool,
+    /// True number of out-of-date pages, which can exceed `stale_pages`.
+    #[serde(default)]
+    pub stale_total: Option<usize>,
     pub orphan_topics: Vec<DistillOrphanTopic>,
     #[serde(default)]
     pub clusters_found: Option<usize>,

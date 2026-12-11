@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { joinChunks } from "../../../lib/joinChunks";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CaretRight, ArrowLeft, ArrowClockwise } from "@phosphor-icons/react";
 import { toast } from "sonner";
@@ -10,6 +11,7 @@ import {
   listRegisteredSources,
   listUnreadableFiles,
   openFile,
+  getChunks,
   readSourceDir,
   readSourceText,
   removeSource,
@@ -31,7 +33,7 @@ import PageInfoDrawer from "../page/PageInfoDrawer";
 import { useDetailInfoOpen } from "../useDetailInfoOpen";
 import { SourceDocumentLayout } from "./SourceDocumentReader";
 import SourceDocumentContent from "./SourceDocumentContent";
-import { indexedFileKey, normalizeSourcePath } from "./sourceFileKind";
+import { foldNoteSections, indexedFileKey, normalizeSourcePath } from "./sourceFileKind";
 import { isWebBuild } from "../../../web/runtime";
 import { getSourceAppFromUrl, getSourcePresentation, isNoteApp } from "./sourcePresentation";
 import { SourceCollection, SourceCollectionBreadcrumbs, SourceCollectionToolbar, type SourceCollectionItem } from "./SourceCollection";
@@ -82,7 +84,7 @@ function formattedDate(ts: number | null, language: string, missing: string) {
   return new Intl.DateTimeFormat(language, { dateStyle: "medium", timeStyle: "short" }).format(new Date(ts * 1000));
 }
 
-function SourceContainerInfo({ source, refreshing, onRefresh, onRemoved, isFile = false, canRemove = true, heading, children }: { source: RegisteredSource; refreshing: boolean; onRefresh: () => void; onRemoved: () => void; isFile?: boolean; canRemove?: boolean; heading?: string; children?: ReactNode }) {
+function SourceContainerInfo({ source, refreshing, onRefresh, onRemoved, canRemove = true, heading, children }: { source: RegisteredSource; refreshing: boolean; onRefresh: () => void; onRemoved: () => void; canRemove?: boolean; heading?: string; children?: ReactNode }) {
   const { t, i18n } = useTranslation();
   const queryClient = useQueryClient();
   const following = sourceFollowsChanges(source);
@@ -110,7 +112,7 @@ function SourceContainerInfo({ source, refreshing, onRefresh, onRemoved, isFile 
     <section>
       <h3 className="note-info-section-heading">{heading ?? t("sourceAccess.details")}</h3>
       <dl className="source-info-metadata">
-        <div><dt>{t("sourceContainer.sourceType")}</dt><dd>{source.source_type === "obsidian" ? t("sourceContainer.obsidianVault") : source.source_type === "logseq" ? t("sourceContainer.logseqGraph") : isFile ? t("sourceContainer.fileType") : t("sourceLibrary.folder")}</dd></div>
+        <div><dt>{t("sourceContainer.sourceType")}</dt><dd>{source.source_type === "obsidian" ? t("sourceContainer.obsidianVault") : source.source_type === "logseq" ? t("sourceContainer.logseqGraph") : source.is_file ? t("sourceContainer.fileType") : t("sourceLibrary.folder")}</dd></div>
         <div><dt>{t("sourceContainer.originalPath")}</dt><dd className="source-container-path">{source.path}</dd></div>
         <div><dt>{t("sourceAccess.status")}</dt><dd>{statusLabel(source, t)}</dd></div>
         <div><dt>{t("sourceContainer.lastChecked")}</dt><dd>{formattedDate(source.last_sync, i18n.language, t("sourceContainer.notChecked"))}</dd></div>
@@ -127,7 +129,7 @@ function SourceContainerInfo({ source, refreshing, onRefresh, onRemoved, isFile 
           valueUnknown={followMutation.isPending} unknownState="saving"
           aria-label={t("sourceContainer.followChanges")} />
       </div>
-      <p>{t(following ? (isFile ? "sourceContainer.fileChecks" : "sourceContainer.folderChecks") : "sourceContainer.importedOnce")}</p>
+      <p>{t(following ? (source.is_file ? "sourceContainer.fileChecks" : "sourceContainer.folderChecks") : "sourceContainer.importedOnce")}</p>
     </>
     <p>{t(source.source_type === "obsidian" ? "sourceContainer.vaultWrites" : "sourceContainer.oneWay")}</p>
     {children}
@@ -148,10 +150,13 @@ export default function SourceContainer({ location, search, filter, lens, onSear
   const sourcesQuery = useQuery({ queryKey: ["registeredSources"], queryFn: listRegisteredSources });
   const filesQuery = useQuery({ queryKey: ["indexedFiles"], queryFn: () => listIndexedFiles(), refetchInterval: 5000 });
   const source = sourcesQuery.data?.find((item) => item.id === location.sourceId);
+  const web = isWebBuild();
+  const isFileSource = !!source?.is_file;
+  // The web build cannot read folders on the computer; it lists what Wenlan indexed.
   const dirQuery = useQuery({
     queryKey: ["sourceDir", location.path],
     queryFn: () => readSourceDir(location.path),
-    enabled: !!source,
+    enabled: !!source && !web && !isFileSource,
   });
   // Files Wenlan tried and could not read (a scan with no text, a corrupt
   // Word file) say so, instead of looking like they are still being indexed.
@@ -182,21 +187,36 @@ export default function SourceContainer({ location, search, filter, lens, onSear
 
   const indexedByPath = useMemo(() => {
     const result = new Map<string, IndexedFileInfo>();
-    for (const file of filesQuery.data ?? []) {
-      const id = (file.source === "obsidian" || isNoteApp(file.source_agent))
-        ? file.source_id.replace(/::\d+$/, "") : file.source_id;
-      const key = normalizeSourcePath(id);
-      const prior = result.get(key);
-      result.set(key, { ...file, source_id: id,
-        chunk_count: file.chunk_count + (prior?.chunk_count ?? 0),
-        last_modified: Math.max(file.last_modified, prior?.last_modified ?? 0) });
-    }
+    for (const file of foldNoteSections(filesQuery.data ?? [])) result.set(normalizeSourcePath(file.source_id), file);
     return result;
   }, [filesQuery.data]);
-  const entries = useMemo(() => [...(dirQuery.data ?? [])].sort((a, b) => {
+  // The stored ids behind each indexed file, in reading order (a note kept as several rows).
+  const indexedIds = useMemo(() => {
+    const result = new Map<string, string[]>();
+    for (const file of filesQuery.data ?? []) {
+      const key = normalizeSourcePath((file.source === "obsidian" || isNoteApp(file.source_agent))
+        ? file.source_id.replace(/::\d+$/, "") : file.source_id);
+      result.set(key, [...(result.get(key) ?? []), file.source_id]);
+    }
+    for (const ids of result.values()) ids.sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+    return result;
+  }, [filesQuery.data]);
+  // Web build: this folder's files and subfolders, read from what is indexed under it.
+  const indexedEntries = useMemo<SourceDirEntry[]>(() => {
+    if (!web || !source) return [];
+    const prefix = `${normalized(source.id)}::${normalized(location.path)}/`;
+    const found = new Map<string, SourceDirEntry>();
+    for (const key of indexedByPath.keys()) {
+      if (!key.startsWith(prefix)) continue;
+      const [name, ...rest] = key.slice(prefix.length).split("/");
+      if (name && !found.has(name)) found.set(name, { name, isDirectory: rest.length > 0 });
+    }
+    return [...found.values()];
+  }, [web, source, location.path, indexedByPath]);
+  const entries = useMemo(() => [...(web ? indexedEntries : dirQuery.data ?? [])].sort((a, b) => {
     if (a.isDirectory !== b.isDirectory) return a.isDirectory ? -1 : 1;
     return a.name.localeCompare(b.name);
-  }), [dirQuery.data]);
+  }), [web, indexedEntries, dirQuery.data]);
   const needle = search.trim().toLocaleLowerCase();
   const items: SourceCollectionItem[] = entries.filter((entry) => {
     const file = !entry.isDirectory ? indexedByPath.get(indexedFileKey(location.sourceId, childPath(location.path, entry.name))) : undefined;
@@ -238,24 +258,8 @@ export default function SourceContainer({ location, search, filter, lens, onSear
   const rootParts = normalized(source?.path ?? "").split("/").filter(Boolean);
   const crumbs = pathParts.slice(rootParts.length);
   const rootName = basename(source?.path ?? "");
-  // A single file added as a source has no folder to list: open the file itself.
-  const indexedAsFile = !!source && indexedByPath.has(indexedFileKey(source.id, source.path));
-  // Until the indexed list settles, a folder read that failed may only mean "this is a file".
-  const filesSettled = !filesQuery.isPending;
-  // Not indexed yet (just added): in the app, a folder read that fails but reads as text is a file.
-  // Files indexed under this path mean it is a folder that failed to read, not a file.
-  const folderPrefix = source ? `${indexedFileKey(source.id, source.path)}/` : "";
-  const hasIndexedChildren = !!source && [...indexedByPath.keys()].some((key) => key.startsWith(folderPrefix));
-  const probeFile = !!source && !indexedAsFile && !hasIndexedChildren && dirQuery.isError && filesSettled && !isWebBuild();
-  const probeQuery = useQuery({
-    queryKey: ["fileText", normalized(source?.path ?? "")],
-    queryFn: () => readSourceText(normalized(source!.path)),
-    enabled: probeFile,
-    retry: false,
-  });
-  const isFileSource = indexedAsFile || (probeFile && probeQuery.isSuccess);
-  const folderReadFailed = dirQuery.isError && !isFileSource;
-  const deciding = !!source && !isFileSource && (dirQuery.isPending || (dirQuery.isError && (!filesSettled || (probeFile && probeQuery.isPending))));
+  const dirPending = !isFileSource && (web ? filesQuery.isPending : dirQuery.isPending);
+  const folderReadFailed = !web && !isFileSource && dirQuery.isError;
   const fileSourceEntry: SourceDirEntry | null = isFileSource && source ? { name: basename(source.path), isDirectory: false } : null;
   const openFileEntry = selectedFile ?? fileSourceEntry;
   const selectedPath = openFileEntry ? (isFileSource && source ? normalized(source.path) : childPath(location.path, openFileEntry.name)) : "";
@@ -264,10 +268,14 @@ export default function SourceContainer({ location, search, filter, lens, onSear
     source: "file", source_agent: source?.source_type ?? "folder", source_id: selectedPath,
     title: openFileEntry.name, chunk_count: 0, last_modified: 0,
   }) : null;
+  // The web build cannot open the file on the computer: it shows the indexed passages.
   const textQuery = useQuery({
-    queryKey: ["fileText", selectedPath],
-    queryFn: () => readSourceText(selectedPath),
-    enabled: !!openFileEntry,
+    queryKey: [web ? "indexedFileText" : "fileText", selectedPath],
+    queryFn: web ? async () => {
+      const chunks = await Promise.all((indexedIds.get(indexedFileKey(location.sourceId, selectedPath)) ?? []).map((id) => getChunks("memory", id)));
+      return joinChunks(chunks.flat().sort((a, b) => a.chunk_index - b.chunk_index).map((chunk) => chunk.content));
+    } : () => readSourceText(selectedPath),
+    enabled: !!openFileEntry && (!web || !!selectedIndexed),
     retry: false,
   });
 
@@ -292,11 +300,11 @@ export default function SourceContainer({ location, search, filter, lens, onSear
       <button className="source-container-back" type="button" onClick={() => isFileSource ? onNavigate(null) : setSelectedFile(null)}><ArrowLeft size={14} aria-hidden="true" />{t(isFileSource ? "sourceContainer.root" : "sourceContainer.backToFolder")}</button>
     </SourceCollectionBreadcrumbs>} content={<div className="source-container-file-content">
       {isNote && <NoteProposalNotice source={source} path={selectedPath} />}
-      {textQuery.isPending && <p role="status">{t("sourceAccess.previewLoading")}</p>}
+      {textQuery.isLoading && <p role="status">{t("sourceAccess.previewLoading")}</p>}
       {textQuery.isError && <div role="alert"><p>{t("sourceContainer.fileReadError")}</p><button type="button" className="page-editor-action" onClick={() => void textQuery.refetch()}>{t("sourceContainer.retryFile")}</button></div>}
-      {!textQuery.isPending && !textQuery.isError && textQuery.data?.trim()
+      {!textQuery.isLoading && !textQuery.isError && textQuery.data?.trim()
         ? <SourceDocumentContent content={textQuery.data} title={documentTitle(localFile.title)} />
-        : !textQuery.isPending && !textQuery.isError && <p>{t("sourceAccess.noPreview")}</p>}
+        : !textQuery.isLoading && !textQuery.isError && <p>{t("sourceAccess.noPreview")}</p>}
     </div>} infoContent={<><section>
       <h3 className="note-info-section-heading">{t("sourceAccess.index")}</h3>
       <dl className="source-info-metadata">
@@ -304,7 +312,7 @@ export default function SourceContainer({ location, search, filter, lens, onSear
         {selectedIndexed && <div><dt>{t("sourceAccess.indexedAs")}</dt><dd>{t(selectedIndexed.chunk_count === 1 ? "sourceAccess.onePassage" : "sourceAccess.passages", { count: selectedIndexed.chunk_count })}</dd></div>}
         <div><dt>{t("sourceAccess.localFile")}</dt><dd className="source-container-path">{selectedPath}</dd></div>
       </dl>
-    </section>{isNote && <NoteAiChangesSection source={source} path={selectedPath} kind="note" />}<SourceContainerInfo source={source} isFile={isFileSource} canRemove={isFileSource} onRemoved={() => onNavigate(null)} heading={t("sourceContainer.connection")} refreshing={refreshMutation.isPending} onRefresh={() => refreshMutation.mutate()} /></>} />
+    </section>{isNote && <NoteAiChangesSection source={source} path={selectedPath} kind="note" />}<SourceContainerInfo source={source} canRemove={isFileSource} onRemoved={() => onNavigate(null)} heading={t("sourceContainer.connection")} refreshing={refreshMutation.isPending} onRefresh={() => refreshMutation.mutate()} /></>} />
   </div>;
 
   return <section className={`source-container-workspace document-context-host${infoState.open ? " document-context-open" : ""}`}>
@@ -323,12 +331,12 @@ export default function SourceContainer({ location, search, filter, lens, onSear
           onLensChange={onLensChange} onAdd={onAdd} trailing={<InfoToggle ref={infoToggleRef} open={infoState.open} onClick={infoState.toggle} />} />
         <FolderImportOrganize sourceId={source.id} className="source-folder-finish" />
         <div className="source-container-notices">
-          {(dirQuery.isPending || deciding) && <p role="status">{t("sourceContainer.loading")}</p>}
-          {folderReadFailed && !deciding && <div role="alert"><span>{t("sourceContainer.folderReadError")}</span><button type="button" onClick={() => void dirQuery.refetch()}>{t("sourceContainer.retryFolder")}</button></div>}
+          {dirPending && <p role="status">{t("sourceContainer.loading")}</p>}
+          {folderReadFailed && <div role="alert"><span>{t("sourceContainer.folderReadError")}</span><button type="button" onClick={() => void dirQuery.refetch()}>{t("sourceContainer.retryFolder")}</button></div>}
           {filesQuery.isError && <div role="alert"><span>{t("sourceLibrary.documentError")}</span><button type="button" onClick={() => void filesQuery.refetch()}>{t("sourceLibrary.retryDocuments")}</button></div>}
         </div>
-        {!dirQuery.isPending && !dirQuery.isError && items.length > 0 && <SourceCollection items={items} lens={lens} label={t("sourceContainer.containerList")} />}
-        {!dirQuery.isPending && !dirQuery.isError && items.length === 0 && <div className="source-container-empty">
+        {!dirPending && !folderReadFailed && items.length > 0 && <SourceCollection items={items} lens={lens} label={t("sourceContainer.containerList")} />}
+        {!dirPending && !folderReadFailed && items.length === 0 && <div className="source-container-empty">
           <SourceTypeIcon kind="folder" size={28} /><p>{t(entries.length > 0 ? "sourceLibrary.noMatches" : "sourceContainer.empty")}</p>
           {entries.length > 0 && <button className="collection-control" type="button" onClick={onClearFilters}>{t("sourceLibrary.clearFilters")}</button>}
         </div>}

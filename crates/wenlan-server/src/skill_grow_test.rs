@@ -3290,6 +3290,36 @@ fn state_of(tools: &[ToolRulesDelivery], id: &str) -> RulesDeliveryState {
     row(tools, id).state
 }
 
+/// The tools list names tools, never a session or a slug: a session's own
+/// name and a helper of a listed tool fold away, a slug reads as a name.
+#[tokio::test]
+async fn delivery_lists_tool_names_not_sessions_or_slugs() {
+    let session = "codex:01a10ab0-1111-4222-8333-444455556666";
+    let (scratch, _) = scratch_with_own_rule(&[
+        "codex",
+        "web-ai",
+        "codex-ulw-loop",
+        "some-new-tool",
+        session,
+    ])
+    .await;
+    let tools = delivery(&scratch).await;
+    assert!(tools.iter().all(|tool| tool.id != session), "{tools:?}");
+    assert!(
+        tools.iter().all(|tool| tool.id != "codex-ulw-loop"),
+        "{tools:?}"
+    );
+    assert_eq!(row(&tools, "codex").display_name, "ChatGPT / Codex");
+    assert_eq!(row(&tools, "web-ai").display_name, "Web AI");
+    assert_eq!(row(&tools, "some-new-tool").display_name, "Some New Tool");
+    assert!(
+        tools
+            .iter()
+            .all(|tool| !tool.display_name.contains(':') && !tool.display_name.contains("01a10ab0")),
+        "{tools:?}"
+    );
+}
+
 /// Where Zed's file is on the platform the test runs on.
 fn zed_file(scratch: &Scratch) -> PathBuf {
     if cfg!(windows) {
@@ -8940,4 +8970,35 @@ async fn ux_skill_50_the_save_route_keeps_one_card_and_refuses_during_a_hold() {
     let waiting = crate::rulesync_registry::pending_skill_reviews(&setup, &enrolled).unwrap();
     assert_eq!(waiting.len(), 1);
     assert_eq!(waiting[0].id, card);
+}
+
+#[test]
+fn fold_tool_rows_keeps_real_tools_and_names_orphan_sessions() {
+    let row = |id: &str, connected: bool, rules: usize| {
+        rulesync_delivery_row(id.to_string(), None, connected, None, rules)
+    };
+    let session = "01a10ab0-1111-2222-3333-444455556666";
+    let ids = |rows: Vec<ToolRulesDelivery>| rows.into_iter().map(|r| r.id).collect::<Vec<_>>();
+    // A session of a listed tool folds away.
+    let rows = fold_tool_rows(vec![
+        row("codex", true, 2),
+        row(&format!("codex:{session}"), true, 0),
+    ]);
+    assert_eq!(ids(rows), ["codex"]);
+    // With no base row, the session row becomes the tool's own row.
+    let rows = fold_tool_rows(vec![row(&format!("codex:{session}"), true, 0)]);
+    assert_eq!(rows[0].id, "codex");
+    assert_eq!(rows[0].display_name, plain_tool_name("codex"));
+    // A helper of a listed known tool with no rules file of its own folds into
+    // that tool (the real setup listed `codex-ulw-loop` beside Codex).
+    let rows = fold_tool_rows(vec![
+        row("cursor", true, 1),
+        row("cursor-agent", true, 0),
+        row("cursor-ruled", false, 3),
+        row("cursor-idle", false, 0),
+    ]);
+    assert_eq!(ids(rows), ["cursor"]);
+    // Without its tool listed, a helper keeps its own row.
+    let rows = fold_tool_rows(vec![row("cursor-agent", true, 0)]);
+    assert_eq!(ids(rows), ["cursor-agent"]);
 }

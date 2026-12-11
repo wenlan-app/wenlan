@@ -27871,6 +27871,45 @@ async fn list_stale_pages_scoped_filters_by_entity_and_domain() {
 }
 
 #[tokio::test]
+async fn count_stale_pages_scoped_counts_past_the_list_cap() {
+    let (db, _dir) = test_db().await;
+    let now = chrono::Utc::now().to_rfc3339();
+    for i in 0..13 {
+        let id = format!("page_stale_{i}");
+        let space = if i < 11 { "origin" } else { "other" };
+        db.insert_page(&id, "Stale", None, "content", None, Some(space), &[], &now)
+            .await
+            .unwrap();
+        db.set_page_stale(&id, "source_updated").await.unwrap();
+    }
+    // Review lists every out-of-date page it counts (a real library had 49);
+    // the count is the true total under the same scope.
+    let listed = db
+        .list_stale_pages_scoped("source_updated", None, None)
+        .await
+        .unwrap();
+    assert_eq!(listed.len(), 13);
+    assert_eq!(
+        db.count_stale_pages_scoped("source_updated", None, None)
+            .await
+            .unwrap(),
+        13
+    );
+    assert_eq!(
+        db.count_stale_pages_scoped("source_updated", None, Some("origin"))
+            .await
+            .unwrap(),
+        11
+    );
+    assert_eq!(
+        db.count_stale_pages_scoped("source_conflict", None, None)
+            .await
+            .unwrap(),
+        0
+    );
+}
+
+#[tokio::test]
 async fn list_stale_pages_scoped_filters_by_workspace_column() {
     let (db, _dir) = test_db().await;
     let now = chrono::Utc::now().to_rfc3339();

@@ -41,6 +41,7 @@ fn directory_source(id: &str, path: &Path, status: SyncStatus) -> Source {
         space: None,
         queued_files: 0,
         waiting_files: 0,
+        is_file: false,
     }
 }
 
