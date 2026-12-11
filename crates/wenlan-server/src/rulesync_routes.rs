@@ -6293,6 +6293,9 @@ impl Setup {
             ));
         }
         let mut blocked = self.pull_back(root, manifest, result, accept_overlay_edits)?;
+        // A line just taken in from a tool's file that repeats a shared rule
+        // goes in this same pass, before the delivery writes the file.
+        self.cleanup_repeated_shared_lines(manifest)?;
         blocked.extend(held_for_notice.iter().cloned());
         self.deliver_locked(root, manifest, generated, renderers, &blocked, result)
     }
@@ -6309,6 +6312,8 @@ impl Setup {
     ) -> Result<()> {
         let mut result = report("Checked the local tool setup");
         let blocked = self.pull_back(root, manifest, &mut result, true)?;
+        // As in a sync: a repeat of a shared rule just taken in goes now.
+        self.cleanup_repeated_shared_lines(manifest)?;
         if !blocked.is_empty()
             || !result.proposals.is_empty()
             || !manifest.shared_rule_proposals.is_empty()
@@ -13975,6 +13980,52 @@ mod tests {
         assert_eq!(manifest.master.shared.matches(REPLY).count(), 1);
         assert!(!manifest.master.overlays["codexcli"].contains(REPLY));
         assert_eq!(f.text(CODEX).matches(REPLY).count(), 1);
+    }
+
+    /// A copy of a shared line planted under the tool's own heading on a
+    /// fresh setup goes on the first sync, and on the first background
+    /// delivery: the repeat check runs in the pass that takes the tool's new
+    /// lines in, so it is never first kept as the tool's own line. Rule
+    /// history holds the step.
+    #[test]
+    fn ux_skill_56_a_planted_repeat_goes_on_the_first_sync_it_meets() {
+        for how in ["sync", "background"] {
+            let f = talking_fixture();
+            let history = f.setup.load().unwrap().unwrap().personal_rule_history.len();
+            let planted = f
+                .text(CODEX)
+                .replace("# Codex\n\n", &format!("# Codex\n{REPLY}\n"));
+            f.write(CODEX, &planted);
+            if how == "sync" {
+                let sync = f.sync_with("");
+                assert!(sync.blocked.is_empty(), "{sync:?}");
+            } else {
+                let root = f.setup.home_files().unwrap();
+                let _lock = f.setup.lock().unwrap();
+                let mut manifest = f.setup.load().unwrap().unwrap();
+                f.setup
+                    .watch_delivery(
+                        &root,
+                        &mut manifest,
+                        &crate::skill_grow::tfl(&[]),
+                        fixture_rule_renderer,
+                        fixture_skill_renderer,
+                    )
+                    .unwrap();
+            }
+            let manifest = f.setup.load().unwrap().unwrap();
+            assert_eq!(
+                f.text(CODEX).matches(REPLY).count(),
+                1,
+                "{how}: {}",
+                f.text(CODEX)
+            );
+            assert!(
+                !manifest.master.overlays["codexcli"].contains(REPLY),
+                "{how}"
+            );
+            assert!(manifest.personal_rule_history.len() > history, "{how}");
+        }
     }
 
     /// A copy of a shared line planted under the tool's own heading: the
