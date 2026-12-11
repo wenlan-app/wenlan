@@ -19,6 +19,16 @@ export function firstWithHeld<T extends { on_hold?: string | null }>(results: T[
  */
 const TOOL_DISAGREES = /^(Claude Code|Codex) remembers it differently(?:: ([\s\S]*?))?[.。]?\s*$/u;
 
+/**
+ * The tool whose own memory disagrees, and its words when they are known
+ * (without the closing full stop), or null for any other hold reason.
+ */
+export function toolDisagreement(reason: string): { tool: string; quote: string } | null {
+  const match = TOOL_DISAGREES.exec(reason);
+  if (!match) return null;
+  return { tool: match[1], quote: (match[2] ?? "").trim() };
+}
+
 /** Strips a closing full stop: the sentence a reason goes into has one. */
 const withoutFullStop = (words: string) => words.replace(/[.。]\s*$/u, "");
 

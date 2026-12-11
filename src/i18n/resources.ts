@@ -2364,6 +2364,7 @@ const en = {
   },
   memoryDetail: {
     onHold: "On hold: {{reason}}. Your AI tools are not given it until you decide: confirm it to keep it, or correct or forget it.",
+    onHoldTwoVersions: "On hold: {{tool}} remembers it differently. Wenlan has what is written below; {{tool}} now says: {{quote}}. Your AI tools are not given it until you decide: confirm it to keep it, or correct or forget it.",
     toolRemembersOtherwise: "{{tool}} remembers it differently: {{quote}}",
     toolRemembersOtherwiseBare: "{{tool}} remembers it differently",
     dossierLabel: "Memory dossier",
@@ -6866,6 +6867,7 @@ const zhHans = {
   },
   memoryDetail: {
     onHold: "已搁置：{{reason}}。你决定之前不会交给 AI 工具：确认即保留，也可以修正或忘记它。",
+    onHoldTwoVersions: "已搁置：{{tool}} 记得不一样。文澜记的是下面这段；{{tool}} 现在说：{{quote}}。你决定之前不会交给 AI 工具：确认即保留，也可以修正或忘记它。",
     toolRemembersOtherwise: "{{tool}} 记得不一样：{{quote}}",
     toolRemembersOtherwiseBare: "{{tool}} 记得不一样",
     dossierLabel: "记忆档案",
@@ -11334,6 +11336,7 @@ const zhHant = {
   },
   memoryDetail: {
     onHold: "已擱置：{{reason}}。你決定之前不會交給 AI 工具：確認即保留，也可以修正或忘記它。",
+    onHoldTwoVersions: "已擱置：{{tool}} 記得不一樣。文瀾記的是下面這段；{{tool}} 現在說：{{quote}}。你決定之前不會交給 AI 工具：確認即保留，也可以修正或忘記它。",
     toolRemembersOtherwise: "{{tool}} 記得不一樣：{{quote}}",
     toolRemembersOtherwiseBare: "{{tool}} 記得不一樣",
     dossierLabel: "記憶檔案",
