@@ -263,6 +263,8 @@ fn auto_share_refusal_reason(error: &str) -> Option<String> {
         )
     } else if lower.contains("plain ascii") || lower.contains("name cannot be copied safely") {
         Some("Wenlan left this skill where it is because its name cannot be checked safely.".into())
+    } else if lower.contains("saved in wenlan already goes to") {
+        Some("Wenlan left this skill where it is because a skill you saved in Wenlan has the same name, and Wenlan copies that one to your tools. Rename this skill to share it as well.".into())
     } else if lower.contains("does not manage")
         || lower.contains("other tools already have their own copy")
     {
@@ -383,6 +385,7 @@ pub(super) fn auto_share_unreasoned_skills(
             }
         };
         auto_share_retry::settled(&setup.data, &name);
+        tracing::info!(skill = %name, "[skills] not copied to every tool: {refusal}");
         let _lock = setup.lock()?;
         if let Some(mut manifest) = setup.adoptable_manifest()? {
             // The person may have shared it, or chosen Keep only, since: then
@@ -415,8 +418,8 @@ fn wants_auto_share(
 ) -> bool {
     !manifest.skill_keep_only.contains(&skill.name)
         && !manifest.skill_share_reasons.contains_key(&skill.name)
-        && !skill.shared
-        && skill.targets.len() == 1
+        // A skill in the shared skills folder is meant for every tool.
+        && (skill.shared || skill.targets.len() == 1)
 }
 
 /// Who asked for a one-skill share.
@@ -1017,16 +1020,16 @@ impl Setup {
             Some(name),
         )?;
         if operations.is_empty() {
-            let lacking = manifest
-                .master
-                .skills
-                .iter()
-                .filter(|skill| skill.name == name)
-                .any(|skill| {
-                    enrolled
-                        .iter()
-                        .any(|target| !skill.locations.contains_key(target.id))
-                });
+            // Every copy of the name counts: the shared folder's copy and a
+            // tool's own identical copy may be held as two entries.
+            let lacking = enrolled.iter().any(|target| {
+                !manifest
+                    .master
+                    .skills
+                    .iter()
+                    .filter(|skill| skill.name == name)
+                    .any(|skill| skill.locations.contains_key(target.id))
+            });
             if let Some(stay) = listing.stays.first() {
                 bail!("{name} stays where it is: {}", stay.reason);
             }
@@ -1697,12 +1700,18 @@ impl Setup {
                 );
                 continue;
             }
-            if path_blocked(&manifest.unmanaged_skills, &folder)
-                || saved_name(target, &name)
+            if saved_name(target, &name)
                 || folder
                     .ancestors()
                     .any(|ancestor| saved.folders.contains_key(ancestor))
             {
+                stays_for(
+                    listing,
+                    format!("a skill with this name saved in Wenlan already goes to {tool}"),
+                );
+                continue;
+            }
+            if path_blocked(&manifest.unmanaged_skills, &folder) {
                 stays_for(
                     listing,
                     format!("{tool} has its own skill with this name that Wenlan does not manage"),
@@ -2458,6 +2467,115 @@ mod tests {
             f.text(".claude/skills/private/SKILL.md"),
             "---\nname: private\n---\nDifferent local text.\n"
         );
+    }
+
+    /// A skill in the shared folder is listed for every tool, and the tile
+    /// says a sync copies it to the rest; the sync after it must do so.
+    #[test]
+    fn ux_skill_45_a_shared_folder_skill_reaches_every_tool_on_sync() {
+        let f = Fixture::new();
+        let text = "---\nname: acpx\ndescription: A shared fixture skill.\n---\nUse it.\n";
+        write(
+            &f,
+            &[
+                (".agents/skills/acpx/SKILL.md", text),
+                (".claude/skills/acpx/SKILL.md", text),
+            ],
+        );
+        for tool in [".cursor", ".copilot"] {
+            fs::create_dir_all(f.setup.home.join(tool)).unwrap();
+        }
+        adopt(&f);
+        let manifest = f.setup.load_if_present().unwrap().unwrap();
+        let held = manifest
+            .master
+            .skills
+            .iter()
+            .find(|skill| skill.name == "acpx")
+            .unwrap();
+        assert!(held.shared, "{held:?}");
+        crate::rulesync_routes::auto_share_after_sync_in(&f.setup, fixture_skill_renderer).unwrap();
+        for copy in [".cursor/skills/acpx", ".copilot/skills/acpx"] {
+            assert_eq!(f.text(&format!("{copy}/SKILL.md")), text, "{copy}");
+        }
+        let manifest = f.setup.load_if_present().unwrap().unwrap();
+        assert!(!manifest.skill_share_reasons.contains_key("acpx"));
+        // A later sync finds nothing left to copy and changes nothing.
+        let sync = f.sync_generated(&[]);
+        assert!(sync.blocked.is_empty(), "{sync:?}");
+        let (names, _) =
+            crate::rulesync_routes::unreasoned_unshared_skill_names_in(&f.setup).unwrap();
+        let manifest = f.setup.load_if_present().unwrap().unwrap();
+        let held: Vec<_> = manifest
+            .master
+            .skills
+            .iter()
+            .filter(|skill| skill.name == "acpx")
+            .map(|skill| (skill.shared, &skill.locations))
+            .collect();
+        assert!(!names.contains(&"acpx".to_string()), "{names:?} {held:?}");
+    }
+
+    /// The tile's reason follows where the skill is now: none once it is in
+    /// every tool (a saved reason is stale then), and a plain next step when
+    /// a tool's copy lost its main file, which no sync repairs by itself.
+    #[test]
+    fn ux_skill_45_the_tile_reason_follows_the_skill_on_disk() {
+        use super::super::held_skills::{held_skills, place_on_disk, stated_reasons};
+        let f = Fixture::new();
+        write(&f, &[(".claude/skills/harness/SKILL.md", SKILL)]);
+        fs::create_dir_all(f.setup.home.join(".cursor")).unwrap();
+        adopt(&f);
+        crate::rulesync_routes::auto_share_after_sync_in(&f.setup, fixture_skill_renderer).unwrap();
+        let mut manifest = f.setup.load_if_present().unwrap().unwrap();
+        manifest.skill_share_reasons.insert(
+            "harness".into(),
+            "Wenlan left this skill where it is because another tool has its own copy.".into(),
+        );
+        let reason_of = |manifest: &Manifest| {
+            let skills = held_skills(
+                &manifest.master.skills,
+                Vec::new(),
+                Default::default(),
+                &BTreeMap::new(),
+            );
+            let mut summaries: Vec<_> = skills.iter().map(|skill| skill.summary.clone()).collect();
+            let managed: Vec<&str> = f.setup.enrolled_target_ids().unwrap().into_iter().collect();
+            place_on_disk(
+                &f.setup.home,
+                &managed,
+                &manifest.master.skills,
+                &mut summaries,
+            );
+            stated_reasons(&f.setup.home, &f.setup.data, manifest, &mut summaries);
+            summaries
+                .into_iter()
+                .find(|summary| summary.name == "harness")
+                .unwrap()
+                .reason
+        };
+        assert_eq!(reason_of(&manifest), None);
+
+        fs::remove_file(f.setup.home.join(".claude/skills/harness/SKILL.md")).unwrap();
+        let reason = reason_of(&manifest).unwrap();
+        assert!(
+            reason.contains("the copy in Claude Code is missing its main file")
+                && reason.contains("then sync your tools"),
+            "{reason}"
+        );
+    }
+
+    #[test]
+    fn ux_skill_45_a_saved_skill_of_the_same_name_has_its_own_reason() {
+        let reason = auto_share_refusal_reason(
+            "ship stays where it is: a skill with this name saved in Wenlan already goes to Codex",
+        )
+        .unwrap();
+        assert!(
+            reason.contains("a skill you saved in Wenlan has the same name"),
+            "{reason}"
+        );
+        assert!(!reason.contains("Codex"), "{reason}");
     }
 
     #[test]

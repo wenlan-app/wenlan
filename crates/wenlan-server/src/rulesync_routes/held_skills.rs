@@ -257,7 +257,7 @@ fn plugin_enabled_at(home: &Path, codex_home: &Path, target: &str) -> bool {
 /// One listed skill and the bytes of its files, by listed path.
 #[derive(Debug, Clone)]
 pub(super) struct HeldSkill {
-    summary: HeldSkillSummary,
+    pub(super) summary: HeldSkillSummary,
     bytes: BTreeMap<String, Vec<u8>>,
     wenlan_owned: bool,
 }
@@ -667,6 +667,70 @@ fn place_on_disk_at(
     managed.iter().map(|target| (*target).to_owned()).collect()
 }
 
+/// The reason each tile states, after where its skill is on disk is known:
+/// the person's Keep only, then nothing for a skill in every tool, then a
+/// copy that lost its main file, then the reason a share saved.
+pub(super) fn stated_reasons(
+    home: &Path,
+    data: &Path,
+    manifest: &super::Manifest,
+    summaries: &mut [HeldSkillSummary],
+) {
+    for summary in summaries {
+        if manifest.skill_keep_only.contains(&summary.name) {
+            summary.reason = summary
+                .only_tool
+                .as_ref()
+                .map(|tool| format!("You chose to keep this skill only in {tool}."));
+        } else if summary.shared {
+            // In every tool: a reason saved before it got there (a saved
+            // skill of that name copied it, say) is stale.
+            summary.reason = None;
+        } else if let Some(reason) = main_file_missing(home, &manifest.master.skills, &summary.name)
+        {
+            summary.reason = Some(reason);
+        } else if let Some(reason) = manifest.skill_share_reasons.get(&summary.name) {
+            summary.reason = Some(reason.clone());
+        } else if summary.reason.as_deref() == Some(SHARED_ON_NEXT_SYNC)
+            && still_trying(data, manifest, &summary.name)
+        {
+            summary.reason = Some(STILL_TRYING.into());
+        }
+    }
+}
+
+/// Why a held skill cannot reach the rest: a tool's copy that Wenlan keeps
+/// up to date lost its main file, and a sync refuses to guess what the
+/// person meant. The sync's own notice says the same; this is the tile's.
+fn main_file_missing(home: &Path, personal: &[AdoptedSkill], name: &str) -> Option<String> {
+    let tools: BTreeSet<&str> = personal
+        .iter()
+        .filter(|skill| skill.name == name)
+        .flat_map(|skill| skill.locations.iter())
+        .filter(|(_, folders)| {
+            folders.iter().any(|folder| {
+                let folder = home.join(folder);
+                folder.is_dir() && !folder.join("SKILL.md").is_file()
+            })
+        })
+        .filter_map(|(target, _)| {
+            PERSONAL_TARGETS
+                .iter()
+                .find(|personal| personal.id == target)
+                .map(|personal| personal.tool.display_name())
+        })
+        .collect();
+    let tools: Vec<&str> = tools.into_iter().collect();
+    let tools = match tools.as_slice() {
+        [] => return None,
+        [one] => (*one).to_owned(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    };
+    Some(format!(
+        "Not in every tool because the copy in {tools} is missing its main file. Copy that file back from another tool's copy, then sync your tools."
+    ))
+}
+
 /// Why a skill meant for every tool is not in every tool's folder. Plain
 /// words that fit the app, the terminal and an AI tool; the terminal adds its
 /// own command.
@@ -773,20 +837,7 @@ fn gather_with(with_disk: bool) -> anyhow::Result<(Vec<HeldSkill>, Vec<String>, 
                 personal,
                 &mut summaries,
             );
-            for summary in &mut summaries {
-                if manifest.skill_keep_only.contains(&summary.name) {
-                    summary.reason = summary
-                        .only_tool
-                        .as_ref()
-                        .map(|tool| format!("You chose to keep this skill only in {tool}."));
-                } else if let Some(reason) = manifest.skill_share_reasons.get(&summary.name) {
-                    summary.reason = Some(reason.clone());
-                } else if summary.reason.as_deref() == Some(SHARED_ON_NEXT_SYNC)
-                    && still_trying(&setup.data, manifest, &summary.name)
-                {
-                    summary.reason = Some(STILL_TRYING.into());
-                }
-            }
+            stated_reasons(&setup.home, &setup.data, manifest, &mut summaries);
             for (skill, summary) in held.iter_mut().zip(summaries) {
                 skill.summary = summary;
             }

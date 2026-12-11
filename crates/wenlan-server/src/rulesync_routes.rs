@@ -927,6 +927,13 @@ async fn execute(
                 setup.review(&request, &generated)
             }
         };
+        if let Ok(report) = &result {
+            // Each thing a sync could not deliver is in the log too, so a
+            // tile's reason can be traced to the sync that met it.
+            for (message, notice) in report.blocked.iter().zip(&report.blocked_codes) {
+                tracing::warn!(code = ?notice.code, "[rules setup] sync left this undelivered: {message}");
+            }
+        }
         if auto_share_after && result.is_ok() {
             auto_share_logged(auto_share_after_sync);
         }
@@ -2338,21 +2345,38 @@ fn unreasoned_unshared_skill_names_in(setup: &Setup) -> Result<(Vec<String>, BTr
     let names = if enrolled.len() < 2 {
         Vec::new()
     } else {
-        manifest
-            .master
-            .skills
-            .iter()
-            .filter(|skill| {
-                skill.targets.len() == 1
-                    && !skill.shared
-                    && !manifest.skill_keep_only.contains(&skill.name)
-                    && !manifest.skill_share_reasons.contains_key(&skill.name)
-                    && skill
-                        .targets
+        // Every copy of a name counts: the setup may hold the shared
+        // folder's copy and a tool's own identical copy as two entries.
+        let mut by_name = BTreeMap::<&str, Vec<&wenlan_core::rulesync_adopt::AdoptedSkill>>::new();
+        for skill in &manifest.master.skills {
+            by_name.entry(skill.name.as_str()).or_default().push(skill);
+        }
+        by_name
+            .into_iter()
+            .filter(|(name, entries)| {
+                // A one-tool skill, or one in the shared skills folder that
+                // the Skills list shows for every tool: the sync promises to
+                // copy both to the tools that still lack them.
+                let lacking = enrolled.iter().any(|target| {
+                    !entries
                         .iter()
-                        .any(|target| enrolled.contains(target.as_str()))
+                        .any(|skill| skill.locations.contains_key(*target))
+                });
+                let one_tool = entries
+                    .iter()
+                    .any(|skill| skill.targets.len() == 1 && !skill.shared)
+                    && (entries.len() == 1 || lacking);
+                (one_tool || entries.iter().any(|skill| skill.shared) && lacking)
+                    && !manifest.skill_keep_only.contains(*name)
+                    && !manifest.skill_share_reasons.contains_key(*name)
+                    && entries.iter().any(|skill| {
+                        skill
+                            .targets
+                            .iter()
+                            .any(|target| enrolled.contains(target.as_str()))
+                    })
             })
-            .map(|skill| skill.name.clone())
+            .map(|(name, _)| name.to_owned())
             .collect()
     };
     Ok((names, enrolled.into_iter().map(str::to_owned).collect()))

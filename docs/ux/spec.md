@@ -3932,7 +3932,8 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   It stays in that tool only when a stated reason keeps it there: it may
   hold a key; it is too large; it holds a link to another file or folder;
   its name can't be checked safely or matches another one by case; another
-  tool already has its own copy or a different skill with that name; Wenlan
+  tool already has its own copy or a different skill with that name; a skill
+  the person saved in Wenlan has that name (Wenlan copies that one); Wenlan
   keeps an earlier skill with that name for Restore; the other tools keep
   their skills inside a Git checkout; it is one of Wenlan's own skills,
   which Wenlan adds when a tool is connected; or the person chose Keep in
