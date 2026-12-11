@@ -493,20 +493,31 @@ fn retained_local_lines(
         // A blank line is spacing, never a repeated rule (see shared_rule).
         let blank = is_blank(key);
         // The tool's own copy of a shared rule, deleted from the file while
-        // the shared rule stays: the deletion is taken. Which copy the person
-        // deleted does not matter, the text that stays is the same.
+        // the shared rule stays: the deletion is taken, but only when this
+        // line's own place is what the person deleted. A deleted shared copy
+        // elsewhere leaves the tool's own line (under its heading) where it is.
         let repeats_shared = previous
             .lines
             .iter()
             .any(|other| other.shared_rule() && line_key(&other.text) == key)
             || shared.lines().any(|item| item == key);
-        if !blank && changed_occurrence && repeats_shared && matching_after.len() < count {
+        let own_place_deleted = changes.iter().any(|(old, _)| old.contains(&position));
+        if !blank
+            && changed_occurrence
+            && repeats_shared
+            && own_place_deleted
+            && matching_after.len() < count
+        {
             tracing::info!(
                 "[rules] a tool's own copy of a shared rule was deleted; the shared rule stays"
             );
             continue;
         }
+        // The shared copy was deleted and this line's own place was not:
+        // the line is followed by its place, so its origin is clear.
+        let own_place_kept = repeats_shared && !own_place_deleted;
         if !(blank
+            || own_place_kept
             || !changed_occurrence
             || matching_after.is_empty()
             || (count == 1 && matching_after.len() == 1))
@@ -517,6 +528,7 @@ fn retained_local_lines(
         }
         ensure!(
             blank
+                || own_place_kept
                 || !changed_occurrence
                 || matching_after.is_empty()
                 || (count == 1 && matching_after.len() == 1),
@@ -669,5 +681,29 @@ mod repeat_tests {
             retained_local_lines(&previous, live, "- Reply in English.\n- Be brief.\n").unwrap();
         let texts: Vec<_> = kept.iter().map(|(_, line)| line.text.as_str()).collect();
         assert_eq!(texts, ["# Codex\n"]);
+    }
+
+    /// The person deletes the shared copy, not the tool's own line under
+    /// its heading: the tool's own line stays, at its place.
+    #[test]
+    fn ux_skill_56_deleting_the_shared_copy_keeps_the_tool_own_line() {
+        let reference = "- Reply in English.\n- Be brief.\n# Codex\n- Reply in English.\n";
+        let previous = AuthoredRules {
+            lines: vec![
+                line("- Reply in English.\n", true, None),
+                line("- Be brief.\n", true, None),
+                line("# Codex\n", false, Some(2)),
+                line("- Reply in English.\n", false, Some(3)),
+            ],
+            original_edited: false,
+            reference: Some(reference.into()),
+        };
+        let live = "- Be brief.\n# Codex\n- Reply in English.\n";
+        let kept = retained_local_lines(&previous, live, "").unwrap();
+        let placed: Vec<_> = kept
+            .iter()
+            .map(|(at, line)| (*at, line.text.as_str()))
+            .collect();
+        assert_eq!(placed, [(1, "# Codex\n"), (2, "- Reply in English.\n")]);
     }
 }
