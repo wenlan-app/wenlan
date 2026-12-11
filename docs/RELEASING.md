@@ -102,8 +102,8 @@ Official behavior relied on by this design:
 
 The release publishes its notes itself, so nobody edits the public release page
 afterwards. Before the Release PR is queued, merge the reviewed highlights for
-that version to `main` as `docs/release-notes/<version>.md` (for example
-`docs/release-notes/0.23.3.md`, matching the Release PR's version). Start the
+that version to `main` as `docs/release-notes/<version>.md`, named for the
+Release PR's version (for example `0.23.3.md`). Start the
 file with `## Highlights` (by convention); it must not contain its own `## Install` or
 `## What's Changed` heading, which the workflow refuses. Merge it before the
 last Release PR Maintenance dispatch, like any other change in the release. The
