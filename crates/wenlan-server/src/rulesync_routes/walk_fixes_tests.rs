@@ -296,3 +296,29 @@ fn ux_skill_56_the_bring_in_message_never_doubles_a_period() {
     );
     assert!(!message.contains(".."));
 }
+
+/// A new skill Wenlan does not take in (its name is held, its folder is
+/// left alone or delivered, its tool is not set up) is settled once: no
+/// later sync drafts it again, so it holds no place among the quiet drafts,
+/// until its folder changes.
+#[test]
+fn ux_skill_46_a_new_skill_wenlan_does_not_take_in_is_settled_once() {
+    use crate::rulesync_registry::{new_tool_skills, settle_new_tool_skill};
+    let f = Fixture::new();
+    f.adopt_from_plan();
+    fs::create_dir_all(f.setup.home.join(".claude/skills/solo")).unwrap();
+    let solo = FRESH.replace("name: fresh", "name: solo");
+    f.write(".claude/skills/solo/SKILL.md", &solo);
+    f.sync_with("");
+    let found = new_tool_skills(&f.setup.data).unwrap();
+    assert_eq!(found.len(), 1);
+    settle_new_tool_skill(&f.setup.data, &found[0].folder).unwrap();
+    assert!(new_tool_skills(&f.setup.data).unwrap().is_empty());
+    f.sync_with("");
+    assert!(new_tool_skills(&f.setup.data).unwrap().is_empty());
+    assert_eq!(f.text(".claude/skills/solo/SKILL.md"), solo);
+    // An edit is a new folder to look at.
+    f.write(".claude/skills/solo/SKILL.md", &format!("{solo}More.\n"));
+    f.sync_with("");
+    assert_eq!(new_tool_skills(&f.setup.data).unwrap().len(), 1);
+}

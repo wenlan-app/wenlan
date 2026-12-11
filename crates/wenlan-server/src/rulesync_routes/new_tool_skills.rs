@@ -20,11 +20,23 @@ impl Setup {
                 continue;
             }
             match self.take_in_new_tool_skill(&skill) {
-                Ok(true) => {
+                Ok(Some(true)) => {
                     auto_share_retry::settled(&self.data, &skill.name);
                     taken.push(skill.name);
                 }
-                Ok(false) => {}
+                // Not one to take in (its name is held, its folder is left
+                // alone or was delivered, its tool is not set up): settled
+                // until the folder changes, so no sync reads it again and it
+                // holds no place among the quiet drafts.
+                Ok(Some(false)) => {
+                    if let Err(error) =
+                        rulesync_registry::settle_new_tool_skill(&self.data, &skill.folder)
+                    {
+                        tracing::warn!(skill = %skill.name, "[skills] could not settle a new skill: {error:#}");
+                    }
+                }
+                // No setup taken in yet: Bring in finds it then.
+                Ok(None) => {}
                 Err(error) => {
                     // Logged once per folder; the next try waits.
                     if auto_share_retry::failures(&self.data, &skill.name, &version) == 0 {
@@ -40,13 +52,18 @@ impl Setup {
         Ok(taken)
     }
 
-    fn take_in_new_tool_skill(&self, skill: &rulesync_registry::NewToolSkill) -> Result<bool> {
+    /// `Some(true)` once taken in, `Some(false)` for a skill that stays in
+    /// its tool, `None` without a setup taken in.
+    fn take_in_new_tool_skill(
+        &self,
+        skill: &rulesync_registry::NewToolSkill,
+    ) -> Result<Option<bool>> {
         let _lock = self.lock()?;
         let Some(mut manifest) = self
             .adoptable_manifest()?
             .filter(|manifest| manifest.adopted && !manifest.settings_only)
         else {
-            return Ok(false);
+            return Ok(None);
         };
         let target = PERSONAL_TARGETS
             .iter()
@@ -64,7 +81,7 @@ impl Setup {
                 .any(|folder| skill.folder.starts_with(folder))
             || manifest.delivered.contains_key(&skill.folder)
         {
-            return Ok(false);
+            return Ok(Some(false));
         }
         let skills_root = skill
             .folder
@@ -99,7 +116,7 @@ impl Setup {
                 .get(target.id)
                 .is_some_and(|folders| folders.contains(&skill.folder))
         }) else {
-            return Ok(false);
+            return Ok(Some(false));
         };
         ensure!(
             adopted.name == skill.name,
@@ -154,9 +171,10 @@ impl Setup {
         });
         manifest.extension_paths.clear();
         self.save(&manifest)?;
-        drop(_lock);
+        // Under the setup lock, so no other take-in reads the draft again.
         rulesync_registry::forget_new_tool_skill(&self.data, &skill.folder)?;
+        drop(_lock);
         tracing::info!(skill = %skill.name, "[skills] took in a new skill found in {}", target.tool.display_name());
-        Ok(true)
+        Ok(Some(true))
     }
 }

@@ -658,6 +658,35 @@ pub(crate) fn forget_new_tool_skill(data: &Path, folder: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Drop the quiet draft of a new skill Wenlan does not take in, and leave
+/// its folder alone until it changes, as a skill the person left in its tool
+/// is: no sync drafts it again, and it holds no place among the quiet drafts.
+pub(crate) fn settle_new_tool_skill(data: &Path, folder: &Path) -> Result<()> {
+    let mut store = SkillStore::open(data)?;
+    let drafts: Vec<(String, String)> = store
+        .state
+        .proposals
+        .iter()
+        .filter_map(|(id, draft)| match &draft.source {
+            Candidate::Tool {
+                folder: at,
+                snapshot,
+                ..
+            } if at == folder => Some(fingerprint(snapshot).map(|print| (id.clone(), print))),
+            _ => None,
+        })
+        .collect::<Result<_>>()?;
+    if drafts.is_empty() {
+        return Ok(());
+    }
+    for (id, print) in drafts {
+        store.state.proposals.remove(&id);
+        store.state.quiet.remove(&id);
+        store.state.ignored.insert(folder.to_owned(), print);
+    }
+    store.save().map(|_| ())
+}
+
 struct PreparedSkillReview {
     proposal: SkillProposal,
     scope: SavedSkillScope,
