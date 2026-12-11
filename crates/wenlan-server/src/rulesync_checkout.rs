@@ -886,6 +886,7 @@ impl Job<'_> {
         let mut observed = BTreeMap::new();
         let mut rejected = BTreeSet::new();
         let mut pending_review = BTreeSet::new();
+        let mut put_back_later = BTreeMap::new();
         for (path, delivered) in &checkout.files {
             if blocked.contains_key(path) {
                 continue;
@@ -921,10 +922,11 @@ impl Job<'_> {
                             &desired,
                             false,
                         )? == ApplyOutcome::Applied;
-                    if put_back {
-                        if desired != *delivered {
-                            current = desired;
-                        }
+                    if desired == *delivered {
+                        // Said once the render below has written it back.
+                        put_back_later.insert(path.clone(), from);
+                    } else if put_back {
+                        current = desired;
                         crate::rulesync_checkout_local::put_back_note(
                             &mut result,
                             &path.display().to_string(),
@@ -1085,9 +1087,14 @@ impl Job<'_> {
                     // its note (UX-RULE-SHARE-9).
                     let markdown = match rulesync_layers::proposed_markdown(layer, changed) {
                         Ok(markdown) => markdown,
-                        Err(error) => {
-                            blocked.insert(path.clone(), error.to_string());
-                            continue;
+                        Err(_) => {
+                            // The file stays as it is: no other waiting
+                            // edit is carried into it either.
+                            blocked.insert(
+                                path.clone(),
+                                rulesync_layers::LOCKED_AFTER_EDIT.to_string(),
+                            );
+                            break;
                         }
                     };
                     let new_id = fingerprint(&(&layer.id, changed.revision, changed.body))?;
@@ -1146,6 +1153,13 @@ impl Job<'_> {
             {
                 blocked.insert(path, reason);
             } else if changed {
+                if let Some(from) = put_back_later.remove(&path) {
+                    crate::rulesync_checkout_local::put_back_note(
+                        &mut result,
+                        &path.display().to_string(),
+                        &from,
+                    );
+                }
                 if rejected.contains(&path) {
                     rulesync_layers::report_rejection(&mut result);
                 }

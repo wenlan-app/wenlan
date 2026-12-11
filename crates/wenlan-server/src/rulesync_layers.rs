@@ -195,10 +195,16 @@ pub(crate) fn restore_blocks(before: &str, after: &str, keys: &BTreeSet<String>)
         };
         ranges.push((at..at, before[block.range.clone()].to_owned()));
     }
-    // From the end; blocks put back at one place go in last first, so they
-    // keep their order.
+    // From the end. At one place a replaced block goes first, then the
+    // blocks put back before it, last first, so they keep their order.
     let mut ranges: Vec<_> = ranges.into_iter().enumerate().collect();
-    ranges.sort_by_key(|(index, (range, _))| std::cmp::Reverse((range.start, *index)));
+    ranges.sort_by_key(|(index, (range, _))| {
+        (
+            std::cmp::Reverse(range.start),
+            range.is_empty(),
+            std::cmp::Reverse(*index),
+        )
+    });
     let mut out = after.to_owned();
     for (_, (range, text)) in ranges {
         out.replace_range(range, &text);
@@ -380,6 +386,10 @@ pub(crate) fn proposed_markdown(layer: &TeamRuleLayer, change: &Block<'_>) -> Re
 /// Why an edit to a checkout's team rules was not offered: it would change
 /// the team's locked rules.
 pub(crate) const LOCKED_EDIT_REFUSED: &str = "This edit would change rules the team locked, so it was not sent. Put the file back as Wenlan wrote it; to change a locked rule, offer the change with `wenlan team rules offer`.";
+
+/// Why a waiting edit could not be carried onto the team's new rules: the
+/// team locked rules it changes after it was made.
+pub(crate) const LOCKED_AFTER_EDIT: &str = "The team locked rules after you made this edit, and the edit would change them, so it can't be sent. Discard it with `wenlan rules shared-edits`, then make your change to the team's other rules again.";
 
 /// Why an edit to a checkout's team rules was not offered: the team changed
 /// which of them are locked after Wenlan wrote the file.
@@ -1746,6 +1756,13 @@ pub(crate) mod tests {
         assert_eq!(restore_blocks(&before, &after, &keys).unwrap(), before);
         let edited = before.replacen("- held", "- loose", 1);
         assert_eq!(restore_blocks(&before, &edited, &keys).unwrap(), before);
+        // One removed, the next edited: both go back as they were.
+        let first = blocks(&edited).unwrap()[locked_key(&one).unwrap().as_str()]
+            .range
+            .clone();
+        let mut both = edited.clone();
+        both.replace_range(first, "");
+        assert_eq!(restore_blocks(&before, &both, &keys).unwrap(), before);
         assert!(restore_blocks(&before, "", &keys).is_err());
     }
 
