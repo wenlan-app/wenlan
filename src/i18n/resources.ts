@@ -830,6 +830,7 @@ const en = {
       tagSome: "In {{count}} tools",
       toolChip: "{{name}} · {{count}}",
       tagNone: "Not in any tool’s folder",
+      tagNotUpdated: "Not updated by Wenlan",
 
       everyTool: "Every AI tool · {{count}}",
       oneTool: "Only in one tool · {{count}}",
@@ -5363,6 +5364,7 @@ const zhHans = {
       tagSome: "{{count}} 个工具都有",
       toolChip: "{{name}} · {{count}}",
       tagNone: "不在任何工具的文件夹里",
+      tagNotUpdated: "Wenlan 不再更新",
 
       everyTool: "每个 AI 工具 · {{count}}",
       oneTool: "只在一个工具 · {{count}}",
@@ -9851,6 +9853,7 @@ const zhHant = {
       tagSome: "{{count}} 個工具都有",
       toolChip: "{{name}} · {{count}}",
       tagNone: "不在任何工具的資料夾裡",
+      tagNotUpdated: "Wenlan 不再更新",
 
       everyTool: "每個 AI 工具 · {{count}}",
       oneTool: "只在一個工具 · {{count}}",

@@ -249,6 +249,21 @@ describe("UX-SKILL-42: the Skills page", () => {
     expect(screen.getByRole("button", { name: "Use hooks-setup in all tools" })).toBeEnabled();
   });
 
+  it("UX-SKILL-12: an installed skill whose check did not pass says Wenlan no longer updates it, never that no tool has it", async () => {
+    const owner = createOwnerRulesFixture();
+    const reason = "Its safety check did not pass, so Wenlan no longer updates it in your tools. Remove it, or install it again once its check passes.";
+    mount(async (command, args, clear) => {
+      const answer = await owner(command, args, clear);
+      if (command !== "rules_setup_held_skills") return answer;
+      const held = answer as { skills: { name: string }[]; tools?: string[] };
+      return { ...held, skills: [...held.skills, { name: "eli5", description: null, store: "registry", scope: { kind: "tools", tools: [] }, files: [], shared: false, withheld: true, reason }] };
+    });
+    const tile = (await waitFor(() => openSkill("eli5"))).closest("li") as HTMLElement;
+    expect(within(tile).getByText("Not updated by Wenlan")).toBeVisible();
+    expect(within(tile).queryByText("Not in any tool’s folder")).toBeNull();
+    expect(within(tile).getByText(reason)).toBeVisible();
+  });
+
   it("ux_skill_42_unshared_one_tool_skill_can_be_kept_only_without_sharing_first", async () => {
     const owner = createOwnerRulesFixture();
     let kept = false;

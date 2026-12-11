@@ -316,14 +316,16 @@ export function SkillTags({ skill, tile = false }: { readonly skill: HeldSkill; 
   const where = placed(skill);
   const names = toolNames(skill);
   const applies = skillWhere(skill);
-  const tag = where.kind === "every" || where.kind === "space" ? null
+  // A withheld skill (its check did not pass): Wenlan stopped updating it, whatever copies an earlier delivery left.
+  const tag = skill.withheld ? t("rulesSetup.skillList.tagNotUpdated")
+    : where.kind === "every" || where.kind === "space" ? null
     : names.length === 1 ? t("rulesSetup.skillList.tagOnly", { name: names[0] })
     : names.length === 2 ? toolList(i18n.resolvedLanguage, names)
     // More than two names would wrap the tag: say how many, and name them on hover.
     : names.length > 2 ? t("rulesSetup.skillList.tagSome", { count: names.length })
     : t("rulesSetup.skillList.tagNone");
   // A tile shows the tools' logos; the opened panel says it in words.
-  if (tile && where.kind === "tools" && names.length > 0) return <>{typeof applies === "string" && <WhereChip where={applies} />}<ToolMarks tools={toolsOf(skill)} /></>;
+  if (tile && !skill.withheld && where.kind === "tools" && names.length > 0) return <>{typeof applies === "string" && <WhereChip where={applies} />}<ToolMarks tools={toolsOf(skill)} /></>;
   return <>{applies !== undefined && <WhereChip where={applies} panel={!tile} />}{tag && <span className="skills-tile-tag" title={names.length > 2 ? toolList(i18n.resolvedLanguage, names) : undefined}>{tag}</span>}</>;
 }
 

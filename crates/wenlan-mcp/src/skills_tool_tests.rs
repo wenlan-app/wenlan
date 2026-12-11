@@ -1149,7 +1149,7 @@ async fn ux_skill_12_list_skills_names_the_held_and_not_held_skills() {
                 "name": "risky", "store": "registry",
                 "scope": {"kind": "tools", "tools": []}, "files": [], "shared": false,
                 "version": "v2", "withheld": true,
-                "reason": "Not in your tools: its safety check did not pass. Remove it, or install it again once its check passes."
+                "reason": "Its safety check did not pass, so Wenlan no longer updates it in your tools. Remove it, or install it again once its check passes."
             }],
             "notHeld": [
                 {"name": "eli5", "tools": ["claudecode", "codexcli"]},

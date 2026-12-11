@@ -84,7 +84,7 @@ fn refusal_text(error: WenlanError) -> &'static str {
         "held_skill_unknown" => "No such skill. Call read_skill with no name to list the skills.",
         "held_skill_file_unknown" => FILE_UNKNOWN,
         "held_skill_withheld" => {
-            "That skill is not in the person's tools, so its text is not returned; its line in list_skills says why. The person can remove it by running `wenlan skills remove` with its name in their own terminal, or install it again."
+            "That skill's text is not returned: Wenlan no longer updates it in the person's tools (its safety check did not pass, or its stored files could not be read whole); its line in list_skills says why. The person can remove it by running `wenlan skills remove` with its name in their own terminal, or install it again once its check passes."
         }
         "held_skill_file_unreadable" => {
             "That file is not returned: only text files of at most 64 KiB that cannot run are read."
@@ -296,5 +296,20 @@ mod tests {
             reason: Some("held_skill_withheld: anything".into()),
         };
         assert!(refusal_text(unchecked).contains("its line in list_skills says why"));
+    }
+
+    /// The daemon's refusal of a withheld skill reaches read_skill as its
+    /// own next step, not as "could not read the held skills".
+    #[test]
+    fn ux_skill_12_a_withheld_skill_read_says_why_and_what_to_do() {
+        let body = br#"{"error":"held_skill_withheld: That skill's text is not returned. Remove it, or install it again once its check passes."}"#;
+        let refused = WenlanError::Api {
+            status: 422,
+            reason: crate::client::parse_api_error_reason(body),
+        };
+        let text = refusal_text(refused);
+        assert!(text.contains("its safety check did not pass"), "{text}");
+        assert!(text.contains("`wenlan skills remove`"), "{text}");
+        assert!(!text.contains("could not read the held skills"), "{text}");
     }
 }

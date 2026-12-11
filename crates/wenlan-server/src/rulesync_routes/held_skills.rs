@@ -34,17 +34,20 @@ const FILE_UNKNOWN: &str = "held_skill_file_unknown: No such file in that skill.
 const FILE_UNREADABLE: &str = "held_skill_file_unreadable: That file is not returned: only text \
      files of at most 64 KiB that cannot run are read.";
 const UNAVAILABLE: &str = "Wenlan could not read the held skills.";
-const WITHHELD: &str = "held_skill_withheld: That skill is not in your tools, so its text is not \
-     returned; its line in the list says why. Remove it, or install it again once its check \
-     passes.";
+const WITHHELD: &str = "held_skill_withheld: That skill's text is not returned: Wenlan no longer \
+     updates it in your tools; its line in the list says why. Remove it, or install it again once \
+     its check passes.";
 /// The tile's line for an installed skill whose safety check did not pass:
-/// what happened, and what the person can do next on any surface.
-pub(super) const CHECK_FAILED_REASON: &str = "Not in your tools: its safety check did not pass. \
-     Remove it, or install it again once its check passes.";
+/// what happened, and what the person can do next on any surface. Copies an
+/// earlier delivery left in the tools may still be there, so it never says
+/// no tool has it.
+pub(super) const CHECK_FAILED_REASON: &str = "Its safety check did not pass, so Wenlan no longer \
+     updates it in your tools. Remove it, or install it again once its check passes.";
 /// The tile's line for an installed skill whose stored files Wenlan cannot
 /// read whole.
-pub(super) const UNREADABLE_REASON: &str = "Not in your tools: Wenlan could not read its stored \
-     files whole (too large, or changed since it was installed). Remove it, or install it again.";
+pub(super) const UNREADABLE_REASON: &str = "Wenlan could not read its stored files whole (too \
+     large, or changed since it was installed), so it no longer updates it in your tools. Remove \
+     it, or install it again.";
 const WENLAN_OWN_SKILLS: &[&str] = &[
     "wenlan",
     "brief",

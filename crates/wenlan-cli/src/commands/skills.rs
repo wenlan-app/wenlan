@@ -584,7 +584,7 @@ mod held_skills_json_tests {
                 "name": "eli5", "store": "registry",
                 "scope": {"kind": "tools", "tools": []}, "files": [], "shared": false,
                 "withheld": true,
-                "reason": "Not in your tools: its safety check did not pass. Remove it, or install it again once its check passes."
+                "reason": "Its safety check did not pass, so Wenlan no longer updates it in your tools. Remove it, or install it again once its check passes."
             }],
             "sharedCount": 0
         }))
@@ -601,7 +601,7 @@ mod held_skills_json_tests {
         let text = super::held_for_a_person(&held, Some(&installed));
         assert_eq!(text.matches("- eli5  ").count(), 1, "{text}");
         assert!(
-            text.contains("- eli5  Not in your tools, from example/skills"),
+            text.contains("- eli5  Not updated by Wenlan, from example/skills"),
             "{text}"
         );
         assert!(text.contains("safety check did not pass"), "{text}");
@@ -1383,7 +1383,7 @@ fn held_for_a_person(held: &HeldSkillsList, installed: Option<&InstalledSkillsRe
             HeldSkillStore::Builtin => "built into Wenlan".to_owned(),
         };
         let scope = match &row.scope {
-            _ if row.withheld => "Not in your tools".to_owned(),
+            _ if row.withheld => "Not updated by Wenlan".to_owned(),
             HeldSkillScope::Every => "All tools".to_owned(),
             HeldSkillScope::Tools { .. } => row
                 .only_tool
