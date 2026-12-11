@@ -13,6 +13,14 @@ function plainWords(text: string, language: string): string {
     .replace(/[\s.。…:：;；!！?？,，]+$/u, "").trim().toLocaleLowerCase(language);
 }
 
+/** A row's first line as a person reads it: without the list, heading,
+ *  code and bold marks a tool's own note may carry. The memory itself keeps
+ *  them; the detail renders them. */
+function shownLine(text: string): string {
+  return text.replace(/^\s*(?:[-*+>#]+\s+)+/u, "").replace(/`/gu, "")
+    .replace(/(\*\*|__)(?=\S)([\s\S]*?\S)\1/gu, "$2").trim();
+}
+
 /** How long a followed memory's title, its own first line, may be. */
 const CUT_TITLE_CHARS = 80;
 
@@ -106,7 +114,7 @@ export function MemoryInventoryPanel({
                 {visibleMemories.map((memory) => {
                   const content = memory.content.trim().split(/\r?\n/)[0]?.trim() ?? "";
                   const title = memory.title.trim();
-                  const preview = content || title || t("memoryDetail.untitledMemory");
+                  const preview = shownLine(content) || shownLine(title) || t("memoryDetail.untitledMemory");
                   const active = currentMemoryId === memory.source_id;
                   return (
                     <li key={memory.source_id}>
@@ -120,7 +128,7 @@ export function MemoryInventoryPanel({
                         type="button"
                       >
                         <span className="notes-memory-preview">{preview}</span>
-                        {content && title && !titleRepeats(title, content, i18n.language) && <span className="notes-memory-title">{title}</span>}
+                        {content && title && !titleRepeats(title, content, i18n.language) && <span className="notes-memory-title">{shownLine(title)}</span>}
                         {memory.on_hold && <span className="notes-memory-title" title={t("memoryDetail.onHold", { reason: holdReasonText(t, memory.on_hold) })}>{t("memoryList.onHold")}</span>}
                       </button>
                     </li>
