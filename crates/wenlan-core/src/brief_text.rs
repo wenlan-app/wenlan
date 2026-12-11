@@ -545,14 +545,16 @@ fn list_after(rest: &str) -> bool {
     })
 }
 
-/// A clause (sentence start, or after ";" or ":") whose first word went and
+/// A clause (sentence start, after ";" or ":", or inside "(") whose first word went and
 /// now starts in lowercase has lost its subject.
 fn lost_subject(body: &str) -> bool {
     let mut clauses = Vec::new();
     let mut start = 0;
     let bytes: Vec<(usize, char)> = body.char_indices().collect();
     for (k, &(i, c)) in bytes.iter().enumerate() {
-        if matches!(c, ';' | ':') && bytes.get(k + 1).is_some_and(|n| n.1.is_whitespace()) {
+        let at_break =
+            matches!(c, ';' | ':') && bytes.get(k + 1).is_some_and(|n| n.1.is_whitespace());
+        if at_break || c == '(' {
             clauses.push(&body[start..i + 1]);
             start = i + 1;
         }
@@ -588,6 +590,10 @@ fn clean_sentence(body: &str) -> String {
     let cleaned = shorten_paths(&tidy(&drop_empty_clauses(&removed)));
     // Cleaning that would leave nothing keeps the line as written.
     if cleaned.trim().is_empty() {
+        return original;
+    }
+    // A line that would now open on a bracket has lost what the bracket was about.
+    if cleaned.trim_start().starts_with('(') && !body.starts_with('(') {
         return original;
     }
     // "merge A first" means nothing once "PR A" is gone: the sentence stays.

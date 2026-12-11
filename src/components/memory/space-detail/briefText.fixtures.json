@@ -1,4 +1,9 @@
 [
+  ["Daemon lifecycle UX (PR #718, main 2ce7a6ca; follow-up PR #720, main de2858d5, serializes concurrent self-heals so a Restart click works.", "Daemon lifecycle UX (PR #718, main 2ce7a6ca; follow-up PR #720, main de2858d5, serializes concurrent self-heals so a Restart click works."],
+  ["PR 1590 (Skills asks): on a real-setup copy at f06b91e8, Eli5 is still 2 items.", "PR 1590 (Skills asks): on a real-setup copy at f06b91e8, Eli5 is still 2 items."],
+  ["Rules/Skills PR C pushed, not opened: branch claude/tile-states (commit 012d6f02f, built on claude/rules-tiles / #1509).", "Rules/Skills pushed, not opened."],
+  ["PR previews (dev-channel.sh `previews`, #1517 + #1527) proven on the Mac through round 4.", "PR previews (dev-channel.sh `previews`) proven on the Mac through round 4."],
+  ["0.23.0 released and closed out 2026-12-08 (stable ~19:25Z; Release PR #1431; cleanup PR #1530 merged 20:21Z).", "0.23.0 released and closed out 2026-12-08 (stable ~19:25Z; cleanup merged 20:21Z)."],
   ["Memories now renew with use: PR #798 and more", "Memories now renew with use"],
   ["Fixed the sidebar in PR #12 and others.", "Fixed the sidebar."],
   ["Pushed at 6b7c8d9e.", "Pushed."],

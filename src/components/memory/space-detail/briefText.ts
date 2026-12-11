@@ -310,9 +310,9 @@ function labelIsListItem(body: string): boolean {
   return false;
 }
 
-/** A clause (sentence start, or after ";" or ":") whose first word went and now starts in lowercase has lost its subject. */
+/** A clause (sentence start, after ";" or ":", or inside "(") whose first word went and now starts in lowercase has lost its subject. */
 function lostSubject(body: string): boolean {
-  return body.split(/(?<=[;:])(?=\s)/).some((clause) => {
+  return body.split(/(?<=[;:])(?=\s)|(?<=\()/).some((clause) => {
     const original = trimWord(clause.trim().split(/\s+/)[0] ?? "");
     const cleaned = tidy(dropEmptyClauses(removeRefs(clause.trim())));
     const first = trimWord(cleaned.split(/\s+/)[0] ?? "");
@@ -329,6 +329,8 @@ function cleanSentence(body: string): string {
   const cleaned = shortenPaths(tidy(dropEmptyClauses(removed)));
   // Cleaning that would leave nothing keeps the line as written.
   if (cleaned.trim() === "") return original;
+  // A line that would now open on a bracket has lost what the bracket was about.
+  if (cleaned.trimStart().startsWith("(") && !body.trim().startsWith("(")) return original;
   // "merge A first" means nothing once "PR A" is gone: the sentence stays.
   if (/\bPR\s+[A-Z]\b/.test(body) && /\b[A-HJ-Z]\b/.test(body.replace(LABEL_RUN_RE, ""))) return original;
   // A clause that lost its subject, or one item of a list: the sentence stays.
