@@ -65,6 +65,7 @@ mod displaced;
 mod held_skills;
 pub(crate) use held_skills::{held_for_team, TeamHeld};
 mod key_shares;
+mod new_tool_skills;
 mod personal_files;
 pub(crate) mod personal_rules;
 mod personal_settings;
@@ -101,6 +102,8 @@ mod team_skills;
 #[cfg(test)]
 mod team_skills_test;
 mod tool_change;
+#[cfg(test)]
+mod walk_fixes_tests;
 pub(super) mod watch;
 pub(crate) mod web_suggestions;
 
@@ -958,6 +961,11 @@ fn auto_share_after_sync_in(
     setup: &Setup,
     render: impl Fn(&str, &SkillPackages) -> Result<SkillFiles>,
 ) -> Result<()> {
+    // A skill the person added to one tool by hand since is held first, so
+    // the share below gives it to the other tools with Undo (UX-SKILL-42).
+    if let Err(error) = setup.take_in_new_tool_skills() {
+        tracing::warn!("Could not take in new tool skills after sync: {error:#}");
+    }
     share::clear_stale_skill_share_preferences(setup)?;
     let (names, _) = unreasoned_unshared_skill_names_in(setup)?;
     share::auto_share_unreasoned_skills(setup, names, &render)?;

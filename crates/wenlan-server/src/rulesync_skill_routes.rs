@@ -588,6 +588,76 @@ fn share_tool_skill(
     Ok(true)
 }
 
+/// A new skill the person put in one tool's folder by hand, which Wenlan
+/// holds nothing for yet: the folders a sync left quiet (it asks nothing),
+/// one per name. A name in two tools' folders is not listed: which copy goes
+/// everywhere is the person's question (UX-SKILL-53).
+pub(crate) struct NewToolSkill {
+    pub name: String,
+    pub tool: SavedSkillTool,
+    pub folder: PathBuf,
+}
+
+pub(crate) fn new_tool_skills(data: &Path) -> Result<Vec<NewToolSkill>> {
+    let store = SkillStore::open(data)?;
+    let state = &store.state;
+    let mut by_name: BTreeMap<&str, Vec<NewToolSkill>> = BTreeMap::new();
+    for (id, draft) in &state.proposals {
+        let Candidate::Tool {
+            folder,
+            snapshot,
+            changes: None,
+        } = &draft.source
+        else {
+            continue;
+        };
+        if !state.quiet.contains(id)
+            || draft.web.is_some()
+            || draft.twin.is_some()
+            || state.kept.contains_key(&draft.name)
+            || state.review_holds.contains_key(&draft.name)
+        {
+            continue;
+        }
+        by_name
+            .entry(draft.name.as_str())
+            .or_default()
+            .push(NewToolSkill {
+                name: draft.name.clone(),
+                tool: snapshot.tool,
+                folder: folder.clone(),
+            });
+    }
+    Ok(by_name
+        .into_values()
+        .filter(|copies| copies.len() == 1)
+        .flatten()
+        .collect())
+}
+
+/// Drop the quiet draft of a new skill once Wenlan holds it.
+pub(crate) fn forget_new_tool_skill(data: &Path, folder: &Path) -> Result<()> {
+    let mut store = SkillStore::open(data)?;
+    let before = store.state.proposals.len();
+    let ids: Vec<String> = store
+        .state
+        .proposals
+        .iter()
+        .filter(|(_, draft)| {
+            matches!(&draft.source, Candidate::Tool { folder: at, .. } if at == folder)
+        })
+        .map(|(id, _)| id.clone())
+        .collect();
+    for id in &ids {
+        store.state.proposals.remove(id);
+        store.state.quiet.remove(id);
+    }
+    if store.state.proposals.len() != before {
+        store.save()?;
+    }
+    Ok(())
+}
+
 struct PreparedSkillReview {
     proposal: SkillProposal,
     scope: SavedSkillScope,
