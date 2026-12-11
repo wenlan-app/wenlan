@@ -1255,6 +1255,11 @@ fn the_owner_makes_a_member_an_admin_and_takes_it_back() {
     // A removed member is no admin, whatever the file still says.
     let gone = member_by_id(&path, &bo.id).unwrap().unwrap();
     assert!(gone.admin && !gone.is_admin() && !gone.to_wire().admin);
+    // A guest given only some Spaces is never an admin.
+    let (guest, _) =
+        add_member_with_scope(&path, "Gil", &[access("Design", TeamAccess::Read)], true).unwrap();
+    assert!(said(set_admin(&path, &guest.id, true)).contains("guest with only some Spaces"));
+    assert!(!member_by_id(&path, &guest.id).unwrap().unwrap().admin);
     // A file an older Wenlan wrote has no flag: nobody there is an admin.
     let old = r#"{"format":1,"id":"t","members":[{"id":"a","name":"Amy","key_sha256":"00","spaces":{},"added_at":"2026-01-01T00:00:00Z"}]}"#;
     std::fs::write(&path, old).unwrap();

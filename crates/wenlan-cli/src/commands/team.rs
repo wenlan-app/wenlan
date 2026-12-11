@@ -568,7 +568,12 @@ async fn role(
         &mut io::stdout(),
         &question,
     )? {
-        println!("Nothing changed.");
+        if !quiet {
+            match format {
+                ResolvedFormat::Json => crate::output::print_json(member)?,
+                ResolvedFormat::Table => println!("Nothing changed."),
+            }
+        }
         return Ok(());
     }
     let member = client.team_set_admin(&member.id, admin).await?;

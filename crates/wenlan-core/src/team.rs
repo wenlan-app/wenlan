@@ -196,7 +196,7 @@ impl Member {
     /// An active member the owner made an admin. The owner is not one: the
     /// owner may already do everything an admin may.
     pub fn is_admin(&self) -> bool {
-        self.admin && self.is_active() && self.role != TeamRole::Owner
+        self.admin && self.is_active() && self.role != TeamRole::Owner && !self.space_only
     }
 
     pub fn library_access(&self) -> Option<TeamAccess> {
@@ -1035,7 +1035,8 @@ pub fn reset_compromised(path: &Path, member_id: &str) -> Result<(Member, String
 
 /// Makes an active member an admin of the team (`admin`), or an ordinary
 /// member again. Refused for the owner, who may do everything an admin may
-/// already, for a removed member and for an unknown id. The caller has
+/// already, for a removed member, for a guest given only some Spaces, and
+/// for an unknown id. The caller has
 /// checked that the person who owns the team asked for it.
 pub fn set_admin(path: &Path, id: &str, admin: bool) -> Result<Member, WenlanError> {
     change_team(path, |file| {
@@ -1051,6 +1052,14 @@ pub fn set_admin(path: &Path, id: &str, admin: bool) -> Result<Member, WenlanErr
         if !member.is_active() {
             return Err(WenlanError::Validation(format!(
                 "{} is no longer on the team.",
+                member.name
+            )));
+        }
+        // A guest given only some Spaces has fixed team access, as for the
+        // team-wide grant ([`set_library_access`]).
+        if admin && member.space_only {
+            return Err(WenlanError::Validation(format!(
+                "{} is a guest with only some Spaces. Only a member of the whole team can be an admin.",
                 member.name
             )));
         }

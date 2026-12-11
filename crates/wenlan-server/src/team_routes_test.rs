@@ -3397,6 +3397,19 @@ async fn the_owner_manages_people_and_admins_on_the_server_itself() {
         serde_json::from_slice::<TeamMember>(&body).unwrap().name,
         "Dee Lee"
     );
+    // A link that cannot be made leaves the old key working.
+    let (status, _) = call(
+        &f.state,
+        Method::POST,
+        &format!("/team/v1/admin/members/{dee}/key?url=not-a-url"),
+        Some(&owner_key),
+        vec![],
+    )
+    .await;
+    assert!(status.is_client_error(), "{status}");
+    assert!(team::authenticate(&f.state.team_path, &added.key)
+        .unwrap()
+        .is_some());
     let (status, body) = call(
         &f.state,
         Method::POST,

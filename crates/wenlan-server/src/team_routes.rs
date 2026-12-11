@@ -435,6 +435,17 @@ pub async fn handle_rename_team(
     Ok(Json(info))
 }
 
+/// A link address given or saved, checked before anything changes: a key
+/// is never rotated for an answer that then cannot carry it.
+fn check_link(url: Option<&str>) -> Result<(), ServerError> {
+    match url.map(str::trim).filter(|url| !url.is_empty()) {
+        Some(url) => remote::check_url(url)
+            .map(|_| ())
+            .map_err(ServerError::ValidationError),
+        None => Ok(()),
+    }
+}
+
 fn member_key(
     member: Member,
     key: String,
@@ -460,6 +471,13 @@ fn member_key(
 pub(crate) const ONLY_THE_PERSON_MANAGES: &str = "Only the person can change who is on the team \
      and what they can use. They do it in their own terminal (wenlan team invite, update, \
      remove or new-key) or on the Team page in Wenlan.";
+
+/// What the team listener answers a management call it does not have.
+const NO_SUCH_TEAM_CALL: &str = "no such team call";
+
+/// Making someone an admin on a team server too old to have admins.
+pub(crate) const SERVER_TOO_OLD_FOR_ADMINS: &str = "The team server is too old to have admins. \
+     The team's owner updates Wenlan on the computer that hosts the team, then tries again.";
 
 /// The refusal of making someone an admin, or an ordinary member again, to
 /// anyone but the person.
@@ -571,6 +589,8 @@ pub async fn handle_new_member_key(
         Some(url) => Some(url),
         None => link_address().await?,
     };
+    // The link is checked before the old key stops working.
+    check_link(url.as_deref())?;
     let (member, key) = blocking(move || team::new_member_key(&team::team_path(), &id)).await?;
     Ok(Json(member_key(member, key, url.as_deref())?))
 }
@@ -673,6 +693,7 @@ pub async fn handle_compromised(
         Some(url) => Some(url),
         None => link_address().await?,
     };
+    check_link(url.as_deref())?;
     let (member, key) = blocking(move || team::reset_compromised(&team::team_path(), &id)).await?;
     LIVE_SESSIONS.delete_member(&member.id);
     drop_member_mcp(&LIVE_MCP, &member.id);
@@ -739,9 +760,13 @@ pub async fn handle_set_admin(
     }
     if let Some(owned) = managed_elsewhere().await? {
         let path = format!("/members/{}/admin", encoded(&id));
-        return Ok(Json(
-            on_server(&owned, reqwest::Method::PUT, &path, json_of(&req)).await?,
-        ));
+        return match on_server(&owned, reqwest::Method::PUT, &path, json_of(&req)).await {
+            // An older team server has no such call.
+            Err(ServerError::ValidationError(said)) if said == NO_SUCH_TEAM_CALL => Err(
+                ServerError::ValidationError(SERVER_TOO_OLD_FOR_ADMINS.into()),
+            ),
+            answer => answer.map(Json),
+        };
     }
     let member = blocking(move || team::set_admin(&team::team_path(), &id, req.admin)).await?;
     Ok(Json(member.to_wire()))
@@ -3083,7 +3108,7 @@ async fn team_admin(
             ("GET" | "PUT", [""]) | ("POST", ["", "spaces"])
         );
     if !allowed {
-        return (StatusCode::NOT_FOUND, "no such team call").into_response();
+        return (StatusCode::NOT_FOUND, NO_SUCH_TEAM_CALL).into_response();
     }
     let body = match axum::body::to_bytes(req.into_body(), remote::MAX_VERSION_BYTES).await {
         Ok(body) => body,
@@ -3156,6 +3181,9 @@ async fn reset_compromised(state: &TeamState, id: &str) -> Response {
         Ok(Ok(url)) => env_value(TEAM_URL_ENV).or(url),
         _ => return StatusCode::SERVICE_UNAVAILABLE.into_response(),
     };
+    if let Err(error) = check_link(url.as_deref()) {
+        return error.into_response();
+    }
     match tokio::task::spawn_blocking(move || team::reset_compromised(&path, &id)).await {
         Ok(Ok((member, key))) => {
             state.sessions.delete_member(&member.id);
@@ -3223,10 +3251,8 @@ async fn add_member_here(state: &TeamState, req: Request) -> Response {
         Some(url) if !url.is_empty() => Some(url.to_string()),
         _ => saved_link_address(state).await,
     };
-    if let Some(url) = url.as_deref().filter(|url| !url.trim().is_empty()) {
-        if let Err(error) = remote::check_url(url) {
-            return (StatusCode::BAD_REQUEST, error).into_response();
-        }
+    if let Err(error) = check_link(url.as_deref()) {
+        return error.into_response();
     }
     let path = state.team_path.clone();
     let made = tokio::task::spawn_blocking(move || {
@@ -3292,6 +3318,9 @@ async fn new_key_here(state: &TeamState, id: &str, req: Request) -> Response {
         Some(url) => Some(url),
         None => saved_link_address(state).await,
     };
+    if let Err(error) = check_link(url.as_deref()) {
+        return error.into_response();
+    }
     let path = state.team_path.clone();
     let id = id.to_string();
     match tokio::task::spawn_blocking(move || team::new_member_key(&path, &id)).await {
