@@ -30,6 +30,48 @@ import { reviewItemTitle } from "./RulesSetupReviews";
 import { TileRemoved, TileUpdate, useRemovedNote } from "./SkillsNeedYou";
 import "./findSkills.css";
 
+/** A skill the AI tools have that Wenlan doesn't hold yet, once by name:
+ *  `tools` is every tool with a copy, `tooLargeIn` those whose copy is too large.
+ *  `tool` stays the first one found, `tooLarge` is true if any copy is. */
+export interface LocalSkillByName extends LocalSkill {
+  readonly tools: readonly string[];
+  readonly tooLargeIn: readonly string[];
+}
+
+/** Each name once, with every tool that has a copy: two tools can have the same skill. */
+export function localSkillsByName(skills: readonly LocalSkill[]): LocalSkillByName[] {
+  const byName = new Map<string, LocalSkillByName>();
+  for (const skill of skills) {
+    const seen = byName.get(skill.name);
+    const tool = skill.tool ?? undefined;
+    if (!seen) {
+      byName.set(skill.name, { ...skill, tools: tool ? [tool] : [], tooLargeIn: tool && skill.tooLarge ? [tool] : [] });
+      continue;
+    }
+    byName.set(skill.name, {
+      ...seen,
+      tool: seen.tool ?? tool ?? null,
+      description: seen.description ?? skill.description,
+      tooLarge: seen.tooLarge === true || skill.tooLarge === true,
+      tools: tool && !seen.tools.includes(tool) ? [...seen.tools, tool] : seen.tools,
+      tooLargeIn: tool && skill.tooLarge && !seen.tooLargeIn.includes(tool) ? [...seen.tooLargeIn, tool] : seen.tooLargeIn,
+    });
+  }
+  return [...byName.values()];
+}
+
+/** The tag of a skill Wenlan doesn't hold: which tools have it, and which copy is too large. */
+export function localSkillTag(t: TFunction, language: string | undefined, skill: LocalSkillByName, tooLarge: boolean): string {
+  const names = skill.tools.map(targetDisplayName);
+  const large = skill.tooLargeIn.map(targetDisplayName);
+  if (tooLarge) {
+    if (names.length > 1 && large.length) return t("rulesSetup.skillList.tagTooLargeIn", { names: toolList(language, names), large: toolList(language, large) });
+    return names.length ? t("rulesSetup.skillList.tagTooLargeTool", { name: toolList(language, names) }) : t("rulesSetup.skillList.tagTooLarge");
+  }
+  if (names.length > 1) return t("rulesSetup.where.onlyIn", { tools: toolList(language, names) });
+  return names.length ? t("rulesSetup.skillList.tagOnly", { name: names[0] }) : t("rulesSetup.skillList.tagNone");
+}
+
 /** The skill names a waiting answer is about: a new skill, a new version of it, or the skills a tool's edit touched. */
 export function reviewItemSkillNames(item: import("../../../lib/tauri").RulesReviewItem): string[] {
   if (!isSkillItem(item)) return [];
@@ -98,7 +140,7 @@ export function SkillsList({ onOpen, held, local = [], shareable = [], canUse = 
   readonly onOpen: (name: string) => void;
   readonly held: readonly HeldSkill[];
   /** The skills an AI tool has that Wenlan doesn't hold yet. */
-  readonly local?: readonly LocalSkill[];
+  readonly local?: readonly LocalSkillByName[];
   /** Held skills whose folder Wenlan can copy to the other tools: one that
    *  sits in a single tool gets "Use in all tools" too (UX-SKILL-42). */
   readonly shareable?: readonly LocalSkill[];
@@ -138,7 +180,7 @@ export function SkillsList({ onOpen, held, local = [], shareable = [], canUse = 
     ...(data?.removed ?? []).filter((line) => !removedNote.some((note) => note.undoId === line.id)).map((line) => ({ id: JSON.stringify(["undo", line.id]), name: line.name, undoId: line.id, kept: [] as readonly string[], folders: line.folders, tools: line.tools, undoUnavailable: false, recoveryPending: !!line.recovery_pending })),
   ].filter((line) => line.tools.length === 0
     ? line.recoveryPending || !held.some((skill) => skill.name === line.name)
-    : line.recoveryPending || (!local.some((skill) => skill.name === line.name && !!skill.tool && line.tools.includes(targetDisplayName(skill.tool)))
+    : line.recoveryPending || (!local.some((skill) => skill.name === line.name && skill.tools.some((tool) => line.tools.includes(targetDisplayName(tool))))
       && !held.some((skill) => skill.name === line.name && toolNames(skill).some((tool) => line.tools.includes(tool)))));
   const toolIds = new Map<string, string>();
   for (const skill of held) {
@@ -147,7 +189,7 @@ export function SkillsList({ onOpen, held, local = [], shareable = [], canUse = 
   }
   for (const skill of held) if (placed(skill).kind === "every") for (const tool of skill.delivered ?? []) toolIds.set(targetDisplayName(tool), tool);
   if (held.some((skill) => placed(skill).kind === "every")) for (const tool of knownTools) toolIds.set(targetDisplayName(tool), tool);
-  for (const skill of local) if (skill.tool) toolIds.set(targetDisplayName(skill.tool), skill.tool);
+  for (const skill of local) for (const tool of skill.tools) toolIds.set(targetDisplayName(tool), tool);
   const tools = [...toolIds].sort(([a], [b]) => a.localeCompare(b));
   const entries = [
     ...held.map((skill) => ({ kind: "held" as const, skill })),
@@ -157,7 +199,7 @@ export function SkillsList({ onOpen, held, local = [], shareable = [], canUse = 
   const otherUpdates = done.filter((line) => !!waiting(line.name) || !held.some((skill) => skill.name === line.name));
   // A tool's chip shows the skills that tool has; an every-tool skill counts for every tool.
   const has = (tool: string) => (entry: typeof entries[number]) => {
-    if (entry.kind === "local") return !!entry.skill.tool && targetDisplayName(entry.skill.tool) === tool;
+    if (entry.kind === "local") return entry.skill.tools.some((id) => targetDisplayName(id) === tool);
     const where = placed(entry.skill);
     return (where.kind === "every" && entry.skill.shared !== false && (entry.skill.delivered == null || entry.skill.delivered.some((id) => targetDisplayName(id) === tool))) || (where.kind === "tools" && toolNames(entry.skill).includes(tool));
   };
@@ -165,7 +207,7 @@ export function SkillsList({ onOpen, held, local = [], shareable = [], canUse = 
   // The same answer the tile's chip gives: null for Everywhere, a Space, or undefined for no chip.
   const whereOf = (entry: typeof entries[number]) => entry.kind === "held" ? skillWhere(entry.skill) : undefined;
   // Only in some tools: a held skill in at least one tool but not all, or a local skill that names its tool.
-  const someOf = (entry: typeof entries[number]) => entry.kind === "held" ? typeof skillWhere(entry.skill) !== "string" && toolNames(entry.skill).length > 0 : !!entry.skill.tool;
+  const someOf = (entry: typeof entries[number]) => entry.kind === "held" ? typeof skillWhere(entry.skill) !== "string" && toolNames(entry.skill).length > 0 : entry.skill.tools.length > 0;
   const spaceNames = [...new Set(entries.flatMap((entry) => { const where = whereOf(entry); return typeof where === "string" ? [where] : []; }))].sort((a, b) => a.localeCompare(b));
   // A chosen Space that no longer has anything falls back to All, so the page is never left blank with no chip pressed.
   const shownPlace = place.kind === "space" && !spaceNames.includes(place.name) ? ALL_PLACES : place;
@@ -366,19 +408,19 @@ export function AutoShareNotice({ name, onlyTool, receipt }: { readonly name: st
   </>;
 }
 
-function LocalSkillItem({ skill, onOpen, canUse, onUsed, waiting }: { readonly skill: LocalSkill; readonly onOpen: () => void; readonly canUse: boolean; readonly onUsed: () => void; readonly waiting?: import("../../../lib/tauri").RulesReviewItem }) {
-  const { t } = useTranslation();
+function LocalSkillItem({ skill, onOpen, canUse, onUsed, waiting }: { readonly skill: LocalSkillByName; readonly onOpen: () => void; readonly canUse: boolean; readonly onUsed: () => void; readonly waiting?: import("../../../lib/tauri").RulesReviewItem }) {
+  const { t, i18n } = useTranslation();
   const detailId = useId();
   const use = useInAllTools(skill.name, onUsed);
   const { refused, refusedForSize, refusedForKey } = use;
   const tooLarge = skill.tooLarge === true || refusedForSize;
   return (
-    <li className="skills-list-tile skills-tile-local" data-skill={skill.name} data-local data-reach={reachOf(undefined, !!skill.tool)}>
+    <li className="skills-list-tile skills-tile-local" data-skill={skill.name} data-local data-reach={reachOf(undefined, skill.tools.length > 0)}>
       <button type="button" className="skills-tile-button"
         aria-label={t("rulesSetup.skillList.open", { name: skill.name })} aria-describedby={`${skill.description ? `${detailId}-description ` : ""}${detailId}-tag`} onClick={onOpen}>
         <span className="skills-tile-title" title={skill.name}>{skill.name}</span>
         {skill.description && <span id={`${detailId}-description`} className="skills-tile-description" title={skill.description}>{skill.description}</span>}
-        <span id={`${detailId}-tag`} className="skills-tile-tags">{!tooLarge && skill.tool ? <ToolMarks tools={[{ id: skill.tool, name: targetDisplayName(skill.tool) }]} /> : <span className="skills-tile-tag">{tooLarge ? (skill.tool ? t("rulesSetup.skillList.tagTooLargeTool", { name: targetDisplayName(skill.tool) }) : t("rulesSetup.skillList.tagTooLarge")) : t("rulesSetup.skillList.tagNone")}</span>}</span>
+        <span id={`${detailId}-tag`} className="skills-tile-tags">{!tooLarge && skill.tools.length ? <ToolMarks tools={skill.tools.map((id) => ({ id, name: targetDisplayName(id) }))} /> : <span className="skills-tile-tag">{localSkillTag(t, i18n.resolvedLanguage, skill, tooLarge)}</span>}</span>
       </button>
       {canUse && !tooLarge && !refusedForKey && <button type="button" className="find-skills-link-button skills-list-use" disabled={use.isPending}
         aria-label={t("rulesSetup.skillList.useInAllToolsNamed", { name: skill.name })} onClick={() => use.mutate()}>

@@ -113,12 +113,16 @@ pub struct NotHeldSkill {
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
-    /// The tool whose folder holds it (Wenlan's tool id), when known.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub tool: Option<String>,
-    /// It is larger than Wenlan takes in, so it stays in that tool.
+    /// Every tool whose folder holds a copy (Wenlan's tool ids), in the
+    /// order they were found; empty when no tool is known.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tools: Vec<String>,
+    /// A copy is larger than Wenlan takes in, so it stays in its tool.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub too_large: bool,
+    /// The tools whose copy is too large, when `too_large` and known.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub too_large_in: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

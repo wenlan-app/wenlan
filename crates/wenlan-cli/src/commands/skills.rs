@@ -519,8 +519,8 @@ mod held_skills_json_tests {
                 "scope": {"kind": "every"}, "files": [], "shared": true
             }],
             "notHeld": [
-                {"name": "eli5", "description": "Explain simply.", "tool": "claudecode"},
-                {"name": "last30days", "tool": "claudecode", "tooLarge": true}
+                {"name": "eli5", "description": "Explain simply.", "tools": ["claudecode", "codexcli"]},
+                {"name": "last30days", "tools": ["claudecode"], "tooLarge": true, "tooLargeIn": ["claudecode"]}
             ],
             "tools": ["claudecode", "codexcli"], "sharedCount": 1
         }))
@@ -559,6 +559,15 @@ mod held_skills_json_tests {
         for name in expected {
             assert!(text.contains(&format!("- {name}  ")), "{text}");
         }
+        // A skill two tools have names both tools, never "Only in" the first.
+        assert!(
+            text.contains("- eli5  In Claude Code and Codex, not held by Wenlan yet"),
+            "{text}"
+        );
+        assert!(
+            text.contains("- last30days  Only in Claude Code, not held by Wenlan yet"),
+            "{text}"
+        );
         assert!(
             text.contains("- last30days  Only in Claude Code, not held by Wenlan yet"),
             "{text}"
@@ -1368,22 +1377,39 @@ fn held_for_a_person(held: &HeldSkillsList, installed: Option<&InstalledSkillsRe
     // A tool's own skills that Wenlan does not hold yet are the person's too:
     // the same list an AI tool and the Skills page show.
     for row in &held.not_held {
-        let tool = row
-            .tool
-            .as_deref()
-            .and_then(wenlan_core::rulesync_personal::personal_target)
-            .map_or("one tool".to_owned(), |target| {
-                target.tool.display_name().to_owned()
-            });
+        let names: Vec<String> = row
+            .tools
+            .iter()
+            .map(|tool| tool_display_name(tool))
+            .collect();
+        let place = match names.as_slice() {
+            [] => "Only in one tool".to_owned(),
+            [one] => format!("Only in {one}"),
+            many => format!("In {}", and_list(many)),
+        };
         out.push_str(&format!(
-            "- {}  Only in {tool}, not held by Wenlan yet\n",
+            "- {}  {place}, not held by Wenlan yet\n",
             one_line(&row.name)
         ));
         if let Some(description) = row.description.as_deref().filter(|d| !d.trim().is_empty()) {
             out.push_str(&format!("  {}\n", one_line(description)));
         }
         if row.too_large {
-            out.push_str("  It is too large for Wenlan to take in, so it stays in that tool.\n");
+            let large: Vec<String> = row
+                .too_large_in
+                .iter()
+                .map(|tool| tool_display_name(tool))
+                .collect();
+            if names.len() > 1 && !large.is_empty() {
+                out.push_str(&format!(
+                    "  The copy in {} is too large for Wenlan to take in, so it stays there.\n",
+                    and_list(&large)
+                ));
+            } else {
+                out.push_str(
+                    "  It is too large for Wenlan to take in, so it stays in that tool.\n",
+                );
+            }
         } else {
             out.push_str(&format!(
                 "  To take it in: wenlan skills import {}\n",
@@ -1392,6 +1418,23 @@ fn held_for_a_person(held: &HeldSkillsList, installed: Option<&InstalledSkillsRe
         }
     }
     out
+}
+
+/// A tool's name as a person reads it; an unknown id is shown as it is.
+fn tool_display_name(tool: &str) -> String {
+    wenlan_core::rulesync_personal::personal_target(tool).map_or_else(
+        || one_line(tool),
+        |target| target.tool.display_name().to_owned(),
+    )
+}
+
+/// "A", "A and B", "A, B and C".
+fn and_list(names: &[String]) -> String {
+    match names {
+        [] => String::new(),
+        [one] => one.clone(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    }
 }
 
 fn found_for_a_person(query: &str, found: &SkillSearchResponse, warnings: bool) -> String {

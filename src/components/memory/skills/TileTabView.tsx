@@ -14,7 +14,7 @@ import { forgetRecentPlace, recordRecentPlace } from "../../../lib/recentPlaces"
 import { DetailReadingFrame } from "../DetailLayout";
 import { HELD_SKILLS_KEY, INSTALLED_SKILLS_KEY, LOCAL_SKILLS_KEY, refusalText } from "./FindSkillsView";
 import { skillBodyText } from "./RulesNeedYou";
-import { AutoShareNotice, InstalledParts, KeepOnlyAction, SkillTags, skillOrigin, toolNames, useInAllTools, usedNoteText, waitingReview, placed } from "./SkillsList";
+import { AutoShareNotice, InstalledParts, KeepOnlyAction, localSkillsByName, localSkillTag, SkillTags, skillOrigin, toolNames, useInAllTools, usedNoteText, waitingReview, placed } from "./SkillsList";
 import { offerKey, offerRuleEntries, offersTouching, offerTouchLine, ReceivedStateLines, receivedRuleEntries, receivedUpdated, rulesStoreReadable, storeRuleEntries, teamRuleEntries, useReceivedTeamRules, useRulesOverview, useRulesStoreShown, useTeamRuleShare, rulePreview, sharedWithTeamText } from "./RulesStoreList";
 import { useOfferDecision } from "./TeamOfferTab";
 import { ReceivedEverywhereSwitch } from "./ReceivedEverywhereSwitch";
@@ -154,7 +154,8 @@ function OwnSkillTabView({ name, onBackToList, onTitle }: { readonly name: strin
   const local = useQuery({ queryKey: LOCAL_SKILLS_KEY, queryFn: scanLocalSkills, retry: false });
   // A skill Wenlan does not hold, that one tool has: the scan is all that is known of it.
   // The scan also lists a held skill's own folders, so it is read as this only once Wenlan's list is in.
-  const localSkill: LocalSkill | undefined = held.isSuccess && !skill ? local.data?.find((item) => item.name === name) : undefined;
+  // Two tools can have the same skill: the tile names every tool with a copy.
+  const localSkill = held.isSuccess && !skill ? localSkillsByName((local.data ?? []).filter((item) => item.name === name))[0] : undefined;
   const gone = held.isSuccess && !skill && !localSkill && !local.isPending;
   const canUse = rulesRead.hasData && (!rulesSetup || rulesSetup.adopted);
   const source = canUse ? local.data?.find((item) => item.name === name && !item.tooLarge) : undefined;
@@ -175,8 +176,7 @@ function OwnSkillTabView({ name, onBackToList, onTitle }: { readonly name: strin
     const tool = localSkill.tool ?? undefined;
     const tooLarge = localSkill.tooLarge === true || use.refusedForSize;
     const canShareLocal = !!source && !waiting && !use.refusedForKey && !use.refusedForSize;
-    const tag = tooLarge ? (tool ? t("rulesSetup.skillList.tagTooLargeTool", { name: targetDisplayName(tool) }) : t("rulesSetup.skillList.tagTooLarge"))
-      : tool ? t("rulesSetup.skillList.tagOnly", { name: targetDisplayName(tool) }) : t("rulesSetup.skillList.tagNone");
+    const tag = localSkillTag(t, i18n.resolvedLanguage, localSkill, tooLarge);
     return (
       <TileFrame title={name} chips={<span className="skills-tile-tag">{tag}</span>} description={localSkill.description ?? undefined}
         origin={t("rulesSetup.skillList.localFolder", { path: localSkill.path })} actions={<>

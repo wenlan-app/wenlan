@@ -408,6 +408,8 @@ describe("personal rules setup in the section lists", () => {
     expect(screen.getAllByText("warned-skill")).toHaveLength(1);
     expect(screen.getAllByText("acpx")).toHaveLength(1);
     expect(tiles.getByRole("button", { name: "Use lint-notes in all tools" })).toBeInTheDocument();
+    // A skill two tools have names both tools, not only the first one found.
+    expect(within(tiles.getByRole("button", { name: "Open lint-notes" })).getByRole("img", { name: "Only in Codex and Claude Code" })).toBeInTheDocument();
     expect(tiles.queryByRole("button", { name: "Use deploy-notes in all tools" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Use pr-review in all tools" })).toBeNull();
     expect(screen.queryByText(/isn’t in Wenlan/)).toBeNull();

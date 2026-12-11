@@ -1146,8 +1146,8 @@ async fn ux_skill_12_list_skills_names_the_held_and_not_held_skills() {
                 "scope": {"kind": "every"}, "files": [], "shared": true, "version": "v1"
             }],
             "notHeld": [
-                {"name": "eli5", "tool": "claudecode"},
-                {"name": "last30days", "tool": "claudecode", "tooLarge": true}
+                {"name": "eli5", "tools": ["claudecode", "codexcli"]},
+                {"name": "last30days", "tools": ["claudecode"], "tooLarge": true}
             ],
             "sharedCount": 1
         })))
@@ -1167,5 +1167,6 @@ async fn ux_skill_12_list_skills_names_the_held_and_not_held_skills() {
         .chain(list.not_held.iter().map(|skill| skill.name.as_str()))
         .collect();
     assert_eq!(names, ["own", "eli5", "last30days"]);
+    assert_eq!(list.not_held[0].tools, ["claudecode", "codexcli"]);
     assert!(list.not_held[1].too_large);
 }

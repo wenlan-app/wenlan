@@ -1494,12 +1494,20 @@ fn ux_skill_12_not_held_skills_are_each_name_once() {
             local("eli5", "claudecode", false),
             local("eli5", "codexcli", false),
             local("remotion-best-practices", "codexcli", true),
+            local("remotion-best-practices", "claudecode", false),
         ],
     );
     let names: Vec<_> = not.iter().map(|skill| skill.name.as_str()).collect();
     assert_eq!(names, ["eli5", "last30days", "remotion-best-practices"]);
     assert!(not[1].too_large);
-    assert_eq!(not[0].tool.as_deref(), Some("claudecode"));
+    assert_eq!(not[1].too_large_in, ["claudecode"]);
+    // A skill two tools have names both, not only the first one found.
+    assert_eq!(not[0].tools, ["claudecode", "codexcli"]);
+    assert!(!not[0].too_large);
+    // Too large if any copy is, and which one.
+    assert!(not[2].too_large);
+    assert_eq!(not[2].tools, ["codexcli", "claudecode"]);
+    assert_eq!(not[2].too_large_in, ["codexcli"]);
 }
 
 /// For a team share, the copy every tool holds wins over another copy of

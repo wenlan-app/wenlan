@@ -18,7 +18,7 @@ import { isSkillItem, SpaceRulesWaiting, useSpaceRulesWaiting } from "../skills/
 import { HELD_SKILLS_KEY, LOCAL_SKILLS_KEY } from "../skills/FindSkillsView";
 import { useTileListState } from "../skills/tileListMemory";
 import { useRemovedNote } from "../skills/SkillsNeedYou";
-import { SkillsList } from "../skills/SkillsList";
+import { localSkillsByName, SkillsList } from "../skills/SkillsList";
 import { notHeldSkillEntries, offerSkillEntries, receivedSkillEntries, useHostTeamSkills } from "../skills/TeamSkills";
 import { overviewHasRules, receivedHasRules, RulesStoreList, rulesStoreReadable, rulesTotal, teamHasRules, useHostTeamRules, useReceivedTeamRules, useRulesOverview } from "../skills/RulesStoreList";
 import { reviewItemTools } from "../skills/RulesSetupReviews";
@@ -359,9 +359,9 @@ export function SectionListPage({
   const heldNames = new Set(heldRows.map((skill) => skill.name));
   // The skills the AI tools have that Wenlan doesn't hold yet. The daemon's
   // scan already leaves out the folders it placed for a team (UX-SKILL-SHARE-3).
-  // Each name once (the first tool's copy): two tools can have the same skill.
-  const localLeft = useMemo(() => (ownSkills && heldSkills.isSuccess ? localSkills.data ?? [] : [])
-    .filter((skill, index, all) => !heldNames.has(skill.name) && all.findIndex((other) => other.name === skill.name) === index),
+  // Each name once, with every tool that has a copy: two tools can have the same skill.
+  const localLeft = useMemo(() => localSkillsByName((ownSkills && heldSkills.isSuccess ? localSkills.data ?? [] : [])
+    .filter((skill) => !heldNames.has(skill.name))),
     // `heldNames` follows `heldSkills.data`.
     [ownSkills, heldSkills.isSuccess, heldSkills.data, localSkills.data]);
   // Held skills whose own folder a tool still has: one tool's skill can be given to the rest.

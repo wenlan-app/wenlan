@@ -1209,25 +1209,39 @@ pub(super) async fn list(headers: HeaderMap) -> Result<Json<HeldSkillsList>, Ser
 }
 
 /// The skills found in a tool's folder that are not held, each once by name
-/// (the first tool's copy), in name order.
+/// with every tool that has a copy, in name order. The first copy's
+/// description stands for the name; it is too large if any copy is.
 pub(crate) fn not_held(
     held: &[HeldSkillSummary],
     scanned: Vec<wenlan_types::skill_registry::LocalSkill>,
 ) -> Vec<wenlan_types::held_skills::NotHeldSkill> {
     let held: BTreeSet<&str> = held.iter().map(|skill| skill.name.as_str()).collect();
-    let mut found = BTreeMap::new();
+    let mut found: BTreeMap<String, wenlan_types::held_skills::NotHeldSkill> = BTreeMap::new();
     for skill in scanned {
         if held.contains(skill.name.as_str()) {
             continue;
         }
-        found
-            .entry(skill.name.clone())
-            .or_insert(wenlan_types::held_skills::NotHeldSkill {
-                name: skill.name,
-                description: skill.description,
-                tool: skill.tool,
-                too_large: skill.too_large,
-            });
+        let row = found.entry(skill.name.clone()).or_insert_with(|| {
+            wenlan_types::held_skills::NotHeldSkill {
+                name: skill.name.clone(),
+                description: None,
+                tools: Vec::new(),
+                too_large: false,
+                too_large_in: Vec::new(),
+            }
+        });
+        if row.description.is_none() {
+            row.description = skill.description;
+        }
+        if let Some(tool) = skill.tool.as_ref().filter(|tool| !row.tools.contains(tool)) {
+            row.tools.push(tool.clone());
+        }
+        if skill.too_large {
+            row.too_large = true;
+            if let Some(tool) = skill.tool.filter(|tool| !row.too_large_in.contains(tool)) {
+                row.too_large_in.push(tool);
+            }
+        }
     }
     found.into_values().collect()
 }
