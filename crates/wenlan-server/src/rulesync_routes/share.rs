@@ -640,6 +640,12 @@ pub(super) fn merge_copies_in_every_tool(manifest: &mut Manifest, targets: &[&st
     let mut index = 0;
     while index < manifest.master.skills.len() {
         let first = &manifest.master.skills[index];
+        // A skill the person kept in one tool stays that tool's, even where
+        // a copy of it is in every tool.
+        if manifest.skill_keep_only.contains(&first.name) {
+            index += 1;
+            continue;
+        }
         let same: Vec<usize> = (index..manifest.master.skills.len())
             .filter(|&other| {
                 let skill = &manifest.master.skills[other];
@@ -5781,5 +5787,47 @@ mod tests {
         assert!(restored.blocked.is_empty(), "{restored:?}");
         assert_eq!(fs::read(&claude).unwrap(), own.as_bytes());
         assert_eq!(tree(&home), before);
+    }
+
+    /// A skill the person kept in one tool is not made one shared entry,
+    /// even when a copy of it is in every tool.
+    #[test]
+    fn ux_skill_42_a_kept_skill_is_not_merged_into_one_shared_entry() {
+        let f = Fixture::new();
+        f.adopt_from_plan();
+        let mut manifest = f.setup.load().unwrap().unwrap();
+        let entry = |target: &str, folder: &str| wenlan_core::rulesync_adopt::AdoptedSkill {
+            name: "cite".into(),
+            shared: false,
+            targets: BTreeSet::from([target.to_owned()]),
+            locations: BTreeMap::from([(
+                target.to_owned(),
+                BTreeSet::from([PathBuf::from(folder)]),
+            )]),
+            files: BTreeMap::from([(PathBuf::from("SKILL.md"), b"same".to_vec())]),
+            upstream: None,
+        };
+        manifest
+            .master
+            .skills
+            .push(entry("claudecode", ".claude/skills/cite"));
+        manifest
+            .master
+            .skills
+            .push(entry("codexcli", ".agents/skills/cite"));
+        manifest.skill_keep_only.insert("cite".into());
+        let targets = ["claudecode", "codexcli"];
+        assert!(!merge_copies_in_every_tool(&mut manifest, &targets));
+        let cite: Vec<_> = manifest
+            .master
+            .skills
+            .iter()
+            .filter(|skill| skill.name == "cite")
+            .collect();
+        assert_eq!(cite.len(), 2);
+        assert!(cite.iter().all(|skill| !skill.shared));
+        // Without the Keep only, the two are one shared entry.
+        manifest.skill_keep_only.clear();
+        assert!(merge_copies_in_every_tool(&mut manifest, &targets));
     }
 }
