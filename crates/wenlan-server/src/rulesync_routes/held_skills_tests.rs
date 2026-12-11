@@ -309,6 +309,7 @@ fn ux_skill_42_saved_brief_and_wenlan_brief_are_both_readable() {
         HeldRegistrySkills {
             ready: Vec::new(),
             withheld: BTreeSet::new(),
+            unchecked: Vec::new(),
         },
         &BTreeMap::new(),
     );
@@ -596,7 +597,10 @@ fn held_skills_lists_all_three_stores_deduped_by_name() {
 }
 
 #[test]
-fn held_skills_leave_out_a_registry_skill_that_has_not_passed() {
+/// A registry skill that has not passed is listed as the installed skill it
+/// is, as every list (the Skills page too) counts it; no other copy of the
+/// name is, and one whose stored files changed is left out.
+fn held_skills_list_a_registry_skill_that_has_not_passed_as_installed() {
     let root = tempfile::tempdir().unwrap();
     install(root.path(), "warned", &[], Verdict::Warn, Scope::All);
     install(root.path(), "passed", &[], Verdict::Pass, Scope::All);
@@ -630,7 +634,14 @@ fn held_skills_leave_out_a_registry_skill_that_has_not_passed() {
         files(&[("SKILL.md", &skill_md("tampered", "Copy"))]),
     )];
     let skills = held_skills(&personal, saved, registry, &BTreeMap::new());
-    assert_eq!(names(&skills), [("passed", HeldSkillStore::Registry)]);
+    assert_eq!(
+        names(&skills),
+        [
+            ("failed", HeldSkillStore::Registry),
+            ("passed", HeldSkillStore::Registry),
+            ("warned", HeldSkillStore::Registry),
+        ]
+    );
 }
 
 #[test]
@@ -1165,6 +1176,7 @@ fn ux_skill_42_wenlan_plugin_and_muse_bundle_copy_are_one_shared_skill_row() {
         HeldRegistrySkills {
             ready: Vec::new(),
             withheld: BTreeSet::new(),
+            unchecked: Vec::new(),
         },
         &BTreeMap::new(),
     );
@@ -1672,4 +1684,41 @@ fn same_skill_reads_every_front_matter_setting() {
         &md("name: x\ndescription: Do it\nallowed-tools:\n  - Read\n"),
         &md("name: x\ndescription: Do it\nallowed-tools:\n  - Bash\n")
     ));
+}
+
+/// One list for every reader (UX-SKILL-12): the held skills, an installed
+/// skill whose check said "warn" among them, then each skill a tool's folder
+/// has that Wenlan does not hold, a too-large one too; each name once.
+#[test]
+fn ux_skill_12_the_list_names_held_installed_and_not_held_skills_once() {
+    let root = tempfile::tempdir().unwrap();
+    install(root.path(), "eli5", &[], Verdict::Warn, Scope::All);
+    let registry = held_ready_skills(root.path()).unwrap();
+    let personal = vec![adopted(
+        "cite",
+        true,
+        &["claudecode"],
+        &skill_md("cite", "Held"),
+    )];
+    let skills = held_skills(&personal, Vec::new(), registry, &BTreeMap::new());
+    let summaries: Vec<_> = skills.iter().map(|skill| skill.summary.clone()).collect();
+    let local =
+        |name: &str, tool: &str, too_large: bool| wenlan_types::skill_registry::LocalSkill {
+            name: name.into(),
+            path: format!("/home/{tool}/{name}"),
+            description: None,
+            tool: Some(tool.into()),
+            too_large,
+        };
+    let scanned = vec![
+        local("cite", "claudecode", false),
+        local("eli5", "claudecode", false),
+        local("huge", "claudecode", true),
+        local("huge", "codexcli", true),
+    ];
+    let not_held = not_held(&summaries, scanned);
+    let mut listed: Vec<&str> = summaries.iter().map(|skill| skill.name.as_str()).collect();
+    listed.extend(not_held.iter().map(|skill| skill.name.as_str()));
+    assert_eq!(listed, ["cite", "eli5", "huge"]);
+    assert!(not_held[0].too_large);
 }

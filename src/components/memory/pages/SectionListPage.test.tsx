@@ -467,6 +467,31 @@ describe("section list page", () => {
     expect(screen.queryByRole("list", { name: "Folders" })).not.toBeInTheDocument();
   });
 
+  it("UX-SKILL-12: the Skills header counts each name once, as the terminal and an AI tool do: held, installed, and not held", async () => {
+    active.mockResolvedValue([]);
+    vi.mocked(invoke).mockImplementation(async (command) => {
+      if (command === "rules_setup_status") return synced;
+      if (command === "rules_setup_review_list") return { items: [], review_tools: {} };
+      // The daemon's list names an installed skill whose check said "warn" too.
+      if (command === "rules_setup_held_skills") return { skills: [
+        { name: "cite", description: null, store: "personal", scope: { kind: "every" } },
+        { name: "eli5", description: null, store: "registry", scope: { kind: "every" } },
+      ], tools: ["claudecode", "codexcli"] };
+      if (command === "skills_installed") return [
+        { name: "eli5", source: "s", skillId: "eli5", repoPath: "", commit: "c", hash: "h", verdict: "warn", scope: { kind: "all" }, description: null, installedAt: 1, updatedAt: 1, additions: "" },
+      ];
+      if (command === "skills_scan_local") return [
+        { name: "eli5", path: "/h/.claude/skills/eli5", description: null, tool: "claudecode" },
+        { name: "huge", path: "/h/.claude/skills/huge", description: null, tool: "claudecode", tooLarge: true },
+        { name: "huge", path: "/h/.codex/skills/huge", description: null, tool: "codexcli", tooLarge: true },
+      ];
+      return undefined;
+    });
+    setup({ section: "skills" });
+    expect(await screen.findByRole("heading", { level: 1, name: "Skills · 3" })).toBeInTheDocument();
+    expect(screen.getAllByText("eli5")).toHaveLength(1);
+  });
+
   it("UX-SKILL-42: the Skills page says it is loading skills, not pages", async () => {
     active.mockReturnValue(new Promise(() => {}));
     setup({ section: "skills" });

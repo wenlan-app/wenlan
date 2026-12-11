@@ -387,6 +387,7 @@ fn held_and_key_like(
     }
     candidates.extend(saved_after);
     let mut blocked: BTreeSet<String> = registry.withheld;
+    let unchecked = registry.unchecked;
     for (record, files) in registry.ready {
         let scope = match record.scope {
             Scope::All => HeldSkillScope::Every,
@@ -414,6 +415,31 @@ fn held_and_key_like(
         let state = states.get(&name).cloned();
         if let Some(skill) = one_skill(name.clone(), store, scope, files, state) {
             held.insert(name, skill);
+        }
+    }
+    // An installed skill whose safety check did not pass is still the
+    // person's: it is listed under its own name (every list counts it, the
+    // Skills page as well), though no other copy of the name is.
+    for (record, files) in unchecked {
+        if held.contains_key(&record.name)
+            || key_like.contains(&record.name)
+            || files.values().any(|bytes| contains_credential_bytes(bytes))
+        {
+            continue;
+        }
+        let scope = match record.scope {
+            Scope::All => HeldSkillScope::Every,
+            Scope::Space { name } => HeldSkillScope::Space { name },
+        };
+        let state = states.get(&record.name).cloned();
+        if let Some(skill) = one_skill(
+            record.name.clone(),
+            HeldSkillStore::Registry,
+            scope,
+            files,
+            state,
+        ) {
+            held.insert(record.name, skill);
         }
     }
     (held.into_values().collect(), key_like)

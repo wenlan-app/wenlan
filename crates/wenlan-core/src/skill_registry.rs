@@ -1047,6 +1047,10 @@ pub struct HeldRegistrySkills {
     /// Names held here that are not returned: not passed, or their stored
     /// files fail a check. A copy of such a skill elsewhere is left out too.
     pub withheld: std::collections::BTreeSet<String>,
+    /// The withheld skills whose only failure is their safety check (not
+    /// "pass", such as "warn"): still the person's installed skills, so the
+    /// lists name them, though no tool is sent them from here.
+    pub unchecked: Vec<(InstalledSkill, crate::rulesync_skill::SkillFiles)>,
 }
 
 /// Every registry skill, for every Space, that an AI tool may read. One bad
@@ -1078,6 +1082,7 @@ pub fn held_ready_skills(root: &Path) -> anyhow::Result<HeldRegistrySkills> {
         }
     }
     held.ready.sort_by(|a, b| a.0.name.cmp(&b.0.name));
+    held.unchecked.sort_by(|a, b| a.0.name.cmp(&b.0.name));
     Ok(held)
 }
 
@@ -1108,6 +1113,10 @@ fn held_where(
             continue;
         }
         match held_one(skills, name, &in_place) {
+            Ok(Some((record, files))) if record.verdict != Verdict::Pass => {
+                held.withheld.insert(name.to_string());
+                held.unchecked.push((record, files));
+            }
             Ok(Some(ready)) => held.ready.push(ready),
             Ok(None) => {}
             Err(_) => {
@@ -1134,7 +1143,8 @@ fn held_one(
         "invalid registry name"
     );
     ensure!(in_place(&record), "registry record is in the wrong folder");
-    ensure!(record.verdict == Verdict::Pass, "not passed");
+    // A skill not passed is returned with its verdict; the caller keeps it
+    // from the tools.
     let author = control.open_dir_nofollow(AUTHOR_DIR)?;
     let mut files = Vec::new();
     let mut total = 0;
