@@ -2657,6 +2657,11 @@ pub(crate) fn personal_skill_names() -> BTreeSet<String> {
     let Ok(setup) = Setup::system_read_only() else {
         return BTreeSet::new();
     };
+    personal_skill_names_in(&setup)
+}
+
+/// [`personal_skill_names`] for the setup `setup`.
+pub(crate) fn personal_skill_names_in(setup: &Setup) -> BTreeSet<String> {
     let mut names: BTreeSet<String> = setup
         .load_if_present()
         .ok()

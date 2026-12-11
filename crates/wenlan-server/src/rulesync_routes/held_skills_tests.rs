@@ -1779,3 +1779,48 @@ fn ux_skill_12_a_skill_whose_check_did_not_pass_is_named_but_never_read_or_share
     let team = held_for_team_in(&f.setup, root.path()).unwrap();
     assert!(!team.skills.contains_key("eli5"));
 }
+
+/// UX-SKILL-12 on a real-shape setup: a skill a tool holds that is too large
+/// for Wenlan to take in is not held, and the list route names it once,
+/// too large, beside the held ones: the CLI, the AI tools and the page read
+/// the same names.
+#[test]
+fn ux_skill_12_a_too_large_skill_a_tool_holds_is_listed_once_as_not_held() {
+    let f = crate::rulesync_routes::tests::Fixture::new();
+    for folder in [".claude/skills/cite", ".claude/skills/huge/data"] {
+        std::fs::create_dir_all(f.setup.home.join(folder)).unwrap();
+    }
+    f.write(".claude/skills/cite/SKILL.md", &skill_md("cite", "Cite"));
+    f.write(".claude/skills/huge/SKILL.md", &skill_md("huge", "Huge"));
+    // Over what the setup brings in (2048 entries), so it is not held.
+    for index in 0..2100 {
+        f.write(&format!(".claude/skills/huge/data/{index}.txt"), "x");
+    }
+    f.adopt_from_plan();
+    let registry = tempfile::tempdir().unwrap();
+    let (held, _, _) = gather_in(&f.setup, registry.path(), true, false).unwrap();
+    let summaries: Vec<_> = held.into_iter().map(|skill| skill.summary).collect();
+    let scanned =
+        crate::rulesync_registry::scan_sources(registry.path(), &f.setup.home, &BTreeSet::new());
+    let not_held = not_held(&summaries, scanned_not_in_setup(&f.setup, scanned));
+    let mut names: Vec<&str> = summaries.iter().map(|skill| skill.name.as_str()).collect();
+    names.extend(not_held.iter().map(|skill| skill.name.as_str()));
+    names.retain(|name| ["cite", "huge"].contains(name));
+    assert_eq!(names, ["cite", "huge"], "{summaries:?} {not_held:?}");
+    let huge = not_held
+        .iter()
+        .find(|skill| skill.name == "huge")
+        .expect("the too-large skill is listed as not held");
+    assert!(huge.too_large, "{huge:?}");
+}
+
+/// The scan as the Skills page and the list route read it: what the setup
+/// holds is left out.
+fn scanned_not_in_setup(
+    setup: &Setup,
+    mut scanned: Vec<wenlan_types::skill_registry::LocalSkill>,
+) -> Vec<wenlan_types::skill_registry::LocalSkill> {
+    let held = crate::rulesync_routes::personal_skill_names_in(setup);
+    scanned.retain(|skill| !held.contains(&skill.name));
+    scanned
+}
