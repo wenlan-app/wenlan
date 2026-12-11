@@ -600,9 +600,11 @@ export function offerTouchLine(t: TFunction, offer: TeamRulesHostProposal): stri
 export function offersTouching(offers: readonly TeamRulesHostProposal[] | undefined, entry: RuleTile, team?: TeamRulesShared): TeamRulesHostProposal[] {
   if (entry.teamSpace === undefined) return [];
   const heading = entry.shareHeading ?? null;
+  // An offer to a team hosted elsewhere never changes a tile hosted here,
+  // even when a Space shares its name.
   const scope = team?.scopes.find((item) => item.space === entry.teamSpace);
   const onlyTile = scope !== undefined && ruleGroups(scope.markdown).length === 1;
-  return (offers ?? []).filter((offer) => offer.space === entry.teamSpace && (offer.changes ?? []).some((change) => {
+  return (offers ?? []).filter((offer) => offer.team == null && offer.space === entry.teamSpace && (offer.changes ?? []).some((change) => {
     if ((change.heading ?? null) !== heading) return false;
     const whole = change.heading == null && change.after === offer.markdown;
     return !whole || onlyTile;
@@ -975,6 +977,7 @@ export function RulesStoreList({ showStore, spacePages, pages, toolIds = [], wai
   return <>
     {status}
     {teamShare.noticeView}
+    {teamShare.offersFailed && <CommandText className="rules-received-line" i18nKey="rulesSetup.store.teamOffer.listFailed" command="wenlan team rules proposals" />}
     {entries.length > 0 && <section className="skills-list rules-tiles" aria-label={t("sidebar.rules")}>
       <TileSearch value={query} onChange={setQuery} label={t("rulesSetup.store.search")} />
       {ownTiles && <ToolFilterChips all={ruleTotal(entries)} active={shownFilter} onChange={setFilter} label={t("rulesSetup.where.placeLabel")} toolsLabel={t("rulesSetup.store.filterLabel")}

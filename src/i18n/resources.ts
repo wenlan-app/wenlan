@@ -957,6 +957,7 @@ const en = {
         },
       },
       teamOffer: {
+        listFailed: "The changes teammates offered could not be read just now. {{command}} in a terminal lists them and says why.",
         title: "Change to {{names}}",
         titleMore: "Change to {{name}} and {{count}} more",
         titleNone: "Change to the team’s rules",
@@ -5470,6 +5471,7 @@ const zhHans = {
         },
       },
       teamOffer: {
+        listFailed: "暂时读不到队友提出的修改。在终端运行 {{command}} 可以列出它们并说明原因。",
         title: "修改 {{names}}",
         titleMore: "修改 {{name}} 等 {{count}} 处",
         titleNone: "修改团队规则",
@@ -9938,6 +9940,7 @@ const zhHant = {
         },
       },
       teamOffer: {
+        listFailed: "暫時讀不到隊友提出的修改。在終端機執行 {{command}} 可以列出它們並說明原因。",
         title: "修改 {{names}}",
         titleMore: "修改 {{name}} 等 {{count}} 處",
         titleNone: "修改團隊規則",

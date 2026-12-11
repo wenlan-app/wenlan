@@ -749,9 +749,9 @@ load-bearing: the shape gate holds even when this one is bypassed.
 | `POST` | `/api/team/skills/offer` | main | no | not_applicable | `none` | — | receipt for a teammate's offer of a change to a shared skill; an out-of-date offer carries the team's received skill files now, not page text |
 | `POST` | `/api/team/skills/offer/{id}/withdraw` | main | no | not_applicable | `none` | — | receipt for taking back a teammate's own skill offer; no skill text |
 | `POST` | `/api/team/skills/offers/{id}/decision` | main | no | not_applicable | `none` | — | the team host owner's Accept or Not now on a teammate's skill offer: name, place and outcome; no skill text |
-| `POST` | `/api/team/rules/proposals` | main | yes | automatic | `none` | `rulesync_team::host_proposals` | pending authored versions of the team host's own Rules pages, team-wide and per Space |
+| `POST` | `/api/team/rules/proposals` | main | yes | automatic | `none` | `rulesync_team::host_proposals` | pending authored versions of the team host's own Rules pages, team-wide and per Space; on an admin's or remote owner's computer, those its team server lists for them (shared_space::governed_proposals) |
 | `POST` | `/api/team/rules/propose` | main | no | not_applicable | `none` | — | proposal identifier from authoring the team host's Rules |
-| `POST` | `/api/team/rules/proposals/{id}/decision` | main | no | not_applicable | `none` | — | receipt for the team host's Rules version decision |
+| `POST` | `/api/team/rules/proposals/{id}/decision` | main | no | not_applicable | `none` | — | receipt for the team host's Rules version decision, or the team server's for an admin's or remote owner's decision |
 | `GET` | `/api/team/library/sent` | main | no | not_applicable | `none` | `sent` | The person-key-gated read names the team, Space and send time of the owner's own team copies of one personal item, without page text. |
 | `GET` | `/api/team/library/spaces` | main | no | not_applicable | `none` | `spaces` | The person-key-gated read lists hosted team-library Spaces by their public names and group settings, without page text. |
 | `POST` | `/api/team/join` | main | no | not_applicable | `none` | — | status only: the team server's address, this member's id and name and the Space names they may use; no page text |

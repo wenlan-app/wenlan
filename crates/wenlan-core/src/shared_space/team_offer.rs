@@ -324,6 +324,8 @@ pub async fn governed_proposals(
                 log::info!("[shared_space] a team no longer counts this person as its admin");
                 Ok(Vec::new())
             }
+            // A team server that keeps no team library has no offers.
+            Ok(ReviewReply::Refused { status: 404, .. }) => Ok(Vec::new()),
             Ok(ReviewReply::Refused { status, error }) => Err(review_refused(status, error)),
             Err(error) => Err(review_failed(error)),
         };
@@ -350,6 +352,11 @@ pub async fn decide_governed(
                 return Ok(Some(decision));
             }
             Ok(ReviewReply::Refused { status: 404, .. }) => {}
+            // This team no longer counts the person as its admin; another
+            // team may still hold the change.
+            Ok(ReviewReply::Refused { status: 403, error }) => {
+                failed = Some(review_refused(403, error));
+            }
             Ok(ReviewReply::Refused { status, error }) => {
                 return Err(review_refused(status, error))
             }

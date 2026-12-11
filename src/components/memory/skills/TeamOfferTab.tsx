@@ -10,7 +10,7 @@ import { useTranslation } from "react-i18next";
 import { teamRulesDecide, TeamRulesShareError, type TeamRuleGroupChange, type TeamRulesHostProposal } from "../../../lib/tauri";
 import { CommandText } from "../../../web/CommandText";
 import { Button } from "../settings/primitives";
-import { TEAM_RULES_OFFERS_QUERY_KEY, TEAM_RULES_SHARED_QUERY_KEY } from "./RulesStoreList";
+import { TEAM_RULES_OFFERS_QUERY_KEY, TEAM_RULES_RECEIVED_QUERY_KEY, TEAM_RULES_SHARED_QUERY_KEY } from "./RulesStoreList";
 import { TileMarkdown } from "./TileMarkdown";
 
 /** The terminal command that gives the same answer. */
@@ -61,14 +61,17 @@ export function useOfferDecision(offer: TeamRulesHostProposal | undefined, onDec
       void client.invalidateQueries({ queryKey: TEAM_RULES_OFFERS_QUERY_KEY });
       return;
     }
-    // A note on Accept means the Space has no repository linked (or it has
-    // no origin): teammates receive the text, but no AI tool gets it until
-    // one is linked. The daemon's English note is not shown as is.
+    // On the host, a note on Accept means the Space has no repository linked
+    // (or it has no origin): teammates receive the text, but no AI tool gets
+    // it until one is linked. A team hosted elsewhere links its own
+    // repositories, so there the note is about this computer's tool files
+    // only. The daemon's English note is not shown as is.
+    const elsewhere = offer.team !== undefined && offer.team !== null;
     onDecided(t(!accept ? "rulesSetup.store.teamOffer.setAside"
-      : note?.trim() ? "rulesSetup.store.teamOffer.acceptedNoRepository" : "rulesSetup.store.teamOffer.accepted"));
+      : note?.trim() && !elsewhere ? "rulesSetup.store.teamOffer.acceptedNoRepository" : "rulesSetup.store.teamOffer.accepted"));
     setBusy(false);
     void client.invalidateQueries({ queryKey: TEAM_RULES_OFFERS_QUERY_KEY });
-    if (accept) void client.invalidateQueries({ queryKey: TEAM_RULES_SHARED_QUERY_KEY });
+    if (accept) void client.invalidateQueries({ queryKey: elsewhere ? TEAM_RULES_RECEIVED_QUERY_KEY : TEAM_RULES_SHARED_QUERY_KEY });
   };
   const stale = offer.stale === true;
   const staleText = offer.by_owner === true ? t("rulesSetup.store.teamOffer.staleOwner")

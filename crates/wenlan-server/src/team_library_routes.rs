@@ -600,6 +600,12 @@ const ALREADY_DECIDED: &str =
     "This change was already decided. See the waiting changes with: wenlan team rules proposals";
 const CHANGED_SINCE: &str = "The team's rules changed after this was offered, so it cannot be accepted. Choose Not now, and the change can be offered again on the new rules.";
 const LOOKS_LIKE_KEY: &str = "This change has a line that looks like a password or key, so it cannot be accepted. Choose Not now.";
+const NOT_ACCEPTABLE: &str =
+    "This change cannot be accepted as it is, so nothing changed. Choose Not now.";
+const PAGE_UNREADABLE: &str = "The team's Rules page for this change cannot be read right now, so nothing changed. Try again in a minute.";
+const NO_TEAM_LIBRARY: &str =
+    "This team server keeps no team library, so no offered changes wait here.";
+const TOOL_KEY_CANNOT_DECIDE: &str = "An AI tool's own key cannot see or decide offered changes to the team's rules. The person decides them from their own computer.";
 
 /// The refusal when `member` may not decide offered changes to the team's
 /// Rules with `credential`; they may as the owner or an admin (the permission rules' `govern`),
@@ -607,7 +613,10 @@ const LOOKS_LIKE_KEY: &str = "This change has a line that looks like a password 
 /// after this, against what the member may read.
 fn not_governing(member: &Member, credential: &team::Credential) -> Option<MemberResponse> {
     if credential.kind() == team::CredentialKind::ToolKey {
-        return Some(failure(LibraryError::Denied));
+        return Some(MemberResponse::problem(
+            StatusCode::FORBIDDEN,
+            TOOL_KEY_CANNOT_DECIDE,
+        ));
     }
     if !crate::team_policy::allowed(member, crate::team_policy::Action::Govern, None, false) {
         return Some(MemberResponse::problem(StatusCode::FORBIDDEN, NOT_GOVERNOR));
@@ -629,7 +638,7 @@ async fn rules_review(
     }
     let reader = match async { host(&state)?.reader(&state, &member).await }.await {
         Ok(reader) => reader,
-        Err(error) => return failure(error),
+        Err(error) => return reader_refusal(error),
     };
     let settings = state.settings_path.clone();
     let answer = tokio::task::spawn_blocking(move || {
@@ -668,7 +677,7 @@ async fn decide_rules_offer(
     }
     let reader = match async { host(&state)?.reader(&state, &member).await }.await {
         Ok(reader) => reader,
-        Err(error) => return failure(error),
+        Err(error) => return reader_refusal(error),
     };
     let settings = state.settings_path.clone();
     let answer = tokio::task::spawn_blocking(move || {
@@ -685,13 +694,28 @@ async fn decide_rules_offer(
     }
 }
 
+/// The team library could not be opened for a review: a server with no
+/// team library has no offers (404, so the caller's own Wenlan lists none),
+/// and a member it no longer counts is not an admin (403).
+fn reader_refusal(error: LibraryError) -> MemberResponse {
+    match error {
+        LibraryError::Absent => MemberResponse::problem(StatusCode::NOT_FOUND, NO_TEAM_LIBRARY),
+        LibraryError::Denied => MemberResponse::problem(StatusCode::FORBIDDEN, NOT_GOVERNOR),
+        error => failure(error),
+    }
+}
+
 /// A review or decision that did not happen, with a plain next step.
 fn review_refusal(error: wenlan_core::rulesync_team::ReviewError) -> MemberResponse {
     use wenlan_core::error::WenlanError;
     use wenlan_core::rulesync_team::ReviewError;
     match error {
         ReviewError::Forbidden => MemberResponse::problem(StatusCode::FORBIDDEN, NOT_GOVERNOR),
-        ReviewError::NotConfigured | ReviewError::Failed(WenlanError::NotFound(_)) => {
+        // The page holding the change has no approved version to change.
+        ReviewError::NotConfigured => {
+            MemberResponse::problem(StatusCode::CONFLICT, PAGE_UNREADABLE)
+        }
+        ReviewError::Failed(WenlanError::NotFound(_)) => {
             MemberResponse::problem(StatusCode::NOT_FOUND, NO_SUCH_CHANGE)
         }
         ReviewError::Failed(WenlanError::Conflict(reason)) => MemberResponse::problem(
@@ -702,9 +726,14 @@ fn review_refusal(error: wenlan_core::rulesync_team::ReviewError) -> MemberRespo
                 CHANGED_SINCE
             },
         ),
-        ReviewError::Failed(WenlanError::Validation(_)) => {
-            MemberResponse::problem(StatusCode::UNPROCESSABLE_ENTITY, LOOKS_LIKE_KEY)
-        }
+        ReviewError::Failed(WenlanError::Validation(reason)) => MemberResponse::problem(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            if reason.contains("password or key") || reason.contains("credential") {
+                LOOKS_LIKE_KEY
+            } else {
+                NOT_ACCEPTABLE
+            },
+        ),
         ReviewError::Failed(error) => {
             tracing::warn!(%error, "Team Rules review unavailable");
             MemberResponse::status(StatusCode::SERVICE_UNAVAILABLE)
