@@ -4291,7 +4291,14 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   in, history retains the original tool-only rules and the Rules page offers a
   one-step Undo. Undo restores those lines to the source tool and removes them
   from other rendered tool files. It refuses if the rules changed after Bring
-  in. Tests named `ux_skill_56_*` and `UX-SKILL-56: …`.
+  in. A list line in a tool's own rules that is, word for word, a shared
+  rule is a repeat under any heading (the tool already reads it in its
+  shared rules): a sync removes it, into rule history for Undo, and a copy
+  added by hand is not shared a second time. The same words written another
+  way (another bullet, other spacing) repeat a shared rule only under the
+  same headings. A person deleting such a copy from a tool's file is taken
+  as is, with no question; the shared rule stays, and it never stops a sync.
+  Tests named `ux_skill_56_*` and `UX-SKILL-56: …`.
 
 ## From the terminal
 

@@ -480,12 +480,34 @@ fn retained_local_lines(previous: &AuthoredRules, live: &str) -> Result<Vec<Posi
         });
         // A blank line is spacing, never a repeated rule (see shared_rule).
         let blank = is_blank(key);
+        // The tool's own copy of a shared rule, deleted from the file while
+        // the shared rule stays: the deletion is taken. Which copy the person
+        // deleted does not matter, the text that stays is the same.
+        let repeats_shared = previous
+            .lines
+            .iter()
+            .any(|other| other.shared_rule() && line_key(&other.text) == key);
+        if !blank && changed_occurrence && repeats_shared && matching_after.len() < count {
+            tracing::info!(
+                "[rules] a tool's own copy of a shared rule was deleted; the shared rule stays"
+            );
+            continue;
+        }
+        if !(blank
+            || !changed_occurrence
+            || matching_after.is_empty()
+            || (count == 1 && matching_after.len() == 1))
+        {
+            tracing::warn!(
+                "[rules] a rule written more than once in a tool's file changed and its copies cannot be told apart"
+            );
+        }
         ensure!(
             blank
                 || !changed_occurrence
                 || matching_after.is_empty()
                 || (count == 1 && matching_after.len() == 1),
-            "A repeated rule has an unclear origin. The rules were left unchanged."
+            "A repeated rule has an unclear origin: a line written more than once in a tool's rules file changed. The rules were left unchanged. Keep one copy of that line in the file, then sync your tools again."
         );
         let mut old_end = 0;
         let mut new_end = 0;
@@ -564,4 +586,53 @@ fn keep_shared_in_order(
     }
     ordered.extend(current);
     Ok(ordered)
+}
+
+#[cfg(test)]
+mod repeat_tests {
+    use super::*;
+
+    fn line(text: &str, shared: bool, position: Option<usize>) -> AuthoredLine {
+        AuthoredLine {
+            text: text.into(),
+            shared,
+            position,
+        }
+    }
+
+    /// The person deletes a tool's own copy of a shared rule from the file:
+    /// it is taken, and never stops the sync with "unclear origin".
+    #[test]
+    fn ux_skill_56_a_deleted_copy_of_a_shared_rule_is_taken() {
+        let reference = "- Reply in English.\n- Be brief.\n# Codex\n- Reply in English.\n";
+        let previous = AuthoredRules {
+            lines: vec![
+                line("- Reply in English.\n", true, None),
+                line("- Be brief.\n", true, None),
+                line("# Codex\n", false, Some(2)),
+                line("- Reply in English.\n", false, Some(3)),
+            ],
+            original_edited: false,
+            reference: Some(reference.into()),
+        };
+        let live = "- Reply in English.\n- Be brief.\n# Codex\n";
+        let kept = retained_local_lines(&previous, live).unwrap();
+        let texts: Vec<_> = kept.iter().map(|(_, line)| line.text.as_str()).collect();
+        assert_eq!(texts, ["# Codex\n"]);
+        // Two of the tool's own copies, one deleted: still a refusal, which
+        // says what to do next.
+        let previous = AuthoredRules {
+            lines: vec![
+                line("- Mine.\n", false, Some(0)),
+                line("- Mine.\n", false, Some(1)),
+            ],
+            original_edited: false,
+            reference: Some("- Mine.\n- Mine.\n".into()),
+        };
+        let error = retained_local_lines(&previous, "- Mine.\n").unwrap_err();
+        assert!(
+            error.to_string().contains("Keep one copy of that line"),
+            "{error:#}"
+        );
+    }
 }

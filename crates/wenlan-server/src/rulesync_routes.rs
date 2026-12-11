@@ -9630,6 +9630,31 @@ fn record_scope_review(manifest: &mut Manifest, draft: &Draft) -> Result<()> {
 
 fn record_rule_edit(setup: &Setup, manifest: &mut Manifest, draft: &Draft) -> Result<()> {
     let DraftScope::Overlay(overlay) = &draft.scope else {
+        if let Some((target, overlay)) = without_deleted_repeats(manifest, draft) {
+            // The person deleted a tool's own copy of a shared rule: the
+            // deletion is taken (the shared rule stays) with no question,
+            // into rule history.
+            tracing::info!(
+                tool = %target,
+                "[rules] a copy of a shared rule was deleted from a tool's file; the shared rule stays"
+            );
+            let before = manifest.clone();
+            if let Some(kept) = manifest.kept_shared_duplicates.get_mut(&target) {
+                rulesync_layers::retain_kept_shared_duplicate_keys(kept, &overlay);
+            }
+            manifest.master.overlays.insert(target.clone(), overlay);
+            manifest
+                .delivered
+                .get_mut(&draft.path)
+                .expect("managed rule")
+                .observe(draft.current.clone());
+            return personal_rules::checkpoint_master_change_with_origin(
+                setup,
+                manifest,
+                before,
+                personal_rules::MasterChangeOrigin::ToolEdit(&target),
+            );
+        }
         return record_scope_review(manifest, draft);
     };
     let Kind::Rule {
@@ -9671,6 +9696,43 @@ fn record_rule_edit(setup: &Setup, manifest: &mut Manifest, draft: &Draft) -> Re
         before,
         personal_rules::MasterChangeOrigin::ToolEdit(&target),
     )
+}
+
+/// When a tool file's edit only deletes lines that are, word for word,
+/// shared rules the tool's own rules also held: that tool and its own rules
+/// without those copies (the last copy of each line goes first).
+fn without_deleted_repeats(manifest: &Manifest, draft: &Draft) -> Option<(String, String)> {
+    let DraftScope::Rule(changes) = &draft.scope else {
+        return None;
+    };
+    let Kind::Rule { target, .. } = &manifest.delivered.get(&draft.path)?.kind else {
+        return None;
+    };
+    let overlay = manifest.master.overlays.get(target)?;
+    let removed: Vec<&String> = changes
+        .iter()
+        .flat_map(|change| &change.removed)
+        .filter(|line| !line.trim().is_empty())
+        .collect();
+    if removed.is_empty()
+        || changes
+            .iter()
+            .flat_map(|change| &change.added)
+            .any(|line| !line.trim().is_empty())
+    {
+        return None;
+    }
+    let mut lines: Vec<&str> = overlay.split_inclusive('\n').collect();
+    for line in removed {
+        if !rulesync_layers::is_exact_shared_rule_line(&manifest.master.shared, line) {
+            return None;
+        }
+        let at = lines
+            .iter()
+            .rposition(|held| held.trim_end() == line.trim_end())?;
+        lines.remove(at);
+    }
+    Some((target.clone(), lines.concat()))
 }
 
 const TOOL_ONLY_MOVES_LINES: &str =
@@ -13449,6 +13511,99 @@ mod tests {
             },
             |root, manifest| f.sync_review(root, manifest),
         )
+    }
+
+    const TALKING: &str =
+        "# My working rules\n\n## Talking to me\n\n- Reply in English.\n- Be brief.\n";
+    const REPLY: &str = "- Reply in English.\n";
+
+    /// A fixture whose shared rules sit under headings, as a real setup's do.
+    fn talking_fixture() -> Fixture {
+        let f = Fixture::new();
+        f.write(SHARED_RULES, TALKING);
+        f.write(CODEX, &format!("{TALKING}\n# Codex\n\n- Codex only.\n"));
+        f.adopt_from_plan();
+        f
+    }
+
+    /// The sync the route runs: sync, send plain edits, sync again.
+    fn route_sync(f: &Fixture) -> RulesSyncReport {
+        let first = f.sync_with("");
+        assert!(
+            first.blocked.iter().all(|line| line.contains("approval")),
+            "{first:?}"
+        );
+        f.setup.send_plain_edits(&crate::skill_grow::tfl(&[]));
+        f.sync_with("")
+    }
+
+    /// A person (or a tool) copies a shared rule into a tool's file, under
+    /// that tool's own heading or under the shared one: the tool already
+    /// reads it in its shared rules, so the copy is removed, the shared rules
+    /// keep one copy, and rule history holds the step for Undo.
+    #[test]
+    fn ux_skill_56_a_copied_shared_line_in_a_tool_file_is_removed_as_a_repeat() {
+        for place in ["own heading", "shared heading"] {
+            let f = talking_fixture();
+            let base = f.text(CODEX);
+            let history = f.setup.load().unwrap().unwrap().personal_rule_history.len();
+            let planted = match place {
+                "own heading" => format!("{base}{REPLY}"),
+                _ => base.replacen("- Be brief.\n", &format!("- Be brief.\n{REPLY}"), 1),
+            };
+            f.write(CODEX, &planted);
+            let sync = route_sync(&f);
+            assert!(sync.blocked.is_empty(), "{place}: {sync:?}");
+            let manifest = f.setup.load().unwrap().unwrap();
+            assert_eq!(manifest.master.shared.matches(REPLY).count(), 1, "{place}");
+            assert!(
+                !manifest.master.overlays["codexcli"].contains(REPLY),
+                "{place}"
+            );
+            assert_eq!(
+                f.text(CODEX).matches(REPLY).count(),
+                1,
+                "{place}: {}",
+                f.text(CODEX)
+            );
+            assert!(manifest.personal_rule_history.len() > history, "{place}");
+        }
+    }
+
+    /// A tool's own copy of a shared line (one the person kept with Undo)
+    /// deleted from the file by hand: the deletion is taken and the shared
+    /// copy stays. It never blocks the sync.
+    #[test]
+    fn ux_skill_56_deleting_a_kept_repeat_from_a_tool_file_never_blocks_sync() {
+        let f = talking_fixture();
+        {
+            let _lock = f.setup.lock().unwrap();
+            let mut manifest = f.setup.load().unwrap().unwrap();
+            let overlay = manifest.master.overlays.get_mut("codexcli").unwrap();
+            overlay.push_str(REPLY);
+            let keys =
+                crate::rulesync_layers::repeated_shared_rule_keys(overlay, &manifest.master.shared);
+            assert_eq!(keys.len(), 1);
+            manifest
+                .kept_shared_duplicates
+                .insert("codexcli".into(), keys);
+            f.setup.save(&manifest).unwrap();
+        }
+        let sync = f.sync_with("");
+        assert!(sync.blocked.is_empty(), "{sync:?}");
+        assert_eq!(f.text(CODEX).matches(REPLY).count(), 2, "{}", f.text(CODEX));
+        let now = f.text(CODEX);
+        let at = now.rfind(REPLY).unwrap();
+        f.write(
+            CODEX,
+            &format!("{}{}", &now[..at], &now[at + REPLY.len()..]),
+        );
+        let sync = route_sync(&f);
+        assert!(sync.blocked.is_empty(), "{sync:?}");
+        let manifest = f.setup.load().unwrap().unwrap();
+        assert_eq!(manifest.master.shared.matches(REPLY).count(), 1);
+        assert!(!manifest.master.overlays["codexcli"].contains(REPLY));
+        assert_eq!(f.text(CODEX).matches(REPLY).count(), 1);
     }
 
     pub(super) fn accept_local_rule_additions(f: &Fixture, additions: &str) {

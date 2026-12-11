@@ -555,6 +555,43 @@ impl Setup {
         };
         let mut result = PlainEditsSent::default();
         for (card, target, shared) in found {
+            // Lines that are already shared rules, word for word, are not
+            // shared again: the tool keeps them as its own for a moment and
+            // the sync's cleanup of repeats (UX-SKILL-56) takes them out,
+            // into rule history, so the person can undo it.
+            if self.repeats_shared_rules(&shared.lines) {
+                match self.review_as(
+                    &PullbackDecision {
+                        id: card.clone(),
+                        action: PullbackAction::ToolOnly,
+                        file: None,
+                    },
+                    MasterChangeOrigin::ToolEdit(&target),
+                    |root, manifest| sync(root, manifest),
+                ) {
+                    Ok(report) => {
+                        tracing::info!(
+                            tool = %shared.tool,
+                            lines = shared.lines.len(),
+                            "[rules] a line added to a tool repeats a shared rule; the copy was removed"
+                        );
+                        result.answered = true;
+                        result.written.extend(report.written);
+                        result.notes.push((
+                            format!(
+                                "{} already reads {} in your shared rules, so Wenlan removed the copy you added there.",
+                                shared.tool,
+                                if shared.lines.len() == 1 { "that line" } else { "those lines" }
+                            ),
+                            "To undo: `wenlan rules history list`, then `wenlan rules history restore` the version before it.".into(),
+                        ));
+                    }
+                    Err(error) => {
+                        tracing::warn!(%error, "[rules] a repeated line in a tool stays a question");
+                    }
+                }
+                continue;
+            }
             match self.share_one(&card, &target, shared, &sync) {
                 Ok((written, mut shared)) => {
                     result.answered = true;
@@ -598,6 +635,16 @@ impl Setup {
         }
         result.dedupe_written();
         Ok(result)
+    }
+
+    fn repeats_shared_rules(&self, lines: &[String]) -> bool {
+        let Ok(Some(manifest)) = self.load_if_present() else {
+            return false;
+        };
+        !lines.is_empty()
+            && lines.iter().all(|line| {
+                crate::rulesync_layers::is_exact_shared_rule_line(&manifest.master.shared, line)
+            })
     }
 
     /// Answer `card` for all tools, with the rule history naming the tool.
