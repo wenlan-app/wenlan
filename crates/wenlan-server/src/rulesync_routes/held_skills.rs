@@ -909,7 +909,11 @@ pub(super) fn stated_reasons(
     // A skill the person kept for one tool from its card: that choice is
     // why it is there, whatever a share said since.
     let kept_for = crate::rulesync_registry::kept_for_tools_only(data).unwrap_or_default();
+    let removed = crate::rulesync_registry::removed_by_hand_folders(data).unwrap_or_default();
     for summary in summaries {
+        if summary.withheld {
+            continue;
+        }
         if manifest.skill_keep_only.contains(&summary.name) {
             summary.reason = summary
                 .only_tool
@@ -927,6 +931,10 @@ pub(super) fn stated_reasons(
             // In every tool: a reason saved before it got there (a saved
             // skill of that name copied it, say) is stale.
             summary.reason = None;
+        } else if let Some(reason) =
+            removed_by_hand(home, &removed, &manifest.master.skills, &summary.name)
+        {
+            summary.reason = Some(reason);
         } else if let Some(reason) = main_file_missing(home, &manifest.master.skills, &summary.name)
         {
             summary.reason = Some(reason);
@@ -938,6 +946,34 @@ pub(super) fn stated_reasons(
             summary.reason = Some(STILL_TRYING.into());
         }
     }
+}
+
+/// Why a held skill is not in some tools: the person removed its copy
+/// there by hand, and Wenlan left it out of those tools.
+fn removed_by_hand(
+    home: &Path,
+    removed: &BTreeSet<PathBuf>,
+    personal: &[AdoptedSkill],
+    name: &str,
+) -> Option<String> {
+    let tools: BTreeSet<&str> = personal
+        .iter()
+        .filter(|skill| skill.name == name)
+        .flat_map(|skill| skill.locations.iter())
+        .filter(|(_, folders)| {
+            folders
+                .iter()
+                .any(|folder| removed.contains(folder) && !home.join(folder).exists())
+        })
+        .filter_map(|(target, _)| {
+            PERSONAL_TARGETS
+                .iter()
+                .find(|personal| personal.id == target)
+                .map(|personal| personal.tool.display_name())
+        })
+        .collect();
+    let tools: Vec<&str> = tools.into_iter().collect();
+    (!tools.is_empty()).then(|| super::share::removed_there_reason(&tools))
 }
 
 /// Why a held skill cannot reach the rest: a tool's copy that Wenlan keeps

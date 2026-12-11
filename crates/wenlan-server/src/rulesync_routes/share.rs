@@ -546,12 +546,23 @@ pub(super) fn clear_stale_skill_share_preferences(setup: &Setup) -> Result<()> {
 
 /// What a tile says for a skill the person left out of some tools.
 pub(super) fn left_out_reason(tools: &[&str]) -> String {
-    let tools = match tools {
+    format!(
+        "Not in {} because you chose to leave it out there.",
+        tool_list(tools)
+    )
+}
+
+/// What a tile says for a skill the person removed by hand from some tools.
+pub(super) fn removed_there_reason(tools: &[&str]) -> String {
+    format!("Not in {} because you removed it there.", tool_list(tools))
+}
+
+fn tool_list(tools: &[&str]) -> String {
+    match tools {
         [] => "a tool".to_owned(),
         [one] => (*one).to_owned(),
         [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
-    };
-    format!("Not in {tools} because you chose to leave it out there.")
+    }
 }
 
 /// A tool folder the person left out of Wenlan (their skip list) and that
@@ -569,8 +580,13 @@ fn drop_left_out_locations(setup: &Setup, manifest: &mut Manifest) -> Result<boo
         return Ok(false);
     }
     let ignored = crate::rulesync_registry::ignored_skill_folders(&setup.data)?;
+    // A copy the person removed by hand stays claimed: Use in all tools
+    // writes it back from what Wenlan holds (see `Setup::gone_copy`).
+    let removed_by_hand = crate::rulesync_registry::removed_by_hand_folders(&setup.data)?;
     let gone = |folder: &Path| {
-        ignored.contains(folder) && !setup.home.join(folder).join("SKILL.md").is_file()
+        ignored.contains(folder)
+            && !removed_by_hand.contains(folder)
+            && !setup.home.join(folder).join("SKILL.md").is_file()
     };
     let mut dropped: Vec<PathBuf> = Vec::new();
     let mut reasons: Vec<(String, String)> = Vec::new();

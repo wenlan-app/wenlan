@@ -2993,6 +2993,39 @@ pub(crate) fn leave_kept_copies(
     Ok(())
 }
 
+/// What the skip list holds for a copy the person deleted by hand from one
+/// tool while other tools still hold it (see `Setup::gone_copy`).
+pub(crate) const REMOVED_BY_HAND: &str = "removed by the person";
+
+/// Put each folder on the person's skip list as one they removed by hand:
+/// no sync puts it back, and its tile says they removed it there. Called
+/// under the setup lock.
+pub(crate) fn leave_out_removed_copies(data: &Path, folders: &BTreeSet<PathBuf>) -> Result<()> {
+    let mut store = SkillStore::open(data)?;
+    for folder in folders {
+        store
+            .state
+            .ignored
+            .insert(folder.clone(), REMOVED_BY_HAND.to_owned());
+    }
+    store.save()?;
+    Ok(())
+}
+
+/// The folders on the skip list that the person removed by hand.
+pub(crate) fn removed_by_hand_folders(data: &Path) -> Result<BTreeSet<PathBuf>> {
+    if !data.try_exists()? {
+        return Ok(BTreeSet::new());
+    }
+    Ok(SkillStore::open(data)?
+        .state
+        .ignored
+        .into_iter()
+        .filter(|(_, mark)| mark == REMOVED_BY_HAND)
+        .map(|(folder, _)| folder)
+        .collect())
+}
+
 /// Undo of [`leave_kept_copies`]: the folders are the skill's again.
 pub(crate) fn take_back_kept_copies(data: &Path, folders: &[PathBuf]) -> Result<()> {
     let mut store = SkillStore::open(data)?;
@@ -3385,9 +3418,10 @@ pub(crate) fn collect_tool_proposals_beside(
                             continue;
                         }
                     }
-                    // A managed copy whose whole folder is gone is put back
-                    // by the delivery from what Wenlan holds, as a missing
-                    // rule file is; only a folder left without its main
+                    // A managed copy whose whole folder is gone is the
+                    // delivery's to settle (`Setup::gone_copy`: put back, or
+                    // left out of a tool the person removed it from), never
+                    // a notice here; only a folder left without its main
                     // file is the person's to fix.
                     let gone = matches!(problem, Ok(None))
                         && matches!(

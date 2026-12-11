@@ -950,6 +950,20 @@ async fn execute(
     result.map(Json).map_err(personal_rules::server_error)
 }
 
+/// What a sync does with a tool's copy whose whole folder is gone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum GoneCopy {
+    /// Not gone: delivered as usual.
+    NotGone,
+    /// Gone from a tool that is gone itself, or one the person left the
+    /// skill out of: nothing is written there.
+    Skip,
+    /// Written again from what Wenlan holds.
+    PutBack,
+    /// The person removed it there: left out of that tool.
+    LeftOut,
+}
+
 /// The undelivered lines a sync reports that the sync before it did not:
 /// a line stuck on the same cause is logged when it first appears, not on
 /// every sync after (the background sync runs every few seconds).
@@ -2482,8 +2496,24 @@ fn share_held_skills(
                 continue;
             }
         }
+        // A copy the person removed by hand from a tool goes back first.
+        let put_back = match setup.put_back_removed_copies(&name, render) {
+            Ok(put_back) => put_back,
+            Err(error) => {
+                result.failed.push((name, format!("{error:#}")));
+                continue;
+            }
+        };
         match setup.share_one_skill(&name, render) {
-            Ok(true) => result.imported.push(name),
+            Ok(false) if put_back => result.imported.push(name),
+            Ok(true) => {
+                // In every tool again: no tool the person left it out of
+                // (or removed it from) is left out any more.
+                if let Err(error) = lift_left_out(setup, &name) {
+                    tracing::warn!(skill = %name, "[skills] could not lift a tool the skill was left out of: {error:#}");
+                }
+                result.imported.push(name)
+            }
             Ok(false) if kept.contains(&name) => result.failed.push((
                 name.clone(),
                 format!("{name} stays where it is: it is a skill saved in Wenlan, and a saved skill can't be given to more tools from here yet"),
@@ -2493,6 +2523,23 @@ fn share_held_skills(
         }
     }
     (result, elsewhere)
+}
+
+/// Take the folders a skill is in now off the person's skip list, after
+/// Use in all tools gave it to every tool.
+fn lift_left_out(setup: &Setup, name: &str) -> Result<()> {
+    let _lock = setup.lock()?;
+    let Some(manifest) = setup.load_if_present()? else {
+        return Ok(());
+    };
+    let folders: Vec<PathBuf> = manifest
+        .master
+        .skills
+        .iter()
+        .filter(|skill| skill.name == name)
+        .flat_map(|skill| skill.locations.values().flatten().cloned())
+        .collect();
+    rulesync_registry::take_back_kept_copies(&setup.data, &folders)
 }
 
 pub(crate) fn sync_registry_now() -> Result<RulesSyncReport> {
@@ -6317,7 +6364,15 @@ impl Setup {
         )?;
         self.remove_read_when_needed(root, manifest, removals, result)?;
         let saved = rulesync_registry::saved_skill_deliveries(&self.data)?;
-        self.sync_skills(root, manifest, blocked, result, &saved, render_skills)?;
+        self.sync_skills(
+            root,
+            manifest,
+            blocked,
+            result,
+            &saved,
+            render_skills,
+            &BTreeSet::new(),
+        )?;
         self.sync_personal_settings(root, manifest, result, None)?;
         // Before installed skills: a team skill gives way to one of the
         // person's of the same name, which then goes in its place.
@@ -7138,6 +7193,7 @@ impl Setup {
         result: &mut RulesSyncReport,
         saved: &SavedSkillDeliveries,
         render: &impl Fn(&str, &SkillPackages) -> Result<SkillFiles>,
+        put_back: &BTreeSet<PathBuf>,
     ) -> Result<()> {
         let mut by_target: BTreeMap<String, Vec<SkillPath>> = BTreeMap::new();
         for (path, delivery) in manifest.active_deliveries() {
@@ -7168,6 +7224,8 @@ impl Setup {
         }
         let mut operations = Vec::new();
         let mut left_out: Option<Option<BTreeSet<PathBuf>>> = None;
+        // Copies the person deleted by hand from one tool: left out there.
+        let mut removed_by_hand: BTreeSet<PathBuf> = BTreeSet::new();
         for (id, paths) in by_target {
             let target = personal_target(&id).context("unknown personal skill target")?;
             let indices: BTreeSet<_> = paths.iter().map(|path| path.index).collect();
@@ -7185,24 +7243,48 @@ impl Setup {
             let outputs: BTreeMap<_, _> = indices.into_iter().zip(deliveries).collect();
             for spec in paths {
                 let delivery = &manifest.delivered[&spec.installed];
-                // A tool's copy whose whole folder is gone is put back, as a
-                // missing rule file is: Wenlan holds what it had.
-                let folder_gone = delivery.observed.is_none()
-                    && spec
-                        .installed
-                        .ancestors()
-                        .nth(spec.relative.components().count())
-                        .is_some_and(|folder| {
-                            matches!(
+                // A tool's copy whose whole folder is gone: see `gone_copy`.
+                let folder = spec
+                    .installed
+                    .ancestors()
+                    .nth(spec.relative.components().count())
+                    .map(Path::to_owned);
+                let gone = match folder.as_deref() {
+                    Some(folder)
+                        if delivery.observed.is_none()
+                            && matches!(
                                 fs::symlink_metadata(self.home.join(folder)),
                                 Err(error) if error.kind() == std::io::ErrorKind::NotFound
-                            ) && left_out
-                                .get_or_insert_with(|| {
-                                    rulesync_registry::ignored_skill_folders(&self.data).ok()
-                                })
-                                .as_ref()
-                                .is_some_and(|left_out| !left_out.contains(folder))
-                        });
+                            ) =>
+                    {
+                        let left_out = left_out
+                            .get_or_insert_with(|| {
+                                rulesync_registry::ignored_skill_folders(&self.data).ok()
+                            })
+                            .as_ref();
+                        if put_back.contains(folder) {
+                            GoneCopy::PutBack
+                        } else {
+                            self.gone_copy(
+                                manifest,
+                                &manifest.master.skills[spec.index],
+                                target,
+                                folder,
+                                left_out,
+                            )
+                        }
+                    }
+                    _ => GoneCopy::NotGone,
+                };
+                match gone {
+                    GoneCopy::LeftOut => {
+                        removed_by_hand.extend(folder);
+                        continue;
+                    }
+                    GoneCopy::Skip => continue,
+                    GoneCopy::NotGone | GoneCopy::PutBack => {}
+                }
+                let folder_gone = gone == GoneCopy::PutBack;
                 let seen = if folder_gone {
                     &Snapshot::Absent
                 } else {
@@ -7232,6 +7314,12 @@ impl Setup {
                 });
             }
         }
+        if !removed_by_hand.is_empty() {
+            rulesync_registry::leave_out_removed_copies(&self.data, &removed_by_hand)?;
+            for folder in &removed_by_hand {
+                tracing::info!(folder = %folder.display(), "[skills] a copy the person removed by hand is left out of its tool");
+            }
+        }
         for (path, status) in self.sync_batch(root, manifest, operations, result)? {
             if status == ApplyOutcome::Applied {
                 result.written.push(path.display().to_string());
@@ -7245,6 +7333,96 @@ impl Setup {
             }
         }
         Ok(())
+    }
+
+    /// What a sync does with a tool's copy of a held skill whose whole folder
+    /// is gone. The one place that decides it:
+    /// - the tool itself is gone (its own folder): nothing is recreated;
+    /// - the person left the skill out of that tool: nothing is written;
+    /// - Wenlan's own write there did not finish: put back;
+    /// - the person deleted it by hand while other tools still hold it:
+    ///   left out of that tool, and its tile says so (the maintainer's
+    ///   choice on 2026-12-11: "Leave it out of that tool"); Use in all
+    ///   tools puts it back;
+    /// - otherwise put back from what Wenlan holds.
+    fn gone_copy(
+        &self,
+        manifest: &Manifest,
+        skill: &AdoptedSkill,
+        target: &PersonalTarget,
+        folder: &Path,
+        left_out: Option<&BTreeSet<PathBuf>>,
+    ) -> GoneCopy {
+        if !self.home.join(target.folder()).is_dir() {
+            return GoneCopy::Skip;
+        }
+        // A skip list that can't be read keeps every copy where it is.
+        let Some(left_out) = left_out else {
+            return GoneCopy::NotGone;
+        };
+        if left_out.contains(folder) {
+            return GoneCopy::Skip;
+        }
+        // A write or Undo of Wenlan's own there that did not finish.
+        let wenlan_writing = manifest
+            .pending
+            .iter()
+            .map(|entry| &entry.path)
+            .chain(manifest.stages.keys())
+            .any(|path| path.starts_with(folder));
+        let held_elsewhere = skill
+            .locations
+            .values()
+            .flatten()
+            .any(|other| other != folder && self.home.join(other).join("SKILL.md").is_file());
+        if !wenlan_writing && held_elsewhere {
+            GoneCopy::LeftOut
+        } else {
+            GoneCopy::PutBack
+        }
+    }
+
+    /// Use in all tools on a skill the person removed by hand from some
+    /// tools: those folders are the skill's again and are written back now
+    /// from what Wenlan holds. True when any was.
+    fn put_back_removed_copies(
+        &self,
+        name: &str,
+        render: &impl Fn(&str, &SkillPackages) -> Result<SkillFiles>,
+    ) -> Result<bool> {
+        let _lock = self.lock()?;
+        let Some(mut manifest) = self.load()? else {
+            return Ok(false);
+        };
+        let removed = rulesync_registry::removed_by_hand_folders(&self.data)?;
+        let folders: BTreeSet<PathBuf> = manifest
+            .master
+            .skills
+            .iter()
+            .filter(|skill| skill.name == name)
+            .flat_map(|skill| skill.locations.values().flatten())
+            .filter(|folder| removed.contains(*folder))
+            .cloned()
+            .collect();
+        if folders.is_empty() {
+            return Ok(false);
+        }
+        let root = self.home_files()?;
+        let list: Vec<PathBuf> = folders.iter().cloned().collect();
+        rulesync_registry::take_back_kept_copies(&self.data, &list)?;
+        let saved = rulesync_registry::saved_skill_deliveries(&self.data)?;
+        let mut result = report("Put back the skill");
+        self.sync_skills(
+            &root,
+            &mut manifest,
+            &BTreeSet::new(),
+            &mut result,
+            &saved,
+            render,
+            &folders,
+        )?;
+        ensure!(result.blocked.is_empty(), "{}", result.blocked.join(" "));
+        Ok(true)
     }
 
     fn managed_skills(&self, manifest: &Manifest) -> BTreeMap<PathBuf, ManagedSkill> {

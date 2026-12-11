@@ -3870,7 +3870,8 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   wording or wraps, and is never cut mid-word without "…".
   Qi-Xuan approved the Skills page sketch, 2026-12-02.
   The owner on tool-specific skills: "my goal is to not having tool specific skill/rule/plugin as much as possible. Make tool-specific only if needed and sufficiently justified" (2026-12-09).
-  Tests named `UX-SKILL-42: …`.
+  Tests named `UX-SKILL-42: …` and `ux_skill_42_*`, among them those in
+  `walk_fixes_tests.rs`.
 - **UX-SKILL-43** `shipped` A new version of an adopted skill is taken
   without a question. When Wenlan can download the version itself
   (UX-SKILL-41), it writes it to every tool that has the skill and the review
@@ -3991,7 +3992,15 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   badge), 2026-12-02.
   Sharing a hand-added skill to every tool with Undo follows Qi-Xuan's
   2026-12-09 product goal (top of this file).
-  Tests named `ux_skill_46_*`.
+  A shared skill whose folder the person deleted by hand from one tool, while
+  that tool is still there and no write or Undo of Wenlan's own was cut off
+  in that folder, is another stated reason: Wenlan leaves it out of that tool
+  and does not put it back, and the tile says "Not in <tool> because you
+  removed it there." Use in all tools puts it back and ends the leave-out. A
+  copy whose Wenlan write was cut off is put back; a tool whose own folder is
+  gone gets nothing back. Qi-Xuan chose "Leave it out of that tool",
+  2026-12-11.
+  Tests named `ux_skill_46_*`, among them those in `walk_fixes_tests.rs`.
 - **UX-SKILL-47** `shipped` A Space's page has a group "Applies here": what
   an AI tool working in this Space goes by. First the Space's own: a tile for
   its rules page ("Rules for this Space", its first rule and how many it

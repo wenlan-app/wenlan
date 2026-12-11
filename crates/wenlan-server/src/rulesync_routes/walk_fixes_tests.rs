@@ -202,10 +202,12 @@ fn ux_skill_42_a_skill_kept_in_one_tool_says_the_person_kept_it_there() {
     assert!(f.setup.home.join(".cursor/skills/ship/SKILL.md").exists());
 }
 
-/// A tool's copy of a shared skill whose whole folder is gone is put back
-/// by the next sync, which reports nothing undelivered.
+/// A tool's copy of a shared skill the person deleted by hand, while the
+/// other tools still hold it, is left out of that tool: no sync puts it back
+/// or reports it undelivered, and the tile says they removed it there. Use in
+/// all tools puts it back and lifts that.
 #[test]
-fn ux_skill_42_a_shared_skill_whose_folder_is_gone_is_put_back() {
+fn ux_skill_46_a_shared_skill_removed_by_hand_from_one_tool_is_left_out_there() {
     let f = Fixture::new();
     for copy in [".agents/skills/cite", ".claude/skills/cite"] {
         fs::create_dir_all(f.setup.home.join(copy)).unwrap();
@@ -214,14 +216,99 @@ fn ux_skill_42_a_shared_skill_whose_folder_is_gone_is_put_back() {
     f.adopt_from_plan();
     auto_share(&f);
     fs::remove_dir_all(f.setup.home.join(".claude/skills/cite")).unwrap();
+    for _ in 0..2 {
+        let report = f.sync_with("");
+        assert!(report.blocked.is_empty(), "{report:?}");
+        assert!(!f.setup.home.join(".claude/skills/cite").exists());
+        auto_share(&f);
+    }
+    assert_eq!(
+        reasons(&f)["cite"].as_deref(),
+        Some("Not in Claude Code because you removed it there.")
+    );
+    // Use in all tools puts it back, and no tool is left out any more.
+    let (result, elsewhere) = crate::rulesync_registry::share_tool_skills(
+        &f.setup,
+        vec!["cite".into()],
+        fixture_skill_renderer,
+    );
+    let (result, _) = crate::rulesync_routes::share_held_skills(
+        &f.setup,
+        result,
+        elsewhere,
+        &fixture_skill_renderer,
+    );
+    assert_eq!(result.imported, ["cite"], "{result:?}");
+    assert_eq!(f.text(".claude/skills/cite/SKILL.md"), CITE);
+    assert!(
+        crate::rulesync_registry::ignored_skill_folders(&f.setup.data)
+            .unwrap()
+            .is_empty()
+    );
     let report = f.sync_with("");
     assert!(report.blocked.is_empty(), "{report:?}");
+    auto_share(&f);
     assert_eq!(f.text(".claude/skills/cite/SKILL.md"), CITE);
-    let report = f.sync_with("");
-    assert!(
-        report.blocked.is_empty() && report.written.is_empty(),
-        "{report:?}"
+    assert_eq!(reasons(&f)["cite"], None);
+}
+
+/// Which gone copy is put back: one Wenlan's own write did not finish, or
+/// one no other tool holds; never one in a tool that is gone itself.
+#[test]
+fn ux_skill_46_a_gone_copy_is_put_back_only_when_wenlan_was_writing_it() {
+    use super::{GoneCopy, Kind, Pending, Snapshot};
+    use std::collections::BTreeSet;
+    use std::path::Path;
+    let f = Fixture::new();
+    for copy in [".agents/skills/cite", ".claude/skills/cite"] {
+        fs::create_dir_all(f.setup.home.join(copy)).unwrap();
+        f.write(&format!("{copy}/SKILL.md"), CITE);
+    }
+    f.adopt_from_plan();
+    auto_share(&f);
+    let folder = Path::new(".claude/skills/cite");
+    fs::remove_dir_all(f.setup.home.join(folder)).unwrap();
+    let mut manifest = f.setup.load().unwrap().unwrap();
+    let skill = manifest
+        .master
+        .skills
+        .iter()
+        .find(|skill| skill.name == "cite")
+        .unwrap()
+        .clone();
+    let claude = wenlan_core::rulesync_personal::personal_target("claudecode").unwrap();
+    let none = BTreeSet::new();
+    let decide = |manifest: &super::Manifest, skill: &_| {
+        f.setup
+            .gone_copy(manifest, skill, claude, folder, Some(&none))
+    };
+    // Removed by hand, other tools hold it: left out there.
+    assert_eq!(decide(&manifest, &skill), GoneCopy::LeftOut);
+    // Wenlan's own write there did not finish: put back.
+    manifest.pending.push(Pending {
+        path: folder.join("SKILL.md"),
+        seen: Snapshot::Absent,
+        desired: Snapshot::file(CITE.as_bytes().to_vec()),
+        kind: Some(Kind::Skill),
+        allow_link: false,
+    });
+    assert_eq!(decide(&manifest, &skill), GoneCopy::PutBack);
+    manifest.pending.clear();
+    // No other tool holds it: put back.
+    fs::remove_dir_all(f.setup.home.join(".agents/skills/cite")).unwrap();
+    assert_eq!(decide(&manifest, &skill), GoneCopy::PutBack);
+    // On the skip list, or in a tool that is gone: nothing is written.
+    let left = BTreeSet::from([folder.to_owned()]);
+    assert_eq!(
+        f.setup
+            .gone_copy(&manifest, &skill, claude, folder, Some(&left)),
+        GoneCopy::Skip
     );
+    fs::remove_dir_all(f.setup.home.join(".claude")).unwrap();
+    assert_eq!(decide(&manifest, &skill), GoneCopy::Skip);
+    // A sync recreates no folder of a tool that is gone.
+    f.sync_with("");
+    assert!(!f.setup.home.join(".claude/skills").exists());
 }
 
 /// A tool on the person's skip list for a skill is no place it is expected:
