@@ -40,6 +40,10 @@ pub(super) struct Shared {
     pub lines: Vec<String>,
     /// Seconds since 1970.
     pub at: u64,
+    /// Whether Wenlan added a blank line after the shared rules to set off
+    /// a tool's heading; Undo takes exactly that one line out.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub set_off: bool,
 }
 
 const ID: &str = "sent:rule:";
@@ -210,6 +214,7 @@ fn sendable(card: &Card, drafts: &[Draft], manifest: &Manifest) -> Option<(Share
             waiting: Vec::new(),
             lines,
             at: now(),
+            set_off: false,
         },
         target.clone(),
     ))
@@ -276,7 +281,7 @@ pub(super) fn shared_lines_waiting(
         .iter()
         .rev()
         .filter(|shared| now.saturating_sub(shared.at) < super::tool_change::LISTED_FOR)
-        .filter(|shared| without_lines(&manifest.master.shared, &shared.lines).is_some())
+        .filter(|shared| without_lines(&manifest.master.shared, shared).is_some())
         .map(|shared| {
             let (tools, waiting) = match state {
                 None => (shared.tools.clone(), shared.waiting.clone()),
@@ -320,7 +325,7 @@ fn held_by(shared: &Shared, state: &ToolState) -> (Vec<String>, Vec<String>) {
 }
 
 /// `text` without one occurrence of each line, or None when one is gone.
-fn without_lines(text: &str, lines: &[String]) -> Option<String> {
+fn remove_lines(text: &str, lines: &[String]) -> Option<String> {
     let mut kept: Vec<&str> = text.split_inclusive('\n').collect();
     for line in lines {
         let at = kept
@@ -328,11 +333,23 @@ fn without_lines(text: &str, lines: &[String]) -> Option<String> {
             .rposition(|kept| kept.trim_end() == line.trim_end())?;
         kept.remove(at);
     }
-    // The blank line that set the shared lines off from a heading goes too.
-    while kept.last().is_some_and(|line| line.trim().is_empty()) {
-        kept.pop();
-    }
     Some(kept.concat())
+}
+
+/// The shared rules without the lines `shared` added, and without the one
+/// blank line Wenlan put after them when it set a tool's heading off. A
+/// blank line the person wrote stays.
+fn without_lines(text: &str, shared: &Shared) -> Option<String> {
+    let mut next = remove_lines(text, &shared.lines)?;
+    if shared.set_off {
+        let body = next.strip_suffix('\n')?;
+        let body = body.strip_suffix('\r').unwrap_or(body);
+        let at = body.rfind('\n').map_or(0, |at| at + 1);
+        if body[at..].trim().is_empty() {
+            next.truncate(at);
+        }
+    }
+    Some(next)
 }
 
 fn said(shared: &Shared) -> String {
@@ -438,7 +455,7 @@ pub(super) fn listed(setup: &Setup, manifest: &Manifest) -> Vec<RuleLinesSharedL
     let now = now();
     let shown = |shared: &&Shared| {
         now.saturating_sub(shared.at) < super::tool_change::LISTED_FOR
-            && without_lines(&manifest.master.shared, &shared.lines).is_some()
+            && without_lines(&manifest.master.shared, shared).is_some()
     };
     if !manifest
         .shared_rule_lines
@@ -555,8 +572,10 @@ impl Setup {
         sync: impl Fn(&FileRoot, &mut Manifest) -> Result<RulesSyncReport>,
     ) -> Result<(Vec<String>, Shared)> {
         let id = shared.id.clone();
-        let done = shared.clone();
+        let mut done = shared.clone();
+        let mut shared_before = String::new();
         self.change_shared(|manifest| {
+            shared_before = manifest.master.shared.clone();
             let now = now();
             manifest
                 .shared_rule_lines
@@ -580,7 +599,24 @@ impl Setup {
             sync,
         );
         match reviewed {
-            Ok(report) => Ok((report.written, done)),
+            Ok(report) => {
+                // Whether Wenlan set a heading off with a blank line it added
+                // after the shared rules: the lines out leave one more blank.
+                let _ = self.change_shared(|manifest| {
+                    let after = &manifest.master.shared;
+                    let set_off = remove_lines(after, &done.lines).is_some_and(|rest| {
+                        rest.strip_prefix(shared_before.as_str())
+                            .is_some_and(|extra| extra == "\n" || extra == "\r\n")
+                    });
+                    for old in &mut manifest.shared_rule_lines {
+                        if old.id == id {
+                            old.set_off = set_off;
+                        }
+                    }
+                    done.set_off = set_off;
+                });
+                Ok((report.written, done))
+            }
             Err(error) => {
                 // A record stays while its lines are in the shared rules: another
                 // caller's share of the same card may be the one that wrote them.
@@ -588,7 +624,7 @@ impl Setup {
                     let master = manifest.master.shared.clone();
                     manifest
                         .shared_rule_lines
-                        .retain(|old| old.id != id || without_lines(&master, &old.lines).is_some());
+                        .retain(|old| old.id != id || without_lines(&master, old).is_some());
                 });
                 Err(error)
             }
@@ -637,7 +673,7 @@ impl Setup {
         let shared = manifest.shared_rule_lines[at].clone();
         let before = manifest.clone();
         let held_before = held_by(&shared, &tool_state(self, &root, &manifest)?);
-        let next = without_lines(&manifest.master.shared, &shared.lines).context(CHANGED_SINCE)?;
+        let next = without_lines(&manifest.master.shared, &shared).context(CHANGED_SINCE)?;
         // Past the days it is listed for, Undo is not offered either.
         if now().saturating_sub(shared.at) >= super::tool_change::LISTED_FOR {
             return Err(NoLongerListed.into());
@@ -782,6 +818,40 @@ mod tests {
             manifest.shared_rule_lines.len(),
             usize::from(manifest.master.shared.contains("- Use yarn, not npm.\n"))
         );
+    }
+
+    /// Undo gives back exactly the shared text there was: a blank line the
+    /// person wrote stays, one Wenlan added goes.
+    #[test]
+    fn ux_skill_10_undo_of_a_shared_line_is_byte_exact() {
+        for (shared_text, codex, crlf) in [
+            ("A\n\n", "Codex only.\n", false),
+            ("A\n\n", "# Codex\n- Codex only.\n", false),
+            ("A\n", "# Codex\n- Codex only.\n", false),
+            ("A\r\n", "# Codex\r\n- Codex only.\r\n", true),
+        ] {
+            let f = Fixture::new();
+            f.write(super::super::tests::SHARED_RULES, shared_text);
+            f.write(CODEX, &format!("{shared_text}{codex}"));
+            f.adopt_from_plan();
+            let before = f.setup.load().unwrap().unwrap().master.shared;
+            let eol = if crlf { "\r\n" } else { "\n" };
+            f.write(CLAUDE, &format!("{}- Use pnpm.{eol}", f.text(CLAUDE)));
+            assert!(share(&f).answered);
+            let after = f.setup.load().unwrap().unwrap().master.shared;
+            if crlf {
+                assert!(after.contains("- Use pnpm.\r\n\r\n"), "{after:?}");
+            }
+            let id = shared_lines(&f.setup.load().unwrap().unwrap())[0]
+                .id
+                .clone();
+            undo(&f, &id).unwrap();
+            assert_eq!(
+                f.setup.load().unwrap().unwrap().master.shared,
+                before,
+                "{shared_text:?} {codex:?}"
+            );
+        }
     }
 
     /// A shared line is put with the shared rules, ahead of the headings the
