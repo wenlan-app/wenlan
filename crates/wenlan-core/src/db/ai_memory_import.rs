@@ -14,8 +14,12 @@ use super::MemoryDB;
 use crate::ai_memory_import::{ImportCounts, MemoryTool};
 use crate::WenlanError;
 
-/// Where following is recorded while it is on. Unset, nothing is followed.
+/// Where following is recorded: the [`AiMemoryImport`] record while it is
+/// on, a [`TurnedOff`] note once the person turned it off. Unset, nobody has
+/// decided yet (see [`Following`]).
 const FOLLOW_KEY: &str = "ai_memory_import_v1";
+/// Set once the person was told that following brought something in.
+const TOLD_KEY: &str = "ai_memory_told_v1";
 /// The ledger's source id in `source_sync_state`.
 pub(super) const LEDGER: &str = "ai-memory";
 
@@ -45,6 +49,24 @@ pub struct AiMemoryImport {
     /// read until the person follows that tool again.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub stopped: Vec<String>,
+}
+
+/// What [`FOLLOW_KEY`] holds once the person turned following off.
+#[derive(serde::Serialize)]
+struct TurnedOff {
+    /// When the person turned it off.
+    off_at: i64,
+}
+
+/// Whether what AI tools remember is followed, and who decided.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Following {
+    /// Nobody decided: it starts by itself once background AI is ready and
+    /// a tool keeps memories here (UX-MEM-9).
+    Undecided,
+    On(AiMemoryImport),
+    /// The person turned it off: it never restarts by itself.
+    Off,
 }
 
 /// What became of one tool memory.
@@ -157,12 +179,66 @@ impl MemoryDB {
             .is_some())
     }
 
-    /// Following, if the person turned it on.
+    /// Following, while it is on.
     pub async fn ai_memory_import(&self) -> Result<Option<AiMemoryImport>, WenlanError> {
-        Ok(self
-            .get_app_metadata(FOLLOW_KEY)
-            .await?
-            .and_then(|value| serde_json::from_str(&value).ok()))
+        Ok(match self.ai_memory_following().await? {
+            Following::On(record) => Some(record),
+            Following::Undecided | Following::Off => None,
+        })
+    }
+
+    /// Whether following is on, the person turned it off, or nobody decided.
+    /// A record this version cannot read counts as off: nothing starts by
+    /// itself over it.
+    pub async fn ai_memory_following(&self) -> Result<Following, WenlanError> {
+        Ok(match self.get_app_metadata(FOLLOW_KEY).await? {
+            None => Following::Undecided,
+            Some(value) => {
+                serde_json::from_str::<AiMemoryImport>(&value).map_or(Following::Off, Following::On)
+            }
+        })
+    }
+
+    /// Start following by itself (UX-MEM-9): records `record` only while
+    /// nobody has decided, in one step, so a person turning it off at the
+    /// same moment is never overruled. Returns whether it started.
+    pub async fn start_ai_memory_import_if_undecided(
+        &self,
+        record: &AiMemoryImport,
+    ) -> Result<bool, WenlanError> {
+        let value = serde_json::to_string(record)
+            .map_err(|e| WenlanError::Generic(format!("ai memory import record: {e}")))?;
+        self.insert_app_metadata_if_absent(FOLLOW_KEY, &value).await
+    }
+
+    /// Whether the person was told that following brought something in.
+    pub async fn ai_memory_told(&self) -> Result<bool, WenlanError> {
+        Ok(self.get_app_metadata(TOLD_KEY).await?.is_some())
+    }
+
+    /// Mark the person as told, at `at`. Returns whether this call is the
+    /// one that marked it: only that surface tells them, the others stay
+    /// quiet.
+    pub async fn claim_ai_memory_told(&self, at: i64) -> Result<bool, WenlanError> {
+        self.insert_app_metadata_if_absent(TOLD_KEY, &at.to_string())
+            .await
+    }
+
+    async fn insert_app_metadata_if_absent(
+        &self,
+        key: &str,
+        value: &str,
+    ) -> Result<bool, WenlanError> {
+        let conn = self.conn.lock().await;
+        let changed = conn
+            .execute(
+                "INSERT INTO app_metadata (key, value) VALUES (?1, ?2)
+                 ON CONFLICT(key) DO NOTHING",
+                libsql::params![key, value],
+            )
+            .await
+            .map_err(db_err("ai memory metadata insert"))?;
+        Ok(changed > 0)
     }
 
     /// Record following and what its latest pass did.
@@ -293,26 +369,31 @@ impl MemoryDB {
         self.delete_sync_state(LEDGER, key).await
     }
 
-    /// Stop following: every point it wrote is forgotten, except one the
-    /// person has edited since (theirs now), and the ledger is cleared, so
-    /// turning it on again starts over. Only the rows of points the person
-    /// edited, forgot or removed stay, so turning it on again neither writes
-    /// those memories again nor lets the tool's old note hold the person's
-    /// own edit. Returns the record, or `None` when following was off.
+    /// Turn following off: every point it wrote is forgotten, except one
+    /// the person has edited since (theirs now), and the ledger is cleared,
+    /// so turning it on again starts over. Only the rows of points the
+    /// person edited, forgot or removed stay, so turning it on again neither
+    /// writes those memories again nor lets the tool's old note hold the
+    /// person's own edit. That the person turned it off is remembered, also
+    /// when it had not started yet: it never starts by itself after
+    /// (UX-MEM-9). Returns the record, or `None` when following was not on.
     pub async fn undo_ai_memory_import(&self) -> Result<Option<AiMemoryImport>, WenlanError> {
-        let Some(pass) = self.ai_memory_import().await? else {
-            return Ok(None);
-        };
-        let ledger = self.ai_memory_ledger().await?;
-        self.take_back_and_clear(&ledger).await?;
-        let conn = self.conn.lock().await;
-        conn.execute(
-            "DELETE FROM app_metadata WHERE key = ?1",
-            libsql::params![FOLLOW_KEY],
-        )
-        .await
-        .map_err(db_err("ai memory import undo record"))?;
-        Ok(Some(pass))
+        let was = self.ai_memory_following().await?;
+        if let Following::On(_) = &was {
+            let ledger = self.ai_memory_ledger().await?;
+            self.take_back_and_clear(&ledger).await?;
+        }
+        if was != Following::Off {
+            let off = serde_json::to_string(&TurnedOff {
+                off_at: chrono::Utc::now().timestamp(),
+            })
+            .map_err(|e| WenlanError::Generic(format!("ai memory import off: {e}")))?;
+            self.set_app_metadata(FOLLOW_KEY, &off).await?;
+        }
+        Ok(match was {
+            Following::On(pass) => Some(pass),
+            Following::Undecided | Following::Off => None,
+        })
     }
 
     /// While following is off, take back whatever a pass still running

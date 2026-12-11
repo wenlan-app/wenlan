@@ -2477,6 +2477,15 @@ impl WenlanClient {
         .await
     }
 
+    /// `POST /api/import/ai-memory/told`: asks whether this window is the
+    /// surface that tells the person, once, that following brought
+    /// something in; the notice comes back only to the call that marks it.
+    pub async fn tell_ai_memory_import(
+        &self,
+    ) -> Result<wenlan_types::ai_memory_import::AiMemoryTold, String> {
+        self.post_json("/api/import/ai-memory/told", &()).await
+    }
+
     /// `POST /api/import/ai-memory/follow-tool`: the person follows a tool
     /// they stopped following again.
     pub async fn follow_ai_memory_tool(

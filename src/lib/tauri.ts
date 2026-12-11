@@ -2855,6 +2855,23 @@ export interface AiMemoryStatus {
   problem?: string;
   /** The tools are being read now (or right after the read already running). */
   reading?: boolean;
+  /** The person turned it off: it stays off until they turn it on again.
+   *  With `import` null and this unset nobody decided, and it starts by
+   *  itself once background AI is ready and a tool keeps memories here. */
+  off?: boolean;
+  /** What the person has not been told yet about what came in by itself. */
+  notice?: AiMemoryNotice | null;
+}
+
+/** What the person is told once after following brought something in. */
+export interface AiMemoryNotice {
+  memories: number;
+  /** The tools they came from, as named to the person. */
+  tools: string[];
+  /** More are waiting to be read, or being read now. */
+  more?: boolean;
+  text: string;
+  how: string;
 }
 
 /** What AI tools remember on this computer, and following, if it is on. */
@@ -2862,7 +2879,14 @@ export async function getAiMemoryImport(): Promise<AiMemoryStatus> {
   return invoke("get_ai_memory_import");
 }
 
-/** Turn following AI tools' memory on; a pass runs now. */
+/** Asks whether this window is the one that tells the person, once, what
+ *  came in by itself: the notice comes back to one asker only. */
+export async function tellAiMemoryImport(): Promise<{ notice: AiMemoryNotice | null }> {
+  return invoke("tell_ai_memory_import");
+}
+
+/** Turn following AI tools' memory on again (it is on by itself until the
+ *  person turns it off); a pass runs now. */
 export async function startAiMemoryImport(): Promise<AiMemoryFollow> {
   return invoke("start_ai_memory_import");
 }

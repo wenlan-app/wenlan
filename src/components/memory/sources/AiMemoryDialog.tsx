@@ -8,8 +8,8 @@ import SourceDialog from "./SourceDialog";
 import { aiToolName as toolName, followedAiTools } from "./aiMemoryFollowed";
 
 /** What your AI tools remember, in one place: the tools on this computer
- *  are followed one way once the person turns it on; tools whose memory lives
- *  in their cloud are pasted in once (the quick way). */
+ *  are followed one way, by itself, until the person turns it off; tools
+ *  whose memory lives in their cloud are pasted in once (the quick way). */
 export default function AiMemoryDialog({ onClose, onPaste }: {
   onClose: () => void;
   /** The quick way: copy a prompt into the AI, paste its answer back. */
@@ -53,6 +53,9 @@ export default function AiMemoryDialog({ onClose, onPaste }: {
 
   const found = status.data?.found ?? [];
   const following = status.data?.import != null;
+  // Off is only ever the person's; otherwise it is on by itself and may
+  // still wait for something to read or an AI to read it (UX-MEM-9).
+  const turnedOff = !following && status.data?.off === true;
   const busy = start.isPending || stop.isPending || undoTool.isPending || followTool.isPending;
   const stopped = status.data?.import?.stopped ?? [];
   const reading = status.data?.reading === true || start.isPending;
@@ -77,15 +80,24 @@ export default function AiMemoryDialog({ onClose, onPaste }: {
   return <SourceDialog title={t("sourceAccess.aiMemory")} onClose={onClose}>
     <section className="source-ai-memory" data-testid="ai-memory-here" ref={here}>
       <h3>{t("sourceAccess.aiMemoryHere")}</h3>
-      {status.isPending ? null : found.length === 0 ? <p>{t("sourceAccess.aiMemoryNone")}</p> : <>
-        <p>{found.map((f) => t("sourceAccess.aiMemoryToolCount", { tool: toolName(f.tool), count: f.memories })).join(t("sourceAccess.aiMemoryListJoin"))}</p>
-        <p>{t("sourceAccess.aiMemoryFollows")}</p>
-        {following
-          ? <div className="source-ai-memory-row"><span role="status">{t(start.isPending ? "sourceAccess.aiMemoryReading" : "sourceAccess.aiMemoryFollowing")}</span>
-            <button type="button" className="page-editor-action" disabled={busy} onClick={() => stop.mutate()}>{t("sourceAccess.aiMemoryStop")}</button></div>
-          : !status.data?.ready
-            ? <p>{t("sourceAccess.aiMemoryNoModel")}</p>
-            : <button type="button" className="page-editor-action" data-testid="ai-memory-start" disabled={busy} onClick={() => start.mutate()}>{t(start.isPending ? "sourceAccess.aiMemoryReading" : "sourceAccess.aiMemoryStart")}</button>}
+      {status.isPending ? null : <>
+        {found.length === 0 ? <p>{t("sourceAccess.aiMemoryNone")}</p> : <>
+          <p>{found.map((f) => t("sourceAccess.aiMemoryToolCount", { tool: toolName(f.tool), count: f.memories })).join(t("sourceAccess.aiMemoryListJoin"))}</p>
+          <p>{t("sourceAccess.aiMemoryFollows")}</p>
+        </>}
+        {/* One line for where it stands, with its one switch: Turn off while
+            it is on (also before the first read), Turn on once the person
+            turned it off and there is something to read with. */}
+        {turnedOff
+          ? found.length === 0 ? null
+            : !status.data?.ready ? <p>{t("sourceAccess.aiMemoryNoModel")}</p>
+            : <div className="source-ai-memory-row"><span role="status">{t(start.isPending ? "sourceAccess.aiMemoryReading" : "sourceAccess.aiMemoryOff")}</span>
+              <button type="button" className="page-editor-action" data-testid="ai-memory-start" disabled={busy} onClick={() => start.mutate()}>{t("sourceAccess.aiMemoryStart")}</button></div>
+          : <div className="source-ai-memory-row" data-testid="ai-memory-state"><span role="status">{t(following ? "sourceAccess.aiMemoryFollowing"
+              : found.length === 0 ? "sourceAccess.aiMemoryNothingYet"
+              : !status.data?.ready ? "sourceAccess.aiMemoryWaitingModel"
+              : "sourceAccess.aiMemoryNotReadYet")}</span>
+            <button type="button" className="page-editor-action" disabled={busy} onClick={() => stop.mutate()}>{t("sourceAccess.aiMemoryStop")}</button></div>}
         {/* Each tool's block spans the dialog, so every tool's button sits at
             the same right edge however long its line is. */}
         {following && followed.map((b) => <div key={b.tool} className="source-ai-memory-tool" data-testid="ai-memory-brought-in">

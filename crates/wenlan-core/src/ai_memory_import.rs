@@ -999,6 +999,68 @@ fn json_object<T: serde::de::DeserializeOwned>(raw: &str) -> Option<T> {
         .flatten()
 }
 
+/// Whether following starts by itself (UX-MEM-9): nobody has decided, the
+/// background AI is on and ready, and a tool keeps memories on this
+/// computer. A person who turned it off has decided: it never restarts by
+/// itself.
+pub fn starts_by_itself(undecided: bool, ready: bool, memories_here: usize) -> bool {
+    undecided && ready && memories_here > 0
+}
+
+/// How to take back what came in, or turn following off, from a terminal:
+/// the second line of the notice there and in an AI tool.
+pub const NOTICE_HOW: &str = "To take them back or turn this off, run `wenlan sources ai-memory`.";
+
+/// What the person is told once after following brought something in
+/// (UX-MEM-9). `brought_in` is what is in Wenlan now from each tool still
+/// followed, by the tool's name; `more` says more are waiting or being read.
+/// `None` when nothing came in: then nothing is said.
+pub fn first_notice(
+    brought_in: &[(String, usize)],
+    more: bool,
+) -> Option<wenlan_types::ai_memory_import::AiMemoryNotice> {
+    let from: Vec<&(String, usize)> = brought_in.iter().filter(|(_, n)| *n > 0).collect();
+    let memories: usize = from.iter().map(|(_, n)| n).sum();
+    if memories == 0 {
+        return None;
+    }
+    let tools: Vec<String> = from
+        .iter()
+        .map(|(tool, _)| {
+            MemoryTool::from_name(tool)
+                .map_or_else(|| tool.clone(), |known| known.display_name().to_string())
+        })
+        .collect();
+    let named = match tools.as_slice() {
+        [one] => one.clone(),
+        [first, second] => format!("{first} and {second}"),
+        many => format!(
+            "{}, and {}",
+            many[..many.len() - 1].join(", "),
+            many[many.len() - 1]
+        ),
+    };
+    let came = if memories == 1 {
+        "1 memory came in".to_string()
+    } else {
+        format!("{memories} memories came in")
+    };
+    let reading = if more {
+        ", and more are being read"
+    } else {
+        ""
+    };
+    Some(wenlan_types::ai_memory_import::AiMemoryNotice {
+        memories,
+        tools,
+        more,
+        text: format!(
+            "Wenlan now shares what your AI tools remember. {came} from {named}{reading}. Every AI tool you use can now use them. Passwords stay out. Nothing is shared with a team."
+        ),
+        how: NOTICE_HOW.into(),
+    })
+}
+
 /// How an import ended; shared with the app.
 pub use wenlan_types::ai_memory_import::ImportCounts;
 

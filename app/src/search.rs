@@ -7174,6 +7174,16 @@ pub async fn undo_ai_memory_tool(
     client.undo_ai_memory_tool(&tool).await
 }
 
+/// Asks whether this window tells the person, once, that following
+/// brought something in (the daemon gives the notice to one asker only).
+#[tauri::command]
+pub async fn tell_ai_memory_import(
+    state: tauri::State<'_, State>,
+) -> Result<wenlan_types::ai_memory_import::AiMemoryTold, String> {
+    let client = { state.read().await.client.clone() };
+    client.tell_ai_memory_import().await
+}
+
 /// The person follows an AI tool they stopped following again.
 #[tauri::command]
 pub async fn follow_ai_memory_tool(

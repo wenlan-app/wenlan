@@ -1639,6 +1639,7 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
   stop_ai_memory_import: () => post("/api/import/ai-memory/undo", {}, AS_PERSON),
   undo_ai_memory_tool: (a) => post("/api/import/ai-memory/undo-tool", { tool: a.tool }, AS_PERSON),
   follow_ai_memory_tool: (a) => post("/api/import/ai-memory/follow-tool", { tool: a.tool }, AS_PERSON),
+  tell_ai_memory_import: () => post("/api/import/ai-memory/told", {}),
   answer_thing_map_proposal: (a) => post(`/api/things/${enc(String(a?.id ?? ""))}/map/ops`, {
     expected_revision: Number(a?.revision ?? 0),
     ops: [{ op: a?.accept ? "accept" : "reject", proposal_id: String(a?.proposalId ?? "") }],
