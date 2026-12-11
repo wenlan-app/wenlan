@@ -327,12 +327,14 @@ fn send(
         connected,
     } = plan_for_holders(setup, &mut store, card, &name, Some(tool), &render)?;
     // Each tool keeps its own blank lines after the front matter, so an edit
-    // of only those in the tool's own copy is taken with nothing sent. Any
-    // other edit that would reach no tool stays a question: taking it would
-    // leave nothing to undo.
+    // of only those in the tool's own copy is taken with nothing sent. So is
+    // an edit every other tool that holds the skill already has: only
+    // Wenlan's copy is behind. Any other edit that would reach no tool stays
+    // a question: taking it would leave nothing to undo.
     ensure!(
         !tools.is_empty()
-            || crate::rulesync_routes::skill_files_equal_ignoring_blank_lines(&earlier, &after),
+            || crate::rulesync_routes::skill_files_equal_ignoring_blank_lines(&earlier, &after)
+            || others_already_have(setup, &connected, tool, &name, &after),
         "the edit would reach no other tool"
     );
     // The tools without the skill are not asked about it either.
@@ -368,6 +370,40 @@ fn send(
         }
         _ => Vec::new(),
     })
+}
+
+/// Every connected tool other than `own` that holds `name` already has
+/// `after` in its folder (each keeping its own blank lines), and there is at
+/// least one such tool. File modes are not compared here: a holder whose
+/// copy differs in what can run is refused earlier, by the plan's checks.
+fn others_already_have(
+    setup: &Setup,
+    connected: &BTreeSet<SavedSkillTool>,
+    own: SavedSkillTool,
+    name: &str,
+    after: &BTreeMap<PathBuf, Vec<u8>>,
+) -> bool {
+    let mut holders = 0;
+    for target in rulesync_personal::PERSONAL_TARGETS
+        .iter()
+        .filter(|target| target.tool != own && connected.contains(&target.tool))
+    {
+        for root in target.skill_roots() {
+            let folder = setup.home.join(root).join(name);
+            if !folder.join("SKILL.md").is_file() {
+                continue;
+            }
+            let found: BTreeMap<PathBuf, Vec<u8>> = after
+                .keys()
+                .filter_map(|path| Some((path.clone(), std::fs::read(folder.join(path)).ok()?)))
+                .collect();
+            if !crate::rulesync_routes::skill_files_equal_ignoring_blank_lines(after, &found) {
+                return false;
+            }
+            holders += 1;
+        }
+    }
+    holders > 0
 }
 
 struct Planned {
