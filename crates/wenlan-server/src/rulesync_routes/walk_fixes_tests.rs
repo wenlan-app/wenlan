@@ -274,3 +274,20 @@ fn an_undelivered_line_is_logged_once_per_state() {
     assert!(super::newly_undelivered(&[], &[]).is_empty());
     assert_eq!(super::newly_undelivered(&line, &codes).len(), 1);
 }
+
+/// A Bring in that imported settings and left skill paths in place says so
+/// in sentences that end with one period each.
+#[test]
+fn ux_skill_56_the_bring_in_message_never_doubles_a_period() {
+    let mut message = "Adopted the local tool setup".to_owned();
+    super::add_sentence(&mut message, "Imported 2 personal settings.");
+    super::add_sentence(
+        &mut message,
+        "Skill paths marked unmanaged in the plan stayed in place.",
+    );
+    assert_eq!(
+        message,
+        "Adopted the local tool setup. Imported 2 personal settings. Skill paths marked unmanaged in the plan stayed in place."
+    );
+    assert!(!message.contains(".."));
+}

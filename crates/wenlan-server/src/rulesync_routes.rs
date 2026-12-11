@@ -1165,6 +1165,17 @@ pub(crate) fn tool_for_path(path: &Path) -> Option<&'static PersonalTarget> {
         .map(|(_, target)| target)
 }
 
+/// Add one sentence to a report's message: the sentence before it ends with
+/// one period, whether or not it had its own ("settings.." never shows).
+fn add_sentence(message: &mut String, sentence: &str) {
+    let kept = message.trim_end().trim_end_matches('.').len();
+    message.truncate(kept);
+    if !message.is_empty() {
+        message.push_str(". ");
+    }
+    message.push_str(sentence);
+}
+
 fn adoption_with_settings_token(adoption: &str, settings: &str) -> Result<String> {
     fingerprint(&(adoption, settings))
 }
@@ -4456,10 +4467,13 @@ impl Setup {
             }
         }
         if setting_count != 0 {
-            result.message.push_str(&format!(
-                ". Imported {setting_count} personal setting{}.",
-                if setting_count == 1 { "" } else { "s" }
-            ));
+            add_sentence(
+                &mut result.message,
+                &format!(
+                    "Imported {setting_count} personal setting{}.",
+                    if setting_count == 1 { "" } else { "s" }
+                ),
+            );
         }
         let before_extension = manifest.clone();
         if let Some(master) = extension {
@@ -4532,13 +4546,15 @@ impl Setup {
         }
         self.save(&manifest)?;
         if skipped_skills {
-            result
-                .message
-                .push_str(". Skill paths marked unmanaged in the plan stayed in place.");
+            add_sentence(
+                &mut result.message,
+                "Skill paths marked unmanaged in the plan stayed in place.",
+            );
         }
         if skipped_personal_files {
-            result.message.push_str(
-                " The command and subagent paths marked unmanaged in the plan stayed in place.",
+            add_sentence(
+                &mut result.message,
+                "The command and subagent paths marked unmanaged in the plan stayed in place.",
             );
         }
         append_credential_notes(&mut result, &adoption.credentials);
