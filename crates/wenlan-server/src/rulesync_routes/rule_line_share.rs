@@ -341,8 +341,8 @@ fn remove_lines(text: &str, lines: &[String]) -> Option<String> {
 /// blank line the person wrote stays.
 fn without_lines(text: &str, shared: &Shared) -> Option<String> {
     let mut next = remove_lines(text, &shared.lines)?;
-    if shared.set_off {
-        let body = next.strip_suffix('\n')?;
+    // Text left with no final newline has no blank line of Wenlan's to take.
+    if let Some(body) = next.strip_suffix('\n').filter(|_| shared.set_off) {
         let body = body.strip_suffix('\r').unwrap_or(body);
         let at = body.rfind('\n').map_or(0, |at| at + 1);
         if body[at..].trim().is_empty() {
