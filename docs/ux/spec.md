@@ -2215,7 +2215,7 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   `ux_skill_share_4_a_skill_offer_names_the_received_version_and_screens_first`,
   `ux_skill_share_4_a_stale_skill_offer_carries_the_team_copy_now`,
   `ux_skill_share_4_a_member_key_offers_a_skill_change_and_the_owner_accepts`,
-  `only_the_offer_paths_open_to_a_member_key`,
+  `only_the_offer_and_decision_paths_open_to_a_member_key`,
   `ux_skill_share_4_team_skills_offer_goes_as_the_person_or_their_ai_tool`,
   `ux_skill_share_4_received_lists_own_skill_offers`, and the
   `ux_skill_share_4` tests in `team_skill_offer_tool_tests.rs`.

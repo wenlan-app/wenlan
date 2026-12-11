@@ -1505,10 +1505,6 @@ pub struct TeamRulesEverywhereAnswer {
     pub tool_sync_off: bool,
 }
 
-/// The fixed refusals of choosing a team on this computer (`--team`), of
-/// an offer on the team's own host, and of an offer the team server did not
-/// take. They name no team, address or text,
-/// so an AI tool may be told them as they are.
 /// The team server's plain refusals of an admin's review of offered
 /// changes. An admin's own Wenlan passes on only these words; anything else
 /// a team server says is logged and replaced by one of them.
@@ -1540,6 +1536,10 @@ pub mod team_review {
     }
 }
 
+/// The fixed refusals of choosing a team on this computer (`--team`), of
+/// an offer on the team's own host, and of an offer the team server did not
+/// take. They name no team, address or text,
+/// so an AI tool may be told them as they are.
 pub mod team_choice {
     pub const ON_NO_TEAM: &str =
         "This computer is on no team. Join one with: wenlan team join <INVITE LINK>";
