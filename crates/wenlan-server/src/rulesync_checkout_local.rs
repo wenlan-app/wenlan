@@ -1423,7 +1423,11 @@ pub(crate) mod tests {
         // files, not in a checkout.
         assert!(!content.contains("## Team rules"), "{content}");
         assert!(content.contains("## Project rules"), "{content}");
-        assert!(content.contains("Rules are listed from broadest to most specific"));
+        assert!(
+            content.contains("My own rules win when they disagree with these."),
+            "{content}"
+        );
+        assert!(!content.contains("follow the later one"), "{content}");
         assert_eq!(fs::read(f.repo.join(".gitignore")).ok(), before);
         let exclude =
             fs::read_to_string(git_common_dir(&f.repo).unwrap().join("info/exclude")).unwrap();
@@ -1438,6 +1442,30 @@ pub(crate) mod tests {
             .unwrap()
             .stdout
             .is_empty());
+
+        // Files an older release wrote, where the team's project rules won,
+        // are rewritten quietly as Wenlan's own: no review, no proposal.
+        const OLDER: &str =
+            "Rules are listed from broadest to most specific. When two disagree, follow the later one.";
+        const NOW: &str = "My own rules win when they disagree with these.";
+        let codex = f.repo.join(".codex/config.toml");
+        let claude = f.repo.join("CLAUDE.local.md");
+        for path in [&claude, &codex] {
+            let older = fs::read_to_string(path).unwrap().replace(NOW, OLDER);
+            fs::write(path, older).unwrap();
+        }
+        for record in [&mut f.claude, &mut f.codex] {
+            *record = record.as_deref().map(|text| text.replace(NOW, OLDER));
+        }
+        let report = f.run();
+        assert!(report.blocked.is_empty(), "{report:?}");
+        assert_eq!(report.written.len(), 2, "{report:?}");
+        for path in [&claude, &codex] {
+            let now = fs::read_to_string(path).unwrap();
+            assert!(now.contains(NOW) && !now.contains(OLDER), "{now}");
+        }
+        assert_eq!(f.pending_team_count(), 0);
+        assert!(f.receipts.is_empty());
     }
 
     #[test]

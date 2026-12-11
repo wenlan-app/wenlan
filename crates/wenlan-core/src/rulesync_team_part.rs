@@ -10,12 +10,26 @@
 //! told apart from the person's own text, so that file is refused and left
 //! as it is; the part is never read back as the person's own rules.
 
-/// Which rules win when a team rule and one of the person's own disagree.
-/// The maintainer's call is pending; this is the recommended option (the
-/// person's own rules win). It is the one place to change that: the team
-/// part sits after the person's own text either way, and this sentence
-/// tells the AI tool which to follow.
-pub const TEAM_RULES_LAYERING: &str = "My own rules above win when they disagree with these.";
+/// Which rules win when a team's rule and one of the person's own disagree,
+/// in words for the AI tool. The maintainer's call (2026-12-09): a member's
+/// own line wins over every team rule the team does not lock. Nothing is
+/// locked yet; a locked part will be its own section written after all of
+/// these, saying that its rules win.
+macro_rules! own_rules_win {
+    ($($place:literal)?) => {
+        concat!("My own rules", $(" ", $place,)? " win when they disagree with these.")
+    };
+}
+
+/// The sentence for a team part in the person's own tool rule files,
+/// where their own rules sit above it. It is also how an older part is
+/// found, so it stays as written.
+pub const TEAM_RULES_LAYERING: &str = own_rules_win!("above");
+
+/// The sentence for a team's project section in a checkout: the
+/// person's own rules come first there too, but some are in another file
+/// (their own tool rule file), so this says no place.
+pub const TEAM_RULES_LOSE_TO_OWN: &str = own_rules_win!();
 
 /// Every team section starts with this heading, then the team's name.
 pub const TEAM_PART_HEADING: &str = "## Team rules for ";

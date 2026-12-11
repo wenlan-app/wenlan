@@ -8,9 +8,7 @@ use crate::rulesync_apply::{FileRoot, Snapshot};
 use crate::rulesync_shared_answers::{self, Answer, Answers, Waiting};
 use anyhow::{bail, ensure, Context, Result};
 use serde::{Deserialize, Serialize};
-use wenlan_core::rulesync_personal::{
-    fingerprint, line_changes, write_named_root_rule, RULE_PRECEDENCE,
-};
+use wenlan_core::rulesync_personal::{fingerprint, line_changes, write_named_root_rule};
 use wenlan_core::rulesync_team::{self, TeamRuleLayer};
 use wenlan_core::skill_grow::tool_file_text;
 
@@ -43,12 +41,15 @@ pub(crate) fn stage(input: &Path, prefix: &str, layers: &[TeamRuleLayer]) -> Res
     Ok(())
 }
 
+/// One team layer as its section of a checkout's rules, written after the
+/// person's own rules and saying that those win (UX-SKILL-9).
 pub(crate) fn format_layer(prefix: &str, layer: &TeamRuleLayer) -> Result<String> {
     let key = key(layer)?;
     let (name, date, body) = layer_text(layer, &layer.synced_at);
     Ok(format!(
-        "{START}{key} {} -->\n## {prefix} rules for {name}\n\nLast synced {date}. {RULE_PRECEDENCE}\n\n{body}\n{END}\n",
-        layer.revision
+        "{START}{key} {} -->\n## {prefix} rules for {name}\n\nLast synced {date}. {wins}\n\n{body}\n{END}\n",
+        layer.revision,
+        wins = wenlan_core::rulesync_team_part::TEAM_RULES_LOSE_TO_OWN,
     ))
 }
 
@@ -636,14 +637,32 @@ pub(crate) mod tests {
             .to_owned()
     }
 
+    /// A member's own rule wins over a team's section in a checkout, as it
+    /// does over the team-wide part of their own tool files.
     #[test]
-    fn rulesync_shared_section_uses_current_precedence() {
+    fn rulesync_shared_section_says_the_members_own_rules_win() {
         let scratch = tempfile::tempdir().unwrap();
         let (settings, _, _) = hosted_fixture(scratch.path());
-        for layer in rulesync_team::load_layers(&settings).unwrap() {
+        let project = rulesync_team::load_project_layers(&settings).unwrap();
+        assert!(!project.is_empty());
+        for layer in rulesync_team::load_layers(&settings)
+            .unwrap()
+            .into_iter()
+            .chain(project)
+        {
             let section = render_fixture_section(&layer);
-            assert!(section.contains(RULE_PRECEDENCE));
-            assert!(!section.contains(wenlan_core::rulesync_personal::LEGACY_RULE_PRECEDENCE));
+            let heading = section.lines().nth(3).unwrap();
+            assert!(
+                heading.starts_with("Last synced ")
+                    && heading.ends_with(". My own rules win when they disagree with these."),
+                "{section}"
+            );
+            for older in [
+                wenlan_core::rulesync_personal::RULE_PRECEDENCE,
+                wenlan_core::rulesync_personal::LEGACY_RULE_PRECEDENCE,
+            ] {
+                assert!(!section.contains(older), "{section}");
+            }
         }
     }
 
