@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import SourcesSection from "../SourcesSection";
 import * as tauri from "../../../../lib/tauri";
@@ -19,6 +19,7 @@ describe("SourcesSection", () => {
     vi.mocked(tauri.getKnowledgePath).mockResolvedValue(
       "/Users/test/Wenlan/knowledge",
     );
+    vi.mocked(tauri.getAiMemoryImport).mockResolvedValue({ found: [], ready: true, import: null });
   });
 
   it("shows a single-file source as File with a singular count", async () => {
@@ -172,5 +173,85 @@ describe("SourcesSection", () => {
     fireEvent.click(screen.getByRole("button",{name:"Finish disconnect"}));
     expect(await screen.findByText(/previous disconnect was interrupted/)).toBeInTheDocument();
     expect(tauri.getZoteroDisconnectPreview).toHaveBeenCalledWith("pending");
+  });
+
+  describe("What AI remembers row", () => {
+    const counts = { read: 0, sensitive: 0, not_knowledge: 0, already: 0, added: 0, conflicts: 0, undecided: 0, updated: 0, removed: 0, waiting: 0 };
+    function status(over: { brought_in?: { tool: string; memories: number }[]; stopped?: string[]; reading?: boolean; on?: boolean } = {}): tauri.AiMemoryStatus {
+      const { brought_in = [{ tool: "claude-code", memories: 12 }, { tool: "codex", memories: 2 }], stopped = [], reading, on = true } = over;
+      return {
+        found: [{ tool: "claude-code", memories: 120 }, { tool: "codex", memories: 40 }],
+        ready: true,
+        import: on ? { at: 1, last_at: 2, counts, by_tool: [{ tool: "claude-code", memories: 120 }, { tool: "codex", memories: 40 }], brought_in, stopped } : null,
+        ...(reading ? { reading } : {}),
+      };
+    }
+    const folder: tauri.RegisteredSource = { id: "d1", source_type: "directory", path: "/docs/notes", status: "Active", last_sync: 1712700000, file_count: 1, memory_count: 2 };
+
+    it("UX-MEM-9 shows a row for What AI remembers while following, naming the tools and what came in", async () => {
+      vi.mocked(tauri.listRegisteredSources).mockResolvedValue([folder]);
+      vi.mocked(tauri.getAiMemoryImport).mockResolvedValue(status());
+      render(<SourcesSection />, { wrapper });
+      const row = await screen.findByTestId("sources-ai-memory-row");
+      expect(row).toHaveTextContent("What AI remembers");
+      expect(row).toHaveTextContent("Claude Code, Codex · 14 memories brought in");
+      expect(screen.getByText("notes")).toBeInTheDocument();
+      // "Add source…" still offers it as before.
+      expect(screen.getByRole("button", { name: "Add source…" })).toBeInTheDocument();
+    });
+
+    it("UX-MEM-9 the row says reading… while a read runs, and leaves out a stopped tool and its count", async () => {
+      vi.mocked(tauri.listRegisteredSources).mockResolvedValue([folder]);
+      vi.mocked(tauri.getAiMemoryImport).mockResolvedValueOnce(status({ reading: true }))
+        .mockResolvedValue(status({ brought_in: [{ tool: "claude-code", memories: 1 }], stopped: ["codex"] }));
+      const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      render(<QueryClientProvider client={qc}><SourcesSection /></QueryClientProvider>);
+      expect(await screen.findByText("Claude Code, Codex · reading…")).toBeInTheDocument();
+      await qc.invalidateQueries({ queryKey: ["aiMemoryImport"] });
+      expect(await screen.findByText("Claude Code · 1 memory brought in")).toBeInTheDocument();
+      expect(screen.getByTestId("sources-ai-memory-row")).not.toHaveTextContent("Codex");
+    });
+
+    it("UX-MEM-9 shows no row when following is off or every tool is stopped", async () => {
+      vi.mocked(tauri.listRegisteredSources).mockResolvedValue([folder]);
+      vi.mocked(tauri.getAiMemoryImport).mockClear().mockResolvedValue(status({ on: false }));
+      const { unmount } = render(<SourcesSection />, { wrapper });
+      expect(await screen.findByText("notes")).toBeInTheDocument();
+      await waitFor(() => expect(tauri.getAiMemoryImport).toHaveBeenCalled());
+      await act(() => new Promise((done) => setTimeout(done, 20)));
+      expect(screen.queryByTestId("sources-ai-memory-row")).not.toBeInTheDocument();
+      unmount();
+
+      vi.mocked(tauri.getAiMemoryImport).mockClear().mockResolvedValue(status({ brought_in: [], stopped: ["claude-code", "codex"] }));
+      render(<SourcesSection />, { wrapper });
+      expect(await screen.findByText("notes")).toBeInTheDocument();
+      await waitFor(() => expect(tauri.getAiMemoryImport).toHaveBeenCalled());
+      await act(() => new Promise((done) => setTimeout(done, 20)));
+      expect(screen.queryByTestId("sources-ai-memory-row")).not.toBeInTheDocument();
+    });
+
+    it("UX-MEM-9 with only AI tools followed, the row replaces the empty state", async () => {
+      vi.mocked(tauri.listRegisteredSources).mockResolvedValue([]);
+      vi.mocked(tauri.getAiMemoryImport).mockResolvedValue(status());
+      render(<SourcesSection />, { wrapper });
+      expect(await screen.findByTestId("sources-ai-memory-row")).toBeInTheDocument();
+      expect(screen.queryByText("No sources yet")).not.toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Add source…" })).toBeInTheDocument();
+    });
+
+    it("UX-MEM-9 its one button opens the What AI remembers dialog, whose counts match the row", async () => {
+      vi.mocked(tauri.listRegisteredSources).mockResolvedValue([folder]);
+      vi.mocked(tauri.getAiMemoryImport).mockResolvedValue(status());
+      render(<SourcesSection />, { wrapper });
+      const row = await screen.findByTestId("sources-ai-memory-row");
+      // The row holds one control; Undo, Follow again and Stop live in the dialog.
+      expect(within(row).getAllByRole("button")).toHaveLength(1);
+      expect(within(row).queryByRole("button", { name: /Undo|Follow again|Stop/ })).not.toBeInTheDocument();
+      fireEvent.click(within(row).getByRole("button", { name: "Open What AI remembers" }));
+      const dialog = await screen.findByRole("dialog");
+      expect(within(dialog).getByText("Claude Code: 12 brought in")).toBeInTheDocument();
+      expect(within(dialog).getByText("Codex: 2 brought in")).toBeInTheDocument();
+      expect(within(dialog).getByRole("button", { name: "Undo and stop following Codex" })).toBeInTheDocument();
+    });
   });
 });
