@@ -139,6 +139,21 @@ class CopySafetyTest(unittest.TestCase):
                 s.guard(os.path.join(home, ".claude", "skills", "new"))
             self.assertTrue(s.guard(os.path.join(home, ".claude", "AGENTS.md")))
 
+    def test_settings_pointing_at_real_folders_are_dropped(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            real, copy, home = self.make(tmp)
+            saved = dict(os.environ)
+            try:
+                os.environ["XDG_CONFIG_HOME"] = real
+                os.environ["COPILOT_HOME"] = real
+                s = pc.Setup(os.path.join(copy, "scratch.env"))
+            finally:
+                os.environ.clear()
+                os.environ.update(saved)
+            self.assertNotIn("XDG_CONFIG_HOME", s.env)
+            self.assertNotIn("COPILOT_HOME", s.env)
+            self.assertEqual(s.env["HOME"], home)
+
     def test_run_tries_nothing_while_links_lead_out(self):
         with tempfile.TemporaryDirectory() as tmp:
             real, copy, home = self.make(tmp)

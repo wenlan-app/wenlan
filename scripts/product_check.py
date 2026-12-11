@@ -65,6 +65,11 @@ LINES = [
 
 PROBE = "pc-probe"
 
+# Settings that send AI tools' folders somewhere other than HOME. Left set, a
+# scratch run would read and write the real folders they name.
+OUTSIDE_HOME_VARS = ("XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME",
+                     "COPILOT_HOME", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "GEMINI_HOME", "CURSOR_HOME")
+
 
 class Setup(object):
     """One scratch setup: the env from its scratch.env, and the CLI."""
@@ -72,7 +77,7 @@ class Setup(object):
     def __init__(self, env_file):
         self.env = dict(os.environ)
         for k in list(self.env):
-            if k.startswith("WENLAN_"):
+            if k.startswith("WENLAN_") or k in OUTSIDE_HOME_VARS:
                 del self.env[k]
         with open(env_file) as f:
             for line in f:
@@ -447,10 +452,15 @@ def contain(args):
             if not os.path.exists(real):
                 print("removed a link to a missing place: %s" % os.path.relpath(link, home))
                 continue
-            size = os.path.getsize(real) if os.path.isfile(real) else sum(
-                os.path.getsize(os.path.join(d, f)) for d, _, fs in os.walk(real) for f in fs
-                if not os.path.islink(os.path.join(d, f)))
-            done += size
+            if os.path.isfile(real):
+                done += os.path.getsize(real)
+            else:
+                for d, _, fs in os.walk(real):
+                    for f in fs:
+                        if not os.path.islink(os.path.join(d, f)):
+                            done += os.path.getsize(os.path.join(d, f))
+                    if done > budget:  # stop walking a huge folder early
+                        break
             if done > budget:
                 print("too much behind links to copy (over %d MB): %s" % (args.max_mb, os.path.relpath(link, home)))
                 return 1

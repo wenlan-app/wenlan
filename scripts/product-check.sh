@@ -33,6 +33,10 @@
 set -euo pipefail
 
 REPO="$(cd "$(dirname "$0")/.." && pwd -P)"
+# Settings that send AI tools' folders somewhere other than HOME: left set, the
+# scratch setups would read and write the real folders they name.
+unset XDG_CONFIG_HOME XDG_DATA_HOME XDG_STATE_HOME XDG_CACHE_HOME COPILOT_HOME \
+  CLAUDE_CONFIG_DIR CODEX_HOME GEMINI_HOME CURSOR_HOME
 FRESH=0; YOURS=0; BIN=""; OUT=""; EMBED=""; PUBLISH=0; SHA=""
 while (($#)); do
   case "$1" in
@@ -151,8 +155,13 @@ if ((PUBLISH)); then
   # The person's own library, through the real daemon: no scratch env here. The page is
   # found by its exact title in the wenlan-app Space and replaced in place, so there is
   # only ever one, and no other page can be replaced by a near match.
-  page_id="$(cd "$HOME" && "$BIN/wenlan" pages "Nightly product check" --resolve-id 2>/dev/null || true)"
-  if [[ -z $page_id ]]; then
+  lookup_err="$OUT/page-lookup.err"
+  lookup_rc=0
+  page_id="$(cd "$HOME" && "$BIN/wenlan" pages "Nightly product check" --resolve-id 2>"$lookup_err")" || lookup_rc=$?
+  if [[ $lookup_rc -ne 0 ]]; then
+    set --
+    log "the Wenlan page was not written: looking it up failed ($(head -c 200 "$lookup_err"))"
+  elif [[ -z $page_id ]] && grep -q "no page matches" "$lookup_err"; then
     set -- --title "Nightly product check"
   elif (cd "$HOME" && "$BIN/wenlan" pages read "$page_id" 2>/dev/null) | python3 -c 'import json,sys
 p=json.load(sys.stdin).get("page") or {}
