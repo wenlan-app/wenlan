@@ -669,7 +669,11 @@ fn trim_dangling(cut: &str) -> &str {
     let mut s = cut;
     loop {
         s = s.trim_end_matches([' ', ',', ';', ':', '.', '-', '(', '[', '{', '（']);
-        let start = s.rfind(char::is_whitespace).map_or(0, |i| i + 1);
+        let start = s
+            .char_indices()
+            .rev()
+            .find(|(_, c)| c.is_whitespace())
+            .map_or(0, |(i, c)| i + c.len_utf8());
         let word = &s[start..];
         if start > 0 && DANGLING.contains(&word.to_lowercase().as_str()) {
             s = &s[..start];
@@ -851,5 +855,14 @@ mod tests {
             "Weekly retro step 1 (record when"
         );
         assert_eq!(trim_dangling("Retro step 1 ("), "Retro step 1");
+    }
+
+    #[test]
+    fn the_cut_handles_wide_spaces() {
+        let long = format!("{}\u{3000}问题 and more words here", "修复".repeat(45));
+        let _ = plain_fallback(&long, 80);
+        let nbsp = format!("{} fixed\u{a0}in", "word ".repeat(20));
+        let _ = plain_fallback(&nbsp, 80);
+        assert_eq!(trim_dangling("修复\u{3000}问题 and"), "修复\u{3000}问题");
     }
 }

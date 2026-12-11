@@ -137,7 +137,14 @@ pub async fn run(
                         // The same lines the web shows (the night's plain lines,
                         // else the short cut). A daemon without the route, or a
                         // failed read, leaves the cleaned original words.
-                        let plain = client.brief_plain().await.unwrap_or_default();
+                        let plain = client
+                            .brief_plain()
+                            .await
+                            .ok()
+                            // A plain read that answered for another Space (the
+                            // default changed between the two reads) is ignored.
+                            .filter(|plain| plain.space == response.space)
+                            .unwrap_or_default();
                         print!("{}", format_brief(&response, &plain))
                     }
                 }
