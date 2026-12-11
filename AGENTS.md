@@ -64,6 +64,11 @@ selected explicitly with `-p wenlan-app`.
   also run the changed journey on a copy of a real setup (`scripts/real-data-copy.sh`,
   then `scripts/real-data-daemon.sh <copy>`). The copy reads the real folders and never
   writes them; sample data hides what real setups hold (dead links, old lines, huge skills).
+- Work that touches rules, skills, sync, keys or delivery also runs the intent journeys
+  (`scripts/product-check.sh --fresh --bin <built binaries> --out <scratch dir>`) and
+  says in the PR's "How verified" what they showed. The same journeys run every night
+  on main (`dev-channel.sh nightly`); a person's catch becomes a journey or a line in
+  `scripts/product_check_catches.json` the same day.
 - Test lists for completeness and readability with `crates/wenlan-server/src/large_library_fixture.rs`.
 - A missing fixture or unavailable gate is `unchecked`, never a pass. Follow
   `docs/ci-flake-policy.md` before rerunning or quarantining an intermittent CI failure.

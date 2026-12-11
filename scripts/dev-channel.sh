@@ -19,6 +19,8 @@
 #                                       PR, and remove those of closed PRs
 #   scripts/dev-channel.sh cleanup      remove old backups and leftover PR
 #                                       build folders now
+#   scripts/dev-channel.sh nightly      once a night (2-5 AM): run the product
+#                                       check on main's build, in the background
 #
 # Live testing happens in the browser at http://localhost:7878/, not in the
 # desktop app.
@@ -66,6 +68,16 @@
 # All tried PRs share one person key of their own (never the real one), so a
 # browser connected to one preview with `try-open` stays connected to the
 # others. `touch ~/.wenlan-dev/previews.off` turns previews off.
+#
+# Nightly product check: after each `update` the watcher also runs `nightly`.
+# Once a day, between 2 and 5 AM local time, it starts
+# scripts/product-check.sh from main's own copy (so a PR can't change its own
+# checks) on main's live build: once on a fresh setup and once on a copy of
+# your setup that never writes the real folders. The result goes to the Wenlan
+# page "Nightly product check" and to a status on main's commit; a daily cloud
+# workflow says so when a night was missed. Output stays in
+# ~/.wenlan-dev/product-check/<date>/. `touch ~/.wenlan-dev/product-check.off`
+# turns it off.
 #
 # Disk: a preview's build folder is removed once its build is done (the next
 # commit starts again from a copy of main's). No build of main or of a PR
@@ -1142,6 +1154,34 @@ cmd_previews() {
   previews_list
 }
 
+# Starts tonight's product check once, between 2 and 5 AM, in a session of its
+# own so it outlives the watcher's run. WENLAN_DEV_NIGHTLY_HOUR (for tests)
+# replaces the clock's hour.
+cmd_nightly() {
+  local hour day out bin embed
+  [[ -f $DEV_ROOT/product-check.off ]] && return 0
+  hour="${WENLAN_DEV_NIGHTLY_HOUR:-$(date +%H)}"
+  hour=$((10#$hour))
+  ((hour >= 2 && hour < 5)) || return 0
+  day=$(date +%Y-%m-%d)
+  out="$DEV_ROOT/product-check/$day"
+  [[ -e $out ]] && return 0
+  bin="$BUILDS/current"
+  [[ -x $bin/wenlan-server && -f $SRC/scripts/product-check.sh ]] || { say "nightly: no main build or check script yet"; return 0; }
+  embed="$DATA_ROOT/memorydb/fastembed_cache"
+  mkdir -p "$out"
+  say "nightly: product check started ($out)"
+  nohup /usr/bin/python3 -c 'import os, sys
+try:
+    os.setsid()
+except OSError:
+    pass
+os.execv(sys.argv[1], sys.argv[1:])' /bin/bash "$SRC/scripts/product-check.sh" --fresh --your-setup \
+    --bin "$bin" --out "$out" --embed-cache "$embed" --publish >"$out/nightly.log" 2>&1 &
+  # Old nights past two weeks are removed; the Wenlan page keeps the latest.
+  find "$DEV_ROOT/product-check" -mindepth 1 -maxdepth 1 -type d -mtime +14 -exec rm -rf {} + 2>/dev/null || true
+}
+
 case "${1:-}" in
   install) cmd_install; cmd_update --force ;;
   update)
@@ -1155,6 +1195,9 @@ case "${1:-}" in
     elif [[ -d $STABLE ]]; then
       /bin/bash "$DEV_ROOT/dev-channel.sh" cleanup >/dev/null 2>&1 || true
     fi
+    if [[ -d $STABLE ]]; then
+      /bin/bash "$DEV_ROOT/dev-channel.sh" nightly >/dev/null 2>&1 || true
+    fi
     exit "$rc"
     ;;
   status) cmd_status ;;
@@ -1164,5 +1207,6 @@ case "${1:-}" in
   try-open) shift; cmd_try_open "$@" ;;
   previews) cmd_previews ;;
   cleanup) cmd_cleanup ;;
-  *) sed -n '4,22p' "$0"; exit 2 ;;
+  nightly) cmd_nightly ;;
+  *) sed -n '4,24p' "$0"; exit 2 ;;
 esac

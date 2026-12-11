@@ -1,0 +1,94 @@
+name: Product check
+
+# The nightly product check runs on the maintainer's Mac (scripts/dev-channel.sh
+# nightly -> scripts/product-check.sh) and posts a `product-check/nightly`
+# status on main's commit. Once a day this says so when a night was missed or
+# could not reach the copy of his setup: the run fails and one issue (opened by
+# design, AGENTS.md "Git and release") says which. It never blocks a PR.
+# On a PR that touches the check's scripts, it runs their tests.
+
+on:
+  schedule:
+    - cron: "37 16 * * *"
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "scripts/product_check*"
+      - "scripts/product-check.sh"
+      - ".github/workflows/product-check.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: product-check-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    name: product check tests
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - run: |
+          python3 scripts/product_check.test.py
+          bash -n scripts/product-check.sh
+
+  alarm:
+    name: did last night's product check run
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      statuses: read
+      issues: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Look for last night's result
+        id: look
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set +e
+          python3 scripts/product_check_alarm.py --repo "$GITHUB_REPOSITORY" > "$RUNNER_TEMP/report.md"
+          status=$?
+          cat "$RUNNER_TEMP/report.md" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "status=$status" >> "$GITHUB_OUTPUT"
+          if [ "$status" -ne 0 ] && [ "$status" -ne 1 ]; then exit "$status"; fi
+      - name: Report a missed night
+        if: steps.look.outputs.status == '1'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          title="Nightly product check did not run"
+          { cat "$RUNNER_TEMP/report.md"; printf '\n%s\n' "$RUN_URL"; } > "$RUNNER_TEMP/body.md"
+          number="$(gh api --method GET "repos/$GITHUB_REPOSITORY/issues" -f state=open -f per_page=100 \
+            --jq "[.[] | select(.title == \"$title\" and (.pull_request | not))][0].number // empty")"
+          if [ -n "$number" ]; then
+            gh api --method POST "repos/$GITHUB_REPOSITORY/issues/$number/comments" -F body=@"$RUNNER_TEMP/body.md" --jq .html_url
+          else
+            gh api --method POST "repos/$GITHUB_REPOSITORY/issues" -f title="$title" -F body=@"$RUNNER_TEMP/body.md" --jq .html_url
+          fi
+          exit 1
+      - name: Close the issue once a night ran again
+        if: steps.look.outputs.status == '0'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          title="Nightly product check did not run"
+          number="$(gh api --method GET "repos/$GITHUB_REPOSITORY/issues" -f state=open -f per_page=100 \
+            --jq "[.[] | select(.title == \"$title\" and (.pull_request | not))][0].number // empty")"
+          if [ -n "$number" ]; then
+            gh api --method POST "repos/$GITHUB_REPOSITORY/issues/$number/comments" -F body=@"$RUNNER_TEMP/report.md" >/dev/null
+            gh api --method PATCH "repos/$GITHUB_REPOSITORY/issues/$number" -f state=closed --jq .html_url
+          fi

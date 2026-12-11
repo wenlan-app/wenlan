@@ -1,0 +1,524 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+"""Try Qi-Xuan's product intent the way a person would, and say how true it is.
+
+    python3 scripts/product_check.py run --env <copy>/scratch.env --setup NAME --out DIR
+    python3 scripts/product_check.py page --out DIR [--catches FILE]
+
+`run` drives the `wenlan` CLI against one scratch setup (a fresh one, or a copy
+of the real one made by scripts/real-data-copy.sh) and writes
+DIR/<NAME>.json: one row per intent line. It changes that setup (it adds a
+probe skill, a probe rule line and edits them), so never point it at real
+data. `page` merges every DIR/*.json into DIR/scorecard.md and
+DIR/scorecard.json.
+
+A row is `true`, `partly`, `not yet`, or `unchecked`. Unchecked is never a
+pass: it names what could not be tried and why. Pass or fail comes only from
+files, the CLI's JSON and its exit codes; nothing here asks a model.
+
+The intent itself lives in one place, the Wenlan page "Wenlan product intent
+and spec". LINES below only names which of its lines each check covers.
+
+Runs under the macOS system Python 3.9: standard library only.
+"""
+
+import argparse
+import datetime
+import glob
+import json
+import os
+import re
+import shlex
+import subprocess
+import sys
+import time
+
+TRUE, PARTLY, NOT_YET, UNCHECKED = "true", "partly", "not yet", "unchecked"
+ORDER = [NOT_YET, PARTLY, UNCHECKED, TRUE]
+
+# Intent lines, in the page's order. `checks` are the journeys below that try
+# the line; a line with none is reported unchecked with `why`.
+LINES = [
+    {"id": "every-tool", "text": "Every rule and skill works in every tool, and nobody presses anything.",
+     "checks": ["every_tool"]},
+    {"id": "spreads", "text": "Add or change one in any tool and it shows up everywhere.",
+     "checks": ["add_rule", "add_skill", "edit_rule"]},
+    {"id": "newest-wins", "text": "If two copies differ, the newest wins, and you are told once with Undo.",
+     "checks": ["differ_skill"]},
+    {"id": "asks-rarely", "text": "Wenlan asks only when it truly can't decide (almost never).",
+     "checks": ["asks"]},
+    {"id": "layer-who", "text": "Each item shows its layer and who set it.",
+     "checks": ["who_set_it"]},
+    {"id": "project", "text": "A project's own AGENTS.md applies to that place, for personal and team use.",
+     "checks": [], "why": "no journey yet: needs a repository tied to a Space"},
+    {"id": "team-reach", "text": "Team rules and skills reach every teammate's tools by themselves; a member's own line wins.",
+     "checks": [], "why": "no journey yet: copies leave team files out so they can never act on a real team"},
+    {"id": "team-lock", "text": "Only admins lock, and only for safety or permissions; members offer, the owner accepts.",
+     "checks": [], "why": "no journey yet: needs a scratch team"},
+    {"id": "keys", "text": "MCP keys stay in one place; tools point to them by name; keys are never copied.",
+     "checks": ["keys"]},
+    {"id": "memory-private", "text": "What one tool learns every tool can use, privately; never shared with a team unless you say so.",
+     "checks": [], "why": "no journey yet"},
+    {"id": "confirm-in-tool", "text": "Person-only confirms appear inside the AI tool; nothing needs the app or the terminal.",
+     "checks": [], "why": "no journey yet"},
+]
+
+PROBE = "pc-probe"
+
+
+class Setup(object):
+    """One scratch setup: the env from its scratch.env, and the CLI."""
+
+    def __init__(self, env_file):
+        self.env = dict(os.environ)
+        for k in list(self.env):
+            if k.startswith("WENLAN_"):
+                del self.env[k]
+        with open(env_file) as f:
+            for line in f:
+                line = line.strip()
+                if line.startswith("export ") and "=" in line:
+                    k, v = line[len("export "):].split("=", 1)
+                    self.env[k] = shlex.split(v)[0] if v else ""
+                elif line.startswith("unset "):
+                    self.env.pop(line.split()[1], None)
+        self.home = self.env["HOME"]
+        bindir = self.env.get("WENLAN_BIN", "")
+        self.cli = os.path.join(bindir, "wenlan") if bindir else "wenlan"
+        if not (self.home and os.path.isdir(self.home)):
+            raise SystemExit("no HOME in %s" % env_file)
+        real = os.path.realpath(os.path.expanduser("~"))
+        if os.path.realpath(self.home) == real:
+            raise SystemExit("refusing: %s is the real home folder" % self.home)
+
+    def cli_json(self, *args):
+        out = subprocess.run([self.cli] + list(args) + ["--format", "json"], env=self.env,
+                             cwd=self.home, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                             universal_newlines=True, timeout=300)
+        if out.returncode != 0:
+            raise RuntimeError("wenlan %s failed: %s" % (" ".join(args), out.stderr.strip()[-300:]))
+        return json.loads(out.stdout or "null"), out.stderr
+
+    def cli_text(self, *args):
+        out = subprocess.run([self.cli] + list(args), env=self.env, cwd=self.home,
+                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                             universal_newlines=True, timeout=120)
+        return out.stdout
+
+    def status(self, sync=False):
+        args = ["rules", "status"] + (["--sync"] if sync else [])
+        data, err = self.cli_json(*args)
+        return data, err
+
+    def managed(self, status):
+        return [t for t in status.get("tools", []) if t.get("state") != "not_managed"]
+
+    def review_items(self):
+        data, _ = self.cli_json("rules", "review")
+        return data.get("items", []) if isinstance(data, dict) else []
+
+
+# ---------------------------------------------------------------- journeys
+# Each takes a Setup and returns (status, summary, proof lines). The summary
+# is one plain sentence for Qi-Xuan; proof is what was run and seen.
+
+def tool_names(tools):
+    return ", ".join(t["name"] for t in tools)
+
+
+def every_tool(s):
+    st, _ = s.status()
+    tools = s.managed(st)
+    if len(tools) < 2:
+        return UNCHECKED, "Fewer than two AI tools are set up here, so sharing can't be seen.", []
+    proof = ["%s: %d rules, %d skills" % (t["name"], t["counts"]["rules"], t["counts"]["skills"])
+             for t in tools]
+    gaps = []
+    for kind in ("rules", "skills"):
+        most = max(t["counts"][kind] for t in tools)
+        short = [t for t in tools if t["counts"][kind] < most]
+        if short:
+            gaps.append("%s have fewer %s than the tool with the most (%d)" % (tool_names(short), kind, most))
+    scan, _ = s.cli_json("skills", "scan")
+    alone = [x["name"] for x in (scan or {}).get("skills", [])]
+    if alone:
+        gaps.append("%d skill(s) Wenlan has not taken in, so they stay where they were added: %s" % (len(alone), ", ".join(sorted(alone)[:8])))
+    proof.append("`wenlan skills scan`: %d skill(s) in a tool that Wenlan does not hold" % len(alone))
+    if not gaps:
+        return TRUE, "Every set-up tool has the same rules and skills.", proof
+    return NOT_YET, "; ".join(gaps) + ".", proof
+
+
+def first_tool_with(tools, key):
+    for t in tools:
+        if t["id"] == key:
+            return t
+    return None
+
+
+CLAUDE_RULES = ".claude/CLAUDE.md"
+CLAUDE_SKILLS = ".claude/skills"
+
+
+def add_rule(s):
+    st, _ = s.status()
+    tools = s.managed(st)
+    if not first_tool_with(tools, "claude-code") or len(tools) < 2:
+        return UNCHECKED, "Needs Claude Code and one more tool set up.", []
+    path = os.path.join(s.home, CLAUDE_RULES)
+    line = "- %s rule %d: say which file a fact came from." % (PROBE, int(time.time()))
+    before = {t["id"]: t["counts"]["rules"] for t in tools}
+    asks_before = len(s.review_items())
+    with open(path, "a") as f:
+        f.write("\n" + line + "\n")
+    after, err = s.status(sync=True)
+    got = {t["id"]: t["counts"]["rules"] for t in s.managed(after)}
+    missed = [t for t in tools if t["id"] != "claude-code" and got.get(t["id"], 0) <= before[t["id"]]]
+    asks = len(s.review_items()) - asks_before
+    proof = ["added to Claude Code's rules: `%s`" % line, "ran `wenlan rules status --sync`"]
+    proof += ["  " + x for x in err.strip().splitlines()[:6]]
+    s.probe_rule = line
+    if missed:
+        return NOT_YET, "A rule line added in Claude Code did not reach %s." % tool_names(missed), proof
+    if asks > 0:
+        return PARTLY, "A rule line added in Claude Code spread, but Wenlan also asked a question.", proof
+    return TRUE, "A rule line added in Claude Code reached every other tool, with nothing pressed.", proof
+
+
+def add_skill(s):
+    st, _ = s.status()
+    tools = s.managed(st)
+    if not first_tool_with(tools, "claude-code") or len(tools) < 2:
+        return UNCHECKED, "Needs Claude Code and one more tool set up.", []
+    name = "%s-%d" % (PROBE, int(time.time()))
+    folder = os.path.join(s.home, CLAUDE_SKILLS, name)
+    os.makedirs(folder)
+    with open(os.path.join(folder, "SKILL.md"), "w") as f:
+        f.write("---\nname: %s\ndescription: Probe skill. Use only when asked for %s.\n---\n"
+                "Say that the probe skill ran.\n" % (name, name))
+    before = {t["id"]: t["counts"]["skills"] for t in tools}
+    after, err = s.status(sync=True)
+    got = {t["id"]: t["counts"]["skills"] for t in s.managed(after)}
+    missed = [t for t in tools if t["id"] != "claude-code" and got.get(t["id"], 0) <= before[t["id"]]]
+    scan, _ = s.cli_json("skills", "scan")
+    alone = name in [x["name"] for x in (scan or {}).get("skills", [])]
+    proof = ["added skill `%s` to Claude Code's skills folder" % name, "ran `wenlan rules status --sync`",
+             "after: " + ", ".join("%s %d skills" % (t["name"], got.get(t["id"], 0)) for t in tools)]
+    s.probe_skill = name
+    if missed or alone:
+        return NOT_YET, ("A skill added in Claude Code stayed there: %s did not get it." % tool_names(missed)
+                         if missed else "A skill added in Claude Code is still not taken in by Wenlan, so it stays in that tool."), proof
+    return TRUE, "A skill added in Claude Code reached every other tool, with nothing pressed.", proof
+
+
+def rule_files(s):
+    out = []
+    for rel in (".claude/CLAUDE.md", ".codex/AGENTS.md", ".gemini/GEMINI.md", ".cursor/AGENTS.md",
+                ".config/opencode/AGENTS.md", ".copilot/copilot-instructions.md",
+                ".gemini/antigravity/GEMINI.md", ".muse/AGENTS.md"):
+        p = os.path.join(s.home, rel)
+        if os.path.isfile(p):
+            out.append(p)
+    return out
+
+
+def edit_rule(s):
+    line = getattr(s, "probe_rule", None)
+    if not line:
+        return UNCHECKED, "Skipped: the add-a-rule step did not run first.", []
+    holders = [p for p in rule_files(s) if line in open(p).read()]
+    if len(holders) < 2:
+        return UNCHECKED, "Skipped: the probe rule line is not in two tools, so an edit can't spread.", []
+    path = os.path.join(s.home, CLAUDE_RULES)
+    new = line.replace("say which file", "always say which file")
+    text = open(path).read()
+    with open(path, "w") as f:
+        f.write(text.replace(line, new))
+    asks_before = {i.get("id") for i in s.review_items()}
+    _, err = s.status(sync=True)
+    others = [p for p in holders if not p.endswith(CLAUDE_RULES)]
+    stale = [os.path.relpath(p, s.home) for p in others if new not in open(p).read()]
+    new_asks = [i for i in s.review_items() if i.get("id") not in asks_before]
+    proof = ["edited the shared probe line in Claude Code", "ran `wenlan rules status --sync`"]
+    proof += ["  " + x for x in err.strip().splitlines()[:6]]
+    for i in new_asks:
+        card = i.get("card") or {}
+        proof.append("new question: %s (%s)" % (card.get("reason", i.get("kind")), card.get("reason_code", "")))
+    if stale and new_asks:
+        return NOT_YET, ("Editing a shared rule line in Claude Code did not reach the other tools; "
+                         "Wenlan asked instead (\"%s\")." % ((new_asks[0].get("card") or {}).get("reason", ""))), proof
+    if stale:
+        return NOT_YET, "Editing a shared rule line in Claude Code did not reach %s." % ", ".join(stale), proof
+    if new_asks:
+        return PARTLY, "The edit spread, but Wenlan also asked a question.", proof
+    return TRUE, "Editing a shared rule line in one tool updated every tool, with nothing pressed.", proof
+
+
+def skill_copies(s):
+    """Skills by name -> list of SKILL.md paths, across the tools' skill folders."""
+    found = {}
+    for pattern in (".claude/skills/*/SKILL.md", ".agents/skills/*/SKILL.md", ".codex/skills/*/SKILL.md",
+                    ".gemini/skills/*/SKILL.md", ".cursor/skills/*/SKILL.md", ".copilot/skills/*/SKILL.md",
+                    ".config/opencode/skill/*/SKILL.md", ".muse/skills/*/SKILL.md"):
+        for p in glob.glob(os.path.join(s.home, pattern)):
+            if os.path.islink(os.path.dirname(p)):
+                continue
+            found.setdefault(os.path.basename(os.path.dirname(p)), []).append(p)
+    return found
+
+
+def differ_skill(s):
+    copies = {n: ps for n, ps in skill_copies(s).items() if len(ps) >= 2}
+    same = {}
+    for n, ps in sorted(copies.items()):
+        texts = {open(p).read() for p in ps}
+        if len(texts) == 1:
+            same[n] = ps
+    if not same:
+        return UNCHECKED, "No skill is held the same way by two tools here, so a newer copy can't be tried.", []
+    name = sorted(same)[0]
+    target = sorted(same[name])[0]
+    asks_before = {i.get("id") for i in s.review_items()}
+    with open(target, "a") as f:
+        f.write("\nOne more line added by the product check.\n")
+    _, err = s.status(sync=True)
+    others = [p for p in same[name] if p != target]
+    stale = [os.path.relpath(p, s.home) for p in others if "added by the product check" not in open(p).read()]
+    new_asks = [i for i in s.review_items() if i.get("id") not in asks_before]
+    proof = ["skill `%s` held by: %s" % (name, ", ".join(os.path.relpath(p, s.home) for p in same[name])),
+             "edited the copy in %s, ran `wenlan rules status --sync`" % os.path.relpath(target, s.home)]
+    for i in new_asks:
+        card = i.get("card") or {}
+        proof.append("new question: %s (%s)" % (card.get("reason", i.get("kind")), card.get("reason_code", "")))
+    if stale and new_asks:
+        return NOT_YET, "A newer copy of a skill did not replace the others; Wenlan asked instead.", proof
+    if stale:
+        return NOT_YET, "A newer copy of a skill did not reach %s." % ", ".join(stale), proof
+    if new_asks:
+        return PARTLY, "The newer copy spread, but Wenlan also asked a question.", proof
+    return TRUE, "The newest copy of a skill replaced the others, with nothing pressed.", proof
+
+
+def asks(s):
+    items = s.review_items()
+    kinds = {}
+    for i in items:
+        card = i.get("card") or {}
+        k = card.get("reason_code") or card.get("kind") or i.get("kind") or "other"
+        kinds[k] = kinds.get(k, 0) + 1
+    proof = ["`wenlan rules review`: %d waiting" % len(items)]
+    proof += ["  %s: %d" % (k, n) for k, n in sorted(kinds.items())]
+    if not items:
+        return TRUE, "Nothing waits for you.", proof
+    return PARTLY, "%d question(s) wait for you after the journeys ran." % len(items), proof
+
+
+def who_set_it(s):
+    data, _ = s.cli_json("tool", "call", "read_personal_rules", "layer=shared")
+    text = (data or {}).get("text", "")
+    origins = (data or {}).get("origins") or []
+    lines = [l for l in text.splitlines() if l.strip().startswith(("-", "*")) or re.match(r"^\d+\.", l.strip())]
+    unknown = [o for o in origins if not o or not (o.get("author") or o.get("proposer"))]
+    proof = ["shared rule lines: %d, origins listed: %d, without who set it: %d"
+             % (len(lines), len(origins), len(unknown))]
+    held, _ = s.cli_json("skills", "list")
+    skills = (held or {}).get("skills", [])
+    who_keys = ("author", "set_by", "added_by", "proposer", "origin")
+    no_who = [k.get("name") for k in skills if not any(k.get(x) for x in who_keys)]
+    proof.append("skills Wenlan holds: %d, without who set it: %d" % (len(skills), len(no_who)))
+    gaps = []
+    if lines and (unknown or len(origins) < len(lines)):
+        missing = max(len(unknown), len(lines) - len(origins))
+        gaps.append("%d of %d shared rule lines don't say who set them" % (missing, len(lines)))
+    if no_who:
+        gaps.append("%d of %d skills don't say who set them" % (len(no_who), len(skills)))
+    if gaps:
+        return NOT_YET, "; ".join(gaps) + ".", proof
+    if not lines and not skills:
+        return UNCHECKED, "There are no shared rule lines or skills here to look at.", proof
+    if not skills:
+        return PARTLY, "Every shared rule line says who set it; no skill was held to look at.", proof
+    if not lines:
+        return PARTLY, "Every skill says who set it; no shared rule line to look at.", proof
+    return TRUE, "Every shared rule line and skill says who set it.", proof
+
+
+SECRET_NAME = re.compile(r"(key|token|secret|password|auth)", re.I)
+REFERENCE = re.compile(r"^\$\{?[A-Za-z_][A-Za-z0-9_]*\}?$|^\{env:|^env:")
+
+
+def mcp_values(path):
+    """(server, field) -> value for fields that look like secrets, from JSON configs."""
+    try:
+        data = json.load(open(path))
+    except (ValueError, OSError):
+        return {}
+    servers = {}
+    for key in ("mcpServers", "servers", "mcp"):
+        if isinstance(data.get(key), dict):
+            servers.update(data[key])
+    out = {}
+    for name, cfg in servers.items():
+        if not isinstance(cfg, dict):
+            continue
+        for block in ("env", "headers", "environment"):
+            for field, value in (cfg.get(block) or {}).items():
+                if isinstance(value, str) and SECRET_NAME.search(field) and value and not REFERENCE.match(value):
+                    out[(name, field)] = value
+    return out
+
+
+def keys(s):
+    proof = []
+    status = TRUE
+    summary = []
+    help_text = s.cli_text("rules", "share", "--help")
+    if "--include-keys" in help_text:
+        status = NOT_YET
+        summary.append("Sharing can still copy a server's key into other tools (`wenlan rules share --include-keys`)")
+        proof.append("`wenlan rules share --help` offers --include-keys")
+    seen = {}
+    for rel in (".claude.json", ".cursor/mcp.json", ".gemini/settings.json", ".copilot/mcp-config.json",
+                ".config/opencode/opencode.json"):
+        p = os.path.join(s.home, rel)
+        if os.path.isfile(p):
+            for (server, field), value in mcp_values(p).items():
+                seen.setdefault(value, set()).add((rel, server, field))
+    copied = [v for v in seen.values() if len({r for r, _, _ in v}) >= 2]
+    proof.append("MCP configs checked for the same literal key in two tools: %d found" % len(copied))
+    for c in copied[:5]:
+        proof.append("  same key in: " + ", ".join("%s (%s)" % (r, srv) for r, srv, _ in sorted(c)))
+    if copied:
+        status = NOT_YET
+        summary.append("%d key(s) sit as copies in more than one tool's settings" % len(copied))
+    if status == TRUE:
+        return TRUE, "No key is copied between tools, and sharing can't copy one.", proof
+    return status, "; ".join(summary) + ".", proof
+
+
+JOURNEYS = {
+    "every_tool": every_tool, "asks": asks, "who_set_it": who_set_it, "keys": keys,
+    "add_rule": add_rule, "edit_rule": edit_rule, "add_skill": add_skill, "differ_skill": differ_skill,
+}
+# Read-only looks first, then the steps that change the setup.
+# asks and who_set_it run last, so they also see what the probes above made Wenlan ask or record.
+RUN_ORDER = ["every_tool", "keys", "add_rule", "edit_rule", "add_skill", "differ_skill", "asks", "who_set_it"]
+
+
+def run(args):
+    s = Setup(args.env)
+    results = {}
+    for name in RUN_ORDER:
+        try:
+            status, summary, proof = JOURNEYS[name](s)
+        except Exception as e:  # a broken step is unchecked, never a pass
+            status, summary, proof = UNCHECKED, "The check itself failed: %s" % str(e)[:300], []
+        results[name] = {"status": status, "summary": summary, "proof": proof}
+        print("%-13s %-9s %s" % (name, status, summary))
+    os.makedirs(args.out, exist_ok=True)
+    out = {"setup": args.setup, "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+           "journeys": results}
+    with open(os.path.join(args.out, "%s.json" % args.setup), "w") as f:
+        json.dump(out, f, indent=1)
+
+
+# ---------------------------------------------------------------- the page
+
+def worst(statuses):
+    statuses = [x for x in statuses if x]
+    if not statuses:
+        return UNCHECKED
+    if all(x == TRUE for x in statuses):
+        return TRUE
+    if any(x == NOT_YET for x in statuses) and not any(x == TRUE for x in statuses):
+        return NOT_YET
+    if all(x == UNCHECKED for x in statuses):
+        return UNCHECKED
+    return PARTLY if any(x in (TRUE, PARTLY) for x in statuses) else NOT_YET
+
+
+def line_status(line, runs):
+    per = []
+    for r in runs:
+        got = [r["journeys"].get(c, {}).get("status") for c in line["checks"]]
+        per.append(worst(got) if line["checks"] else None)
+    return per
+
+
+def page(args):
+    runs = []
+    for p in sorted(glob.glob(os.path.join(args.out, "*.json"))):
+        if os.path.basename(p) == "scorecard.json":
+            continue
+        runs.append(json.load(open(p)))
+    expected = [x for x in (args.expect or "").split(",") if x]
+    missing = [x for x in expected if x not in [r["setup"] for r in runs]]
+    catches = json.load(open(args.catches)) if args.catches and os.path.isfile(args.catches) else []
+    today = args.date or datetime.date.today().isoformat()
+    rows = []
+    for line in LINES:
+        per = line_status(line, runs)
+        overall = worst(per) if line["checks"] else UNCHECKED
+        notes = []
+        for r in runs:
+            for c in line["checks"]:
+                j = r["journeys"].get(c)
+                if j and j["status"] != TRUE:
+                    notes.append("%s: %s" % (r["setup"], j["summary"]))
+        if not line["checks"]:
+            notes.append(line.get("why", ""))
+        rows.append({"id": line["id"], "text": line["text"], "status": overall,
+                     "per_setup": dict(zip([r["setup"] for r in runs], per)), "notes": notes})
+    counts = dict((k, sum(1 for r in rows if r["status"] == k)) for k in ORDER)
+    unmapped = [c for c in catches if not c.get("check")]
+    md = ["# Nightly product check, %s" % today, ""]
+    md.append("%d of %d intent lines true, %d partly, %d not yet, %d unchecked."
+              % (counts[TRUE], len(rows), counts[PARTLY], counts[NOT_YET], counts[UNCHECKED]))
+    if missing:
+        md.append("")
+        md.append("**Could not run on: %s.** Those lines are not checked tonight." % ", ".join(missing))
+    md.append("")
+    for r in sorted(rows, key=lambda r: ORDER.index(r["status"])):
+        md.append("- **%s** %s" % (r["status"].capitalize(), r["text"]))
+        for n in r["notes"]:
+            if n:
+                md.append("  - %s" % n)
+    md.append("")
+    md.append("Your catches with a permanent check: %d of %d." % (len(catches) - len(unmapped), len(catches)))
+    for c in unmapped:
+        md.append("- No check yet: %s (%s)" % (c["catch"], c["date"]))
+    md.append("")
+    md.append("How each was tried: %s" % ", ".join("%s at %s" % (r["setup"], r["at"]) for r in runs))
+    with open(os.path.join(args.out, "scorecard.md"), "w") as f:
+        f.write("\n".join(md) + "\n")
+    with open(os.path.join(args.out, "scorecard.json"), "w") as f:
+        json.dump({"date": today, "counts": counts, "lines": rows, "missing_setups": missing,
+                   "catches_total": len(catches), "catches_unchecked": len(unmapped)}, f, indent=1)
+    print("\n".join(md))
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    sub = ap.add_subparsers(dest="cmd")
+    r = sub.add_parser("run")
+    r.add_argument("--env", required=True)
+    r.add_argument("--setup", required=True, help="a name for this setup, e.g. fresh or your-setup")
+    r.add_argument("--out", required=True)
+    p = sub.add_parser("page")
+    p.add_argument("--out", required=True)
+    p.add_argument("--catches")
+    p.add_argument("--expect", help="comma-separated setup names that should have run")
+    p.add_argument("--date")
+    args = ap.parse_args(argv)
+    if args.cmd == "run":
+        run(args)
+    elif args.cmd == "page":
+        page(args)
+    else:
+        ap.print_help()
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
