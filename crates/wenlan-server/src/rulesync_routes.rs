@@ -79,6 +79,7 @@ mod rule_line_layers;
 mod rule_line_share;
 mod settings;
 mod share;
+pub(crate) use share::UNDO_NOT_FINISHED;
 mod share_rules;
 #[cfg(test)]
 mod skill_ai_tool_tests;

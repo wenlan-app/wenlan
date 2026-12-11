@@ -424,7 +424,10 @@ async fn share_in(
                     .iter()
                     .find(|(failed, _)| failed == &name)
                     .map(|(_, reason)| reason.clone())
-                    .unwrap_or_else(|| format!("{name} is not a skill Wenlan holds."));
+                    .unwrap_or_else(|| {
+                        tracing::warn!(skill = %name, "[skills] share found no held skill");
+                        format!("Wenlan does not hold {name} yet. Sync your tools, then try again.")
+                    });
                 return Err(ServerError::Conflict(reason));
             }
             let tools = result.now_in.get(&name).cloned().unwrap_or_default();
@@ -456,10 +459,10 @@ async fn undo_share_in(
                 .is_some();
             let target_id = crate::rulesync_routes::undo_tool_skill_share_now(name.clone())
                 .map_err(|error| {
+                    let message = error.to_string();
                     if has_share_receipt
-                        && !error
-                            .to_string()
-                            .starts_with("This share can no longer be undone:")
+                        && !message.starts_with("This share can no longer be undone:")
+                        && !message.starts_with(crate::rulesync_routes::UNDO_NOT_FINISHED)
                     {
                         internal(error)
                     } else {

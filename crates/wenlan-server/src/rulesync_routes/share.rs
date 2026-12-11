@@ -292,6 +292,9 @@ fn auto_share_refusal_reason(error: &str) -> Option<String> {
     }
 }
 
+/// How an Undo that stopped before it finished begins its refusal.
+pub(crate) const UNDO_NOT_FINISHED: &str = "This share could not be undone yet:";
+
 /// Why a copy of one of Wenlan's own skills is not shared like the person's.
 pub(super) const WENLAN_OWN_SKILL_REASON: &str = "This is one of Wenlan's own skills. Wenlan adds it to an AI tool when you connect that tool to Wenlan, so it is not copied like your own skills.";
 
@@ -963,31 +966,41 @@ impl Setup {
                     && self.home.join(target.folder()).is_dir()
             })
             .collect();
-        let source_tool = manifest
+        // The copy to share from is one still on disk: after an Undo that
+        // could not finish, the first tool on record may hold none.
+        let mut source = None;
+        if let Some(skill) = manifest
             .master
             .skills
             .iter()
             .find(|skill| skill.name == name)
-            .and_then(|skill| {
-                skill
-                    .locations
-                    .iter()
-                    .find(|(_, folders)| !folders.is_empty())
-                    .map(|(tool, _)| tool.clone())
-            })
-            .context("the skill has no personal tool location")?;
-        let source_folder = manifest
-            .master
-            .skills
-            .iter()
-            .find(|skill| skill.name == name)
-            .and_then(|skill| skill.locations.get(&source_tool))
-            .and_then(|folders| folders.first())
-            .cloned()
-            .context("the skill has no personal tool location")?;
+        {
+            for (tool, folders) in &skill.locations {
+                for folder in folders {
+                    let held = match root.read(folder, true)? {
+                        Snapshot::Directory { .. } => disk_tree(&root, folder)?
+                            .is_none_or(|files| files.contains_key(Path::new("SKILL.md"))),
+                        _ => false,
+                    };
+                    if held {
+                        source = Some((tool.clone(), folder.clone()));
+                        break;
+                    }
+                }
+                if source.is_some() {
+                    break;
+                }
+            }
+        }
+        let Some((source_tool, source_folder)) = source else {
+            tracing::warn!(
+                skill = name,
+                "[skills] share found no copy of the skill on disk"
+            );
+            bail!("the skill's original folder is gone")
+        };
         let source_tree = match root.read(&source_folder, true)? {
             Snapshot::Directory { .. } => disk_tree(&root, &source_folder)?,
-            Snapshot::Absent => bail!("the skill's original folder is gone"),
             _ => None,
         };
         let source_tree_version = skill_tree_version(
@@ -1201,7 +1214,9 @@ impl Setup {
                 .skills
                 .iter()
                 .position(|skill| skill.name == name)
-                .with_context(|| format!("{name} is not a skill Wenlan holds"))?;
+                .with_context(|| {
+                    format!("Wenlan does not hold {name} yet. Sync your tools, then try again.")
+                })?;
             let skill = &manifest.master.skills[index];
             ensure!(!skill.shared, "{name} is already shared with every tool");
             let skill_folder = Path::new(name);
@@ -1308,6 +1323,17 @@ impl Setup {
                     );
                 }
                 let current = current.expect("checked above");
+                // The share made the folders inside too (scripts, tests,
+                // references): they go after their files, deepest first, so
+                // each is empty when it is removed.
+                let mut inner = BTreeSet::new();
+                for relative in current.keys() {
+                    let mut parent = relative.parent();
+                    while let Some(dir) = parent.filter(|dir| !dir.as_os_str().is_empty()) {
+                        inner.insert(dir.to_path_buf());
+                        parent = dir.parent();
+                    }
+                }
                 for relative in current.keys() {
                     let path = folder.join(relative);
                     let seen = root.read(&path, false)?;
@@ -1321,6 +1347,24 @@ impl Setup {
                         seen,
                         desired: Snapshot::Absent,
                         kind: Some(Kind::Skill),
+                        allow_link: false,
+                    });
+                }
+                let mut inner: Vec<PathBuf> = inner.into_iter().collect();
+                inner.sort_by_key(|dir| std::cmp::Reverse(dir.components().count()));
+                for dir in inner {
+                    let path = folder.join(dir);
+                    let seen = root.read(&path, false)?;
+                    ensure!(
+                        matches!(seen, Snapshot::Directory { .. }),
+                        "{} changed since sharing; it was left in place",
+                        path.display()
+                    );
+                    operations.push(Pending {
+                        path,
+                        seen,
+                        desired: Snapshot::Absent,
+                        kind: Some(Kind::Directory),
                         allow_link: false,
                     });
                 }
@@ -1341,11 +1385,16 @@ impl Setup {
         }
         let outcomes = self.run_batch(&root, &mut manifest, operations, BatchMode::Extend, None)?;
         for (path, status) in outcomes {
-            ensure!(
-                status == ApplyOutcome::Applied,
-                "{} changed while undoing the share; run `{SYNC_COMMAND}` to check it",
-                path.display()
-            );
+            if status != ApplyOutcome::Applied {
+                tracing::warn!(
+                    skill = name,
+                    path = %path.display(),
+                    "[skills] a copy changed while undoing the share"
+                );
+                bail!(
+                    "{UNDO_NOT_FINISHED} a copy of {name} changed in one of your tools while Wenlan removed it. Sync your tools, then press Undo again."
+                );
+            }
         }
         // The share created these folders, so their restore copies say
         // "nothing was here". The folders are gone again: forget those

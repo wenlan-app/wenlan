@@ -860,6 +860,95 @@ mod tests {
         assert!(!f.setup.home.join(".agents/skills/solo").exists());
     }
 
+    /// A real setup's shared skill with folders inside (a license, scripts,
+    /// tests, references) reached every tool, Undo left empty folders in
+    /// each, and the share could never be made again.
+    #[test]
+    fn ux_skill_42_undo_of_a_skill_with_folders_removes_every_copy_and_can_share_again() {
+        let f = Fixture::new();
+        for tool in [
+            ".gemini/config",
+            ".copilot",
+            ".cursor",
+            ".config/opencode",
+            ".config/muse",
+        ] {
+            fs::create_dir_all(f.setup.home.join(tool)).unwrap();
+        }
+        let source = "---\nname: hatch\ndescription: Hatch a pet.\n---\nRun the scripts.\n";
+        let files = [
+            ("SKILL.md", source),
+            ("LICENSE.txt", "Licence.\n"),
+            ("agents/openai.yaml", "name: hatch\n"),
+            ("references/one.md", "One.\n"),
+            ("references/two.md", "Two.\n"),
+            ("scripts/hatch.py", "print('hatch')\n"),
+            ("scripts/lib/util.py", "x = 1\n"),
+            ("tests/test_hatch.py", "assert True\n"),
+        ];
+        for (path, text) in files {
+            let path = f.setup.home.join(".codex/skills/hatch").join(path);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, text).unwrap();
+        }
+        f.adopt_from_plan();
+        assert!(f
+            .setup
+            .share_one_skill("hatch", &fixture_skill_renderer)
+            .unwrap());
+        let copies = [
+            ".claude/skills/hatch",
+            ".gemini/config/skills/hatch",
+            ".copilot/skills/hatch",
+            ".config/opencode/skills/hatch",
+            ".config/muse/skills/hatch",
+        ];
+        for copy in copies {
+            assert!(
+                f.setup
+                    .home
+                    .join(copy)
+                    .join("scripts/lib/util.py")
+                    .is_file(),
+                "{copy}"
+            );
+        }
+
+        assert_eq!(
+            f.setup
+                .undo_one_skill_share("hatch", &fixture_skill_renderer)
+                .unwrap(),
+            "codexcli"
+        );
+        for copy in copies {
+            assert!(!f.setup.home.join(copy).exists(), "{copy} is left behind");
+        }
+        for (path, text) in files {
+            assert_eq!(f.text(&format!(".codex/skills/hatch/{path}")), text);
+        }
+        let manifest = f.setup.load().unwrap().unwrap();
+        assert!(manifest.pending.is_empty());
+        assert!(manifest.extension_paths.is_empty());
+        let sync = f.sync_generated(&[]);
+        assert!(sync.blocked.is_empty(), "{sync:?}");
+
+        // The person's own Use in all tools brings it back to every tool.
+        assert!(f
+            .setup
+            .share_one_skill("hatch", &fixture_skill_renderer)
+            .unwrap());
+        for copy in copies {
+            assert!(
+                f.setup
+                    .home
+                    .join(copy)
+                    .join("tests/test_hatch.py")
+                    .is_file(),
+                "{copy}"
+            );
+        }
+    }
+
     #[test]
     fn ux_skill_42_keep_only_on_unshared_single_tool_skill_is_persisted() {
         let f = Fixture::new();
