@@ -1820,4 +1820,4 @@ async fn group(
 
 #[cfg(test)]
 #[path = "things_intake_test.rs"]
-mod tests;
+pub(crate) mod tests;

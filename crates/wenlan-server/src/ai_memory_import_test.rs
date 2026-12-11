@@ -3314,3 +3314,72 @@ async fn a_correction_holds_the_older_point_and_a_dated_note_keeps_its_lasting_f
     .unwrap();
     assert_eq!(model.prompts.lock().unwrap().len(), asked, "decided once");
 }
+
+/// A tool's notes are the person's own: a repository tied to a Space shared
+/// with a team does not carry them into that Space. The fact is kept, unsorted.
+#[tokio::test]
+async fn a_fact_from_a_repository_tied_to_a_team_space_stays_personal() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let db = Arc::new(
+        MemoryDB::new(dir.path(), Arc::new(NoopEmitter))
+            .await
+            .unwrap(),
+    );
+    db.create_space("team", None, false).await.unwrap();
+    db.create_space("orchard", None, false).await.unwrap();
+    let settings = crate::things_intake::tests::share_with_team(dir.path(), &["team"]);
+    let team_repo = dir.path().join("team-repo");
+    let own_repo = dir.path().join("own-repo");
+    std::fs::create_dir_all(&team_repo).unwrap();
+    std::fs::create_dir_all(&own_repo).unwrap();
+    let mapping = dir.path().join("spaces.toml");
+    std::fs::write(
+        &mapping,
+        format!(
+            "[[mapping]]\nprefix = {:?}\nspace = \"team\"\n\n[[mapping]]\nprefix = {:?}\nspace = \"orchard\"\n",
+            team_repo.to_string_lossy(),
+            own_repo.to_string_lossy()
+        ),
+    )
+    .unwrap();
+    let facts = wenlan_core::db::derived_space::SpaceFacts::read(
+        &settings,
+        &dir.path().join("bindings.json"),
+        Some(&mapping),
+        Some(dir.path()),
+    );
+    on(&db).await;
+    let mut in_team = memory_in("a.md", "Lore deploys need Node 22 or newer.");
+    in_team.cwd = Some(team_repo);
+    let mut in_own = memory_in(
+        "b.md",
+        "Lore requires checking licenses before borrowing outside code.",
+    );
+    in_own.cwd = Some(own_repo);
+    let writer = keep(&db);
+    let model = Judge::new(false);
+    let pass = follow_with_facts(
+        &db,
+        Some(model.as_ref()),
+        &writer,
+        seen(vec![in_team, in_own]),
+        &facts,
+    )
+    .await
+    .unwrap();
+    assert_eq!(pass.counts.added, 2);
+    let written = writer.2.lock().unwrap();
+    let space_of = |text: &str| {
+        written
+            .iter()
+            .find(|w| w.content.contains(text))
+            .map(|w| w.space.clone())
+            .unwrap()
+    };
+    assert_eq!(space_of("Node 22"), WriteSpaceTarget::Uncategorized);
+    assert_eq!(
+        space_of("licenses"),
+        WriteSpaceTarget::Named("orchard".into())
+    );
+}

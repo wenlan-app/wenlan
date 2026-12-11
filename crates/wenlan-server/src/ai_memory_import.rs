@@ -416,7 +416,8 @@ fn project_of(memory: &FoundMemory) -> String {
 }
 
 /// The Space a kept memory goes in: its project's, or none (unsorted) for
-/// the person's own life or a project not tied to one.
+/// the person's own life, a project not tied to one, or a project whose
+/// Space is shared with other people.
 async fn space_of(
     db: &MemoryDB,
     facts: &wenlan_core::db::derived_space::SpaceFacts,
@@ -440,7 +441,13 @@ async fn space_of(
     if let Some(space) = spaces.get(&dir) {
         return space.clone();
     }
-    let space = db.derived_folder_space(facts, &dir).await;
+    // What a tool's own notes hold is the person's: it never goes into a
+    // Space shared with other people, even one their repository is tied to.
+    // Such a fact is kept unsorted until the person shares it themselves.
+    let space = db
+        .derived_folder_space(facts, &dir)
+        .await
+        .filter(|space| facts.is_shared(space) == Some(false));
     spaces.insert(dir, space.clone());
     space
 }
