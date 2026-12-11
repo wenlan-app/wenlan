@@ -328,6 +328,10 @@ fn without_lines(text: &str, lines: &[String]) -> Option<String> {
             .rposition(|kept| kept.trim_end() == line.trim_end())?;
         kept.remove(at);
     }
+    // The blank line that set the shared lines off from a heading goes too.
+    while kept.last().is_some_and(|line| line.trim().is_empty()) {
+        kept.pop();
+    }
     Some(kept.concat())
 }
 
@@ -778,6 +782,63 @@ mod tests {
             manifest.shared_rule_lines.len(),
             usize::from(manifest.master.shared.contains("- Use yarn, not npm.\n"))
         );
+    }
+
+    /// A shared line is put with the shared rules, ahead of the headings the
+    /// shared text ends with, and a blank line separates it from every
+    /// heading next to it, in every tool's file.
+    #[test]
+    fn ux_skill_10_a_shared_line_lands_in_the_rules_list_with_blank_lines_round_it() {
+        let shared_rules = |text: &str, codex: &str| {
+            let f = Fixture::new();
+            f.write(super::super::tests::SHARED_RULES, text);
+            f.write(CODEX, &format!("{text}{codex}"));
+            f.adopt_from_plan();
+            f.write(CLAUDE, &format!("{}- Use pnpm, not npm.\n", f.text(CLAUDE)));
+            assert!(share(&f).answered);
+            f
+        };
+
+        // Not under a heading the shared text ends with.
+        let f = shared_rules("# Shared\n\n- One rule.\n\n# Notes\n", "Codex only.\n");
+        assert!(
+            f.text(CODEX)
+                .starts_with("# Shared\n\n- One rule.\n- Use pnpm, not npm.\n\n# Notes\n"),
+            "{}",
+            f.text(CODEX)
+        );
+
+        // Not against a heading of a tool's own part, nor right under one.
+        let f = shared_rules("# Shared\n\n- One rule.\n", "# Codex\n- Codex only.\n");
+        assert!(
+            f.text(CODEX)
+                .contains("- Use pnpm, not npm.\n\n# Codex\n- Codex only.\n"),
+            "{}",
+            f.text(CODEX)
+        );
+        let f = shared_rules("# Shared\n", "Codex only.\n");
+        assert!(
+            f.text(CODEX)
+                .starts_with("# Shared\n\n- Use pnpm, not npm.\n"),
+            "{}",
+            f.text(CODEX)
+        );
+
+        // Undo leaves no stray blank line behind.
+        let f = shared_rules("# Shared\n\n- One rule.\n", "# Codex\n- Codex only.\n");
+        let id = shared_lines(&f.setup.load().unwrap().unwrap())[0]
+            .id
+            .clone();
+        undo(&f, &id).unwrap();
+        assert!(!f.text(CODEX).contains("pnpm"));
+        assert!(f
+            .setup
+            .load()
+            .unwrap()
+            .unwrap()
+            .master
+            .shared
+            .ends_with("- One rule.\n"));
     }
 
     #[test]

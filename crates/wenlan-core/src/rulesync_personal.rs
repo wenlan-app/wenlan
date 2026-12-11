@@ -2245,6 +2245,28 @@ impl PersonalMaster {
             edited,
         )?;
         let moved_from_overlay = overlay != original;
+        let mut shared = shared;
+        if shared != self.shared {
+            // A tool's own part starting with a heading is set off from the
+            // shared rules above it.
+            let starts_with_heading = |text: &str| {
+                text.lines()
+                    .find(|line| !line.trim().is_empty())
+                    .is_some_and(is_heading_line)
+            };
+            if !shared.is_empty()
+                && !shared.ends_with("\n\n")
+                && !shared.ends_with("\r\n\r\n")
+                && (starts_with_heading(&overlay)
+                    || self
+                        .overlays
+                        .iter()
+                        .filter(|(tool, _)| tool.as_str() != target)
+                        .any(|(_, text)| starts_with_heading(text)))
+            {
+                shared.push('\n');
+            }
+        }
         self.shared = shared;
         if moved_from_overlay {
             self.overlays.insert(target.to_owned(), overlay);
@@ -2531,14 +2553,49 @@ fn promote_changes(
         }
     }
     for addition in changes_to_shared.into_iter().rev() {
-        if let Some(last) = shared.last_mut() {
-            if !last.ends_with('\n') {
-                last.push('\n');
-            }
-        }
-        shared.extend(addition);
+        add_to_shared(&mut shared, addition);
     }
     Ok((shared.concat(), overlay.concat()))
+}
+
+fn is_heading_line(line: &str) -> bool {
+    let line = line.trim();
+    let rest = line.trim_start_matches('#');
+    rest.len() < line.len() && (rest.is_empty() || rest.starts_with(char::is_whitespace))
+}
+
+/// Put added lines with the shared rules: after the last rule, ahead of any
+/// headings the shared text ends with, and never touching a heading, so the
+/// lines stay a list under their own section.
+fn add_to_shared(shared: &mut Vec<String>, addition: Vec<String>) {
+    if let Some(last) = shared.last_mut() {
+        if !last.ends_with('\n') {
+            last.push('\n');
+        }
+    }
+    let skipped = shared
+        .iter()
+        .rev()
+        .take_while(|line| line.trim().is_empty() || is_heading_line(line))
+        .count();
+    let mut at = shared.len();
+    let trailer = &shared[shared.len() - skipped..];
+    if skipped < shared.len() && trailer.iter().any(|line| is_heading_line(line)) {
+        at = shared.len() - skipped;
+        // The first line the lines were put ahead of is blank or a heading;
+        // a heading is set off.
+        let mut tail = addition.clone();
+        if is_heading_line(&shared[at]) {
+            tail.push("\n".to_owned());
+        }
+        shared.splice(at..at, tail);
+        return;
+    }
+    if shared.last().is_some_and(|line| is_heading_line(line)) {
+        shared.push("\n".to_owned());
+        at = shared.len();
+    }
+    shared.splice(at..at, addition);
 }
 
 pub fn write_root_rule(input: &Path, text: &str) -> Result<()> {
