@@ -622,8 +622,10 @@ mod tests {
             ],
             backlog: vec![item("c", "Later thing (PR #12)")],
         };
-        let mut plain = BriefPlainView::default();
-        plain.summary = Some("Plain summary".into());
+        let mut plain = BriefPlainView {
+            summary: Some("Plain summary".into()),
+            ..Default::default()
+        };
         plain.lines.insert("a".into(), "Faster CI".into());
         plain
             .fallback
