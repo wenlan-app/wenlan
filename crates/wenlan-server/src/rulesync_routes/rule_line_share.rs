@@ -502,9 +502,10 @@ fn keep_other_tools_copies(
         if tool == source {
             continue;
         }
-        let was = crate::rulesync_layers::repeated_shared_rule_keys(overlay, &before);
+        let owner = super::repeat_owner(manifest, tool);
+        let was = crate::rulesync_layers::repeated_shared_rule_keys(overlay, &before, &owner);
         let kept: BTreeSet<String> =
-            crate::rulesync_layers::repeated_shared_rule_keys(overlay, after)
+            crate::rulesync_layers::repeated_shared_rule_keys(overlay, after, &owner)
                 .difference(&was)
                 .cloned()
                 .collect();
@@ -581,6 +582,22 @@ impl Setup {
             // the sync's cleanup of repeats (UX-SKILL-56) takes them out,
             // into rule history, so the person can undo it.
             if self.repeats_shared_rules(&shared.lines) {
+                let copies = |manifest: Option<Manifest>| {
+                    let overlay = manifest
+                        .and_then(|manifest| manifest.master.overlays.get(&target).cloned())
+                        .unwrap_or_default();
+                    shared
+                        .lines
+                        .iter()
+                        .map(|line| {
+                            overlay
+                                .lines()
+                                .filter(|held| held.trim_end() == line)
+                                .count()
+                        })
+                        .collect::<Vec<_>>()
+                };
+                let before = copies(self.load_if_present().ok().flatten());
                 match self.review_as(
                     &PullbackDecision {
                         id: card.clone(),
@@ -591,21 +608,44 @@ impl Setup {
                     |root, manifest| sync(root, manifest),
                 ) {
                     Ok(report) => {
+                        // The cleanup of repeats takes a copy out only at
+                        // the top level or under the tool's own heading:
+                        // under another heading it may mean something else,
+                        // so it stays the tool's own.
+                        let stayed = copies(self.load_if_present().ok().flatten())
+                            .iter()
+                            .zip(&before)
+                            .any(|(after, before)| after > before);
                         tracing::info!(
                             tool = %shared.tool,
                             lines = shared.lines.len(),
-                            "[rules] a line added to a tool repeats a shared rule; the copy was removed"
+                            stayed,
+                            "[rules] a line added to a tool repeats a shared rule"
                         );
                         result.answered = true;
                         result.written.extend(report.written);
-                        result.notes.push((
-                            format!(
-                                "{} already reads {} in your shared rules, so Wenlan removed the copy you added there.",
-                                shared.tool,
-                                if shared.lines.len() == 1 { "that line" } else { "those lines" }
-                            ),
-                            "To undo: `wenlan rules history list`, then `wenlan rules history restore` the version before it.".into(),
-                        ));
+                        let that = if shared.lines.len() == 1 {
+                            "that line"
+                        } else {
+                            "those lines"
+                        };
+                        result.notes.push(if stayed {
+                            (
+                                format!(
+                                    "Your shared rules already have {that} under another heading, so Wenlan kept the copy you added as {}'s own and did not share it again.",
+                                    shared.tool
+                                ),
+                                "To share it with every tool, add it under the same heading in your shared rules.".into(),
+                            )
+                        } else {
+                            (
+                                format!(
+                                    "{} already reads {that} in your shared rules, so Wenlan removed the copy you added there.",
+                                    shared.tool
+                                ),
+                                "To undo: `wenlan rules history list`, then `wenlan rules history restore` the version before it.".into(),
+                            )
+                        });
                     }
                     Err(error) => {
                         tracing::warn!(%error, "[rules] a repeated line in a tool stays a question");

@@ -246,10 +246,11 @@ pub(crate) fn only_personal(text: &str) -> Result<String> {
 pub(crate) fn remove_repeated_shared_lines(
     text: &str,
     shared: &str,
+    owner: &RepeatOwner,
     kept: &BTreeSet<String>,
 ) -> Result<String> {
     let mut output = String::with_capacity(text.len());
-    for (line, repeat) in shared_repeats(text, shared)? {
+    for (line, repeat) in shared_repeats(text, shared, owner)? {
         if repeat.is_none_or(|key| kept.contains(&key)) {
             output.push_str(line);
         }
@@ -261,7 +262,54 @@ pub(crate) fn remove_repeated_shared_lines(
 /// rule under the same heading path and could be removed on its own. This is
 /// the one rule both the cleanup and the record of kept duplicates use, so a
 /// line is protected exactly when the cleanup would otherwise remove it.
-fn shared_repeats<'a>(text: &'a str, shared: &str) -> Result<Vec<(&'a str, Option<String>)>> {
+/// Whose rules a text is, for a word-for-word copy of a shared rule: such a
+/// copy is a repeat at the top level, under the tool's own heading ("# Codex"),
+/// or when the tool shared that very line itself. Under another heading the
+/// heading may change what the line means ("# Git push / - Ask first."), so
+/// there only the heading-aware rule applies.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct RepeatOwner {
+    /// The tool's own heading names, lowercased.
+    headings: BTreeSet<String>,
+    /// The lines the tool shared itself, trailing spaces aside.
+    own_shared: BTreeSet<String>,
+}
+
+impl RepeatOwner {
+    /// The tool `target` (Wenlan's tool id): its id and display name are its
+    /// own headings.
+    pub(crate) fn tool(target: &str) -> Self {
+        let mut headings = BTreeSet::from([target.to_lowercase()]);
+        if let Some(personal) = wenlan_core::rulesync_personal::personal_target(target) {
+            headings.insert(personal.tool.display_name().to_lowercase());
+        }
+        Self {
+            headings,
+            own_shared: BTreeSet::new(),
+        }
+    }
+
+    /// With the lines this tool shared itself.
+    pub(crate) fn with_own_shared<'a>(mut self, lines: impl IntoIterator<Item = &'a str>) -> Self {
+        self.own_shared
+            .extend(lines.into_iter().map(|line| line.trim_end().to_owned()));
+        self
+    }
+
+    fn any_heading(&self, section: &[(usize, String)], line: &str) -> bool {
+        section.is_empty()
+            || section
+                .last()
+                .is_some_and(|(_, heading)| self.headings.contains(heading))
+            || self.own_shared.contains(line)
+    }
+}
+
+fn shared_repeats<'a>(
+    text: &'a str,
+    shared: &str,
+    owner: &RepeatOwner,
+) -> Result<Vec<(&'a str, Option<String>)>> {
     let scoped_shared = scoped_shared_rule_lines(shared);
     let top_level = top_level_shared_rule_lines(shared);
     let exact = exact_shared_rule_lines(shared);
@@ -298,11 +346,14 @@ fn shared_repeats<'a>(text: &'a str, shared: &str) -> Result<Vec<(&'a str, Optio
             scoped_shared.get(&(section.clone(), key.clone()))
         };
         // The same words written another way (a bullet, spacing) repeat a
-        // shared rule only under the same headings. The very same line
-        // repeats it under any heading: the tool already reads that line in
-        // its shared rules, so a copy of its own adds nothing.
+        // shared rule only under the same headings. The very same line also
+        // repeats it at the top level, under the tool's own heading, or when
+        // the tool shared it itself: the tool already reads that line in its
+        // shared rules. Under another heading it may mean something else.
         let matches = shared_bullet.is_some_and(|shared_bullet| bullet || *shared_bullet)
-            || rule_heading(&raw).is_none() && exact.contains(raw.trim_end());
+            || rule_heading(&raw).is_none()
+                && exact.contains(raw.trim_end())
+                && owner.any_heading(&section, raw.trim_end());
         let repeat =
             (!managed && eligible[index] && matches).then(|| rule_line_digest(&raw, *ordinal));
         lines.push((line, repeat));
@@ -377,8 +428,12 @@ fn scoped_shared_rule_lines(text: &str) -> BTreeMap<(Vec<(usize, String)>, Strin
 /// The occurrence keys of the lines `remove_repeated_shared_lines` would
 /// remove from `text`: the same heading-aware rule, so keeping these keys
 /// keeps exactly those lines. A text Wenlan cannot read as rules has none.
-pub(crate) fn repeated_shared_rule_keys(text: &str, shared: &str) -> BTreeSet<String> {
-    shared_repeats(text, shared)
+pub(crate) fn repeated_shared_rule_keys(
+    text: &str,
+    shared: &str,
+    owner: &RepeatOwner,
+) -> BTreeSet<String> {
+    shared_repeats(text, shared, owner)
         .map(|lines| lines.into_iter().filter_map(|(_, key)| key).collect())
         .unwrap_or_default()
 }
@@ -891,6 +946,7 @@ pub(crate) mod tests {
             remove_repeated_shared_lines(
                 "*   One   rule.  \n\nKeep this local.\n",
                 "One rule.\n# Shared\n\nAnother rule.\n",
+                &RepeatOwner::default(),
                 &BTreeSet::new(),
             )
             .unwrap(),
@@ -902,7 +958,13 @@ pub(crate) mod tests {
     fn ux_skill_56_cleanup_preserves_nested_bullets() {
         let personal = "- Parent\n  - One rule.\n";
         assert_eq!(
-            remove_repeated_shared_lines(personal, "- One rule.\n", &BTreeSet::new()).unwrap(),
+            remove_repeated_shared_lines(
+                personal,
+                "- One rule.\n",
+                &RepeatOwner::default(),
+                &BTreeSet::new()
+            )
+            .unwrap(),
             personal
         );
     }
@@ -915,7 +977,13 @@ pub(crate) mod tests {
             "- One rule.\n\n  with an important continuation.\n",
         ] {
             assert_eq!(
-                remove_repeated_shared_lines(personal, "- One rule.\n", &BTreeSet::new()).unwrap(),
+                remove_repeated_shared_lines(
+                    personal,
+                    "- One rule.\n",
+                    &RepeatOwner::default(),
+                    &BTreeSet::new()
+                )
+                .unwrap(),
                 personal
             );
         }
@@ -925,7 +993,13 @@ pub(crate) mod tests {
     fn ux_skill_56_cleanup_preserves_fenced_lines() {
         let personal = "```text\n- One rule.\n```\n";
         assert_eq!(
-            remove_repeated_shared_lines(personal, "- One rule.\n", &BTreeSet::new()).unwrap(),
+            remove_repeated_shared_lines(
+                personal,
+                "- One rule.\n",
+                &RepeatOwner::default(),
+                &BTreeSet::new()
+            )
+            .unwrap(),
             personal
         );
     }
@@ -935,31 +1009,57 @@ pub(crate) mod tests {
         for underline in ["---", "==="] {
             let personal = format!("One rule.\n{underline}\n");
             assert_eq!(
-                remove_repeated_shared_lines(&personal, "- One rule.\n", &BTreeSet::new()).unwrap(),
+                remove_repeated_shared_lines(
+                    &personal,
+                    "- One rule.\n",
+                    &RepeatOwner::default(),
+                    &BTreeSet::new()
+                )
+                .unwrap(),
                 personal
             );
         }
     }
 
-    /// The very same line repeats a shared rule under any heading: the tool
-    /// already reads it in its shared rules. The same words written another
-    /// way repeat it only under the same headings.
+    /// The very same line repeats a shared rule at the top level, under the
+    /// tool's own heading, or when the tool shared it itself. Under another
+    /// heading the heading may change what it means, so it stays; the same
+    /// words written another way repeat it only under the same headings.
     #[test]
-    fn ux_skill_56_the_same_line_under_another_heading_is_a_repeat() {
-        let shared = "# Deploy\n- Run the checklist.\n";
-        let local = "# Review\n- Run the checklist.\n";
+    fn ux_skill_56_the_same_line_under_another_heading_stays_unless_it_is_the_tools_own() {
+        let none = RepeatOwner::default();
+        let codex = RepeatOwner::tool("codexcli");
+        let shared = "# Deploy\n- Ask first.\n";
+        let git_push = "# Git push\n- Ask first.\n";
+        for owner in [&none, &codex] {
+            assert_eq!(
+                remove_repeated_shared_lines(git_push, shared, owner, &BTreeSet::new()).unwrap(),
+                git_push
+            );
+        }
+        let planted = "# Codex\n- Codex only.\n- Ask first.\n";
         assert_eq!(
-            remove_repeated_shared_lines(local, shared, &BTreeSet::new()).unwrap(),
-            "# Review\n"
+            remove_repeated_shared_lines(planted, shared, &codex, &BTreeSet::new()).unwrap(),
+            "# Codex\n- Codex only.\n"
         );
-        let reworded = "# Review\n*   Run the checklist.\n";
         assert_eq!(
-            remove_repeated_shared_lines(reworded, shared, &BTreeSet::new()).unwrap(),
+            remove_repeated_shared_lines(planted, shared, &none, &BTreeSet::new()).unwrap(),
+            planted
+        );
+        // A line this tool shared itself is its copy under any heading.
+        let own = RepeatOwner::tool("codexcli").with_own_shared(["- Ask first."]);
+        assert_eq!(
+            remove_repeated_shared_lines(git_push, shared, &own, &BTreeSet::new()).unwrap(),
+            "# Git push\n"
+        );
+        let reworded = "# Codex\n*   Ask first.\n";
+        assert_eq!(
+            remove_repeated_shared_lines(reworded, shared, &codex, &BTreeSet::new()).unwrap(),
             reworded
         );
-        let same = "# Deploy\n*   Run the checklist.\n";
+        let same = "# Deploy\n*   Ask first.\n";
         assert_eq!(
-            remove_repeated_shared_lines(same, shared, &BTreeSet::new()).unwrap(),
+            remove_repeated_shared_lines(same, shared, &none, &BTreeSet::new()).unwrap(),
             "# Deploy\n"
         );
     }
@@ -969,23 +1069,35 @@ pub(crate) mod tests {
         let shared = "# Deploy\n- Run the checklist.\n";
         let local = "* Run the checklist.\n";
         assert_eq!(
-            remove_repeated_shared_lines(local, shared, &BTreeSet::new()).unwrap(),
+            remove_repeated_shared_lines(local, shared, &RepeatOwner::default(), &BTreeSet::new())
+                .unwrap(),
             local
         );
         assert_eq!(
-            remove_repeated_shared_lines("- Run the checklist.\n", shared, &BTreeSet::new())
-                .unwrap(),
+            remove_repeated_shared_lines(
+                "- Run the checklist.\n",
+                shared,
+                &RepeatOwner::default(),
+                &BTreeSet::new()
+            )
+            .unwrap(),
             ""
         );
         let top = "- Run the checklist.\n# Deploy\n- Ship it.\n";
         assert_eq!(
-            remove_repeated_shared_lines(local, top, &BTreeSet::new()).unwrap(),
+            remove_repeated_shared_lines(local, top, &RepeatOwner::default(), &BTreeSet::new())
+                .unwrap(),
             ""
         );
         let under_heading = "# Review\n* Run the checklist.\n";
         assert_eq!(
-            remove_repeated_shared_lines(under_heading, "- Run the checklist.\n", &BTreeSet::new())
-                .unwrap(),
+            remove_repeated_shared_lines(
+                under_heading,
+                "- Run the checklist.\n",
+                &RepeatOwner::default(),
+                &BTreeSet::new()
+            )
+            .unwrap(),
             under_heading
         );
     }
@@ -995,7 +1107,8 @@ pub(crate) mod tests {
         let shared = "# Deploy\n## Production\n- Run the checklist.\n";
         let local = "# Review\n## Production\n* Run the checklist.\n";
         assert_eq!(
-            remove_repeated_shared_lines(local, shared, &BTreeSet::new()).unwrap(),
+            remove_repeated_shared_lines(local, shared, &RepeatOwner::default(), &BTreeSet::new())
+                .unwrap(),
             local
         );
     }
@@ -1005,7 +1118,13 @@ pub(crate) mod tests {
         for underline in ["----", "===="] {
             let personal = format!("One rule.\n{underline}\n");
             assert_eq!(
-                remove_repeated_shared_lines(&personal, &personal, &BTreeSet::new()).unwrap(),
+                remove_repeated_shared_lines(
+                    &personal,
+                    &personal,
+                    &RepeatOwner::default(),
+                    &BTreeSet::new()
+                )
+                .unwrap(),
                 personal
             );
         }
@@ -1020,7 +1139,13 @@ pub(crate) mod tests {
             "```\n- One rule.\n```\n",
         ] {
             assert_eq!(
-                remove_repeated_shared_lines(personal, shared, &BTreeSet::new()).unwrap(),
+                remove_repeated_shared_lines(
+                    personal,
+                    shared,
+                    &RepeatOwner::default(),
+                    &BTreeSet::new()
+                )
+                .unwrap(),
                 personal
             );
         }
@@ -1033,30 +1158,36 @@ pub(crate) mod tests {
     #[test]
     fn ux_skill_56_kept_keys_follow_the_same_rule_as_cleanup() {
         let shared = "# Build\n\n- Run the checks.\n";
-        let overlay = "# Build\n\n- Run the checks.\n\n# Deploy\n\n* Run the checks.\n\n- Run the checks.\n\n```\n- Run the checks.\n```\n";
-        let kept = repeated_shared_rule_keys(overlay, shared);
+        let overlay = "# Build\n\n- Run the checks.\n\n# Deploy\n\n* Run the checks.\n\n- Run the checks.\n\n# Codex\n\n- Run the checks.\n\n```\n- Run the checks.\n```\n";
+        let codex = RepeatOwner::tool("codexcli");
+        let kept = repeated_shared_rule_keys(overlay, shared, &codex);
         assert_eq!(kept.len(), 2, "{kept:?}");
-        let cleaned = remove_repeated_shared_lines(overlay, shared, &BTreeSet::new()).unwrap();
+        let cleaned =
+            remove_repeated_shared_lines(overlay, shared, &codex, &BTreeSet::new()).unwrap();
         assert_eq!(
             cleaned,
-            "# Build\n\n\n# Deploy\n\n* Run the checks.\n\n\n```\n- Run the checks.\n```\n"
+            "# Build\n\n\n# Deploy\n\n* Run the checks.\n\n- Run the checks.\n\n# Codex\n\n\n```\n- Run the checks.\n```\n"
         );
         assert_eq!(
-            remove_repeated_shared_lines(overlay, shared, &kept).unwrap(),
+            remove_repeated_shared_lines(overlay, shared, &codex, &kept).unwrap(),
             overlay
         );
         // A reworded top-level line does not repeat a shared rule under a heading.
-        assert!(repeated_shared_rule_keys("* Run the checks.\n", shared).is_empty());
+        assert!(
+            repeated_shared_rule_keys("* Run the checks.\n", shared, &RepeatOwner::default())
+                .is_empty()
+        );
     }
 
     #[test]
     fn ux_skill_56_cleanup_protects_only_the_imported_occurrence() {
         let shared = "- One rule.\n";
         let imported = "* One rule.\n";
-        let protected = repeated_shared_rule_keys(imported, shared);
+        let protected = repeated_shared_rule_keys(imported, shared, &RepeatOwner::default());
         let overlay = "* One rule.\n- One rule.\n";
         assert_eq!(
-            remove_repeated_shared_lines(overlay, shared, &protected).unwrap(),
+            remove_repeated_shared_lines(overlay, shared, &RepeatOwner::default(), &protected)
+                .unwrap(),
             imported
         );
     }

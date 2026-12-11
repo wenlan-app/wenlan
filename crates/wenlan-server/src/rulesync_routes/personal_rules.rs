@@ -3679,6 +3679,7 @@ impl Setup {
                     let repeated = crate::rulesync_layers::repeated_shared_rule_keys(
                         text,
                         &prepared.next_master.shared,
+                        &super::repeat_owner(&manifest, tool),
                     );
                     (!repeated.is_empty()).then_some((tool.clone(), repeated))
                 })

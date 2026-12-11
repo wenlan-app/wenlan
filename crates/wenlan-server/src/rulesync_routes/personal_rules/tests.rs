@@ -2433,6 +2433,7 @@ fn ux_skill_56_sync_drops_only_tool_lines_that_repeat_shared_rules_and_can_undo(
         rulesync_layers::remove_repeated_shared_lines(
             &before_sync.master.overlays[CLAUDE_RULES],
             &before_sync.master.shared,
+            &rulesync_layers::RepeatOwner::tool(CLAUDE_RULES),
             &kept_duplicate_keys,
         )
         .unwrap(),

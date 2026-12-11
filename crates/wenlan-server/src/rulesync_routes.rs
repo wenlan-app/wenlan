@@ -1507,7 +1507,8 @@ fn apply_brought_in_rule_defaults(
             continue;
         };
         let mut protected = BTreeSet::new();
-        let repeats = rulesync_layers::repeated_shared_rule_keys(&overlay, &shared);
+        let owner = rulesync_layers::RepeatOwner::tool(&target);
+        let repeats = rulesync_layers::repeated_shared_rule_keys(&overlay, &shared, &owner);
         let mut occurrences = BTreeMap::<String, usize>::new();
         let imported_remaining = RefCell::new(
             imported_lines_by_tool
@@ -1558,7 +1559,8 @@ fn apply_brought_in_rule_defaults(
                 }
             }
         }
-        let cleaned = rulesync_layers::remove_repeated_shared_lines(&overlay, &shared, &protected)?;
+        let cleaned =
+            rulesync_layers::remove_repeated_shared_lines(&overlay, &shared, &owner, &protected)?;
         adoption.overlays.insert(target, cleaned);
     }
     Ok(notes)
@@ -2936,6 +2938,23 @@ fn legacy_delivery_matches(base: &str, authored: &str, target: &str) -> bool {
     base.strip_prefix(authored).is_some_and(|rest| {
         rest.is_empty() || rest.trim_start_matches('\n').starts_with("## How I work\n")
     })
+}
+
+/// Whose rules `target`'s own text is, for a word-for-word copy of a shared
+/// rule: the tool's own headings, and the lines it shared itself.
+fn repeat_owner<Content>(
+    manifest: &Manifest<Content>,
+    target: &str,
+) -> rulesync_layers::RepeatOwner {
+    let name = wenlan_core::rulesync_personal::personal_target(target)
+        .map(|personal| personal.tool.display_name());
+    rulesync_layers::RepeatOwner::tool(target).with_own_shared(
+        manifest
+            .shared_rule_lines
+            .iter()
+            .filter(|shared| Some(shared.tool.as_str()) == name || shared.tool == target)
+            .flat_map(|shared| shared.lines.iter().map(String::as_str)),
+    )
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -4421,8 +4440,11 @@ impl Setup {
         }
         for tool in imported_tools {
             if let Some(overlay) = manifest.master.overlays.get(&tool) {
-                let repeated =
-                    rulesync_layers::repeated_shared_rule_keys(overlay, &manifest.master.shared);
+                let repeated = rulesync_layers::repeated_shared_rule_keys(
+                    overlay,
+                    &manifest.master.shared,
+                    &repeat_owner(&manifest, &tool),
+                );
                 if !repeated.is_empty() {
                     manifest
                         .kept_shared_duplicates
@@ -5764,6 +5786,7 @@ impl Setup {
             let cleaned = rulesync_layers::remove_repeated_shared_lines(
                 overlay,
                 &manifest.master.shared,
+                &repeat_owner(manifest, target),
                 &kept,
             )?;
             changed |= cleaned != *overlay;
@@ -13586,6 +13609,32 @@ mod tests {
         }
     }
 
+    /// The same line under a heading of the tool's that may change what it
+    /// means is the tool's own: it is neither removed nor shared again.
+    #[test]
+    fn ux_skill_56_a_shared_line_under_another_heading_in_a_tool_file_stays() {
+        let f = Fixture::new();
+        f.write(SHARED_RULES, TALKING);
+        f.write(
+            CODEX,
+            &format!("{TALKING}\n# Codex\n\n- Codex only.\n\n# Git push\n\n- Push only.\n"),
+        );
+        f.adopt_from_plan();
+        let planted = format!("{}{REPLY}", f.text(CODEX));
+        f.write(CODEX, &planted);
+        let sync = route_sync(&f);
+        assert!(sync.blocked.is_empty(), "{sync:?}");
+        let manifest = f.setup.load().unwrap().unwrap();
+        assert_eq!(manifest.master.shared.matches(REPLY).count(), 1);
+        assert!(
+            manifest.master.overlays["codexcli"]
+                .contains(&format!("# Git push\n\n- Push only.\n{REPLY}")),
+            "{}",
+            manifest.master.overlays["codexcli"]
+        );
+        assert_eq!(f.text(CODEX).matches(REPLY).count(), 2, "{}", f.text(CODEX));
+    }
+
     /// A tool's own copy of a shared line (one the person kept with Undo)
     /// deleted from the file by hand: the deletion is taken and the shared
     /// copy stays. It never blocks the sync.
@@ -13597,8 +13646,11 @@ mod tests {
             let mut manifest = f.setup.load().unwrap().unwrap();
             let overlay = manifest.master.overlays.get_mut("codexcli").unwrap();
             overlay.push_str(REPLY);
-            let keys =
-                crate::rulesync_layers::repeated_shared_rule_keys(overlay, &manifest.master.shared);
+            let keys = crate::rulesync_layers::repeated_shared_rule_keys(
+                overlay,
+                &manifest.master.shared,
+                &crate::rulesync_layers::RepeatOwner::tool("codexcli"),
+            );
             assert_eq!(keys.len(), 1);
             manifest
                 .kept_shared_duplicates
