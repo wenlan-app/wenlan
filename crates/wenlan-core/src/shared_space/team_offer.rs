@@ -267,7 +267,24 @@ fn governed(settings_path: &Path) -> Result<Vec<Chosen>, WenlanError> {
         })
         .map(|(url, membership)| Chosen {
             url: url.clone(),
-            name: store.teams.get(url).and_then(|info| info.name.clone()),
+            // Every offer from a team hosted elsewhere carries a name, so
+            // it is never taken for one hosted here: the server's host
+            // stands in for a team with none, as when following a Space.
+            name: Some(
+                store
+                    .teams
+                    .get(url)
+                    .and_then(|info| info.name.as_deref())
+                    .map(str::trim)
+                    .filter(|name| !name.is_empty())
+                    .map(str::to_string)
+                    .unwrap_or_else(|| {
+                        reqwest::Url::parse(url)
+                            .ok()
+                            .and_then(|parsed| parsed.host_str().map(str::to_string))
+                            .unwrap_or_else(|| url.clone())
+                    }),
+            ),
             key: membership.key.clone(),
             member_id: membership.member_id.clone(),
         })

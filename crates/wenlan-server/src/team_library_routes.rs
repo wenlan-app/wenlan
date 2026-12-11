@@ -605,6 +605,8 @@ const NOT_ACCEPTABLE: &str =
 const PAGE_UNREADABLE: &str = "The team's Rules page for this change cannot be read right now, so nothing changed. Try again in a minute.";
 const NO_TEAM_LIBRARY: &str =
     "This team server keeps no team library, so no offered changes wait here.";
+const SIGN_IN_TO_DECIDE: &str =
+    "To decide a change to the team's rules, sign in again on this page, then choose again.";
 const TOOL_KEY_CANNOT_DECIDE: &str = "An AI tool's own key cannot see or decide offered changes to the team's rules. The person decides them from their own computer.";
 
 /// The refusal when `member` may not decide offered changes to the team's
@@ -671,8 +673,9 @@ async fn decide_rules_offer(
         return refused;
     }
     if credential.kind() == team::CredentialKind::BrowserSession {
-        if let Err(error) = human(&state, &credential, &headers) {
-            return failure(error);
+        // A decision needs a sign-in from the last few minutes.
+        if human(&state, &credential, &headers).is_err() {
+            return MemberResponse::problem(StatusCode::FORBIDDEN, SIGN_IN_TO_DECIDE);
         }
     }
     let reader = match async { host(&state)?.reader(&state, &member).await }.await {

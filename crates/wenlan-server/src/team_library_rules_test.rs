@@ -3113,11 +3113,11 @@ async fn ux_rule_share_7_an_admin_decides_offers_on_the_team_server() {
     assert_eq!(refused["error"], library::NOT_GOVERNOR);
     let (status, refused) = review_decide(&h, &Caller::Key(&amy.key), &id, true).await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{refused}");
-    for (status, _) in [
+    for (status, refused) in [
         review_get(&h, &bo_tool).await,
         review_decide(&h, &Caller::Key(&bo_tool), &id, true).await,
     ] {
-        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert_eq!(status, StatusCode::FORBIDDEN, "{refused}");
     }
 
     // The admin sees Amy's offer, not the change on a Space they may not read.
@@ -3174,8 +3174,12 @@ async fn ux_rule_share_7_an_admin_decides_offers_on_the_team_server() {
     assert_eq!(mine["by_owner"], true, "the admin's own change: {mine}");
     // A browser must have signed in within the last few minutes.
     let stale_session = h.f.state.sessions.create(&bo.member.id).unwrap();
-    let (status, _) = review_decide(&h, &Caller::Session(&stale_session), &own, true).await;
+    let (status, refused) = review_decide(&h, &Caller::Session(&stale_session), &own, true).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
+    assert!(
+        refused["error"].as_str().unwrap().contains("sign in again"),
+        "{refused}"
+    );
     let (status, decided) = review_decide(&h, &bo.browser(), &own, true).await;
     assert_eq!(status, StatusCode::OK, "{decided}");
 

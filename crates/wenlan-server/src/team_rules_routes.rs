@@ -447,16 +447,30 @@ fn share_error(settings: &FilePath, space: &str, error: rulesync_team::ShareErro
 /// on a computer that decides for a team hosted elsewhere (its owner
 /// manages it from here, or the owner made this person an admin). Only the
 /// person's own request is taken: the member key then goes to the team
-/// server for them, and the server asks again whether they may decide. The
-/// host's own pages also need tool sync on, as [`host_person`] says.
-fn decider_person(headers: &HeaderMap, hosting: bool) -> Result<(), ServerError> {
+/// server for them, and the server asks again whether they may decide.
+fn decider_person(headers: &HeaderMap) -> Result<(), ServerError> {
     if crate::rulesync_routes::require_local_person(headers).is_err() {
         return Err(ServerError::ValidationError(ONLY_THE_PERSON.into()));
     }
-    if hosting {
-        crate::repo_wiki_routes::require_project_review(headers)?;
-    }
     Ok(())
+}
+
+/// The host's own pages also need tool sync on, as [`host_person`] says:
+/// `Ok(true)` when they may be reviewed here, `Ok(false)` when tool sync is
+/// off but a team hosted elsewhere can still be reviewed, else the refusal.
+fn host_pages_open(
+    headers: &HeaderMap,
+    hosting: bool,
+    elsewhere: bool,
+) -> Result<bool, ServerError> {
+    if !hosting {
+        return Ok(false);
+    }
+    match crate::repo_wiki_routes::require_project_review(headers) {
+        Ok(()) => Ok(true),
+        Err(_) if elsewhere => Ok(false),
+        Err(error) => Err(error),
+    }
 }
 
 /// Whether this computer is a team's server.
@@ -478,22 +492,24 @@ pub(super) async fn proposals(
 ) -> Result<Json<Vec<TeamRulesHostProposal>>, ServerError> {
     let settings = shared_space::settings_path();
     let hosting = hosting_here(settings.clone()).await?;
-    decider_person(&headers, hosting)?;
-    if !hosting && !decides_elsewhere(settings.clone()).await? {
+    decider_person(&headers)?;
+    let elsewhere = decides_elsewhere(settings.clone()).await?;
+    if !hosting && !elsewhere {
         // Neither: the answer this computer always gave.
         host_person(&headers).await?;
         return super::blocking(move || proposals_at(&settings))
             .await
             .map(Json);
     }
-    let mut all = if hosting {
+    let host_pages = host_pages_open(&headers, hosting, elsewhere)?;
+    let mut all = if host_pages {
         let settings = settings.clone();
         super::blocking(move || proposals_at(&settings)).await?
     } else {
         Vec::new()
     };
     let mut refused = None;
-    let mut answered = hosting;
+    let mut answered = host_pages;
     for answer in shared_space::governed_proposals(&settings).await? {
         match answer {
             Ok(list) => {
@@ -541,14 +557,15 @@ pub(super) async fn decide(
 ) -> Result<Json<TeamRulesHostDecision>, ServerError> {
     let settings = shared_space::settings_path();
     let hosting = hosting_here(settings.clone()).await?;
-    decider_person(&headers, hosting)?;
+    decider_person(&headers)?;
     let elsewhere = decides_elsewhere(settings.clone()).await?;
     if !hosting && !elsewhere {
         host_person(&headers).await?;
     }
+    let host_pages = host_pages_open(&headers, hosting, elsewhere)?;
     let db = state.read().await.db.clone();
     let root = crate::repo_wiki_routes::page_root_of(&state).await;
-    if hosting || !elsewhere {
+    if host_pages || !elsewhere {
         match decide_and_deliver(
             settings.clone(),
             id.clone(),
@@ -564,6 +581,11 @@ pub(super) async fn decide(
     }
     let Some(mut decision) = shared_space::decide_governed(&settings, &id, request.accept).await?
     else {
+        // With tool sync off the host's own pages were not looked at: say
+        // why, as the host always has.
+        if hosting && !host_pages {
+            crate::repo_wiki_routes::require_project_review(&headers)?;
+        }
         return Err(ServerError::NotFound(NO_WAITING_CHANGE.into()));
     };
     // The note was the team server's, about its own repositories; this
