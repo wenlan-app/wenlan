@@ -3029,10 +3029,30 @@ pub(crate) fn removed_by_hand_folders(data: &Path) -> Result<BTreeSet<PathBuf>> 
 /// Undo of [`leave_kept_copies`]: the folders are the skill's again.
 pub(crate) fn take_back_kept_copies(data: &Path, folders: &[PathBuf]) -> Result<()> {
     let mut store = SkillStore::open(data)?;
-    if folders
-        .iter()
-        .any(|folder| store.state.ignored.remove(folder).is_some())
-    {
+    // Every folder, not only up to the first one listed.
+    let mut changed = false;
+    for folder in folders {
+        changed |= store.state.ignored.remove(folder).is_some();
+    }
+    if changed {
+        store.save()?;
+    }
+    Ok(())
+}
+
+/// A folder the person removed by hand is in its tool again (they put it
+/// back, or copied it there): it is no longer left out, and its tile no
+/// longer says they removed it. Other skip-list entries stay.
+pub(crate) fn forget_removed_by_hand(data: &Path, folders: &BTreeSet<PathBuf>) -> Result<()> {
+    let mut store = SkillStore::open(data)?;
+    let mut changed = false;
+    for folder in folders {
+        if store.state.ignored.get(folder).map(String::as_str) == Some(REMOVED_BY_HAND) {
+            store.state.ignored.remove(folder);
+            changed = true;
+        }
+    }
+    if changed {
         store.save()?;
     }
     Ok(())

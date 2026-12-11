@@ -1632,6 +1632,31 @@ impl Setup {
         Ok(())
     }
 
+    /// The tool folders a removal or its Undo has not finished with: a
+    /// record that is residual or not proven complete. A copy gone from one
+    /// of these is Wenlan's own unfinished work, never one the person
+    /// removed by hand (see `Setup::gone_copy`). Read only.
+    pub(super) fn unfinished_removal_folders(&self) -> Result<BTreeSet<PathBuf>> {
+        if !self.data.try_exists()? {
+            return Ok(BTreeSet::new());
+        }
+        let (_, records) = self.read_removed(&self.removed_root()?)?;
+        let open = |residual: bool, complete: Option<bool>| residual || complete != Some(true);
+        Ok(records
+            .removed
+            .iter()
+            .filter(|removed| open(removed.residual, removed.complete))
+            .flat_map(|removed| removed.copies.iter().map(|copy| copy.folder.clone()))
+            .chain(
+                records
+                    .copied
+                    .iter()
+                    .filter(|removed| open(removed.residual, removed.complete))
+                    .flat_map(|removed| removed.copies.iter().map(|copy| copy.folder.clone())),
+            )
+            .collect())
+    }
+
     /// The removals that can still be undone, newest first. Ones past their
     /// time are deleted here too, when no other rules step is running.
     pub(crate) fn removed_lines(&self) -> Result<Vec<SkillRemovedLine>> {
@@ -3869,6 +3894,25 @@ mod tests {
             "{retry}"
         );
         assert_eq!(f.setup.removed_lines().unwrap().len(), 1);
+
+        // The folder this Undo could not bring back is Wenlan's own
+        // unfinished work: a sync puts it back from what Wenlan holds, and
+        // never calls it removed by the person (UX-SKILL-46).
+        assert!(f
+            .setup
+            .unfinished_removal_folders()
+            .unwrap()
+            .contains(&missing.folder));
+        f.sync_with("");
+        assert_eq!(
+            fs::read_to_string(f.setup.home.join(&missing.folder).join("SKILL.md")).unwrap(),
+            SKILL
+        );
+        assert!(
+            crate::rulesync_registry::removed_by_hand_folders(&f.setup.data)
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[test]
