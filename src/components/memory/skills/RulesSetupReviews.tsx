@@ -83,10 +83,13 @@ export function RulesSetupReviews({ review, embedded }: { readonly review: Rules
           if (result.status !== "review_preview" || result.delivery.blocked.length) throw new Error("Skill review is blocked");
           // The same plain lines as the Rules page: the tools it reaches and
           // what it replaces or removes, never a raw file mode (UX-SKILL-16).
-          const { reaches, lines } = skillConsequences(t, i18n.resolvedLanguage, humanName(proposal.name), result);
-          details = <ul className="rules-setup-files">
-            {(reaches.length || lines.length ? [...reaches.slice(0, 1), ...lines] : [rulesSetupMessage(t)]).map((line) => <li key={line}>{line}</li>)}
-          </ul>;
+          // Keep in one tool reaches that tool only, so its line says "Updates".
+          const { reaches, lines } = skillConsequences(t, i18n.resolvedLanguage, humanName(proposal.name), result,
+            action === "all_tools" ? "rulesSetup.need.skillReaches" : "rulesSetup.need.updates");
+          const shown = [...reaches.slice(0, 1), ...lines];
+          details = shown.length ? <ul className="rules-setup-files">
+            {shown.map((line) => <li key={line}>{line}</li>)}
+          </ul> : undefined;
           Object.assign(request, { action: "accept", scope, token: result.delivery.token });
         }
         setOtherPreview({ id: item.id, label, details, apply: () => reviewRulesSkill(request) }, false);
@@ -636,7 +639,8 @@ export function toolsLine(t: TFunction, language: string | undefined, key: "rule
  *  tool's own version it replaces or copy it removes, and permission changes
  *  of a copy a tool already has. A new copy's own file modes are never shown:
  *  they say nothing a person can judge. */
-export function skillConsequences(t: TFunction, language: string | undefined, name: string, preview: SkillPreview): { reaches: string[]; lines: string[] } {
+export function skillConsequences(t: TFunction, language: string | undefined, name: string, preview: SkillPreview,
+  reachKey: "rulesSetup.need.updates" | "rulesSetup.need.skillReaches" = "rulesSetup.need.skillReaches"): { reaches: string[]; lines: string[] } {
   const named = (paths: readonly (string | undefined)[]) => [...new Set(paths.flatMap((path) => {
     const tool = path ? skillPathTool(path) : undefined;
     return tool ? [toolDisplayName(tool)] : [];
@@ -648,7 +652,7 @@ export function skillConsequences(t: TFunction, language: string | undefined, na
   const permissions = named(files.filter((file) => file.before && file.after && file.before.permissions !== file.after.permissions).map((file) => file.path));
   const list = (names: readonly string[]) => toolList(language, names);
   return {
-    reaches: toolsLine(t, language, "rulesSetup.need.skillReaches", reaches),
+    reaches: toolsLine(t, language, reachKey, reaches),
     lines: [
       ...(replacedTools.length ? [t("rulesSetup.need.skillReplaces", { count: replacedTools.length, tools: list(replacedTools), name })] : []),
       ...(removed.length ? [t("rulesSetup.need.skillRemoves", { tools: list(removed) })] : []),

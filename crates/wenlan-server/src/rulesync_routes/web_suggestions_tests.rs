@@ -947,3 +947,39 @@ fn ux_skill_36_a_rules_edit_checked_against_text_that_changed_since_is_refused()
     assert_eq!(load(web.setup()).unwrap().0, before);
     assert_eq!(web.shared().text, NEWER);
 }
+
+/// UX-SKILL-56: a web app takes back its own waiting skill card; another app
+/// and a tool on this computer cannot, and a withdrawal never lets a text the
+/// person declined come back.
+#[test]
+fn ux_skill_56_a_web_app_withdraws_its_own_card_and_declined_texts_stay_declined() {
+    let web = Web::new();
+    let first = skill_md("notes", "Use short notes.");
+    let filed = web.skill("notes", &first, "").unwrap();
+    web.review(&filed.card_id, SkillReviewAction::Dismiss, None);
+    let second = skill_md("notes", "Use bullet notes.");
+    let card = web.skill("notes", &second, "").unwrap().card_id;
+
+    // Another app, and a local tool of the same name, leave it waiting.
+    let other = withdraw_on(web.setup(), "Other", &["notes".into()]).unwrap();
+    assert!(other.withdrawn.is_empty());
+    let local =
+        crate::rulesync_registry::withdraw_ai_skills(web.setup(), APP, false, &["notes".into()])
+            .unwrap();
+    assert!(local.withdrawn.is_empty());
+    assert!(web.proposals().iter().any(|proposal| proposal.id == card));
+
+    let own = withdraw_on(web.setup(), APP, &["notes".into()]).unwrap();
+    assert_eq!(own.withdrawn, vec!["notes".to_string()]);
+    assert!(web.proposals().is_empty());
+    assert_eq!(
+        web.skill_state("notes").map(|state| state.status),
+        Some(WebSuggestionStatus::Declined)
+    );
+    assert_eq!(
+        refusal(web.skill("notes", &first, "")),
+        WebRefusal::DECLINED
+    );
+    // The withdrawn text itself may be suggested again.
+    assert!(web.skill("notes", &second, "").is_ok());
+}

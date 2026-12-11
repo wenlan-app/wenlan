@@ -916,28 +916,61 @@ fn route_error(error: anyhow::Error) -> ServerError {
     super::personal_rules::server_error(error)
 }
 
-/// `POST /api/rules/web/suggest`: file a web app's suggestion as a card
-/// that waits for the person.
 /// A web app takes back skills it suggested that still wait for the person.
-/// Its other suggestions, and every other tool's, are left as they are.
+/// Its other suggestions, and every other tool's, are left as they are. The
+/// record of a withdrawn card keeps what the person declined before, so a
+/// withdrawal never lets a declined text come back.
 pub(super) async fn withdraw(
     headers: HeaderMap,
     Json(request): Json<wenlan_types::rulesync_skill::WithdrawSkillsRequest>,
 ) -> Result<Json<wenlan_types::rulesync_skill::WithdrawSkillsResponse>, ServerError> {
     let app = web_app(&headers)?;
-    tokio::task::spawn_blocking(move || {
-        let setup = Setup::system()?;
-        let _guard = RECORDS_LOCK
-            .lock()
-            .unwrap_or_else(|error| error.into_inner());
-        crate::rulesync_registry::withdraw_ai_skills(&setup, &app, true, &request.names)
-    })
-    .await
-    .map_err(|error| ServerError::Internal(error.to_string()))?
-    .map(Json)
-    .map_err(|error| ServerError::Internal(error.to_string()))
+    if !rulesync_personal::enabled() {
+        return Err(route_error(WebRefusal::SKILLS_OFF.into()));
+    }
+    tokio::task::spawn_blocking(move || withdraw_on(&Setup::system()?, &app, &request.names))
+        .await
+        .map_err(|error| ServerError::Internal(error.to_string()))?
+        .map(Json)
+        .map_err(route_error)
 }
 
+/// Take back `app`'s waiting skill cards and settle their records.
+pub(super) fn withdraw_on(
+    setup: &Setup,
+    app: &str,
+    names: &[String],
+) -> Result<wenlan_types::rulesync_skill::WithdrawSkillsResponse> {
+    let _guard = RECORDS_LOCK
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    let answer = crate::rulesync_registry::withdraw_ai_skills(setup, app, true, names)?;
+    let (mut records, seen) = load(setup)?;
+    for name in &answer.withdrawn {
+        let key = format!("{SKILL_KEY_PREFIX}{name}");
+        let Some(record) = records.get_mut(&key) else {
+            continue;
+        };
+        if record.status != WebSuggestionStatus::Pending || record.app != app {
+            continue;
+        }
+        // The last text the person declined stands as the record again.
+        match record.declined.pop() {
+            Some(last) => {
+                record.content_hash = last;
+                record.status = WebSuggestionStatus::Declined;
+            }
+            None => {
+                records.remove(&key);
+            }
+        }
+    }
+    save(setup, &records, &seen)?;
+    Ok(answer)
+}
+
+/// `POST /api/rules/web/suggest`: file a web app's suggestion as a card
+/// that waits for the person.
 pub(super) async fn suggest(
     State(state): State<SharedState>,
     headers: HeaderMap,

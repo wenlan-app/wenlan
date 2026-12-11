@@ -838,6 +838,23 @@ it("ux_skill_16_a_new_skill_confirm_names_the_tools_never_a_file_mode", async ()
   expect(document.body).not.toHaveTextContent(/0700|0600|Create a copy/u);
 });
 
+it("ux_skill_16_keeping_a_skill_in_one_tool_never_says_all_tools", async () => {
+  mock.mockImplementation(async (command) => command === "rules_setup_skill_review" ? {
+    status: "review_preview", proposal: {}, delivery: { token: "t", blocked: [], files: [
+      { path: ".claude/skills/improve-harness/SKILL.md", after: { permissions: "0600" } },
+    ] },
+  } : undefined);
+  mount(<RulesSetupReviews review={{ review_tools: {}, items: [
+    { id: "tool-skill", kind: "skill_proposal", answers: ["all_tools", "tool_only", "dismiss"], proposal: {
+      id: "tool-skill", name: "improve-harness", origin: { kind: "tool", tool: "claude_code" }, scope: { kind: "tool", tool: "claude_code" },
+      files: [{ path: "SKILL.md", text: "Improve.", diff: "" }],
+    } },
+  ] }} />);
+  await userEvent.click(within(screen.getByRole("article")).getByRole("button", { name: /only/u }));
+  expect(await screen.findByText("Updates Claude Code")).toBeInTheDocument();
+  expect(document.body).not.toHaveTextContent(/all tools reaches|0600/u);
+});
+
 const readWhenNeededChange = (before: string, after: string, affected: string[]) => ({
   diff: `--- pr-proof\n+++ pr-proof\n@@ -1,${before ? 3 : 0} +1,${after ? 3 : 0} @@\n${before.split("\n").filter(Boolean).map((line) => `-${line}`).join("\n")}${before && after ? "\n" : ""}${after.split("\n").filter(Boolean).map((line) => `+${line}`).join("\n")}\n`,
   layer: { kind: "read_when_needed" as const, name: "pr-proof" }, before, after, affected_tools: affected,

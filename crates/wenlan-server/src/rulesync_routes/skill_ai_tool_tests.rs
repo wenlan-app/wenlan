@@ -513,7 +513,7 @@ fn ux_skill_56_an_ai_tool_withdraws_only_its_own_waiting_skills() {
     assert!(!still_waiting(&fixture, &retro.id));
     assert!(still_waiting(&fixture, &other.id));
 
-    // A local tool never takes back a web app's card of the same name.
+    // A web app of the same name never takes back a local tool's card.
     let again = crate::rulesync_registry::withdraw_ai_skills(
         &fixture.setup,
         "claude-code",
@@ -523,4 +523,38 @@ fn ux_skill_56_an_ai_tool_withdraws_only_its_own_waiting_skills() {
     .unwrap();
     assert!(again.withdrawn.is_empty());
     assert!(still_waiting(&fixture, &other.id));
+
+    // A card whose review the person left half done stays theirs.
+    crate::rulesync_registry::hold_for_test(&fixture.setup, &other.id).unwrap();
+    let held = crate::rulesync_registry::withdraw_ai_skills(
+        &fixture.setup,
+        "claude-code",
+        false,
+        &["improve-harness".into()],
+    )
+    .unwrap();
+    assert!(held.withdrawn.is_empty());
+    assert!(still_waiting(&fixture, &other.id));
+}
+
+/// UX-SKILL-56: when one tool takes back its card, another tool's version
+/// parked beside it becomes the card.
+#[test]
+fn ux_skill_56_another_tools_version_takes_the_withdrawn_cards_place() {
+    let fixture = skill_fixture();
+    let theirs = propose_for_test(&fixture.setup, "claude-code", &request(BODY, &[])).unwrap();
+    let ours = propose(&fixture, &request(PLAIN, &[]));
+    assert!(still_waiting(&fixture, &ours.id));
+    assert!(!still_waiting(&fixture, &theirs.id));
+
+    let done = crate::rulesync_registry::withdraw_ai_skills(
+        &fixture.setup,
+        "codex",
+        false,
+        &[NAME.into()],
+    )
+    .unwrap();
+    assert_eq!(done.withdrawn, vec![NAME.to_string()]);
+    assert!(!still_waiting(&fixture, &ours.id));
+    assert!(still_waiting(&fixture, &theirs.id));
 }
