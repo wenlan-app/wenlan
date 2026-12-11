@@ -128,6 +128,7 @@ case "\$1" in
     case "\$2" in
       origin/main) cat "$st/main_sha" ;;
       HEAD) cat "\$dir/.git/HEAD" ;;
+      --verify) echo "\${4%%^*}00000000" ;;
       --git-common-dir) if [ -f "\$dir/.foreign" ]; then echo /elsewhere/.git; else echo "$root/home/.wenlan-dev/src/.git"; fi ;;
     esac ;;
   checkout)
@@ -141,6 +142,7 @@ case "\$1" in
     esac ;;
   log) echo "change \$last" ;;
   cat-file) exit 0 ;;
+  show) f=\${2#*:}; [ -f "\$dir/\$f" ] || exit 128; cat "\$dir/\$f" ;;
 esac
 EOF
   # cargo writes four fake binaries for this tree's sha. A sha listed in
@@ -214,6 +216,7 @@ run() {
     WENLAN_DEV_GH_DIRS= WENLAN_DEV_OSASCRIPT="$root/fake-bin/osascript" \
     ${WENLAN_DEV_CARGO_TARGET:+WENLAN_DEV_CARGO_TARGET="$WENLAN_DEV_CARGO_TARGET"} \
     ${CARGO_TARGET_DIR:+CARGO_TARGET_DIR="$CARGO_TARGET_DIR"} \
+    WENLAN_DEV_NIGHTLY_HOUR="${NIGHTLY_HOUR:-12}" \
     bash "$REPO_ROOT/scripts/dev-channel.sh" "$@"
 }
 
@@ -602,6 +605,35 @@ check "a hand-made PR folder keeps its build folder" '[ -d "$(dev "$root")/pr/83
 mkdir -p "$p81/target"
 run "$root" cleanup >/dev/null 2>&1 || true
 check "cleanup removes leftover build folders" '[ ! -e "$p81/target" ]'
+
+# 19b. The nightly product check: only between 2 and 5 AM, once a day, from
+# main's own copy of the script, on main's build, in the background.
+rm -f "$(dev "$root")/previews.off"
+mkdir -p "$(dev "$root")/src/scripts"
+for f in product_check.py product_check_catches.json real-data-copy.sh real-data-daemon.sh; do
+  echo "# $f" >"$(dev "$root")/src/scripts/$f"
+done
+printf '#!/usr/bin/env bash\necho "$*" >>"%s/state/product-check.log"\n' "$root" >"$(dev "$root")/src/scripts/product-check.sh"
+NIGHTLY_HOUR=13 run "$root" nightly >/dev/null 2>&1 || true
+check "the product check does not start in the day" '[ ! -e "$root/state/product-check.log" ] && [ ! -e "$(dev "$root")/product-check" ]'
+NIGHTLY_HOUR=03 run "$root" nightly >/dev/null 2>&1 || true
+for _ in 1 2 3 4 5 6 7 8 9 10; do [ -s "$root/state/product-check.log" ] && break; /bin/sleep 0.5; done
+check "the product check starts at night on main's build" \
+  'grep -q -- "--fresh --your-setup --bin $(dev "$root")/builds/current --out $(dev "$root")/product-check/" "$root/state/product-check.log" && grep -q -- "--publish --sha " "$root/state/product-check.log"'
+check "the product check runs from its own copy of main's scripts" \
+  '[ -f "$(ls -d "$(dev "$root")"/product-check/*/ | head -1)check/scripts/product-check.sh" ]'
+NIGHTLY_HOUR=04 run "$root" update >/dev/null 2>&1 || true
+/bin/sleep 1
+check "the product check runs once a night" '[ "$(wc -l <"$root/state/product-check.log")" -eq 1 ]'
+rm -rf "$(dev "$root")/product-check" "$root/state/product-check.log"
+touch "$(dev "$root")/product-check.off"
+NIGHTLY_HOUR=03 run "$root" nightly >/dev/null 2>&1 || true
+/bin/sleep 1
+check "product-check.off turns it off" '[ ! -e "$root/state/product-check.log" ]'
+rm -f "$(dev "$root")/product-check.off" "$(dev "$root")/src/scripts/real-data-daemon.sh"
+NIGHTLY_HOUR=03 run "$root" nightly >/dev/null 2>&1 || true
+/bin/sleep 1
+check "a build without every check script skips the night" '[ ! -e "$root/state/product-check.log" ]'
 
 # 20. Low disk frees space first (incremental data, Wenlan's own crates, old
 # builds of main) and builds when that is

@@ -4,6 +4,10 @@
 ## How to test
 <!-- Steps to verify the change works -->
 
+## How verified
+<!-- How you know it works, as a person would use it: the journey or screen you ran and what it showed
+(`scripts/product-check.sh --fresh` covers rules, skills, sync and keys). "None" is a fine answer; say why. -->
+
 ## Overlaps checked
 <!-- PRs merged since you branched that touched the same files:
 git log --oneline $(git merge-base origin/main HEAD)..origin/main -- $(git diff --name-only origin/main...HEAD)
