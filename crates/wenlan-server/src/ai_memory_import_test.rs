@@ -2413,6 +2413,25 @@ fn keep_prompt_lines(judge: &Judge) -> usize {
         .sum()
 }
 
+/// A pass's own progress write never turns following back on: once the
+/// person turned it off, the write changes nothing.
+#[tokio::test]
+async fn ux_mem_9_a_pass_saving_progress_does_not_overrule_turn_off() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let db = db_with_a_point(dir.path()).await;
+    on(&db).await;
+    let record = db.ai_memory_import().await.unwrap().unwrap();
+    assert!(db.save_ai_memory_progress(&record).await.unwrap());
+
+    db.undo_ai_memory_import().await.unwrap();
+    assert!(!db.save_ai_memory_progress(&record).await.unwrap());
+    assert_eq!(
+        db.ai_memory_following().await.unwrap(),
+        wenlan_core::db::ai_memory_import::Following::Off
+    );
+}
+
 /// A pass stopped partway keeps every finished batch, says what it brought
 /// in so far, and the next pass reads only what was left.
 #[tokio::test]

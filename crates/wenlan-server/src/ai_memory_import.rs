@@ -628,7 +628,7 @@ async fn save_counts(
     record.counts = counts;
     record.by_tool = by_tool;
     record.waiting_by_tool = waiting_by_tool;
-    db.record_ai_memory_import(&record)
+    db.save_ai_memory_progress(&record)
         .await
         .map_err(|e| e.to_string())?;
     Ok(record)

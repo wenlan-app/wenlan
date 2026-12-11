@@ -248,6 +248,27 @@ impl MemoryDB {
         self.set_app_metadata(FOLLOW_KEY, &value).await
     }
 
+    /// Save what a running pass did, only while following is still on: one
+    /// step, so the person turning it off at the same moment is never
+    /// overruled by the pass's own write. Returns whether it was saved.
+    pub async fn save_ai_memory_progress(
+        &self,
+        pass: &AiMemoryImport,
+    ) -> Result<bool, WenlanError> {
+        let value = serde_json::to_string(pass)
+            .map_err(|e| WenlanError::Generic(format!("ai memory import record: {e}")))?;
+        let conn = self.conn.lock().await;
+        let changed = conn
+            .execute(
+                "UPDATE app_metadata SET value = ?2
+                  WHERE key = ?1 AND json_extract(value, '$.off_at') IS NULL",
+                libsql::params![FOLLOW_KEY, value],
+            )
+            .await
+            .map_err(db_err("ai memory progress"))?;
+        Ok(changed > 0)
+    }
+
     /// Whether the ledger contains any row, including rows this version cannot parse.
     pub async fn ai_memory_ledger_nonempty(&self) -> Result<bool, WenlanError> {
         let conn = self.conn.lock().await;
