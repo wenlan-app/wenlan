@@ -470,7 +470,6 @@ describe("section list page", () => {
   it("UX-SKILL-12: the Skills header counts each name once, as the terminal and an AI tool do: held, installed, and not held", async () => {
     active.mockResolvedValue([]);
     vi.mocked(invoke).mockImplementation(async (command) => {
-      if (command === "rules_setup_status") return synced;
       if (command === "rules_setup_review_list") return { items: [], review_tools: {} };
       // The daemon's list names an installed skill whose check said "warn" too.
       if (command === "rules_setup_held_skills") return { skills: [
