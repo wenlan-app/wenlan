@@ -179,6 +179,13 @@ pub enum RulesSetupCode {
     SkillProposalFailed,
     SkillQueueFull,
     AdoptRequired,
+    /// Bring in moved portable Claude Code rules to the shared layer.
+    BroughtInRulesShared,
+    /// Some Claude Code rules stayed local because they name a tool or are
+    /// otherwise unsafe to move independently.
+    BroughtInRulesStayedLocal,
+    /// A Claude Code rule stayed local because the person chose Keep only.
+    BroughtInRulesKeptLocal,
     /// Bring in succeeded, but the sync that follows it in the same request
     /// failed; the next background check tries again.
     AdoptedSyncPending,
@@ -521,6 +528,9 @@ pub struct RulesSyncReport {
     pub kept_in_place: Vec<KeptInPlace>,
     pub proposals: Vec<PullbackCard>,
     pub message: String,
+    /// One-step Undo for rules moved into shared rules during Bring in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bring_in_undo_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -602,6 +612,9 @@ pub enum PullbackKind {
 pub struct RulesSetupStatus {
     pub enabled: bool,
     pub adopted: bool,
+    /// One-step Undo receipt for rules moved by Bring in, if still current.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bring_in_undo_id: Option<String>,
     pub can_adopt: bool,
     pub can_restore: bool,
     pub in_sync: bool,

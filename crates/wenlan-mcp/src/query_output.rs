@@ -392,7 +392,7 @@ impl From<&wenlan_types::MemoryItem> for QuerySourceMemory {
             on_hold: memory
                 .on_hold
                 .as_ref()
-                .map(|reason| wenlan_types::memory::on_hold_line(reason, &memory.source_id)),
+                .map(|reason| wenlan_types::memory::on_hold_line(reason, Some(&memory.content))),
         }
     }
 }
@@ -580,5 +580,31 @@ mod space_rules_tests {
         let projected = project_space_rules(&response);
         assert_eq!(projected.lines[0].source, "written_by_you");
         assert_eq!(projected.lines[0].source_page_title, "Git");
+    }
+}
+
+#[cfg(test)]
+mod hold_tests {
+    use super::QuerySourceMemory;
+
+    /// UX-MEM-7: an AI tool reads a held memory's line spoken to you, with
+    /// what Wenlan has and what the tool now says, and no internal id.
+    #[test]
+    fn ux_mem_7_a_held_source_names_both_versions_without_an_id() {
+        let memory: wenlan_types::MemoryItem = serde_json::from_value(serde_json::json!({
+            "source_id": "mem_disk", "title": "Disk pressure",
+            "content": "Disk pressure regrows: no shared Cargo target folder.",
+            "summary": null, "memory_type": "fact", "source_agent": null, "confidence": null,
+            "confirmed": false, "pinned": false, "supersedes": null, "last_modified": 0,
+            "chunk_count": 1, "enrichment_status": "done", "supersede_mode": "hide",
+            "access_count": 0,
+            "on_hold": "Codex remembers it differently: Disk pressure no longer regrows."
+        }))
+        .unwrap();
+        let line = QuerySourceMemory::from(&memory).on_hold.unwrap();
+        assert!(line.contains("Wenlan has: Disk pressure regrows: no shared Cargo target folder. Codex now says: Disk pressure no longer regrows."), "{line}");
+        assert!(line.contains("until you decide"), "{line}");
+        assert!(!line.contains("mem_"), "{line}");
+        assert!(!line.contains("the person"), "{line}");
     }
 }

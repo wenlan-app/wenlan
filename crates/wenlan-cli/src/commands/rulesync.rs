@@ -885,6 +885,11 @@ pub enum RulesSetupCmd {
         #[arg(long, conflicts_with = "dry_run")]
         confirm: Option<String>,
     },
+    /// Undo the rules moved by Bring in, while that Undo is still available.
+    UndoBringIn {
+        /// The Undo id printed after Bring in.
+        id: String,
+    },
     /// Share your rule lines, skills, commands, subagents, MCP servers and
     /// hooks with every managed tool that supports them.
     Share {
@@ -1161,6 +1166,15 @@ async fn run_inner(
         "Run this command from your own terminal and type yes when asked."
     );
 
+    if let RulesSetupCmd::UndoBringIn { id } = command {
+        let client =
+            WenlanClient::for_local_rules_with_identity(agent_name, session.session.as_ref())?;
+        let undone = client.undo_bring_in(id).await?;
+        return show(format, quiet, &undone, |_| {
+            "Put the rules back where they were before Bring in.\n".to_owned()
+        });
+    }
+
     let client = WenlanClient::for_local_rules_with_identity(agent_name, session.session.as_ref())?;
     let report = match command {
         RulesSetupCmd::SharedEdits => unreachable!(),
@@ -1201,6 +1215,7 @@ async fn run_inner(
                 })
                 .await?
         }
+        RulesSetupCmd::UndoBringIn { .. } => unreachable!("handled above"),
         RulesSetupCmd::Share {
             confirm: confirmed,
             details,
@@ -1483,6 +1498,14 @@ async fn run_inner(
     show(format, quiet, &report, |report| {
         report_for_a_person(report, show_kept_in_place, &[])
     })?;
+    if matches!(command, RulesSetupCmd::Adopt { .. })
+        && !quiet
+        && matches!(format, ResolvedFormat::Table)
+    {
+        if let Some(line) = bring_in_undo_line(report.bring_in_undo_id.as_deref()) {
+            println!("{line}");
+        }
+    }
     // After bringing tools in, say how to use the same rules in all of them.
     if matches!(command, RulesSetupCmd::Adopt { confirm: None, .. })
         && !quiet
@@ -3036,10 +3059,46 @@ async fn try_adopt_during_setup(format: ResolvedFormat) -> Result<bool> {
             println!("To undo: wenlan rules restore");
         }
     }
+    if matches!(format, ResolvedFormat::Table) {
+        if let Some(line) = bring_in_undo_line(report.bring_in_undo_id.as_deref()) {
+            println!("{line}");
+        }
+    }
     if let Some(note) = pending {
         eprint!("{}", adopt_note_text(&note));
     }
     Ok(true)
+}
+
+fn bring_in_undo_line(id: Option<&str>) -> Option<String> {
+    id.map(|id| format!("To undo Bring in: wenlan rules undo-bring-in {id}"))
+}
+
+#[cfg(test)]
+mod bring_in_undo_tests {
+    use super::{bring_in_undo_line, RulesSetupCmd};
+    use clap::Parser;
+
+    #[derive(Parser)]
+    struct Input {
+        #[command(subcommand)]
+        command: RulesSetupCmd,
+    }
+
+    #[test]
+    fn ux_skill_56_bring_in_prints_and_accepts_its_one_step_undo() {
+        assert_eq!(
+            bring_in_undo_line(Some("v-123")),
+            Some("To undo Bring in: wenlan rules undo-bring-in v-123".into())
+        );
+        assert_eq!(bring_in_undo_line(None), None);
+        assert!(matches!(
+            Input::try_parse_from(["rules", "undo-bring-in", "v-123"])
+                .unwrap()
+                .command,
+            RulesSetupCmd::UndoBringIn { id } if id == "v-123"
+        ));
+    }
 }
 
 fn confirm(question: &str) -> Result<bool> {
@@ -5732,6 +5791,7 @@ mod tests {
             kept_in_place: Vec::new(),
             proposals: Vec::new(),
             message: "Brought in your rules".into(),
+            bring_in_undo_id: None,
         };
         report.block(
             RulesSetupCode::AdoptedSyncPending,
@@ -6402,6 +6462,7 @@ mod tests {
             proposals: Vec::new(),
             message: format!("Checked the local tool setup\n{note}"),
             kept_in_place: Vec::new(),
+            bring_in_undo_id: None,
         };
         assert_eq!(
             report_for_a_person(&report, false, &[note.into()]),
@@ -6420,6 +6481,7 @@ mod tests {
             proposals: Vec::new(),
             message: "Checked the local tool setup".into(),
             kept_in_place: Vec::new(),
+            bring_in_undo_id: None,
         };
         assert!(report_for_a_person(&report, false, &[])
             .contains("Blocked .codex/AGENTS.md: Review your changes before syncing.\n"));
@@ -6444,6 +6506,7 @@ mod tests {
                     count: 3,
                 },
             ],
+            bring_in_undo_id: None,
         };
         let summary = "Kept 5 settings in place in their own tools because they may hold keys or cannot be copied.\n";
         assert_eq!(

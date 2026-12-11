@@ -848,7 +848,7 @@ describe("MemoryDetail Info and history", () => {
     vi.mocked(tauri.getMemoryDetail).mockResolvedValue({ ...memory, confirmed: true, on_hold: "Codex remembers it differently: releases are manual." });
     vi.mocked(tauri.confirmMemory).mockResolvedValue();
     render(<MemoryDetail sourceId="mem-1" onBack={vi.fn()} onNavigateEntity={vi.fn()} onNavigateMemory={vi.fn()} />, { wrapper });
-    expect(await screen.findByText(/^On hold: Codex remembers it differently: releases are manual\. Your AI tools/)).toBeVisible();
+    expect(await screen.findByText(/^On hold: Codex remembers it differently\. Wenlan has what is written below; Codex now says: releases are manual\. Your AI tools/)).toBeVisible();
     const info = await openMemoryInfo(user);
     expect(within(info).queryByRole("button", { name: "Content confirmed" })).toBeNull();
     expect(within(info).getByText("Confirming keeps it and gives it to your AI tools again.")).toBeVisible();
@@ -864,7 +864,7 @@ describe("MemoryDetail Info and history", () => {
     const code = await screen.findByText(".cargo/config.toml", { selector: "code" });
     const banner = container.querySelector(".memory-detail-on-hold");
     expect(banner).toContainElement(code);
-    expect(banner?.textContent).toBe("On hold: Codex remembers it differently: sccache lives in .cargo/config.toml now. Your AI tools are not given it until you decide: confirm it to keep it, or correct or forget it.");
+    expect(banner?.textContent).toBe("On hold: Codex remembers it differently. Wenlan has what is written below; Codex now says: sccache lives in .cargo/config.toml now. Your AI tools are not given it until you decide: confirm it to keep it, or correct or forget it.");
   });
 
   it("UX-MEM-1 names the tool a followed memory came from in Info, not its internal id", async () => {

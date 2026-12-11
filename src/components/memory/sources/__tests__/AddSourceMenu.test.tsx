@@ -15,9 +15,6 @@ const mocks = vi.hoisted(() => ({
   listSpaces: vi.fn(),
   detectObsidianVaults: vi.fn(),
   linkObsidianVault: vi.fn(),
-  getAiMemoryImport: vi.fn(),
-  startAiMemoryImport: vi.fn(),
-  stopAiMemoryImport: vi.fn(),
   web: { on: false },
 }));
 vi.mock("../../../../web/runtime", () => ({ isWebBuild: () => mocks.web.on }));
@@ -33,9 +30,6 @@ vi.mock("../../../../lib/tauri", () => ({
   listSpaces: mocks.listSpaces,
   detectObsidianVaults: mocks.detectObsidianVaults,
   linkObsidianVault: mocks.linkObsidianVault,
-  getAiMemoryImport: mocks.getAiMemoryImport,
-  startAiMemoryImport: mocks.startAiMemoryImport,
-  stopAiMemoryImport: mocks.stopAiMemoryImport,
 }));
 vi.mock("@tauri-apps/plugin-dialog", () => ({ open: mocks.openDialog }));
 vi.mock("sonner", () => ({ toast: vi.fn() }));
@@ -92,48 +86,40 @@ describe("AddSourceMenu", () => {
   });
 
   it("offers past AI chats and opens the chat export import in place", async () => {
-    render(wrap(<AddSourceMenu onClose={() => {}} />));
+    render(wrap(<AddSourceMenu onQuickChats={vi.fn()} onClose={() => {}} />));
     fireEvent.click(await screen.findByText("Past AI chats"));
     expect(await screen.findByRole("dialog", { name: "Past AI chats" })).toBeInTheDocument();
     fireEvent.click(screen.getByTestId("source-chats-full"));
     expect(screen.getByTestId("chat-import-drop-zone")).toBeInTheDocument();
   });
 
-  it("puts what AI remembers first, with the full export (which can take a day) as a link under it", async () => {
+  it("puts the quick paste first, with the full export (which can take a day) as a link under it", async () => {
+    const onClose = vi.fn();
+    const onQuickChats = vi.fn();
+    render(wrap(<AddSourceMenu start="chats" onQuickChats={onQuickChats} onClose={onClose} />));
+    expect(await screen.findByRole("dialog", { name: "Past AI chats" })).toBeInTheDocument();
+    expect(screen.getByTestId("source-chats-quick")).toHaveTextContent("Paste what your AI remembers about you");
+    expect(screen.queryByTestId("chat-import-drop-zone")).toBeNull();
+    fireEvent.click(screen.getByTestId("source-chats-quick"));
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(onQuickChats).toHaveBeenCalledTimes(1);
+  });
+
+  it("UX-MEM-9 does not offer what your AI tools remember: it has its own row on Settings → Sources", async () => {
     render(wrap(<AddSourceMenu start="chats" onQuickChats={vi.fn()} onClose={() => {}} />));
     expect(await screen.findByRole("dialog", { name: "Past AI chats" })).toBeInTheDocument();
-    expect(screen.getByTestId("source-chats-quick")).toHaveTextContent("What AI remembers");
-    expect(screen.queryByTestId("chat-import-drop-zone")).toBeNull();
+    expect(screen.queryByText(/What AI remembers|What your AI tools remember/)).toBeNull();
+    expect(screen.queryByTestId("ai-memory-here")).toBeNull();
     fireEvent.click(screen.getByTestId("source-chats-full"));
     expect(screen.getByTestId("chat-import-drop-zone")).toBeInTheDocument();
     expect(screen.queryByTestId("source-chats-quick")).toBeNull();
   });
 
-  it("puts what AI remembers in one place: tools here are followed, cloud ones pasted", async () => {
-    mocks.getAiMemoryImport.mockResolvedValue({ found: [{ tool: "claude-code", memories: 212 }, { tool: "codex", memories: 100 }], ready: true, import: null });
-    mocks.startAiMemoryImport.mockResolvedValue({ at: 1, last_at: 1, counts: {}, by_tool: [] });
-    const onClose = vi.fn();
-    const onQuickChats = vi.fn();
-    render(wrap(<AddSourceMenu start="chats" onQuickChats={onQuickChats} onClose={onClose} />));
-    fireEvent.click(await screen.findByTestId("source-chats-quick"));
-    const here = await screen.findByTestId("ai-memory-here");
-    await waitFor(() => expect(here).toHaveTextContent("Claude Code keeps 212 memories, Codex keeps 100 memories"));
-    fireEvent.click(screen.getByTestId("ai-memory-start"));
-    await waitFor(() => expect(mocks.startAiMemoryImport).toHaveBeenCalledTimes(1));
-    expect(onClose).not.toHaveBeenCalled();
-
-    fireEvent.click(screen.getByRole("button", { name: "Paste it in" }));
-    expect(onClose).toHaveBeenCalledTimes(1);
-    expect(onQuickChats).toHaveBeenCalledTimes(1);
-  });
-
-  it("offers stopping once following is on", async () => {
-    mocks.getAiMemoryImport.mockResolvedValue({ found: [{ tool: "codex", memories: 3 }], ready: true, import: { at: 1, last_at: 1, counts: {}, by_tool: [] } });
-    mocks.stopAiMemoryImport.mockResolvedValue({ undone: null });
-    render(wrap(<AddSourceMenu start="chats" onQuickChats={() => {}} onClose={() => {}} />));
-    fireEvent.click(await screen.findByTestId("source-chats-quick"));
-    fireEvent.click(await screen.findByRole("button", { name: "Stop following" }));
-    await waitFor(() => expect(mocks.stopAiMemoryImport).toHaveBeenCalledTimes(1));
+  it("opens past AI chats straight at the export where there is no quick paste", async () => {
+    render(wrap(<AddSourceMenu start="chats" onClose={() => {}} />));
+    expect(await screen.findByRole("dialog", { name: "Past AI chats" })).toBeInTheDocument();
+    expect(screen.getByTestId("chat-import-drop-zone")).toBeInTheDocument();
+    expect(screen.queryByTestId("source-chats-quick")).toBeNull();
   });
 
   it("shows the update-daemon notice on an old daemon", async () => {

@@ -747,6 +747,18 @@ Options:
 - `--dry-run`: Preview the changes, or list the installed files while offline.
 - `--confirm <CONFIRM>`: Confirm the plan shown to the person.
 
+#### `wenlan rules undo-bring-in`
+
+Undo the rules moved by Bring in, while that Undo is still available.
+
+```text
+wenlan rules undo-bring-in [OPTIONS] <ID>
+```
+
+Arguments:
+
+- `<ID>`: The Undo id printed after Bring in.
+
 #### `wenlan rules share`
 
 Share your rule lines, skills, commands, subagents, MCP servers and hooks with every managed tool that supports them.
@@ -1592,6 +1604,34 @@ List the skills Wenlan holds (what an AI tool gets from list_skills).
 wenlan skills list [OPTIONS]
 ```
 
+Options:
+
+- `--json`: Print registry fields and current delivery details as JSON.
+
+#### `wenlan skills undo-share`
+
+Undo a recent share and keep the skill in its original tool only.
+
+```text
+wenlan skills undo-share [OPTIONS] <NAME>
+```
+
+Arguments:
+
+- `<NAME>`: Name shown by `wenlan skills list`.
+
+#### `wenlan skills share`
+
+Share a held skill with every managed AI tool.
+
+```text
+wenlan skills share [OPTIONS] <NAME>
+```
+
+Arguments:
+
+- `<NAME>`: Name shown by `wenlan skills list`.
+
 #### `wenlan skills search`
 
 Search skills.sh (what an AI tool gets from search_skills).
@@ -1779,7 +1819,7 @@ Arguments:
 
 ### `wenlan sources`
 
-Manage folders and files Wenlan should learn from (add, save, read, remove), and following what your AI tools remember (ai-memory).
+Manage folders and files Wenlan should learn from (add, save, read, remove), and what your AI tools remember (ai-memory).
 
 ```text
 wenlan sources [OPTIONS] <COMMAND>
@@ -1853,7 +1893,7 @@ Options:
 
 #### `wenlan sources ai-memory`
 
-What Claude Code and Codex remember on this computer, and following it (start, stop, undo, follow). Without a command, says what came in.
+What your AI tools remember: what Claude Code and Codex keep on this computer, brought into Wenlan (start, stop, undo, follow). Without a command, says what came in.
 
 ```text
 wenlan sources ai-memory [OPTIONS] [COMMAND]
@@ -1861,7 +1901,7 @@ wenlan sources ai-memory [OPTIONS] [COMMAND]
 
 ##### `wenlan sources ai-memory start`
 
-Start following (or, when it is on, read the tools again).
+Turn it on (or, when it is on, read the tools again).
 
 ```text
 wenlan sources ai-memory start [OPTIONS]
@@ -1869,7 +1909,7 @@ wenlan sources ai-memory start [OPTIONS]
 
 ##### `wenlan sources ai-memory stop`
 
-Stop following: what it brought in and you did not edit is taken back. Asks first.
+Turn it off: what it brought in and you did not edit is taken back. Asks first.
 
 ```text
 wenlan sources ai-memory stop [OPTIONS]
@@ -1881,7 +1921,7 @@ Options:
 
 ##### `wenlan sources ai-memory undo`
 
-Take back what following brought in from one tool, and stop following that tool (with nothing in from it, only stop following it); the others are still followed. Asks first.
+Take back what came in from one tool, and stop following that tool (with nothing in from it, only stop following it); the others are still followed. Asks first.
 
 ```text
 wenlan sources ai-memory undo [OPTIONS] <TOOL>

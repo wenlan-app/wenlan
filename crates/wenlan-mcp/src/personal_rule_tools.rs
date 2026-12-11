@@ -1442,7 +1442,7 @@ pub(crate) fn applied_changes_text(
         }
         // The id sits only in the command, never in the sentence above.
         out.push_str(&format!(
-            "\n  To undo, the person can press Undo in Wenlan or run `wenlan rules review {} undo`.",
+            "\n  To undo, the person runs `wenlan rules review {} undo` in their own terminal.",
             line.id
         ));
     }
@@ -1487,7 +1487,7 @@ mod applied_tests {
         );
         assert!(!text.contains("Held back."), "{text}");
         assert!(
-            text.contains("1 rule added from the person's pages\n  - Check the build.\n  To undo, the person can press Undo in Wenlan or run `wenlan rules review c0ffee undo`.")
+            text.contains("1 rule added from the person's pages\n  - Check the build.\n  To undo, the person runs `wenlan rules review c0ffee undo` in their own terminal.")
         );
         // The summary sentence carries no id.
         assert!(!text

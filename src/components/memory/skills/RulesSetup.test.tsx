@@ -9,7 +9,7 @@ import { resources } from "../../../i18n/resources";
 import type { PullbackAction, PullbackCard, RulesAdoptionPlan, RulesReviewList, RulesSetupStatus } from "../../../lib/tauri";
 import { plainRulesSetupDiff, RulesSetupDiff, RulesSetupDiffArea } from "./RulesSetupDiff";
 import { RulesSetupReviews } from "./RulesSetupReviews";
-import { rulesSetupDiffParts, skillSummary, toolList } from "./rulesSetupText";
+import { rulesSetupDiffParts, rulesSetupNotice, skillSummary, toolList } from "./rulesSetupText";
 import { RulesSetupSettings } from "./RulesSetupSettings";
 import { useRulesSetupReview } from "./useRulesSetup";
 import { createRulesSetupFixture } from "../../../../preview/rulesSetupFixture";
@@ -57,8 +57,8 @@ const plan: RulesAdoptionPlan = {
   skipped_files: [".cursor/skills", ".copilot/agents/release.agent.md"],
   skipped_tools: ["OpenCode has no tool folder at .config/opencode."],
   skipped_tool_codes: [{ code: "tool_missing", tools: ["OpenCode"] }],
-  notes: [raw],
-  note_codes: [{ code: "git_rule", tools: ["Cursor"] }],
+  notes: [raw, "Portable Claude Code rules are shared with every enrolled tool by default.", "Some Claude Code rules stayed in Claude Code because a line names a tool or contains content that must stay together."],
+  note_codes: [{ code: "git_rule", tools: ["Cursor"] }, { code: "brought_in_rules_shared", tools: ["Claude Code"] }, { code: "brought_in_rules_stayed_local", tools: ["Claude Code"] }],
 };
 function queue(setup: Pick<RulesSetupStatus, "proposals" | "review_tools">): RulesReviewList {
   return { review_tools: setup.review_tools, items: setup.proposals.map((card) => ({
@@ -1029,6 +1029,15 @@ describe("setup review", () => {
 });
 
 describe("setup settings", () => {
+  it.each([
+    ["en", "Cursor and Codex · Rules that apply across tools are shared with your tools by default."],
+    ["zh-Hans", "Cursor和Codex · 通用规则默认会与所有工具共用。"],
+    ["zh-Hant", "Cursor和Codex · 通用規則預設會與所有工具共用。"],
+  ] as const)("UX-SKILL-42: Bring in names the source tools in %s", async (locale, expected) => {
+    await i18n.changeLanguage(locale);
+    expect(rulesSetupNotice(i18n.t, locale, { code: "brought_in_rules_shared", tools: ["Cursor", "Codex"] })).toBe(expected);
+  });
+
   function answers(setup: RulesSetupStatus, adoption: RulesAdoptionPlan = plan) {
     mock.mockImplementation(async (command) => {
       if (command === "rules_setup_status") return setup;
@@ -1186,6 +1195,80 @@ describe("setup settings", () => {
     dialog = within(await screen.findByRole("alertdialog"));
     await user.click(dialog.getByRole("button", { name: "Bring in" }));
     expect(mock.mock.calls.filter(([command]) => command === "rules_setup_adopt")).toEqual([["rules_setup_adopt", { token: plan.token }]]);
+  });
+
+  it("UX-SKILL-56: offers one-step Undo for rules moved by Bring in", async () => {
+    answers({ ...status, adopted: false, can_restore: false });
+    mock.mockImplementation(async (command) => {
+      if (command === "rules_setup_status") return { ...status, adopted: false, can_restore: false };
+      if (command === "rules_setup_review_list") return queue(status);
+      if (command === "rules_setup_adopt_preview") return plan;
+      if (command === "rules_setup_adopt") return { ...receipt, bring_in_undo_id: "previous-version", notice_codes: [{ code: "brought_in_rules_shared", tools: ["Cursor", "Codex"] }] };
+      return receipt;
+    });
+    const user = userEvent.setup();
+    const view = mount(<RulesSetupSettings />);
+    await user.click(await screen.findByRole("button", { name: "Bring in" }));
+    await user.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Bring in" }));
+    expect(await screen.findByText("Cursor and Codex · Rules that apply across tools are shared with your tools by default.")).toBeVisible();
+    expect(await screen.findByRole("button", { name: "Undo shared rules" })).toBeVisible();
+    view.unmount();
+    mock.mockImplementation(async (command) => {
+      if (command === "rules_setup_status") return { ...status, bring_in_undo_id: "previous-version" };
+      if (command === "rules_setup_review_list") return queue(status);
+      return receipt;
+    });
+    mount(<RulesSetupSettings />);
+    expect(await screen.findByText("The rules you brought in are still ready to undo.")).toBeVisible();
+    const undo = await screen.findByRole("button", { name: "Undo shared rules" });
+    await user.click(undo);
+    expect(mock).toHaveBeenCalledWith("rules_setup_undo_bring_in", { previousVersion: "previous-version" });
+    expect(await screen.findByText("The rules you brought in are back where they were.")).toBeVisible();
+  });
+
+  it("UX-SKILL-56: a refused Bring in Undo says what to do next", async () => {
+    mock.mockImplementation(async (command) => {
+      if (command === "rules_setup_status") return { ...status, bring_in_undo_id: "previous-version" };
+      if (command === "rules_setup_review_list") return queue(status);
+      if (command === "rules_setup_undo_bring_in") throw new Error('HTTP 409: {"error":"Rules changed since Bring in. This Undo was not applied."}');
+      return receipt;
+    });
+    mount(<RulesSetupSettings />);
+    await userEvent.click(await screen.findByRole("button", { name: "Undo shared rules" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Rules changed after Bring in, so nothing was undone. Check the current rules, then bring them in again if needed.");
+  });
+
+  it("UX-SKILL-56: a Bring in Undo that fails for another reason says to try again", async () => {
+    mock.mockImplementation(async (command) => {
+      if (command === "rules_setup_status") return { ...status, bring_in_undo_id: "previous-version" };
+      if (command === "rules_setup_review_list") return queue(status);
+      if (command === "rules_setup_undo_bring_in") throw new Error("Failed to fetch");
+      return receipt;
+    });
+    mount(<RulesSetupSettings />);
+    await userEvent.click(await screen.findByRole("button", { name: "Undo shared rules" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Couldn’t undo the rules you brought in. Make sure Wenlan is running, then press Undo again.");
+    expect(alert).not.toHaveTextContent("Rules changed after Bring in");
+  });
+
+  it.each([
+    ["a plain refusal", "Codex keeps its own rules file, so its lines stay. Nothing was undone.", "Wenlan didn’t undo the rules you brought in"],
+    ["an internal error", "personal_rule_credential: layer=shared line=3. Run `wenlan rules sync` (os error 13)", "Wenlan didn’t undo the rules you brought in"],
+    ["a gone receipt", "The Bring in Undo is no longer available.", "This Undo is no longer available"],
+  ])("UX-SKILL-56: a Bring in Undo the daemon refused with %s shows a fixed sentence", async (_case, said, shown) => {
+    mock.mockImplementation(async (command) => {
+      if (command === "rules_setup_status") return { ...status, bring_in_undo_id: "previous-version" };
+      if (command === "rules_setup_review_list") return queue(status);
+      if (command === "rules_setup_undo_bring_in") throw new Error(`HTTP 400: ${JSON.stringify({ error: said })}`);
+      return receipt;
+    });
+    mount(<RulesSetupSettings />);
+    await userEvent.click(await screen.findByRole("button", { name: "Undo shared rules" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(shown);
+    expect(alert).not.toHaveTextContent(said);
+    expect(alert).not.toHaveTextContent("Make sure Wenlan is running");
   });
 
   it.each([
@@ -1565,6 +1648,8 @@ describe("UX-SKILL-23: localized setup messages and labels without paths or file
     expect(within(dialog).getByText(`${i18n.t("rulesSetup.sharedSource")} · handmade`)).toBeVisible();
     expect(within(dialog).getByText(`OpenCode · ${messages.tool_missing}`)).toBeVisible();
     expect(within(dialog).getByText(`Cursor · ${messages.git_rule}`)).toBeVisible();
+    expect(within(dialog).getByText(`Claude Code · ${resources["zh-Hant"].translation.rulesSetup.messages.brought_in_rules_shared}`)).toBeVisible();
+    expect(within(dialog).getByText(`Claude Code · ${resources["zh-Hant"].translation.rulesSetup.messages.brought_in_rules_stayed_local}`)).toBeVisible();
     expect(within(dialog).getByText(new RegExp(messages.skill_byte_copy))).toBeVisible();
     expect(within(dialog).getByText(/example · remote/u)).toBeVisible();
     assertSafe(dialog.textContent ?? "");

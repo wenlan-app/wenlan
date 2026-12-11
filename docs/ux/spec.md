@@ -2806,7 +2806,9 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   rows in the one list under it (UX-SKILL-25); with nothing waiting the pill
   and the list are gone and the line reads only "Used by 8 tools". Pressing
   the line shows each tool's chip and the last background check. The line
-  counts only managed tools. A tool that needs the person is no row of its
+  counts only managed tools. On Skills, the Shared count comes from the
+  daemon's readback of skills present in every managed tool; withheld or
+  failed deliveries do not count. A tool that needs the person is no row of its
   own: its waiting change is a row of the list, and a tool with no card to
   answer gets a row only when its rules file is held as it is (a link, a key,
   unreadable), with the reason and its one step. A tool not managed yet is no
@@ -3712,11 +3714,13 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   Tests named `ux_skill_41_*`.
 - **UX-SKILL-42** `shipped` The Skills page is built like the Rules page.
   Rules, skills and plugins are shared across every tool by default; one is
-  tool-specific only when needed and with a stated reason.
+  tool-specific only when needed and with a stated reason shown on its tile.
   Its header reads "Skills · 37" (the count the sidebar shows) with New and
   "⋯" (Bring in, Restore). Under it the same status line: the tools' logos,
   "Used by 8 tools" and a pill "N need you" that counts exactly the rows of
-  the one list under it, with no tool rows and no banner. The list holds only
+  the one list under it, with no tool rows and no banner. The shared count is
+  based on skills the daemon confirms are present in every managed tool's
+  folder; a withheld or failed delivery does not count as shared. The list holds only
   what waits on skills, moved off Rules: a new skill (UX-SKILL-16), a tool's
   edit of a skill, command or agent ("Claude Code changed the skill Harness
   retro"; "The command Standup is missing from Claude Code" only when the daemon says the
@@ -3725,8 +3729,8 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   card says "This file is missing from Claude Code. Your other tools still have it."
   with Remove from all tools, Remove from Claude Code only and Put it back), and "3 skills have new versions". A skill one tool has
   that Wenlan does not hold yet is never in that list and never counted in
-  the pill (the person's approved direction, 2026-12-02: a new skill in one
-  tool stays there and asks nothing). While the page loads it says "Loading skills…"; a first
+  the pill: a new skill in one tool asks nothing of the person, and Wenlan
+  shares it by itself when safe. While the page loads it says "Loading skills…"; a first
   read of the list that runs past two minutes, or stops without an answer,
   gives way to "Wenlan is still busy" with Try again, never an endless
   "Loading…". The new-versions row opens one line per skill
@@ -3748,17 +3752,23 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   "Updated 1 of 2 skills." and keeps their lines, and the note goes once
   those lines are answered or the list changes. An answered line goes at
   once, and the row goes with its last line. A skill one tool has that Wenlan does not hold yet is a tile,
-  counted in the header; its tile carries Use in
-  all tools, and one press gives it to the other tools while the original
+  counted in the header; Wenlan gives it to the other tools by itself while the original
   stays. From then on an edit made in the original's folder reaches the
   other tools the same way as an edit of any shared skill (UX-SKILL-45), not
   as a new skill, and Restore leaves that folder as the person wrote it;
-  Remove is its own question, below. The page then says what the press did: "last30days is now in every
+  Remove is its own question, below. The page then says what happened: "last30days is now in every
   AI tool.", or which tools have it when not every tool got it, or only
   "last30days is in Wenlan now." when Wenlan cannot see the tools' folders. While the tools are not managed by
-  Wenlan yet, the tile has no button. A skill Wenlan already holds that sits
-  in one tool only ("Only in Codex") carries the same Use in all tools, with
-  the same press and the same sentence after it; a tile whose skill waits for
+  Wenlan yet, the tile says why it stayed. A skill Wenlan already holds that sits
+  in one tool only ("Only in Codex") is shared by itself when no reason keeps it there; when sharing succeeds,
+  the line says "Now in every tool" and offers one-step Undo, which restores
+  the prior one-tool state and remembers Keep in <tool> only. A skill kept in
+  one tool still shows Use in all tools, so the person can share it later.
+  The Bring in note names each tool whose rules moved, using the tool
+  names returned with that note. If Undo cannot run because the rules changed,
+  the page says nothing was undone and tells the person to check the current
+  rules and bring them in again if needed. Every non-shared
+  tile states why it is limited to that tool or tools. A tile whose skill waits for
   an answer, sits in two or more tools, or was saved for one tool, has no such
   button. That press copies the skill to the tools that lack it as the same
   skill (Wenlan holds it once, the original folder is only read, and a later
@@ -3865,7 +3875,8 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   wording or wraps, and is never cut mid-word without "…".
   Qi-Xuan approved the Skills page sketch, 2026-12-02.
   The owner on tool-specific skills: "my goal is to not having tool specific skill/rule/plugin as much as possible. Make tool-specific only if needed and sufficiently justified" (2026-12-09).
-  Tests named `UX-SKILL-42: …`.
+  Tests named `UX-SKILL-42: …` and `ux_skill_42_*`, among them those in
+  `walk_fixes_tests.rs`.
 - **UX-SKILL-43** `shipped` A new version of an adopted skill is taken
   without a question. When Wenlan can download the version itself
   (UX-SKILL-41), it writes it to every tool that has the skill and the review
@@ -3928,7 +3939,9 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   is one of the person's own that its tools hold the same way: one they
   brought in from their tools with the same files in each, or one Wenlan
   has saved for all tools. A connected tool that does not have the skill
-  is left without it and is not asked about it. An edit stays a question
+  does not get it from the edit and is not asked about it; a skill that sits
+  in one tool only is shared to every tool by itself, with Undo, unless a
+  stated reason keeps it there (UX-SKILL-42, UX-SKILL-46). An edit stays a question
   (UX-SKILL-42) when it is not plain: the skill came from an author, a tool
   has its own version of it, the edit adds or
   deletes a file or changes a file's permissions, a tool cannot take the
@@ -3939,9 +3952,11 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   question. A sync names the files a send wrote.
   Qi-Xuan chose "Yes, all of it" (changes flow by themselves, with Undo),
   2026-12-02.
+  Sharing a one-tool skill to every tool follows Qi-Xuan's 2026-12-09 product
+  goal (top of this file).
   Tests named `ux_skill_45_*`.
 - **UX-SKILL-46** `shipped` An edit of a skill that only one connected tool
-  has asks nothing and tells nothing: the edit is already in the only tool
+  has (one a stated reason keeps there, UX-SKILL-42) asks nothing and tells nothing: the edit is already in the only tool
   that uses the skill, and no other tool gets it. This holds for any edit,
   also one that adds or deletes a file or changes something that can run,
   because nothing leaves the tool the person edited. It is still a
@@ -3956,11 +3971,23 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   as the person wrote them. A skill the person
   left in its tool (dismissed, or removed from Wenlan) says nothing on
   later syncs. A skill
-  the person adds to a tool by hand asks nothing either: it stays in that
-  tool, is listed under it with Use in all tools (UX-SKILL-42), is not in
+  the person adds to a tool by hand asks nothing either: Wenlan shares it to
+  every tool by itself and says so after, with one-step Undo (UX-SKILL-42).
+  It stays in that tool only when a stated reason keeps it there: it may
+  hold a key; it is too large; it holds a link to another file or folder;
+  its name can't be checked safely or matches another one by case; another
+  tool already has its own copy or a different skill with that name; a skill
+  the person saved in Wenlan has that name (Wenlan copies that one); Wenlan
+  keeps an earlier skill with that name for Restore; the other tools keep
+  their skills inside a Git checkout; it is one of Wenlan's own skills,
+  which Wenlan adds when a tool is connected; or the person chose Keep in
+  <tool> only (also by that Undo). The tile says which. A failure that
+  passes (a file busy, a change while copying) is no reason: the tile says
+  "Wenlan could not copy it to every tool yet. It will try again." Such a
+  skill is listed under its tool with Use in all tools, is not in
   `wenlan rules review` or the sync's notices, and does not hold up other
   deliveries. `wenlan skills import <name>` gives it to all tools from the
-  terminal. One too large for Wenlan stays as quietly; one that
+  terminal. One that
   holds text that looks like a key is never taken in, and pressing Use in
   all tools on it says "walk-key holds text that looks like a key, so it
   stays only in this tool.". It is a question only when Wenlan already holds a
@@ -3968,7 +3995,17 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   under that name; a folder that holds a key is still reported.
   Qi-Xuan chose "Yes, all of it" (a new skill in one tool stays there, no
   badge), 2026-12-02.
-  Tests named `ux_skill_46_*`.
+  Sharing a hand-added skill to every tool with Undo follows Qi-Xuan's
+  2026-12-09 product goal (top of this file).
+  A shared skill whose folder the person deleted by hand from one tool, while
+  that tool is still there and no write or Undo of Wenlan's own was cut off
+  in that folder, is another stated reason: Wenlan leaves it out of that tool
+  and does not put it back, and the tile says "Not in <tool> because you
+  removed it there." Use in all tools puts it back and ends the leave-out. A
+  copy whose Wenlan write was cut off is put back; a tool whose own folder is
+  gone gets nothing back. Qi-Xuan chose "Leave it out of that tool",
+  2026-12-11.
+  Tests named `ux_skill_46_*`, among them those in `walk_fixes_tests.rs`.
 - **UX-SKILL-47** `shipped` A Space's page has a group "Applies here": what
   an AI tool working in this Space goes by. First the Space's own: a tile for
   its rules page ("Rules for this Space", its first rule and how many it
@@ -4299,6 +4336,21 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   `ux_skill_55_a_per_space_answer_is_for_that_space_only` and
   `ux_skill_55_an_answer_in_the_terminal_covers_the_same_suggestion_made_twice`.
   The maintainer, 2026-12-09: "the Rules and Skills pages ask me almost nothing".
+- **UX-SKILL-56** `shipped` Bring in moves rules from a tool's own
+  rules file into shared rules by default. Rules that name a tool, require
+  keeping a Markdown/import block together, or that the person chose to keep
+  only in that tool stay there; the Bring in preview says why. On first Bring
+  in, history retains the original tool-only rules and the Rules page offers a
+  one-step Undo. Undo restores those lines to the source tool and removes them
+  from other rendered tool files. It refuses if the rules changed after Bring
+  in. A list line in a tool's own rules that is, word for word, a shared
+  rule is a repeat under any heading (the tool already reads it in its
+  shared rules): a sync removes it, into rule history for Undo, and a copy
+  added by hand is not shared a second time. The same words written another
+  way (another bullet, other spacing) repeat a shared rule only under the
+  same headings. A person deleting such a copy from a tool's file is taken
+  as is, with no question; the shared rule stays, and it never stops a sync.
+  Tests named `ux_skill_56_*` and `UX-SKILL-56: …`.
 
 ## From the terminal
 

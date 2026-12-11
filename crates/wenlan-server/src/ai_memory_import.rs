@@ -139,9 +139,9 @@ struct Kept {
 /// The ledger shape this build writes: one row per fact, keyed by tool,
 /// project folder and text.
 const LEDGER_VERSION: u32 = 2;
-const OLD_LEDGER: &str = "Following was set up by an older Wenlan and has stopped reading your AI tools. Stop following, then start it again to read them afresh.";
+const OLD_LEDGER: &str = "What your AI tools remember was set up by an older Wenlan and has stopped reading them. Turn it off, then on again to read them afresh.";
 const NEWER_LEDGER: &str =
-    "AI memory following was set up by a newer Wenlan; update Wenlan to keep following";
+    "What your AI tools remember was set up by a newer Wenlan; update Wenlan to keep reading them";
 
 /// Turn following on. Does nothing when it is already on.
 pub async fn start(db: &MemoryDB) -> Result<(), String> {
@@ -1052,7 +1052,7 @@ pub async fn handle_undo(
 }
 
 const FOLLOWING_OFF: &str =
-    "Following AI tools' memory is off, so there is nothing to undo or follow. Turn it on first: `wenlan sources ai-memory start`.";
+    "What your AI tools remember is off, so there is nothing to take back or follow. Turn it on first: `wenlan sources ai-memory start`.";
 
 /// POST /api/import/ai-memory/undo-tool
 ///

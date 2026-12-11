@@ -545,6 +545,12 @@ async fn ux_skill_13_skill_changes_refuse_the_marker_without_the_right_key() {
     for (path, body) in [
         ("/api/skills/registry/install", install.as_str()),
         ("/api/skills/registry/import", r#"{"names":["my-review"]}"#),
+        ("/api/skills/registry/share", r#"{"name":"my-review"}"#),
+        ("/api/skills/registry/share/undo", r#"{"name":"my-review"}"#),
+        (
+            "/api/skills/registry/share/dismiss",
+            r#"{"name":"my-review"}"#,
+        ),
         ("/api/skills/registry/remove", r#"{"name":"meeting-notes"}"#),
     ] {
         for headers in marker_without_the_key() {
@@ -575,6 +581,24 @@ async fn ux_skill_13_skill_changes_refuse_the_marker_without_the_right_key() {
         !refusal(&answer).starts_with("skills_need_the_person"),
         "{answer}"
     );
+}
+
+#[tokio::test]
+async fn ux_skill_56_bring_in_undo_requires_the_person_key() {
+    test_key();
+    for headers in marker_without_the_key() {
+        let headers: Vec<_> = headers
+            .iter()
+            .map(|(name, value)| (*name, value.as_str()))
+            .collect();
+        let (status, _) = send_with(
+            "/api/rules/personal/history/missing/undo-bring-in",
+            &headers,
+            r#"{}"#,
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    }
 }
 
 /// UX-SKILL-14: the app's one-press Remove of a saved rule needs the key;

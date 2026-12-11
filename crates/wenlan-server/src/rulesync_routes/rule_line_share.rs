@@ -4,7 +4,7 @@
 //! plain list line that adds to the file and touches nothing else counts. The
 //! Rules page and `wenlan rules review` name it afterwards, with Undo.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
@@ -40,6 +40,10 @@ pub(super) struct Shared {
     pub lines: Vec<String>,
     /// Seconds since 1970.
     pub at: u64,
+    /// The other tools' own copies of these lines that the share marked to
+    /// keep, by tool id. Undo drops these marks again.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub kept: BTreeMap<String, BTreeSet<String>>,
     /// Whether Wenlan added a blank line after the shared rules to set off
     /// a tool's heading; Undo takes exactly that one line out.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -214,6 +218,7 @@ fn sendable(card: &Card, drafts: &[Draft], manifest: &Manifest) -> Option<(Share
             waiting: Vec::new(),
             lines,
             at: now(),
+            kept: BTreeMap::new(),
             set_off: false,
         },
         target.clone(),
@@ -476,6 +481,62 @@ fn undo_hint(shared: &Shared) -> String {
     format!("To undo: `wenlan rules review {}`.", shared.id)
 }
 
+/// Another tool that already had one of the shared lines as its own keeps
+/// that copy: the sync's cleanup of lines that repeat the shared rules
+/// (UX-SKILL-56) would otherwise take it, and Undo of the share, which only
+/// takes the lines out of the shared rules, would leave that tool without a
+/// line the person wrote there. Only copies the share made into repeats are
+/// kept; a line that already repeated a shared rule is left to the cleanup.
+/// Answers the marks it added, by tool, so Undo of the share can drop them.
+fn keep_other_tools_copies(
+    manifest: &mut Manifest,
+    source: &str,
+    lines: &[String],
+) -> BTreeMap<String, BTreeSet<String>> {
+    let mut added = BTreeMap::new();
+    let Some(before) = remove_lines(&manifest.master.shared, lines) else {
+        return added;
+    };
+    let after = &manifest.master.shared;
+    for (tool, overlay) in &manifest.master.overlays {
+        if tool == source {
+            continue;
+        }
+        let owner = super::repeat_owner(manifest, tool);
+        let was = crate::rulesync_layers::repeated_shared_rule_keys(overlay, &before, &owner);
+        let kept: BTreeSet<String> =
+            crate::rulesync_layers::repeated_shared_rule_keys(overlay, after, &owner)
+                .difference(&was)
+                .cloned()
+                .collect();
+        let marks = manifest
+            .kept_shared_duplicates
+            .entry(tool.clone())
+            .or_default();
+        let new: BTreeSet<String> = kept.difference(marks).cloned().collect();
+        marks.extend(new.iter().cloned());
+        if marks.is_empty() {
+            manifest.kept_shared_duplicates.remove(tool);
+        }
+        if !new.is_empty() {
+            added.insert(tool.clone(), new);
+        }
+    }
+    added
+}
+
+/// Drop the keep marks a share added, once its lines leave the shared rules.
+fn drop_kept_copies(manifest: &mut Manifest, kept: &BTreeMap<String, BTreeSet<String>>) {
+    for (tool, keys) in kept {
+        if let Some(marks) = manifest.kept_shared_duplicates.get_mut(tool) {
+            marks.retain(|key| !keys.contains(key));
+            if marks.is_empty() {
+                manifest.kept_shared_duplicates.remove(tool);
+            }
+        }
+    }
+}
+
 impl Setup {
     /// Share every plain list line a tool added by hand with the other
     /// tools. A refusal leaves the card a question.
@@ -516,6 +577,82 @@ impl Setup {
         };
         let mut result = PlainEditsSent::default();
         for (card, target, shared) in found {
+            // Lines that are already shared rules, word for word, are not
+            // shared again: the tool keeps them as its own for a moment and
+            // the sync's cleanup of repeats (UX-SKILL-56) takes them out,
+            // into rule history, so the person can undo it.
+            if self.repeats_shared_rules(&shared.lines) {
+                let copies = |manifest: Option<Manifest>| {
+                    let overlay = manifest
+                        .and_then(|manifest| manifest.master.overlays.get(&target).cloned())
+                        .unwrap_or_default();
+                    shared
+                        .lines
+                        .iter()
+                        .map(|line| {
+                            overlay
+                                .lines()
+                                .filter(|held| held.trim_end() == line)
+                                .count()
+                        })
+                        .collect::<Vec<_>>()
+                };
+                let before = copies(self.load_if_present().ok().flatten());
+                match self.review_as(
+                    &PullbackDecision {
+                        id: card.clone(),
+                        action: PullbackAction::ToolOnly,
+                        file: None,
+                    },
+                    MasterChangeOrigin::ToolEdit(&target),
+                    |root, manifest| sync(root, manifest),
+                ) {
+                    Ok(report) => {
+                        // The cleanup of repeats takes a copy out only at
+                        // the top level or under the tool's own heading:
+                        // under another heading it may mean something else,
+                        // so it stays the tool's own.
+                        let stayed = copies(self.load_if_present().ok().flatten())
+                            .iter()
+                            .zip(&before)
+                            .any(|(after, before)| after > before);
+                        tracing::info!(
+                            tool = %shared.tool,
+                            lines = shared.lines.len(),
+                            stayed,
+                            "[rules] a line added to a tool repeats a shared rule"
+                        );
+                        result.answered = true;
+                        result.written.extend(report.written);
+                        let that = if shared.lines.len() == 1 {
+                            "that line"
+                        } else {
+                            "those lines"
+                        };
+                        result.notes.push(if stayed {
+                            (
+                                format!(
+                                    "Your shared rules already have {that} under another heading, so Wenlan kept the copy you added as {}'s own and did not share it again.",
+                                    shared.tool
+                                ),
+                                "To share it with every tool, add it under the same heading in your shared rules.".into(),
+                            )
+                        } else {
+                            (
+                                format!(
+                                    "{} already reads {that} in your shared rules, so Wenlan removed the copy you added there.",
+                                    shared.tool
+                                ),
+                                "To undo: `wenlan rules history list`, then `wenlan rules history restore` the version before it.".into(),
+                            )
+                        });
+                    }
+                    Err(error) => {
+                        tracing::warn!(%error, "[rules] a repeated line in a tool stays a question");
+                    }
+                }
+                continue;
+            }
             match self.share_one(&card, &target, shared, &sync) {
                 Ok((written, mut shared)) => {
                     result.answered = true;
@@ -561,6 +698,16 @@ impl Setup {
         Ok(result)
     }
 
+    fn repeats_shared_rules(&self, lines: &[String]) -> bool {
+        let Ok(Some(manifest)) = self.load_if_present() else {
+            return false;
+        };
+        !lines.is_empty()
+            && lines.iter().all(|line| {
+                crate::rulesync_layers::is_exact_shared_rule_line(&manifest.master.shared, line)
+            })
+    }
+
     /// Answer `card` for all tools, with the rule history naming the tool.
     /// The record for Undo is saved first; one without its share is never
     /// listed, a share without its record could not be undone.
@@ -589,6 +736,7 @@ impl Setup {
                 manifest.shared_rule_lines.push(shared);
             }
         })?;
+        let lines = done.lines.clone();
         let reviewed = self.review_as(
             &PullbackDecision {
                 id: card.to_owned(),
@@ -596,7 +744,22 @@ impl Setup {
                 file: None,
             },
             MasterChangeOrigin::ToolEdit(target),
-            sync,
+            |root, manifest| {
+                let kept = keep_other_tools_copies(manifest, target, &lines);
+                if !kept.is_empty() {
+                    for old in &mut manifest.shared_rule_lines {
+                        if old.id == id {
+                            for (tool, keys) in &kept {
+                                old.kept
+                                    .entry(tool.clone())
+                                    .or_default()
+                                    .extend(keys.clone());
+                            }
+                        }
+                    }
+                }
+                sync(root, manifest)
+            },
         );
         match reviewed {
             Ok(report) => {
@@ -671,13 +834,17 @@ impl Setup {
             .position(|shared| shared.id == id)
             .ok_or(NoLongerListed)?;
         let shared = manifest.shared_rule_lines[at].clone();
-        let before = manifest.clone();
         let held_before = held_by(&shared, &tool_state(self, &root, &manifest)?);
         let next = without_lines(&manifest.master.shared, &shared).context(CHANGED_SINCE)?;
         // Past the days it is listed for, Undo is not offered either.
         if now().saturating_sub(shared.at) >= super::tool_change::LISTED_FOR {
             return Err(NoLongerListed.into());
         }
+        // The other tools' copies this share kept are theirs again to clean
+        // up. The rule checkpoint carries the keep marks from before the
+        // change, so they are dropped first.
+        drop_kept_copies(&mut manifest, &shared.kept);
+        let before = manifest.clone();
         // Each tool's record of lines it once added forgets the ones taken
         // out, or its next added line would meet a shared rule of unclear
         // origin and wait as a card.
@@ -1135,6 +1302,62 @@ mod tests {
         f.write(CLAUDE, &format!("{}- Use pnpm, not npm.\n", f.text(CLAUDE)));
         assert!(share(&f).answered, "the same line again waits as a card");
         assert!(f.text(CODEX).contains("- Use pnpm, not npm.\n"));
+    }
+
+    /// A tool that already kept the same line as its own keeps it when
+    /// another tool's line is shared (UX-SKILL-56 cleanup and UX-SKILL-10
+    /// together): the cleanup of repeated lines does not take it, so Undo of
+    /// the share leaves that tool's own line where the person put it.
+    #[test]
+    fn ux_skill_56_a_shared_line_does_not_take_another_tools_own_copy() {
+        let f = Fixture::new();
+        f.adopt_from_plan();
+        // Codex keeps the line as its own, and the shared rules have no
+        // heading, so the same words in shared would be a repeat in Codex.
+        f.setup
+            .change_shared(|manifest| {
+                manifest.master.shared = "One rule.\nSecond rule.\n".into();
+                manifest.master.overlays.insert(
+                    "codexcli".into(),
+                    "Codex only.\n- Use pnpm, not npm.\n".into(),
+                );
+            })
+            .unwrap();
+        f.sync_with("");
+        assert!(f.text(CODEX).contains("- Use pnpm, not npm."));
+
+        f.write(CLAUDE, &format!("{}- Use pnpm, not npm.\n", f.text(CLAUDE)));
+        assert!(share(&f).answered);
+        f.sync_with("");
+        let manifest = f.setup.load().unwrap().unwrap();
+        assert!(manifest.master.shared.contains("- Use pnpm, not npm."));
+        assert!(
+            manifest.master.overlays["codexcli"].contains("- Use pnpm, not npm."),
+            "{:?}",
+            manifest.master.overlays
+        );
+        assert!(
+            manifest.kept_shared_duplicates.contains_key("codexcli"),
+            "{:?}",
+            manifest.kept_shared_duplicates
+        );
+        let id = shared_lines(&manifest)[0].id.clone();
+
+        undo(&f, &id).unwrap();
+        f.sync_with("");
+        assert!(
+            f.text(CODEX).contains("- Use pnpm, not npm."),
+            "{}",
+            f.text(CODEX)
+        );
+        assert!(!f.text(CLAUDE).contains("- Use pnpm, not npm."));
+        // The keep mark the share added goes with its Undo.
+        let manifest = f.setup.load().unwrap().unwrap();
+        assert!(
+            !manifest.kept_shared_duplicates.contains_key("codexcli"),
+            "{:?}",
+            manifest.kept_shared_duplicates
+        );
     }
 
     /// What is not a plain list line added to a tool with others to share

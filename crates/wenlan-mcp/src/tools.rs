@@ -3861,8 +3861,10 @@ impl WenlanMcpServer {
         query_success(response)
     }
 
-    /// The skills Wenlan holds. Reading only: this server has no tool that
-    /// installs, takes in or removes a skill (UX-SKILL-13).
+    /// The skills Wenlan holds: the same list, from the same daemon read, as
+    /// `wenlan skills list` and the Skills page (UX-SKILL-12), not only the
+    /// ones installed from skills.sh. Reading only: this server has no tool
+    /// that installs, takes in or removes a skill (UX-SKILL-13).
     pub async fn list_skills_impl(
         &self,
         _params: ListSkillsParams,
@@ -3870,11 +3872,7 @@ impl WenlanMcpServer {
         if let Some(refusal) = self.local_only_refusal("list_skills") {
             return Ok(refusal);
         }
-        let response: wenlan_types::skill_registry::InstalledSkillsResponse = try_call!(
-            self.client.get("/api/skills/registry/installed"),
-            "list_skills"
-        );
-        query_success(response)
+        self.read_skill_impl(ReadSkillParams::default()).await
     }
 
     pub async fn search_skills_impl(
@@ -8756,7 +8754,7 @@ impl WenlanMcpServer {
     }
 
     #[tool(
-        description = "List the skills Wenlan holds and copies into every AI tool's skills folder: name, description, scope (every Space or one), source, safety verdict and the person's own additions. Read-only: only the person installs, takes in or removes a skill, in the Wenlan app or with `wenlan skills` in their terminal. Local stdio only.",
+        description = "List every skill Wenlan holds, the same list `wenlan skills list` shows: name, description, scope, where it came from, and why one is not in every tool. Read one with read_skill. Read-only: only the person installs, takes in or removes a skill, in the Wenlan app or the terminal. Local stdio only.",
         annotations(
             title = "List skills",
             read_only_hint = true,

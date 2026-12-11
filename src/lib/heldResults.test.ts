@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { i18n } from "../i18n";
-import { firstWithHeld, holdReasonText } from "./heldResults";
+import { firstWithHeld, holdReasonText, toolDisagreement } from "./heldResults";
 
 describe("firstWithHeld", () => {
   it("UX-MEM-7 keeps held memories after a full page of normal results", () => {
@@ -42,5 +42,13 @@ describe("holdReasonText", () => {
     const zh = i18n.getFixedT("zh-Hans");
     expect(holdReasonText(zh, "Cursor remembers it differently: x.")).toBe("Cursor remembers it differently: x");
     expect(holdReasonText(zh, "Held by hand.")).toBe("Held by hand");
+  });
+});
+
+describe("toolDisagreement", () => {
+  it("UX-MEM-7 reads the tool and its words from the stored English reason, and nothing else", () => {
+    expect(toolDisagreement("Codex remembers it differently: use npm.")).toEqual({ tool: "Codex", quote: "use npm" });
+    expect(toolDisagreement("Claude Code remembers it differently.")).toEqual({ tool: "Claude Code", quote: "" });
+    expect(toolDisagreement("Held by hand.")).toBeNull();
   });
 });

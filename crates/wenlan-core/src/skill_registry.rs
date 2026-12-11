@@ -410,6 +410,31 @@ pub fn front_matter_field(skill_md: &str, field: &str) -> Option<String> {
     yaml.get(field)?.as_str().map(|s| s.trim().to_string())
 }
 
+/// A list field (`allowed-tools:`) of a SKILL.md's front matter: a YAML
+/// list, or one string of comma-separated entries. `None` when the field is
+/// absent or the front matter cannot be read.
+pub fn front_matter_list(skill_md: &str, field: &str) -> Option<Vec<String>> {
+    let rest = without_leading_bom(skill_md).strip_prefix("---")?;
+    let end = rest.find("\n---")?;
+    let yaml: serde_yaml::Value = serde_yaml::from_str(&rest[..end]).ok()?;
+    match yaml.get(field)? {
+        serde_yaml::Value::Sequence(items) => Some(
+            items
+                .iter()
+                .filter_map(|item| item.as_str().map(|s| s.trim().to_string()))
+                .collect(),
+        ),
+        serde_yaml::Value::String(text) => Some(
+            text.split(',')
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+                .collect(),
+        ),
+        _ => None,
+    }
+}
+
 fn dir_of(skill_md_path: &str) -> &str {
     skill_md_path
         .rsplit_once('/')
@@ -1022,6 +1047,14 @@ pub struct HeldRegistrySkills {
     /// Names held here that are not returned: not passed, or their stored
     /// files fail a check. A copy of such a skill elsewhere is left out too.
     pub withheld: std::collections::BTreeSet<String>,
+    /// The withheld skills whose only failure is their safety check (not
+    /// "pass", such as "warn"): still the person's installed skills, so the
+    /// lists name them, though no tool is sent them from here.
+    pub unchecked: Vec<(InstalledSkill, crate::rulesync_skill::SkillFiles)>,
+    /// The withheld skills whose record reads but whose stored files do not
+    /// (too large, changed since, or hiding text): still the person's
+    /// installed skills, so the lists name them, with no files.
+    pub unreadable: Vec<InstalledSkill>,
 }
 
 /// Every registry skill, for every Space, that an AI tool may read. One bad
@@ -1053,6 +1086,8 @@ pub fn held_ready_skills(root: &Path) -> anyhow::Result<HeldRegistrySkills> {
         }
     }
     held.ready.sort_by(|a, b| a.0.name.cmp(&b.0.name));
+    held.unchecked.sort_by(|a, b| a.0.name.cmp(&b.0.name));
+    held.unreadable.sort_by(|a, b| a.name.cmp(&b.name));
     Ok(held)
 }
 
@@ -1083,22 +1118,30 @@ fn held_where(
             continue;
         }
         match held_one(skills, name, &in_place) {
+            Ok(Some((record, files))) if record.verdict != Verdict::Pass => {
+                held.withheld.insert(name.to_string());
+                held.unchecked.push((record, files));
+            }
             Ok(Some(ready)) => held.ready.push(ready),
             Ok(None) => {}
             Err(_) => {
                 held.withheld.insert(name.to_string());
+                if let Ok(Some(record)) = held_record(skills, name, &in_place) {
+                    held.unreadable.push(record);
+                }
             }
         }
     }
     Ok(())
 }
 
+/// The record of a registry skill held here, read without its files;
 /// `Ok(None)` for a folder that is not a registry skill.
-fn held_one(
+fn held_record(
     skills: &Dir,
     name: &str,
     in_place: &impl Fn(&InstalledSkill) -> bool,
-) -> anyhow::Result<Option<(InstalledSkill, crate::rulesync_skill::SkillFiles)>> {
+) -> anyhow::Result<Option<InstalledSkill>> {
     let skill = skills.open_dir_nofollow(name)?;
     let Some(control) = optional_dir(skill.open_dir_nofollow(META_DIR))? else {
         return Ok(None);
@@ -1109,7 +1152,23 @@ fn held_one(
         "invalid registry name"
     );
     ensure!(in_place(&record), "registry record is in the wrong folder");
-    ensure!(record.verdict == Verdict::Pass, "not passed");
+    Ok(Some(record))
+}
+
+/// `Ok(None)` for a folder that is not a registry skill.
+fn held_one(
+    skills: &Dir,
+    name: &str,
+    in_place: &impl Fn(&InstalledSkill) -> bool,
+) -> anyhow::Result<Option<(InstalledSkill, crate::rulesync_skill::SkillFiles)>> {
+    let Some(record) = held_record(skills, name, in_place)? else {
+        return Ok(None);
+    };
+    let control = skills
+        .open_dir_nofollow(name)?
+        .open_dir_nofollow(META_DIR)?;
+    // A skill not passed is returned with its verdict; the caller keeps it
+    // from the tools.
     let author = control.open_dir_nofollow(AUTHOR_DIR)?;
     let mut files = Vec::new();
     let mut total = 0;
