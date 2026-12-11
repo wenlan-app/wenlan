@@ -1510,10 +1510,10 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   yet get a project's rules in each repository.
   In a checkout, the personal rules come first, then the project sections.
   Each project section says "My own rules win when they disagree with
-  these. These win over my team's rules for every project.": a member's own
-  rule wins over the team's project rules, as over the team-wide rules
-  (UX-RULE-SHARE-3), and a project's rules still win over the team-wide
-  ones. An offline member keeps the
+  these. When two of my team's rules disagree, follow the later one.": a
+  member's own rule wins over the team's project rules, as over the
+  team-wide rules (UX-RULE-SHARE-3); among the team's rules the later one
+  still wins. An offline member keeps the
   last synced layer and sees its date. A refused sync removes its access and
   layer. Read holders and AI tools can submit proposals. Tool-file edits can be sent as proposals after the person confirms.
   A person with Write on that Space can decide each proposal once. Shared

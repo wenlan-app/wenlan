@@ -1424,7 +1424,7 @@ pub(crate) mod tests {
         assert!(!content.contains("## Team rules"), "{content}");
         assert!(content.contains("## Project rules"), "{content}");
         assert!(content.contains(OWN_RULES_WIN), "{content}");
-        assert!(!content.contains("follow the later one"), "{content}");
+        assert!(!content.contains(OLDER_PRECEDENCE), "{content}");
         assert_eq!(fs::read(f.repo.join(".gitignore")).ok(), before);
         let exclude =
             fs::read_to_string(git_common_dir(&f.repo).unwrap().join("info/exclude")).unwrap();
@@ -1455,8 +1455,8 @@ pub(crate) mod tests {
     /// the team's project rules won.
     const OLDER_PRECEDENCE: &str =
         "Rules are listed from broadest to most specific. When two disagree, follow the later one.";
-    const OWN_RULES_WIN: &str = "My own rules win when they disagree with these. These win over \
-         my team's rules for every project.";
+    const OWN_RULES_WIN: &str = "My own rules win when they disagree with these. When two of my \
+         team's rules disagree, follow the later one.";
 
     impl Fixture {
         /// Both checkout files and their records as an older release left them.

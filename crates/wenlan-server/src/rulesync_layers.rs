@@ -630,11 +630,20 @@ pub(crate) mod tests {
             label.to_ascii_lowercase(),
             key(layer).unwrap()
         ));
-        std::fs::read_to_string(path)
+        let section = std::fs::read_to_string(path)
             .unwrap()
             .strip_prefix("---\nroot: true\n---\n")
             .unwrap()
-            .to_owned()
+            .to_owned();
+        if layer.project.is_some() {
+            return section;
+        }
+        // Only an older release wrote a team-wide block like this: with the
+        // sentence it wrote then.
+        section.replace(
+            wenlan_core::rulesync_team_part::TEAM_RULES_LOSE_TO_OWN,
+            wenlan_core::rulesync_personal::RULE_PRECEDENCE,
+        )
     }
 
     /// A member's own rule wins over a team's section in a checkout, as it
@@ -651,8 +660,8 @@ pub(crate) mod tests {
             assert!(
                 heading.starts_with("Last synced ")
                     && heading.ends_with(
-                        ". My own rules win when they disagree with these. These win over \
-                         my team's rules for every project."
+                        ". My own rules win when they disagree with these. When two of my \
+                         team's rules disagree, follow the later one."
                     ),
                 "{section}"
             );
