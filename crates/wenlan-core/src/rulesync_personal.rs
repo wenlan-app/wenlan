@@ -2236,7 +2236,7 @@ impl PersonalMaster {
     /// edited lines into the shared master and leave its other rules local.
     pub fn promote_tool_edit(&mut self, target: &str, before: &str, edited: &str) -> Result<bool> {
         let original = self.overlays.get(target).map(String::as_str).unwrap_or("");
-        let (shared, overlay) = promote_changes(
+        let (shared, overlay, added_to_shared) = promote_changes(
             target,
             self.codex_sync_replaced,
             &self.shared,
@@ -2245,6 +2245,34 @@ impl PersonalMaster {
             edited,
         )?;
         let moved_from_overlay = overlay != original;
+        let mut shared = shared;
+        if added_to_shared {
+            // A tool's own part starting with a heading is set off from the
+            // shared rules above it, when Wenlan added lines to the shared
+            // rules; a blank line the person took out stays out.
+            let starts_with_heading = |text: &str| {
+                text.lines()
+                    .find(|line| !line.trim().is_empty())
+                    .is_some_and(is_heading_line)
+            };
+            let eol = if shared.ends_with("\r\n") {
+                "\r\n"
+            } else {
+                "\n"
+            };
+            if !shared.is_empty()
+                && !shared.ends_with("\n\n")
+                && !shared.ends_with("\n\r\n")
+                && (starts_with_heading(&overlay)
+                    || self
+                        .overlays
+                        .iter()
+                        .filter(|(tool, _)| tool.as_str() != target)
+                        .any(|(_, text)| starts_with_heading(text)))
+            {
+                shared.push_str(eol);
+            }
+        }
         self.shared = shared;
         if moved_from_overlay {
             self.overlays.insert(target.to_owned(), overlay);
@@ -2462,7 +2490,7 @@ fn promote_changes(
     overlay: &str,
     before: &str,
     edited: &str,
-) -> Result<(String, String)> {
+) -> Result<(String, String, bool)> {
     let base = rulesync_adopt::personal_rule_body(shared, overlay, target, codex_sync_replaced);
     let header_line_count = rulesync_adopt::personal_rule_body("", "", target, codex_sync_replaced)
         .split_inclusive('\n')
@@ -2530,15 +2558,60 @@ fn promote_changes(
             changes_to_shared.push(change.added);
         }
     }
+    let added = !changes_to_shared.is_empty();
     for addition in changes_to_shared.into_iter().rev() {
-        if let Some(last) = shared.last_mut() {
-            if !last.ends_with('\n') {
-                last.push('\n');
-            }
-        }
-        shared.extend(addition);
+        add_to_shared(&mut shared, addition);
     }
-    Ok((shared.concat(), overlay.concat()))
+    Ok((shared.concat(), overlay.concat(), added))
+}
+
+fn is_heading_line(line: &str) -> bool {
+    let line = line.trim();
+    let rest = line.trim_start_matches('#');
+    rest.len() < line.len() && (rest.is_empty() || rest.starts_with(char::is_whitespace))
+}
+
+/// Put added lines with the shared rules: after the last rule, ahead of any
+/// headings the shared text ends with, and never touching a heading, so the
+/// lines stay a list under their own section.
+fn add_to_shared(shared: &mut Vec<String>, addition: Vec<String>) {
+    let eol = |line: &str| if line.ends_with("\r\n") { "\r\n" } else { "\n" };
+    if let Some(last) = shared.last() {
+        if !last.ends_with('\n') {
+            let ending = if shared.len() > 1 {
+                eol(&shared[shared.len() - 2])
+            } else {
+                "\n"
+            };
+            shared.last_mut().unwrap().push_str(ending);
+        }
+    }
+    let skipped = shared
+        .iter()
+        .rev()
+        .take_while(|line| line.trim().is_empty() || is_heading_line(line))
+        .count();
+    let mut at = shared.len();
+    let trailer = &shared[shared.len() - skipped..];
+    if skipped < shared.len() && !trailer.is_empty() {
+        at = shared.len() - skipped;
+        let mut tail = addition;
+        // The first line the lines were put ahead of is blank or a heading;
+        // a heading is set off. Only blanks: the lines join the list and the
+        // blanks stay after it.
+        if is_heading_line(&shared[at]) {
+            let ending = eol(&shared[at]);
+            tail.push(ending.to_owned());
+        }
+        shared.splice(at..at, tail);
+        return;
+    }
+    if shared.last().is_some_and(|line| is_heading_line(line)) {
+        let ending = eol(&shared[shared.len() - 1]);
+        shared.push(ending.to_owned());
+        at = shared.len();
+    }
+    shared.splice(at..at, addition);
 }
 
 pub fn write_root_rule(input: &Path, text: &str) -> Result<()> {
@@ -3169,15 +3242,15 @@ mod tests {
     fn promotion_uses_edit_position_to_disambiguate_repeated_rules() {
         assert_eq!(
             promote_changes("cursor", false, "x\nx\n", "", "x\nx\n", "y\nx\n").unwrap(),
-            ("y\nx\n".into(), String::new())
+            ("y\nx\n".into(), String::new(), false)
         );
         assert_eq!(
             promote_changes("cursor", false, "x\ny\n", "", "x\ny\n", "z\ny\n").unwrap(),
-            ("z\ny\n".into(), String::new())
+            ("z\ny\n".into(), String::new(), false)
         );
         assert_eq!(
             promote_changes("cursor", false, "x\n", "y\ny\n", "x\ny\ny\n", "x\nz\ny\n").unwrap(),
-            ("x\nz\n".into(), "y\n".into())
+            ("x\nz\n".into(), "y\n".into(), true)
         );
     }
 
@@ -3289,6 +3362,72 @@ mod tests {
         assert_eq!(master.overlays.get("cursor").unwrap(), "Middle rule.\n");
     }
 
+    fn separator_master(shared: &str, overlay: &str) -> PersonalMaster {
+        PersonalMaster {
+            read_when_needed: Default::default(),
+            shared: shared.into(),
+            overlays: BTreeMap::from([("cursor".into(), overlay.into())]),
+            unenrolled_overlays: BTreeSet::new(),
+            kept_own_rule_files: BTreeSet::new(),
+            claude_imported_rules: None,
+            codex_sync_replaced: false,
+            skills: Vec::new(),
+            overrides: BTreeMap::new(),
+        }
+    }
+
+    /// The blank line before a tool's heading is added only when lines were
+    /// added to the shared rules; a person's deletion of it stays.
+    #[test]
+    fn blank_line_before_a_tool_heading_is_added_only_with_added_lines() {
+        let mut master = separator_master("A\n", "# Cursor\n- Own.\n");
+        let before = master.authored_rule_text("cursor");
+        let edited = before.replacen("A\n", "A\n- New.\n", 1);
+        master
+            .promote_tool_edit("cursor", &before, &edited)
+            .unwrap();
+        assert_eq!(master.shared, "A\n- New.\n\n");
+
+        // The person deletes the blank line; nothing added, nothing re-added.
+        let mut master = separator_master("A\n- New.\n", "# Cursor\n- Own.\n");
+        let before = master.authored_rule_text("cursor");
+        let again = master.clone();
+        master
+            .promote_tool_edit("cursor", &before, &before)
+            .unwrap();
+        assert_eq!(master.shared, again.shared);
+
+        // Editing a shared rule in place adds no blank line.
+        let mut master = separator_master("A\nB\n", "# Cursor\n- Own.\n");
+        let before = master.authored_rule_text("cursor");
+        let edited = before.replacen("A\n", "A2\n", 1);
+        master
+            .promote_tool_edit("cursor", &before, &edited)
+            .unwrap();
+        assert_eq!(master.shared, "A2\nB\n");
+    }
+
+    #[test]
+    fn added_line_joins_the_list_before_trailing_blank_lines() {
+        let mut shared = vec!["A\n".to_owned(), "\n".to_owned()];
+        add_to_shared(&mut shared, vec!["B\n".to_owned()]);
+        assert_eq!(shared.concat(), "A\nB\n\n");
+    }
+
+    #[test]
+    fn crlf_separators_keep_crlf() {
+        let mut master = separator_master("A\r\n", "# Cursor\r\n- Own.\r\n");
+        let before = master.authored_rule_text("cursor");
+        let edited = before.replacen("A\r\n", "A\r\n- New.\r\n", 1);
+        master
+            .promote_tool_edit("cursor", &before, &edited)
+            .unwrap();
+        assert_eq!(master.shared, "A\r\n- New.\r\n\r\n");
+        let mut shared = vec!["# H\r\n".to_owned()];
+        add_to_shared(&mut shared, vec!["B\r\n".to_owned()]);
+        assert_eq!(shared.concat(), "# H\r\n\r\nB\r\n");
+    }
+
     #[test]
     fn promotion_refuses_edits_inside_unmanaged_text_but_keeps_new_additions() {
         assert!(promote_changes(
@@ -3311,7 +3450,7 @@ mod tests {
                 "Shared rule.\n## How I work\n- generated rule\nNew rule\n",
             )
             .unwrap(),
-            ("Shared rule.\nNew rule\n".into(), String::new())
+            ("Shared rule.\nNew rule\n".into(), String::new(), true)
         );
         assert_eq!(
             promote_changes(
@@ -3323,7 +3462,7 @@ mod tests {
                 "## How I work\n- generated rule\nNew rule\n",
             )
             .unwrap(),
-            ("New rule\n".into(), String::new())
+            ("New rule\n".into(), String::new(), true)
         );
     }
 
