@@ -1067,6 +1067,7 @@ impl Setup {
                 removes_heading: request.pages.is_some_and(PagePlan::is_heading_drop),
                 base_changed: false,
                 base_conflict: false,
+                told: None,
             },
             operations,
             next_master,
@@ -1345,6 +1346,15 @@ pub(super) async fn propose(
 ) -> Result<Json<PersonalRulePlan>, ServerError> {
     require_local_reader(&headers)?;
     let tool = proposer(&headers)?;
+    // An AI tool's change goes on by itself and is told after, with Undo
+    // (UX-CHAT-19); what the person does themselves stays a plan to apply.
+    let by_ai = ai_caller(&headers)
+        && !headers
+            .get_all(wenlan_types::requests::CALLER_HEADER)
+            .iter()
+            .any(|value| {
+                value.as_bytes() == wenlan_types::requests::PERSON_CALLER_VALUE.as_bytes()
+            });
     let started = std::time::Instant::now();
     tracing::info!(edits = request.edits.len(), "[rules] propose started");
     let generated = match tool_lines_within(&state, LIBRARY_WAIT).await {
@@ -1363,14 +1373,25 @@ pub(super) async fn propose(
     tokio::task::spawn_blocking(move || {
         let result = rendering_setup()
             .and_then(|setup| {
-                build_plan(
+                let mut plan = build_plan(
                     &setup,
                     canonical_edits(request.edits)?,
                     &generated,
-                    tool,
+                    tool.clone(),
                     None,
                     also,
-                )
+                )?;
+                if by_ai {
+                    let session = RenderSession::new(&setup.binary);
+                    let outcome = setup.apply_ai_plan_blocking(
+                        &plan,
+                        tool.as_deref(),
+                        &generated,
+                        &|name, text| setup.render_member_rule(&session, name, text),
+                    )?;
+                    plan.told = Some(outcome.told());
+                }
+                Ok(plan)
             })
             .map_err(preview_error);
         log_propose_end(
@@ -2366,6 +2387,24 @@ fn remember_plan(
         }) {
             return Ok(plan.response.clone());
         }
+    }
+    // A newer change from the same AI tool to the same rules replaces its
+    // older one that still waits: a card never blocks the next one.
+    if !confirmed && pages.is_none() && restore.is_none() && response.proposer.is_some() {
+        let layers = |edits: &[PersonalRuleEdit]| {
+            edits
+                .iter()
+                .map(|edit| edit.layer.clone())
+                .collect::<BTreeSet<_>>()
+        };
+        let mine = layers(&edits);
+        plans.retain(|_, held| {
+            !(held.pages.is_none()
+                && held.restore.is_none()
+                && held.response.expires_at != NEVER_EXPIRES
+                && held.response.proposer == response.proposer
+                && layers(&held.edits) == mine)
+        });
     }
     // The person already confirmed this change: a queue full of AI
     // proposals must not stop their own edit.

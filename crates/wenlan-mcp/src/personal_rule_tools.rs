@@ -124,8 +124,9 @@ pub struct PersonalRuleEditParam {
     /// Required. Choose `shared`, `tool` or `read_when_needed`; do not infer a
     /// layer.
     pub layer: PersonalRuleLayerParam,
-    /// Complete replacement text for this layer. It is staged for review and
-    /// is not written by this tool. For `read_when_needed` it is a `When:`
+    /// Complete replacement text for this layer. A plain change goes on at
+    /// once and the person is told after, with Undo; one that needs the
+    /// person waits (see the reply's `told` line). For `read_when_needed` it is a `When:`
     /// line, an optional `Only:` line of tool ids, a blank line, then the text.
     pub text: String,
     /// Delete this `read_when_needed` rule. Leave `text` empty.
@@ -1434,6 +1435,10 @@ pub(crate) fn applied_changes_text(
                         line.count
                     )
                 }
+                AppliedChangeKind::Changed => format!(
+                    "{} changed the person's rules",
+                    line.by.as_deref().unwrap_or("An AI tool")
+                ),
             }
         };
         out.push_str(&format!("\n- {what}"));
@@ -1458,6 +1463,7 @@ mod applied_tests {
         AppliedChangeLine {
             id: "c0ffee".into(),
             kind,
+            by: None,
             from: Default::default(),
             count: texts.len(),
             at: 1,

@@ -18,6 +18,9 @@ use super::super::tests::{fixture_rule_renderer, fixture_skill_renderer, Fixture
 use super::*;
 
 const APP: &str = "Muse";
+/// A zero-width space: a suggestion holding one is not plain, so it waits as a
+/// card for the person (UX-SKILL-36).
+const HIDDEN: &str = "\u{200b}";
 const CREDENTIAL_LINE: &str = "Authorization: Bearer Z8sm1sFz7dJ5dKwS9E4nyP2g";
 
 /// A fake home with adopted rules, and an empty skill registry beside it.
@@ -127,9 +130,10 @@ impl Web {
         skill_states(self.setup()).unwrap().remove(name)
     }
 
-    /// Make the shared rules `text`, the way an approved change does, so
+    /// Make the shared rules `text`, the way a plain change does, so
     /// rule history keeps the version before and after.
     fn set_shared(&self, text: &str) -> String {
+        // A plain change goes on by itself, as the person's AI tool's would.
         let filed = self
             .suggest_as(
                 "Setup",
@@ -139,15 +143,7 @@ impl Web {
                 },
             )
             .unwrap();
-        apply_and_settle(
-            self.setup(),
-            &filed.card_id,
-            None,
-            &crate::skill_grow::tfl(&[]),
-            None,
-            &fixture_rule_renderer,
-        )
-        .unwrap();
+        assert_eq!(filed.status, WebSuggestionStatus::Accepted);
         let now = self.shared();
         assert_eq!(now.text, text);
         now.version
@@ -201,12 +197,15 @@ fn ux_skill_36_a_rules_suggestion_waits_without_expiry_and_reads_show_only_its_a
     let web = Web::new();
     let before = web.shared();
     assert_eq!(before.last_suggestion, None);
-    let block = web.rules_with("Reply in plain words.");
+    let block = web.rules_with(&format!("Reply in plain words.{HIDDEN}"));
     let response = web.rules(&block, &before.version).unwrap();
     assert_eq!(response.status, WebSuggestionStatus::Pending);
+    assert!(response.told.as_deref().is_some_and(
+        |told| told.starts_with("This waits for the person: it holds text you could not see.")
+    ));
     assert!(!response.duplicate);
     assert!(!response.base_changed);
-    let inner = format!("{}Reply in plain words.\n", before.text);
+    let inner = format!("{}Reply in plain words.{HIDDEN}\n", before.text);
     assert_eq!(response.content_hash, content_hash(&inner));
 
     let plans = pending_page_plans(web.setup()).unwrap();
@@ -263,7 +262,7 @@ fn ux_skill_36_the_app_name_comes_only_from_the_verified_header() {
 fn ux_skill_36_a_declined_rules_suggestion_is_not_sent_again() {
     let web = Web::new();
     let base = web.shared().version;
-    let block = web.rules_with("Keep answers short.");
+    let block = web.rules_with(&format!("Keep answers short.{HIDDEN}"));
     let first = web.rules(&block, &base).unwrap();
     decline_and_settle(web.setup(), &first.card_id).unwrap();
     assert!(pending_page_plans(web.setup()).unwrap().is_empty());
@@ -278,44 +277,175 @@ fn ux_skill_36_a_declined_rules_suggestion_is_not_sent_again() {
     assert!(pending_page_plans(web.setup()).unwrap().is_empty());
 
     // A different edit is a new suggestion.
-    let next = web.rules(&web.rules_with("Cite the file."), &base).unwrap();
+    let cite = web.rules_with(&format!("Cite the file.{HIDDEN}"));
+    let next = web.rules(&cite, &base).unwrap();
     assert_eq!(next.status, WebSuggestionStatus::Pending);
     assert_eq!(pending_page_plans(web.setup()).unwrap().len(), 1);
 
     // Declining that one too still keeps the first refused.
     decline_and_settle(web.setup(), &next.card_id).unwrap();
     assert_eq!(refusal(web.rules(&block, &base)), WebRefusal::DECLINED);
-    assert_eq!(
-        refusal(web.rules(&web.rules_with("Cite the file."), &base)),
-        WebRefusal::DECLINED
-    );
+    assert_eq!(refusal(web.rules(&cite, &base)), WebRefusal::DECLINED);
     assert!(pending_page_plans(web.setup()).unwrap().is_empty());
 }
 
 #[test]
-fn ux_skill_36_the_same_rules_edit_twice_files_one_card_and_another_waits() {
+fn ux_skill_36_the_same_rules_edit_twice_files_one_card_and_a_newer_one_replaces_it() {
     let web = Web::new();
     let base = web.shared().version;
-    let block = web.rules_with("Check the source.");
+    let block = web.rules_with(&format!("Check the source.{HIDDEN}"));
     let first = web.rules(&block, &base).unwrap();
     // The same edit saved with CRLF and no block markers is the same edit.
-    let inner = format!("{}Check the source.\n", web.shared().text).replace('\n', "\r\n");
+    let inner = format!("{}Check the source.{HIDDEN}\n", web.shared().text).replace('\n', "\r\n");
     let again = web.rules(&inner, &base).unwrap();
     assert!(again.duplicate);
     assert_eq!(again.card_id, first.card_id);
     assert_eq!(again.content_hash, first.content_hash);
     assert_eq!(pending_page_plans(web.setup()).unwrap().len(), 1);
 
-    let other = web.rules(&web.rules_with("Something else."), &base);
-    assert_eq!(refusal(other), WebRefusal::WAITING);
+    // A newer suggestion from the same app replaces the waiting one: it is
+    // not refused, and the old card and its record are gone.
+    let newer = web
+        .rules(&web.rules_with(&format!("Something else.{HIDDEN}")), &base)
+        .unwrap();
+    assert_eq!(newer.status, WebSuggestionStatus::Pending);
+    assert_ne!(newer.card_id, first.card_id);
+    let plans = pending_page_plans(web.setup()).unwrap();
+    assert_eq!(plans.len(), 1);
+    assert_eq!(plans[0].id, newer.card_id);
+    assert_eq!(
+        web.shared().last_suggestion.map(|state| state.content_hash),
+        Some(newer.content_hash)
+    );
+}
+
+#[test]
+fn ux_skill_36_a_newer_skill_suggestion_replaces_the_waiting_one() {
+    let web = Web::new();
+    let first = web
+        .skill("notes", &skill_md("notes", "First."), "")
+        .unwrap();
+    let second = web
+        .skill("notes", &skill_md("notes", "Second."), "")
+        .unwrap();
+    assert_eq!(second.status, WebSuggestionStatus::Pending);
+    assert_ne!(second.card_id, first.card_id);
+    let cards = web.proposals();
+    assert_eq!(cards.len(), 1);
+    assert_eq!(cards[0].id, second.card_id);
+    // Many skills may wait at once: no count blocks the next one.
+    for name in ["one", "two", "three", "four", "five", "six"] {
+        web.skill(name, &skill_md(name, "Fixture."), "").unwrap();
+    }
+    assert_eq!(web.proposals().len(), 7);
+}
+
+fn changes_of_setup(web: &Web) -> Vec<wenlan_core::rule_auto::AutoChange> {
+    web.setup()
+        .load_if_present()
+        .unwrap()
+        .map(|manifest| manifest.auto_changes)
+        .unwrap_or_default()
+}
+
+fn undo(web: &Web, id: &str) -> Result<wenlan_types::rulesync::AppliedChangeUndone> {
+    web.setup()
+        .undo_applied_blocking(id, &crate::skill_grow::tfl(&[]), &fixture_rule_renderer)
+}
+
+#[test]
+fn ux_skill_36_a_plain_rules_suggestion_goes_on_by_itself_and_undo_puts_it_back() {
+    let web = Web::new();
+    let before = web.shared();
+    let response = web
+        .rules(&web.rules_with("Reply in plain words."), &before.version)
+        .unwrap();
+    // It went on: no card, the app is told, and the read shows the answer.
+    assert_eq!(response.status, WebSuggestionStatus::Accepted);
+    assert!(pending_page_plans(web.setup()).unwrap().is_empty());
+    let told = response.told.unwrap();
+    assert!(told.starts_with("Changed your rules in "), "{told}");
+    assert!(told.contains("wenlan rules review"), "{told}");
+    let after = web.shared();
+    assert!(after.text.contains("Reply in plain words."));
+    assert_eq!(
+        after.last_suggestion.map(|state| state.status),
+        Some(WebSuggestionStatus::Accepted)
+    );
+
+    // The Rules page says who changed it, and nothing waits.
+    let manifest = web.setup().load_if_present().unwrap().unwrap();
+    let lines = super::super::personal_rules::applied::changes_of(&manifest).changes;
+    assert_eq!(lines.len(), 1);
+    assert_eq!(
+        lines[0].kind,
+        wenlan_types::rulesync::AppliedChangeKind::Changed
+    );
+    assert_eq!(lines[0].by.as_deref(), Some(APP));
+    assert_eq!(lines[0].texts, vec!["Reply in plain words.".to_owned()]);
+
+    // The lines are Wenlan's, never the person's own.
+    let id = changes_of_setup(&web)[0].id.clone();
+    assert!(told.contains(&id));
+
+    // Undo is the person's: the rules are back as they were.
+    undo(&web, &id).unwrap();
+    let back = web.shared();
+    assert_eq!(back.text, before.text);
+    assert!(web
+        .setup()
+        .load_if_present()
+        .unwrap()
+        .unwrap()
+        .auto_changes
+        .iter()
+        .all(|change| change.state == wenlan_core::rule_auto::AutoState::Undone));
+
+    // The same text again is not put on without the person: it waits.
+    let again = web
+        .rules(&web.rules_with("Reply in plain words."), &back.version)
+        .unwrap();
+    assert_eq!(again.status, WebSuggestionStatus::Pending);
+    assert!(again
+        .told
+        .unwrap()
+        .contains("you undid this same change before"));
     assert_eq!(pending_page_plans(web.setup()).unwrap().len(), 1);
+}
+
+#[test]
+fn ux_skill_36_a_key_looking_rules_suggestion_is_not_put_on() {
+    let web = Web::new();
+    let before = web.shared();
+    let error = web
+        .rules(&web.rules_with(CREDENTIAL_LINE), &before.version)
+        .unwrap_err();
+    assert!(error.to_string().contains("credential"), "{error}");
+    assert_eq!(web.shared().text, before.text);
+    web.assert_nothing_filed();
+    assert!(changes_of_setup(&web).is_empty());
+}
+
+#[test]
+fn ux_skill_36_a_hidden_character_or_replaced_newer_lines_still_wait_for_the_person() {
+    let web = Web::new();
+    let base = web.shared().version;
+    let hidden = web
+        .rules(&web.rules_with(&format!("Quiet{HIDDEN} rule.")), &base)
+        .unwrap();
+    assert_eq!(hidden.status, WebSuggestionStatus::Pending);
+    assert!(!web.shared().text.contains("Quiet"));
+    assert!(changes_of_setup(&web).is_empty());
 }
 
 #[test]
 fn ux_skill_36_a_stale_base_version_marks_the_card() {
     let web = Web::new();
     let response = web
-        .rules(&web.rules_with("Read first."), "0000000000000000")
+        .rules(
+            &web.rules_with(&format!("Read first.{HIDDEN}")),
+            "0000000000000000",
+        )
         .unwrap();
     assert!(response.base_changed);
     // Wenlan has no text for that version: nothing is merged, and the card
@@ -362,23 +492,9 @@ fn ux_skill_36_a_rules_edit_against_an_older_version_keeps_wenlans_newer_lines()
     assert!(!response.base_conflict);
     // The answer the app later reads is about its own text.
     assert_eq!(response.content_hash, content_hash(muse));
-    let (plan, diff) = web.rules_card();
-    assert!(plan.base_changed);
-    assert!(!plan.base_conflict);
-    assert!(diff.contains("+- Alpha, from Muse."), "{diff}");
-    assert!(diff.contains("-- Alpha."), "{diff}");
-    // Wenlan's newer line is not taken back.
-    assert!(!diff.contains("Beta"), "{diff}");
-
-    apply_and_settle(
-        web.setup(),
-        &plan.id,
-        None,
-        &crate::skill_grow::tfl(&[]),
-        None,
-        &fixture_rule_renderer,
-    )
-    .unwrap();
+    // Wenlan's newer line is not taken back: only the app's edit went on.
+    assert_eq!(response.status, WebSuggestionStatus::Accepted);
+    assert!(pending_page_plans(web.setup()).unwrap().is_empty());
     let applied = web.shared();
     assert_eq!(
         applied.text,
@@ -757,37 +873,15 @@ fn ux_skill_36_unsafe_or_unowned_skill_suggestions_are_refused_before_any_card()
 }
 
 #[test]
-fn ux_skill_36_one_app_waits_on_at_most_five_suggestions() {
-    let web = Web::new();
-    for name in ["one", "two", "three", "four", "five"] {
-        web.skill(name, &skill_md(name, "Fixture."), "").unwrap();
-    }
-    let block = web.rules_with("One more.");
-    let base = web.shared().version;
-    assert_eq!(refusal(web.rules(&block, &base)), WebRefusal::TOO_MANY);
-    assert!(pending_page_plans(web.setup()).unwrap().is_empty());
-    // Another app has its own allowance.
-    let other = web
-        .suggest_as(
-            "Another app",
-            WebSuggestRequest::Rules {
-                block,
-                base_version: base,
-            },
-        )
-        .unwrap();
-    assert_eq!(other.status, WebSuggestionStatus::Pending);
-}
-
-#[test]
 fn ux_skill_36_a_pending_record_whose_card_is_gone_reads_as_no_suggestion() {
     let web = Web::new();
     let base = web.shared().version;
-    let response = web.rules(&web.rules_with("Gone soon."), &base).unwrap();
+    let gone = web.rules_with(&format!("Gone soon.{HIDDEN}"));
+    let response = web.rules(&gone, &base).unwrap();
     super::super::personal_rules::discard_plan(web.setup(), &response.card_id).unwrap();
     assert_eq!(web.shared().last_suggestion, None);
     // The same edit can be suggested again.
-    let again = web.rules(&web.rules_with("Gone soon."), &base).unwrap();
+    let again = web.rules(&gone, &base).unwrap();
     assert!(!again.duplicate);
 }
 
@@ -829,13 +923,13 @@ fn ux_skill_36_only_the_owners_verified_web_connection_may_suggest() {
 
 #[test]
 fn ux_skill_36_a_refusal_reaches_the_app_with_its_code() {
-    let error = route_error(WebRefusal::WAITING.into());
+    let error = route_error(WebRefusal::DECLINED.into());
     let ServerError::ValidationError(message) = error else {
         panic!("expected a validation error");
     };
     assert_eq!(
         message,
-        "web_suggestion_refused: A suggestion for this is still waiting for the person."
+        "web_suggestion_refused: The person already declined this exact change."
     );
 }
 

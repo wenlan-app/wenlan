@@ -13,6 +13,7 @@ import "./findSkills.css";
 /** The words of a result line. The weekly pass is said with no number (UX-SKILL-54). */
 function appliedKey(line: AppliedChangeLine) {
   if (line.waiting) return "rulesSetup.need.appliedWaiting" as const;
+  if (line.kind === "changed") return line.by ? "rulesSetup.need.appliedChanged" as const : "rulesSetup.need.appliedChangedUnnamed" as const;
   if (line.from === "weekly_preferences") return "rulesSetup.need.appliedAddedWeekly" as const;
   if (line.from === "weekly_lessons") return "rulesSetup.need.appliedAddedWeeklyLessons" as const;
   return line.kind === "added" ? "rulesSetup.need.appliedAdded" as const : "rulesSetup.need.appliedTakenOut" as const;
@@ -35,7 +36,7 @@ export function RulesAppliedLine({ lines, onUndone }: { readonly lines: readonly
       const kept = done.kept ?? 0;
       // Say only what happened: nothing was taken out when every line stayed.
       // A change that still waited wrote nothing: say only that it will not be sent.
-      const parts = line.waiting ? [t(line.kind === "added" ? "rulesSetup.need.appliedUndoneWaiting" : "rulesSetup.need.appliedUndoneWaitingTakeOut", { count: done.count })] : [
+      const parts = line.kind === "changed" ? [t("rulesSetup.need.appliedUndoneChanged")] : line.waiting ? [t(line.kind === "added" ? "rulesSetup.need.appliedUndoneWaiting" : "rulesSetup.need.appliedUndoneWaitingTakeOut", { count: done.count })] : [
         done.count > 0 || kept === 0 ? t(line.kind === "added" ? "rulesSetup.need.appliedUndoneAdded" : "rulesSetup.need.appliedUndoneTakenOut", { count: done.count }) : "",
         kept > 0 ? t("rulesSetup.need.appliedUndoneKept", { count: kept }) : "",
       ].filter(Boolean);
@@ -54,7 +55,7 @@ export function RulesAppliedLine({ lines, onUndone }: { readonly lines: readonly
   return <div className="rules-applied" data-testid="rules-applied">
     {lines.map((line) => <div key={line.id}>
       <p className="find-skills-muted rules-applied-line">
-        <span>{t(appliedKey(line), { count: line.count })}</span>
+        <span>{t(appliedKey(line), { count: line.count, app: line.by })}</span>
         {!line.waiting && !!line.texts?.length && <>
           <span aria-hidden="true"> · </span>
           <button type="button" className="rules-need-link" aria-expanded={seen.has(line.id)}
