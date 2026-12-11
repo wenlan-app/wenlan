@@ -609,6 +609,11 @@ impl WenlanClient {
             .context("parsing /api/handoff response")
     }
 
+    /// GET /api/brief/plain — the plain lines the web shows for the Brief.
+    pub async fn brief_plain(&self) -> Result<wenlan_types::BriefPlainView> {
+        self.get_json("/api/brief/plain", true).await
+    }
+
     /// GET /api/brief/history — past Brief updates, newest first.
     pub async fn brief_history(&self, limit: usize) -> Result<BriefHistoryResponse> {
         self.get_json(&format!("/api/brief/history?limit={limit}"), true)

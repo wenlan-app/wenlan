@@ -382,5 +382,19 @@ function cutAtWord(sentence: string, max: number): string {
   let cut = chars.slice(0, max).join("");
   const at = cut.search(/\s\S*$/);
   if (at > Math.floor(max / 2)) cut = cut.slice(0, at);
-  return `${cut.replace(/[ ,;:.-]+$/, "")}…`;
+  return `${trimDangling(cut)}…`;
+}
+
+/** Words a cut line must not end on; keep in step with `DANGLING` in brief_text.rs. */
+const DANGLING = new Set("pr prs issue the a an of in on at to for with and or via see from by".split(" "));
+
+/** After a cut: drop trailing punctuation, open brackets and dangling words. */
+function trimDangling(cut: string): string {
+  let s = cut;
+  for (;;) {
+    s = s.replace(/[ ,;:.\-(\[{（]+$/, "");
+    const m = /\s(\S+)$/.exec(s);
+    if (m && DANGLING.has(m[1].toLowerCase())) s = s.slice(0, m.index);
+    else return s;
+  }
 }
