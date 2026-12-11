@@ -89,6 +89,13 @@ class PageTest(unittest.TestCase):
             self.assertIn("- No check yet: Two back arrows (2026-12-08)", md)
             self.assertEqual(data["catches_unchecked"], 1)
 
+    def test_a_catch_that_still_happens_is_named(self):
+        with tempfile.TemporaryDirectory() as out:
+            write_run(out, "fresh", every_tool=pc.NOT_YET)
+            md, _ = self.page(out, catches=[
+                {"date": "2026-12-09", "catch": "3 of 38 skills shared", "check": "every_tool"}])
+            self.assertIn("- Still happens: 3 of 38 skills shared (2026-12-09)", md)
+
     def test_catches_file_names_only_real_checks(self):
         path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "product_check_catches.json")
         with open(path) as f:

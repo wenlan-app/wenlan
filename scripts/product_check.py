@@ -571,6 +571,11 @@ def page(args):
                 md.append("  - %s" % n)
     md.append("")
     md.append("Your catches with a permanent check: %d of %d." % (len(catches) - len(unmapped), len(catches)))
+    for c in catches:
+        if c.get("check"):
+            got = [r["journeys"].get(c["check"], {}).get("status") for r in runs]
+            if NOT_YET in got or PARTLY in got:
+                md.append("- Still happens: %s (%s)" % (c["catch"], c["date"]))
     for c in unmapped:
         md.append("- No check yet: %s (%s)" % (c["catch"], c["date"]))
     md.append("")
