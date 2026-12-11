@@ -2792,7 +2792,8 @@ async fn sync_rules_files(
             }
         }
     }
-    for (folder, (name, lines)) in layers {
+    let ignore_case = folder_names_ignore_case(&spaces);
+    for (folder, (name, lines)) in layers_by_disk_folder(layers, ignore_case) {
         let files = skill_grow::rules_layer_files(Some(&name), &lines);
         let folder = spaces.join(folder);
         sync_rules_layer(&home, &folder, &files);
@@ -2802,6 +2803,79 @@ async fn sync_rules_files(
         }
     }
     Ok(tool_files)
+}
+
+/// Whether `Wenlan` and `wenlan` are one folder where the Spaces' folders
+/// live. Asked of the disk itself, since a Mac can use a volume that tells
+/// case apart; before the folder exists, the system's usual answer (macOS and
+/// Windows ignore case).
+fn folder_names_ignore_case(spaces: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let swapped = spaces
+            .file_name()
+            .and_then(|name| name.to_str())
+            .map(|name| {
+                name.chars()
+                    .map(|c| {
+                        if c.is_ascii_lowercase() {
+                            c.to_ascii_uppercase()
+                        } else {
+                            c.to_ascii_lowercase()
+                        }
+                    })
+                    .collect::<String>()
+            });
+        if let (Ok(here), Some(swapped)) = (std::fs::metadata(spaces), swapped) {
+            return std::fs::metadata(spaces.with_file_name(swapped))
+                .is_ok_and(|there| there.dev() == here.dev() && there.ino() == here.ino());
+        }
+    }
+    cfg!(any(target_os = "macos", windows))
+}
+
+/// The Space layers by the folder they land in on disk. Where folder names
+/// differ only in case and the file system ignores case, two Spaces
+/// (`Wenlan` and `wenlan`) share one folder: their lines go together, in
+/// Space-name order, so one pass never removes what another Space just
+/// wrote and the folder holds the same file on every pass.
+fn layers_by_disk_folder(
+    layers: HashMap<String, (String, Vec<SkillLine>)>,
+    ignore_case: bool,
+) -> std::collections::BTreeMap<String, (String, Vec<SkillLine>)> {
+    let mut sorted: Vec<_> = layers.into_iter().collect();
+    sorted.sort_by(|a, b| a.0.cmp(&b.0));
+    let mut grouped: std::collections::BTreeMap<String, (String, Vec<SkillLine>)> =
+        std::collections::BTreeMap::new();
+    let mut folder_of: HashMap<String, String> = HashMap::new();
+    for (folder, (name, lines)) in sorted {
+        let key = if ignore_case {
+            folder.to_lowercase()
+        } else {
+            folder.clone()
+        };
+        let Some(first) = folder_of.get(&key) else {
+            folder_of.insert(key, folder.clone());
+            grouped.insert(folder, (name, lines));
+            continue;
+        };
+        let (kept_name, kept) = grouped.get_mut(first).expect("grouped by its first folder");
+        if kept.is_empty() && !lines.is_empty() {
+            // The Space whose lines the file holds names it.
+            *kept_name = name;
+        }
+        let mut seen: HashSet<String> = kept
+            .iter()
+            .map(|line| line.text.trim().to_lowercase())
+            .collect();
+        kept.extend(
+            lines
+                .into_iter()
+                .filter(|line| seen.insert(line.text.trim().to_lowercase())),
+        );
+    }
+    grouped
 }
 
 /// The Space's own approved rules as plain sentences, for the repository

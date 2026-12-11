@@ -9007,3 +9007,87 @@ fn fold_tool_rows_keeps_real_tools_and_names_orphan_sessions() {
     let rows = fold_tool_rows(vec![row("cursor-agent", true, 0)]);
     assert_eq!(ids(rows), ["cursor-agent"]);
 }
+
+/// Two Spaces whose names differ only in case (`Wenlan` with no lines of
+/// its own, `wenlan` with one) share one folder where the file system
+/// ignores case. The pass writes that folder once, with the line, every
+/// time; before, the Spaces took turns and the file came and went.
+#[test]
+fn spaces_named_alike_but_for_case_share_one_folder_where_case_is_ignored() {
+    let line = |text: &str| SkillLine {
+        id: text.into(),
+        kind: wenlan_types::SkillLineKind::Rule,
+        text: text.into(),
+        source_page_id: String::new(),
+        source_page_title: String::new(),
+        source_revision: 0,
+        source_revision_at: 0,
+        source_quote: String::new(),
+        person_edited: false,
+        general: false,
+        hand_written: false,
+        saved_from: None,
+        saved_by: None,
+    };
+    let layers = || {
+        HashMap::from([
+            ("Wenlan".to_string(), ("Wenlan".to_string(), Vec::new())),
+            (
+                "wenlan".to_string(),
+                (
+                    "wenlan".to_string(),
+                    vec![line("Read the sections in order.")],
+                ),
+            ),
+            (
+                "WENLAN".to_string(),
+                (
+                    "WENLAN".to_string(),
+                    vec![line("read the sections in order.")],
+                ),
+            ),
+        ])
+    };
+    let one = layers_by_disk_folder(layers(), true);
+    assert_eq!(one.len(), 1, "{:?}", one.keys());
+    let (name, lines) = one.values().next().unwrap();
+    assert_eq!(name, "WENLAN");
+    assert_eq!(lines.len(), 1, "the same line once");
+    // The case seen on the Mac: `Wenlan` has no lines, `wenlan` has one;
+    // the folder keeps its first spelling and the header names `wenlan`.
+    let pair = layers_by_disk_folder(
+        HashMap::from([
+            ("Wenlan".to_string(), ("Wenlan".to_string(), Vec::new())),
+            (
+                "wenlan".to_string(),
+                (
+                    "wenlan".to_string(),
+                    vec![line("Read the sections in order.")],
+                ),
+            ),
+            // A folder found on disk with no Space of that exact name.
+            ("WENLAN".to_string(), (String::new(), Vec::new())),
+        ]),
+        true,
+    );
+    assert_eq!(pair.len(), 1);
+    let (folder, (name, lines)) = pair.into_iter().next().unwrap();
+    assert_eq!(folder, "WENLAN");
+    assert_eq!(name, "wenlan");
+    assert_eq!(lines.len(), 1);
+    // A file system that tells case apart keeps three folders.
+    let three = layers_by_disk_folder(layers(), false);
+    assert_eq!(three.len(), 3);
+    assert!(three["Wenlan"].1.is_empty());
+}
+
+/// The case question is asked of the disk: a Linux temp folder tells case
+/// apart, so two spellings stay two folders there.
+#[test]
+fn the_disk_answers_whether_folder_case_counts() {
+    let temp = tempfile::tempdir().unwrap();
+    let spaces = temp.path().join("spaces");
+    std::fs::create_dir(&spaces).unwrap();
+    let ignores = std::fs::metadata(temp.path().join("SPACES")).is_ok();
+    assert_eq!(folder_names_ignore_case(&spaces), ignores);
+}
