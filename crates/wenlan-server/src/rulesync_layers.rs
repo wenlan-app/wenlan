@@ -155,9 +155,11 @@ pub(crate) fn format_locked_layer(
 }
 
 /// `after` with the blocks under `keys` put back as `before` has them: an
-/// edited one is replaced, a removed one comes back after the last block,
-/// one `before` lacks is taken out. Other text is left as it is. Errors
-/// when either text's markers cannot be read.
+/// edited one is replaced, a removed one comes back where it stood (before
+/// the next block of `before` that `after` still has, else after the last
+/// block), one `before` lacks is taken out. Other text is left as it is.
+/// Errors when either text's markers cannot be read, or a removed block has
+/// no block of `after` to stand by.
 pub(crate) fn restore_blocks(before: &str, after: &str, keys: &BTreeSet<String>) -> Result<String> {
     let old = blocks(before)?;
     let new = blocks(after)?;
@@ -174,22 +176,31 @@ pub(crate) fn restore_blocks(before: &str, after: &str, keys: &BTreeSet<String>)
             ranges.push((block.range.clone(), replacement));
         }
     }
-    let missing: String = old
-        .iter()
-        .filter(|(key, _)| keys.contains(**key) && !new.contains_key(*key))
-        .map(|(_, block)| &before[block.range.clone()])
-        .collect();
-    if !missing.is_empty() {
-        let at = new
-            .values()
-            .map(|block| block.range.end)
-            .max()
-            .unwrap_or(after.len());
-        ranges.push((at..at, missing));
+    let mut in_order: Vec<_> = old.iter().collect();
+    in_order.sort_by_key(|(_, block)| block.range.start);
+    for (index, (key, block)) in in_order.iter().enumerate() {
+        if !keys.contains(**key) || new.contains_key(**key) {
+            continue;
+        }
+        let at = match in_order[index + 1..]
+            .iter()
+            .find_map(|(next, _)| new.get(**next))
+        {
+            Some(next) => next.range.start,
+            None => new
+                .values()
+                .map(|block| block.range.end)
+                .max()
+                .context("no team rules section is left to put the locked rules by")?,
+        };
+        ranges.push((at..at, before[block.range.clone()].to_owned()));
     }
-    ranges.sort_by_key(|(range, _)| std::cmp::Reverse(range.start));
+    // From the end; blocks put back at one place go in last first, so they
+    // keep their order.
+    let mut ranges: Vec<_> = ranges.into_iter().enumerate().collect();
+    ranges.sort_by_key(|(index, (range, _))| std::cmp::Reverse((range.start, *index)));
     let mut out = after.to_owned();
-    for (range, text) in ranges {
+    for (_, (range, text)) in ranges {
         out.replace_range(range, &text);
     }
     Ok(out)
@@ -335,14 +346,15 @@ pub(crate) fn proposed_markdown(layer: &TeamRuleLayer, change: &Block<'_>) -> Re
         let removed: Vec<usize> = (edit.start..edit.start + edit.removed.len())
             .filter_map(|index| shown.get(index).copied())
             .collect();
-        // Lines only added after a shown line go right after it, before any
-        // locked group that follows, so they stay with the open rules.
-        let insert_at = if removed.is_empty() && edit.start > 0 {
-            shown
-                .get(edit.start - 1)
-                .map_or_else(|| place(edit.start), |before| before + 1)
-        } else {
-            place(edit.start)
+        // Lines only added go right after the shown line before them (at the
+        // top, before everything), never into a locked group that follows,
+        // so they stay with the open rules.
+        let insert_at = match (removed.is_empty(), edit.start) {
+            (true, 0) => 0,
+            (true, start) => shown
+                .get(start - 1)
+                .map_or_else(|| place(start), |before| before + 1),
+            (false, start) => place(start),
         };
         for index in removed.iter().rev() {
             source.remove(*index);
@@ -1669,6 +1681,16 @@ pub(crate) mod tests {
             proposed_markdown(&layer, &found[open_key.as_str()]).unwrap(),
             "## A\n- one\n- extra\n## L\n- locked\n## B\n- two\n"
         );
+        // A line added at the top of a page that starts with a locked group
+        // goes before it.
+        let first = locked_layer("## L\n- locked\n## A\n- one\n", &["L"]);
+        let top = checkout_text("Team", std::slice::from_ref(&first)).unwrap();
+        let after = top.replacen("## A\n", "Read these first.\n## A\n", 1);
+        let found = blocks(&after).unwrap();
+        assert_eq!(
+            proposed_markdown(&first, &found[open_key.as_str()]).unwrap(),
+            "Read these first.\n## L\n- locked\n## A\n- one\n"
+        );
         // Taking group B's heading out would put "- two" under the locked
         // heading: refused.
         let after = text.replacen("## B\n", "", 1);
@@ -1706,6 +1728,25 @@ pub(crate) mod tests {
             accessible_keys([&unlocked]).unwrap(),
             BTreeSet::from([open_key, locked_key(&layer).unwrap()])
         );
+    }
+
+    /// UX-RULE-SHARE-9: a removed locked block comes back where it stood,
+    /// and is not put back where no team section is left to stand by.
+    #[test]
+    fn ux_rule_share_9_locked_blocks_go_back_in_place() {
+        let one = locked_layer("## A\n- one\n## L\n- locked\n", &["L"]);
+        let mut two = locked_layer("## B\n- two\n## M\n- held\n", &["M"]);
+        two.id = "other".into();
+        let before = checkout_text("Team", &[one.clone(), two.clone()]).unwrap();
+        let keys = locked_keys(&[one.clone(), two]).unwrap();
+        let found = blocks(&before).unwrap();
+        let first = found[locked_key(&one).unwrap().as_str()].range.clone();
+        let mut after = before.clone();
+        after.replace_range(first, "");
+        assert_eq!(restore_blocks(&before, &after, &keys).unwrap(), before);
+        let edited = before.replacen("- held", "- loose", 1);
+        assert_eq!(restore_blocks(&before, &edited, &keys).unwrap(), before);
+        assert!(restore_blocks(&before, "", &keys).is_err());
     }
 
     #[test]

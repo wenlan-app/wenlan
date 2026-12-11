@@ -85,9 +85,19 @@ pub(crate) fn put_back_locked(
     project: &[TeamRuleLayer],
 ) -> Option<(String, (String, String))> {
     let keys = rulesync_layers::locked_keys(project).ok()?;
-    let fixed = rulesync_layers::restore_blocks(before, after, &keys).ok()?;
+    let mut fixed = rulesync_layers::restore_blocks(before, after, &keys).ok()?;
     if fixed == after {
         return None;
+    }
+    // Put back only into sections Wenlan can still read as it wrote them;
+    // any other damage is left for the usual note.
+    let other_edits = rulesync_layers::edits(before, &fixed).ok()?;
+    if other_edits.is_empty()
+        && rulesync_layers::only_personal(before).ok()?
+            == rulesync_layers::only_personal(&fixed).ok()?
+    {
+        // Only the locked rules changed: the file goes back as written.
+        fixed = before.to_owned();
     }
     let (old, new) = (
         rulesync_layers::blocks(before).ok()?,
@@ -106,7 +116,11 @@ pub(crate) fn put_back_locked(
         .and_then(|layer| layer.project.as_ref())
         .map(|project| project.space.clone())
         .unwrap_or_default();
-    let team = layer.map(|layer| layer.name.clone()).unwrap_or_default();
+    // A team the server never named is "Team" in its layer: no name to give.
+    let team = layer
+        .map(|layer| layer.name.clone())
+        .filter(|name| name != "Team")
+        .unwrap_or_default();
     Some((fixed, (space, team)))
 }
 
@@ -130,7 +144,6 @@ fn lock_refusal(error: &anyhow::Error) -> Option<String> {
 /// back: a note, not a blocked item, since nothing is left to do.
 pub(crate) fn put_back_note(
     result: &mut RulesSyncReport,
-    repo: &Path,
     file: &str,
     (space, team): &(String, String),
 ) {
@@ -141,13 +154,16 @@ pub(crate) fn put_back_note(
             text.to_owned()
         }
     };
+    let team = if team.is_empty() {
+        String::new()
+    } else {
+        format!(" --team {}", quoted(team))
+    };
     rulesync_layers::report_locked_put_back(
         result,
         &format!(
-            "Wenlan put the team's locked rules in {}/{file} back. To change one, offer a change: wenlan team rules offer --space {} --team {} FILE",
-            repo.display(),
+            "Wenlan put the team's locked rules in {file} back. To change one, offer a change: wenlan team rules offer --space {}{team} FILE",
             quoted(space),
-            quoted(team),
         ),
     );
 }
@@ -1092,7 +1108,7 @@ pub(super) fn sync(
                     let mut next = content.to_owned();
                     next.replace_range(range, &fixed.replace('\n', newline));
                     if write(&root, claude_path, &current, Some(&next))? { result.written.push(repo.join(claude_path).display().to_string()); }
-                    put_back_note(result, repo, "CLAUDE.local.md", space);
+                    put_back_note(result, &format!("{}/{}", repo.display(), "CLAUDE.local.md"), space);
                 }
                 match refusal {
                     Some(why) => result.block(Code::CheckoutNeedsReview, format!("{}/CLAUDE.local.md: {why}", repo.display())),
@@ -1100,7 +1116,7 @@ pub(super) fn sync(
                 }
             } else {
                 if let Some((_, space)) = &restored {
-                    put_back_note(result, repo, "CLAUDE.local.md", space);
+                    put_back_note(result, &format!("{}/{}", repo.display(), "CLAUDE.local.md"), space);
                 }
                 let mut next = content.unwrap_or_default().to_owned();
                 let newline = if next.contains("\r\n") { "\r\n" } else { "\n" };
@@ -1225,7 +1241,11 @@ pub(super) fn sync(
             }
         }
         if let Some((_, space)) = &restored {
-            put_back_note(result, repo, ".codex/config.toml", space);
+            put_back_note(
+                result,
+                &format!("{}/{}", repo.display(), ".codex/config.toml"),
+                space,
+            );
         }
         if held {
             if let (Some((fixed, _)), Some(after)) = (&restored, current_text) {
@@ -1709,6 +1729,7 @@ pub(crate) mod tests {
     fn checkout_local_locked_block_hand_edit_is_put_back() {
         let mut f = Fixture::new();
         f.with_a_locked_rule();
+        f.project[0].name = "Fixture team".into();
         assert!(f.run().blocked.is_empty());
         let delivered: Vec<String> = ["CLAUDE.local.md", ".codex/config.toml"]
             .iter()
@@ -1737,9 +1758,8 @@ pub(crate) mod tests {
             // A note, not a blocked item: nothing is left to do.
             assert!(
                 report.message.contains(&format!(
-                    "Wenlan put the team's locked rules in {}/{name} back. To change one, offer a change: wenlan team rules offer --space \"B1 test project\" --team {} FILE",
+                    "Wenlan put the team's locked rules in {}/{name} back. To change one, offer a change: wenlan team rules offer --space \"B1 test project\" --team \"Fixture team\" FILE",
                     f.repo.display(),
-                    f.project[0].name,
                 )),
                 "{report:?}"
             );

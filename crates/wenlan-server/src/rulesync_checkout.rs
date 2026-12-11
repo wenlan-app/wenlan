@@ -914,20 +914,23 @@ impl Job<'_> {
                     let desired = with_bytes(&current, fixed.into_bytes());
                     // Only the locked rules changed: the render below writes
                     // the approved file back.
-                    if desired != *delivered
-                        && self
-                            .root
-                            .apply(&self.directory.join(path), &current, &desired, false)?
-                            == ApplyOutcome::Applied
-                    {
-                        current = desired;
+                    let put_back = desired == *delivered
+                        || self.root.apply(
+                            &self.directory.join(path),
+                            &current,
+                            &desired,
+                            false,
+                        )? == ApplyOutcome::Applied;
+                    if put_back {
+                        if desired != *delivered {
+                            current = desired;
+                        }
+                        crate::rulesync_checkout_local::put_back_note(
+                            &mut result,
+                            &path.display().to_string(),
+                            &from,
+                        );
                     }
-                    crate::rulesync_checkout_local::put_back_note(
-                        &mut result,
-                        &self.setup.data.join(self.directory),
-                        &path.display().to_string(),
-                        &from,
-                    );
                 }
             }
             if current != *delivered {
@@ -1073,24 +1076,33 @@ impl Job<'_> {
                     )
                     .context(wenlan_types::rulesync::SHARED_EDIT_STALE_REVISION_MESSAGE)?;
                     let rebased = rulesync_layers::replace_block_body(new_text, key, &merged)?;
-                    let updated = with_bytes(current, rebased.into_bytes());
+                    let changed_blocks = rulesync_layers::blocks(&rebased)?;
+                    let changed = changed_blocks
+                        .get(key.as_str())
+                        .context("rebased checkout section is missing")?;
+                    // Checked before the file is written: an edit that
+                    // would now change a locked rule stays as it is, with
+                    // its note (UX-RULE-SHARE-9).
+                    let markdown = match rulesync_layers::proposed_markdown(layer, changed) {
+                        Ok(markdown) => markdown,
+                        Err(error) => {
+                            blocked.insert(path.clone(), error.to_string());
+                            continue;
+                        }
+                    };
+                    let new_id = fingerprint(&(&layer.id, changed.revision, changed.body))?;
+                    let shown = rulesync_layers::shown_in_file(layer, changed.body);
+                    let updated = with_bytes(current, rebased.clone().into_bytes());
                     ensure!(
                         self.root.apply(&full_path, current, &updated, false)?
                             == ApplyOutcome::Applied,
                         "checkout rules changed during rebase"
                     );
-                    let changed_text = text(&updated)?;
-                    let changed_blocks = rulesync_layers::blocks(changed_text)?;
-                    let changed = changed_blocks
-                        .get(key.as_str())
-                        .context("rebased checkout section is missing")?;
-                    let new_id = fingerprint(&(&layer.id, changed.revision, changed.body))?;
-                    let markdown = rulesync_layers::proposed_markdown(layer, changed)?;
                     answers.waiting.remove(&id);
                     let mut next_waiting = waiting;
                     next_waiting.revision = layer.revision.clone();
                     next_waiting.markdown = markdown;
-                    next_waiting.shown = rulesync_layers::shown_in_file(layer, changed.body);
+                    next_waiting.shown = shown;
                     answers.waiting.insert(new_id, next_waiting);
                     crate::rulesync_shared_answers::save(&self.setup.data, &answers)?;
                     checkout

@@ -1980,6 +1980,13 @@ describe("UX-RULE-SHARE-3: on a teammate's computer the team rules it received s
     const project = await openTile(await rulesTileSection(), /^Release keys/);
     expect(linesIn(project)).toEqual(["Acme locked this rule on Dec 10, 2026, for permissions. It wins over your own rules in this project. To change it, offer a change."]);
     expect(within(project).queryAllByRole("button")).toHaveLength(0);
+    // With tool sync off nothing is in the tools' files: the tab and the
+    // switch say so instead of claiming the rule is there.
+    document.body.innerHTML = "";
+    mountTabs(teammate({ ...teammateReceivedRules({ locked: true }), tool_sync_off: true }));
+    const syncOff = await openTile(await rulesTileSection(), /^Never push to main/);
+    expect(linesIn(syncOff)).toContain("Amy locked this rule for Fixture team on Dec 11, 2026, for safety. Once tool sync is on, it stays in your AI tools even when Fixture team’s rules are off here, and wins over your own rules. To change it, offer a change.");
+    expect(within(syncOff).queryByText(/locked rule stays on either way/)).toBeNull();
   });
 
   it("UX-RULE-SHARE-3: a refused switch shows the daemon's reason and the terminal command", async () => {

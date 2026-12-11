@@ -34,7 +34,9 @@ export function ReceivedEverywhereSwitch({ team, received }: { readonly team: Te
   const name = team.team?.trim() || t("rulesSetup.store.teamReceived.theTeam");
   const on = !team.everywhere_off;
   // The rules the team locked stay on whatever this switch says (UX-RULE-SHARE-9).
-  const locked = lockedEverywhereCount(team);
+  // With tool sync off nothing is in the tools' files: the page says so,
+  // and the switch makes no claim about them.
+  const locked = received?.tool_sync_off ? 0 : lockedEverywhereCount(team);
   const change = async (next: boolean) => {
     setBusy(true);
     setAfter(null);

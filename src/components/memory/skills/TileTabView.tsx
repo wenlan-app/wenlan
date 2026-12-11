@@ -324,7 +324,7 @@ export function RuleTabView({ tileKey, title, onBackToList, onTitle, onOpenTile 
     // and wins; it has no control to remove it (UX-RULE-SHARE-9).
     const { team, everywhere, updatedAt, lock } = entry.received;
     const updated = receivedUpdated(t, i18n.resolvedLanguage, updatedAt);
-    const locked = lock && <p className="rules-received-line">{lockedLine(t, i18n.resolvedLanguage, team.team?.trim() || t("rulesSetup.store.teamReceived.theTeam"), lock, everywhere)}</p>;
+    const locked = lock && <p className="rules-received-line">{lockedLine(t, i18n.resolvedLanguage, team.team?.trim() || t("rulesSetup.store.teamReceived.theTeam"), lock, everywhere, !!received?.tool_sync_off)}</p>;
     return <TileFrame title={heading} notes={<>{received && <ReceivedStateLines received={received} teams={new Set([team.url])} />}{locked}</>}
       chips={<><span className="skills-tile-tag" data-team>{entry.tag}</span>{[...entry.moreTags ?? [], ...updated ? [updated] : []].map((tag) => <span key={tag} className="skills-tile-tag">{tag}</span>)}</>}
       actions={everywhere ? <ReceivedEverywhereSwitch team={team} received={received} /> : undefined}>

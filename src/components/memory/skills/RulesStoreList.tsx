@@ -524,13 +524,13 @@ export function lockedEverywhereCount(team: TeamRulesReceivedTeam): number {
 
 /** The line in a locked rule's tab: who locked it, for what, when, and that
  *  it stays on and wins (UX-RULE-SHARE-9). */
-export function lockedLine(t: TFunction, language: string | undefined, team: string, lock: TeamRuleLock, everywhere: boolean): string {
+export function lockedLine(t: TFunction, language: string | undefined, team: string, lock: TeamRuleLock, everywhere: boolean, syncOff = false): string {
   const ms = Date.parse(lock.at);
   const date = Number.isFinite(ms) ? new Date(ms).toLocaleDateString(language ?? "en", { month: "short", day: "numeric", year: "numeric" }) : "";
   const reason = t(lock.reason === "permissions" ? "rulesSetup.store.teamReceived.forPermissions" : "rulesSetup.store.teamReceived.forSafety");
   const by = lock.by?.trim();
   const who = by ? t("rulesSetup.store.teamReceived.lockedBy", { by, team, date, reason }) : t("rulesSetup.store.teamReceived.lockedByTeam", { team, date, reason });
-  return `${who}${sentenceGap(language)}${t(everywhere ? "rulesSetup.store.teamReceived.lockedStaysEverywhere" : "rulesSetup.store.teamReceived.lockedStaysProject", { team })}`;
+  return `${who}${sentenceGap(language)}${t(!everywhere ? "rulesSetup.store.teamReceived.lockedStaysProject" : syncOff ? "rulesSetup.store.teamReceived.lockedStaysSyncOff" : "rulesSetup.store.teamReceived.lockedStaysEverywhere", { team })}`;
 }
 
 /** What goes between two sentences: a space, none in Chinese. */

@@ -181,7 +181,13 @@ pub(super) fn everywhere_at(
     request: &TeamRulesEverywhereRequest,
 ) -> Result<TeamRulesEverywhereAnswer, WenlanError> {
     let switched = shared_space::set_everywhere(settings, request.team.as_deref(), request.on)?;
-    let locked_stay = shared_space::locked_everywhere_count(settings, &switched.url)?;
+    // The switch is already saved: a count that cannot be read says none
+    // rather than failing the change.
+    let locked_stay = shared_space::locked_everywhere_count(settings, &switched.url)
+        .unwrap_or_else(|error| {
+            tracing::warn!(%error, "[team rules] locked rules could not be counted");
+            0
+        });
     Ok(TeamRulesEverywhereAnswer {
         team: switched.team,
         url: switched.url,

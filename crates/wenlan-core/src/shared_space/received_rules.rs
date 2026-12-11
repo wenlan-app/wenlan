@@ -277,6 +277,16 @@ pub fn locked_everywhere_count(settings_path: &Path, url: &str) -> Result<usize,
     let Some(membership) = store.memberships.get(url) else {
         return Ok(0);
     };
+    // The team this computer hosts gets no locked section, as in
+    // [`locked_everywhere_layers`].
+    let hosted = hosted_team_id(settings_path);
+    if store
+        .teams
+        .get(url)
+        .is_some_and(|info| Some(&info.id) == hosted.as_ref())
+    {
+        return Ok(0);
+    }
     let Some(kept) =
         load(settings_path, url)?.filter(|kept| kept.member_id == membership.member_id)
     else {
