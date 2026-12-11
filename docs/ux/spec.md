@@ -3998,7 +3998,14 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   same once what a person never sees is left out (line endings, spaces at the
   end of a line, a blank line at the end, a description written plain, quoted
   or folded), it is one skill already in sync and nothing is shown. When they
-  really differ it is one card: "Eli5 differs between Claude Code and Codex"
+  really differ, the newest copy wins and nothing is asked: Wenlan writes it
+  into the other tools that already hold the skill (and into no other tool),
+  and the Rules page and `wenlan rules review` say so once ("eli5 changed in
+  Claude Code, now also in Codex"), with Undo, which gives each of those tools
+  its own copy back. Qi-Xuan's 2026-12-10 intent: "copies differ, newest
+  wins, told once with Undo". It stays a card only when the older copies
+  differ from each other, a copy could run something, or a tool would get a
+  file it did not have. Such a card is one card: "Eli5 differs between Claude Code and Codex"
   (or "and 2 others"), one plain line, "Claude Code's copy is newer." (by
   when each copy was last changed), See changes (the newer copy against the
   next different one), and two answers: "Use the newer one everywhere"

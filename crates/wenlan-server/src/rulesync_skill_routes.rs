@@ -2253,6 +2253,7 @@ fn map_skill_state<From, To>(
                 after: map_skill_files(sent.after, map)?,
                 after_modes: sent.after_modes,
                 at: sent.at,
+                twin: sent.twin,
             })
         })
         .collect::<Result<_>>()?;
