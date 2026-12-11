@@ -5,9 +5,9 @@ use anyhow::{bail, Context, Result};
 use clap::{Args, Subcommand};
 use std::path::{Path, PathBuf};
 use wenlan_types::{
-    Brief, BriefHistoryResponse, BriefItem, BriefReadRequest, BriefReadResponse, BriefReadState,
-    BriefUpdateReceipt, BriefUpdateRequest, BriefVersionResponse, OutboxEnvelope, OutboxPayload,
-    OUTBOX_SCHEMA,
+    Brief, BriefHistoryResponse, BriefItem, BriefPlainView, BriefReadRequest, BriefReadResponse,
+    BriefReadState, BriefUpdateReceipt, BriefUpdateRequest, BriefVersionResponse, OutboxEnvelope,
+    OutboxPayload, OUTBOX_SCHEMA,
 };
 
 use crate::client::WenlanClient;
@@ -133,7 +133,13 @@ pub async fn run(
             if !quiet {
                 match format {
                     ResolvedFormat::Json => print_json(&response)?,
-                    ResolvedFormat::Table => print!("{}", format_brief(&response)),
+                    ResolvedFormat::Table => {
+                        // The same lines the web shows (the night's plain lines,
+                        // else the short cut). A daemon without the route, or a
+                        // failed read, leaves the cleaned original words.
+                        let plain = client.brief_plain().await.unwrap_or_default();
+                        print!("{}", format_brief(&response, &plain))
+                    }
                 }
             }
         }
@@ -174,8 +180,10 @@ pub fn load_update(path: &Path) -> Result<BriefUpdateRequest> {
 
 /// The human text reads like the page: ids and paths taken out by the shared
 /// cleaner (`wenlan_core::brief_text`). `--json` and the MCP tool keep the
-/// raw words, because an AI tool can use the ids.
-fn format_brief(response: &BriefReadResponse) -> String {
+/// raw words, because an AI tool can use the ids. Item lines are the ones the
+/// web shows (`plain`, from GET /api/brief/plain); the cleaned original is the
+/// last resort for an item with no plain line.
+fn format_brief(response: &BriefReadResponse, plain: &BriefPlainView) -> String {
     match response.state {
         BriefReadState::SpaceNotResolved => {
             "No Space for this folder yet. Inside a git repository, `wenlan init` sets one up. \
@@ -190,7 +198,7 @@ fn format_brief(response: &BriefReadResponse) -> String {
         BriefReadState::Ready => response
             .brief
             .as_ref()
-            .map(|brief| format_ready_brief(brief, response))
+            .map(|brief| format_ready_brief(brief, response, plain))
             .unwrap_or_else(|| "Brief response was marked ready without Brief data.\n".into()),
     }
 }
@@ -225,7 +233,11 @@ fn format_version(response: &BriefVersionResponse) -> String {
         local_time(response.entry.created_at),
         response.entry.caller_id
     );
-    output.push_str(&format_ready_brief_body(&response.brief, None));
+    output.push_str(&format_ready_brief_body(
+        &response.brief,
+        None,
+        &BriefPlainView::default(),
+    ));
     output
 }
 
@@ -247,17 +259,28 @@ fn truncate(text: &str, max: usize) -> String {
     format!("{kept}...")
 }
 
-fn format_ready_brief(brief: &Brief, response: &BriefReadResponse) -> String {
-    format_ready_brief_body(brief, response.related_context.as_ref())
+fn format_ready_brief(
+    brief: &Brief,
+    response: &BriefReadResponse,
+    plain: &BriefPlainView,
+) -> String {
+    format_ready_brief_body(brief, response.related_context.as_ref(), plain)
 }
 
 fn format_ready_brief_body(
     brief: &Brief,
     related_context: Option<&wenlan_types::BriefRelatedContext>,
+    plain: &BriefPlainView,
 ) -> String {
     let mut output = format!("Space: {}\n\nLast session\n", brief.space);
     if brief.last_session_summary.trim().is_empty() {
         output.push_str("  (none)\n");
+    } else if let Some(summary) = plain.summary.as_deref().filter(|s| !s.trim().is_empty()) {
+        for line in summary.lines().map(str::trim).filter(|l| !l.is_empty()) {
+            output.push_str("  ");
+            output.push_str(line);
+            output.push('\n');
+        }
     } else {
         for line in brief.last_session_summary.lines() {
             let line = clean_or_raw(line.trim());
@@ -269,8 +292,8 @@ fn format_ready_brief_body(
             output.push('\n');
         }
     }
-    format_items(&mut output, "Active", &brief.active);
-    format_items(&mut output, "Backlog", &brief.backlog);
+    format_items(&mut output, "Active", &brief.active, plain);
+    format_items(&mut output, "Backlog", &brief.backlog, plain);
 
     if let Some(related) = related_context {
         output.push_str(&format!("\nRelated Context: {}\n", related.query));
@@ -300,7 +323,7 @@ fn clean_or_raw(text: &str) -> String {
     }
 }
 
-fn format_items(output: &mut String, heading: &str, items: &[BriefItem]) {
+fn format_items(output: &mut String, heading: &str, items: &[BriefItem], plain: &BriefPlainView) {
     output.push_str(&format!("\n{heading}\n"));
     if items.is_empty() {
         output.push_str("  (none)\n");
@@ -308,7 +331,14 @@ fn format_items(output: &mut String, heading: &str, items: &[BriefItem]) {
     }
     for item in items {
         output.push_str("  - ");
-        output.push_str(&clean_or_raw(&item.text));
+        match plain
+            .lines
+            .get(&item.id)
+            .or_else(|| plain.fallback.get(&item.id))
+        {
+            Some(line) if !line.trim().is_empty() => output.push_str(line.trim()),
+            _ => output.push_str(&clean_or_raw(&item.text)),
+        }
         if let Some(gate) = item.gate.as_deref() {
             output.push_str(" [gate: ");
             output.push_str(gate);
@@ -390,7 +420,7 @@ mod tests {
             getting_started: None,
         };
 
-        let output = format_brief(&response);
+        let output = format_brief(&response, &BriefPlainView::default());
 
         assert!(output.contains("open PR"));
         assert!(output.contains("Related Context: release"));
@@ -421,7 +451,7 @@ mod tests {
             filled_by_wenlan: false,
             updated_at: 0,
         });
-        let output = format_ready_brief_body(&brief, None);
+        let output = format_ready_brief_body(&brief, None, &BriefPlainView::default());
         assert!(output.contains("  Shipped, all merged.\n"), "{output}");
         assert!(output.contains("  - Tiles pushed\n"), "{output}");
         for id in ["1507", "6b7c8d9e", "claude/", "1600"] {
@@ -496,15 +526,18 @@ mod tests {
             entry: entry(1, "old summary"),
             brief: brief.clone(),
         });
-        let current = format_brief(&BriefReadResponse {
-            state: BriefReadState::Ready,
-            space: Some("work".into()),
-            brief: Some(brief),
-            related_context: None,
-            code_basis_pending: None,
-            code_basis_pending_explained: false,
-            getting_started: None,
-        });
+        let current = format_brief(
+            &BriefReadResponse {
+                state: BriefReadState::Ready,
+                space: Some("work".into()),
+                brief: Some(brief),
+                related_context: None,
+                code_basis_pending: None,
+                code_basis_pending_explained: false,
+                getting_started: None,
+            },
+            &BriefPlainView::default(),
+        );
 
         assert!(output.starts_with("Version 1 ("));
         assert!(output.ends_with(&current));
@@ -515,15 +548,18 @@ mod tests {
     /// says so in plain words and names the command that makes one.
     #[test]
     fn ux_cli_4_a_brief_with_no_space_names_the_command_that_makes_one() {
-        let output = format_brief(&BriefReadResponse {
-            state: BriefReadState::SpaceNotResolved,
-            space: None,
-            brief: None,
-            related_context: None,
-            code_basis_pending: None,
-            code_basis_pending_explained: false,
-            getting_started: None,
-        });
+        let output = format_brief(
+            &BriefReadResponse {
+                state: BriefReadState::SpaceNotResolved,
+                space: None,
+                brief: None,
+                related_context: None,
+                code_basis_pending: None,
+                code_basis_pending_explained: false,
+                getting_started: None,
+            },
+            &BriefPlainView::default(),
+        );
 
         assert!(
             output.starts_with("No Space for this folder yet."),
@@ -545,11 +581,51 @@ mod tests {
             getting_started: None,
         };
 
-        let output = format_brief(&response);
+        let output = format_brief(&response, &BriefPlainView::default());
 
         // The hint names the canonical write verb a CLI user can actually run.
         assert!(!output.contains("The first handoff"));
         assert!(output.contains("ask your AI tool to hand off"), "{output}");
         assert!(!output.contains("--file"), "{output}");
+    }
+
+    #[test]
+    fn items_read_as_the_web_lines_with_the_cleaned_original_as_last_resort() {
+        let item = |id: &str, text: &str| BriefItem {
+            id: id.into(),
+            text: text.into(),
+            details: None,
+            state: BriefItemState::Active,
+            added_at: 1,
+            gate: None,
+            version: 1,
+            confirmed: true,
+            filled_by_wenlan: false,
+            updated_at: 0,
+        };
+        let brief = Brief {
+            space_id: "s".into(),
+            space: "work".into(),
+            last_session_summary: "raw summary".into(),
+            last_handoff_at: Some(1),
+            version: 1,
+            active: vec![
+                item("a", "CI speed-up: (split linux-integration, long original)"),
+                item("b", "Weekly retro step 1 and more words in the original"),
+            ],
+            backlog: vec![item("c", "Later thing (PR #12)")],
+        };
+        let mut plain = BriefPlainView::default();
+        plain.summary = Some("Plain summary".into());
+        plain.lines.insert("a".into(), "Faster CI".into());
+        plain
+            .fallback
+            .insert("b".into(), "Weekly retro step 1…".into());
+        let output = format_ready_brief_body(&brief, None, &plain);
+        assert!(output.contains("  Plain summary\n"), "{output}");
+        assert!(output.contains("  - Faster CI\n"), "{output}");
+        assert!(output.contains("  - Weekly retro step 1…\n"), "{output}");
+        assert!(output.contains("  - Later thing\n"), "{output}");
+        assert!(!output.contains("split linux"), "{output}");
     }
 }
