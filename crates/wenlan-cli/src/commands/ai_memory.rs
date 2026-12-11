@@ -388,11 +388,11 @@ pub fn status_line(status: &AiMemoryImportStatus, held: Option<usize>) -> String
         Some(0) | None => {}
         Some(n) if n > HELD_COUNTED => line.push_str(&format!(
             " · more than {HELD_COUNTED} on hold (`{}`)",
-            wenlan_types::memory::HELD_LIST_COMMAND
+            wenlan_types::memory::HELD_DECIDE_COMMAND
         )),
         Some(n) => line.push_str(&format!(
             " · {n} on hold (`{}`)",
-            wenlan_types::memory::HELD_LIST_COMMAND
+            wenlan_types::memory::HELD_DECIDE_COMMAND
         )),
     }
     line
@@ -700,7 +700,7 @@ mod tests {
         });
         assert_eq!(
             status_line(&status, Some(1)),
-            "What your AI tools remember: on · 14 brought in · 1 on hold (`wenlan memories --held`)"
+            "What your AI tools remember: on · 14 brought in · 1 on hold (`wenlan memories decide`)"
         );
         assert_eq!(
             status_line(&status, Some(0)),
@@ -708,7 +708,7 @@ mod tests {
         );
         assert_eq!(
             status_line(&status, Some(101)),
-            "What your AI tools remember: on · 14 brought in · more than 100 on hold (`wenlan memories --held`)"
+            "What your AI tools remember: on · 14 brought in · more than 100 on hold (`wenlan memories decide`)"
         );
         status.ready = false;
         assert_eq!(

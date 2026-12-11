@@ -617,7 +617,15 @@ async fn dispatch(cli: Cli) -> anyhow::Result<ExitCode> {
                 command: commands::ingest::SourcesCommand::Read(_)
             }
     );
-    if tool_backed {
+    if tool_backed
+        && !matches!(
+            &cli.command,
+            Commands::Memories {
+                action: Some(commands::page_tools::MemoryAction::Decide),
+                ..
+            }
+        )
+    {
         if cli.all_spaces {
             anyhow::bail!(
                 "--all-spaces is not supported by this command; name one Space with --space"
@@ -972,6 +980,31 @@ async fn dispatch(cli: Cli) -> anyhow::Result<ExitCode> {
         }
         base_client
     };
+    if matches!(
+        &cli.command,
+        Commands::Memories {
+            action: Some(commands::page_tools::MemoryAction::Decide),
+            ..
+        }
+    ) {
+        use std::io::IsTerminal;
+        let person = commands::page_tools::confirm_is_the_persons(
+            agent_name.is_some() || session.is_some(),
+            std::io::stdin().is_terminal(),
+            std::io::stdout().is_terminal(),
+        );
+        if person && !client.is_local() {
+            anyhow::bail!("Decide from your own terminal on this computer.");
+        }
+        commands::page_tools::decide_memories(
+            &client,
+            person,
+            &mut std::io::stdin().lock(),
+            &mut std::io::stdout(),
+        )
+        .await?;
+        return Ok(ExitCode::SUCCESS);
+    }
     // Resolve Auto once based on stdout TTY state. Subcommands receive Json or Table only.
     let format = cli.format.resolve();
     match cli.command {

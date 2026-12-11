@@ -1848,7 +1848,7 @@ async fn repo_preference_goes_to_that_repos_project_rules() {
             .as_deref()
             .and_then(wenlan_core::rulesync_team::repo_identity)
     );
-    let result = crate::memory_routes::handle_confirm_memory(
+    let result = crate::memory_routes::confirm_memory(
         axum::extract::State(scratch.shared.clone()),
         person_headers(),
         axum::extract::Path("repo-pref".into()),
@@ -1933,7 +1933,7 @@ async fn repo_preference_goes_to_that_repos_project_rules() {
         false,
     )
     .await;
-    let _ = crate::memory_routes::handle_confirm_memory(
+    let _ = crate::memory_routes::confirm_memory(
         axum::extract::State(scratch.shared.clone()),
         person_headers(),
         axum::extract::Path("repo-path-pref".into()),
@@ -1987,7 +1987,7 @@ async fn repo_preference_sent_after_the_project_rules_moved_on_uses_the_current_
             false,
         )
         .await;
-        let _ = crate::memory_routes::handle_confirm_memory(
+        let _ = crate::memory_routes::confirm_memory(
             axum::extract::State(scratch.shared.clone()),
             person_headers(),
             axum::extract::Path(memory.into()),
@@ -2081,7 +2081,7 @@ async fn repo_preference_duplicate_project_bullet_creates_no_waiting_edit() {
         false,
     )
     .await;
-    let _ = crate::memory_routes::handle_confirm_memory(
+    let _ = crate::memory_routes::confirm_memory(
         axum::extract::State(scratch.shared.clone()),
         person_headers(),
         axum::extract::Path("repo-pref-duplicate".into()),
@@ -2124,7 +2124,7 @@ async fn preference_without_a_space_still_goes_to_personal_rules() {
         false,
     )
     .await;
-    let _ = crate::memory_routes::handle_confirm_memory(
+    let _ = crate::memory_routes::confirm_memory(
         axum::extract::State(scratch.shared.clone()),
         person_headers(),
         axum::extract::Path("personal-pref".into()),
@@ -2158,7 +2158,7 @@ async fn preference_in_a_space_without_project_rules_is_unchanged() {
         false,
     )
     .await;
-    let result = crate::memory_routes::handle_confirm_memory(
+    let result = crate::memory_routes::confirm_memory(
         axum::extract::State(scratch.shared.clone()),
         person_headers(),
         axum::extract::Path("unbound-pref".into()),
@@ -2201,7 +2201,7 @@ async fn preference_in_a_team_repo_that_does_not_name_the_repo_stays_personal() 
         false,
     )
     .await;
-    let _ = crate::memory_routes::handle_confirm_memory(
+    let _ = crate::memory_routes::confirm_memory(
         axum::extract::State(scratch.shared.clone()),
         person_headers(),
         axum::extract::Path("generic-pref".into()),
@@ -2254,7 +2254,7 @@ async fn preference_that_only_contains_a_short_repo_name_inside_a_word_stays_per
         false,
     )
     .await;
-    let _ = crate::memory_routes::handle_confirm_memory(
+    let _ = crate::memory_routes::confirm_memory(
         axum::extract::State(scratch.shared.clone()),
         person_headers(),
         axum::extract::Path("rapid-pref".into()),
@@ -2298,7 +2298,7 @@ async fn repo_preference_with_an_absolute_path_is_refused() {
         false,
     )
     .await;
-    let error = crate::memory_routes::handle_confirm_memory(
+    let error = crate::memory_routes::confirm_memory(
         axum::extract::State(scratch.shared.clone()),
         person_headers(),
         axum::extract::Path("path-pref".into()),
@@ -4841,7 +4841,7 @@ async fn skill_grow_page_merge_moves_preferences_and_later_confirms_follow_the_p
     // An AI tool's confirm leaves the memory waiting and only proposes it.
     let mut ai = HeaderMap::new();
     ai.insert("x-agent-name", HeaderValue::from_static("codex"));
-    let reply = crate::memory_routes::handle_confirm_memory(
+    let reply = crate::memory_routes::confirm_memory(
         axum::extract::State(scratch.shared.clone()),
         ai,
         axum::extract::Path("pref-4".to_string()),
@@ -4862,7 +4862,7 @@ async fn skill_grow_page_merge_moves_preferences_and_later_confirms_follow_the_p
     assert!(!memory.confirmed);
 
     // The person's confirm adds it to shared rules at once.
-    let reply = crate::memory_routes::handle_confirm_memory(
+    let reply = crate::memory_routes::confirm_memory(
         axum::extract::State(scratch.shared.clone()),
         person_headers(),
         axum::extract::Path("pref-3".to_string()),
@@ -4917,7 +4917,7 @@ async fn ux_chat_8_an_unfiled_preference_is_the_persons_before_and_after_the_mov
         headers.insert("x-agent-name", HeaderValue::from_static("claude-code"));
         headers
     };
-    let refusal = match crate::memory_routes::handle_confirm_memory(
+    let refusal = match crate::memory_routes::confirm_memory(
         axum::extract::State(scratch.shared.clone()),
         ai(),
         axum::extract::Path("pnpm".to_string()),
@@ -4977,7 +4977,7 @@ async fn ux_chat_8_an_unfiled_preference_is_the_persons_before_and_after_the_mov
     assert!(crate::rulesync_routes::personal_rules::page_rules_merged().unwrap());
     let shared = std::fs::read_to_string(scratch.data.join("rulesync/personal.json")).unwrap();
     assert!(shared.contains(SMALL_COMMITS), "{shared}");
-    let reply = crate::memory_routes::handle_confirm_memory(
+    let reply = crate::memory_routes::confirm_memory(
         axum::extract::State(scratch.shared.clone()),
         ai(),
         axum::extract::Path("pnpm".to_string()),
@@ -5019,7 +5019,7 @@ async fn skill_grow_page_merge_with_nothing_to_move_leaves_a_new_person_working(
         false,
     )
     .await;
-    let reply = crate::memory_routes::handle_confirm_memory(
+    let reply = crate::memory_routes::confirm_memory(
         axum::extract::State(scratch.shared.clone()),
         person_headers(),
         axum::extract::Path("first".to_string()),
@@ -8382,7 +8382,7 @@ async fn ux_chat_5_the_rules_files_follow_a_preference_being_confirmed_and_forgo
         }
     };
     assert!(!general.exists());
-    let _ = crate::memory_routes::handle_confirm_memory(
+    let _ = crate::memory_routes::confirm_memory(
         axum::extract::State(scratch.shared.clone()),
         person_headers(),
         axum::extract::Path("p1".to_string()),
@@ -8395,7 +8395,7 @@ async fn ux_chat_5_the_rules_files_follow_a_preference_being_confirmed_and_forgo
         "confirming did not reach the rules files"
     );
     // Unconfirming takes it out; confirming again and forgetting does too.
-    let _ = crate::memory_routes::handle_confirm_memory(
+    let _ = crate::memory_routes::confirm_memory(
         axum::extract::State(scratch.shared.clone()),
         person_headers(),
         axum::extract::Path("p1".to_string()),
@@ -8409,7 +8409,7 @@ async fn ux_chat_5_the_rules_files_follow_a_preference_being_confirmed_and_forgo
         wait_for(false).await,
         "unconfirming did not reach the rules files"
     );
-    let _ = crate::memory_routes::handle_confirm_memory(
+    let _ = crate::memory_routes::confirm_memory(
         axum::extract::State(scratch.shared.clone()),
         person_headers(),
         axum::extract::Path("p1".to_string()),

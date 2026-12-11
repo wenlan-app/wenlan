@@ -2044,16 +2044,24 @@ pub async fn set_stability_cmd(
 pub async fn delete_memory(
     state: tauri::State<'_, State>,
     source_id: String,
+    permanent: Option<bool>,
 ) -> Result<(), String> {
     let client = daemon_client(&state).await;
-    // The person's delete in the app destroys the memory for good, as the
-    // app's confirmation says; an AI tool's delete only forgets it.
-    let _resp: responses::ForgetMemoryResponse = client
+    // The delete dialog asks for permanent removal. Neither only forgets.
+    let resp: responses::ForgetMemoryResponse = client
         .delete_path_as_person(&format!(
-            "/api/memory/delete/{}?permanent=true",
-            percent_encode_path_segment(&source_id)
+            "/api/memory/delete/{}{}",
+            percent_encode_path_segment(&source_id),
+            if permanent.unwrap_or(true) {
+                "?permanent=true"
+            } else {
+                ""
+            }
         ))
         .await?;
+    if permanent == Some(false) && !(resp.deleted && resp.restorable) {
+        return Err("Could not forget this memory.".into());
+    }
     Ok(())
 }
 

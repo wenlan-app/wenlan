@@ -20,7 +20,7 @@ export function HoldReason({ reason }: { readonly reason: string }) {
   const [before, after = ""] = disagreement?.quote
     ? t("memoryDetail.onHoldTwoVersions", { tool: disagreement.tool, quote: REASON }).split(REASON)
     : t("memoryDetail.onHold", { reason: REASON }).split(REASON);
-  const words = disagreement?.quote || holdReasonWords(t, reason);
+  const words = disagreement?.quote ? disagreement.quote.replace(/[.。]\s*$/u, "") : holdReasonWords(t, reason);
   return <>{before}{words.split(/(`[^`\n]+`)/u).map((part, index) => index % 2
     ? <code key={index} className="memory-detail-inline-code">{part.slice(1, -1)}</code>
     : part)}{after}</>;

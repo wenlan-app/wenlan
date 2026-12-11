@@ -998,6 +998,37 @@ impl WenlanClient {
             .await
     }
 
+    pub(crate) async fn decide_newer_memory(
+        &self,
+        id: &str,
+        content: &str,
+        expected: &str,
+    ) -> Result<()> {
+        anyhow::ensure!(
+            id.chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-'),
+            "Invalid memory id."
+        );
+        let _: wenlan_types::responses::SuccessResponse = self.put_local_as_person(
+            &format!("/api/memory/{id}/update"),
+            &serde_json::json!({"content": content, "expected_content": expected, "confirmed": true}),
+        ).await?;
+        Ok(())
+    }
+
+    pub(crate) async fn decide_forget_memory(&self, id: &str) -> Result<()> {
+        anyhow::ensure!(
+            self.is_local(),
+            "Decide from your own terminal on this computer."
+        );
+        let url = self.team_url(&["api", "memory", "delete", id], &[])?;
+        let result: wenlan_types::responses::ForgetMemoryResponse = self
+            .team_call_as_person(reqwest::Method::DELETE, url, None)
+            .await?;
+        anyhow::ensure!(result.deleted && result.restorable, "The memory was not confirmed as forgotten and restorable. Check your memories before trying again.");
+        Ok(())
+    }
+
     /// GET /api/memory/entities/{id} — full entity detail by id. `Ok(None)` on 404
     /// (used by the CLI's id-or-name resolver to fall back to a name search).
     pub async fn get_entity(&self, id: &str) -> Result<Option<EntityDetail>> {

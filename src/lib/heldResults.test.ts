@@ -47,7 +47,7 @@ describe("holdReasonText", () => {
 
 describe("toolDisagreement", () => {
   it("UX-MEM-7 reads the tool and its words from the stored English reason, and nothing else", () => {
-    expect(toolDisagreement("Codex remembers it differently: use npm.")).toEqual({ tool: "Codex", quote: "use npm" });
+    expect(toolDisagreement("Codex remembers it differently: use npm.")).toEqual({ tool: "Codex", quote: "use npm." });
     expect(toolDisagreement("Claude Code remembers it differently.")).toEqual({ tool: "Claude Code", quote: "" });
     expect(toolDisagreement("Held by hand.")).toBeNull();
   });

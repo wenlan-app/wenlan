@@ -104,6 +104,8 @@ pub enum BasisAction {
 
 #[derive(Subcommand, Debug)]
 pub enum MemoryAction {
+    /// Decide what to keep when AI tools disagree.
+    Decide,
     /// List captures waiting for review (the list_pending tool).
     Pending {
         /// Max results.
@@ -608,6 +610,7 @@ pub fn run_memories(
 ) -> Result<()> {
     let mut session = Session::start(caller)?;
     let text = match action {
+        MemoryAction::Decide => unreachable!("handled before tool-backed commands"),
         MemoryAction::Pending { limit } => {
             let mut arguments = json!({ "limit": limit });
             if let Some(space) = &caller.space {
@@ -637,6 +640,145 @@ pub fn run_memories(
         }
     };
     show(format, quiet, &text)
+}
+
+/// Walk every held memory. Only a person at their own terminal can decide.
+pub async fn decide_memories(
+    client: &crate::client::WenlanClient,
+    person: bool,
+    input: &mut dyn std::io::BufRead,
+    output: &mut dyn Write,
+) -> Result<()> {
+    let held = client.list(Some(i64::MAX as usize), None, None, true).await
+        .map_err(|_| anyhow!("Could not list memories on hold. Check that Wenlan is running and try `wenlan memories decide` again."))?;
+    if held.memories.is_empty() {
+        writeln!(output, "No memories are on hold.")?;
+        return Ok(());
+    }
+    for item in held.memories {
+        let Some(memory) = client
+            .get_memory_detail(&item.source_id)
+            .await
+            .map_err(|_| {
+                anyhow!("Could not read a memory on hold. Run `wenlan memories decide` again.")
+            })?
+            .memory
+        else {
+            continue;
+        };
+        let Some(reason) = memory.on_hold.as_deref() else {
+            continue;
+        };
+        let disagreement = wenlan_types::memory::tool_disagreement(reason);
+        let tool = disagreement.map(|(tool, _)| tool).unwrap_or("An AI tool");
+        let note = disagreement
+            .and_then(|(_, note)| note)
+            .filter(|note| !note.trim().is_empty());
+        writeln!(
+            output,
+            "{} disagrees with a memory.",
+            wenlan_core::skill_registry::printable(tool)
+        )?;
+        writeln!(
+            output,
+            "  Wenlan has: {}",
+            wenlan_core::skill_registry::printable(&memory.content)
+        )?;
+        if let Some(note) = note {
+            writeln!(
+                output,
+                "  {} now says: {}",
+                wenlan_core::skill_registry::printable(tool),
+                wenlan_core::skill_registry::printable(note)
+            )?;
+        } else {
+            writeln!(
+                output,
+                "  {}",
+                wenlan_core::skill_registry::printable(&wenlan_types::memory::hold_versions(
+                    reason, None
+                ))
+            )?;
+            writeln!(output, "  The complete newer note is unavailable.")?;
+        }
+        if !person {
+            writeln!(
+                output,
+                "To decide, run `wenlan memories decide` in your own terminal."
+            )?;
+            continue;
+        }
+        loop {
+            if note.is_some() {
+                write!(
+                    output,
+                    "1 {}'s newer note   ",
+                    wenlan_core::skill_registry::printable(tool)
+                )?;
+            }
+            writeln!(output, "2 What Wenlan has   3 Neither   Enter: later")?;
+            output.flush()?;
+            let mut choice = String::new();
+            if input.read_line(&mut choice)? == 0 {
+                break;
+            }
+            if matches!(choice.trim(), "2" | "3") || (choice.trim() == "1" && note.is_some()) {
+                let current = client
+                    .get_memory_detail(&item.source_id)
+                    .await
+                    .map_err(|_| {
+                        anyhow!(
+                            "Could not check the memory again. Run `wenlan memories decide` again."
+                        )
+                    })?;
+                if !current.memory.as_ref().is_some_and(|current| {
+                    !current.is_archived
+                        && current.supersede_mode != "evicted"
+                        && current.content == memory.content
+                        && current.on_hold == memory.on_hold
+                }) {
+                    anyhow::bail!("This memory changed while you were deciding. Run `wenlan memories decide` again.");
+                }
+            }
+            match choice.trim() {
+                "" => break,
+                "1" if note.is_some() => {
+                    client.decide_newer_memory(&item.source_id, note.unwrap(), &memory.content).await
+                        .map_err(|_| anyhow!("Could not keep the newer note. Run `wenlan memories decide` again."))?;
+                    writeln!(output, "Kept the newer note.")?;
+                    break;
+                }
+                "2" => {
+                    let result = client
+                        .confirm_memory_as_person(&item.source_id)
+                        .await
+                        .map_err(|_| {
+                            anyhow!(
+                                "Could not confirm the memory. Run `wenlan memories decide` again."
+                            )
+                        })?;
+                    if !result.confirmed || !result.updated || result.rule_plan.is_some() {
+                        anyhow::bail!(
+                            "The memory was not confirmed. Run `wenlan memories decide` again."
+                        );
+                    }
+                    writeln!(output, "Kept what Wenlan has.")?;
+                    break;
+                }
+                "3" => {
+                    client.decide_forget_memory(&item.source_id).await
+                        .map_err(|_| anyhow!("Could not confirm that the memory was forgotten and can be restored. Check your memories before trying again."))?;
+                    writeln!(output, "Forgot the memory.")?;
+                    break;
+                }
+                _ => writeln!(
+                    output,
+                    "Choose an available number, or press Enter for later."
+                )?,
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Whether the daemon knows this memory. Only a plain "not found" answers
@@ -1222,6 +1364,170 @@ mod tests {
             "pending_revision": false, "conversation_text": false
         }})
         .to_string()
+    }
+
+    fn hold_responses(reason: &str) -> Vec<String> {
+        let list = json!({"memories": [{
+            "source_id": "mem_pnpm", "title": "Use pnpm", "source": "memory", "url": null,
+            "chunk_count": 1, "last_modified": 0, "summary": null, "memory_type": "preference",
+            "source_agent": null, "confidence": null, "confirmed": true, "stability": null,
+            "pinned": false, "on_hold": reason
+        }]});
+        let mut detail: Value = serde_json::from_str(&waiting_pnpm_preference()).unwrap();
+        detail["memory"]["on_hold"] = json!(reason);
+        vec![list.to_string(), detail.to_string()]
+    }
+
+    async fn decision_fixture(
+        reason: &str,
+        person: bool,
+        input: &str,
+        answer: Option<Value>,
+    ) -> (String, Vec<String>) {
+        let keys = tempfile::tempdir().unwrap();
+        std::fs::write(
+            wenlan_types::person_key::path_in(keys.path()),
+            format!("{}\n", "5e".repeat(32)),
+        )
+        .unwrap();
+        let mut responses = hold_responses(reason);
+        if let Some(answer) = answer {
+            responses.push(responses[1].clone());
+            responses.push(answer.to_string());
+        }
+        let (base, served) = daemon_answering(responses);
+        let client = crate::client::WenlanClient::for_test(&base).with_person_key_root(keys.path());
+        let mut screen = Vec::new();
+        decide_memories(
+            &client,
+            person,
+            &mut std::io::Cursor::new(input.as_bytes()),
+            &mut screen,
+        )
+        .await
+        .unwrap();
+        (String::from_utf8(screen).unwrap(), served.join().unwrap())
+    }
+
+    #[tokio::test]
+    async fn ux_mem_7_nonterminal_lists_without_acting_on_piped_choice() {
+        let (screen, requests) = decision_fixture(
+            "Codex remembers it differently: Use npm.",
+            false,
+            "1\n",
+            None,
+        )
+        .await;
+        assert_eq!(requests.len(), 2);
+        assert!(requests[0].contains("\"held\":true"));
+        assert!(screen.contains("Wenlan has: Use pnpm"));
+        assert!(screen.contains("Codex now says: Use npm."));
+        assert!(screen.contains("run `wenlan memories decide` in your own terminal"));
+        assert!(!screen.contains("mem_pnpm"));
+    }
+
+    #[tokio::test]
+    async fn ux_mem_7_newer_choice_sends_exact_note_and_expected_content() {
+        let (screen, requests) = decision_fixture(
+            "Codex remembers it differently: Use npm.\n  Next!",
+            true,
+            "1\n",
+            Some(json!({"ok": true})),
+        )
+        .await;
+        assert!(screen.contains("1 Codex's newer note"));
+        assert!(requests[3].starts_with("put /api/memory/mem_pnpm/update "));
+        let body: Value = serde_json::from_str(requests[3].rsplit_once('\n').unwrap().1).unwrap();
+        assert_eq!(body["content"], "Use npm.\n  Next!");
+        assert_eq!(
+            body["expected_content"],
+            "Use pnpm, not npm, to install dependencies.\n"
+        );
+        assert_eq!(body["confirmed"], true);
+        assert!(requests[3].contains("x-wenlan-caller: person\r\n"));
+    }
+
+    #[tokio::test]
+    async fn ux_mem_7_existing_choice_confirms_as_person() {
+        let (_, requests) = decision_fixture(
+            "Codex remembers it differently: Use npm.",
+            true,
+            "2\n",
+            Some(json!({"confirmed": true, "updated": true})),
+        )
+        .await;
+        assert!(requests[3].starts_with("post /api/memory/confirm/mem_pnpm "));
+        assert!(requests[3].contains("x-wenlan-caller: person\r\n"));
+    }
+
+    #[tokio::test]
+    async fn ux_mem_7_neither_choice_forgets_the_memory() {
+        let (_, requests) = decision_fixture(
+            "Codex remembers it differently: Use npm.",
+            true,
+            "3\n",
+            Some(json!({"deleted": true, "restorable": true})),
+        )
+        .await;
+        assert!(requests[3].starts_with("delete /api/memory/delete/mem_pnpm "));
+        assert!(requests[3].contains("x-wenlan-caller: person\r\n"));
+        assert!(requests[3].contains("x-wenlan-person-key:"));
+    }
+
+    #[tokio::test]
+    async fn ux_mem_7_changed_or_forgotten_hold_is_not_decided() {
+        let reason = "Codex remembers it differently: Use npm.";
+        for replacement in [
+            {
+                let mut detail: Value = serde_json::from_str(&hold_responses(reason)[1]).unwrap();
+                detail["memory"]["supersede_mode"] = json!("evicted");
+                detail
+            },
+            {
+                let mut detail: Value = serde_json::from_str(&hold_responses(reason)[1]).unwrap();
+                detail["memory"]["on_hold"] = json!("Codex remembers it differently: changed");
+                detail
+            },
+            {
+                let mut detail: Value = serde_json::from_str(&hold_responses(reason)[1]).unwrap();
+                detail["memory"]["content"] = json!("Changed memory");
+                detail
+            },
+        ] {
+            let mut responses = hold_responses(reason);
+            responses.push(replacement.to_string());
+            let (base, served) = daemon_answering(responses);
+            let client = crate::client::WenlanClient::for_test(&base);
+            let error = decide_memories(
+                &client,
+                true,
+                &mut std::io::Cursor::new(b"3\n"),
+                &mut Vec::new(),
+            )
+            .await
+            .unwrap_err()
+            .to_string();
+            assert!(error.contains("changed while you were deciding"), "{error}");
+            assert!(!error.contains("mem_pnpm"));
+            assert_eq!(served.join().unwrap().len(), 3);
+        }
+    }
+
+    #[tokio::test]
+    async fn ux_mem_7_later_and_unavailable_note_never_write() {
+        for reason in [
+            "Codex remembers it differently.".to_string(),
+            format!("Codex remembers it differently: {}", "x".repeat(200)),
+        ] {
+            let (screen, requests) = decision_fixture(&reason, true, "1\n\n", None).await;
+            assert_eq!(requests.len(), 2);
+            assert!(!screen.contains("1 Codex's newer note"));
+            assert!(screen.contains("complete newer note is unavailable"));
+            assert!(screen.contains("Choose an available number"));
+        }
+        let (_, requests) =
+            decision_fixture("Codex remembers it differently: Use npm.", true, "\n", None).await;
+        assert_eq!(requests.len(), 2);
     }
 
     /// UX-CHAT-8 (real-data J2, 2026-11-29): the capture reply told the

@@ -40,7 +40,9 @@ use wenlan_types::requests::StoreMemoryRequest;
 use wenlan_types::session_context::TranscriptRoots;
 use wenlan_types::WriteSpaceTarget;
 
+use crate::rulesync_routes::personal_rules::ai_tool::{peer_address, require_ai_tool, Peer};
 use crate::things_intake::PointWriter;
+use wenlan_types::personal_rules::AiToolAnswerSource;
 
 /// Pages and points shown with each memory.
 const CANDIDATE_PAGES: usize = 3;
@@ -978,6 +980,45 @@ fn require_person(headers: &axum::http::HeaderMap) -> Result<(), crate::error::S
     Ok(())
 }
 
+#[derive(Default, serde::Deserialize)]
+pub struct UndoQuery {
+    pub source: Option<AiToolAnswerSource>,
+}
+
+/// Only the local host prompt can currently ask these questions. The web
+/// card and its trusted relay grant are specific to the rule-answer tool.
+pub(crate) fn require_memory_answer(
+    headers: &axum::http::HeaderMap,
+    peer: Peer,
+    source: AiToolAnswerSource,
+) -> Result<(), crate::error::ServerError> {
+    require_ai_tool(
+        headers,
+        peer_address(peer),
+        crate::security::bind_scope_from_env(),
+    )?;
+    if source != AiToolAnswerSource::HostPrompt
+        || headers.contains_key(crate::space_header::HEADER_NAME)
+        || headers.contains_key(crate::space_header::HEADER_NAME_LEGACY)
+    {
+        return Err(crate::error::ServerError::ValidationError(
+            "Only you can answer this on your computer.".into(),
+        ));
+    }
+    Ok(())
+}
+
+fn require_undo_answer(
+    headers: &axum::http::HeaderMap,
+    peer: Peer,
+    query: UndoQuery,
+) -> Result<(), crate::error::ServerError> {
+    match query.source {
+        Some(source) => require_memory_answer(headers, peer, source),
+        None => require_person(headers),
+    }
+}
+
 /// GET /api/import/ai-memory
 ///
 /// How many memories Claude Code and Codex keep on this computer, whether a
@@ -1016,6 +1057,7 @@ pub async fn handle_status(
     };
     Ok(axum::Json(
         wenlan_types::ai_memory_import::AiMemoryImportStatus {
+            held: db.held_memory_count().await?,
             found: tool_counts(&count_by_tool(&seen.found)),
             ready,
             import,
@@ -1150,9 +1192,11 @@ async fn pass_in_background(state: crate::state::SharedState, db: std::sync::Arc
 pub async fn handle_undo(
     axum::extract::State(state): axum::extract::State<crate::state::SharedState>,
     headers: axum::http::HeaderMap,
+    peer: Peer,
+    axum::extract::Query(query): axum::extract::Query<UndoQuery>,
 ) -> Result<axum::Json<wenlan_types::ai_memory_import::AiMemoryImportUndo>, crate::error::ServerError>
 {
-    require_person(&headers)?;
+    require_undo_answer(&headers, peer, query)?;
     let db = open_db(&state).await?;
     if db
         .ai_memory_import()
@@ -1194,10 +1238,12 @@ async fn not_on(db: &MemoryDB) -> Result<crate::error::ServerError, crate::error
 pub async fn handle_undo_tool(
     axum::extract::State(state): axum::extract::State<crate::state::SharedState>,
     headers: axum::http::HeaderMap,
+    peer: Peer,
+    axum::extract::Query(query): axum::extract::Query<UndoQuery>,
     axum::Json(req): axum::Json<wenlan_types::ai_memory_import::AiMemoryToolRequest>,
 ) -> Result<axum::Json<wenlan_types::ai_memory_import::AiMemoryToolUndo>, crate::error::ServerError>
 {
-    require_person(&headers)?;
+    require_undo_answer(&headers, peer, query)?;
     let tool = named_tool(&req.tool)?;
     let db = open_db(&state).await?;
     if let Some(record) = db.ai_memory_import().await? {

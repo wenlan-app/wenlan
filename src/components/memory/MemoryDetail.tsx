@@ -17,6 +17,7 @@ import {
   pinMemory,
   unpinMemory,
   deleteFileChunks,
+  deleteMemory,
   getPendingRevision,
   acceptPendingRevision,
   dismissPendingRevision,
@@ -43,7 +44,7 @@ import { DisclosureButton, PinIcon, RailPanelTitle } from "./MemoryDetailPrimiti
 import { MemorySessionSource } from "./sessions/SessionSourceSection";
 import { formatRelativeEntityTime } from "./entity-detail/formatEntityMetadata";
 import { useExampleWikiActive } from "../../lib/exampleWiki/mode";
-import { firstWithHeld, holdReasonText } from "../../lib/heldResults";
+import { firstWithHeld, holdReasonText, toolDisagreement } from "../../lib/heldResults";
 import { HoldReason } from "./HoldReason";
 import "./memoryDetailReading.css";
 
@@ -260,6 +261,21 @@ export default function MemoryDetail({
     },
   });
 
+  const holdMutation = useMutation({
+    mutationFn: async ({ choice, shownContent, shownReason, newer }: { choice: "newer" | "current" | "neither"; shownContent: string; shownReason: string; newer: string }) => {
+      const latest = await getMemoryDetail(sourceId);
+      if (!latest || latest.content !== shownContent || latest.on_hold !== shownReason || latest.supersede_mode === "evicted" || latest.is_archived) throw new Error("Memory changed");
+      if (choice === "newer") await updateMemory(sourceId, newer, undefined, true, undefined, shownContent);
+      else if (choice === "current") await confirmMemory(sourceId, true);
+      else await deleteMemory(sourceId, false);
+    },
+    onSuccess: (_result, { choice }) => {
+      invalidate();
+      if (choice === "neither") { deletedRef.current = true; onBack(); }
+    },
+    onError: invalidate,
+  });
+
   const reclassifyMutation = useMutation({
     mutationFn: (memoryType: MemoryType) => reclassifyMemory(sourceId, memoryType),
     onSuccess: () => {
@@ -454,6 +470,17 @@ export default function MemoryDetail({
   // person's fact or decision, so it has no type to pick and nothing to
   // confirm as theirs (UX-ADD-4).
   const isConversationText = memory.conversation_text === true;
+  const disagreement = memory.on_hold ? toolDisagreement(memory.on_hold) : null;
+  // The importer stores at most 200 characters. A 200-character note may be
+  // only a preview and cannot safely replace the full memory.
+  const newerNote = disagreement?.quote.trim() ? disagreement.quote : "";
+  const newerIsPreview = Array.from(newerNote).length >= 200;
+  const decidingHold = contentBusy || revisionPending || confirmMutation.isPending || deleteMutation.isPending || holdMutation.isPending;
+  function decideHold(choice: "newer" | "current" | "neither") {
+    if (memory?.on_hold) {
+      holdMutation.mutate({ choice, shownContent: memory.content, shownReason: memory.on_hold, newer: newerNote });
+    }
+  }
   const locale = i18n.resolvedLanguage ?? i18n.language;
   const formatTimeAgo = (ts: number) => formatRelativeEntityTime(ts, locale) ?? "";
   const formatAbsoluteTime = (ts: number) => new Date(ts * 1000).toLocaleString(locale);
@@ -572,12 +599,25 @@ export default function MemoryDetail({
       <section className="memory-detail-reading reading-surface" aria-label={t("memoryDetail.readingLabel")}>
         <h2 className="sr-only">{title}</h2>
 
-        {memory.on_hold && <p role="status" className="memory-detail-on-hold"><HoldReason reason={memory.on_hold} /></p>}
+        {memory.on_hold && <div className="memory-detail-on-hold">
+          {disagreement ? <>
+            <p>{t("memoryDetail.holdDisagreement")}</p>
+            <p>{t("memoryDetail.holdWenlanHas")}: {memory.content}</p>
+            <p>{t(newerNote ? newerIsPreview ? "memoryDetail.holdToolPreview" : "memoryDetail.holdToolSays" : "memoryDetail.holdToolUnknown", { tool: disagreement.tool })}{newerNote && <>: {newerNote.split(/(`[^`\n]+`)/u).map((part, index) => index % 2 ? <code key={index} className="memory-detail-inline-code">{part.slice(1, -1)}</code> : part)}</>}</p>
+            <p>{t("memoryDetail.holdChoose")}</p>
+          </> : <p><HoldReason reason={memory.on_hold} /></p>}
+          <div className="memory-detail-hold-actions">
+            {disagreement && newerNote && !newerIsPreview && <button type="button" disabled={exampleWiki || decidingHold} onClick={() => decideHold("newer")}>{t("memoryDetail.holdNewer", { tool: disagreement.tool })}</button>}
+            <button type="button" disabled={exampleWiki || decidingHold} onClick={() => decideHold("current")}>{t("memoryDetail.holdCurrent")}</button>
+            <button type="button" disabled={exampleWiki || decidingHold} onClick={() => decideHold("neither")}>{t("memoryDetail.holdNeither")}</button>
+          </div>
+        </div>}
+        {holdMutation.isError && <p role="alert">{t("memoryDetail.holdFailed")}</p>}
         {memory.memory_type === "recap" ? (
           <div className="memory-detail-body-text"><ContentRenderer content={memory.content} structuredFields={memory.structured_fields} variant="detail" /></div>
         ) : (
           <MemoryDocumentEditor key={sourceId} memory={memory} canonical={fetchedMemory}
-            disabled={exampleWiki || revisionPending || deleteMutation.isPending || confirmMutation.isPending}
+            disabled={exampleWiki || revisionPending || deleteMutation.isPending || confirmMutation.isPending || holdMutation.isPending}
             onBusyChange={setContentBusy} onRegisterFlush={registerContentFlush} />
         )}
         {revisionError ? <p role="alert">{t("infoActions.saveError")}</p> : null}
@@ -622,9 +662,9 @@ export default function MemoryDetail({
 
       <PageInfoDrawer docked inspector focusOnOpen={false} returnFocusRef={infoToggleRef} open={infoOpen && fetchedMemory !== null} onClose={() => setInfoOpen(false)} title={t("knowledgeContext.memoryPanel")} closeLabel={t("common.close")}>
         <DetailInfoContent className="memory-detail-context-content">
-          {!isConversationText && <InfoAction
+          {!isConversationText && !memory.on_hold && <InfoAction
             label={t(isConfirmed ? "infoActions.contentConfirmed" : "infoActions.confirmContent")}
-            description={t(contentBusy ? "infoActions.saveMemoryFirst" : isConfirmed ? "infoActions.contentConfirmedHint" : memory.on_hold ? "infoActions.confirmHeldHint" : "infoActions.confirmContentHint")}
+            description={t(contentBusy ? "infoActions.saveMemoryFirst" : isConfirmed ? "infoActions.contentConfirmedHint" : "infoActions.confirmContentHint")}
             showDescription={!isConfirmed}
             active={isConfirmed}
             pending={confirmMutation.isPending}

@@ -134,6 +134,16 @@ const BACKOFF_BASE: Duration = Duration::from_secs(1);
 const STARTUP_RULES_TIMEOUT: Duration = Duration::from_secs(5);
 
 impl WenlanClient {
+    pub(crate) fn is_local_daemon(&self) -> bool {
+        reqwest::Url::parse(&self.base_url)
+            .ok()
+            .and_then(|url| {
+                url.host_str()
+                    .map(|host| matches!(host, "127.0.0.1" | "localhost" | "::1" | "[::1]"))
+            })
+            .unwrap_or(false)
+    }
+
     /// The AI session this clone writes for, if one resolved.
     pub fn session(&self) -> Option<&SessionRef> {
         self.session.as_ref()

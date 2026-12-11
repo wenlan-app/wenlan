@@ -1766,8 +1766,120 @@ fn preference_rule_failed(error: ServerError) -> ServerError {
     ))
 }
 
-/// POST /api/memory/confirm/{source_id}
+/// A held fact, just like a held preference, needs the person's own choice.
+async fn refuse_ai_deciding_hold(
+    db: &wenlan_core::db::MemoryDB,
+    headers: &HeaderMap,
+    id: &str,
+) -> Result<(), ServerError> {
+    if !caller_is_person(headers)
+        && db
+            .get_memory_detail(id)
+            .await?
+            .is_some_and(|m| m.on_hold.is_some())
+    {
+        return Err(ServerError::Structured {
+            status: axum::http::StatusCode::FORBIDDEN,
+            body: serde_json::json!({
+                "code": "confirm_needs_person",
+                "error": "Only you can decide a held memory. Ask to decide here, or run `wenlan memories decide` in your own terminal.",
+            }),
+        });
+    }
+    Ok(())
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(untagged)]
+pub enum ConfirmBody {
+    Held(wenlan_types::requests::HeldMemoryAnswer),
+    Confirm(ConfirmRequest),
+}
+
 pub async fn handle_confirm_memory(
+    State(state): State<SharedState>,
+    headers: HeaderMap,
+    peer: crate::rulesync_routes::personal_rules::ai_tool::Peer,
+    Path(id): Path<String>,
+    body: Option<Json<ConfirmBody>>,
+) -> Result<Json<ConfirmResponse>, ServerError> {
+    use wenlan_types::requests::{HeldMemoryChoice, UpdateMemoryRequest};
+    let answer = match body.map(|b| b.0) {
+        Some(ConfirmBody::Held(answer)) => answer,
+        Some(ConfirmBody::Confirm(req)) => {
+            return confirm_memory(State(state), headers, Path(id), Some(Json(req))).await;
+        }
+        None => return confirm_memory(State(state), headers, Path(id), None).await,
+    };
+    crate::ai_memory_import::require_memory_answer(&headers, peer, answer.source)?;
+    let db = state
+        .read()
+        .await
+        .db
+        .clone()
+        .ok_or(ServerError::DbNotInitialized)?;
+    let changed = || {
+        ServerError::Conflict("This memory changed. Ask again to see the current versions.".into())
+    };
+    let memory = db.get_memory_detail(&id).await?.ok_or_else(changed)?;
+    if memory.on_hold.as_deref() != Some(answer.shown_reason.as_str())
+        || memory.content != answer.shown_content
+        || memory.is_archived
+        || memory.supersede_mode == "evicted"
+    {
+        return Err(changed());
+    }
+
+    // The local host relayed the person's choice about this pair. Invoke
+    // the same actions as the person's UI with only the data shown here.
+    let mut person = HeaderMap::new();
+    person.insert(
+        wenlan_types::requests::CALLER_HEADER,
+        axum::http::HeaderValue::from_static(wenlan_types::requests::PERSON_CALLER_VALUE),
+    );
+    let updated = match answer.choice {
+        HeldMemoryChoice::Keep => {
+            return confirm_memory(State(state), person, Path(id), None).await
+        }
+        HeldMemoryChoice::Newer => {
+            let note = wenlan_types::memory::tool_disagreement(&answer.shown_reason)
+                .and_then(|(_, note)| note)
+                .ok_or_else(changed)?;
+            handle_update_memory(
+                State(state),
+                person,
+                Path(id),
+                Json(UpdateMemoryRequest {
+                    content: Some(note.to_owned()),
+                    expected_content: Some(answer.shown_content),
+                    confirmed: Some(true),
+                    memory_type: None,
+                    space: None,
+                }),
+            )
+            .await?
+            .ok
+        }
+        HeldMemoryChoice::Neither => {
+            handle_delete_memory(
+                State(state),
+                person,
+                Path(id),
+                axum::extract::Query(DeleteMemoryQuery::default()),
+            )
+            .await?
+            .deleted
+        }
+    };
+    Ok(Json(ConfirmResponse {
+        confirmed: answer.choice == HeldMemoryChoice::Newer,
+        updated,
+        rule_plan: None,
+    }))
+}
+
+/// POST /api/memory/confirm/{source_id}
+pub(crate) async fn confirm_memory(
     State(state): State<Arc<RwLock<ServerState>>>,
     headers: HeaderMap,
     Path(source_id): Path<String>,
@@ -1780,18 +1892,8 @@ pub async fn handle_confirm_memory(
         let s = state.read().await;
         s.db.clone().ok_or(ServerError::DbNotInitialized)?
     };
-    if confirmed && !caller_is_person(&headers) {
-        let held = db
-            .get_memory_detail(&source_id)
-            .await
-            .map_err(ServerError::from)?
-            .is_some_and(|memory| memory.on_hold.is_some());
-        if held {
-            return Err(ServerError::Structured {
-                status: axum::http::StatusCode::FORBIDDEN,
-                body: serde_json::json!({"code": "confirm_needs_person", "error": format!("This memory is on hold, and only the person can keep it. An AI tool cannot confirm it: ask the person to run `wenlan memories confirm {source_id}` in their own terminal and type yes.")}),
-            });
-        }
+    if confirmed {
+        refuse_ai_deciding_hold(&db, &headers, &source_id).await?;
     }
     let preference = crate::skill_grow::is_person_preference(&db, &source_id).await;
     let moved = preference && crate::rulesync_routes::personal_rules::page_rules_merged()?;
@@ -1950,9 +2052,9 @@ pub async fn handle_delete_memory(
 
     if !query.permanent {
         let outcome = db
-            .forget_memory(&source_id, &agent, &detail)
+            .forget_memory_by_caller(&source_id, &agent, &detail, is_person)
             .await
-            .map_err(|e| ServerError::Internal(e.to_string()))?;
+            .map_err(ServerError::from)?;
         let found = outcome != wenlan_core::db::ForgetOutcome::NotFound;
         if preference {
             crate::skill_grow::rules_may_have_changed(&state).await;
@@ -2535,6 +2637,7 @@ pub async fn handle_update_memory(
         s.db.clone().ok_or(ServerError::DbNotInitialized)?
     };
     if req.confirmed == Some(true) {
+        refuse_ai_deciding_hold(&db, &headers, &id).await?;
         refuse_ai_confirming_working_memory(&db, &headers, &id).await?;
     }
     let preference_before = crate::skill_grow::is_person_preference(&db, &id).await;
@@ -4168,9 +4271,7 @@ mod novelty_store_tests {
         let confirm = |headers: HeaderMap, id: &str| {
             let state = state.clone();
             let id = id.to_string();
-            async move {
-                handle_confirm_memory(State(state), headers, axum::extract::Path(id), None).await
-            }
+            async move { confirm_memory(State(state), headers, axum::extract::Path(id), None).await }
         };
         let refused = confirm(as_agent("codex"), "pref_a").await;
         assert!(

@@ -80,6 +80,27 @@ describe("live pasted-link sources", () => {
   });
 });
 
+describe("held memory update", () => {
+  afterEach(() => { vi.unstubAllGlobals(); });
+  it("ux_mem_7_web_sends_content_confirmation_and_expected_content", async () => {
+    const fetch = vi.fn(async () => new Response(JSON.stringify({ ok: true })));
+    vi.stubGlobal("fetch", fetch);
+    await liveInvoke("update_memory_cmd", { sourceId: "mem-1", content: "New.", confirmed: true, expectedContent: "Old." });
+    expect(fetch).toHaveBeenCalledWith("/daemon/api/memory/mem-1/update", expect.objectContaining({
+      method: "PUT", body: JSON.stringify({ content: "New.", expected_content: "Old.", confirmed: true }),
+    }));
+  });
+
+  it("ux_mem_7_web_neither_forgets_without_permanent_deletion", async () => {
+    const fetch = vi.fn(async () => new Response(JSON.stringify({ deleted: true, restorable: true })));
+    vi.stubGlobal("fetch", fetch);
+    await liveInvoke("delete_memory", { sourceId: "mem-1", permanent: false });
+    expect(fetch).toHaveBeenCalledWith("/daemon/api/memory/delete/mem-1", expect.objectContaining({ method: "DELETE" }));
+    await liveInvoke("delete_memory", { sourceId: "mem-1" });
+    expect(fetch).toHaveBeenLastCalledWith("/daemon/api/memory/delete/mem-1?permanent=true", expect.objectContaining({ method: "DELETE" }));
+  });
+});
+
 /** Every command name passed to invoke(...) in src/lib/tauri.ts — both the
  *  plain `invoke("name", ...)` form and the generic-typed `invoke<T>("name")`
  *  form. */
