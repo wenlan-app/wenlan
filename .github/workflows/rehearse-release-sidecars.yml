@@ -1,0 +1,77 @@
+# TEMPORARY rehearsal for the prebuilt-sidecar release steps. Removed before
+# this PR merges. Runs the exact staging steps against v0.23.2's release run.
+name: Rehearse release sidecar staging
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/rehearse-release-sidecars.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  rehearse:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            triple: aarch64-apple-darwin
+          - os: windows-2022
+            triple: x86_64-pc-windows-msvc
+          - os: ubuntu-24.04
+            triple: x86_64-unknown-linux-gnu
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Check out release control scripts
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: .release-control
+          fetch-depth: 1
+          sparse-checkout: scripts
+          persist-credentials: false
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          name: release-promotion-plan-48666492848
+          path: ${{ runner.temp }}/promotion-plan
+          run-id: 48666492848
+          github-token: ${{ github.token }}
+      - name: Stage the tested release binaries as sidecars
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if command -v python3 >/dev/null 2>&1; then py=python3; else py=python; fi
+          "$py" .release-control/scripts/release-promotion.py download-assets \
+            --repository "$GITHUB_REPOSITORY" \
+            --plan "$RUNNER_TEMP/promotion-plan/release-promotion-plan.json" \
+            --output-dir "$RUNNER_TEMP/validated/assets"
+          "$py" .release-control/scripts/stage-validated-sidecars.py \
+            --target ${{ matrix.triple }} \
+            --assets-dir "$RUNNER_TEMP/validated/assets" \
+            --dest "target/${{ matrix.triple }}/release"
+          rm -rf .release-control "$RUNNER_TEMP/validated"
+      - name: Hook takes them without compiling
+        shell: bash
+        env:
+          WENLAN_SIDECARS_PREBUILT: "1"
+          TARGET_TRIPLE: ${{ matrix.triple }}
+        run: |
+          set -euo pipefail
+          test ! -e .release-control
+          if [[ "$TARGET_TRIPLE" == *windows* ]]; then
+            # The Windows DLL staging is unchanged and needs the full toolchain;
+            # check only the four executables here.
+            ls -l target/$TARGET_TRIPLE/release/
+            for b in wenlan wenlan-server wenlan-mcp wenlan-tray; do test -s "target/$TARGET_TRIPLE/release/$b.exe"; done
+            "target/$TARGET_TRIPLE/release/wenlan.exe" --version
+          else
+            bash scripts/prepare-sidecars.sh --release
+            ls -l app/binaries
+            "app/binaries/wenlan-$TARGET_TRIPLE" --version
+          fi
