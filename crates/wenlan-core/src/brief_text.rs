@@ -651,7 +651,7 @@ pub fn plain_fallback(text: &str, max: usize) -> String {
     }
     let cut: String = sentence.chars().take(max).collect();
     let cut = match cut.rfind(char::is_whitespace) {
-        Some(i) if i > max / 2 => &cut[..i],
+        Some(i) if cut[..i].chars().count() > max / 2 => &cut[..i],
         _ => cut.as_str(),
     };
     format!("{}…", cut.trim_end_matches([' ', ',', ';', ':', '.', '-']))
