@@ -312,12 +312,14 @@ export function receivedRuleEntries(received: TeamRulesReceived, t: TFunction): 
       const keys = sharedRuleKeys(groups).map((key) => `received-${team.url}-${everywhere ? TEAM_RULES_EVERYONE : `p:${space}`}-${key.slice("shared-".length)}`);
       for (const [index, group] of groups.entries()) {
         // A locked rule stays on with the switch off: its tag says locked
-        // and why, in place of "Off" (UX-RULE-SHARE-9).
+        // and why, in place of "Off" (UX-RULE-SHARE-9). One tag at most: a
+        // project rule with no copy of its repository here says that, and
+        // its tab says it is locked.
         const lock = group.heading === null ? undefined : scope.locked?.find((item) => item.heading === group.heading);
         const tags: string[] = [];
-        if (lock) tags.push(t(lock.reason === "permissions" ? "rulesSetup.store.teamReceived.lockedPermissions" : "rulesSetup.store.teamReceived.lockedSafety"));
-        else if (everywhere && team.everywhere_off) tags.push(t("rulesSetup.store.teamReceived.off"));
         if (scope.place.kind === "project" && scope.place.repository === "not_here") tags.push(t("rulesSetup.store.teamReceived.noRepository"));
+        else if (lock) tags.push(t(lock.reason === "permissions" ? "rulesSetup.store.teamReceived.lockedPermissions" : "rulesSetup.store.teamReceived.lockedSafety"));
+        else if (everywhere && team.everywhere_off) tags.push(t("rulesSetup.store.teamReceived.off"));
         entries.push({ key: keys[index], title: group.heading ?? t("rulesSetup.store.general"), body: group.body,
           where: undefined, tag: chip, moreTags: tags, tools: [], rules: group.rules, received: { team, everywhere, updatedAt: scope.approved_at ?? team.fetched_at, lock } });
       }
@@ -528,7 +530,12 @@ export function lockedLine(t: TFunction, language: string | undefined, team: str
   const reason = t(lock.reason === "permissions" ? "rulesSetup.store.teamReceived.forPermissions" : "rulesSetup.store.teamReceived.forSafety");
   const by = lock.by?.trim();
   const who = by ? t("rulesSetup.store.teamReceived.lockedBy", { by, team, date, reason }) : t("rulesSetup.store.teamReceived.lockedByTeam", { team, date, reason });
-  return `${who} ${t(everywhere ? "rulesSetup.store.teamReceived.lockedStaysEverywhere" : "rulesSetup.store.teamReceived.lockedStaysProject", { team })}`;
+  return `${who}${sentenceGap(language)}${t(everywhere ? "rulesSetup.store.teamReceived.lockedStaysEverywhere" : "rulesSetup.store.teamReceived.lockedStaysProject", { team })}`;
+}
+
+/** What goes between two sentences: a space, none in Chinese. */
+export function sentenceGap(language: string | undefined): string {
+  return language?.startsWith("zh") ? "" : " ";
 }
 
 /** A tile from a team's Rules, hosted here or received: an exception that

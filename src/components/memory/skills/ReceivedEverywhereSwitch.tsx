@@ -8,7 +8,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { daemonErrorMessage, syncRulesSetup, teamRulesEverywhere, type TeamRulesReceived, type TeamRulesReceivedTeam } from "../../../lib/tauri";
 import { CommandText } from "../../../web/CommandText";
-import { lockedEverywhereCount, receivedNameClashes, TEAM_RULES_RECEIVED_QUERY_KEY } from "./RulesStoreList";
+import { lockedEverywhereCount, receivedNameClashes, sentenceGap, TEAM_RULES_RECEIVED_QUERY_KEY } from "./RulesStoreList";
 import { refreshRulesSetup } from "./useRulesSetup";
 
 type After = { kind: "changed"; on: boolean; syncOff: boolean } | { kind: "refused"; message: string; on: boolean };
@@ -26,7 +26,7 @@ function everywhereCommand(team: TeamRulesReceivedTeam, received: TeamRulesRecei
 }
 
 export function ReceivedEverywhereSwitch({ team, received }: { readonly team: TeamRulesReceivedTeam; readonly received: TeamRulesReceived | undefined }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const client = useQueryClient();
   const [busy, setBusy] = useState(false);
   const [after, setAfter] = useState<After | null>(null);
@@ -67,7 +67,7 @@ export function ReceivedEverywhereSwitch({ team, received }: { readonly team: Te
       <input type="checkbox" checked={on} disabled={busy} onChange={(event) => void change(event.target.checked)} />
       <span>{t("rulesSetup.store.teamReceived.use")}</span>
     </label>
-    <p className="rules-received-hint">{t("rulesSetup.store.teamReceived.useHint", { team: name })}{locked > 0 && <> {t("rulesSetup.store.teamReceived.useHintLocked", { team: name, count: locked })}</>}</p>
+    <p className="rules-received-hint">{t("rulesSetup.store.teamReceived.useHint", { team: name })}{locked > 0 && `${sentenceGap(i18n.resolvedLanguage)}${t("rulesSetup.store.teamReceived.useHintLocked", { team: name, count: locked })}`}</p>
     {after?.kind === "changed" && <div className="rules-share-notice">
       {/* Only the change: the tab's own line already says tool sync is off. */}
       <p role="status">{after.syncOff ? t(after.on ? "rulesSetup.store.teamReceived.onSyncOff" : "rulesSetup.store.teamReceived.offSyncOff")

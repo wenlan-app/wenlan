@@ -1914,7 +1914,8 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   and "only", and at most one more tag, only where true ("Off on this
   computer", "No copy of this repository here"; a locked rule says
   "Locked · safety" or "Locked · permissions" in place of "Off on this
-  computer", UX-RULE-SHARE-9); "Last updated", with a time
+  computer", and one with no copy of its repository here keeps that tag,
+  UX-RULE-SHARE-9); "Last updated", with a time
   that can be read, shows in the tab only. One plain line over the tiles, and
   in their tabs, says when tool sync is off and gives the terminal command
   that turns it on as text; nothing there turns it on. A team whose server was
@@ -2070,7 +2071,8 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   team's rules off it says how many locked rules stay. `wenlan team rules
   everywhere off|on` says how many locked rules stay on either way. On the
   web Rules page a locked tile carries "Locked · safety" or "Locked ·
-  permissions", and its tab says who locked it, for whom, when and why, that
+  permissions" (a project rule with no copy of its repository here keeps
+  "No copy of this repository here" as its one tag), and its tab says who locked it, for whom, when and why, that
   it stays on with the team's rules off (for an Everywhere rule) and wins
   over the person's own rules, and to offer a change; it has no control
   that removes it. The team's switch adds that its locked rules stay on

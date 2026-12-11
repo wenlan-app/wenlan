@@ -1963,7 +1963,8 @@ describe("UX-RULE-SHARE-3: on a teammate's computer the team rules it received s
     expect(tagsOf(locked)).toEqual(["Team: Fixture team · Everywhere", "Locked · safety"]);
     // The team's other rule is still off here.
     expect(tagsOf(within(section).getByRole("button", { name: /^Writing/ }))).toEqual(["Team: Fixture team · Everywhere", "Off on this computer"]);
-    expect(tagsOf(within(section).getByRole("button", { name: /^Release keys/ }))).toEqual(["Team: Acme · Roadmap only", "Locked · permissions", "No copy of this repository here"]);
+    // One tag at most: with no copy of its repository here, that is said, and the tab says locked.
+    expect(tagsOf(within(section).getByRole("button", { name: /^Release keys/ }))).toEqual(["Team: Acme · Roadmap only", "No copy of this repository here"]);
     const tab = await openTile(section, /^Never push to main/);
     expect(linesIn(tab)).toEqual(["Amy locked this rule for Fixture team on Dec 11, 2026, for safety. It stays in your AI tools even when Fixture team’s rules are off here, and wins over your own rules. To change it, offer a change."]);
     // No control removes it: only the team's switch, which says it stays.
