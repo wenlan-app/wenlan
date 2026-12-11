@@ -3554,7 +3554,10 @@ async fn ux_skill_8_kiro_gets_a_file_of_wenlans_own_and_the_persons_files_are_le
         )),
         "Kiro needs the front matter first; Wenlan's mark is right after it"
     );
-    assert!(text.ends_with(&format!("- {OWN_RULE}\n")));
+    assert!(text.ends_with(&format!(
+        "- {OWN_RULE}\n\n{}",
+        skill_grow::memory_pointer_section()
+    )));
     assert!(!text.contains(PART_START), "the whole file is Wenlan's");
     assert_eq!(read(&mine), "# Product\n");
     let tools = delivery(&scratch).await;
@@ -8670,11 +8673,13 @@ async fn ux_skill_38_every_tool_file_writer_gets_the_space_part() {
         .unwrap();
     let part = part_of(&generated).expect("the part, after the move");
     assert!(part.contains(&format!("- {SPACE_RULE}\n")), "{part}");
+    // The part and the pointer to remembered facts (UX-MEM-8), no page rule.
     assert_eq!(
         generated.len(),
-        1,
-        "only the part after the move: {generated:?}"
+        2,
+        "only the part and the pointer after the move: {generated:?}"
     );
+    assert!(skill_grow::memory_pointer(&generated).is_some());
 }
 
 #[test]

@@ -1218,7 +1218,7 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   its note changes nothing (2026-11-21 D10: a copy dropping a line is not a
   decision that it no longer holds).
   原文：brief v3「A corrected or deleted fact can live on and keep spreading」；Astra "Prove stale facts stop spreading before proving more facts spread."（2026-12-10）。
-- **UX-MEM-8** `planned` Wenlan delivers the facts that matter for the current
+- **UX-MEM-8** `shipped` Wenlan delivers the facts that matter for the current
   work: Claude Code and Codex get them with each request, without being
   asked. Other tools get a pointer in the rule file Wenlan already delivers
   and look the facts up through their Wenlan connection; the pointer holds no

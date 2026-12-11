@@ -1302,6 +1302,19 @@ pub const TOOL_RULES_HEADING: &str = "My rules";
 /// Most of those a tool's file carries, apart from the cap on page rules.
 pub const PERSON_PREFERENCES_MAX: usize = 30;
 
+/// The heading of the pointer to remembered facts (UX-MEM-8).
+pub const MEMORY_POINTER_HEADING: &str = "Facts from earlier work";
+/// The one line every tool's rule file gets about remembered facts
+/// (UX-MEM-8): where they are and how to look them up. It holds no fact, and
+/// names no one tool, since every tool reads it.
+pub const MEMORY_POINTER_LINE: &str = "Facts from my earlier work are kept in Wenlan, not in \
+     this file. When the work needs one, look it up with recall through the Wenlan connection.";
+
+/// The pointer as the section of a rule file it is written as.
+pub fn memory_pointer_section() -> String {
+    format!("## {MEMORY_POINTER_HEADING}\n\n{MEMORY_POINTER_LINE}\n")
+}
+
 /// Whether a line is one of the person's preferences kept in no Space.
 pub fn is_person_preference_line(line: &SkillLine) -> bool {
     line.source_page_id.is_empty() && line.id.starts_with("preference:")
@@ -1453,6 +1466,24 @@ pub fn team_part_entry(part: &str) -> String {
     format!("{TEAM_PART_MARK}{part}")
 }
 
+/// Marks the entry among a tool file's generated lines that holds the
+/// pointer to remembered facts ([`memory_pointer_section`], UX-MEM-8).
+const MEMORY_POINTER_MARK: &str = "\u{1}wenlan-memory-pointer\u{1}";
+
+/// The pointer to remembered facts as an entry of the generated lines a tool
+/// file is built from.
+pub fn memory_pointer_entry() -> String {
+    format!("{MEMORY_POINTER_MARK}{}", memory_pointer_section())
+}
+
+/// The pointer to remembered facts among the generated lines, when it is
+/// there.
+pub fn memory_pointer(generated: &[String]) -> Option<&str> {
+    generated
+        .iter()
+        .find_map(|entry| entry.strip_prefix(MEMORY_POINTER_MARK))
+}
+
 /// The team part among the generated lines, when there is one.
 pub fn team_part(generated: &[String]) -> Option<&str> {
     generated
@@ -1460,15 +1491,20 @@ pub fn team_part(generated: &[String]) -> Option<&str> {
         .find_map(|entry| entry.strip_prefix(TEAM_PART_MARK))
 }
 
-/// The generated lines without the part of rules for one project and the
-/// team part, and the part of rules for one project when there is one.
+/// The generated lines without the part of rules for one project, the team
+/// part and the pointer to remembered facts, and the part of rules for one
+/// project when there is one.
 pub fn split_space_part(generated: &[String]) -> (Vec<String>, Option<&str>) {
     let part = generated
         .iter()
         .find_map(|entry| entry.strip_prefix(SPACE_PART_MARK));
     let lines = generated
         .iter()
-        .filter(|entry| !entry.starts_with(SPACE_PART_MARK) && !entry.starts_with(TEAM_PART_MARK))
+        .filter(|entry| {
+            !entry.starts_with(SPACE_PART_MARK)
+                && !entry.starts_with(TEAM_PART_MARK)
+                && !entry.starts_with(MEMORY_POINTER_MARK)
+        })
         .cloned()
         .collect();
     (lines, part)
@@ -1522,6 +1558,8 @@ pub fn tool_rules_block_with_space(lines: &[SkillLine], space: Option<&str>) -> 
         block.push_str(space);
     }
     block.push_str(&told_section(&told));
+    block.push('\n');
+    block.push_str(&memory_pointer_section());
     block.push_str(TOOL_RULES_END);
     Some(block)
 }
@@ -1560,6 +1598,8 @@ pub fn tool_rules_owned_file_with_space(
         file.push_str(space);
     }
     file.push_str(&told_section(&told));
+    file.push('\n');
+    file.push_str(&memory_pointer_section());
     Some(file)
 }
 

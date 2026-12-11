@@ -3,7 +3,8 @@
 //!
 //! `POST /api/check` is what the Claude Code Stop hook (and the MCP
 //! `check_reply` tool) send the AI's latest reply to; `POST /api/check/context`
-//! is the UserPromptSubmit side. The rules are in `wenlan_core::chat_check`;
+//! is the UserPromptSubmit side (Claude Code and Codex), which also hands out
+//! the remembered facts the prompt bears on (UX-MEM-8). The rules are in `wenlan_core::chat_check`;
 //! this file only frames HTTP and enforces the one-second budget: a check
 //! that cannot answer in time returns an empty answer marked `timeout`, so
 //! the caller skips and the chat is never held up.
@@ -143,6 +144,11 @@ pub async fn handle_check(
 }
 
 /// POST /api/check/context
+///
+/// Past decisions (only while the in-chat check is on) and remembered facts
+/// (always, UX-MEM-8) that bear on the prompt. Both share the one budget: the
+/// decisions are looked for first, and facts not found by the end of the
+/// budget are left out, so the prompt never waits longer than before.
 pub async fn handle_check_context(
     State(state): State<Arc<RwLock<ServerState>>>,
     headers: axum::http::HeaderMap,
@@ -150,53 +156,95 @@ pub async fn handle_check_context(
     view: crate::truth_guard::TruthView,
     Json(req): Json<ChatContextRequest>,
 ) -> Result<Json<ChatContextResponse>, ServerError> {
-    if !chat_check_enabled() {
-        return Ok(Json(ChatContextResponse {
-            skipped: Some(ChatCheckSkipped::Off),
-            ..Default::default()
-        }));
-    }
-    let db = db_of(&state).await?;
     if req.prompt.trim().is_empty() {
         return Ok(Json(ChatContextResponse {
             skipped: Some(ChatCheckSkipped::Empty),
             ..Default::default()
         }));
     }
-    let work = async {
+    let decisions_on = chat_check_enabled();
+    // Facts are private memories: a caller that may not read them (a
+    // teammate through a hosted Space) gets none, as from recall.
+    let facts_allowed = crate::team_actor::can_read_private_memories(&headers);
+    if !decisions_on && !facts_allowed {
+        return Ok(Json(ChatContextResponse {
+            skipped: Some(ChatCheckSkipped::Off),
+            ..Default::default()
+        }));
+    }
+    let db = db_of(&state).await?;
+    let deadline = tokio::time::Instant::now() + CHECK_BUDGET;
+    let first = async {
         let scope = crate::read_scope::effective_read_scope(
             &db,
             primary_space(req.space.as_deref(), req.workspace.as_deref()),
             header_space.as_deref(),
         )
         .await?;
-        let mut decisions =
-            wenlan_core::chat_check::decision_context(&db, &req.prompt, &scope).await?;
+        let mut decisions = if decisions_on {
+            wenlan_core::chat_check::decision_context(&db, &req.prompt, &scope).await?
+        } else {
+            Vec::new()
+        };
         let mut sources: Vec<&mut DecisionSource> =
             decisions.iter_mut().map(|d| &mut d.source).collect();
         hide_unservable_pages(&db, &view, &mut sources).await?;
-        Ok::<_, ServerError>(decisions)
+        Ok::<_, ServerError>((scope, decisions))
     };
-    match tokio::time::timeout(CHECK_BUDGET, work).await {
-        Ok(result) => {
-            let decisions = result?;
-            let ids = decisions
-                .iter()
-                .map(|d| d.source.memory_id.clone())
-                .collect::<Vec<_>>();
-            crate::memory_routes::record_served_points(&db, &headers, req.session.as_deref(), &ids)
-                .await;
-            Ok(Json(ChatContextResponse {
-                context: wenlan_core::chat_check::context_block(&decisions),
-                decisions,
-                skipped: None,
+    let (scope, decisions) = match tokio::time::timeout_at(deadline, first).await {
+        Ok(result) => result?,
+        Err(_) => {
+            return Ok(Json(ChatContextResponse {
+                skipped: Some(ChatCheckSkipped::Timeout),
+                ..Default::default()
             }))
         }
-        Err(_) => Ok(Json(ChatContextResponse {
-            skipped: Some(ChatCheckSkipped::Timeout),
-            ..Default::default()
-        })),
-    }
+    };
+    let mut timed_out = false;
+    let facts = if facts_allowed {
+        let shown: std::collections::HashSet<String> = decisions
+            .iter()
+            .map(|d| d.source.memory_id.clone())
+            .collect();
+        let work = async {
+            let mut facts =
+                wenlan_core::chat_check::fact_context(&db, &req.prompt, &scope, &shown).await?;
+            let mut sources: Vec<&mut DecisionSource> =
+                facts.iter_mut().map(|f| &mut f.source).collect();
+            hide_unservable_pages(&db, &view, &mut sources).await?;
+            Ok::<_, ServerError>(facts)
+        };
+        match tokio::time::timeout_at(deadline, work).await {
+            Ok(result) => result?,
+            Err(_) => {
+                tracing::debug!("[check] facts for the prompt passed the budget; left out");
+                timed_out = true;
+                Vec::new()
+            }
+        }
+    } else {
+        Vec::new()
+    };
+    // What was handed out, for the loop guard (UX-MEM-5).
+    let ids = decisions
+        .iter()
+        .map(|d| d.source.memory_id.clone())
+        .chain(facts.iter().map(|f| f.source.memory_id.clone()))
+        .collect::<Vec<_>>();
+    crate::memory_routes::record_served_points(&db, &headers, req.session.as_deref(), &ids).await;
+    let skipped = if timed_out {
+        Some(ChatCheckSkipped::Timeout)
+    } else if !decisions_on {
+        Some(ChatCheckSkipped::Off)
+    } else {
+        None
+    };
+    Ok(Json(ChatContextResponse {
+        context: wenlan_core::chat_check::context_block(&decisions, &facts),
+        decisions,
+        facts,
+        skipped,
+    }))
 }
 
 #[cfg(test)]

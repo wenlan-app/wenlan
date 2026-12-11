@@ -342,12 +342,175 @@ async fn context_returns_the_decisions_a_prompt_touches() {
     .unwrap();
     assert_eq!(decisions.len(), 1, "{decisions:?}");
     assert_eq!(decisions[0].source.memory_id, "mem_storage");
-    let block = context_block(&decisions);
+    let block = context_block(&decisions, &[]);
     assert!(block.starts_with("Past decisions in Wenlan"));
     assert!(block.contains("wenlan://memory/mem_storage"));
     assert!(decision_context(&db, "hello there", &ReadScope::Global)
         .await
         .unwrap()
         .is_empty());
-    assert_eq!(context_block(&[]), "");
+    assert_eq!(context_block(&[], &[]), "");
+}
+
+fn hit(source_id: &str, content: &str, score: f32) -> SearchResult {
+    SearchResult {
+        id: source_id.to_string(),
+        content: content.to_string(),
+        source: "memory".to_string(),
+        source_id: source_id.to_string(),
+        title: String::new(),
+        score,
+        ..Default::default()
+    }
+}
+
+#[test]
+fn ux_mem_8_fact_floor_by_shared_words_keeps_order_and_the_most() {
+    let prompt = "Why does the sidecar build fail on Windows runners?";
+    let hits = vec![
+        hit(
+            "a",
+            "The sidecar build needs the Windows SDK on runners.",
+            0.9,
+        ),
+        hit("b", "Tailwind styles the desktop app.", 0.8),
+        hit(
+            "a",
+            "The sidecar build needs the Windows SDK on runners.",
+            0.7,
+        ),
+        hit("c", "Windows runners cache the sidecar between jobs.", 0.6),
+        hit("d", "Sidecar builds are signed on Windows runners.", 0.5),
+    ];
+    let picked: Vec<&str> = pick_facts(prompt, &hits, FactFloor::SharedWords(2), 2)
+        .into_iter()
+        .map(|h| h.source_id.as_str())
+        .collect();
+    // Best first, one per memory, no unrelated hit, at most the max.
+    assert_eq!(picked, vec!["a", "c"]);
+    assert!(pick_facts("hello", &hits, FactFloor::SharedWords(1), 5).is_empty());
+}
+
+#[test]
+fn ux_mem_8_fact_floor_by_score_and_only_current_memories() {
+    let mut page = hit("page_1", "sidecar windows", 0.95);
+    page.source = "page".to_string();
+    let mut replaced = hit("old", "sidecar windows", 0.9);
+    replaced.is_archived = true;
+    let hits = vec![
+        page,
+        replaced,
+        hit("a", "anything", 0.6),
+        hit("b", "anything", 0.4),
+        hit("c", "anything", f32::NAN),
+    ];
+    let picked: Vec<&str> = pick_facts("sidecar windows", &hits, FactFloor::Score(0.5), 10)
+        .into_iter()
+        .map(|h| h.source_id.as_str())
+        .collect();
+    assert_eq!(picked, vec!["a"]);
+}
+
+async fn store_fact(db: &MemoryDB, source_id: &str, content: &str, space: Option<&str>) {
+    db.upsert_documents(vec![wenlan_types::sources::RawDocument {
+        source: "memory".to_string(),
+        source_id: source_id.to_string(),
+        title: content.chars().take(40).collect(),
+        content: content.to_string(),
+        last_modified: 1_760_000_000,
+        memory_type: Some("fact".to_string()),
+        space: space.map(str::to_string),
+        confirmed: Some(true),
+        enrichment_status: "enriched".to_string(),
+        supersede_mode: "archive".to_string(),
+        ..Default::default()
+    }])
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn ux_mem_8_facts_come_from_the_projects_space_only_and_never_held_or_forgotten() {
+    let (db, _dir) = test_db().await;
+    let work = ReadScope::Space("work".into());
+    store_fact(
+        &db,
+        "mem_sidecar",
+        "The sidecar build on Windows runners needs the Windows SDK installed.",
+        Some("work"),
+    )
+    .await;
+    store_fact(
+        &db,
+        "mem_held",
+        "The sidecar build on Windows runners uses the old SDK path.",
+        Some("work"),
+    )
+    .await;
+    store_fact(
+        &db,
+        "mem_gone",
+        "The sidecar build on Windows runners is skipped on Fridays.",
+        Some("work"),
+    )
+    .await;
+    store_fact(
+        &db,
+        "mem_other",
+        "The sidecar build on Windows runners in the other project uses MSVC.",
+        Some("other"),
+    )
+    .await;
+    store_fact(
+        &db,
+        "mem_unsorted",
+        "The sidecar build on Windows runners was slow last week.",
+        None,
+    )
+    .await;
+    db.hold_memory("mem_held", "a tool's note says otherwise", 1_760_000_100)
+        .await
+        .unwrap();
+    db.forget_memory("mem_gone", "test", "forgotten in a test")
+        .await
+        .unwrap();
+
+    let prompt = "Why does the sidecar build fail on the Windows runners?";
+    let facts = fact_context(&db, prompt, &work, &HashSet::new())
+        .await
+        .unwrap();
+    let ids: Vec<&str> = facts.iter().map(|f| f.source.memory_id.as_str()).collect();
+    assert_eq!(ids, vec!["mem_sidecar"], "{facts:?}");
+    assert!(facts[0].fact.contains("Windows SDK"));
+    assert_eq!(facts[0].source.link, "wenlan://memory/mem_sidecar");
+
+    // A memory already handed out in the same answer is not given twice.
+    let shown: HashSet<String> = ["mem_sidecar".to_string()].into();
+    assert!(fact_context(&db, prompt, &work, &shown)
+        .await
+        .unwrap()
+        .is_empty());
+    // With no Space, or only the unsorted memories, the project is unknown
+    // and no fact is handed out (UX-MEM-6).
+    for scope in [ReadScope::Global, ReadScope::Uncategorized] {
+        assert!(fact_context(&db, prompt, &scope, &HashSet::new())
+            .await
+            .unwrap()
+            .is_empty());
+    }
+    // Nothing that passes the bar gives nothing.
+    assert!(
+        fact_context(&db, "Rename the helper.", &work, &HashSet::new())
+            .await
+            .unwrap()
+            .is_empty()
+    );
+
+    let block = context_block(&[], &facts);
+    assert_eq!(
+        block,
+        "Wenlan remembers (from your earlier work):\n\
+         - The sidecar build on Windows runners needs the Windows SDK installed. \
+         (wenlan://memory/mem_sidecar)\n"
+    );
 }

@@ -323,3 +323,162 @@ async fn held_pinned_decision_remains_listed_but_leaves_context() {
     let context: ChatContextResponse = serde_json::from_value(json).unwrap();
     assert!(context.decisions.is_empty());
 }
+
+async fn store_in(db: &MemoryDB, source_id: &str, memory_type: &str, content: &str, space: &str) {
+    db.upsert_documents(vec![wenlan_types::sources::RawDocument {
+        source: "memory".to_string(),
+        source_id: source_id.to_string(),
+        title: content.chars().take(40).collect(),
+        content: content.to_string(),
+        last_modified: 1_760_000_000,
+        memory_type: Some(memory_type.to_string()),
+        space: Some(space.to_string()),
+        confirmed: Some(true),
+        enrichment_status: "enriched".to_string(),
+        supersede_mode: "archive".to_string(),
+        ..Default::default()
+    }])
+    .await
+    .unwrap();
+}
+
+/// UX-MEM-8: the per-prompt call hands out the remembered facts of the
+/// project's Space without the in-chat check (which keeps the decisions),
+/// never another project's, and records what it served (UX-MEM-5).
+#[tokio::test]
+async fn ux_mem_8_prompt_gets_the_projects_facts_with_the_check_off() {
+    let _off = check_setting(false).await;
+    let (state, db, _tmp) = state_with_db().await;
+    db.create_space("work", None, false).await.unwrap();
+    db.create_space("other", None, false).await.unwrap();
+    store_in(
+        &db,
+        "mem_sidecar",
+        "fact",
+        "The sidecar build on Windows runners needs the Windows SDK installed.",
+        "work",
+    )
+    .await;
+    store_in(
+        &db,
+        "mem_sidecar_decision",
+        "decision",
+        "Use the Windows SDK for the sidecar build instead of MinGW.",
+        "work",
+    )
+    .await;
+    store_in(
+        &db,
+        "mem_other",
+        "fact",
+        "The sidecar build on Windows runners in the other project uses MSVC.",
+        "other",
+    )
+    .await;
+    let prompt = "Why does the sidecar build fail on the Windows runners?";
+    let before = chrono::Utc::now().timestamp_millis();
+    let (status, json) = call(
+        &state,
+        "POST",
+        "/api/check/context",
+        Some(serde_json::json!({
+            "prompt": prompt,
+            "space": "work",
+            "session": "codex:019a-77b",
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    let response: ChatContextResponse = serde_json::from_value(json.clone()).unwrap();
+    assert!(response.decisions.is_empty(), "{json}");
+    assert_eq!(response.skipped, Some(ChatCheckSkipped::Off));
+    let ids: Vec<&str> = response
+        .facts
+        .iter()
+        .map(|f| f.source.memory_id.as_str())
+        .collect();
+    assert!(ids.contains(&"mem_sidecar"), "{json}");
+    assert!(!ids.contains(&"mem_other"), "{json}");
+    assert!(response
+        .context
+        .starts_with("Wenlan remembers (from your earlier work):\n- "));
+    assert!(response.context.contains("wenlan://memory/mem_sidecar"));
+    let after = chrono::Utc::now().timestamp_millis() + 1;
+    assert!(db
+        .served_before("mem_sidecar", "codex", after)
+        .await
+        .unwrap());
+    assert!(!db
+        .served_before("mem_sidecar", "codex", before)
+        .await
+        .unwrap());
+
+    // No Space: the project is unknown, so no fact (UX-MEM-6).
+    let (_, json) = call(
+        &state,
+        "POST",
+        "/api/check/context",
+        Some(serde_json::json!({"prompt": prompt})),
+    )
+    .await;
+    let response: ChatContextResponse = serde_json::from_value(json.clone()).unwrap();
+    assert!(
+        response.facts.is_empty() && response.context.is_empty(),
+        "{json}"
+    );
+}
+
+/// With the check on, a memory given as a decision is not given again as a
+/// fact, and the block holds both parts.
+#[tokio::test]
+async fn ux_mem_8_decisions_and_facts_are_each_given_once() {
+    let _on = check_setting(true).await;
+    let (state, db, _tmp) = state_with_db().await;
+    db.create_space("work", None, false).await.unwrap();
+    store_in(
+        &db,
+        "mem_sidecar",
+        "fact",
+        "The sidecar build on Windows runners needs the Windows SDK installed.",
+        "work",
+    )
+    .await;
+    store_in(
+        &db,
+        "mem_sidecar_decision",
+        "decision",
+        "Use the Windows SDK for the sidecar build instead of MinGW.",
+        "work",
+    )
+    .await;
+    let (status, json) = call(
+        &state,
+        "POST",
+        "/api/check/context",
+        Some(serde_json::json!({
+            "prompt": "Should the sidecar build on Windows runners switch to MinGW?",
+            "space": "work",
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    let response: ChatContextResponse = serde_json::from_value(json.clone()).unwrap();
+    assert_eq!(response.skipped, None, "{json}");
+    let decisions: Vec<&str> = response
+        .decisions
+        .iter()
+        .map(|d| d.source.memory_id.as_str())
+        .collect();
+    let facts: Vec<&str> = response
+        .facts
+        .iter()
+        .map(|f| f.source.memory_id.as_str())
+        .collect();
+    assert_eq!(decisions, vec!["mem_sidecar_decision"], "{json}");
+    assert!(facts.contains(&"mem_sidecar"), "{json}");
+    assert!(!facts.contains(&"mem_sidecar_decision"), "{json}");
+    assert!(response.context.starts_with("Past decisions in Wenlan"));
+    assert!(response
+        .context
+        .contains("\n\nWenlan remembers (from your earlier work):\n"));
+}
