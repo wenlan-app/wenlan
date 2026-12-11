@@ -213,8 +213,8 @@ pub struct ServerState {
     /// many may come (UX-MEM-8). Always the measured
     /// [`wenlan_core::chat_check::FACT_FLOOR`] and `FACTS_PER_PROMPT`; route
     /// tests loosen it for their library of a few memories.
-    pub(crate) fact_floor: wenlan_core::chat_check::FactFloor,
-    pub(crate) facts_per_prompt: usize,
+    pub fact_floor: wenlan_core::chat_check::FactFloor,
+    pub facts_per_prompt: usize,
 }
 
 #[derive(Default)]
