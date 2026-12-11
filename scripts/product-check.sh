@@ -110,6 +110,7 @@ check_setup() (
 if ((FRESH)); then
   EXPECT="fresh"
   dir="$SCRATCH/fresh"
+  [[ -d $dir ]] && { chmod -R u+w "$dir" 2>>"$LOGF" || true; }
   rm -rf "$dir"
   mkdir -p "$dir/data" "$dir/ai-tools/home" "$dir/ai-tools/config"
   printf '%s\n' "$RUN_ID" >"$dir/IN-USE"
