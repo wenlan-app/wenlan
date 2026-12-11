@@ -172,6 +172,9 @@ pub fn load_update(path: &Path) -> Result<BriefUpdateRequest> {
         .with_context(|| format!("invalid Brief update JSON in {}", path.display()))
 }
 
+/// The human text reads like the page: ids and paths taken out by the shared
+/// cleaner (`wenlan_core::brief_text`). `--json` and the MCP tool keep the
+/// raw words, because an AI tool can use the ids.
 fn format_brief(response: &BriefReadResponse) -> String {
     match response.state {
         BriefReadState::SpaceNotResolved => {
@@ -257,8 +260,12 @@ fn format_ready_brief_body(
         output.push_str("  (none)\n");
     } else {
         for line in brief.last_session_summary.lines() {
+            let line = wenlan_core::brief_text::clean(line.trim());
+            if line.is_empty() {
+                continue;
+            }
             output.push_str("  ");
-            output.push_str(line.trim());
+            output.push_str(&line);
             output.push('\n');
         }
     }
@@ -291,7 +298,7 @@ fn format_items(output: &mut String, heading: &str, items: &[BriefItem]) {
     }
     for item in items {
         output.push_str("  - ");
-        output.push_str(&item.text);
+        output.push_str(&wenlan_core::brief_text::clean(&item.text));
         if let Some(gate) = item.gate.as_deref() {
             output.push_str(" [gate: ");
             output.push_str(gate);
@@ -379,6 +386,37 @@ mod tests {
         assert!(output.contains("Related Context: release"));
         assert!(!output.contains("secret-space-id"));
         assert!(!output.contains("secret-item-id"));
+    }
+
+    #[test]
+    fn human_brief_reads_without_commits_prs_or_branches() {
+        let mut brief = Brief {
+            space_id: "s".into(),
+            space: "work".into(),
+            last_session_summary: "Shipped in PRs #1507-#1511, all merged.".into(),
+            last_handoff_at: Some(1),
+            version: 1,
+            active: Vec::new(),
+            backlog: Vec::new(),
+        };
+        brief.active.push(BriefItem {
+            id: "i".into(),
+            text: "Tiles pushed at 6b7c8d9e on branch claude/tiles-1 (Release PR #1600)".into(),
+            details: None,
+            state: BriefItemState::Active,
+            added_at: 1,
+            gate: None,
+            version: 1,
+            confirmed: true,
+            filled_by_wenlan: false,
+            updated_at: 0,
+        });
+        let output = format_ready_brief_body(&brief, None);
+        assert!(output.contains("  Shipped, all merged.\n"), "{output}");
+        assert!(output.contains("  - Tiles pushed\n"), "{output}");
+        for id in ["1507", "6b7c8d9e", "claude/", "1600"] {
+            assert!(!output.contains(id), "{id} in {output}");
+        }
     }
 
     fn entry(version: i64, summary: &str) -> wenlan_types::BriefHistoryEntry {
