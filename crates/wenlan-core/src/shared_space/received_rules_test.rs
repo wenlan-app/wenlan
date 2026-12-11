@@ -443,6 +443,80 @@ fn everywhere_rules_follow_the_switch_and_project_pages_go_to_checkouts() {
     );
 }
 
+fn lock(heading: &str) -> wenlan_types::team::TeamRuleLock {
+    wenlan_types::team::TeamRuleLock {
+        heading: heading.into(),
+        reason: wenlan_types::team::TeamLockReason::Safety,
+        by: Some("Amy".into()),
+        at: "2026-12-11T09:00:00Z".into(),
+    }
+}
+
+/// UX-RULE-SHARE-9: the groups a team locked come with the page, stay in
+/// the AI tools' files with the team's Everywhere rules off, and are listed
+/// with why and who. A lock whose rule is not on the page once is dropped,
+/// never invented; a project page's locks go with it to the checkout.
+#[test]
+fn ux_rule_share_9_locked_rules_stay_on_with_the_switch_off() {
+    let m = member();
+    let page = "# Rules\n\n## Never push to main\n- Open a pull request.\n\n## Style\n- Short.\n";
+    let mut everywhere = scope(rulesync_team::SPACE, page, None);
+    everywhere.locked = vec![lock("Never push to main"), lock("Gone rule")];
+    let mut project = scope(
+        "Roadmap",
+        "## Keys\n- Ask first.\n\n## Flags\n- Ship behind one.\n",
+        Some(REMOTE),
+    );
+    project.locked = vec![lock("Keys")];
+    m.answer(Ok(rules(vec![everywhere, project])), "2026-12-11T10:00:00Z");
+
+    let layers = everywhere_layers(&m.settings).unwrap();
+    assert_eq!(layers.len(), 1, "{layers:?}");
+    assert_eq!(layers[0].locked, vec![lock("Never push to main")]);
+    let locked = locked_everywhere_layers(&m.settings).unwrap();
+    assert_eq!(locked.len(), 1, "{locked:?}");
+    assert_eq!(
+        locked[0].markdown,
+        "## Never push to main\n- Open a pull request.\n\n"
+    );
+    assert_eq!(locked[0].id, layers[0].id);
+    let (open, held) = rulesync_team::split_locked(page, &layers[0].locked);
+    assert_eq!(open, "# Rules\n\n## Style\n- Short.\n");
+    assert_eq!(held, locked[0].markdown);
+    assert_eq!(locked_everywhere_count(&m.settings, URL).unwrap(), 1);
+
+    let team = m.team();
+    let listed: Vec<_> = team
+        .scopes
+        .iter()
+        .map(|scope| scope.locked.clone())
+        .collect();
+    assert_eq!(
+        listed,
+        vec![vec![lock("Never push to main")], vec![lock("Keys")]]
+    );
+    let projects = project_layers(&m.settings).unwrap();
+    assert_eq!(projects[0].locked, vec![lock("Keys")]);
+
+    // Off: the open rules go, the locked ones stay.
+    set_everywhere(&m.settings, None, false).unwrap();
+    assert!(everywhere_layers(&m.settings).unwrap().is_empty());
+    assert_eq!(locked_everywhere_layers(&m.settings).unwrap(), locked);
+    assert_eq!(locked_everywhere_count(&m.settings, URL).unwrap(), 1);
+
+    // A heading repeated on the page, or a page Markdown cannot split the
+    // same way, holds no lock: its rules stay ordinary team rules.
+    let mut repeated = scope(rulesync_team::SPACE, "## A\n- one\n\n## A\n- two\n", None);
+    repeated.locked = vec![lock("A")];
+    let mut open_fence = scope(rulesync_team::SPACE, "## A\n- one\n```\n", None);
+    open_fence.locked = vec![lock("A")];
+    for page in [repeated, open_fence] {
+        m.answer(Ok(rules(vec![page])), "2026-12-11T11:00:00Z");
+        assert!(locked_everywhere_layers(&m.settings).unwrap().is_empty());
+        assert!(m.team().scopes[0].locked.is_empty());
+    }
+}
+
 /// The computer that hosts a team keeps none of that team's received
 /// rules as its own (no duplicates of the owner's rules), and a Space-only
 /// member, whose answer has no team-wide page, gets no Everywhere layer.

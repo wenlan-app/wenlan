@@ -268,8 +268,17 @@ struct RenderedCheckout {
     skills: BTreeMap<PathBuf, ProjectSkillFile>,
 }
 
-fn ordered_rule_roots(personal: PathBuf, project: Option<PathBuf>) -> Vec<PathBuf> {
-    std::iter::once(personal).chain(project).collect()
+/// The renderer's inputs in the order a tool reads them: the person's own
+/// rules, then the team's project rules, then the rules the team locked.
+fn ordered_rule_roots(
+    personal: PathBuf,
+    project: Option<PathBuf>,
+    locked: Option<PathBuf>,
+) -> Vec<PathBuf> {
+    std::iter::once(personal)
+        .chain(project)
+        .chain(locked)
+        .collect()
 }
 
 struct ProjectSkillFile {
@@ -713,10 +722,10 @@ impl Job<'_> {
             .and_then(rulesync_team::repo_identity);
         let project = layers_for_repo(&self.settings, repo_id.as_deref())?;
         let skills = ProjectSkills::from_layers(&project)?;
-        let authorized: BTreeMap<_, _> = project
-            .iter()
-            .map(|layer| Ok((rulesync_layers::key(layer)?, layer)))
-            .collect::<Result<_>>()?;
+        // Each block written, the locked ones too; an edit to a locked
+        // block is never offered to the team: the approved text goes back.
+        let (authorized, _) = rulesync_layers::checkout_keys(&project)?;
+        let locked_keys = rulesync_layers::locked_keys(&project)?;
         let keys: BTreeSet<_> = authorized.keys().cloned().collect();
         let mut result = report("Checked the rules for this checkout");
         result.extend_blocks(
@@ -890,7 +899,17 @@ impl Job<'_> {
             if current != *delivered {
                 let before = text(delivered)?;
                 let after = text(&current)?;
-                match rulesync_layers::edits(before, after) {
+                let edits = rulesync_layers::edits(before, after).map(|mut edits| {
+                    edits.retain(|(key, _)| !locked_keys.contains(*key));
+                    edits
+                });
+                let only_locked = rulesync_layers::only_personal(before)?
+                    == rulesync_layers::only_personal(after)?
+                    && edits.as_ref().is_ok_and(Vec::is_empty);
+                match edits {
+                    // Only a locked block changed: the approved text is
+                    // written back below.
+                    Ok(_) if only_locked => (),
                     Ok(edits)
                         if !edits.is_empty()
                             && rulesync_layers::only_personal(before)?
@@ -975,8 +994,10 @@ impl Job<'_> {
                     if !waiting.files.contains(&full_path.display().to_string()) {
                         continue;
                     }
-                    let Some((key, layer)) = authorized.iter().find(|(_, layer)| {
-                        layer.id == waiting.layer_id && layer.revision != waiting.revision
+                    let Some((key, layer)) = authorized.iter().find(|(key, layer)| {
+                        !locked_keys.contains(*key)
+                            && layer.id == waiting.layer_id
+                            && layer.revision != waiting.revision
                     }) else {
                         continue;
                     };
@@ -1373,9 +1394,11 @@ impl Job<'_> {
             // person's own rules win. The team-wide rules are in the
             // person's own tool files already.
             let project_root = stage.path().join("project");
-            if !project.is_empty() {
-                rulesync_layers::stage(&project_root, "Project", project)?;
-            }
+            // The rules the team locked: a root of their own, read last,
+            // that says they win (UX-RULE-SHARE-9).
+            let locked_root = stage.path().join("locked");
+            let locked = !project.is_empty()
+                && rulesync_layers::stage(&project_root, &locked_root, "Project", project)?;
             skills.stage(&project_root)?;
             let personal = stage.path().join("personal");
             // A checkout is one repository's own: the part of rules for other
@@ -1391,7 +1414,15 @@ impl Job<'_> {
                 )?;
             }
             write_root_rule(&personal, &source)?;
-            let roots = ordered_rule_roots(personal, (!project.is_empty()).then_some(project_root));
+            if !project.is_empty() {
+                // Every rule of a page may be locked: the root is still read.
+                std::fs::create_dir_all(project_root.join("rules"))?;
+            }
+            let roots = ordered_rule_roots(
+                personal,
+                (!project.is_empty()).then_some(project_root),
+                locked.then_some(locked_root),
+            );
             std::fs::create_dir(&output)?;
             self.session.render(
                 stage.path(),
@@ -1446,6 +1477,7 @@ mod tests {
             revision: "a".repeat(64),
             synced_at: String::new(),
             approved_at: None,
+            locked: Vec::new(),
             project: None,
             skills: Vec::new(),
             proposal_decisions: BTreeMap::new(),
@@ -1463,6 +1495,7 @@ mod tests {
             revision: "b".repeat(64),
             synced_at: String::new(),
             approved_at: None,
+            locked: Vec::new(),
             project: Some(wenlan_types::team::TeamRulesProject {
                 space: space_id.into(),
                 space_id: space_id.into(),
@@ -1579,9 +1612,15 @@ mod tests {
     }
 
     #[test]
-    fn rulesync_ordered_rule_roots_are_personal_then_project() {
-        let roots = ordered_rule_roots(PathBuf::from("personal"), Some(PathBuf::from("project")));
-        assert_eq!(roots, ["personal", "project"].map(PathBuf::from));
+    fn rulesync_ordered_rule_roots_are_personal_then_project_then_locked() {
+        let roots = ordered_rule_roots(
+            PathBuf::from("personal"),
+            Some(PathBuf::from("project")),
+            Some(PathBuf::from("locked")),
+        );
+        assert_eq!(roots, ["personal", "project", "locked"].map(PathBuf::from));
+        let roots = ordered_rule_roots(PathBuf::from("personal"), None, None);
+        assert_eq!(roots, ["personal"].map(PathBuf::from));
     }
 
     #[test]
@@ -1698,6 +1737,53 @@ mod tests {
             .join(directory)
             .join(".agents/skills/checked-procedure/SKILL.md")
             .is_file());
+
+        // UX-RULE-SHARE-9: a rule the team locked is its own block, after
+        // the project's, in both rendered files, and says it wins.
+        let mut project = layers_for_repo(
+            &job.settings,
+            rulesync_team::repo_identity(REMOTE).as_deref(),
+        )
+        .unwrap();
+        project[0].markdown =
+            "Use the approved checklist.\n\n## Never push to main\n- Open a pull request.\n".into();
+        project[0].locked = vec![wenlan_types::team::TeamRuleLock {
+            heading: "Never push to main".into(),
+            reason: wenlan_types::team::TeamLockReason::Safety,
+            by: Some("Amy".into()),
+            at: "2026-12-11T09:00:00Z".into(),
+        }];
+        let rendered = job
+            .render(
+                &project,
+                &ProjectSkills::default(),
+                &master,
+                &crate::skill_grow::tfl(&["Personal instruction.".into()]),
+            )
+            .unwrap();
+        for file in ["CLAUDE.md", "AGENTS.md"] {
+            let output = String::from_utf8(rendered.rules[Path::new(file)].clone()).unwrap();
+            println!("----- rendered locked {file} -----\n{output}----- end {file} -----");
+            let personal = output.find("Personal instruction.").unwrap();
+            let open = output.find("Use the approved checklist.").unwrap();
+            let locked = output.find("(locked)").unwrap();
+            let rule = output.find("- Open a pull request.").unwrap();
+            assert!(
+                personal < open && open < locked && locked < rule,
+                "{file}: {output}"
+            );
+            assert_eq!(
+                output.matches("- Open a pull request.").count(),
+                1,
+                "{file}: {output}"
+            );
+            assert!(
+                output.contains(wenlan_core::rulesync_team_part::TEAM_RULES_LOCKED_WIN_HERE),
+                "{file}: {output}"
+            );
+            let blocks = crate::rulesync_layers::blocks(&output).unwrap();
+            assert_eq!(blocks.len(), 2, "{file}: {output}");
+        }
     }
 
     #[cfg(not(windows))]
@@ -2321,6 +2407,7 @@ mod tests {
             revision: String::new(),
             synced_at: String::new(),
             approved_at: None,
+            locked: Vec::new(),
             project: None,
             skills: vec![TeamProjectSkill {
                 name: "checked-procedure".into(),

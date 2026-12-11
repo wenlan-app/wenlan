@@ -4,7 +4,7 @@ import { X } from "@phosphor-icons/react";
 import type { TFunction } from "i18next";
 import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { getPersonalRulesOverview, teamRulesProposals, teamRulesReceived, teamRulesShared, teamRulesShare, teamRulesUnshare, TEAM_RULES_EVERYONE, TeamRulesShareError, type AppliedChangeLine, type PersonalRulesOverview, type Page, type RulesSetupStatus, type TeamRuleGroupChange, type TeamRulesHostProposal, type TeamRulesReceived, type TeamRulesReceivedTeam, type TeamRulesShared } from "../../../lib/tauri";
+import { getPersonalRulesOverview, teamRulesProposals, teamRulesReceived, teamRulesShared, teamRulesShare, teamRulesUnshare, TEAM_RULES_EVERYONE, TeamRulesShareError, type AppliedChangeLine, type PersonalRulesOverview, type Page, type RulesSetupStatus, type TeamRuleGroupChange, type TeamRuleLock, type TeamRulesHostProposal, type TeamRulesReceived, type TeamRulesReceivedTeam, type TeamRulesShared } from "../../../lib/tauri";
 import { relativeTime } from "../../../lib/relativeTime";
 import { CommandText } from "../../../web/CommandText";
 import { useExampleWikiActive } from "../../../lib/exampleWiki/mode";
@@ -308,14 +308,18 @@ export function receivedRuleEntries(received: TeamRulesReceived, t: TFunction): 
       const chip = everywhere
         ? name ? t("rulesSetup.store.teamReceived.chipEverywhere", { team: name }) : t("rulesSetup.store.teamReceived.chipEverywhereNoName")
         : name ? t("rulesSetup.store.teamReceived.chipSpace", { team: name, space }) : t("rulesSetup.store.teamReceived.chipSpaceNoName", { space });
-      const tags: string[] = [];
-      if (everywhere && team.everywhere_off) tags.push(t("rulesSetup.store.teamReceived.off"));
-      if (scope.place.kind === "project" && scope.place.repository === "not_here") tags.push(t("rulesSetup.store.teamReceived.noRepository"));
       const groups = ruleGroups(scope.markdown);
       const keys = sharedRuleKeys(groups).map((key) => `received-${team.url}-${everywhere ? TEAM_RULES_EVERYONE : `p:${space}`}-${key.slice("shared-".length)}`);
       for (const [index, group] of groups.entries()) {
+        // A locked rule stays on with the switch off: its tag says locked
+        // and why, in place of "Off" (UX-RULE-SHARE-9).
+        const lock = group.heading === null ? undefined : scope.locked?.find((item) => item.heading === group.heading);
+        const tags: string[] = [];
+        if (lock) tags.push(t(lock.reason === "permissions" ? "rulesSetup.store.teamReceived.lockedPermissions" : "rulesSetup.store.teamReceived.lockedSafety"));
+        else if (everywhere && team.everywhere_off) tags.push(t("rulesSetup.store.teamReceived.off"));
+        if (scope.place.kind === "project" && scope.place.repository === "not_here") tags.push(t("rulesSetup.store.teamReceived.noRepository"));
         entries.push({ key: keys[index], title: group.heading ?? t("rulesSetup.store.general"), body: group.body,
-          where: undefined, tag: chip, moreTags: tags, tools: [], rules: group.rules, received: { team, everywhere, updatedAt: scope.approved_at ?? team.fetched_at } });
+          where: undefined, tag: chip, moreTags: tags, tools: [], rules: group.rules, received: { team, everywhere, updatedAt: scope.approved_at ?? team.fetched_at, lock } });
       }
     }
   }
@@ -507,7 +511,25 @@ export type RuleTile = { key: string; notSent?: boolean; notSentCount?: number; 
 /** What a received team rule's tile knows of its team and place. */
 export type ReceivedTile = { readonly team: TeamRulesReceivedTeam; readonly everywhere: boolean;
   /** When the page was approved, or else last received; said in the tab only. */
-  readonly updatedAt?: string | null };
+  readonly updatedAt?: string | null;
+  /** The team locked this rule (UX-RULE-SHARE-9). */
+  readonly lock?: TeamRuleLock };
+
+/** How many of a team's Everywhere rules it locked: they stay on with its switch off. */
+export function lockedEverywhereCount(team: TeamRulesReceivedTeam): number {
+  return team.scopes.filter((scope) => scope.place.kind === "everywhere").reduce((sum, scope) => sum + (scope.locked?.length ?? 0), 0);
+}
+
+/** The line in a locked rule's tab: who locked it, for what, when, and that
+ *  it stays on and wins (UX-RULE-SHARE-9). */
+export function lockedLine(t: TFunction, language: string | undefined, team: string, lock: TeamRuleLock, everywhere: boolean): string {
+  const ms = Date.parse(lock.at);
+  const date = Number.isFinite(ms) ? new Date(ms).toLocaleDateString(language ?? "en", { month: "short", day: "numeric", year: "numeric" }) : "";
+  const reason = t(lock.reason === "permissions" ? "rulesSetup.store.teamReceived.forPermissions" : "rulesSetup.store.teamReceived.forSafety");
+  const by = lock.by?.trim();
+  const who = by ? t("rulesSetup.store.teamReceived.lockedBy", { by, team, date, reason }) : t("rulesSetup.store.teamReceived.lockedByTeam", { team, date, reason });
+  return `${who} ${t(everywhere ? "rulesSetup.store.teamReceived.lockedStaysEverywhere" : "rulesSetup.store.teamReceived.lockedStaysProject", { team })}`;
+}
 
 /** A tile from a team's Rules, hosted here or received: an exception that
  *  shows under All only and adds nothing to the counts. */

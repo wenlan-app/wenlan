@@ -21,22 +21,38 @@ pub const TEAM_RULES_LAYERING: &str = "My own rules above win when they disagree
 /// team does not lock. Their own rules come first there too, but some are
 /// in another file (their own tool rule file), so it names no place. Among
 /// the team's own rules (the team-wide part, then each project section)
-/// the later one still wins. Nothing is locked yet; a locked part will be
-/// a section of its own written after all of these, saying that its rules
-/// win.
+/// the later one still wins. The groups the team locked are not in these
+/// sections: they are written after all of them, in a section of their own
+/// that says its rules win ([`TEAM_RULES_LOCKED_WIN`], UX-RULE-SHARE-9).
 pub const TEAM_RULES_LOSE_TO_OWN: &str = "My own rules win when they disagree with these. \
      When two of my team's rules disagree, follow the later one.";
 
+/// The rules a team locked (for safety or permissions) win over the
+/// person's own and over every other rule in the file (UX-RULE-SHARE-9).
+/// Their section is written after every other team section, so it is read
+/// last, and this sentence says it wins.
+pub const TEAM_RULES_LOCKED_WIN: &str =
+    "They win over my own rules above and over every other rule in this file.";
+
+/// The same for a checkout's locked block (UX-SKILL-9): the person's own
+/// rules there are partly in another file, so it names no place.
+pub const TEAM_RULES_LOCKED_WIN_HERE: &str =
+    "They win over my own rules and over every other rule here.";
+
 /// Every team section starts with this heading, then the team's name.
 pub const TEAM_PART_HEADING: &str = "## Team rules for ";
+
+/// What ends the heading of a team's section of locked rules, after the
+/// team's name.
+pub const LOCKED_HEADING_END: &str = " (locked)";
 
 /// The first words under each team section's heading.
 pub const TEAM_PART_INTRO: &str = "Kept by Wenlan from my team's approved rules.";
 
 /// Why a tool file whose team part was changed is left alone, and what to
 /// do next.
-pub const DAMAGED_TEAM_PART: &str = "The team rules Wenlan keeps at the end of this file were \
-     changed or partly removed, so Wenlan cannot tell them apart from your own text. Nothing \
+pub const DAMAGED_TEAM_PART: &str = "The team rules Wenlan keeps at the end of this file \
+     (locked ones included) were changed or partly removed, so Wenlan cannot tell them apart from your own text. Nothing \
      was written. Put the team rules back as they were, or remove all of them (each \
      \"## Team rules for\" section to its last rule), then sync again. Your own text stays \
      as it is.";
@@ -50,6 +66,20 @@ pub fn team_section(name: &str, date: &str, body: &str) -> String {
         "{TEAM_PART_HEADING}{name}\n\n{TEAM_PART_INTRO} Last approved {date}. Wenlan \
          rewrites this part; change these rules with the team, not here. \
          {TEAM_RULES_LAYERING}\n\n{body}\n"
+    )
+}
+
+/// The section of one team's locked rules (UX-RULE-SHARE-9), written after
+/// every other team section: the same heading and first words as
+/// [`team_section`], so it is found, checked and taken out the same way,
+/// with "(locked)" after the team's name and a sentence that says these
+/// rules win.
+pub fn locked_section(name: &str, date: &str, body: &str) -> String {
+    let body = lower_headings(body.trim_end_matches('\n'));
+    format!(
+        "{TEAM_PART_HEADING}{name}{LOCKED_HEADING_END}\n\n{TEAM_PART_INTRO} Last approved {date}. \
+         Wenlan rewrites this part; change these rules with the team, not here. {name} locked \
+         these for safety or permissions. {TEAM_RULES_LOCKED_WIN}\n\n{body}\n"
     )
 }
 
@@ -262,6 +292,7 @@ fn has_trace(text: &str, part: &str) -> bool {
         .any(|line| {
             line.starts_with(TEAM_PART_INTRO)
                 || line.contains(TEAM_RULES_LAYERING)
+                || line.contains(TEAM_RULES_LOCKED_WIN)
                 || headings.contains(&line)
         })
 }
@@ -297,7 +328,7 @@ fn wenlan_section_at(lines: &[(usize, &str)], index: usize) -> bool {
             if heading.starts_with(TEAM_PART_HEADING)
                 && blank.trim().is_empty()
                 && intro.starts_with(TEAM_PART_INTRO)
-                && intro.contains(TEAM_RULES_LAYERING)
+                && (intro.contains(TEAM_RULES_LAYERING) || intro.contains(TEAM_RULES_LOCKED_WIN))
     )
 }
 
@@ -484,6 +515,53 @@ mod tests {
             Placed::Last { text, .. } => text,
             Placed::Damaged => panic!("damaged: {live}"),
         }
+    }
+
+    /// UX-RULE-SHARE-9: a team's locked rules are a section of the part
+    /// like any other: found by its exact text, damaged when changed, split
+    /// off a kept version and taken out of a brought-in file.
+    #[test]
+    fn a_locked_section_is_part_of_the_team_part() {
+        let open = team_section("Acme", "2026-12-11", "## Style\n- Short.\n");
+        let locked = locked_section(
+            "Acme",
+            "2026-12-11",
+            "## Never push to main\n- Open a pull request.\n",
+        );
+        assert!(
+            locked.starts_with("## Team rules for Acme (locked)\n\nKept by Wenlan from my team's approved rules. Last approved 2026-12-11."),
+            "{locked}"
+        );
+        assert!(locked.contains("Acme locked these for safety or permissions. They win over my own rules above and over every other rule in this file.\n\n### Never push to main\n- Open a pull request.\n"), "{locked}");
+        let part = format!("{open}{locked}");
+        let own = "# Mine\n\n- Keep it short.\n";
+        let delivered = format!("{own}\n{part}");
+        assert_eq!(part_of_generated(&delivered), Some(part.as_str()));
+        assert_eq!(
+            place_last(&delivered, &part),
+            Placed::Last {
+                text: delivered.clone(),
+                own_len: own.len() + 1
+            }
+        );
+        // A line written after it moves above the whole part.
+        assert_eq!(
+            place_last(&format!("{delivered}- mine\n"), &part).own(),
+            Some(format!("{own}- mine\n\n").as_str())
+        );
+        // Edited or deleted by hand: refused, like any team section.
+        for live in [
+            delivered.replace("Open a pull request", "Push when sure"),
+            delivered.replace(&locked, ""),
+        ] {
+            assert_eq!(place_last(&live, &part), Placed::Damaged, "{live}");
+        }
+        assert_eq!(split_part(&delivered), (own, Some(part.as_str())));
+        assert_eq!(without_wenlan_sections(&delivered), format!("{own}"));
+        assert_eq!(
+            own_of_brought_in(&delivered, Some(&part), None).as_deref(),
+            Some(format!("{own}\n").as_str())
+        );
     }
 
     #[test]

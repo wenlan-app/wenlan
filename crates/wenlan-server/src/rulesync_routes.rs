@@ -20236,6 +20236,7 @@ mod tests {
             revision: "b".repeat(64),
             synced_at: String::new(),
             approved_at: None,
+            locked: Vec::new(),
             project: None,
             skills: Vec::new(),
             proposal_decisions: BTreeMap::new(),

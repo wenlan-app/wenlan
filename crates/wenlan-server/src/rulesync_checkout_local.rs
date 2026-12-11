@@ -68,12 +68,63 @@ fn managed_span(source: &str) -> Result<Option<std::ops::Range<usize>>> {
     Ok(Some(start..end))
 }
 
+/// The team's rules for this checkout: each project's open rules, then the
+/// rules the team locked, last (UX-SKILL-9, UX-RULE-SHARE-9).
 fn local_text(project: &[TeamRuleLayer]) -> Result<String> {
-    let mut text = String::new();
-    for layer in project {
-        text.push_str(&rulesync_layers::format_layer("Project", layer)?);
+    rulesync_layers::checkout_text("Project", project)
+}
+
+/// `after` (a checkout file's team rules as found) with the team's locked
+/// blocks put back as `before` (as Wenlan last wrote them) has them, and
+/// the project a locked block that changed comes from, to name in the
+/// sync's note. `None` when no locked block changed or the markers cannot
+/// be read.
+fn put_back_locked(
+    before: &str,
+    after: &str,
+    project: &[TeamRuleLayer],
+) -> Option<(String, String)> {
+    let keys = rulesync_layers::locked_keys(project).ok()?;
+    let fixed = rulesync_layers::restore_blocks(before, after, &keys).ok()?;
+    if fixed == after {
+        return None;
     }
-    Ok(text)
+    let (old, new) = (
+        rulesync_layers::blocks(before).ok()?,
+        rulesync_layers::blocks(after).ok()?,
+    );
+    let space = project
+        .iter()
+        .find(|layer| {
+            rulesync_layers::locked_key(layer).is_ok_and(|key| {
+                old.get(key.as_str())
+                    .map(|block| &before[block_range(block)])
+                    != new
+                        .get(key.as_str())
+                        .map(|block| &after[block_range(block)])
+            })
+        })
+        .and_then(|layer| layer.project.as_ref())
+        .map(|project| project.space.clone())
+        .unwrap_or_default();
+    Some((fixed, space))
+}
+
+fn block_range(block: &rulesync_layers::Block<'_>) -> std::ops::Range<usize> {
+    block.range()
+}
+
+/// The note when Wenlan put the team's locked rules in a checkout file back.
+fn put_back_note(repo: &Path, file: &str, space: &str) -> String {
+    let space = if space.is_empty() || space.contains(char::is_whitespace) {
+        format!("\"{}\"", space.replace('"', "\\\""))
+    } else {
+        space.to_owned()
+    };
+    format!(
+        "Wenlan put the team's locked rules in {}/{file} back. To change one, offer a change: wenlan team rules offer --space {space} FILE",
+        repo.display()
+    )
 }
 
 fn codex_instructions(source: &str) -> Result<String> {
@@ -985,10 +1036,18 @@ pub(super) fn sync(
                 != prior.map(|text| text.replace("\r\n", "\n"));
             let mut replace = !changed || missing_block;
             let mut rejected = false;
-            if changed && !missing_block && person && wanted {
-                // A CRLF file gets a CRLF block; review the LF text the rules were rendered from.
-                let before = prior.unwrap_or_default().replace("\r\n", "\n");
-                let after = existing.unwrap_or_default().replace("\r\n", "\n");
+            // A CRLF file gets a CRLF block; review the LF text the rules were rendered from.
+            let before = prior.unwrap_or_default().replace("\r\n", "\n");
+            // A hand edit to the team's locked rules is put back, never
+            // offered to the team (UX-RULE-SHARE-9).
+            let restored = (changed && !missing_block)
+                .then(|| put_back_locked(&before, &existing.unwrap_or_default().replace("\r\n", "\n"), project))
+                .flatten();
+            if restored.as_ref().is_some_and(|(fixed, _)| *fixed == before) {
+                replace = true;
+            }
+            if changed && !missing_block && !replace && person && wanted {
+                let after = restored.as_ref().map_or_else(|| existing.unwrap_or_default().replace("\r\n", "\n"), |(fixed, _)| fixed.clone());
                 match review(settings, setup, key, "CLAUDE.local.md", &before, &after, authorized, receipts) {
                     Ok(SharedReview::Decided { rejected: true }) => { replace = true; rejected = true; },
                     Ok(SharedReview::Decided { rejected: false }) => replace = true,
@@ -996,8 +1055,19 @@ pub(super) fn sync(
                 }
             }
             if !replace {
+                if let (Some((fixed, space)), Some(range), Some(content)) = (&restored, span.clone(), content) {
+                    // The person's other edits stay while they wait; the locked rules go back now.
+                    let newline = if content.contains("\r\n") { "\r\n" } else { "\n" };
+                    let mut next = content.to_owned();
+                    next.replace_range(range, &fixed.replace('\n', newline));
+                    if write(&root, claude_path, &current, Some(&next))? { result.written.push(repo.join(claude_path).display().to_string()); }
+                    result.block(Code::CheckoutNeedsReview, put_back_note(repo, "CLAUDE.local.md", space));
+                }
                 result.block(Code::SharedRuleNeedsConfirm, format!("Your edits to the team rules in {}/CLAUDE.local.md were kept; run `wenlan rules shared-edits` to send or discard them.", repo.display()));
             } else {
+                if let Some((_, space)) = &restored {
+                    result.block(Code::CheckoutNeedsReview, put_back_note(repo, "CLAUDE.local.md", space));
+                }
                 let mut next = content.unwrap_or_default().to_owned();
                 let newline = if next.contains("\r\n") { "\r\n" } else { "\n" };
                 let block = wanted.then(|| format!("{START}{expected}{END}").replace('\n', newline));
@@ -1072,33 +1142,69 @@ pub(super) fn sync(
     } else {
         let missing_codex = codex_record.is_some() && current_text.is_none() && wanted && trusted;
         let mut held = missing_codex && !person;
+        // A hand edit to the team's locked rules: the instructions with them
+        // put back, and the project to name (UX-RULE-SHARE-9).
+        let mut restored = None;
         if let Some(after) = current_text {
             if codex_record.as_deref() != Some(after) {
                 if let Some(before) = codex_record.as_deref() {
-                    let decision = codex_instructions(before).and_then(|before| {
-                        let after = codex_instructions(after)?;
-                        review(
-                            settings,
-                            setup,
-                            key,
-                            ".codex/config.toml",
-                            &before,
-                            &after,
-                            authorized,
-                            receipts,
-                        )
+                    let instructions = codex_instructions(before)
+                        .and_then(|before| Ok((before, codex_instructions(after)?)));
+                    restored = instructions
+                        .as_ref()
+                        .ok()
+                        .and_then(|(before, after)| put_back_locked(before, after, project));
+                    let only_locked = restored.as_ref().is_some_and(|(fixed, _)| {
+                        instructions
+                            .as_ref()
+                            .is_ok_and(|(before, _)| fixed == before)
                     });
-                    let decided = matches!(&decision, Ok(SharedReview::Decided { .. }));
-                    if person && matches!(&decision, Ok(SharedReview::Decided { rejected: true })) {
-                        rulesync_layers::report_rejection(result);
+                    if only_locked {
+                        held = false;
+                    } else {
+                        let decision = instructions.and_then(|(before, after)| {
+                            let after = restored.as_ref().map_or(after, |(fixed, _)| fixed.clone());
+                            review(
+                                settings,
+                                setup,
+                                key,
+                                ".codex/config.toml",
+                                &before,
+                                &after,
+                                authorized,
+                                receipts,
+                            )
+                        });
+                        let decided = matches!(&decision, Ok(SharedReview::Decided { .. }));
+                        if person
+                            && matches!(&decision, Ok(SharedReview::Decided { rejected: true }))
+                        {
+                            rulesync_layers::report_rejection(result);
+                        }
+                        held = !person || !decided;
                     }
-                    held = !person || !decided;
                 } else {
                     held = true;
                 }
             }
         }
+        if let Some((_, space)) = &restored {
+            result.block(
+                Code::CheckoutNeedsReview,
+                put_back_note(repo, ".codex/config.toml", space),
+            );
+        }
         if held {
+            if let (Some((fixed, _)), Some(after)) = (&restored, current_text) {
+                // The person's other edits stay while they wait; the locked
+                // rules go back now.
+                let next = replace_codex_instructions(after, fixed)?;
+                if write(&root, codex_path, &current, Some(&next))? {
+                    result
+                        .written
+                        .push(repo.join(codex_path).display().to_string());
+                }
+            }
             if codex_record.is_some() && current_text.is_none() {
                 result.block(Code::CheckoutNeedsReview, format!("Wenlan will put the team rules back in {}/.codex/config.toml on the next sync.", repo.display()));
             } else {
@@ -1202,6 +1308,7 @@ pub(crate) mod tests {
             revision: "b".repeat(64),
             synced_at: "2026-11-26".into(),
             approved_at: None,
+            locked: Vec::new(),
             project: Some(wenlan_types::team::TeamRulesProject {
                 space: "Codex check".into(),
                 space_id: "codex-check".into(),
@@ -1353,11 +1460,7 @@ pub(crate) mod tests {
 
         fn run_as(&mut self, person: bool) -> RulesSyncReport {
             let mut result = report("checkout");
-            let authorized = self
-                .project
-                .iter()
-                .map(|layer| (rulesync_layers::key(layer).unwrap(), layer))
-                .collect();
+            let (authorized, _) = rulesync_layers::checkout_keys(&self.project).unwrap();
             sync(
                 &self.setup,
                 &self.setup.home.join(".codex"),
@@ -1486,6 +1589,161 @@ pub(crate) mod tests {
                 assert!(line.is_none_or(|line| now.contains(line)), "{name}: {now}");
             }
         }
+    }
+
+    const LOCKED_RULE: &str = "- Open a pull request; never push to main.";
+
+    impl Fixture {
+        /// The project's page with a second rule group, locked for safety,
+        /// as a member receives it (UX-RULE-SHARE-9). Both files were
+        /// delivered before the lock came.
+        fn with_a_locked_rule(&mut self) {
+            self.trust();
+            self.approve_rules(
+                crate::rulesync_layers::tests::PROJECT,
+                &format!(
+                    "{}\n## Never push to main\n{LOCKED_RULE}\n",
+                    crate::rulesync_layers::tests::APPROVED
+                ),
+            );
+            assert!(self.run().blocked.is_empty());
+            self.project[0].locked = vec![wenlan_types::team::TeamRuleLock {
+                heading: "Never push to main".into(),
+                reason: wenlan_types::team::TeamLockReason::Safety,
+                by: Some("Amy".into()),
+                at: "2026-12-11T09:00:00Z".into(),
+            }];
+        }
+    }
+
+    /// UX-RULE-SHARE-9, UX-SKILL-9: the rules a team locked are taken out of
+    /// the project's block and written in a block of their own, last, in
+    /// CLAUDE.local.md and Codex's instructions, saying they win. Files
+    /// delivered before the lock are rewritten quietly as Wenlan's own.
+    #[test]
+    fn checkout_local_locked_rules_come_last_and_arrive_quietly() {
+        let mut f = Fixture::new();
+        f.with_a_locked_rule();
+        let report = f.run();
+        assert!(report.blocked.is_empty(), "{report:?}");
+        assert_eq!(report.written.len(), 2, "{report:?}");
+        assert_eq!(f.pending_team_count(), 0);
+        assert!(f.receipts.is_empty());
+        for name in ["CLAUDE.local.md", ".codex/config.toml"] {
+            let rules = file_rules(&f.repo, name);
+            assert_eq!(rules.matches(LOCKED_RULE).count(), 1, "{name}: {rules}");
+            let open = rules.find("## Project rules for").unwrap();
+            let locked = rules.find(" (locked)\n").expect("the locked block");
+            assert!(
+                open < rules.find("Use the approved checklist.").unwrap()
+                    && rules.find("Use the approved checklist.").unwrap() < locked
+                    && locked < rules.find(LOCKED_RULE).unwrap(),
+                "{name}: {rules}"
+            );
+            assert!(
+                rules.contains(wenlan_core::rulesync_team_part::TEAM_RULES_LOCKED_WIN_HERE),
+                "{name}: {rules}"
+            );
+            assert!(
+                rules.contains("locked these for safety or permissions."),
+                "{rules}"
+            );
+            let blocks = rulesync_layers::blocks(&rules).unwrap();
+            assert_eq!(blocks.len(), 2, "{name}: {rules}");
+        }
+        f.assert_own_rules_win(None);
+        // Unlocked again: back in the project's block, quietly.
+        f.project[0].locked.clear();
+        let report = f.run();
+        assert!(report.blocked.is_empty(), "{report:?}");
+        for name in ["CLAUDE.local.md", ".codex/config.toml"] {
+            let rules = file_rules(&f.repo, name);
+            assert!(!rules.contains("(locked)"), "{name}: {rules}");
+            assert_eq!(rules.matches(LOCKED_RULE).count(), 1, "{name}: {rules}");
+        }
+    }
+
+    /// UX-RULE-SHARE-9: a hand edit to the locked block is put back at the
+    /// next sync and never offered to the team; the sync says how to change
+    /// it. An edit to the project's own rules beside it still waits as an
+    /// offer, with the locked rule left where it is on the team's page.
+    #[test]
+    fn checkout_local_locked_block_hand_edit_is_put_back() {
+        let mut f = Fixture::new();
+        f.with_a_locked_rule();
+        assert!(f.run().blocked.is_empty());
+        let delivered: Vec<String> = ["CLAUDE.local.md", ".codex/config.toml"]
+            .iter()
+            .map(|name| fs::read_to_string(f.repo.join(name)).unwrap())
+            .collect();
+        for (name, text) in ["CLAUDE.local.md", ".codex/config.toml"]
+            .iter()
+            .zip(&delivered)
+        {
+            fs::write(
+                f.repo.join(name),
+                text.replace("never push to main", "push when sure"),
+            )
+            .unwrap();
+        }
+        let report = f.run();
+        for (name, text) in ["CLAUDE.local.md", ".codex/config.toml"]
+            .iter()
+            .zip(&delivered)
+        {
+            assert_eq!(
+                &fs::read_to_string(f.repo.join(name)).unwrap(),
+                text,
+                "{name}"
+            );
+            assert!(
+                report.blocked.iter().any(|line| line.contains(&format!(
+                    "Wenlan put the team's locked rules in {}/{name} back. To change one, offer a change: wenlan team rules offer --space \"B1 test project\" FILE",
+                    f.repo.display()
+                ))),
+                "{report:?}"
+            );
+        }
+        assert!(
+            !report
+                .blocked
+                .iter()
+                .any(|line| line.contains("shared-edits")),
+            "{report:?}"
+        );
+        assert!(rulesync_shared_answers::read(&f.setup.data)
+            .unwrap()
+            .waiting
+            .is_empty());
+        assert_eq!(f.pending_team_count(), 0);
+
+        // Both at once: the locked rule goes back now, the other edit waits.
+        let claude = f.repo.join("CLAUDE.local.md");
+        let both = delivered[0]
+            .replace("never push to main", "push when sure")
+            .replace("Use the approved checklist.", "Use my checklist.");
+        fs::write(&claude, &both).unwrap();
+        let report = f.run();
+        let now = fs::read_to_string(&claude).unwrap();
+        assert!(
+            now.contains("Use my checklist.") && now.contains(LOCKED_RULE),
+            "{now}"
+        );
+        assert!(!now.contains("push when sure"), "{now}");
+        assert!(report
+            .blocked
+            .iter()
+            .any(|line| line.contains("put the team's locked rules")));
+        assert!(report
+            .blocked
+            .iter()
+            .any(|line| line.contains("shared-edits")));
+        let answers = rulesync_shared_answers::read(&f.setup.data).unwrap();
+        let waiting = answers.waiting.values().next().expect("the waiting edit");
+        assert_eq!(
+            waiting.markdown,
+            format!("Use my checklist.\n\n## Never push to main\n{LOCKED_RULE}\n")
+        );
     }
 
     #[test]

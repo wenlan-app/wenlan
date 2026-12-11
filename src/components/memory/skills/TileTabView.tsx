@@ -15,7 +15,7 @@ import { DetailReadingFrame } from "../DetailLayout";
 import { HELD_SKILLS_KEY, INSTALLED_SKILLS_KEY, LOCAL_SKILLS_KEY, refusalText } from "./FindSkillsView";
 import { skillBodyText } from "./RulesNeedYou";
 import { AutoShareNotice, InstalledParts, KeepOnlyAction, localSkillsByName, localSkillTag, SkillTags, skillOrigin, toolNames, useInAllTools, usedNoteText, waitingReview, placed } from "./SkillsList";
-import { offerKey, offerRuleEntries, offersTouching, offerTouchLine, ReceivedStateLines, receivedRuleEntries, receivedUpdated, rulesStoreReadable, storeRuleEntries, teamRuleEntries, useReceivedTeamRules, useRulesOverview, useRulesStoreShown, useTeamRuleShare, rulePreview, sharedWithTeamText } from "./RulesStoreList";
+import { lockedLine, offerKey, offerRuleEntries, offersTouching, offerTouchLine, ReceivedStateLines, receivedRuleEntries, receivedUpdated, rulesStoreReadable, storeRuleEntries, teamRuleEntries, useReceivedTeamRules, useRulesOverview, useRulesStoreShown, useTeamRuleShare, rulePreview, sharedWithTeamText } from "./RulesStoreList";
 import { useOfferDecision } from "./TeamOfferTab";
 import { ReceivedEverywhereSwitch } from "./ReceivedEverywhereSwitch";
 import { targetDisplayName } from "./RulesToolsHeader";
@@ -320,9 +320,12 @@ export function RuleTabView({ tileKey, title, onBackToList, onTitle, onOpenTile 
     // The team's own rule: no edit, share or delete here. An Everywhere
     // rule's tab holds the one switch for that team's Everywhere rules.
     // "Last updated" shows here, in the tab, not on the tile.
-    const { team, everywhere, updatedAt } = entry.received;
+    // A locked rule says who locked it, why and when, and that it stays on
+    // and wins; it has no control to remove it (UX-RULE-SHARE-9).
+    const { team, everywhere, updatedAt, lock } = entry.received;
     const updated = receivedUpdated(t, i18n.resolvedLanguage, updatedAt);
-    return <TileFrame title={heading} notes={received && <ReceivedStateLines received={received} teams={new Set([team.url])} />}
+    const locked = lock && <p className="rules-received-line">{lockedLine(t, i18n.resolvedLanguage, team.team?.trim() || t("rulesSetup.store.teamReceived.theTeam"), lock, everywhere)}</p>;
+    return <TileFrame title={heading} notes={<>{received && <ReceivedStateLines received={received} teams={new Set([team.url])} />}{locked}</>}
       chips={<><span className="skills-tile-tag" data-team>{entry.tag}</span>{[...entry.moreTags ?? [], ...updated ? [updated] : []].map((tag) => <span key={tag} className="skills-tile-tag">{tag}</span>)}</>}
       actions={everywhere ? <ReceivedEverywhereSwitch team={team} received={received} /> : undefined}>
       <TileMarkdown text={entry.body} />

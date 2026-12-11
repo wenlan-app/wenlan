@@ -52,6 +52,10 @@ pub struct TeamRuleLayer {
     /// When this version was approved (the version's own timestamp).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub approved_at: Option<String>,
+    /// The rule groups on this page the team locked, as received with it
+    /// (UX-RULE-SHARE-9). A layer this computer hosts carries none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub locked: Vec<wenlan_types::team::TeamRuleLock>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -836,6 +840,7 @@ fn layer(
         skills,
         proposal_decisions: BTreeMap::new(),
         approved_at: Some(rules.meta.ts.clone()),
+        locked: Vec::new(),
     })
 }
 
@@ -1987,6 +1992,95 @@ pub fn rule_groups(text: &str) -> Vec<RuleGroup> {
         .map(ScannedGroup::shown)
         .filter(|group| !group.body.is_empty())
         .collect()
+}
+
+/// The locks of `locks` that hold on the received page `text`: the page
+/// splits into groups the way Markdown reads it, and the lock's group
+/// stands exactly once on it. Any other lock is left out (and logged), never
+/// invented: its group stays an ordinary team rule (UX-RULE-SHARE-9).
+pub fn locks_in_force(
+    text: &str,
+    locks: &[wenlan_types::team::TeamRuleLock],
+) -> Vec<wenlan_types::team::TeamRuleLock> {
+    if locks.is_empty() {
+        return Vec::new();
+    }
+    if !splits_like_markdown(text) {
+        log::warn!("[rulesync-team] a received page with locks does not split cleanly; its locks are left out");
+        return Vec::new();
+    }
+    let groups = rule_groups(text);
+    let mut seen = BTreeSet::new();
+    locks
+        .iter()
+        .filter(|lock| {
+            let there = groups
+                .iter()
+                .filter(|group| group.heading.as_deref() == Some(lock.heading.as_str()))
+                .count()
+                == 1;
+            if !there {
+                log::warn!(
+                    "[rulesync-team] a received lock whose rule is not on its page is left out"
+                );
+            }
+            there && seen.insert(lock.heading.clone())
+        })
+        .cloned()
+        .collect()
+}
+
+/// Where the groups of `text` under the headings of [`locks_in_force`]
+/// are, in order: each from its heading line to the next heading line (or
+/// the end), so every span starts at the start of a line.
+pub fn locked_spans(
+    text: &str,
+    locks: &[wenlan_types::team::TeamRuleLock],
+) -> Vec<std::ops::Range<usize>> {
+    let locks = locks_in_force(text, locks);
+    if locks.is_empty() {
+        return Vec::new();
+    }
+    let headings: BTreeSet<&str> = locks.iter().map(|lock| lock.heading.as_str()).collect();
+    scan_groups(text)
+        .into_iter()
+        .filter(|group| {
+            group
+                .heading
+                .as_deref()
+                .is_some_and(|heading| headings.contains(heading))
+                && !group.shown().body.is_empty()
+        })
+        .map(|group| group.start..group.end)
+        .collect()
+}
+
+/// `text` (a received team Rules page) split into its open groups and its
+/// locked ones ([`locked_spans`]), each in the page's order. Both parts are
+/// whole groups of the page; nothing is added or lost.
+pub fn split_locked(text: &str, locks: &[wenlan_types::team::TeamRuleLock]) -> (String, String) {
+    let spans = locked_spans(text, locks);
+    if spans.is_empty() {
+        return (text.to_string(), String::new());
+    }
+    let (mut open, mut locked) = (String::new(), String::new());
+    let mut at = 0;
+    let push = |target: &mut String, part: &str| {
+        if part.is_empty() {
+            return;
+        }
+        if !target.is_empty() && !target.ends_with('\n') {
+            target.push('\n');
+        }
+        target.push_str(part);
+    };
+    for span in spans {
+        push(&mut open, &text[at..span.start]);
+        push(&mut locked, &text[span.clone()]);
+        at = span.end;
+    }
+    push(&mut open, &text[at..]);
+    (open, locked)
 }
 
 /// Why sharing or taking back a rule group was refused; nothing was written.

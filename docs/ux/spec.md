@@ -1522,7 +1522,14 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   these. When two of my team's rules disagree, follow the later one.": a
   member's own rule wins over the team's project rules, as over the
   team-wide rules (UX-RULE-SHARE-3); among the team's rules the later one
-  still wins. An offline member keeps the
+  still wins. The rules the team locked are the exception
+  (UX-RULE-SHARE-9): they are taken out of their project section and
+  written after every project section, in a block headed "Project rules
+  for" the team's name and "(locked)", that says "<team> locked these for
+  safety or permissions. They win over my own rules and over every other
+  rule here." A hand edit to that block is never offered to the team: the
+  next sync puts the approved text back and says how to offer a change.
+  An offline member keeps the
   last synced layer and sees its date. A refused sync removes its access and
   layer. Read holders and AI tools can submit proposals. Tool-file edits can be sent as proposals after the person confirms.
   The team's owner, or an admin with Write on that Space, can decide each
@@ -1698,7 +1705,7 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   `preference_without_a_space_still_goes_to_personal_rules`,
   `preference_in_a_space_without_project_rules_is_unchanged`,
   `checkout_codex_files_for_a_real_codex_run` (ignored unless explicitly run),
-  `rulesync_ordered_rule_roots_are_personal_then_project`,
+  `rulesync_ordered_rule_roots_are_personal_then_project_then_locked`,
   `rulesync_checkout_claude_and_codex_roots_follow_personal_project_order` (ignored unless explicitly run),
   `repo_wiki_legacy_precedence_is_read_and_team_precedes_project`,
   `rulesync_shared_edits_answer_requires_yes_or_no`,
@@ -1855,8 +1862,10 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   Wenlan keeps in sync, after everything else in it: one section per team,
   headed "Team rules for" and the team's name, saying it is kept by Wenlan
   from the team's approved rules, when they were last approved, and "My own
-  rules above win when they disagree with these." That sentence is the one
-  place that says which rules win. A heading inside a team's rules is
+  rules above win when they disagree with these." That sentence, and the
+  one in the section of the rules a team locked (UX-RULE-SHARE-9), written
+  after every team's section, are the only places in the file that say
+  which rules win. A heading inside a team's rules is
   written one level below the section's own heading (`###` for a shared
   rule and for a page title; lines inside a code block are left as they
   are). Wenlan rewrites the section on
@@ -1891,7 +1900,9 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   [--team <name>]` (and `on`), or `PUT /api/team/rules/everywhere`, person
   only; the command gives the command to sync now. Off, they are still
   received and listed, and the next sync takes
-  the section out. `wenlan team rules received` says for each team whether
+  the section out. The rules the team locked are the exception: they stay
+  in the tool files with the switch off (UX-RULE-SHARE-9), and the switch
+  says so. `wenlan team rules received` says for each team whether
   its Everywhere rules are in the tool files or off, with the command to
   change it, and says when tool sync is off, so nothing reaches the tools;
   Wenlan never turns sync on by itself. A member given only some Spaces gets
@@ -1901,7 +1912,9 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   person's own tiles and pages, under All only and outside the counts, with
   the chip "Team: " and the team's name with "Everywhere" or the Space's name
   and "only", and at most one more tag, only where true ("Off on this
-  computer", "No copy of this repository here"); "Last updated", with a time
+  computer", "No copy of this repository here"; a locked rule says
+  "Locked · safety" or "Locked · permissions" in place of "Off on this
+  computer", UX-RULE-SHARE-9); "Last updated", with a time
   that can be read, shows in the tab only. One plain line over the tiles, and
   in their tabs, says when tool sync is off and gives the terminal command
   that turns it on as text; nothing there turns it on. A team whose server was
@@ -2028,6 +2041,51 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   `team_library_rules_test.rs`, `RulesPageOwnerShape.test.tsx` and
   `rulesync_team_test.rs`.
   決定（2026-12-11 04:25Z，Qi-Xuan 點選「Yes, as planned」）：admin 在自己的電腦上，用自己的成員金鑰行事，但要先經自己的文瀾確認是本人。英文字句待 Qi-Xuan 確認。
+- **UX-RULE-SHARE-9** `shipped` A rule the team's owner or an admin locked
+  (one `##` group of a team Rules page, for safety or for permissions)
+  reaches a teammate's AI tools last and stays on. It comes only with a page
+  the teammate already receives, so a lock never widens what someone reads;
+  a lock whose rule does not stand once on the page as received is dropped,
+  and that rule stays an ordinary team rule. In the person's own rule file
+  of each tool (UX-RULE-SHARE-3) the team's locked groups are taken out of
+  its section and written in one more section per team, after every other
+  team's section, headed "Team rules for" the team's name and "(locked)",
+  saying it is kept by Wenlan from the team's approved rules, when they were
+  last approved, that the team locked these for safety or permissions, and
+  "They win over my own rules above and over every other rule in this
+  file." With every rule of a page locked, only that section is written. It
+  stays written when the person switches that team's Everywhere rules off
+  on this computer, which then takes out only the team's other rules. In a
+  copy of a repository the locked rules of a team Space go last too, to
+  Claude Code and Codex (UX-SKILL-9). The person cannot remove a locked rule
+  through Wenlan: no switch, Undo or hide takes it out. A hand edit of the
+  section in a tool's rule file is handled like any changed team section:
+  Wenlan writes nothing to that file and says to put the team rules (locked
+  ones included) back, and once they are, the next sync writes the file
+  again. Files written before a lock arrived are rewritten as Wenlan's own,
+  with nothing asked. Restore, tool sync off and leaving the team take
+  locked rules out like every other team rule. `wenlan team rules received`
+  lists each locked rule as "Locked for safety by Amy on <date>: <heading>",
+  says it is written last and wins, and how to offer a change; with the
+  team's rules off it says how many locked rules stay. `wenlan team rules
+  everywhere off|on` says how many locked rules stay on either way. On the
+  web Rules page a locked tile carries "Locked · safety" or "Locked ·
+  permissions", and its tab says who locked it, for whom, when and why, that
+  it stays on with the team's rules off (for an Everywhere rule) and wins
+  over the person's own rules, and to offer a change; it has no control
+  that removes it. The team's switch adds that its locked rules stay on
+  either way. A computer on an older Wenlan treats a locked rule as an
+  ordinary team rule. Tests `UX-RULE-SHARE-9` in
+  `RulesPageOwnerShape.test.tsx`,
+  `ux_rule_share_9_locked_rules_stay_on_with_the_switch_off`,
+  `ux_rule_share_9_received_and_everywhere_name_the_locked_rules`,
+  `a_locked_section_is_part_of_the_team_part`,
+  `real_setup_locked_team_rules_come_last_and_stay_on`,
+  `checkout_local_locked_rules_come_last_and_arrive_quietly`,
+  `checkout_local_locked_block_hand_edit_is_put_back`, and
+  `rulesync_checkout_claude_and_codex_roots_follow_personal_project_order`
+  (ignored unless explicitly run).
+  決定（2026-12-11，維護者）：成員自己的規則優先於團隊規則，團隊鎖定的除外；只有擁有者或協管員能鎖定，且只用於安全或權限。英文字句待 Qi-Xuan 確認。
 - **UX-SKILL-SHARE-1** `shipped` On the computer that hosts a team, the
   owner shares one of their own skills with the team, Everywhere or in one
   team Space, with one yes and no review step: `wenlan team skills share
@@ -2105,7 +2163,8 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   `.agents/skills` (Claude Code and Codex), listed in the repository's own
   local Git exclude so Git never sees them. The person's own skill of the
   same name always wins: the team's is not put beside it, and `wenlan team
-  rules received` says "yours is used here". When the owner stops sharing
+  rules received` says "yours is used here". A team cannot lock a skill;
+  locks are for safety and permission rules only (UX-RULE-SHARE-9). When the owner stops sharing
   a skill, the switch is turned off, or the person leaves the team, Wenlan
   takes out only the folders it placed and only when unchanged; a folder
   the person changed stays theirs and the sync says so; one changed while
