@@ -5032,25 +5032,10 @@ pub async fn get_space_brief(
     Ok(space_brief_view(brief, plain))
 }
 
-/// The first sentence of an item an AI wrote, cut short, until the night
-/// writes its plain line.
+/// The first sentence of an item an AI wrote, cleaned of ids and cut short,
+/// until the night writes its plain line. The page shows it as given.
 fn first_sentence(text: &str) -> String {
-    const MAX: usize = 80;
-    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    let end = text
-        .char_indices()
-        .find(|(i, c)| {
-            matches!(c, '。' | '！' | '？')
-                || (matches!(c, '.' | '!' | '?') && text[i + c.len_utf8()..].starts_with(' '))
-        })
-        .map(|(i, c)| i + c.len_utf8())
-        .unwrap_or(text.len());
-    let sentence = text[..end].trim();
-    if sentence.chars().count() <= MAX {
-        sentence.to_string()
-    } else {
-        format!("{}…", sentence.chars().take(MAX).collect::<String>())
-    }
+    wenlan_core::brief_text::plain_fallback(text, 80)
 }
 
 fn space_brief_view(brief: Brief, plain: BriefPlainView) -> Option<SpaceBriefView> {
@@ -5059,7 +5044,11 @@ fn space_brief_view(brief: Brief, plain: BriefPlainView) -> Option<SpaceBriefVie
     let summary = plain
         .summary
         .filter(|s| !s.trim().is_empty())
-        .or_else(|| Some(brief.last_session_summary.trim().to_string()))
+        .or_else(|| {
+            Some(wenlan_core::brief_text::clean(
+                brief.last_session_summary.trim(),
+            ))
+        })
         .filter(|s| !s.is_empty());
     let mut active: Vec<_> = brief.active.into_iter().collect();
     active.sort_by(|a, b| b.added_at.cmp(&a.added_at).then_with(|| a.id.cmp(&b.id)));
@@ -9515,7 +9504,7 @@ mod working_on_tests {
             }
         );
         let raw = space_brief_view(b, BriefPlainView::default()).unwrap();
-        assert_eq!(raw.summary.as_deref(), Some("Trust fixes merged (#1236)."));
+        assert_eq!(raw.summary.as_deref(), Some("Trust fixes merged."));
         assert!(raw.active.iter().all(|line| line.raw));
 
         // The daemon's cleaned words win over the local cut for an item without a plain line.
