@@ -692,6 +692,12 @@ fn distill_response_generated(response: &serde_json::Value) -> bool {
             .unwrap_or(false)
 }
 
+/// True only when more stale pages exist than the capped list returned, so a
+/// list that is exactly full (10 of 10) is not reported as cut short.
+fn stale_list_truncated(total: usize, listed: usize) -> bool {
+    total > listed
+}
+
 async fn handle_distill_inner(
     State(state): State<Arc<RwLock<ServerState>>>,
     view: crate::truth_guard::TruthView,
@@ -943,11 +949,20 @@ async fn handle_distill_inner(
         .await
         .map_err(|e| ServerError::Internal(e.to_string()))?;
 
-    // 10 is the LIMIT inside list_stale_pages_scoped. Surface a hint so the
-    // skill can tell the user to re-run instead of silently dropping rows.
-    // Read PRE-filter on purpose: the flag means "the query hit its cap", not
-    // "you were shown ten", so the adapter below must not move it.
-    let stale_truncated = stale_pages_list.len() == 10;
+    // The list is capped (STALE_PAGES_LIST_CAP) inside list_stale_pages_scoped; the true total
+    // comes from a COUNT under the same scope. `stale_truncated` is set only
+    // when more exist than were listed (a full list is not truncated). Read
+    // PRE-filter on purpose: the adapter below must not move either number.
+    let stale_total = db
+        .count_stale_pages_scoped(
+            "source_updated",
+            stale_entity_filter.as_deref(),
+            stale_space_filter.as_deref(),
+        )
+        .await
+        .map_err(|e| ServerError::Internal(e.to_string()))?
+        .max(stale_pages_list.len());
+    let stale_truncated = stale_list_truncated(stale_total, stale_pages_list.len());
 
     // The payload quotes page prose -- title, summary, and `stale_reason`, which
     // names why the page changed -- and hands out `source_memory_ids` on top, so
@@ -1028,6 +1043,7 @@ async fn handle_distill_inner(
         "pending": filtered_pending,
         "stale_pages": stale_pages_payload,
         "stale_truncated": stale_truncated,
+        "stale_total": stale_total,
         "orphan_topics": orphan_topics,
         "clusters_found": result.pending.len(),
     });
@@ -1966,7 +1982,14 @@ mod chat_context_tests {
 
 #[cfg(test)]
 mod distill_request_tests {
-    use super::DistillRequest;
+    use super::{stale_list_truncated, DistillRequest};
+
+    #[test]
+    fn stale_list_is_truncated_only_when_more_exist_than_listed() {
+        assert!(!stale_list_truncated(10, 10), "exactly 10 is not cut short");
+        assert!(!stale_list_truncated(3, 3));
+        assert!(stale_list_truncated(49, 10));
+    }
 
     #[test]
     fn distill_request_deserializes_force() {

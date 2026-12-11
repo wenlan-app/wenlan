@@ -100,6 +100,16 @@ impl SpaceFacts {
             .map(|shared| shared.contains_key(space))
     }
 
+    /// Every folder the person tied to a Space: repository bindings and
+    /// `spaces.toml` mappings.
+    pub fn known_folders(&self) -> Vec<PathBuf> {
+        self.bindings
+            .iter()
+            .map(|(folder, _)| folder.clone())
+            .chain(self.folder_mappings().into_iter().map(|(folder, _)| folder))
+            .collect()
+    }
+
     /// Every `spaces.toml` folder mapping, in the order defined: the folders
     /// that pick a Space before a repository's name does.
     pub fn folder_mappings(&self) -> Vec<(PathBuf, String)> {
@@ -222,6 +232,51 @@ impl MemoryDB {
         })
         .await
         .unwrap_or(false)
+    }
+
+    /// Resolve a tool memory's working folder without falling back to a default.
+    pub async fn derived_folder_space(&self, facts: &SpaceFacts, cwd: &Path) -> Option<String> {
+        let facts_copy = facts.clone();
+        let path = cwd.to_path_buf();
+        let candidates = tokio::task::spawn_blocking(move || {
+            let root = crate::conversation_intake::repo_root_of(&path.to_string_lossy());
+            let binding = root.as_ref().and_then(|root| {
+                facts_copy
+                    .bindings
+                    .iter()
+                    .find(|(bound, _)| same_path(bound, Path::new(root)))
+                    .map(|(_, name)| name.clone())
+            });
+            let hint = wenlan_types::folder_space::folder_space_hint(
+                &path,
+                facts_copy.spaces_file.as_deref(),
+                facts_copy.home.as_deref(),
+            );
+            [
+                (binding, false),
+                (hint.mapped, true),
+                (hint.repository, false),
+            ]
+        })
+        .await
+        .ok()?;
+        for (name, mapping) in candidates {
+            let Some(name) = name else { continue };
+            match self.get_space_without_private_counts(&name).await {
+                Ok(Some(space)) => {
+                    return self
+                        .space_allowed(facts, &space.name, cwd.to_str())
+                        .await
+                        .then_some(space.name);
+                }
+                // The person's own mapping wins over a repository's name
+                // (`SpaceFacts::backs`): a mapping to a Space that is gone
+                // picks nothing rather than a Space it did not name.
+                _ if mapping => return None,
+                _ => {}
+            }
+        }
+        None
     }
 
     /// The Space of a new memory a night keeps from a conversation (a point,

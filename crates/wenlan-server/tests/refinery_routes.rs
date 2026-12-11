@@ -126,7 +126,7 @@ async fn list_queue_returns_only_awaiting_review() {
 
     let req = Request::builder()
         .method(Method::GET)
-        .uri("/api/refinery/queue")
+        .uri("/api/refinery/queue?include_found=true")
         .body(Body::empty())
         .unwrap();
     let resp = app.oneshot(req).await.unwrap();
@@ -135,6 +135,38 @@ async fn list_queue_returns_only_awaiting_review() {
     let body = read_body_json(resp).await;
     let proposals = body["proposals"].as_array().unwrap();
     assert_eq!(proposals.len(), 2, "dismissed proposal must not appear");
+}
+
+/// Housekeeping Wenlan found (duplicate merges, new terms, source repair) is
+/// not a decision: the default queue leaves it out, `include_found` and an
+/// explicit `action` list it, and a real decision stays in every listing.
+#[tokio::test]
+async fn list_queue_leaves_housekeeping_out_by_default() {
+    let (app, _tmp, db) = test_app().await;
+    seed_awaiting(&db, "hk_merge", "entity_merge", None, 0.86).await;
+    seed_awaiting(&db, "hk_vocab", "vocab_promote", None, 0.9).await;
+    seed_awaiting(&db, "hk_cross", "cross_space_discovery", None, 0.8).await;
+    seed_awaiting(&db, "real_page", "page_merge", None, 0.9).await;
+
+    let count = |uri: &'static str| {
+        let app = app.clone();
+        async move {
+            let req = Request::builder()
+                .method(Method::GET)
+                .uri(uri)
+                .body(Body::empty())
+                .unwrap();
+            let resp = app.oneshot(req).await.unwrap();
+            assert_eq!(resp.status(), StatusCode::OK);
+            read_body_json(resp).await["proposals"]
+                .as_array()
+                .unwrap()
+                .len()
+        }
+    };
+    assert_eq!(count("/api/refinery/queue").await, 1);
+    assert_eq!(count("/api/refinery/queue?include_found=true").await, 4);
+    assert_eq!(count("/api/refinery/queue?action=entity_merge").await, 1);
 }
 
 #[tokio::test]
@@ -166,7 +198,7 @@ async fn list_queue_decodes_typed_payload() {
 
     let req = Request::builder()
         .method(Method::GET)
-        .uri("/api/refinery/queue")
+        .uri("/api/refinery/queue?include_found=true")
         .body(Body::empty())
         .unwrap();
     let resp = app.oneshot(req).await.unwrap();

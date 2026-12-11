@@ -1336,6 +1336,8 @@ pub struct PageDraftResponse {
 #[derive(Debug, Serialize, Deserialize)]
 pub struct MemoryDetailResponse {
     pub memory: Option<MemoryItem>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub also_from: Vec<String>,
 }
 
 /// Detailed chunk-level view of a stored memory, returned by `/api/chunks/{source_id}`.
@@ -1812,6 +1814,26 @@ pub enum ProposalAction {
     Unknown,
 }
 
+/// Whether a queue action is the person's own decision. Everything else
+/// Wenlan finds (fuzzy duplicate merges, new vocabulary terms, entity and
+/// memory-duplicate suggestions, cross-space links, source repair) is found,
+/// not applied: no decision, no safe Undo today. The one rule behind the
+/// daemon's review queue, Activity's "ready for review" and the AI-tool
+/// listing. (A Source repair review a pending repair is bound to is a decision
+/// too; the daemon adds it, as only it can see the repair store.) The app's
+/// `reviewDisposition.ts` pins its own copy of this list to this one.
+pub fn is_review_decision(action: &str) -> bool {
+    matches!(
+        action,
+        "detect_contradiction"
+            | "relation_conflict"
+            | "page_merge"
+            | "page_keep_or_archive"
+            | "source_classification"
+            | "research_dispute"
+    )
+}
+
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum RefinementCardAction {
@@ -1862,6 +1884,12 @@ pub enum RefinementPayload {
     PageMerge {
         left_page_id: String,
         right_page_id: String,
+        /// Page names, added by the daemon when the queue is listed so a card
+        /// can name its pages without fetching each one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        left_title: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        right_title: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         similarity: Option<f64>,
         source_overlap: usize,
@@ -1874,6 +1902,9 @@ pub enum RefinementPayload {
     },
     PageKeepOrArchive {
         page_id: String,
+        /// Page name, added by the daemon when the queue is listed.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        page_title: Option<String>,
         source_count: usize,
         allowed_actions: Vec<RefinementCardAction>,
     },
@@ -2039,6 +2070,7 @@ mod refinement_wire_tests {
         match parsed {
             RefinementPayload::PageKeepOrArchive {
                 ref page_id,
+                page_title: _,
                 source_count,
                 ref allowed_actions,
             } => {

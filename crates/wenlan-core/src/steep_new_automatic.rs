@@ -170,6 +170,19 @@ struct SetAsideEntry {
     items: Vec<SetAsideKey>,
     #[serde(default)]
     set_aside_at: i64,
+    /// True for a group migrated from the first record. Stores written before
+    /// this marker existed carry none, but their migrated groups kept an empty
+    /// name (the only way a group is stored unnamed), so
+    /// [`SetAsideEntry::is_from_before`] reads that too.
+    #[serde(default)]
+    from_before: bool,
+}
+
+impl SetAsideEntry {
+    fn is_from_before(&self) -> bool {
+        self.from_before
+            || (self.name.trim().is_empty() && self.reason == SteepSetAsideReason::Other)
+    }
 }
 
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
@@ -211,6 +224,7 @@ fn migrate_legacy(raw: &str, now: i64) -> SetAsideRecord {
                     last_modified: at.parse().ok()?,
                 }],
                 set_aside_at: now,
+                from_before: true,
             })
         })
         .filter(|entry| !entry.items[0].item_id.is_empty())
@@ -258,6 +272,7 @@ async fn remember_failed(
         reason,
         items: keys,
         set_aside_at: chrono::Utc::now().timestamp(),
+        from_before: false,
     });
     store_set_aside(db, &record).await
 }
@@ -290,16 +305,20 @@ pub async fn set_aside_groups(
                 })
                 .collect();
             let first = items.first()?;
-            let name = if entry.name.is_empty() {
-                first.title.clone()
-            } else {
-                entry.name.clone()
-            };
+            // A person-facing name carries no change numbers or branch names.
+            let mut name = crate::brief_text::clean(&entry.name);
+            if name.is_empty() {
+                name = crate::brief_text::clean(&first.title);
+            }
+            if name.is_empty() {
+                name = first.title.clone();
+            }
             Some(SteepSetAsideGroup {
                 name,
                 reason: entry.reason,
                 items,
                 set_aside_at: entry.set_aside_at,
+                from_before: entry.is_from_before(),
             })
         })
         .collect();

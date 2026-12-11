@@ -15,7 +15,7 @@ use crate::WenlanError;
 /// Where following is recorded while it is on. Unset, nothing is followed.
 const FOLLOW_KEY: &str = "ai_memory_import_v1";
 /// The ledger's source id in `source_sync_state`.
-const LEDGER: &str = "ai-memory";
+pub(super) const LEDGER: &str = "ai-memory";
 
 fn db_err(context: &str) -> impl Fn(libsql::Error) -> WenlanError + '_ {
     move |e| WenlanError::VectorDb(format!("{context}: {e}"))
@@ -26,6 +26,8 @@ fn db_err(context: &str) -> impl Fn(libsql::Error) -> WenlanError + '_ {
 pub struct AiMemoryImport {
     /// When the person turned it on.
     pub at: i64,
+    #[serde(default)]
+    pub version: u32,
     /// When the tools' memory was last read, and what that pass did.
     #[serde(default)]
     pub last_at: i64,
@@ -50,8 +52,17 @@ pub enum Decided {
     NotKnowledge,
     /// Wenlan already held it.
     Already,
+    Same {
+        id: String,
+    },
+    Echo {
+        id: String,
+    },
     /// Disagreed with what Wenlan holds, or could not be told apart.
-    Conflict,
+    Conflict {
+        #[serde(default)]
+        held: Option<String>,
+    },
     /// Kept, but Wenlan's own checks refused to store it (too short to be
     /// a memory, for one).
     Refused,
@@ -79,7 +90,63 @@ struct Stored {
     g: bool,
 }
 
+pub(super) fn conflict_ledger_value(file: &str, source_id: &str) -> Result<String, WenlanError> {
+    serde_json::to_string(&Stored {
+        f: file.to_string(),
+        d: Decided::Conflict {
+            held: Some(source_id.to_string()),
+        },
+        g: false,
+    })
+    .map_err(|e| WenlanError::Generic(format!("ai memory ledger: {e}")))
+}
+
 impl MemoryDB {
+    pub async fn record_served(
+        &self,
+        ids: &[String],
+        tool: &str,
+        session: Option<&str>,
+        at: i64,
+    ) -> Result<(), WenlanError> {
+        if ids.is_empty() || tool == "unknown" {
+            return Ok(());
+        }
+        let conn = self.conn.lock().await;
+        let tx = conn.transaction().await.map_err(db_err("served begin"))?;
+        tx.execute(
+            "DELETE FROM served_points WHERE at < ?1",
+            libsql::params![at - 90 * 86400 * 1000],
+        )
+        .await
+        .map_err(db_err("served prune"))?;
+        for id in ids {
+            tx.execute(
+                "INSERT INTO served_points (source_id, tool, session, at) VALUES (?1, ?2, ?3, ?4)",
+                libsql::params![id.as_str(), tool, session, at],
+            )
+            .await
+            .map_err(db_err("served insert"))?;
+        }
+        tx.commit().await.map_err(db_err("served commit"))?;
+        Ok(())
+    }
+
+    pub async fn served_before(
+        &self,
+        id: &str,
+        tool: &str,
+        before: i64,
+    ) -> Result<bool, WenlanError> {
+        let conn = self.conn.lock().await;
+        let mut rows = conn.query("SELECT 1 FROM served_points WHERE source_id = ?1 AND tool = ?2 AND at < ?3 LIMIT 1", libsql::params![id, tool, before]).await.map_err(db_err("served lookup"))?;
+        Ok(rows
+            .next()
+            .await
+            .map_err(db_err("served lookup row"))?
+            .is_some())
+    }
+
     /// Following, if the person turned it on.
     pub async fn ai_memory_import(&self) -> Result<Option<AiMemoryImport>, WenlanError> {
         Ok(self
@@ -93,6 +160,23 @@ impl MemoryDB {
         let value = serde_json::to_string(pass)
             .map_err(|e| WenlanError::Generic(format!("ai memory import record: {e}")))?;
         self.set_app_metadata(FOLLOW_KEY, &value).await
+    }
+
+    /// Whether the ledger contains any row, including rows this version cannot parse.
+    pub async fn ai_memory_ledger_nonempty(&self) -> Result<bool, WenlanError> {
+        let conn = self.conn.lock().await;
+        let mut rows = conn
+            .query(
+                "SELECT 1 FROM source_sync_state WHERE source_id = ?1 LIMIT 1",
+                libsql::params![LEDGER],
+            )
+            .await
+            .map_err(db_err("ai memory ledger presence"))?;
+        Ok(rows
+            .next()
+            .await
+            .map_err(db_err("ai memory ledger presence row"))?
+            .is_some())
     }
 
     /// Every memory decided so far.
@@ -120,6 +204,45 @@ impl MemoryDB {
             }
         }
         Ok(out)
+    }
+
+    /// Every tool that reported this point, in name order: its first author and
+    /// each tool whose own note matched it. Empty when no other tool matched it,
+    /// so a point only ever written once shows no source list.
+    pub async fn ai_memory_also_from(&self, id: &str) -> Result<Vec<String>, WenlanError> {
+        let matched: Vec<String> = self
+            .ai_memory_ledger()
+            .await?
+            .into_iter()
+            .filter(|row| matches!(&row.decided, Decided::Same { id: same } if same == id))
+            .filter_map(|row| crate::ai_memory_import::key_tool(&row.key))
+            .map(|tool| tool.as_str().to_string())
+            .collect();
+        if matched.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut tools = matched;
+        let mut author = None;
+        let conn = self.conn.lock().await;
+        let mut rows = conn.query("SELECT source_agent FROM memories WHERE source = 'memory' AND source_id = ?1 AND chunk_index = 0", libsql::params![id]).await.map_err(db_err("ai memory origin"))?;
+        if let Some(row) = rows.next().await.map_err(db_err("ai memory origin row"))? {
+            if let Ok(Some(agent)) = row.get::<Option<String>>(0) {
+                // A point this pass wrote names its tool as `<tool>-memory`.
+                let agent = agent.strip_suffix("-memory").unwrap_or(&agent).to_string();
+                if !agent.is_empty() {
+                    author = Some(agent.clone());
+                    tools.push(agent);
+                }
+            }
+        }
+        tools.sort();
+        tools.dedup();
+        // The author's own note matching its own point is not a second
+        // source.
+        if tools.len() < 2 && author.is_some() {
+            return Ok(Vec::new());
+        }
+        Ok(tools)
     }
 
     /// Note what became of one memory.
@@ -168,9 +291,13 @@ impl MemoryDB {
         let Some(pass) = self.ai_memory_import().await? else {
             return Ok(None);
         };
-        let points: Vec<(String, String)> = self
-            .ai_memory_ledger()
-            .await?
+        let ledger = self.ai_memory_ledger().await?;
+        for row in &ledger {
+            if let Decided::Conflict { held: Some(id) } = &row.decided {
+                self.release_hold(id).await?;
+            }
+        }
+        let points: Vec<(String, String)> = ledger
             .into_iter()
             .filter_map(|row| match row.decided {
                 Decided::Point { id, hash } => Some((id, hash)),

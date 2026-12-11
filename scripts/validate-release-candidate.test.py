@@ -469,6 +469,48 @@ class ValidateReleaseCandidateTests(unittest.TestCase):
         )
         self.assertTrue(trusted, reason)
 
+    def test_trusted_classifier_runs_the_full_matrix_while_base_main_is_not_green(self) -> None:
+        old, new = release_contents()
+        seen = []
+
+        def pending(api, repository, base_sha):
+            seen.append(base_sha)
+            raise RuntimeError("main CI run 7 is in_progress")
+
+        trusted, reason = CLASSIFIER.classify(
+            event_name="pull_request",
+            event=candidate_event(),
+            api=TrustedCandidateApi(old, new),
+            repository="wenlan-app/wenlan",
+            main_ci=pending,
+        )
+        self.assertFalse(trusted)
+        self.assertIn("complete matrix", reason)
+        self.assertIn("in_progress", reason)
+        self.assertEqual(seen, [candidate_event()["pull_request"]["base"]["sha"]])
+
+        trusted, reason = CLASSIFIER.classify(
+            event_name="pull_request",
+            event=candidate_event(),
+            api=TrustedCandidateApi(old, new),
+            repository="wenlan-app/wenlan",
+            main_ci=lambda api, repository, base_sha: None,
+        )
+        self.assertTrue(trusted, reason)
+
+    def test_classifier_main_checks_base_main_ci_without_waiting(self) -> None:
+        calls = []
+
+        class Promotion:
+            @staticmethod
+            def verify_main_ci(api, repository, sha, *, wait_seconds):
+                calls.append((repository, sha, wait_seconds))
+
+        with mock.patch.object(CLASSIFIER, "_load_promotion", return_value=Promotion):
+            CLASSIFIER.base_main_ci_succeeded(object(), "wenlan-app/wenlan", "a" * 40)
+        self.assertEqual(calls, [("wenlan-app/wenlan", "a" * 40, 0)])
+        self.assertTrue(hasattr(CLASSIFIER._load_promotion(), "verify_main_ci"))
+
     def test_trusted_classifier_rejects_same_name_fork_without_api_reads(self) -> None:
         event = candidate_event()
         event["pull_request"]["head"]["repo"]["fork"] = True

@@ -436,6 +436,7 @@ fn ux_chat_20_each_delivery_guard_leaves_it_to_wenlan() {
             delivered(&skill_md, None, ("0644", false)),
         ],
         blocked: Vec::new(),
+        blocked_own_copy: Vec::new(),
         cleared_overrides: Vec::new(),
     };
     let new = std::slice::from_ref(&new_md);

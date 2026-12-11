@@ -292,7 +292,7 @@
         {
           "from": [
             "```bash",
-            "npx -y wenlan@0.23.1 setup",
+            "npx -y wenlan@0.23.2 setup",
             "export PATH=\"$HOME/.wenlan/bin:$PATH\"",
             "```",
             "",
@@ -324,7 +324,7 @@
             "prints the status:",
             "",
             "```bash",
-            "npx -y wenlan@0.23.1 setup",
+            "npx -y wenlan@0.23.2 setup",
             "export PATH=\"$HOME/.wenlan/bin:$PATH\"",
             "```",
             "",
@@ -339,7 +339,7 @@
             "If absent, install and configure local memory:",
             "",
             "```bash",
-            "curl -fsSL https://raw.githubusercontent.com/wenlan-app/wenlan/v0.23.1/install.sh | bash",
+            "curl -fsSL https://raw.githubusercontent.com/wenlan-app/wenlan/v0.23.2/install.sh | bash",
             "export PATH=\"$HOME/.wenlan/bin:$PATH\"",
             "wenlan setup --basic",
             "wenlan background on",

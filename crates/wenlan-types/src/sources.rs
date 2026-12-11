@@ -335,6 +335,11 @@ pub struct Source {
     /// because a batch was still being prepared or that sync's batch was full.
     #[serde(default)]
     pub waiting_files: u64,
+    /// `directory` sources: the registered path is one file, not a folder.
+    /// Set when the source is added; the daemon re-derives it from the path
+    /// when listing, so sources added before this field existed read right.
+    #[serde(default)]
+    pub is_file: bool,
 }
 
 fn default_sync_status() -> SyncStatus {

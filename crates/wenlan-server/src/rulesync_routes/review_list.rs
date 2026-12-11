@@ -283,6 +283,21 @@ pub(super) async fn list(
         )),
         Err(_) => None,
     };
+    // A plain list line a tool added to its own rules file goes to every
+    // tool without a question (UX-SKILL-10); the list is read after it.
+    if on_disk(|| {
+        Ok(enabled()
+            && Setup::system().is_ok_and(|setup| super::rule_line_share::may_share(&setup)))
+    })
+    .await?
+    {
+        if let Ok(generated) =
+            super::personal_rules::tool_lines_within(&state, super::personal_rules::LIBRARY_WAIT)
+                .await
+        {
+            let _ = on_disk(move || Setup::system()?.share_added_rule_lines(&generated)).await;
+        }
+    }
     let (mut queue, home, skills, dismissed) = on_disk(|| {
         let setup = Setup::system()?;
         let mut queue = local_queue(&setup)?;
@@ -322,6 +337,7 @@ pub(super) async fn list(
                 queue.updated = super::skill_update::updated_lines(&manifest);
                 queue.sent = super::tool_change::sent_lines(&manifest);
                 queue.applied = super::personal_rules::applied::result_lines(&manifest);
+                queue.shared_lines = super::rule_line_share::listed(&setup, &manifest);
                 (manifest.master.skills, manifest.dismissed_skill_updates)
             })
             .unwrap_or_default();
@@ -387,6 +403,7 @@ pub(super) fn for_an_ai_tool(queue: &mut RulesReviewList) {
     queue.updated.clear();
     queue.sent.clear();
     queue.removed.clear();
+    queue.shared_lines.clear();
 }
 
 pub(super) fn local_queue(setup: &Setup) -> Result<RulesReviewList> {
@@ -471,6 +488,7 @@ pub(super) fn local_queue(setup: &Setup) -> Result<RulesReviewList> {
         items,
         review_tools: tools,
         updated: Vec::new(),
+        shared_lines: Vec::new(),
         sent: Vec::new(),
         applied: Vec::new(),
         removed: Vec::new(),
@@ -630,6 +648,12 @@ pub(super) async fn dismiss_update(
     Json(request): Json<DismissSkillUpdate>,
 ) -> Result<Json<()>, ServerError> {
     require_personal_rules_writer(&headers)?;
+    if super::rule_line_share::is_shared(&request.id) {
+        // Keep the rule, stop naming it: the notice goes, and with it Undo.
+        let id = request.id;
+        on_disk(move || Setup::system()?.dismiss_shared_rule_lines(&id)).await?;
+        return Ok(Json(()));
+    }
     let (offer, source) = existing_update_check()
         .await?
         .into_iter()
@@ -843,6 +867,7 @@ mod tests {
             from_web: false,
             twin: None,
             hold: None,
+            same_in: Vec::new(),
             base_changed: false,
             base_conflict: false,
         };

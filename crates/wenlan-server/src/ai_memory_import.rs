@@ -97,20 +97,41 @@ struct Kept {
     candidates: Vec<Candidate>,
 }
 
+/// The ledger shape this build writes: one row per fact, keyed by tool,
+/// project folder and text.
+const LEDGER_VERSION: u32 = 2;
+const OLD_LEDGER: &str = "Following was set up by an older Wenlan and has stopped reading your AI tools. Stop following, then start it again to read them afresh.";
+const NEWER_LEDGER: &str =
+    "AI memory following was set up by a newer Wenlan; update Wenlan to keep following";
+
 /// Turn following on. Does nothing when it is already on.
 pub async fn start(db: &MemoryDB) -> Result<(), String> {
-    if db
-        .ai_memory_import()
-        .await
-        .map_err(|e| e.to_string())?
-        .is_none()
+    match db.ai_memory_import().await.map_err(|e| e.to_string())? {
+        None => {
+            db.record_ai_memory_import(&AiMemoryImport {
+                at: chrono::Utc::now().timestamp(),
+                version: LEDGER_VERSION,
+                ..Default::default()
+            })
+            .await
+            .map_err(|e| e.to_string())?;
+        }
+        Some(record) => ensure_compatible(db, &record).await?,
+    }
+    Ok(())
+}
+
+async fn ensure_compatible(db: &MemoryDB, record: &AiMemoryImport) -> Result<(), String> {
+    if record.version > LEDGER_VERSION {
+        return Err(NEWER_LEDGER.into());
+    }
+    if record.version < LEDGER_VERSION
+        && db
+            .ai_memory_ledger_nonempty()
+            .await
+            .map_err(|e| e.to_string())?
     {
-        db.record_ai_memory_import(&AiMemoryImport {
-            at: chrono::Utc::now().timestamp(),
-            ..Default::default()
-        })
-        .await
-        .map_err(|e| e.to_string())?;
+        return Err(OLD_LEDGER.into());
     }
     Ok(())
 }
@@ -124,6 +145,19 @@ pub async fn follow(
     model: Option<&dyn LlmProvider>,
     writer: &dyn PointWriter,
     seen: Seen,
+) -> Result<AiMemoryImport, String> {
+    let facts = tokio::task::spawn_blocking(wenlan_core::db::derived_space::SpaceFacts::here)
+        .await
+        .map_err(|e| e.to_string())?;
+    follow_with_facts(db, model, writer, seen, &facts).await
+}
+
+async fn follow_with_facts(
+    db: &MemoryDB,
+    model: Option<&dyn LlmProvider>,
+    writer: &dyn PointWriter,
+    seen: Seen,
+    facts: &wenlan_core::db::derived_space::SpaceFacts,
 ) -> Result<AiMemoryImport, String> {
     static RUNNING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     struct Running;
@@ -151,6 +185,16 @@ pub async fn follow(
     let complete = seen.found.len() < gates::MAX_MEMORIES;
 
     let ledger = db.ai_memory_ledger().await.map_err(err)?;
+    if record.version > LEDGER_VERSION {
+        return Err(NEWER_LEDGER.into());
+    }
+    if record.version < LEDGER_VERSION {
+        if db.ai_memory_ledger_nonempty().await.map_err(err)? {
+            return Err(OLD_LEDGER.into());
+        }
+        record.version = LEDGER_VERSION;
+        db.record_ai_memory_import(&record).await.map_err(err)?;
+    }
     let known: HashSet<&str> = ledger.iter().map(|r| r.key.as_str()).collect();
     let mut found_keys = HashSet::new();
     let mut fresh = Vec::new();
@@ -185,7 +229,7 @@ pub async fn follow(
     // 1. Secrets and personal data: never sent to a model, never kept.
     let mut clean = Vec::new();
     for f in fresh {
-        if gates::looks_sensitive(&f.memory.text) {
+        if f.memory.sensitive || gates::looks_sensitive(&f.memory.text) {
             counts.sensitive += 1;
             settle(db, &f, Decided::Sensitive, &mut counts).await?;
         } else {
@@ -224,17 +268,23 @@ pub async fn follow(
     // is no new source, so a text that disagrees with Wenlan is a conflict to
     // tell that tool about, not a replacement of Wenlan's point.
     let mut spaces: HashMap<std::path::PathBuf, Option<String>> = HashMap::new();
+    let known = facts.known_folders();
     let mut kept = Vec::new();
     for (f, personal) in knowledge {
-        let space = match &f.memory.project_dir {
+        // Known folders stand in only when no conversation names one: when
+        // two folders are named, guessing could put a fact in the wrong Space.
+        let cwd = f.memory.cwd.clone().or_else(|| {
+            (f.memory.tool == MemoryTool::ClaudeCode && !f.memory.cwd_unclear)
+                .then_some(f.memory.project_dir.as_deref())
+                .flatten()
+                .and_then(|project| gates::claude_cwd_from_known(project, &known))
+        });
+        let space = match &cwd {
             _ if personal => None,
             Some(dir) => match spaces.get(dir) {
                 Some(space) => space.clone(),
                 None => {
-                    let space = db
-                        .space_for_transcript_folder(&dir.to_string_lossy())
-                        .await
-                        .map_err(err)?;
+                    let space = db.derived_folder_space(facts, dir).await;
                     spaces.insert(dir.clone(), space.clone());
                     space
                 }
@@ -244,7 +294,7 @@ pub async fn follow(
         let scope = match (&space, personal) {
             (_, true) => ReadScope::Uncategorized,
             (Some(space), false) => ReadScope::Space(space.clone()),
-            (None, false) => ReadScope::Global,
+            (None, false) => ReadScope::Uncategorized,
         };
         let candidates = candidates(db, &f.memory.text, &scope).await?;
         kept.push(Kept {
@@ -371,6 +421,9 @@ async fn decide_and_write(
     kept: Vec<Kept>,
     counts: &mut ImportCounts,
 ) -> Result<(), String> {
+    // Keep IDs written in this pass: the store's duplicate response does not
+    // carry an ID, and a ranked search cannot reliably recover it.
+    let mut written: HashMap<(Option<String>, String), String> = HashMap::new();
     for batch in kept.chunks(gates::MATCH_BATCH) {
         let items: Vec<MatchItem<'_>> = batch
             .iter()
@@ -385,6 +438,8 @@ async fn decide_and_write(
         };
         for (i, verdict) in gates::parse_match(&answer, &items).into_iter().enumerate() {
             let k = &batch[i];
+            let scope = if k.personal { None } else { k.space.clone() };
+            let written_key = (scope, k.fresh.memory.text.trim().to_string());
             let decided = match verdict {
                 Verdict::New => match store(db, writer, new_point(k)).await? {
                     Decided::Refused => {
@@ -393,21 +448,77 @@ async fn decide_and_write(
                     }
                     Decided::Already => {
                         counts.already += 1;
-                        Decided::Already
+                        written
+                            .get(&written_key)
+                            .map_or(Decided::Already, |id| Decided::Same { id: id.clone() })
                     }
                     decided => {
                         counts.added += 1;
+                        if let Decided::Point { id, .. } = &decided {
+                            written.insert(written_key, id.clone());
+                        }
                         decided
                     }
                 },
                 // Wenlan already holds it: nothing is added or changed.
-                Verdict::Same { .. } => {
+                Verdict::Same { with } => {
                     counts.already += 1;
-                    Decided::Already
+                    let candidate = &k.candidates[with];
+                    match candidate.kind {
+                        CandidateKind::Point => {
+                            let id = candidate.id.clone();
+                            if let Some(modified) = k.fresh.memory.modified {
+                                if db
+                                    .served_before(&id, k.fresh.memory.tool.as_str(), modified)
+                                    .await
+                                    .map_err(|e| e.to_string())?
+                                {
+                                    Decided::Echo { id }
+                                } else {
+                                    Decided::Same { id }
+                                }
+                            } else {
+                                Decided::Same { id }
+                            }
+                        }
+                        CandidateKind::Page | CandidateKind::Document => Decided::Already,
+                    }
                 }
                 Verdict::Conflict => {
                     counts.conflicts += 1;
-                    Decided::Conflict
+                    Decided::Conflict { held: None }
+                }
+                Verdict::ConflictWith { with } => {
+                    counts.conflicts += 1;
+                    let candidate = &k.candidates[with];
+                    let held = if candidate.kind == CandidateKind::Point {
+                        let tool = match k.fresh.memory.tool {
+                            MemoryTool::ClaudeCode => "Claude Code",
+                            MemoryTool::Codex => "Codex",
+                        };
+                        let reason = format!(
+                            "{} remembers it differently: {}",
+                            tool,
+                            k.fresh.memory.text.chars().take(200).collect::<String>()
+                        );
+                        match db
+                            .hold_ai_memory_conflict(
+                                &k.fresh.key,
+                                &k.fresh.memory.path.to_string_lossy(),
+                                &candidate.id,
+                                &reason,
+                                chrono::Utc::now().timestamp(),
+                            )
+                            .await
+                        {
+                            Ok(()) => continue,
+                            Err(wenlan_core::WenlanError::NotFound(_)) => None,
+                            Err(e) => return Err(e.to_string()),
+                        }
+                    } else {
+                        None
+                    };
+                    Decided::Conflict { held }
                 }
             };
             note(db, &k.fresh, decided).await?;
@@ -453,7 +564,11 @@ async fn candidates(
     // against it would count the copy as agreeing with an old decision.
     for point in crate::memory_routes::current_only(points) {
         out.push(Candidate {
-            kind: CandidateKind::Point,
+            kind: if point.source == "memory" {
+                CandidateKind::Point
+            } else {
+                CandidateKind::Document
+            },
             id: point.source_id,
             title: point.title,
             text: point.content,
@@ -470,7 +585,7 @@ fn new_point(kept: &Kept) -> StoreMemoryRequest {
         match &kept.space {
             _ if kept.personal => WriteSpaceTarget::Uncategorized,
             Some(space) => WriteSpaceTarget::Named(space.clone()),
-            None => WriteSpaceTarget::Inherit,
+            None => WriteSpaceTarget::Uncategorized,
         },
     )
 }
@@ -585,11 +700,18 @@ pub async fn handle_status(
         .await
         .map_err(crate::error::ServerError::ValidationError)?;
     let ready = crate::things_intake::models(&state).await.is_some();
+    let record = db.ai_memory_import().await?;
+    // A pass that cannot run fails in the background, so say so here too.
+    let problem = match &record {
+        Some(record) => ensure_compatible(&db, record).await.err(),
+        None => None,
+    };
     Ok(axum::Json(
         wenlan_types::ai_memory_import::AiMemoryImportStatus {
             found: tool_counts(&count_by_tool(&seen.found)),
             ready,
-            import: db.ai_memory_import().await?.as_ref().map(summary),
+            import: record.as_ref().map(summary),
+            problem,
         },
     ))
 }
@@ -644,6 +766,15 @@ pub async fn handle_undo(
 {
     require_person(&headers)?;
     let db = open_db(&state).await?;
+    if db
+        .ai_memory_import()
+        .await?
+        .is_some_and(|record| record.version > LEDGER_VERSION)
+    {
+        return Err(crate::error::ServerError::ValidationError(
+            NEWER_LEDGER.into(),
+        ));
+    }
     Ok(axum::Json(
         wenlan_types::ai_memory_import::AiMemoryImportUndo {
             undone: db.undo_ai_memory_import().await?.as_ref().map(summary),

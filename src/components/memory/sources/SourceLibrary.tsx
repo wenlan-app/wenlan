@@ -11,6 +11,7 @@ import { Funnel, Plus } from "@phosphor-icons/react";
 import { deleteFileChunks, listIndexedFiles, listRegisteredSources, removeSource, type IndexedFileInfo } from "../../../lib/tauri";
 import type { AssetLens } from "../../../lib/assetLens";
 import { getSourceAppFromUrl, getSourcePresentation, isNoteApp, isSourceApp, SOURCE_APP_NAMES, sourceAppSearchNames, type SourceApp } from "./sourcePresentation";
+import { foldNoteSections } from "./sourceFileKind";
 import { SourceTypeIcon } from "./SourceTypeIcon";
 import { SourceCollection, SourceCollectionToolbar, type SourceCollectionItem } from "./SourceCollection";
 import SourceContainer, { type SourceContainerLocation } from "./SourceContainer";
@@ -91,7 +92,7 @@ export default function SourceLibrary({ onAdd, onOpenDocument, state, onStateCha
   const folders = useMemo(() => (foldersQuery.data ?? []).filter(source => source.source_type !== "zotero")
     .filter((source) => !/(?:^|\/)\.wenlan\/sources$/.test(normalizedPath(source.path)))
     .sort((a, b) => pathName(a.path).localeCompare(pathName(b.path))), [foldersQuery.data]);
-  const documents = useMemo(() => (filesQuery.data ?? []).filter(isLibraryDocument)
+  const documents = useMemo(() => foldNoteSections(filesQuery.data ?? []).filter(isLibraryDocument)
     .sort((a, b) => a.title.localeCompare(b.title)), [filesQuery.data]);
   const needle = search.trim().toLocaleLowerCase();
   const appOf = (file: IndexedFileInfo) => getSourceAppFromUrl(file.url ?? file.source_id);
@@ -103,6 +104,8 @@ export default function SourceLibrary({ onAdd, onOpenDocument, state, onStateCha
   const visibleFolders = filter !== "all" && filter !== "folders" ? [] : folders.filter((source) =>
     `${pathName(source.path)} ${source.path}`.toLocaleLowerCase().includes(needle));
   const coveredDocuments = useMemo(() => new Set(documents.filter((file) => folders.some((source) => {
+    // A one-file source already is its file: the indexed copy is not listed again.
+    if (source.is_file) return file.source_id.toLocaleLowerCase().startsWith(`${source.id}::`.toLocaleLowerCase());
     const path = normalizedPath(documentPath(file));
     const root = normalizedPath(source.path);
     return file.source_id.toLocaleLowerCase().startsWith(`${source.id}::`.toLocaleLowerCase()) && path.toLocaleLowerCase().startsWith(`${root.toLocaleLowerCase()}/`);
@@ -175,8 +178,8 @@ export default function SourceLibrary({ onAdd, onOpenDocument, state, onStateCha
     ...visibleFolders.map((source) => ({
       id: `container:${source.id}`,
       title: pathName(source.path),
-      metadata: `${source.source_type === "obsidian" ? t("sourceContainer.obsidianVault") : source.source_type === "logseq" ? t("sourceContainer.logseqGraph") : t("sourceLibrary.folder")} · ${source.path}`,
-      kind: isNoteApp(source.source_type) ? source.source_type : "folder" as const,
+      metadata: `${source.source_type === "obsidian" ? t("sourceContainer.obsidianVault") : source.source_type === "logseq" ? t("sourceContainer.logseqGraph") : source.is_file ? t("sourceContainer.fileType") : t("sourceLibrary.folder")} · ${source.path}`,
+      kind: isNoteApp(source.source_type) ? source.source_type : source.is_file ? "file" as const : "folder" as const,
       onSelect: () => updateState({ search: "", filter: "all", container: { sourceId: source.id, path: source.path } }),
       onRemove: () => void removeFolder(source.id, pathName(source.path)),
     })),

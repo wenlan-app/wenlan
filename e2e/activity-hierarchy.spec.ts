@@ -8,7 +8,7 @@ const activity = {
  {kind:'memories',state:'blocked',done:0,total:9,blocked:9,steps:[{name:'store',state:'idle',done:9,total:9,failed:0,job:null},{name:'summarize',state:'blocked',done:0,total:9,failed:0,job:'everyday'},{name:'link',state:'blocked',done:0,total:9,failed:0,job:'everyday'}]},
  {kind:'entities',state:'blocked',done:0,total:9,blocked:9,steps:[{name:'detect',state:'blocked',done:0,total:9,failed:0,job:'everyday'},{name:'confirm',state:'idle',done:0,total:4,failed:0,job:null}]},
  {kind:'pages',state:'idle',done:17,total:17,blocked:0,steps:[{name:'write',state:'idle',done:17,total:17,failed:0,job:'synthesis'}]}],
- everyday:{job:'everyday',lane:'none',model:null,mode:'unconfigured',available:false},synthesis:{job:'synthesis',lane:'none',model:null,mode:'unconfigured',available:false},refinement:{ready_for_review:0,not_ready:0,groups:[]}
+ everyday:{job:'everyday',lane:'none',model:null,mode:'unconfigured',available:false},synthesis:{job:'synthesis',lane:'none',model:null,mode:'unconfigured',available:false},refinement:{ready_for_review:0,not_ready: 0, found_not_applied: 0,groups:[]}
 };
 async function start(page:Page,locale:'en'|'zh-Hant'|'zh-Hans',theme:string,width:number){
  await page.setViewportSize({width,height:1000}); const errors=collectBrowserErrors(page);
@@ -45,7 +45,7 @@ test('suggestions retain local hide/restore, full sources and explicit dismiss',
  const row=panel.locator('li').filter({has:page.getByRole('heading',{name:'Weekend reading plan',exact:true})}).first();await row.getByRole('button',{name:tr.review.hide,exact:true}).click();await expect(panel.getByRole('heading',{name:'Weekend reading plan',exact:true})).toHaveCount(0);
  await panel.locator('.mem-activity-hidden-results > summary').click();await panel.getByRole('button',{name:tr.review.restore,exact:true}).click();await expect(panel.getByRole('heading',{name:'Weekend reading plan',exact:true})).toBeVisible();
  expect(runtime.calls().filter(c=>['accept_refinement','reject_refinement','redistill_page'].includes(c.command))).toEqual([]);
- await panel.getByRole('button',{name:tr.review.dismiss,exact:true}).click();await expect(panel.getByRole('heading',{name:tr.activityDiscoveries.crossSpace,exact:true})).toHaveCount(0);expect(runtime.calls().filter(c=>c.command==='reject_refinement')).toHaveLength(1);
+ await panel.locator('.mem-activity-found > summary').click();await panel.getByRole('button',{name:tr.review.dismiss,exact:true}).click();await expect(panel.getByRole('heading',{name:tr.activityDiscoveries.crossSpace,exact:true})).toHaveCount(0);expect(runtime.calls().filter(c=>c.command==='reject_refinement')).toHaveLength(1);
  await page.getByRole('button',{name:tr.knowledgeCheck.title,exact:true}).click();await expect(page.locator('.knowledge-check')).toBeVisible();
  expect(errors.pageErrors).toEqual([]);expect(errors.consoleErrors).toEqual([]);
 });

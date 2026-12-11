@@ -228,8 +228,20 @@ export function planTitle(t: TFunction, plan: PersonalRulePlan, row = false): st
   if (plan.removes_heading) return t("rulesSetup.removeHeadingTitle");
   if (single && singleWhen) return t(`rulesSetup.readWhenNeededTitle.${single}`, { when: singleWhen });
   // On its row, a plan an AI tool made says which tool; the card says it under its title.
-  if (row && plan.proposer) return t("rulesSetup.need.proposes", { tool: toolDisplayName(plan.proposer) });
+  // No tool brand: the tools it reaches are named under the title (UX-SKILL-55).
+  if (row && plan.proposer) {
+    const changes = sharedChangeCount(plan);
+    return changes > 0 ? t("rulesSetup.need.suggestsShared", { count: changes }) : t("rulesSetup.need.suggests");
+  }
   return t("rulesSetup.reviewPersonalRule");
+}
+
+/** How many rules a plan changes when every change is to the shared rules, else 0. */
+export function sharedChangeCount(plan: PersonalRulePlan): number {
+  if (plan.page_merge || plan.removes_heading || !plan.changes.length) return 0;
+  if (!plan.changes.every(({ layer }) => !layer || layer.kind === "shared")) return 0;
+  const counts = plan.changes.reduce((sum, change) => addCounts(sum, ruleLineCounts(change.diff)), NO_COUNTS);
+  return counts.updated + counts.added + counts.removed;
 }
 
 /** The yes and no of a plan, named for what it does. */
@@ -379,7 +391,8 @@ function answeredWithPlan(plan: PersonalRulePlan, apply: boolean, item: RulesRev
     && item.card.files.every((file) => putsBackFile(plan, file, list.review_tools[file]?.id));
 }
 
-export function usePlanAnswer(plan: PersonalRulePlan) {
+/** `same`: other waiting plans that say exactly the same; they are left out with the answer. */
+export function usePlanAnswer(plan: PersonalRulePlan, same: readonly string[] = []) {
   const client = useQueryClient();
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<"rulesSetup.skippedChangedAfterPreview" | "rulesSetup.changeFailed" | "rulesSetup.busyNothingChanged" | false>(false);
@@ -389,6 +402,8 @@ export function usePlanAnswer(plan: PersonalRulePlan) {
     try {
       if (apply) postTeamFollowNotice(client, (await applyPersonalRulePlan(plan, true))?.team);
       else await declinePageRuleMerge(plan.id);
+      // The same proposal made again is answered with it, so it does not come back.
+      for (const id of same) await declinePageRuleMerge(id).catch(() => undefined);
       // Answered: the row leaves now, not after the next read.
       await dropAnswered(client, (item, list) => answeredWithPlan(plan, apply, item, list));
     } catch (error) {
@@ -607,16 +622,46 @@ export function deletedFromOnlyTool(card: Pick<PullbackCard, "files" | "removed"
   return removesFile(card) && card.files.every((file) => only.includes(file));
 }
 
+/** Saved-skill tool ids (a skill's own versions) as people read them. */
+export const SAVED_SKILL_TOOLS: Readonly<Record<string, string>> = {
+  claude_code: "claude-code", codex: "codex", gemini_cli: "gemini-cli", antigravity: "antigravity", copilot_cli: "copilot-cli",
+  cursor: "cursor", open_code: "opencode", muse_code: "muse-code",
+};
+export const savedToolName = (id: string) => toolDisplayName(SAVED_SKILL_TOOLS[id] ?? id);
+
 /** A waiting skill's title: a change to a skill Wenlan holds reads as an update of that skill (UX-SKILL-50). */
-export function skillProposalTitle(t: TFunction, proposal: RulesSkillProposal, toolName: (id: string) => string = (id) => id): string {
+export function skillProposalTitle(t: TFunction, proposal: RulesSkillProposal, toolName: (id: string) => string = savedToolName): string {
   const name = humanName(proposal.name);
   if (proposal.twin) {
     const { newer, older } = proposal.twin;
     const other = older.length === 1 ? toolName(older[0]) : t("rulesSetup.need.skillTwinOthers", { count: older.length });
     return t("rulesSetup.need.skillTwinTitle", { name, newer: toolName(newer), other });
   }
+  // A tool's own copy of a skill Wenlan holds is a copy that differs, not a new skill.
+  if (proposal.origin.kind === "tool" && proposal.changes) {
+    const same = proposal.same_in ?? [];
+    if (same.length) {
+      // The same change in several tools is one card (UX-SKILL-53).
+      const other = same.length === 1 ? toolName(same[0]) : t("rulesSetup.need.skillTwinOthers", { count: same.length });
+      return t("rulesSetup.need.skillToolChangeSame", { name, tool: toolName(proposal.origin.tool), other });
+    }
+    return t("rulesSetup.need.skillToolChange", { name, tool: toolName(proposal.origin.tool) });
+  }
   return t(proposal.origin.kind === "agent" && proposal.changes ? "rulesSetup.need.skillChange" : "rulesSetup.need.skillProposal", { name });
 }
+
+/** Who made a version that waits beside a card, in plain words: a tool's own copy, an AI tool it
+ *  names, an AI tool on this computer, or a web AI app. */
+export function skillVersionMaker(t: TFunction, version: RulesSkillProposal, toolName: (id: string) => string = savedToolName): string {
+  const { origin } = version;
+  if (origin.kind === "tool") return t("rulesSetup.need.versionOwnCopy", { tool: toolName(origin.tool) });
+  if (origin.kind === "agent" && !version.from_web) {
+    const known = SAVED_TOOL_AGENTS.includes(origin.agent);
+    return known ? t("rulesSetup.need.versionSavedBy", { tool: toolDisplayName(origin.agent) }) : t("rulesSetup.need.versionSavedByAi");
+  }
+  return t(version.from_web ? "rulesSetup.need.versionSavedByWeb" : "rulesSetup.need.versionSavedByAi");
+}
+const SAVED_TOOL_AGENTS = ["claude-code", "codex", "gemini-cli", "antigravity", "copilot-cli", "cursor", "opencode", "muse-code"];
 
 /** Where an AI tool's waiting skill came from, in plain words with no tool ids; more when two tools saved different versions. */
 export function skillSavedLines(t: TFunction, proposal: RulesSkillProposal): string[] {
@@ -792,7 +837,8 @@ function OtherReviewCard({ item, toolName, toolIds, busy, onChoice, labelledBy }
         // A reason is said once: a version repeats no reason the one before it gave.
         const others = proposal.other_versions?.map((other, index, all) => (
           <div key={other.id} className="rules-setup-other-version">
-            <p className="rules-setup-files">{t("rulesSetup.need.otherVersion")}</p>
+            {index === 0 && <h3 className="rules-setup-files">{t("rulesSetup.need.otherVersions")}</h3>}
+            <p className="rules-setup-files">{skillVersionMaker(t, other)}</p>
             {other.hold && other.hold !== "other_version" && other.hold !== (index === 0 ? proposal.hold : all[index - 1]?.hold) && <p className="rules-setup-files">{t(`rulesSetup.need.hold.${other.hold}`)}</p>}
             {shown(other.files, true)}
           </div>

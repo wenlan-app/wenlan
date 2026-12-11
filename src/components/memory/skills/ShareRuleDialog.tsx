@@ -42,7 +42,7 @@ export function staleShareRefusal(error: unknown): boolean {
  * Undo, and the button reads "Replace" (the terminal asks "Replace the
  * team's …?").
  */
-export function ShareRuleDialog({ heading, team, spaces, sharedIn, notHere = new Set(), differsIn = new Set(), onShare, onClose }: {
+export function ShareRuleDialog({ heading, team, spaces, sharedIn, notHere = new Set(), differsIn = new Set(), onShare, onClose, kind = "rule", refusalText }: {
   readonly heading: string;
   /** The team's name; empty when the host has not named it. */
   readonly team: string;
@@ -58,6 +58,10 @@ export function ShareRuleDialog({ heading, team, spaces, sharedIn, notHere = new
   /** Shares it; a refusal rejects and is shown in the dialog. */
   readonly onShare: (space: string) => Promise<void>;
   readonly onClose: () => void;
+  /** A skill (UX-SKILL-SHARE-3) asks the same question in its own words. */
+  readonly kind?: "rule" | "skill";
+  /** A refusal in words; the rule's own wording when left out. */
+  readonly refusalText?: (error: unknown, space: string) => string;
 }) {
   const { t } = useTranslation();
   const titleId = useId();
@@ -67,6 +71,7 @@ export function ShareRuleDialog({ heading, team, spaces, sharedIn, notHere = new
   const close = useRef(onClose);
   close.current = onClose;
   const taken = (space: string) => sharedIn.has(space) || notHere.has(space);
+  const words = kind === "skill" ? "rulesSetup.store.teamSkill" : "rulesSetup.store.teamShare";
   const everywhereFree = !taken(TEAM_RULES_EVERYONE);
   const freeSpaces = spaces.filter((space) => !taken(space));
   const [mode, setMode] = useState<"everyone" | "space">(everywhereFree || freeSpaces.length === 0 ? "everyone" : "space");
@@ -106,7 +111,7 @@ export function ShareRuleDialog({ heading, team, spaces, sharedIn, notHere = new
     try {
       await onShare(destination);
     } catch (error) {
-      setRefusal(teamShareRefusal(t, error, heading, destination));
+      setRefusal(refusalText ? refusalText(error, destination) : teamShareRefusal(t, error, heading, destination));
       if (staleShareRefusal(error)) setStale(true);
       setBusy(false);
     }
@@ -130,10 +135,10 @@ export function ShareRuleDialog({ heading, team, spaces, sharedIn, notHere = new
           else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
         }}>
         <p id={titleId} className="confirm-dialog-message">
-          {team ? t("rulesSetup.store.teamShare.title", { name: heading, team }) : t("rulesSetup.store.teamShare.titleNoName", { name: heading })}
+          {team ? t(`${words}.title`, { name: heading, team }) : t(`${words}.titleNoName`, { name: heading })}
         </p>
         <div className="confirm-dialog-details share-rule-choices">
-          <p id={explainId} className="find-skills-muted">{t("rulesSetup.store.teamShare.explain")}</p>
+          <p id={explainId} className="find-skills-muted">{t(`${words}.explain`)}</p>
           <fieldset className="share-rule-fieldset" disabled={busy || stale}>
             <legend className="find-skills-muted">{t("rulesSetup.store.teamShare.where")}</legend>
             <label className="share-rule-choice">

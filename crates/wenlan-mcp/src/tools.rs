@@ -1192,7 +1192,7 @@ pub struct LintRepairPrepareParams {
     )]
     pub lint_scope: RepairLintScopeParam,
     #[schemars(
-        description = "Turn exactly one Review Item into an approval-gated manifest. Omit to open or page a repair plan."
+        description = "Turn exactly one Source repair review into an approval-gated manifest. Omit to open or page a repair plan."
     )]
     #[serde(default)]
     pub choice: Option<PrepareLintRepairChoiceParam>,
@@ -1401,7 +1401,7 @@ pub struct ConfirmMemoryParams {
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct ListRefinementsParams {
     #[schemars(
-        description = "Optional action filter. One of: entity_merge, relation_conflict, detect_contradiction, suggest_entity, dedup_merge, page_merge, cross_space_discovery, page_keep_or_archive, lint_repair_review, vocab_promote."
+        description = "Optional action filter. With none, only proposals that wait for the person's decision are listed (detect_contradiction, relation_conflict, page_merge, page_keep_or_archive, source_classification, research_dispute, and a source repair in progress). Naming entity_merge, vocab_promote, suggest_entity, dedup_merge, cross_space_discovery or lint_repair_review lists what Wenlan found and did not apply."
     )]
     #[serde(default)]
     pub action: Option<String>,
@@ -4617,7 +4617,10 @@ impl WenlanMcpServer {
             source_agent: None,
             rerank: false,
         };
-        let found: SearchMemoryResponse = client.post("/api/memory/search", &wider).await.ok()?;
+        let found: SearchMemoryResponse = client
+            .post_with_header("/api/memory/search", &wider, "x-wenlan-recall-probe", "1")
+            .await
+            .ok()?;
         other_spaces_message(space, &req.query, &found.results)
     }
 
@@ -4979,7 +4982,7 @@ impl WenlanMcpServer {
         }
     }
 
-    /// `lint_repair_prepare` with `choice`: one Review Item becomes one
+    /// `lint_repair_prepare` with `choice`: one Source repair review becomes one
     /// approval-gated manifest. Reports come inline from older callers or from
     /// the cache the last `lint` calls filled for this exact scope.
     async fn prepare_repair_manifest(
@@ -5394,6 +5397,14 @@ impl WenlanMcpServer {
         )]))
     }
 
+    /// Ids of the default review queue (what the person decides). None when the
+    /// daemon cannot be read.
+    async fn decision_queue_ids(&self) -> Option<std::collections::HashSet<String>> {
+        let resp: Result<ListRefinementsResponse, _> = self.client.get("/api/refinery/queue").await;
+        resp.ok()
+            .map(|r| r.proposals.into_iter().map(|p| p.id).collect())
+    }
+
     pub async fn list_refinements_impl(
         &self,
         params: ListRefinementsParams,
@@ -5414,10 +5425,62 @@ impl WenlanMcpServer {
         let resp: ListRefinementsResponse = try_call!(self.client.get(&path), "list_refinements");
         let pretty = serde_json::to_string_pretty(&resp.proposals)
             .map_err(|error| McpError::internal_error(error.to_string(), None))?;
+        let count = resp.proposals.len();
+        // Found, not applied = listed by the action filter but not in the default
+        // queue the person decides from (a repair review a pending repair is
+        // bound to is in that queue, so it stays a decision).
+        let non_decision_action = params
+            .action
+            .as_deref()
+            .is_some_and(|action| !wenlan_types::responses::is_review_decision(action));
+        let decisions = if non_decision_action {
+            self.decision_queue_ids().await
+        } else {
+            None
+        };
+        let decision_count = decisions.as_ref().map_or(0, |ids| {
+            resp.proposals
+                .iter()
+                .filter(|p| ids.contains(&p.id))
+                .count()
+        });
+        let found_only = non_decision_action && decisions.is_some() && decision_count == 0;
+        let header = if found_only {
+            format!(
+                "{count} found by Wenlan, not applied. These are not decisions: there is nothing \
+                 to accept, and nothing changed. reject_refinement dismisses one when the person \
+                 asks."
+            )
+        } else if non_decision_action && decision_count > 0 && decision_count == count {
+            format!(
+                "{count} wait for the person's decision in the Wenlan app (a source repair in \
+                 progress)."
+            )
+        } else if non_decision_action && decision_count > 0 {
+            let decision_ids = decisions.as_ref().map_or_else(String::new, |ids| {
+                resp.proposals
+                    .iter()
+                    .filter(|p| ids.contains(&p.id))
+                    .map(|p| p.id.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            });
+            format!(
+                "{count} listed; {decision_count} of them wait for the person's decision in the \
+                 Wenlan app (a source repair in progress): {decision_ids}. The rest were found \
+                 by Wenlan and not applied: nothing to accept for those. reject_refinement \
+                 dismisses one when the person asks."
+            )
+        } else if count == 0 {
+            "0 pending review proposals. Nothing waits for the person. What Wenlan found and did \
+             not apply (entity_merge, vocab_promote, suggest_entity, dedup_merge, \
+             cross_space_discovery, lint_repair_review) is listed only when action names it."
+                .to_string()
+        } else {
+            format!("{count} pending review proposals")
+        };
         Ok(CallToolResult::success(vec![ContentBlock::text(format!(
-            "{} pending review proposals\n{}",
-            resp.proposals.len(),
-            pretty
+            "{header}\n{pretty}"
         ))]))
     }
 
@@ -5447,12 +5510,32 @@ impl WenlanMcpServer {
     }
 
     /// Accepting a proposal is the person's decision, made in the Wenlan app.
-    /// The tool stays so a caller learns that, but it never asks the daemon
-    /// (which refuses an AI caller too).
+    /// The tool stays so a caller learns that, but it never asks the daemon to
+    /// accept (which refuses an AI caller too). It only reads the listing, to
+    /// say "nothing to accept" for what Wenlan found and did not apply.
     pub async fn accept_refinement_impl(
         &self,
         params: AcceptRefinementParams,
     ) -> Result<CallToolResult, McpError> {
+        let listing: Result<ListRefinementsResponse, _> = self
+            .client
+            .get("/api/refinery/queue?include_found=true")
+            .await;
+        let in_listing = listing.is_ok_and(|resp| resp.proposals.iter().any(|p| p.id == params.id));
+        // Found = in the full listing but not in the queue the person decides from.
+        let found = in_listing
+            && self
+                .decision_queue_ids()
+                .await
+                .is_some_and(|ids| !ids.contains(&params.id));
+        if found {
+            return Ok(CallToolResult::error(vec![ContentBlock::text(format!(
+                "Nothing to accept: {} is something Wenlan found and did not apply, so no \
+                 decision is waiting and nothing changed. If the person does not want to see it, \
+                 reject_refinement dismisses it.",
+                params.id
+            ))]));
+        }
         Ok(CallToolResult::error(vec![ContentBlock::text(
             card_needs_the_person(&params.id, "reject_refinement"),
         )]))
@@ -8121,7 +8204,7 @@ impl WenlanMcpServer {
     }
 
     #[tool(
-        description = "Plan or prepare lint repairs from the reports this local MCP process cached for the exact lint_scope (never paste reports). With only lint_scope: open a new repair plan; returns the summary with source_reports, the first page of entries (up to 100), and next_offset. With plan_id, plan_digest and offset: read the next page; pages are byte-bounded, so follow next_offset until absent. With choice: turn exactly one Review Item into one approval-gated manifest (reclassification needs complete General plus agent-assisted Deep). Planning and preparing write private immutable artifacts and never mutate canonical data. Do not retry a lost plan response: artifacts may already exist. Local stdio only.",
+        description = "Plan or prepare lint repairs from the reports this local MCP process cached for the exact lint_scope (never paste reports). With only lint_scope: open a new repair plan; returns the summary with source_reports, the first page of entries (up to 100), and next_offset. With plan_id, plan_digest and offset: read the next page; pages are byte-bounded, so follow next_offset until absent. With choice: turn one Source repair review into one approval-gated manifest (reclassification needs complete General plus agent-assisted Deep). Planning and preparing write private immutable artifacts and never mutate canonical data. Do not retry a lost plan response: artifacts may already exist. Local stdio only.",
         annotations(
             title = "Prepare lint repair",
             read_only_hint = false,
@@ -8239,7 +8322,7 @@ impl WenlanMcpServer {
     }
 
     #[tool(
-        description = "List pending daemon refinement proposals only when the user explicitly asks to inspect or review the proposal/refinement queue; never poll this queue ambiently. Returns typed actions and payloads, including vocab_promote. Filter by action and bound the result with limit. Only the person accepts a proposal, in the Wenlan app; use reject_refinement only after an unambiguous item-level user decision to turn one down.",
+        description = "List proposals waiting for the person's decision only when the user asks to inspect or review the proposal/refinement queue; never poll it ambiently. Returns typed actions and payloads. A found kind in action (vocab_promote, entity_merge) lists what Wenlan found and did not apply. Only the person accepts a proposal, in the Wenlan app; use reject_refinement only after an unambiguous item-level user decision to turn one down.",
         annotations(
             title = "List refinement proposals",
             read_only_hint = true,
@@ -18619,6 +18702,159 @@ mod tests {
                 .contains("merge_abc_def is waiting for them in the Wenlan app"));
             assert!(text.text.contains("reject_refinement"));
         }
+    }
+
+    /// What Wenlan found and did not apply is no decision: accept says there is
+    /// nothing to accept (and how to dismiss), list says so and how to see it.
+    #[tokio::test]
+    async fn found_refinements_have_nothing_to_accept_and_list_says_so() {
+        use wiremock::matchers::{method, path, query_param};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+        let mock = MockServer::start().await;
+        let body = serde_json::json!({"proposals": [{
+            "id": "merge_x", "action": "entity_merge", "source_ids": ["a", "b"],
+            "payload": {"action": "entity_merge", "existing_id": "a", "new_id": "b", "similarity": 0.9},
+            "confidence": 0.9, "created_at": "2026-12-01 00:00:00"
+        }]});
+        Mock::given(method("GET"))
+            .and(path("/api/refinery/queue"))
+            .and(query_param("include_found", "true"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(&body))
+            .mount(&mock)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/api/refinery/queue"))
+            .and(query_param("action", "entity_merge"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(&body))
+            .mount(&mock)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/api/refinery/queue"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(serde_json::json!({"proposals": []})),
+            )
+            .mount(&mock)
+            .await;
+        let server = WenlanMcpServer::new(
+            WenlanClient::new(mock.uri()),
+            TransportMode::Stdio,
+            "agent".into(),
+            None,
+        );
+        let text_of = |result: CallToolResult| {
+            let rmcp::model::ContentBlock::Text(text) = &result.content[0] else {
+                panic!("expected text content");
+            };
+            text.text.clone()
+        };
+        let accepted = server
+            .accept_refinement_impl(AcceptRefinementParams {
+                id: "merge_x".into(),
+                space: None,
+            })
+            .await
+            .unwrap();
+        assert_eq!(accepted.is_error, Some(true));
+        let accepted = text_of(accepted);
+        assert!(accepted.contains("Nothing to accept"), "{accepted}");
+        assert!(accepted.contains("reject_refinement"), "{accepted}");
+
+        let found = text_of(
+            server
+                .list_refinements_impl(ListRefinementsParams {
+                    action: Some("entity_merge".into()),
+                    limit: None,
+                })
+                .await
+                .unwrap(),
+        );
+        assert!(
+            found.starts_with("1 found by Wenlan, not applied"),
+            "{found}"
+        );
+        assert!(found.contains("nothing to accept"), "{found}");
+
+        let empty = text_of(
+            server
+                .list_refinements_impl(ListRefinementsParams {
+                    action: None,
+                    limit: None,
+                })
+                .await
+                .unwrap(),
+        );
+        assert!(empty.starts_with("0 pending review proposals"), "{empty}");
+        assert!(empty.contains("only when action names it"), "{empty}");
+    }
+
+    /// A source repair review a pending repair is bound to is a decision in
+    /// Review: accept and list must not call it "found, not applied".
+    #[tokio::test]
+    async fn bound_repair_review_is_a_decision_not_found() {
+        use wiremock::matchers::{method, path, query_param};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+        let mock = MockServer::start().await;
+        let body = serde_json::json!({"proposals": [{
+            "id": "lint_review_1", "action": "lint_repair_review", "source_ids": ["a"],
+            "confidence": 0.9, "created_at": "2026-12-01 00:00:00"
+        }]});
+        for q in [("include_found", "true"), ("action", "lint_repair_review")] {
+            Mock::given(method("GET"))
+                .and(path("/api/refinery/queue"))
+                .and(query_param(q.0, q.1))
+                .respond_with(ResponseTemplate::new(200).set_body_json(&body))
+                .mount(&mock)
+                .await;
+        }
+        Mock::given(method("GET"))
+            .and(path("/api/refinery/queue"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(&body))
+            .mount(&mock)
+            .await;
+        let server = WenlanMcpServer::new(
+            WenlanClient::new(mock.uri()),
+            TransportMode::Stdio,
+            "agent".into(),
+            None,
+        );
+        let text_of = |result: CallToolResult| {
+            let rmcp::model::ContentBlock::Text(text) = &result.content[0] else {
+                panic!("expected text content");
+            };
+            text.text.clone()
+        };
+        let accepted = text_of(
+            server
+                .accept_refinement_impl(AcceptRefinementParams {
+                    id: "lint_review_1".into(),
+                    space: None,
+                })
+                .await
+                .unwrap(),
+        );
+        assert!(!accepted.contains("Nothing to accept"), "{accepted}");
+        assert!(
+            accepted.contains("only the person can accept"),
+            "{accepted}"
+        );
+        let listed = text_of(
+            server
+                .list_refinements_impl(ListRefinementsParams {
+                    action: Some("lint_repair_review".into()),
+                    limit: None,
+                })
+                .await
+                .unwrap(),
+        );
+        assert!(
+            !listed.contains("found by Wenlan, not applied. These"),
+            "{listed}"
+        );
+        assert!(
+            listed.contains("wait for the person's decision"),
+            "{listed}"
+        );
+        assert!(!listed.contains("the rest"), "{listed}");
     }
 
     #[test]

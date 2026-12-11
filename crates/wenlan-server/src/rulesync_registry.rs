@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Feed confirmed registry sources to the personal tool-file applier.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -19,6 +19,7 @@ pub(crate) use saved_skills::remove_saved_source_in;
 pub(crate) use saved_skills::{
     accept_only_tool_proposal, flow_agent_save_where, hold_for_test, keep_for_test,
     propose_for_test, review_and_settle, review_only_tool_proposal, stack_for_test,
+    unfold_same_for_test,
 };
 pub(crate) use saved_skills::{
     authored_rows, check_skill_format, clear_delivery_state, collect_tool_proposals_beside,
@@ -48,13 +49,39 @@ pub(crate) fn installed_sources() -> Result<BTreeMap<String, BTreeMap<PathBuf, V
     with_sources_lock(|| registry::personal_sources(&registry::default_wenlan_root()))?
 }
 
-/// A person can also take skills in from each of the delivery folders.
-pub(crate) fn scan_sources(root: &Path, home: &Path) -> Vec<LocalSkill> {
+/// What Wenlan holds, by name, for telling a new skill from a copy of a held
+/// one. A stored skill that fails its checks is held by name only, so it never
+/// makes the other skills in the tools look new. `None` when the store cannot
+/// be listed at all.
+pub(crate) fn held_for_review() -> Option<BTreeMap<String, BTreeMap<PathBuf, Vec<u8>>>> {
+    with_sources_lock(|| registry::held_personal_sources(&registry::default_wenlan_root()))
+        .ok()?
+        .ok()
+}
+
+/// The names `held_for_review` holds, without reading each skill's files.
+pub(crate) fn held_names_for_review() -> Option<std::collections::BTreeSet<String>> {
+    with_sources_lock(|| registry::held_personal_names(&registry::default_wenlan_root()))
+        .ok()?
+        .ok()
+}
+
+/// A person can also take skills in from each of the delivery folders. The
+/// folders Wenlan placed for a team (`team_folders`, by path under `home`)
+/// are the team's, not the person's, and are left out (UX-SKILL-SHARE-3).
+pub(crate) fn scan_sources(
+    root: &Path,
+    home: &Path,
+    team_folders: &BTreeSet<PathBuf>,
+) -> Vec<LocalSkill> {
     let dirs: Vec<_> = rulesync_personal::PERSONAL_TARGETS
         .iter()
         .flat_map(|target| target.skill_roots().map(|root| home.join(root)))
         .collect();
-    registry::scan_local_in_home(root, &dirs, home)
+    registry::scan_local_in_home(root, &dirs, home, |dir| {
+        dir.strip_prefix(home)
+            .is_ok_and(|under| team_folders.contains(under))
+    })
 }
 
 pub(crate) fn invoke_delivery() -> Result<RulesSyncReport> {
@@ -100,7 +127,7 @@ mod tests {
         for index in 0..100 {
             fs::write(many.join(format!("data/{index}.txt")), "x").unwrap();
         }
-        let found = scan_sources(&root, &home);
+        let found = scan_sources(&root, &home, &BTreeSet::new());
         let large = |name: &str| {
             found
                 .iter()
@@ -145,7 +172,7 @@ mod tests {
             ".claude/skills/solo",
             "---\nname: solo\n---\nText.\n",
         );
-        let found = scan_sources(&root, &home);
+        let found = scan_sources(&root, &home, &BTreeSet::new());
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].tool.as_deref(), Some("claudecode"));
     }
@@ -221,7 +248,7 @@ mod tests {
         std::os::unix::fs::symlink(outside.join("SKILL.md"), skill_link.join("SKILL.md")).unwrap();
 
         assert_eq!(
-            scan_sources(&root, &home)
+            scan_sources(&root, &home, &BTreeSet::new())
                 .into_iter()
                 .map(|skill| PathBuf::from(skill.path))
                 .collect::<Vec<_>>(),

@@ -116,7 +116,7 @@ test("UX-SKILL-19, UX-SKILL-25 a real-shape setup: one list, the plan's Apply ta
   const rows = list.locator(".rules-need-row");
   await expect(rows).toHaveCount(4);
   await expect(setup.getByRole("button", { name: "Used by 8 tools · 4 need you" })).toBeVisible();
-  const plan = rows.filter({ hasText: "Claude Code proposes new rules" });
+  const plan = rows.filter({ hasText: "An AI tool suggests new rules" });
   await expect(plan).toContainText("Puts back Codex’s missing rules file");
   await expect(plan).toContainText("Shared rules: 3 updated");
   // The plan and the move both skip Muse Code: said once, on the row that ends it.
@@ -130,16 +130,18 @@ test("UX-SKILL-19, UX-SKILL-25 a real-shape setup: one list, the plan's Apply ta
   await expect(list).not.toContainText(/skill|Ship/);
   // Every tool that can take the rules has them: the stuck ones don't show Sync now.
   await expect(setup.getByRole("button", { name: "Sync now" })).toHaveCount(0);
-  await expect(plan.getByRole("button")).toHaveText(["See changes", "Apply", "No"]);
-  const spaces = rows.filter({ hasText: "New rules from your pages, in 20 Spaces" });
-  await expect(spaces).toContainText("Rules apply only in their own Space unless tagged Every Space.");
+  await expect(plan.getByRole("button")).toHaveText(["Apply", "See changes", "No"]);
+  // One plain card that names the Spaces (UX-SKILL-55).
+  const spaces = rows.filter({ hasText: "New rules from your pages" });
+  await expect(spaces).toContainText("writing, Wenlan and 18 more have 83 new rules.");
   await expect(spaces.getByRole("button", { name: "Accept all" })).toBeVisible();
   await spaces.getByRole("button", { name: "Go through them" }).click();
   const spaceTiles = spaces.locator(".skills-list-tiles > .skills-list-tile");
   await expect(spaceTiles).toHaveCount(20);
   await expect(spaceTiles.filter({ hasText: "writing" })).toContainText("18 rules from 2 pages");
-  await spaceTiles.filter({ hasText: "writing" }).getByRole("button", { name: "See the rules for writing" }).click();
+  // Each Space shows its rules in view, with Accept and Skip only.
   await expect(spaceTiles.filter({ hasText: "writing" })).toContainText("Read it aloud once.");
+  await expect(spaceTiles.filter({ hasText: "writing" }).getByRole("button")).toHaveText(["Accept", "Skip"]);
   const directory = page.getByTestId("section-list");
   const ruleTiles = directory.locator(".rules-tiles");
   await expect(ruleTiles.locator(".skills-list-tiles > .skills-list-tile")).toHaveCount(15);

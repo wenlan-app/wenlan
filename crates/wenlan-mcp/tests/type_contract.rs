@@ -199,6 +199,7 @@ fn sample_memory(source_id: &str) -> MemoryItem {
         merged_from: None,
         session_id: None,
         conversation_text: false,
+        on_hold: None,
     }
 }
 
@@ -317,6 +318,7 @@ async fn create_relation_successful_preflight_maps_source_into_post() {
         .respond_with(
             ResponseTemplate::new(200).set_body_json(MemoryDetailResponse {
                 memory: Some(sample_memory(source_id)),
+                also_from: Vec::new(),
             }),
         )
         .mount(&mock)
@@ -1662,6 +1664,7 @@ async fn t_list_pending_uses_post_with_confirmed_false() {
             content: String::new(),
             is_archived: false,
             conversation_text: false,
+            on_hold: None,
         }],
     };
 

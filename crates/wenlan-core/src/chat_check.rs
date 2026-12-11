@@ -190,7 +190,7 @@ async fn decisions_in_scope(
     db: &MemoryDB,
     scope: &ReadScope,
 ) -> Result<Vec<MemoryItem>, WenlanError> {
-    db.list_memories_scoped(
+    db.list_memories_for_context(
         scope,
         Some("decision"),
         Some(true),

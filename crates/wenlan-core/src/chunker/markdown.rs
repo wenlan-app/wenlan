@@ -126,8 +126,50 @@ fn detect_semantic_unit(chunk: &str) -> String {
     "section_h0".to_string()
 }
 
+/// A stored title without the chunker's trailing section label
+/// (`Note (section_h2)`, `Note (section_h2_part2)`), which a person never sees.
+/// The one place titles are cleaned before they leave the daemon.
+pub fn strip_section_label(title: &str) -> String {
+    let trimmed = title.trim_end();
+    let Some(body) = trimmed.strip_suffix(')') else {
+        return title.to_string();
+    };
+    let Some(open) = body.rfind('(') else {
+        return title.to_string();
+    };
+    let label = &body[open + 1..];
+    let Some(rest) = label.strip_prefix("section_h") else {
+        return title.to_string();
+    };
+    let (level, part) = match rest.split_once("_part") {
+        Some((level, part)) => (level, Some(part)),
+        None => (rest, None),
+    };
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    if digits(level) && part.is_none_or(digits) {
+        body[..open].trim_end().to_string()
+    } else {
+        title.to_string()
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn strip_section_label_removes_chunker_labels_only() {
+        use super::strip_section_label as strip;
+        assert_eq!(
+            strip("2026-03-07-2330-origin (section_h2)"),
+            "2026-03-07-2330-origin"
+        );
+        assert_eq!(strip("Note (section_h2_part2)"), "Note");
+        assert_eq!(strip("Note (section_h0) "), "Note");
+        assert_eq!(strip("Plan (phase 2)"), "Plan (phase 2)");
+        assert_eq!(strip("Note (section_hx)"), "Note (section_hx)");
+        assert_eq!(strip("Note (section_h1_part)"), "Note (section_h1_part)");
+        assert_eq!(strip("Plain"), "Plain");
+    }
+
     use super::*;
     use std::collections::HashMap;
 

@@ -951,6 +951,28 @@ pub struct TeamMemberRules {
     /// oldest first. A decision changes the ETag too.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub offers: Vec<TeamRulesOwnOffer>,
+    /// The skills the team's owner shared, one entry per place that has
+    /// any: Everywhere first, then each team Space by name. Kept apart from
+    /// `scopes`, so a place with skills and no rules never reaches a
+    /// computer as a Rules page with no text.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skill_scopes: Vec<TeamMemberSkillScope>,
+}
+
+/// The skills shared in one place, in [`TeamMemberRules`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TeamMemberSkillScope {
+    /// `everyone` for Everywhere, else the team Space's name.
+    pub space: String,
+    /// The team Space's id on the server; `None` for Everywhere.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub space_id: Option<String>,
+    /// A digest of the repository the team server linked this Space to, when
+    /// it did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repo_id: Option<String>,
+    /// The skills shared here, by name.
+    pub skills: Vec<TeamSharedSkill>,
 }
 
 /// One approved Rules page in [`TeamMemberRules`].
@@ -971,6 +993,68 @@ pub struct TeamMemberRulesScope {
     /// When this version was approved.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub approved_at: Option<String>,
+}
+
+/// One skill the team's owner shared with the team: only text files
+/// (`SKILL.md` with its name and description, and `.md`/`.txt` files).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TeamSharedSkill {
+    pub name: String,
+    /// The approved version on the team server.
+    pub revision: String,
+    /// When this version was approved.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approved_at: Option<String>,
+    pub files: Vec<TeamProjectSkillFile>,
+}
+
+/// Answer to `GET /api/team/skills/shared` on the computer that hosts a
+/// team: the skills its owner shares with the team, and where.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TeamSkillsShared {
+    pub team: String,
+    pub skills: Vec<TeamSkillsSharedRow>,
+}
+
+/// One skill the owner shares with the team.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TeamSkillsSharedRow {
+    pub name: String,
+    /// `everyone` (Everywhere) or the team Space's name.
+    pub space: String,
+    /// The team's approved version.
+    pub revision: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approved_at: Option<String>,
+    /// The owner's own copy changed outside Wenlan (in an AI tool's folder)
+    /// since it was shared; the team's copy is not updated until the owner
+    /// shares it again.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub changed_since_shared: bool,
+    /// The owner no longer holds a skill of this name.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub not_held: bool,
+}
+
+/// Body of `POST /api/team/skills/share` and `/api/team/skills/unshare`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TeamSkillShareRequest {
+    /// The skill's name, as the person's skills list shows it.
+    pub name: String,
+    /// `everyone` (Everywhere) or a team Space's name. Stop sharing leaves
+    /// it out: a skill is shared in one place.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub space: Option<String>,
+}
+
+/// Answer to a skill share or stop.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TeamSkillShareAnswer {
+    pub name: String,
+    pub space: String,
+    /// `shared`, `updated` (a new version of a skill already shared there),
+    /// `unchanged` (the team's copy already reads so) or `stopped`.
+    pub outcome: String,
 }
 
 /// Answer to `GET /api/team/rules/received` on a member's computer: the
@@ -1019,6 +1103,76 @@ pub struct TeamRulesReceivedTeam {
     /// as last received.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub offers: Vec<TeamRulesOwnOffer>,
+    /// The skills the team's owner shared, by name, and where each applies
+    /// (UX-SKILL-SHARE-2).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skills: Vec<TeamRulesReceivedSkill>,
+    /// Shared skills this computer did not take, with why; never their
+    /// files.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub refused_skills: Vec<TeamRulesRefusedSkill>,
+}
+
+/// One skill a team's owner shared that this computer received.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TeamRulesReceivedSkill {
+    pub name: String,
+    pub place: TeamRulesPlace,
+    /// Why the team's skill is not put where it applies on this computer,
+    /// when it is not; `None` when nothing holds it back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub held: Option<TeamSkillHeld>,
+    /// What the skill says it does: its SKILL.md description, when it
+    /// has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    /// Its SKILL.md text, for the person to read the team's skill.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    /// When the team's owner shared this version.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approved_at: Option<String>,
+    /// The repository a team Space's skill goes to. Not sent: the daemon
+    /// uses it to match what each copy of that repository here did.
+    #[serde(skip)]
+    pub repo_id: Option<String>,
+}
+
+/// Why a received team skill is not put where it applies.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TeamSkillHeld {
+    /// The person (or, for a project, the repository) already has a skill
+    /// of that name, and theirs is used.
+    YoursUsed,
+    /// Another team, or another team Space for the same repository, shares
+    /// a skill of the same name, so neither is put there.
+    SameName,
+    /// A skills folder where it would go could not be read (a linked or
+    /// unreadable folder), so Wenlan put nothing there.
+    FolderUnreadable,
+}
+
+/// A shared skill this computer kept out, without its name or files.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TeamRulesRefusedSkill {
+    pub place: TeamRulesPlace,
+    pub reason: TeamSkillRefusal,
+}
+
+/// Why a received shared skill was kept out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TeamSkillRefusal {
+    /// A line, path or its name looks like a password or key.
+    KeyLike,
+    /// It is not plain text in the shared skill format (a file that can
+    /// run, settings beyond a name and description, a file that is not
+    /// .md or .txt, or one too large).
+    NotText,
+    /// The place already holds as many skills, or as much text, as one
+    /// place may share.
+    PlaceFull,
 }
 
 /// `PUT /api/team/rules/everywhere`: keep one team's Everywhere rules in

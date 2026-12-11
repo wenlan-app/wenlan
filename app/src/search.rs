@@ -2146,6 +2146,7 @@ fn memory_item_from_list_info(info: wenlan_types::memory::IndexedFileInfo) -> Me
         // Carries the imported-chat-turn flag so the list shows the chat
         // label and no confirm control (UX-ADD-4).
         conversation_text: info.conversation_text,
+        on_hold: info.on_hold,
     }
 }
 
@@ -2176,6 +2177,7 @@ mod list_memory_item_tests {
             content: "User: I prefer tea".into(),
             is_archived: false,
             conversation_text,
+            on_hold: None,
         };
         assert!(memory_item_from_list_info(info(true)).conversation_text);
         assert!(!memory_item_from_list_info(info(false)).conversation_text);
@@ -3476,12 +3478,15 @@ pub async fn dismiss_contradiction(
 pub async fn list_refinements(
     state: tauri::State<'_, State>,
     limit: Option<usize>,
+    include_found: Option<bool>,
 ) -> Result<responses::ListRefinementsResponse, String> {
     let client = {
         let s = state.read().await;
         s.client.clone()
     };
-    client.list_refinements(limit).await
+    client
+        .list_refinements(limit, include_found.unwrap_or(false))
+        .await
 }
 
 #[tauri::command]
@@ -4140,6 +4145,49 @@ pub async fn team_rules_unshare(
                 head,
                 text: None,
             },
+        )
+        .await
+}
+
+/// The skills the owner shares with the team this computer hosts.
+#[tauri::command]
+pub async fn team_skills_shared(
+    state: tauri::State<'_, State>,
+) -> Result<wenlan_types::team::TeamSkillsShared, String> {
+    daemon_client(&state).await.team_skills_shared().await
+}
+
+/// Shares one of the person's skills with the team, Everywhere or in one
+/// team Space; again, it sends their current copy.
+#[tauri::command]
+pub async fn team_skills_share(
+    state: tauri::State<'_, State>,
+    name: String,
+    space: String,
+) -> Result<wenlan_types::team::TeamSkillShareAnswer, String> {
+    daemon_client(&state)
+        .await
+        .team_skills_share(
+            "share",
+            &wenlan_types::team::TeamSkillShareRequest {
+                name,
+                space: Some(space),
+            },
+        )
+        .await
+}
+
+/// Stops sharing one skill with the team.
+#[tauri::command]
+pub async fn team_skills_unshare(
+    state: tauri::State<'_, State>,
+    name: String,
+) -> Result<wenlan_types::team::TeamSkillShareAnswer, String> {
+    daemon_client(&state)
+        .await
+        .team_skills_share(
+            "unshare",
+            &wenlan_types::team::TeamSkillShareRequest { name, space: None },
         )
         .await
 }
@@ -5042,11 +5090,8 @@ fn first_sentence(text: &str) -> String {
 }
 
 fn space_brief_view(brief: Brief, plain: BriefPlainView) -> Option<SpaceBriefView> {
-    let plain = if plain.brief_version == Some(brief.version) {
-        plain
-    } else {
-        BriefPlainView::default()
-    };
+    // The daemon already serves only the lines and summary that still fit
+    // the Brief as it is now.
     let summary = plain
         .summary
         .filter(|s| !s.trim().is_empty())
@@ -5064,7 +5109,11 @@ fn space_brief_view(brief: Brief, plain: BriefPlainView) -> Option<SpaceBriefVie
                 filled_by_wenlan: item.filled_by_wenlan,
             },
             None => SpaceBriefLine {
-                line: first_sentence(&item.text),
+                line: plain
+                    .fallback
+                    .get(&item.id)
+                    .cloned()
+                    .unwrap_or_else(|| first_sentence(&item.text)),
                 id: item.id,
                 raw: true,
                 filled_by_wenlan: item.filled_by_wenlan,
@@ -8063,6 +8112,7 @@ mod managed_blob_paths_tests {
             space: None,
             queued_files: 0,
             waiting_files: 0,
+            is_file: false,
         };
         // The managed dir itself is cleaned; an in-place folder source is not.
         assert_eq!(
@@ -8422,6 +8472,7 @@ mod sync_registered_source_tests {
                 space: None,
                 queued_files: 0,
                 waiting_files: 0,
+                is_file: false,
             }],
             ..config::Config::default()
         })
@@ -9204,6 +9255,7 @@ mod registered_source_tests {
             space: None,
             queued_files: 0,
             waiting_files: 0,
+            is_file: false,
         }
     }
 
@@ -9451,6 +9503,7 @@ mod working_on_tests {
             details: None,
             state: BriefItemState::Active,
             added_at,
+            updated_at: added_at,
             gate: None,
             version: 1,
             confirmed: true,
@@ -9501,21 +9554,24 @@ mod working_on_tests {
         assert_eq!(raw.summary.as_deref(), Some("Trust fixes merged (#1236)."));
         assert!(raw.active.iter().all(|line| line.raw));
 
-        let mut stale_brief = brief("wenlan", vec![item("a", "Current raw line.", 10)]);
-        stale_brief.version = 2;
-        stale_brief.last_session_summary = "Current raw summary.".into();
-        let mut stale_plain = BriefPlainView {
+        // The daemon's cleaned words win over the local cut for an item without a plain line.
+        let mut later = brief(
+            "wenlan",
+            vec![item(
+                "a",
+                "PR #1444 (branch x/y, head 16e25880): import split",
+                10,
+            )],
+        );
+        later.version = 2;
+        let mut served = BriefPlainView {
             brief_version: Some(1),
-            summary: Some("Stale plain summary.".into()),
             ..Default::default()
         };
-        stale_plain
-            .lines
-            .insert("a".into(), "Stale plain line.".into());
-        let stale = space_brief_view(stale_brief, stale_plain).unwrap();
-        assert_eq!(stale.summary.as_deref(), Some("Current raw summary."));
-        assert_eq!(stale.active[0].line, "Current raw line.");
-        assert!(stale.active[0].raw);
+        served.fallback.insert("a".into(), "import split".into());
+        let view = space_brief_view(later, served).unwrap();
+        assert_eq!(view.active[0].line, "import split");
+        assert!(view.active[0].raw);
         let mut empty = brief("x", vec![]);
         empty.last_session_summary = " ".into();
         assert!(space_brief_view(empty, BriefPlainView::default()).is_none());

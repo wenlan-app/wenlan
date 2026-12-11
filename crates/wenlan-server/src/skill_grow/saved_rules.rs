@@ -938,7 +938,7 @@ mod held_tools_tests {
             "codexcli",
             SkippedTool {
                 tool: "codexcli".into(),
-                reason: "These changes do not have a verified author. Answer it with `wenlan rules review`.".into(),
+                reason: "This rules file was edited outside Wenlan. Answer it with `wenlan rules review`.".into(),
                 reason_code: None,
             },
         )]);
@@ -951,7 +951,7 @@ mod held_tools_tests {
             crate::rulesync_routes::personal_rules::skipped_tools_message(&tools).as_deref(),
             Some(
                 "Codex is not changed by this: it has something to review. Your other tools \
-                 get the change. Codex: These changes do not have a verified author. Answer \
+                 get the change. Codex: This rules file was edited outside Wenlan. Answer \
                  it with `wenlan rules review`."
             )
         );

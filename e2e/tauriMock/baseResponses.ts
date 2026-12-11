@@ -79,7 +79,7 @@ export function baseResponse(command: string, args: unknown, context: BaseRespon
       ],
       everyday: { job: "everyday", lane: "none", model: null, mode: "unconfigured", available: false },
       synthesis: { job: "synthesis", lane: "none", model: null, mode: "unconfigured", available: false },
-      refinement: { ready_for_review: 0, not_ready: 0, groups: [] },
+      refinement: { ready_for_review: 0, not_ready: 0, found_not_applied: 0, groups: [] },
     };
     case "get_resolved_routing": return resolvedRouting();
     // No fixture Space is bound to a repository or has code pages to offer.
@@ -111,7 +111,7 @@ export function baseResponse(command: string, args: unknown, context: BaseRespon
     // off prevents fixture navigation from inventing a suggestion or usage.
     case "get_skills_from_library_enabled": return false;
     case "set_skills_from_library": return null;
-    case "get_weekly_rules_enabled": return false;
+    case "get_weekly_rules_enabled": return true;
     case "set_weekly_rules": return null;
     case "list_space_rules_suggestions": case "list_skill_suggestions": case "list_skill_borrow_records": return [];
     case "get_rules_delivery": return { tools: [] };

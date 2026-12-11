@@ -64,7 +64,7 @@ const FILTER_ORDER: Exclude<ReviewFilterKey, "all">[] = [
   "conflicts",
   "pages",
   "classifications",
-  "memory",
+  "repairs",
 ];
 
 const FILTER_LABEL_KEYS = {
@@ -73,7 +73,7 @@ const FILTER_LABEL_KEYS = {
   conflicts: "review.filterConflicts",
   pages: "review.filterPages",
   classifications: "selectedSources.classificationTitle",
-  memory: "review.filterMemory",
+  repairs: "review.kindLintRepair",
 } as const;
 
 const panelTextStyle = {
@@ -419,7 +419,7 @@ function FilterChipRow({
   filter: ReviewFilterKey;
   onSelect: (filter: ReviewFilterKey) => void;
   counts: Partial<Record<ReviewSection, number>>;
-  allCount: number;
+  allCount: string;
 }) {
   const { t } = useTranslation();
   // "All" and "Revisions" always render — Revisions existing even at 0 shows
@@ -436,7 +436,7 @@ function FilterChipRow({
     >
       {chips.map((key) => {
         const selected = filter === key;
-        const count = key === "all" ? allCount : counts[key] ?? 0;
+        const count = key === "all" ? allCount : String(counts[key] ?? 0);
         return (
           <button
             key={key}
@@ -583,10 +583,20 @@ export default function DistillReviewPanel({
   // Stale pages still offer a real refresh decision. Candidate/topic rows
   // remain in the distill result for Activity and never enter this sequence.
   const actionableItems = [...decisionItems, ...stalePageItems];
-  // "All" counts everything listed under it: the decisions, and the notes whose
-  // source note or code changed (their groups render below the decisions).
-  const allCount =
-    actionableItems.length + basisPending.entries.length + codeBasisPending.entries.length;
+  // Out-of-date pages the daemon counted but did not list (it bounds its
+  // list). Only when the total is unknown does the count stay open with a "+".
+  const staleUnlisted =
+    lastResult?.stale_truncated === true && lastResult.stale_total != null
+      ? Math.max(0, lastResult.stale_total - lastResult.stale_pages.length)
+      : 0;
+  const countIsOpen =
+    queue.decisionsTruncated ||
+    (lastResult?.stale_truncated === true && lastResult.stale_total == null);
+  // Every number on this screen counts one set of rows. A chip counts all the
+  // rows its filter shows, "All" is the sum of the chips, and the header shows
+  // the same value as "All". Notes whose source note or code changed belong to
+  // Pages (they render under that filter); each section heading counts only
+  // its own rows.
   const sectionCounts = actionableItems.reduce<Partial<Record<ReviewSection, number>>>(
     (acc, item) => {
       const section = reviewItemSection(item);
@@ -595,6 +605,10 @@ export default function DistillReviewPanel({
     },
     {},
   );
+  const pagesExtra = staleUnlisted + basisPending.entries.length + codeBasisPending.entries.length;
+  if (pagesExtra > 0) sectionCounts.pages = (sectionCounts.pages ?? 0) + pagesExtra;
+  const allCount = Object.values(sectionCounts).reduce((sum, n) => sum + (n ?? 0), 0);
+  const allCountLabel = countIsOpen ? `${allCount}+` : String(allCount);
   const matchesFilter = (item: ReviewItem) =>
     filter === "all" || reviewItemSection(item) === filter;
   const dialogItems = actionableItems.filter(matchesFilter);
@@ -637,7 +651,7 @@ export default function DistillReviewPanel({
     { key: "conflicts", title: t("review.sectionConflicts") },
     { key: "pages", title: t("review.sectionPages") },
     { key: "classifications", title: t("selectedSources.classificationTitle") },
-    { key: "memory", title: t("review.sectionRefinements") },
+    { key: "repairs", title: t("review.kindLintRepair") },
   ].map((section) => ({
     ...section,
     items: decisionItems.filter(
@@ -730,7 +744,7 @@ export default function DistillReviewPanel({
               }}
             >
               {t("review.pendingCount", {
-                count: queue.decisionsTruncated || lastResult?.stale_truncated ? `${allCount}+` : allCount,
+                count: allCountLabel,
               })}
             </span>
           )}
@@ -756,7 +770,7 @@ export default function DistillReviewPanel({
         filter={filter}
         onSelect={setFilter}
         counts={sectionCounts}
-        allCount={allCount}
+        allCount={allCountLabel}
       />
 
       {queue.decisionsTruncated && (
@@ -981,7 +995,7 @@ export default function DistillReviewPanel({
               {t("review.sectionStalePages")}
               {stalePageItems.length > 0 && (
                 <span aria-hidden="true" style={sectionCountStyle}>
-                  {stalePageItems.length}
+                  {stalePageItems.length + staleUnlisted}
                 </span>
               )}
             </h2>
@@ -1056,6 +1070,7 @@ export default function DistillReviewPanel({
         isResolving={queue.isResolving}
         onOpenMemory={onMemoryClick}
         onOpenPage={onPageClick}
+        decidedOnNote={basisPending.entries.length + codeBasisPending.entries.length}
       />
     </div>
   );

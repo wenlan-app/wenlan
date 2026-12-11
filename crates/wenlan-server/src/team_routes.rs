@@ -131,6 +131,9 @@ pub(crate) fn register(router: TrackedRouter<SharedState>) -> TrackedRouter<Shar
         .route("/api/team/rules/everywhere", put(rules::everywhere))
         .route("/api/team/rules/share", post(rules::share))
         .route("/api/team/rules/unshare", post(rules::unshare))
+        .route("/api/team/skills/shared", get(skills::shared))
+        .route("/api/team/skills/share", post(skills::share))
+        .route("/api/team/skills/unshare", post(skills::unshare))
         .route("/api/team/rules/offer", post(rules::offer))
         .route(
             "/api/team/rules/offer/{id}/withdraw",
@@ -2409,6 +2412,8 @@ mod app_gate;
 mod library;
 #[path = "team_rules_routes.rs"]
 mod rules;
+#[path = "team_skills_routes.rs"]
+pub(crate) mod skills;
 
 pub(crate) fn is_member_app_call(method: &Method, route: &str) -> bool {
     app_gate::CALLS

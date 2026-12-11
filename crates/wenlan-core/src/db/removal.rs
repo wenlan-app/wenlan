@@ -49,6 +49,102 @@ fn db_err(context: &str) -> impl Fn(libsql::Error) -> WenlanError + '_ {
 }
 
 impl MemoryDB {
+    pub async fn hold_memory(
+        &self,
+        source_id: &str,
+        reason: &str,
+        at: i64,
+    ) -> Result<(), WenlanError> {
+        self.change_hold(source_id, Some(reason), at, None)
+            .await
+            .map(|_| ())
+    }
+
+    pub async fn release_hold(&self, source_id: &str) -> Result<bool, WenlanError> {
+        self.change_hold(source_id, None, chrono::Utc::now().timestamp(), None)
+            .await
+    }
+
+    /// Record the conflict and hold the point in the same transaction.
+    pub async fn hold_ai_memory_conflict(
+        &self,
+        key: &str,
+        file: &str,
+        source_id: &str,
+        reason: &str,
+        at: i64,
+    ) -> Result<(), WenlanError> {
+        let value = super::ai_memory_import::conflict_ledger_value(file, source_id)?;
+        self.change_hold(source_id, Some(reason), at, Some((key, &value)))
+            .await
+            .map(|_| ())
+    }
+
+    async fn change_hold(
+        &self,
+        source_id: &str,
+        reason: Option<&str>,
+        at: i64,
+        ledger: Option<(&str, &str)>,
+    ) -> Result<bool, WenlanError> {
+        let conn = self.conn.lock().await;
+        conn.execute("BEGIN", ())
+            .await
+            .map_err(db_err("hold begin"))?;
+        let result = async {
+            let mut changed = false;
+            let rows = Self::forget_rows(&conn, source_id).await?;
+            if ledger.is_some() {
+                // A candidate belongs to its own Space even when the import is global.
+                // Any non-global scope applies the correlated same-Space predicate.
+                let scope = super::ReadScope::Uncategorized;
+                // The person's own yes on a kind only they can confirm (a
+                // preference, tool problem or lesson) stands over a tool's
+                // note, and a conversation turn has no confirm to settle a
+                // hold with: neither is held (the conflict is only recorded).
+                let sql = format!("SELECT 1 FROM memories m WHERE m.source = 'memory' AND m.source_id = ?1 AND m.pending_revision = 0 AND NOT (COALESCE(m.confirmed, 0) = 1 AND COALESCE(m.memory_type, '') IN ('preference', 'gotcha', 'lesson')) AND COALESCE(m.semantic_unit, '') <> 'chat_turn' AND {} AND {} AND NOT {} LIMIT 1", super::not_self_archived("m"), super::not_hidden_by_superseder(&scope, "m"), super::superseder_archives(&scope, "m"));
+                let mut current = conn.query(&sql, libsql::params![source_id]).await.map_err(db_err("hold current lookup"))?;
+                if current.next().await.map_err(db_err("hold current row"))?.is_none() {
+                    return Err(WenlanError::NotFound(format!("No point to hold: {source_id}")));
+                }
+            }
+            let found = !rows.is_empty();
+            for mut row in rows {
+                let mut existing = conn.query("SELECT held_reason FROM memories WHERE id = ?1", libsql::params![row.id.as_str()]).await.map_err(db_err("hold lookup"))?;
+                let old = match existing.next().await.map_err(db_err("hold lookup row"))? { Some(r) => r.get::<Option<String>>(0).unwrap_or(None), None => None };
+                if old.as_deref() == reason { continue; }
+                if row.mode.as_deref() == Some("evicted") {
+                    // A forgotten row keeps its forget as the last change, so
+                    // its Undo still works: only the hold itself follows.
+                    conn.execute("UPDATE memories SET held_reason = ?1, held_at = ?2 WHERE id = ?3", libsql::params![reason, reason.map(|_| at), row.id.as_str()]).await.map_err(db_err("hold update"))?;
+                    continue;
+                }
+                let version = row.version + 1;
+                row.changelog.push(serde_json::json!({"version": version, "at": at, "delta": if reason.is_some() { "Put on hold" } else { "Hold released" }, "retirement": if reason.is_some() { "hold" } else { "release" }}));
+                let changelog = serde_json::to_string(&row.changelog).map_err(|e| WenlanError::VectorDb(e.to_string()))?;
+                conn.execute("UPDATE memories SET held_reason = ?1, held_at = ?2, version = ?3, changelog = ?4 WHERE id = ?5", libsql::params![reason, reason.map(|_| at), version, changelog, row.id.as_str()]).await.map_err(db_err("hold update"))?;
+                changed = true;
+            }
+            if changed {
+                Self::mark_pages_depending_on_memory_source(&conn, "memory", source_id).await?;
+            }
+            if let Some((key, value)) = ledger {
+                if !found {
+                    return Err(WenlanError::NotFound(format!("No point to hold: {source_id}")));
+                }
+                conn.execute(
+                    "INSERT INTO source_sync_state (source_id, file_path, mtime_ns, content_hash, last_synced_at)
+                     VALUES (?1, ?2, 0, ?3, ?4)
+                     ON CONFLICT(source_id, file_path) DO UPDATE SET mtime_ns = excluded.mtime_ns,
+                     content_hash = excluded.content_hash, last_synced_at = excluded.last_synced_at",
+                    libsql::params![super::ai_memory_import::LEDGER, key, value, at],
+                ).await.map_err(db_err("hold ledger"))?;
+            }
+            Ok(changed)
+        }.await;
+        Self::finish_removal_transaction(&conn, result, "hold").await
+    }
+
     /// Forget memory `source_id` so that it can be restored: its rows leave
     /// search, lists and page compiles, the Pages built from it are marked to
     /// rebuild, and one `forget` row naming `agent` is written to

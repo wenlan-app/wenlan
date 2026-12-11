@@ -266,12 +266,24 @@ pub(super) struct HeldSkill {
 /// then the saved skills, then the registry. A name the registry withholds,
 /// or that holds a credential-shaped file in any store, is left out of every
 /// store, since a copy of it may have reached a tool folder.
+#[cfg(test)]
 pub(super) fn held_skills(
     personal: &[AdoptedSkill],
     saved: Vec<(String, HeldSkillScope, SkillFiles)>,
     registry: HeldRegistrySkills,
     states: &BTreeMap<String, WebSuggestionState>,
 ) -> Vec<HeldSkill> {
+    held_and_key_like(personal, saved, registry, states).0
+}
+
+/// [`held_skills`], and the names left out because a file in some store
+/// looks like a password or key.
+fn held_and_key_like(
+    personal: &[AdoptedSkill],
+    saved: Vec<(String, HeldSkillScope, SkillFiles)>,
+    registry: HeldRegistrySkills,
+    states: &BTreeMap<String, WebSuggestionState>,
+) -> (Vec<HeldSkill>, BTreeSet<String>) {
     let mut candidates: Vec<(String, HeldSkillStore, HeldSkillScope, SkillFiles)> = Vec::new();
 
     let person_names: BTreeSet<_> = personal
@@ -331,9 +343,11 @@ pub(super) fn held_skills(
         };
         candidates.push((record.name, HeldSkillStore::Registry, scope, files));
     }
+    let mut key_like = BTreeSet::new();
     for (name, _, _, files) in &candidates {
         if files.values().any(|bytes| contains_credential_bytes(bytes)) {
             blocked.insert(name.clone());
+            key_like.insert(name.clone());
         }
     }
 
@@ -347,7 +361,7 @@ pub(super) fn held_skills(
             held.insert(name, skill);
         }
     }
-    held.into_values().collect()
+    (held.into_values().collect(), key_like)
 }
 
 fn one_skill(
@@ -653,7 +667,37 @@ pub(super) const NOT_IN_EVERY_TOOL: &str =
 /// A one-tool skill with no reason to stay: the next sync shares it.
 pub(super) const SHARED_ON_NEXT_SYNC: &str = "Will be shared to every tool on the next sync.";
 
-fn gather_with(with_disk: bool) -> anyhow::Result<(Vec<HeldSkill>, Vec<String>)> {
+/// The person's skills as a team share reads them.
+pub(crate) struct TeamHeld {
+    /// Every skill the person holds, by name: where it is used and its
+    /// listed files.
+    pub(crate) skills: BTreeMap<String, wenlan_core::rulesync_team::skills::HeldSkill>,
+    /// Names the person holds that are left out of their skills because a
+    /// file looks like a password or key.
+    pub(crate) key_like: BTreeSet<String>,
+}
+
+/// Every skill the person holds, as a team share reads it. A read error is
+/// an error, never an empty list, so a share is not refused as "not yours"
+/// by mistake.
+pub(crate) fn held_for_team() -> anyhow::Result<TeamHeld> {
+    let (held, _, key_like) = gather_with(false)?;
+    let skills = held
+        .into_iter()
+        .map(|skill| {
+            (
+                skill.summary.name.clone(),
+                wenlan_core::rulesync_team::skills::HeldSkill {
+                    scope: skill.summary.scope,
+                    files: skill.bytes,
+                },
+            )
+        })
+        .collect();
+    Ok(TeamHeld { skills, key_like })
+}
+
+fn gather_with(with_disk: bool) -> anyhow::Result<(Vec<HeldSkill>, Vec<String>, BTreeSet<String>)> {
     // Read-only: no entry recovery, so a read never removes a pending file.
     let setup = Setup::system_read_only()?;
     let manifest = setup.load_if_present()?;
@@ -664,7 +708,7 @@ fn gather_with(with_disk: bool) -> anyhow::Result<(Vec<HeldSkill>, Vec<String>)>
     let saved = crate::rulesync_registry::kept_skill_sources(&setup.data)?;
     let states = super::web_suggestions::skill_states(&setup)?;
     let registry = skill_registry::held_ready_skills(&skill_registry::default_wenlan_root())?;
-    let mut held = held_skills(personal, saved, registry, &states);
+    let (mut held, key_like) = held_and_key_like(personal, saved, registry, &states);
     let tools = match manifest.as_ref().filter(|_| with_disk) {
         Some(manifest) => {
             let config_dir = personal_config_dir();
@@ -714,7 +758,7 @@ fn gather_with(with_disk: bool) -> anyhow::Result<(Vec<HeldSkill>, Vec<String>)>
         }
         None => Vec::new(),
     };
-    Ok((held, tools))
+    Ok((held, tools, key_like))
 }
 
 async fn gathered_with(
@@ -724,13 +768,15 @@ async fn gathered_with(
     // Like the personal rules, these belong to no Space: the route is
     // Global, and the MCP server and relay refuse Space-bound callers.
     require_local_reader(headers)?;
-    tokio::task::spawn_blocking(move || gather_with(with_disk))
-        .await
-        .map_err(|_| ServerError::Internal(UNAVAILABLE.into()))?
-        .map_err(|error| {
-            tracing::warn!(error = %error, "held skills could not be read");
-            ServerError::Internal(UNAVAILABLE.into())
-        })
+    tokio::task::spawn_blocking(move || {
+        gather_with(with_disk).map(|(held, tools, _)| (held, tools))
+    })
+    .await
+    .map_err(|_| ServerError::Internal(UNAVAILABLE.into()))?
+    .map_err(|error| {
+        tracing::warn!(error = %error, "held skills could not be read");
+        ServerError::Internal(UNAVAILABLE.into())
+    })
 }
 
 pub(super) async fn list(headers: HeaderMap) -> Result<Json<HeldSkillsList>, ServerError> {

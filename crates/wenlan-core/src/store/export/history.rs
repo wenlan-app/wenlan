@@ -99,6 +99,8 @@ pub const HISTORY_TABLES: &[HistoryTable] = &[
         Some("receipt"),
         Some("created_at"),
     ),
+    // `at` is milliseconds; leave log time unset while preserving the row.
+    table("served_points", Log::Main, Some("memory.served"), None),
     table(
         "presence_nonces",
         Log::Main,

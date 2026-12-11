@@ -11,6 +11,7 @@ import { RulesAppliedLine } from "./RulesAppliedLine";
 import { RulesNeedYou, answerableRows, isSkillItem, needRows, skillAnswersHoldingRules, skillNeedRows, useSpaceRulesWaiting, type NeedRow, type NeedToolRow } from "./RulesNeedYou";
 import { RulesReadState } from "./RulesReadState";
 import { UpdatedLines } from "./SkillsNeedYou";
+import { RuleLinesShared } from "./RuleLinesShared";
 import { ConfirmDialog } from "../../ConfirmDialog";
 import { Button } from "../settings/primitives";
 import { SettingsChanges, reviewItemTitle, reviewItemTools } from "./RulesSetupReviews";
@@ -217,12 +218,14 @@ function EnabledRulesSetupSettings({ status, onSkills, menuSlot, onOpenPageId, o
       setFocusTool(toolId ?? null);
     }
   };
+  const [undone, setUndone] = useState(0);
   const focused = useCallback(() => setFocusTool(null), []);
   const list = <>
-    {rulesPage && <RulesAppliedLine lines={reviewData?.applied ?? []} />}
+    {rulesPage && <RulesAppliedLine lines={reviewData?.applied ?? []} onUndone={() => setUndone((count) => count + 1)} />}
     <RulesNeedYou rows={rows} review={reviewData} focusTool={focusTool} onFocused={focused}
-      onOpenPage={onOpenPageId ?? (() => undefined)} skillTools={skillHold?.tools} />
+      onOpenPage={onOpenPageId ?? (() => undefined)} skillTools={skillHold?.tools} clearNote={undone} />
     {!rulesPage && <UpdatedLines lines={reviewData?.updated ?? []} sent={reviewData?.sent ?? []} />}
+    {rulesPage && <RuleLinesShared lines={reviewData?.shared_lines ?? []} />}
   </>;
   const skillLine = !!skillHold?.count && (
     <p className="rules-need-skills" role="status">

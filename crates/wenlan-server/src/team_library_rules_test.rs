@@ -2771,3 +2771,6 @@ fn only_the_offer_paths_open_to_a_member_key() {
         );
     }
 }
+
+#[path = "team_skills_share_test.rs"]
+mod skills_share;

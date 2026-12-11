@@ -302,6 +302,11 @@ pub struct BriefPlainView {
     /// One line per active item, by item id.
     #[serde(default)]
     pub lines: std::collections::BTreeMap<String, String>,
+    /// For each active item without a plain line, the Brief's own words with
+    /// ids (PR numbers, commit ids, branch and worktree names, paths) taken
+    /// out and cut short, by item id. Display only.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub fallback: std::collections::BTreeMap<String, String>,
 }
 
 /// One successful Brief update, newest-first in `BriefHistoryResponse`.

@@ -3290,6 +3290,36 @@ fn state_of(tools: &[ToolRulesDelivery], id: &str) -> RulesDeliveryState {
     row(tools, id).state
 }
 
+/// The tools list names tools, never a session or a slug: a session's own
+/// name and a helper of a listed tool fold away, a slug reads as a name.
+#[tokio::test]
+async fn delivery_lists_tool_names_not_sessions_or_slugs() {
+    let session = "codex:01a10ab0-1111-4222-8333-444455556666";
+    let (scratch, _) = scratch_with_own_rule(&[
+        "codex",
+        "web-ai",
+        "codex-ulw-loop",
+        "some-new-tool",
+        session,
+    ])
+    .await;
+    let tools = delivery(&scratch).await;
+    assert!(tools.iter().all(|tool| tool.id != session), "{tools:?}");
+    assert!(
+        tools.iter().all(|tool| tool.id != "codex-ulw-loop"),
+        "{tools:?}"
+    );
+    assert_eq!(row(&tools, "codex").display_name, "ChatGPT / Codex");
+    assert_eq!(row(&tools, "web-ai").display_name, "Web AI");
+    assert_eq!(row(&tools, "some-new-tool").display_name, "Some New Tool");
+    assert!(
+        tools
+            .iter()
+            .all(|tool| !tool.display_name.contains(':') && !tool.display_name.contains("01a10ab0")),
+        "{tools:?}"
+    );
+}
+
 /// Where Zed's file is on the platform the test runs on.
 fn zed_file(scratch: &Scratch) -> PathBuf {
     if cfg!(windows) {
@@ -8002,6 +8032,158 @@ async fn accepting_one_space_settles_the_waiting_ones_and_counts_what_the_eviden
     );
 }
 
+/// The person pressed Accept all on the Spaces they were shown: each of those
+/// rules is their own yes, so none is judged by the evidence bar and none is
+/// counted as taken out, even when an AI tool wrote the page with no evidence.
+#[tokio::test]
+async fn accept_all_is_the_persons_yes_for_every_space_shown() {
+    let _lock = crate::TEST_DATA_DIR_LOCK
+        .get_or_init(|| tokio::sync::Mutex::new(()))
+        .lock()
+        .await;
+    let scratch = Scratch::new(true).await;
+    let state_dir = scratch._temp.path().join("dev-state");
+    std::fs::create_dir_all(&state_dir).unwrap();
+    let _rulesync = EnvGuard::set(&[
+        ("WENLAN_RULESYNC", Path::new("1")),
+        ("WENLAN_DEV_STATE_DIR", state_dir.as_path()),
+    ]);
+    crate::rulesync_routes::personal_rules::applied::adopt_for_test();
+    for name in ["First", "Second"] {
+        scratch.db.create_space(name, None, false).await.unwrap();
+        let page = create_person_page(
+            &scratch.db,
+            &scratch.pages,
+            name,
+            "Checks",
+            "Placeholder to fill in.",
+        )
+        .await;
+        scratch
+            .db
+            .update_page_content(&page, SOURCE_QUOTE, &[], "agent_refresh")
+            .await
+            .unwrap();
+    }
+    let model = GrowModel::new();
+    assert_eq!(refresh(&scratch, &model).await.suggestions, 2);
+
+    // What Accept all sends: each shown Space is the person's own yes for that
+    // Space alone, and the last one also gives the library's yes. None of the
+    // shown Spaces waits to be judged by the evidence bar.
+    let spaces = scratch.db.list_spaces().await.unwrap();
+    let ids: Vec<String> = ["First", "Second"]
+        .iter()
+        .map(|name| spaces.iter().find(|s| &s.name == name).unwrap().id.clone())
+        .collect();
+    for (at, id) in ids.iter().enumerate() {
+        let answered = handle_accept_space_rules(
+            axum::extract::State(scratch.shared.clone()),
+            person_headers(),
+            AxumPath(id.clone()),
+            Query(SpaceAnswerScope {
+                this_space_only: at + 1 < ids.len(),
+            }),
+        )
+        .await
+        .unwrap()
+        .0;
+        assert_eq!(answered.status, "accepted");
+    }
+    for name in ["First", "Second"] {
+        assert_eq!(
+            texts(&read_rules_as_codex(&scratch, Some(name)).await),
+            vec![RULE_TEXT],
+            "{name}: the person's yes reaches the tools"
+        );
+    }
+    let held = crate::rulesync_routes::personal_rules::applied::held_back_lines()
+        .await
+        .unwrap();
+    assert!(held.is_empty(), "nothing is taken out: {held:?}");
+    assert!(wenlan_core::config::load_config().skills_answered);
+}
+
+/// UX-SKILL-55: an Accept or Skip on one Space is for that Space only. The
+/// library's yes is recorded when every Space shown has an answer and at least
+/// one was an Accept, even when the last answer was a Skip.
+#[tokio::test]
+async fn ux_skill_55_a_per_space_answer_is_for_that_space_only() {
+    let _lock = crate::TEST_DATA_DIR_LOCK
+        .get_or_init(|| tokio::sync::Mutex::new(()))
+        .lock()
+        .await;
+    let scratch = Scratch::new(true).await;
+    let state_dir = scratch._temp.path().join("dev-state");
+    std::fs::create_dir_all(&state_dir).unwrap();
+    let _rulesync = EnvGuard::set(&[
+        ("WENLAN_RULESYNC", Path::new("1")),
+        ("WENLAN_DEV_STATE_DIR", state_dir.as_path()),
+    ]);
+    crate::rulesync_routes::personal_rules::applied::adopt_for_test();
+    for name in ["First", "Second"] {
+        scratch.db.create_space(name, None, false).await.unwrap();
+        let page = create_person_page(
+            &scratch.db,
+            &scratch.pages,
+            name,
+            "Checks",
+            "Placeholder to fill in.",
+        )
+        .await;
+        scratch
+            .db
+            .update_page_content(&page, SOURCE_QUOTE, &[], "agent_refresh")
+            .await
+            .unwrap();
+    }
+    let model = GrowModel::new();
+    assert_eq!(refresh(&scratch, &model).await.suggestions, 2);
+    let spaces = scratch.db.list_spaces().await.unwrap();
+    let id_of = |name: &str| spaces.iter().find(|s| s.name == name).unwrap().id.clone();
+    let (first, second) = (id_of("First"), id_of("Second"));
+
+    // Accept on one Space alone: the library has not said yes.
+    let _ = handle_accept_space_rules(
+        axum::extract::State(scratch.shared.clone()),
+        person_headers(),
+        AxumPath(first.clone()),
+        Query(SpaceAnswerScope {
+            this_space_only: true,
+        }),
+    )
+    .await
+    .unwrap();
+    assert!(!wenlan_core::config::load_config().skills_answered);
+
+    // The last Space is skipped: the app then sends the library's yes the
+    // earlier Accept earned, on the Space already accepted.
+    let _ = handle_decline_space_rules(
+        axum::extract::State(scratch.shared.clone()),
+        person_headers(),
+        AxumPath(second),
+        Query(SpaceAnswerScope {
+            this_space_only: true,
+        }),
+    )
+    .await
+    .unwrap();
+    assert!(!wenlan_core::config::load_config().skills_answered);
+    let again = handle_accept_space_rules(
+        axum::extract::State(scratch.shared.clone()),
+        person_headers(),
+        AxumPath(first),
+        Query(SpaceAnswerScope {
+            this_space_only: false,
+        }),
+    )
+    .await
+    .unwrap()
+    .0;
+    assert_eq!(again.status, "accepted");
+    assert!(wenlan_core::config::load_config().skills_answered);
+}
+
 async fn seed_memory_for_preferences(
     db: &MemoryDB,
     id: &str,
@@ -8788,4 +8970,35 @@ async fn ux_skill_50_the_save_route_keeps_one_card_and_refuses_during_a_hold() {
     let waiting = crate::rulesync_registry::pending_skill_reviews(&setup, &enrolled).unwrap();
     assert_eq!(waiting.len(), 1);
     assert_eq!(waiting[0].id, card);
+}
+
+#[test]
+fn fold_tool_rows_keeps_real_tools_and_names_orphan_sessions() {
+    let row = |id: &str, connected: bool, rules: usize| {
+        rulesync_delivery_row(id.to_string(), None, connected, None, rules)
+    };
+    let session = "01a10ab0-1111-2222-3333-444455556666";
+    let ids = |rows: Vec<ToolRulesDelivery>| rows.into_iter().map(|r| r.id).collect::<Vec<_>>();
+    // A session of a listed tool folds away.
+    let rows = fold_tool_rows(vec![
+        row("codex", true, 2),
+        row(&format!("codex:{session}"), true, 0),
+    ]);
+    assert_eq!(ids(rows), ["codex"]);
+    // With no base row, the session row becomes the tool's own row.
+    let rows = fold_tool_rows(vec![row(&format!("codex:{session}"), true, 0)]);
+    assert_eq!(rows[0].id, "codex");
+    assert_eq!(rows[0].display_name, plain_tool_name("codex"));
+    // A helper of a listed known tool with no rules file of its own folds into
+    // that tool (the real setup listed `codex-ulw-loop` beside Codex).
+    let rows = fold_tool_rows(vec![
+        row("cursor", true, 1),
+        row("cursor-agent", true, 0),
+        row("cursor-ruled", false, 3),
+        row("cursor-idle", false, 0),
+    ]);
+    assert_eq!(ids(rows), ["cursor"]);
+    // Without its tool listed, a helper keeps its own row.
+    let rows = fold_tool_rows(vec![row("cursor-agent", true, 0)]);
+    assert_eq!(ids(rows), ["cursor-agent"]);
 }

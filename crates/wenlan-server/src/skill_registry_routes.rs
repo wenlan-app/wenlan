@@ -324,7 +324,9 @@ async fn scan_local_in(world: &World) -> Result<LocalSkillsResponse, ServerError
 }
 
 fn scan_rulesync_sources(root: &Path, home: Option<&Path>) -> Vec<LocalSkill> {
-    home.map_or_else(Vec::new, |home| rulesync_registry::scan_sources(root, home))
+    home.map_or_else(Vec::new, |home| {
+        rulesync_registry::scan_sources(root, home, &crate::rulesync_routes::team_skill_folders())
+    })
 }
 
 async fn import_local_in(

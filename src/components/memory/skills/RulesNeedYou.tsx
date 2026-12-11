@@ -16,16 +16,16 @@ import { FitText } from "./FitText";
 import { HOW_I_WORK_QUERY_KEYS } from "./howIWorkModel";
 import {
   AlsoDoesLines, PersonalRuleDetails, RulesSetupReviews, planAlsoTools, putsBackFile, planAnswers, planParts, planReachTools, reviewItemTitle, reviewItemTitles, reviewItemTools,
-  reviewItemWhy, skillProposalTitle, skillSavedLines, usePlanAnswer, type ReviewNote,
+  reviewItemWhy, savedToolName, sharedChangeCount, skillProposalTitle, skillSavedLines, usePlanAnswer, type ReviewNote,
 } from "./RulesSetupReviews";
 import { ReviewToggle, Row } from "./NeedRow";
 import { RulesReadState } from "./RulesReadState";
 import { RulesSetupDiff, RulesSetupDiffArea, RulesSetupFileLabel, RulesSetupSkillText } from "./RulesSetupDiff";
 import { UpdatesRow, type SkillUpdateItem } from "./SkillsNeedYou";
-import { plainWikiLinks, rulePreview, useRulesOverview } from "./RulesStoreList";
+import { plainWikiLinks, useRulesOverview } from "./RulesStoreList";
 import { BUSY_RETRY, SKILL_PREVIEW_KEY, dropAnswered, isRulesBusy, isSkillReviewStale, readHealth, refreshRulesSetup, type ReadHealth } from "./useRulesSetup";
 import { targetAgentId, targetDisplayName, toolDisplayName } from "./RulesToolsHeader";
-import { humanName, rulesSetupMessage, rulesSetupName, skillPathTool, skillSummary, toolItemKind, toolList, toolListsToFit } from "./rulesSetupText";
+import { humanName, latinGap, rulesSetupMessage, rulesSetupName, skillPathTool, skillSummary, toolItemKind, toolList, toolListsToFit } from "./rulesSetupText";
 import "./rulesSetup.css";
 import "./findSkills.css";
 
@@ -46,7 +46,9 @@ export interface SpacesRead { readonly health: Exclude<ReadHealth, "ok">; readon
 
 /** One thing the person must answer, as one row of the Rules page's list. */
 export type NeedRow =
-  | { readonly key: string; readonly kind: "plan"; readonly plan: PersonalRulePlan; readonly tools: string[]; readonly answers?: readonly string[] }
+  | { readonly key: string; readonly kind: "plan"; readonly plan: PersonalRulePlan; readonly tools: string[]; readonly answers?: readonly string[];
+      /** Other waiting plans with exactly the same changes: shown once, answered together. */
+      readonly same?: readonly string[] }
   | { readonly key: string; readonly kind: "move"; readonly item: RulesReviewItem & { kind: "personal_plan" }; readonly tools: string[]; readonly answers?: readonly string[] }
   | { readonly key: string; readonly kind: "item"; readonly item: RulesReviewItem; readonly tools: string[] }
   | { readonly key: string; readonly kind: "spaces"; readonly spaces: readonly SpaceRulesSuggestion[] }
@@ -112,6 +114,12 @@ export function answerableRows(rows: readonly NeedRow[]): number {
 }
 
 const NO_SPACES: SpaceRulesSuggestion[] = [];
+
+/** What a plan changes, as words: two plans with the same signature say the same thing. */
+function planSignature(plan: PersonalRulePlan): string {
+  // Steps it also takes count too, so a twin never takes a step nobody saw.
+  return JSON.stringify([plan.changes.map((change) => [change.layer ?? null, change.diff]), plan.also_does ?? []]);
+}
 
 /** The Spaces whose rules the AI drew from pages and nobody answered yet;
  *  they count only after Accept (UX-SKILL-1). */
@@ -208,7 +216,16 @@ export function needRows(
     ...items.filter((item) => folded.get(item.id) === plan.id).flatMap((item) => review ? reviewItemTools(item, review) : [])];
   // The removed-file items a plan answers, so a tile pointing at one opens the plan.
   const answers = (planId: string) => items.filter((item) => folded.get(item.id) === planId).map((item) => `item:${item.id}`);
-  const rows: NeedRow[] = plans.map(({ id, plan }) => ({ key: `plan:${id}`, kind: "plan", plan, tools: stepTools(plan), answers: answers(plan.id) }));
+  // A proposal that comes twice with the same text is one row (UX-SKILL-55).
+  const seen = new Map<string, string[]>();
+  const firstOfKind = plans.filter(({ plan }) => {
+    const signature = planSignature(plan);
+    const earlier = seen.get(signature);
+    if (earlier) { earlier.push(plan.id); return false; }
+    seen.set(signature, []);
+    return true;
+  });
+  const rows: NeedRow[] = firstOfKind.map(({ id, plan }) => ({ key: `plan:${id}`, kind: "plan", plan, tools: stepTools(plan), answers: answers(plan.id), same: seen.get(planSignature(plan)) }));
   for (const item of items) {
     // A skill's item is answered on Skills, so Rules never counts it (UX-SKILL-42).
     if (item.kind === "personal_plan" || folded.has(item.id) || !review || isSkillItem(item)) continue;
@@ -224,7 +241,7 @@ export function needRows(
 
 /** The one list of what waits for the person on the Rules page (UX-SKILL-19,
  *  UX-SKILL-25). One row per thing to answer; one row opens at a time, in place. */
-export function RulesNeedYou({ rows, review, focusTool, onFocused, skillTools }: {
+export function RulesNeedYou({ rows, review, focusTool, onFocused, skillTools, clearNote }: {
   readonly rows: readonly NeedRow[];
   readonly review: RulesReviewList | undefined;
   /** A tool chip's Review: open the row that answers that tool. */
@@ -233,10 +250,13 @@ export function RulesNeedYou({ rows, review, focusTool, onFocused, skillTools }:
   readonly onOpenPage: (pageId: string) => void;
   /** Rules page: tools a change skips until a skill is answered on Skills. */
   readonly skillTools?: ReadonlySet<string>;
+  /** Changes each time the person undoes what the note was about: the note goes. */
+  readonly clearNote?: number;
 }) {
   const { t } = useTranslation();
   const [open, setOpen] = useState<string | null>(null);
   const [note, setNote] = useState<ReviewNote | null>(null);
+  useEffect(() => { if (clearNote) setNote(null); }, [clearNote]);
   const listRef = useRef<HTMLUListElement>(null);
   useEffect(() => {
     const openRow = (event: Event) => {
@@ -284,7 +304,7 @@ export function RulesNeedYou({ rows, review, focusTool, onFocused, skillTools }:
         {rows.map((row) => {
           const isOpen = open === row.key;
           const onToggle = () => toggle(row.key);
-          if (row.kind === "plan") return <PlanRow key={row.key} rowKey={row.key} plan={row.plan} review={review} open={isOpen} onToggle={onToggle} saidElsewhere={saidElsewhere} />;
+          if (row.kind === "plan") return <PlanRow key={row.key} rowKey={row.key} plan={row.plan} same={row.same} review={review} open={isOpen} onToggle={onToggle} saidElsewhere={saidElsewhere} />;
           if (row.kind === "updates") return <UpdatesRow key={row.key} rowKey={row.key} items={row.items} open={isOpen} onToggle={onToggle} onNote={onNote} />;
           if (row.kind === "spaces") return <SpacesRow key={row.key} rowKey={row.key} spaces={row.spaces} open={isOpen} onToggle={onToggle} onNote={onNote} />;
           if (row.kind === "spacesRead") return <SpacesReadRow key={row.key} rowKey={row.key} read={row.read} />;
@@ -315,22 +335,23 @@ function toolsLine(t: TFunction, language: string | undefined, key: "rulesSetup.
 /** A plan an AI tool proposed: the tools it updates, its parts and "Also
  *  does" steps under it, See changes for the exact text, and Apply, which
  *  takes the steps too. */
-function PlanRow({ rowKey, plan, review, open, onToggle, saidElsewhere }: {
-  readonly rowKey: string; readonly plan: PersonalRulePlan; readonly review: RulesReviewList | undefined; readonly open: boolean; readonly onToggle: () => void;
+function PlanRow({ rowKey, plan, same, review, open, onToggle, saidElsewhere }: {
+  readonly rowKey: string; readonly plan: PersonalRulePlan; readonly same?: readonly string[]; readonly review: RulesReviewList | undefined; readonly open: boolean; readonly onToggle: () => void;
   readonly saidElsewhere: ReadonlySet<string>;
 }) {
   const { t, i18n } = useTranslation();
   const titleId = useId();
-  const { busy, failed, answer } = usePlanAnswer(plan);
+  const { busy, failed, answer } = usePlanAnswer(plan, same);
   const labels = planAnswers(t, plan, true);
-  const parts = planParts(t, i18n.resolvedLanguage, plan);
+  // A title that already counts the shared changes does not say them again.
+  const parts = plan.proposer && sharedChangeCount(plan) > 0 ? [] : planParts(t, i18n.resolvedLanguage, plan);
   const title = reviewItemTitle(t, { id: plan.id, kind: "personal_plan", plan, answers: [] }, { items: [], review_tools: {} });
   const updates = toolsLine(t, i18n.resolvedLanguage, "rulesSetup.need.updates", planReachTools(plan).map(targetDisplayName));
   return (
     <Row rowKey={rowKey} titleId={titleId} title={title} open={open}
       actions={<>
-        <Button type="button" size="sm" aria-expanded={open} onClick={onToggle}>{t(open ? "rulesSetup.need.hideChanges" : "rulesSetup.need.seeChanges")}</Button>
         <Button type="button" size="sm" variant="primary" disabled={busy || !!plan.blocked_tools.length} onClick={() => void answer(true)}>{labels.apply}</Button>
+        <Button type="button" size="sm" aria-expanded={open} onClick={onToggle}>{t(open ? "rulesSetup.need.hideChanges" : "rulesSetup.need.seeChanges")}</Button>
         <Button type="button" size="sm" disabled={busy} onClick={() => void answer(false)}>{labels.no}</Button>
       </>}
       extra={<>
@@ -383,9 +404,9 @@ function MoveRow({ rowKey, item, review, open, onToggle, saidElsewhere }: {
         {failed && <p className="rules-setup-note" role="alert">{t(failed)}</p>}
       </>}
       actions={<>
+        <Button type="button" size="sm" variant="primary" disabled={busy} onClick={() => void answer(true)}>{t("rulesSetup.need.moveThem", { count })}</Button>
         {!inline && <Button type="button" size="sm" aria-expanded={open} onClick={onToggle}>
           {open ? t("rulesSetup.need.hideRules") : t("rulesSetup.need.seeRules", { count })}</Button>}
-        <Button type="button" size="sm" variant="primary" disabled={busy} onClick={() => void answer(true)}>{t("rulesSetup.need.moveThem", { count })}</Button>
         <Button type="button" size="sm" disabled={busy} onClick={() => void answer(false)}>{planAnswers(t, plan, true).no}</Button>
       </>}>
       <RulesSetupDiffArea><article className="rules-setup-review is-embedded" aria-labelledby={titleId}>
@@ -437,13 +458,6 @@ function RemovedRow({ rowKey, item, review, onNote, skipped }: {
   );
 }
 
-/** Saved-skill tool ids (a skill's own versions) as people read them. */
-const SAVED_SKILL_TOOLS: Readonly<Record<string, string>> = {
-  claude_code: "claude-code", codex: "codex", gemini_cli: "gemini-cli", antigravity: "antigravity", copilot_cli: "copilot-cli",
-  cursor: "cursor", open_code: "opencode", muse_code: "muse-code",
-};
-const savedToolName = (id: string) => toolDisplayName(SAVED_SKILL_TOOLS[id] ?? id);
-
 /** A new skill's text as it reads: its front matter (name and description,
  *  already on the row) left out, every line kept and wrapped, never cut. */
 export const skillBodyText = (text: string) => text.replace(/\r\n?/gu, "\n").replace(/^\uFEFF?---\n[\s\S]*?\n---\n?/u, "").replace(/^\n+/u, "").trimEnd();
@@ -491,12 +505,15 @@ function SkillDeliveryFiles({ files }: { readonly files: SkillPreview["delivery"
 
 /** Why Use in all tools is off when the preview holds blocked destinations,
  *  naming the tools whose skills folder Wenlan can't write. */
-function skillBlockedLines(t: TFunction, language: string | undefined, blocked: readonly string[]): string[] {
-  const tools = [...new Set(blocked.flatMap((path) => {
+function skillBlockedLines(t: TFunction, language: string | undefined, blocked: readonly string[], ownCopy: readonly string[] = [], name = "", canKeep = false): string[] {
+  const toolsOf = (paths: readonly string[]) => [...new Set(paths.flatMap((path) => {
     const tool = skillPathTool(path);
     return tool ? [toolDisplayName(tool)] : [];
   }))];
+  const tools = toolsOf(blocked);
   if (!tools.length) return [t("rulesSetup.need.skillBlockedUnknown")];
+  // When every blocked tool already keeps its own, different copy, that is the reason; never a permission problem.
+  if (blocked.every((path) => ownCopy.includes(path))) return [`${t("rulesSetup.need.skillBlockedOwn", { count: tools.length, tools: toolList(language, tools), name })}${t("rulesSetup.need.sentenceGap")}${t(canKeep ? "rulesSetup.need.skillBlockedOwnKeep" : "rulesSetup.need.skillBlockedOwnLeave")}`];
   const list = toolList(language, tools);
   return [t("rulesSetup.need.skillBlocked", { count: tools.length, tools: list }), t("rulesSetup.need.skillBlockedShort", { count: tools.length, tools: list })];
 }
@@ -582,7 +599,10 @@ function SkillRow({ rowKey, item, review, open, onToggle, onNote }: {
   const client = useQueryClient();
   const { proposal } = item;
   const origin = proposal.origin.kind === "agent" ? undefined : proposal.origin.tool;
-  const tool = rulesSetupName(review.review_tools[item.id]?.name) || (origin ? toolDisplayName(origin) : t("rulesSetup.thisTool"));
+  const ownTool = rulesSetupName(review.review_tools[item.id]?.name) || (origin ? toolDisplayName(origin) : t("rulesSetup.thisTool"));
+  // The same change in several tools is one card: its answers name them all (UX-SKILL-53).
+  const sameIn = (proposal.same_in ?? []).map(toolDisplayName);
+  const tool = sameIn.length ? toolList(i18n.resolvedLanguage, [ownTool, ...sameIn]) : ownTool;
   const name = humanName(proposal.name);
   const offersAll = item.answers.includes("all_tools");
   const shared = useQuery({
@@ -593,7 +613,7 @@ function SkillRow({ rowKey, item, review, open, onToggle, onNote }: {
   const sharedFailed = readHealth(shared) === "failed";
   const data = shared.data;
   const loaded = isSkillPreview(data) && !sharedFailed ? data : undefined;
-  const blocked = loaded?.delivery.blocked.length ? skillBlockedLines(t, i18n.resolvedLanguage, loaded.delivery.blocked) : undefined;
+  const blocked = loaded?.delivery.blocked.length ? skillBlockedLines(t, i18n.resolvedLanguage, loaded.delivery.blocked, loaded.delivery.blocked_own_copy, name, item.answers.includes("tool_only") && !!origin) : undefined;
   const preview: SkillPreview | undefined = loaded && !blocked ? loaded : undefined;
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
@@ -630,7 +650,7 @@ function SkillRow({ rowKey, item, review, open, onToggle, onNote }: {
       await client.cancelQueries({ queryKey: [...SKILL_PREVIEW_KEY, proposal.id] });
       client.removeQueries({ queryKey: [...SKILL_PREVIEW_KEY, proposal.id] });
       await dropAnswered(client, (other) => other.id === item.id);
-      onNote({ failed: false, message: action === "dismiss" ? t("rulesSetup.need.skillLeftOut", { name, tool }) : t("rulesSetup.need.skillSaved", { name }) });
+      onNote({ failed: false, message: action === "dismiss" ? t(sameIn.length ? "rulesSetup.need.skillLeftOutSame" : "rulesSetup.need.skillLeftOut", { name, tool }) : t("rulesSetup.need.skillSaved", { name }) });
     } catch (error) {
       setKeep(null);
       setFailed(t(isRulesBusy(error) ? "rulesSetup.busyNothingChanged" : isSkillReviewStale(error) ? "rulesSetup.need.skillChanged" : "rulesSetup.changeFailed"));
@@ -644,7 +664,7 @@ function SkillRow({ rowKey, item, review, open, onToggle, onNote }: {
   // can't be known, Use in all tools stays off and the other answers work.
   const health = readHealth(shared);
   const loading = offersAll && shared.data === undefined && (health === "ok" || health === "busy");
-  const only = tool.length > SHORT_TOOL_NAME ? t("rulesSetup.need.skillOnlyThis") : t("rulesSetup.need.skillOnly", { tool });
+  const only = sameIn.length ? t("rulesSetup.need.skillOnlyThese") : tool.length > SHORT_TOOL_NAME ? t("rulesSetup.need.skillOnlyThis") : t("rulesSetup.need.skillOnly", { tool });
   // The three answers; on a row too narrow for them, "Use in all tools" and
   // "Claude Code only" read "All tools" and "This tool only".
   const answers = (allTools: string, toolOnly: string) => <>
@@ -675,7 +695,7 @@ function SkillRow({ rowKey, item, review, open, onToggle, onNote }: {
         <Button type="button" size="sm" variant="primary" disabled={busy} onClick={() => void answer("keep_confirmed")}>{only}</Button>
         <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => setKeep(null)}>{t("rulesSetup.cancel")}</Button>
       </> : answers(t("rulesSetup.allTools"), only)}
-      narrowActions={keep ? undefined : answers(t("rulesSetup.need.allToolsShort"), t("rulesSetup.need.skillOnlyThis"))}>
+      narrowActions={keep ? undefined : answers(t("rulesSetup.need.allToolsShort"), t(sameIn.length ? "rulesSetup.need.skillOnlyThese" : "rulesSetup.need.skillOnlyThis"))}>
       {/* The skill as it reads, not as a diff: the lines above already say
           what each tool gets, so they are not listed again. */}
       <RulesSetupDiffArea><article className="rules-setup-review is-embedded" aria-labelledby={titleId}>
@@ -742,28 +762,37 @@ function SpacesRow({ rowKey, spaces, open, onToggle, onNote }: {
   readonly rowKey: string; readonly spaces: readonly SpaceRulesSuggestion[]; readonly open: boolean;
   readonly onToggle: () => void; readonly onNote: (note: ReviewNote) => void;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const titleId = useId();
   const client = useQueryClient();
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
   const [progress, setProgress] = useState<{ at: number; count: number } | null>(null);
-  const [expandedSpace, setExpandedSpace] = useState<string | null>(null);
   const answered = (spaceId: string) => client.setQueryData<SpaceRulesSuggestion[]>(
     HOW_I_WORK_QUERY_KEYS.spaceSuggestions, (current) => current?.filter((item) => item.space_id !== spaceId) ?? []);
   const changedPages = (names: readonly string[]) => {
     for (const name of names) void client.invalidateQueries({ queryKey: ["space-pages", name] });
     void client.invalidateQueries({ queryKey: ["pages"] });
   };
+  // The Spaces the person accepted one by one: the library-wide yes needs one of them.
+  const acceptedHere = useRef<string[]>([]);
   async function answer(space: SpaceRulesSuggestion, accept: boolean) {
     if (busy) return;
     setBusy(true);
     setFailed(null);
     try {
-      await (accept ? acceptSpaceRules(space.space_id, false) : declineSpaceRules(space.space_id, true));
+      // An answer on one Space is for that Space alone. Once every Space shown
+      // has an answer and at least one was an Accept, the last call also gives
+      // the library's yes (UX-SKILL-55).
+      const last = spaces.length === 1;
+      if (accept) await acceptSpaceRules(space.space_id, !last);
+      else {
+        await declineSpaceRules(space.space_id, true);
+        if (last && acceptedHere.current.length > 0) await acceptSpaceRules(acceptedHere.current[0], false);
+      }
+      if (accept) acceptedHere.current.push(space.space_id);
       answered(space.space_id);
       if (accept) {
-        // The answer covers the whole library, so the other Spaces' cards go too.
         void client.invalidateQueries({ queryKey: HOW_I_WORK_QUERY_KEYS.spaceSuggestions });
         changedPages([space.space_name]);
         await refreshRulesSetup(client);
@@ -783,7 +812,10 @@ function SpacesRow({ rowKey, spaces, open, onToggle, onNote }: {
     try {
       for (const [index, space] of spaces.entries()) {
         setProgress({ at: index + 1, count: spaces.length });
-        await acceptSpaceRules(space.space_id, false);
+        // The person saw every one of these Spaces, so each Accept is their own
+        // yes for that Space alone: none is left for the evidence bar to judge.
+        // The last also gives the library's one yes.
+        await acceptSpaceRules(space.space_id, index + 1 < spaces.length);
         answered(space.space_id);
         done.push(space.space_name);
       }
@@ -802,48 +834,65 @@ function SpacesRow({ rowKey, spaces, open, onToggle, onNote }: {
       setBusy(false);
     }
   }
+  // No leaves every Space's new rules out, as `wenlan rules review spaces no` does.
+  async function declineAll() {
+    setBusy(true);
+    setFailed(null);
+    const done: string[] = [];
+    try {
+      for (const space of spaces) {
+        await declineSpaceRules(space.space_id, true);
+        answered(space.space_id);
+        done.push(space.space_name);
+      }
+      onNote({ failed: false, message: t("rulesSetup.need.spacesDeclined") });
+    } catch (error) {
+      setFailed(isRulesBusy(error) ? t("rulesSetup.busyNothingChanged") : t("howIWork.ask.failed"));
+    } finally {
+      if (done.length) void client.invalidateQueries({ queryKey: HOW_I_WORK_QUERY_KEYS.spaceSuggestions });
+      setBusy(false);
+    }
+  }
+  // One plain card: it names the Spaces and how many rules wait, then the same
+  // three answers as every other ask on the page (UX-SKILL-55).
+  const ruleTotal = spaces.reduce((sum, space) => sum + space.lines.length, 0);
+  const language = i18n.resolvedLanguage;
+  const names = spaces.map((space) => space.space_name);
+  const named = names.length <= 3 ? toolList(language, names)
+    : t("rulesSetup.need.andMore", { tools: latinGap(language, names.slice(0, 2).join(language?.startsWith("zh") ? "、" : ", ")), count: names.length - 2 });
+  const line = t(`rulesSetup.need.spacesLine_${spaces.length === 1 ? "oneSpace" : "manySpaces"}_${ruleTotal === 1 ? "oneRule" : "manyRules"}`, { names: latinGap(language, named), rules: ruleTotal });
   return (
-    <Row rowKey={rowKey} titleId={titleId} title={t("rulesSetup.need.spacesReviewTitle", { count: spaces.length })} open={open}
+    <Row rowKey={rowKey} titleId={titleId} title={t("rulesSetup.need.spacesCardTitle")} open={open}
       extra={<>
-        <p className="rules-need-sub rules-need-why">{t(spaces.some((space) => space.lines.some((line) => line.general)) ? "rulesSetup.need.whySpacesEvery" : "rulesSetup.need.spacesReviewLine")}</p>
-        <p className="rules-need-sub">{t("rulesSetup.need.spacesAnswersAll")}</p>
+        <p className="rules-need-sub rules-need-why">{line}</p>
+        <p className="rules-need-sub">{t(spaces.some((space) => space.lines.some((candidate) => candidate.general)) ? "rulesSetup.need.whySpacesEvery" : "rulesSetup.need.spacesReviewLine")}</p>
         {progress && <p className="rules-need-sub" role="status">{t("rulesSetup.need.accepting", progress)}</p>}
         {failed && !open && <p className="rules-setup-note" role="alert">{failed}</p>}
       </>}
       actions={<>
         <Button type="button" size="sm" variant="primary" disabled={busy} onClick={() => void acceptAll()}>{t("rulesSetup.need.acceptAll")}</Button>
-        <Button type="button" size="sm" variant={open ? "secondary" : "primary"} aria-expanded={open}
-          onClick={onToggle}>{t(open ? "rulesSetup.need.hideSpaceRules" : "rulesSetup.need.goThroughSpaces")}</Button>
+        <Button type="button" size="sm" aria-expanded={open} onClick={onToggle}>{t(open ? "rulesSetup.need.hideSpaceRules" : "rulesSetup.need.goThroughSpaces")}</Button>
+        <Button type="button" size="sm" disabled={busy} onClick={() => void declineAll()}>{t("rulesSetup.no")}</Button>
       </>}>
       <ul className="skills-list-tiles space-rules-tiles" aria-labelledby={titleId}>
         {spaces.map((space) => {
-          const expanded = expandedSpace === space.space_id;
           const pageCount = new Set(space.lines.map((line) => line.source_page_id)).size;
-          const firstRule = rulePreview(space.lines[0]?.text ?? "");
-          const detailId = `space-rules-${space.space_id}`;
-          return <li key={space.space_id} className="skills-list-tile" data-open={expanded || undefined}>
+          return <li key={space.space_id} className="skills-list-tile">
             <div className="skills-tile-content">
               <span className="skills-tile-title">{space.space_name}</span>
               <span className="skills-tile-description">{t(`rulesSetup.need.${space.lines.length === 1 ? "spaceRuleCount" : "spaceRulesCount"}_${pageCount === 1 ? "onePage" : "otherPages"}`, { rules: space.lines.length, pages: pageCount })}</span>
-              {firstRule && !expanded && <span className="skills-tile-description">{firstRule}</span>}
-              {space.lines.some((line) => line.general) && <span className="skills-tile-tag">{t("rulesSetup.need.everySpace")}</span>}
-              <div className="rules-need-actions">
-                <Button type="button" size="sm" disabled={busy} aria-label={t("rulesSetup.need.acceptSpace", { space: space.space_name })}
-                  onClick={() => void answer(space, true)}>{t("rulesSetup.need.accept")}</Button>
-                <Button type="button" size="sm" variant="ghost" disabled={busy} aria-label={t("rulesSetup.need.declineSpace", { space: space.space_name })}
-                  onClick={() => void answer(space, false)}>{t("rulesSetup.need.skipSpaceRules")}</Button>
-                <Button type="button" size="sm" variant="ghost" aria-expanded={expanded} aria-controls={detailId}
-                  aria-label={t(expanded ? "rulesSetup.need.hideSpaceRulesFor" : "rulesSetup.need.seeSpaceRulesFor", { space: space.space_name })}
-                  onClick={() => setExpandedSpace(expanded ? null : space.space_id)}>{t(expanded ? "rulesSetup.need.hideRules" : "rulesSetup.need.seeSpaceRules")}</Button>
-              </div>
-            </div>
-            <div id={detailId} className="skills-list-expanded" hidden={!expanded}>
-              <div className="skills-detail"><div className="rules-store-body">
+              <div className="rules-store-body">
                 {space.lines.map((line) => <div key={line.id}>
                   <ReactMarkdown remarkPlugins={[remarkGfm]} components={{ a: ({ children, href }) => <span className="rules-store-link" title={href}>{children}</span> }}>{plainWikiLinks(line.text)}</ReactMarkdown>
                   {line.general && <span className="skills-tile-tag">{t("rulesSetup.need.everySpace")}</span>}
                 </div>)}
-              </div></div>
+              </div>
+              <div className="rules-need-actions">
+                <Button type="button" size="sm" variant="primary" disabled={busy} aria-label={t("rulesSetup.need.acceptSpace", { space: space.space_name })}
+                  onClick={() => void answer(space, true)}>{t("rulesSetup.need.accept")}</Button>
+                <Button type="button" size="sm" disabled={busy} aria-label={t("rulesSetup.need.declineSpace", { space: space.space_name })}
+                  onClick={() => void answer(space, false)}>{t("rulesSetup.need.skipSpaceRules")}</Button>
+              </div>
             </div>
           </li>;
         })}

@@ -450,6 +450,7 @@ impl Setup {
             name: plan.name,
             to: plan.to,
             tools: plan.tools,
+            waiting: Vec::new(),
         }))
     }
 }
@@ -458,11 +459,23 @@ impl Setup {
     /// Send every plain edit a tool made to a command, subagent or skill on
     /// to the other tools. Whether anything was sent; a refusal leaves the
     /// edit a question.
-    pub(super) fn send_plain_edits(&self) -> super::PlainEditsSent {
+    pub(super) fn send_plain_edits(
+        &self,
+        generated: &crate::skill_grow::ToolFileLines,
+    ) -> super::PlainEditsSent {
         let mut sent = self.send_tool_changes().unwrap_or_else(|error| {
             tracing::debug!(%error, "Tool edits stay questions");
             super::PlainEditsSent::default()
         });
+        let lines = self
+            .share_added_rule_lines(generated)
+            .unwrap_or_else(|error| {
+                tracing::debug!(%error, "Added rule lines stay questions");
+                super::PlainEditsSent::default()
+            });
+        sent.answered |= lines.answered;
+        sent.notes.extend(lines.notes);
+        sent.merge_written(lines.written);
         let skills = send_skill_edits(self).unwrap_or_else(|error| {
             tracing::debug!(%error, "Skill edits stay questions");
             super::PlainEditsSent::default()
@@ -776,10 +789,21 @@ async fn flow_one(
 }
 
 pub(super) async fn undo(
+    axum::extract::State(state): axum::extract::State<crate::state::SharedState>,
     headers: HeaderMap,
     Json(request): Json<DismissSkillUpdate>,
 ) -> Result<Json<SkillUpdateTaken>, ServerError> {
     require_personal_rules_writer(&headers)?;
+    if super::rule_line_share::is_shared(&request.id) {
+        // The tools get the rules without the line, so the lines are read first.
+        let generated =
+            super::personal_rules::tool_lines_within(&state, super::personal_rules::LIBRARY_WAIT)
+                .await?;
+        let id = request.id;
+        let taken =
+            on_disk(move || Setup::system()?.undo_shared_rule_lines(&id, &generated)).await?;
+        return Ok(Json(taken));
+    }
     let taken = on_disk(move || {
         if rulesync_registry::is_sent_edit(&request.id) {
             let setup = Setup::system()?;

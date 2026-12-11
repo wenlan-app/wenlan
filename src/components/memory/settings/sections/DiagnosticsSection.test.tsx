@@ -143,7 +143,7 @@ function activity(fields: Partial<ActivityResponse> = {}): ActivityResponse {
     ],
     everyday: { job: "everyday", lane: "on_device", model: "qwen3-8b", mode: "pinned", available: true },
     synthesis: { job: "synthesis", lane: "none", model: null, mode: "unconfigured", available: false },
-    refinement: { ready_for_review: 0, not_ready: 0, groups: [] },
+    refinement: { ready_for_review: 0, not_ready: 0, found_not_applied: 0, groups: [] },
     ...fields,
   };
 }
@@ -362,6 +362,7 @@ describe("DiagnosticsSection", () => {
           refinement: {
             ready_for_review: 2,
             not_ready: 5,
+            found_not_applied: 0,
             groups: [
               { action: "detect_contradiction", status: "awaiting_review", count: 2 },
               { action: "entity_merge", status: "pending", count: 5 },

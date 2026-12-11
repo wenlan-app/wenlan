@@ -19,7 +19,8 @@ import { HELD_SKILLS_KEY, LOCAL_SKILLS_KEY } from "../skills/FindSkillsView";
 import { useTileListState } from "../skills/tileListMemory";
 import { useRemovedNote } from "../skills/SkillsNeedYou";
 import { SkillsList } from "../skills/SkillsList";
-import { overviewHasRules, receivedHasRules, RulesStoreList, rulesStoreReadable, storeRuleCount, teamHasRules, useHostTeamRules, useReceivedTeamRules, useRulesOverview } from "../skills/RulesStoreList";
+import { notHeldSkillEntries, receivedSkillEntries, useHostTeamSkills } from "../skills/TeamSkills";
+import { overviewHasRules, receivedHasRules, RulesStoreList, rulesStoreReadable, rulesTotal, teamHasRules, useHostTeamRules, useReceivedTeamRules, useRulesOverview } from "../skills/RulesStoreList";
 import { reviewItemTools } from "../skills/RulesSetupReviews";
 import { targetAgentId } from "../skills/RulesToolsHeader";
 import { readHealth, useRulesSetup, useRulesSetupRead, useRulesSetupReview } from "../skills/useRulesSetup";
@@ -346,9 +347,17 @@ export function SectionListPage({
   // A disabled query still hands back what another view cached (the sidebar
   // always loads the held skills), so only the Skills list reads them: skills
   // never show on Rules or Docs.
+  // The team's skills (UX-SKILL-SHARE-3): the owner's shared ones on the
+  // computer that hosts a team, and those a teammate's computer received.
+  // The Review build has no team commands, as on the Rules page (useRulesStoreShown).
+  const teamSkillsShown = ownSkills && !__WENLAN_REVIEW__;
+  const hostSkills = useHostTeamSkills(teamSkillsShown);
+  const { received: receivedSkills } = useReceivedTeamRules(teamSkillsShown);
+  const teamSkillTiles = ownSkills ? [...receivedSkillEntries(receivedSkills, t), ...notHeldSkillEntries(hostSkills.rows, hostSkills.team, t)] : [];
   const heldRows = ownSkills ? heldSkills.data ?? [] : [];
   const heldNames = new Set(heldRows.map((skill) => skill.name));
-  // The skills the AI tools have that Wenlan doesn't hold yet.
+  // The skills the AI tools have that Wenlan doesn't hold yet. The daemon's
+  // scan already leaves out the folders it placed for a team (UX-SKILL-SHARE-3).
   const localLeft = useMemo(() => (ownSkills && heldSkills.isSuccess ? localSkills.data ?? [] : []).filter((skill) => !heldNames.has(skill.name)),
     // `heldNames` follows `heldSkills.data`.
     [ownSkills, heldSkills.isSuccess, heldSkills.data, localSkills.data]);
@@ -368,16 +377,16 @@ export function SectionListPage({
   // One search for the Skills page: the list's box narrows its tiles and, while
   // the box is on screen, the cards that need the person above them.
   const skillListState = useTileListState("skills");
-  const showSkillList = ownSkills && heldRows.length + localLeft.length + extraUpdates.size > 0;
+  const showSkillList = ownSkills && heldRows.length + localLeft.length + extraUpdates.size + teamSkillTiles.length > 0;
   const skillSearch = showSkillList ? {
     query: skillListState.query, clear: () => skillListState.setQuery(""),
     describe: (name: string) => heldRows.find((skill) => skill.name === name)?.description ?? localLeft.find((skill) => skill.name === name)?.description,
   } : undefined;
   const skillCount = ownSkills && heldSkills.isSuccess && sections.loaded ? heldRows.length + localLeft.length : null;
   // Skills · 37: the count the sidebar shows, once it is known.
-  // Rules count the same way as the sidebar: each rules page, plus every rule the shared store hands out.
+  // Rules count the same way as the sidebar and the chips: every rule once (rulesTotal).
   const ruleCount = section === "rules" && sections.settled && (!showStore || overview.data !== undefined)
-    ? sections.bySection.rules.length + storeRuleCount(overview.data) : null;
+    ? rulesTotal(showStore ? overviewData : undefined, sections.bySection.rules) : null;
   const headerCount = skillCount || ruleCount;
   const title = folderName ?? (headerCount ? t("sections.titleCount", { title: sectionTitle, count: headerCount }) : sectionTitle);
   // A joined team's pages live on its server: Docs lists them on its side.
@@ -385,7 +394,7 @@ export function SectionListPage({
   const teamDocs = section === "docs" && folder === null && joinedSide !== null;
   const joinedLibrary = useJoinedTeamLibrary({ enabled: teamDocs });
   const teamPagesShown = teamDocs && joinedTeamHoldsDocs(joinedLibrary, joinedSide);
-  const empty = !teamPagesShown && heldRows.length === 0 && localLeft.length === 0 && sections.loaded && rows.length === 0 && folderCards.length === 0 && storeSettledEmpty;
+  const empty = !teamPagesShown && heldRows.length === 0 && localLeft.length === 0 && teamSkillTiles.length === 0 && sections.loaded && rows.length === 0 && folderCards.length === 0 && storeSettledEmpty;
   const menuItems = !canWrite ? [] : [
     ...(section === "docs" && !member ? ["folder" as const] : []),
     // A team member's browser has no skills of its own to hold: the entry
@@ -484,7 +493,8 @@ export function SectionListPage({
             pages={shownPageRows.map((page) => ({ page, label: page.status === "draft" && !page.title.trim() ? t("pages.overview.untitledDraft") : displayTitle(howIWorkPageTitle(page, t)) }))}
             toolIds={rulesSetup?.tools?.map((tool) => tool.id)} waitingReviewKeys={waitingReviewKeys} waitingSpaceIds={waitingSpaceIds} applied={waitingReview.data?.applied} openPage={openRow} openMenu={openMenuAt} />}
           {/* Every skill Wenlan holds, in its group; skill pages follow. */}
-          {showSkillList && <SkillsList listState={skillListState} onOpen={(name) => onOpenSkill?.(name)} held={heldRows} local={localLeft} shareable={localHeld} toolIds={rulesSetup?.tools?.map((tool) => tool.id)} sharedCount={heldSkills.data?.sharedCount} autoShared={heldSkills.data?.autoShared} canUse={rulesRead.hasData && (!rulesSetup || rulesSetup.adopted)} reviewEnabled={!!rulesSetup} />}
+          {showSkillList && <SkillsList listState={skillListState} onOpen={(name) => onOpenSkill?.(name)} held={heldRows} local={localLeft} shareable={localHeld} toolIds={rulesSetup?.tools?.map((tool) => tool.id)} sharedCount={heldSkills.data?.sharedCount} autoShared={heldSkills.data?.autoShared} canUse={rulesRead.hasData && (!rulesSetup || rulesSetup.adopted)} reviewEnabled={!!rulesSetup}
+            team={{ name: hostSkills.team, shared: hostSkills.rows, tiles: teamSkillTiles, received: receivedSkills }} />}
           {folderCards.length > 0 && (
             <>
               <h2 className="section-list-label" id={`${id}-folders`}>{t("pages.folders.title")}</h2>

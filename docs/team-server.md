@@ -290,11 +290,77 @@ project's repository. On the computer that hosts the team it says so and
 points to `wenlan team rules shared`, since the host receives nothing from
 its own team.
 
+### Sharing skills with the team
+
+On the computer that hosts the team, the owner can share one of their own
+skills with the team, everywhere or in one team Space, with one yes and no
+review step: `wenlan team skills share ship --everywhere` (or `--space
+Roadmap`). Sharing it again sends the team the owner's current copy, and
+`wenlan team skills unshare ship` stops sharing it; the owner's own copy
+stays as it is either way. A skill is shared in one place at a time. Only
+the person at the host's own terminal can do this (AI tools are refused),
+through `GET /api/team/skills/shared` and `POST /api/team/skills/share` and
+`/api/team/skills/unshare` on the host's own daemon; the team server never
+serves these routes.
+
+Only text skills are shared: `.md` and `.txt` files whose `SKILL.md` sets
+only its name and description. A skill with a file that can run (a script,
+a program, or text starting `#!`), another kind of file, a line that looks
+like a password or key, characters a reader cannot see, extra settings in
+`SKILL.md` (such as `allowed-tools`), more than 32 files, more than 64 KB in
+one file or 512 KB in all is refused with the reason; nothing is taken out
+of it to make it fit. A skill the owner keeps for one AI tool, or for one
+Space, is refused too: use it in all tools first. One place holds at most
+32 shared skills and 512 KB of them.
+
+The team's copy is kept on the host beside the team's Rules
+(`teams/<team id>/skills/<everyone or Space id>/`), each version written and
+locked by the owner as a person; stopping a share writes an archived
+version. An edit the owner saves through Wenlan updates the team's copy by
+itself. A change made in an AI tool's own skills folder does not: `wenlan
+team skills shared` lists that skill as "changed since shared" with the
+command that updates the team's copy.
+
+Teammates' computers receive shared skills with the team's Rules
+(`GET /team/v1/library/rules`, under `skill_scopes`, one entry per place
+apart from the Rules pages): a member with the whole team library gets the
+team-wide skills and those of each Space they can read; a member given only
+some Spaces gets only those Spaces'. A place with skills and no rules sends
+no Rules page, so a computer on an older Wenlan, which ignores
+`skill_scopes`, writes nothing for it. A received skill that fails the same
+checks is left out, and `wenlan team rules received` lists it as not kept
+with the reason, never by name.
+
+A teammate's computer puts the skills it received where the AI tools read
+them, with no review (UX-SKILL-SHARE-2):
+
+- Everywhere skills go into each AI tool's own skills folder (for example
+  `~/.claude/skills/ship` and `~/.agents/skills/ship`) through tool sync,
+  each file recorded as a team-skill delivery, so Restore takes them out
+  too. The same per-team switch as the Everywhere rules covers them:
+  `wenlan team rules everywhere off --team NAME` takes them out, `on` puts
+  them back. Nothing reaches the tools while tool sync is off.
+- One project's skills go into each copy of the repository the team linked
+  that Space to (a checkout Wenlan keeps rules for), in `.claude/skills` and
+  `.agents/skills`, and are listed in the repository's local Git exclude
+  (`.git/info/exclude`, between `# Wenlan team skills` lines).
+- The person's own skill of the same name always wins: the team's is not
+  put beside it, and `wenlan team rules received` says "yours is used here".
+  Two teams (or two Spaces for one repository) sharing one name: neither is
+  put there, and the list says why. A linked or unreadable skills folder
+  holds back only the skills it touches, as a read problem; Bring in never
+  takes a team's skill as the person's own.
+- When the owner stops sharing a skill, the switch goes off or the person
+  leaves the team, Wenlan takes out only what it placed and only when it is
+  unchanged. A copy the person changed stays as theirs; one changed while
+  still shared is left alone with the step to get the team's copy back.
+
 A member can offer a change to a team Rules page they can read (read access
 is enough): the team-wide page with access to the whole team library, a
 team Space's page with access to that Space
 (`POST /team/v1/library/rules/offers` with the Space, the page's version
-they read, and the whole new text). Nothing changes until the team's owner
+they read, and the whole new text; no version, or an empty one, for a page
+they received no rules from, which matches a page that has none). Nothing changes until the team's owner
 accepts it. The server refuses, and writes nothing, when the page is not
 there or the member may not read it (the same "not found" for both), when
 the page's Rules changed since that version (it answers the version now),

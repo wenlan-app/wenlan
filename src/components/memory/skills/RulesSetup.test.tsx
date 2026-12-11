@@ -117,11 +117,11 @@ it("shows a proposed personal rule with its proposer and diff in To review", asy
     return undefined;
   });
   mount(<RulesSetupSettings />);
-  const row = await needRow("Example assistant proposes new rules");
+  const row = await needRow("An AI tool suggests new rules");
   expect(await screen.findByText("1 needs you")).toBeInTheDocument();
   expect(screen.queryByRole("article")).toBeNull();
   await userEvent.click(within(row).getByRole("button", { name: "See changes" }));
-  const card = await screen.findByRole("article", { name: "Example assistant proposes new rules" });
+  const card = await screen.findByRole("article", { name: "An AI tool suggests new rules" });
   // The row's title names who proposed it; the details don't repeat it.
   expect(card).not.toHaveTextContent("Proposed by");
   expect(card).toHaveTextContent("After");
@@ -205,17 +205,17 @@ it("an AI-proposed rule change says what Apply does and goes away on No", async 
     return undefined;
   });
   mount(<RulesSetupSettings />);
-  const row = await needRow("Codex proposes new rules");
+  const row = await needRow("An AI tool suggests new rules");
   // Closed, the row names the tools Apply updates.
   expect(row).toHaveTextContent("Updates Claude Code and Codex");
   await userEvent.click(within(row).getByRole("button", { name: "See changes" }));
-  const card = await screen.findByRole("article", { name: "Codex proposes new rules" });
+  const card = await screen.findByRole("article", { name: "An AI tool suggests new rules" });
   expect(card).toHaveTextContent("Reply in my language.");
   expect(card).not.toHaveTextContent("Proposed by Codex");
   await userEvent.click(within(row).getByRole("button", { name: "No" }));
   expect(mock).toHaveBeenCalledWith("rules_setup_decline_page_merge", { planId: "ai-plan" });
   expect(mock).not.toHaveBeenCalledWith("rules_setup_apply_personal_plan", expect.anything());
-  await waitFor(() => expect(screen.queryByRole("article", { name: "Codex proposes new rules" })).toBeNull());
+  await waitFor(() => expect(screen.queryByRole("article", { name: "An AI tool suggests new rules" })).toBeNull());
 });
 
 it.each([
@@ -657,12 +657,12 @@ it("ux_skill_36_a_web_suggestion_card_names_the_app_and_shows_the_whole_change",
     return undefined;
   });
   mount(<RulesSetupSettings />);
-  const row = await needRow("Muse proposes new rules");
+  const row = await needRow("An AI tool suggests new rules");
   // The tools Apply updates, by name on the closed row, never "every AI tool".
   expect(row).toHaveTextContent("Updates Claude Code, Codex, and Cursor");
   expect(row).not.toHaveTextContent(/every AI tool/u);
   await userEvent.click(within(row).getByRole("button", { name: "See changes" }));
-  const card = await screen.findByRole("article", { name: "Muse proposes new rules" });
+  const card = await screen.findByRole("article", { name: "An AI tool suggests new rules" });
   expect(card).toHaveTextContent("Wenlan also changed since Muse last read it.");
   // The whole change shows, never a shortened one.
   expect(card).toHaveTextContent("Rule line 1.");
@@ -873,6 +873,20 @@ it.each([
   expect(article).not.toHaveTextContent(/could not be verified|無法確認|无法确认|This tool|這個工具|Wenlan's text|its file/);
   expect(article).toHaveTextContent("Show the evidence and the diff.");
   expect(article).toHaveTextContent(locale === "en" ? "Only for Codex and Cursor" : /Codex 和 Cursor/);
+});
+
+it.each([
+  ["en", "This rules file was edited outside Wenlan."],
+  ["zh-Hant", "這個規則檔是在 Wenlan 之外改的。"],
+  ["zh-Hans", "这个规则文件是在 Wenlan 之外改的。"],
+])("UX-SKILL-20: a line added by hand names what happened, not an unverified author, in %s", async (locale, said) => {
+  await i18n.changeLanguage(locale);
+  const card: PullbackCard = { id: "new", kind: "conflict", files: [ruleFile], reason: raw, reason_code: "unverified_rule",
+    diff: diff(ruleFile, "", "- Use pnpm, not npm.") };
+  mount(<RulesSetupReviews review={{ review_tools: { [ruleFile]: cursor }, items: [{ id: "new", kind: "tool_edit", card, answers: ["tool_only", "all_tools", "revert"] }] }} />);
+  const article = await screen.findByRole("article");
+  expect(article).toHaveTextContent(said);
+  expect(article).not.toHaveTextContent(/verified|確認|确认/);
 });
 
 it("UX-SKILL-29: a plan card says its tools once and shows only the rule's text in the diff", async () => {
@@ -1654,6 +1668,13 @@ describe("a skill's description written as a YAML block", () => {
 });
 
 describe("plain rules setup diff", () => {
+  it("UX-SKILL-50: Plain keeps a slash word such as /eli5 and still hides a real path", () => {
+    const result = plainRulesSetupDiff(
+      "--- a/SKILL.md\n+++ b/SKILL.md\n@@ -0,0 +1,2 @@\n+Use when asked for ELI5, /eli5, or a simple answer.\n+Read ~/notes/plan.md first.\n",
+    );
+    expect(result.rows.map((row) => row.text)).toEqual(["Use when asked for ELI5, /eli5, or a simple answer. Read first."]);
+  });
+
   it("pairs changed lines and keeps standalone additions and removals", () => {
     const result = plainRulesSetupDiff(
       "--- a/rules.md\n+++ b/rules.md\n@@ -1,1 +1,1 @@\n"

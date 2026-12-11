@@ -1430,7 +1430,7 @@ pub(crate) fn applied_changes_text(
                 }
                 AppliedChangeKind::TakenOut => {
                     format!(
-                        "{} {rules} taken out of the person's tools: no evidence",
+                        "Wenlan stopped sending {} {rules} an AI wrote without the person's say-so",
                         line.count
                     )
                 }
@@ -1482,7 +1482,9 @@ mod applied_tests {
         .unwrap();
         assert!(text.starts_with("Changes Wenlan made:"), "{text}");
         assert!(text.contains("1 rule added from the person's pages\n  - Check the build."));
-        assert!(text.contains("1 rule taken out of the person's tools: no evidence"));
+        assert!(
+            text.contains("Wenlan stopped sending 1 rule an AI wrote without the person's say-so")
+        );
         assert!(!text.contains("Held back."), "{text}");
         assert!(
             text.contains("1 rule added from the person's pages\n  - Check the build.\n  To undo, the person runs `wenlan rules review c0ffee undo` in their own terminal.")

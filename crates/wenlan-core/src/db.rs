@@ -440,6 +440,14 @@ pub(crate) fn not_self_archived(alias: &str) -> String {
     )
 }
 
+/// A point on hold (a tool's note contradicted it) is kept out of recall,
+/// the brief and per-prompt context until the person confirms or corrects it,
+/// or it is replaced. A forgotten point keeps its hold, so an Undo brings it
+/// back still held.
+pub(crate) fn not_held(alias: &str) -> String {
+    format!("{alias}.held_reason IS NULL AND ({alias}.source != 'episode' OR NOT EXISTS (SELECT 1 FROM memories held_parent WHERE held_parent.source = 'memory' AND held_parent.source_id = {alias}.episode_of AND held_parent.held_reason IS NOT NULL))")
+}
+
 /// The one "genuinely superseded" test every reader shares: a row is hidden
 /// only when a non-pending memory supersedes it *and* that superseder's mode is
 /// `'hide'`. An `'archive'`-mode superseder leaves its predecessor VISIBLE BUT
@@ -489,8 +497,14 @@ pub(crate) fn superseder_archives(scope: &ReadScope, alias: &str) -> String {
 /// `query_distillation_ann_neighbors`, and `load_summary_buckets` so the four
 /// cannot drift. `Global` scope matches search's unscoped read; the pool applies
 /// its own space filter separately.
+/// Also leaves out a point on hold: page writing hands its pool to AI tools
+/// (Steep, distill), which must not be given a held point (UX-MEM-7).
 fn distillation_not_superseded(alias: &str) -> String {
-    not_hidden_by_superseder(&ReadScope::Global, alias)
+    format!(
+        "{} AND {}",
+        not_hidden_by_superseder(&ReadScope::Global, alias),
+        not_held(alias)
+    )
 }
 
 /// A staged revision is a proposal, not content. It must not seed or join a page
@@ -667,6 +681,10 @@ pub struct EntityShadowPage {
 pub fn entity_shadow_page_guard_message(entity_name: &str) -> String {
     format!("This page belongs to the entity '{entity_name}'. Archive or delete it from Entities")
 }
+
+/// How many out-of-date pages `/api/distill` lists. Review shows every one it
+/// counts, so this is a safety bound, not a page size (a real library had 49).
+pub const STALE_PAGES_LIST_CAP: usize = 200;
 
 /// How many entities one bulk archive/restore transaction covers.
 const ENTITY_BULK_CHUNK: usize = 500;
@@ -1639,7 +1657,7 @@ pub const EMBEDDING_DIM: usize = 768;
 /// `entities` table, skip every `version < N` branch, and quietly operate
 /// against a schema it cannot see. Refusing to open is recoverable; writing is
 /// not.
-pub const SCHEMA_VERSION: u32 = 173;
+pub const SCHEMA_VERSION: u32 = 174;
 
 /// The text a `source = 'memory'` row is embedded from: `[space] ` when the
 /// row has a space, its retrieval cue on its own line when it has one, then
@@ -4737,7 +4755,9 @@ CREATE TABLE IF NOT EXISTS memories (
     effective_confidence REAL,
     embedding F32_BLOB(768),
     version INTEGER DEFAULT 1,
-    changelog TEXT DEFAULT '[]'
+    changelog TEXT DEFAULT '[]',
+    held_reason TEXT,
+    held_at INTEGER
 );
 
 -- Durable provenance for the three store-time choices that cannot be
@@ -4749,6 +4769,10 @@ CREATE TABLE IF NOT EXISTS enrichment_origin (
     space_rejected INTEGER NOT NULL CHECK(space_rejected IN (0, 1)),
     service_class INTEGER NOT NULL DEFAULT 0 CHECK(service_class IN (0, 1))
 );
+
+CREATE TABLE IF NOT EXISTS served_points (source_id TEXT NOT NULL, tool TEXT NOT NULL, session TEXT, at INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS served_points_source_tool ON served_points(source_id, tool);
+CREATE INDEX IF NOT EXISTS served_points_at ON served_points(at);
 
 -- Access log: per-source access events for recency/frequency tracking
 CREATE TABLE IF NOT EXISTS access_log (
@@ -11265,6 +11289,12 @@ impl MemoryDB {
             }
             if version < 173 {
                 self.migrate_173_preference_seen_again(version).await?;
+            }
+            if ceiling < 174 {
+                return Ok(());
+            }
+            if version < 174 {
+                self.migrate_174_memory_holds(version).await?;
             }
         }
 
@@ -18867,6 +18897,37 @@ impl MemoryDB {
             .await
             .map_err(|e| WenlanError::VectorDb(format!("m143 bump: {e}")))?;
         log::info!("[migration] Migration 143 applied: page_code_basis recheck columns");
+        Ok(())
+    }
+
+    async fn migrate_174_memory_holds(&self, prior_version: i64) -> Result<(), WenlanError> {
+        self.backup_before_migration(174, prior_version).await?;
+        let conn = self.conn.lock().await;
+        for (name, ddl) in [
+            ("held_reason", "held_reason TEXT"),
+            ("held_at", "held_at INTEGER"),
+        ] {
+            let mut rows = conn
+                .query(
+                    "SELECT COUNT(*) FROM pragma_table_info('memories') WHERE name = ?1",
+                    libsql::params![name],
+                )
+                .await
+                .map_err(|e| WenlanError::VectorDb(e.to_string()))?;
+            let exists = rows
+                .next()
+                .await
+                .map_err(|e| WenlanError::VectorDb(e.to_string()))?
+                .and_then(|r| r.get::<i64>(0).ok())
+                .unwrap_or(0)
+                > 0;
+            if !exists {
+                conn.execute(&format!("ALTER TABLE memories ADD COLUMN {ddl}"), ())
+                    .await
+                    .map_err(|e| WenlanError::VectorDb(e.to_string()))?;
+            }
+        }
+        conn.execute_batch("CREATE TABLE IF NOT EXISTS served_points (source_id TEXT NOT NULL, tool TEXT NOT NULL, session TEXT, at INTEGER NOT NULL); CREATE INDEX IF NOT EXISTS served_points_source_tool ON served_points(source_id, tool); CREATE INDEX IF NOT EXISTS served_points_at ON served_points(at); PRAGMA user_version = 174;").await.map_err(|e| WenlanError::VectorDb(e.to_string()))?;
         Ok(())
     }
 
@@ -29088,7 +29149,7 @@ impl MemoryDB {
                             .unwrap_or_else(|| UNFILED_SPACE_ID.to_string());
                         let hidden = conn
                             .execute(
-                                "UPDATE memories SET confirmed = 0
+                                "UPDATE memories SET confirmed = 0, held_reason = NULL, held_at = NULL
                                   WHERE source_id = ?1 AND source = 'memory' AND space = ?2",
                                 libsql::params![superseded_id.to_string(), superseder_space],
                             )
@@ -29220,7 +29281,7 @@ impl MemoryDB {
         // Apply the same exclusion to both vector and FTS branches so a
         // canonicalized duplicate cannot reappear in general search.
         let supersedes_exclusion = format!(
-            "AND c.pending_revision = 0 AND COALESCE(c.supersede_mode, '') <> 'evicted' AND {hidden_by_superseder}"
+            "AND {} AND c.pending_revision = 0 AND COALESCE(c.supersede_mode, '') <> 'evicted' AND {hidden_by_superseder}", not_held("c")
         );
 
         // --- Vector search (skipped while no model is loaded) ---
@@ -29610,9 +29671,10 @@ impl MemoryDB {
              AND superseder.supersede_mode = 'hide'",
         );
         let supersedes_exclusion = format!(
-            "AND c.pending_revision = 0 \
+            "AND {} AND c.pending_revision = 0 \
              AND (c.supersede_mode IS NULL OR c.supersede_mode != 'evicted') \
-             AND {hidden_by_superseder}"
+             AND {hidden_by_superseder}",
+            not_held("c")
         );
 
         // --- Vector search (skipped while no model is loaded) ---
@@ -30468,6 +30530,7 @@ impl MemoryDB {
 
         let conn = self.conn.lock().await;
 
+        let not_held = not_held("c");
         // --- Vector search (episode-scoped; skipped while no model is loaded) ---
         let mut vector_results: Vec<SearchResult> = Vec::new();
         if let Some(vec_str) = query_vector.as_ref() {
@@ -30479,7 +30542,7 @@ impl MemoryDB {
                 ReadScope::Global => (
                     format!(
                         "{projection} FROM vector_top_k('memories_vec_idx', vector32(?1), ?2) AS vt \
-                         JOIN memories c ON c.rowid = vt.id WHERE c.source = 'episode'"
+                         JOIN memories c ON c.rowid = vt.id WHERE c.source = 'episode' AND {not_held}"
                     ),
                     vec![
                         libsql::Value::Text(vec_str.clone()),
@@ -30488,7 +30551,7 @@ impl MemoryDB {
                 ),
                 ReadScope::Space(space) => (
                     format!(
-                        "{projection} FROM memories c WHERE c.source = 'episode' \
+                        "{projection} FROM memories c WHERE c.source = 'episode' AND {not_held} \
                          AND c.embedding IS NOT NULL AND c.space = ?3 \
                          ORDER BY vector_distance_cos(c.embedding, vector32(?1)) ASC LIMIT ?2"
                     ),
@@ -30500,7 +30563,7 @@ impl MemoryDB {
                 ),
                 ReadScope::Uncategorized => (
                     format!(
-                        "{projection} FROM memories c WHERE c.source = 'episode' \
+                        "{projection} FROM memories c WHERE c.source = 'episode' AND {not_held} \
                          AND c.embedding IS NOT NULL \
                          AND (c.space IS NULL OR c.space = '00000000-0000-4000-8000-000000000001') \
                          ORDER BY vector_distance_cos(c.embedding, vector32(?1)) ASC LIMIT ?2"
@@ -30552,7 +30615,7 @@ impl MemoryDB {
             let fts_sql = format!(
                 "{projection} FROM memories_fts fts \
                  JOIN memories c ON fts.rowid = c.rowid \
-                 WHERE memories_fts MATCH ?1 AND c.source = 'episode' {scope_sql} \
+                 WHERE memories_fts MATCH ?1 AND c.source = 'episode' AND {not_held} {scope_sql} \
                  ORDER BY fts.rank LIMIT ?2"
             );
             let fts_queries: Vec<String> = vec![query.to_string(), Self::fts_or_query(query)];
@@ -30784,7 +30847,8 @@ impl MemoryDB {
                      AND COALESCE(superseder.pending_revision, 0) = 0 \
                      AND superseder.source = 'memory' \
                ) \
-               AND c.source_id IN ({placeholders}) {scope_sql}",
+               AND c.source_id IN ({placeholders}) {scope_sql} AND {}",
+            not_held("c"),
             placeholders = placeholders
         );
         let mut params: Vec<libsql::Value> = parent_ids
@@ -32064,7 +32128,8 @@ impl MemoryDB {
                     WHERE entity_id IS NOT NULL AND source = 'memory' AND chunk_index = 0) me
                ON me.memory_id = c.source_id
              WHERE me.entity_id IN ({ph})
-               AND c.source = 'memory' AND c.chunk_index = 0",
+               AND c.source = 'memory' AND c.chunk_index = 0 AND {}",
+            not_held("c"),
             ph = placeholders.join(",")
         );
         let params: Vec<libsql::Value> = ranked_anchor_ids
@@ -34949,7 +35014,8 @@ impl MemoryDB {
                     MAX(last_modified) as last_modified, MAX(summary) as summary,
                     MAX(memory_type), MAX(space), MAX(source_agent),
                     MAX(CAST(confidence AS REAL)), MAX(confirmed), MAX(pinned),
-                    MAX(CASE WHEN semantic_unit = '{chat_turn}' THEN 1 ELSE 0 END)
+                    MAX(CASE WHEN semantic_unit = '{chat_turn}' THEN 1 ELSE 0 END),
+                    MAX(held_reason)
              FROM memories
              WHERE {}
              GROUP BY source, source_id
@@ -34972,7 +35038,9 @@ impl MemoryDB {
             files.push(IndexedFileInfo {
                 source_lifecycle: Default::default(),
                 source_id: row.get::<String>(0).unwrap_or_default(),
-                title: row.get::<String>(1).unwrap_or_default(),
+                title: crate::chunker::markdown::strip_section_label(
+                    &row.get::<String>(1).unwrap_or_default(),
+                ),
                 source: row.get::<String>(2).unwrap_or_default(),
                 url: row.get::<Option<String>>(3).unwrap_or(None),
                 chunk_count: row.get::<i64>(4).unwrap_or(0) as u64,
@@ -34995,6 +35063,7 @@ impl MemoryDB {
                 // all, so it has no archive state to report.
                 is_archived: false,
                 conversation_text: row.get::<i64>(13).unwrap_or(0) != 0,
+                on_hold: row.get::<Option<String>>(14).unwrap_or(None),
             });
         }
         drop(rows);
@@ -37134,7 +37203,7 @@ impl MemoryDB {
                 {is_archived} AS is_archived,
                 MAX(session_id) as session_id,
                 MAX(CASE WHEN semantic_unit = '{chat_turn}' THEN 1 ELSE 0 END)
-                    AS conversation_text",
+                    AS conversation_text, MAX(held_reason) AS on_hold",
             chat_turn = chat_turns::CHAT_TURN_UNIT,
         )
     }
@@ -37177,6 +37246,7 @@ impl MemoryDB {
             merged_from: None,
             session_id: row.get::<Option<String>>(26).unwrap_or(None),
             conversation_text: row.get::<i64>(27).unwrap_or(0) != 0,
+            on_hold: row.get::<Option<String>>(28).unwrap_or(None),
         }
     }
 
@@ -37199,9 +37269,39 @@ impl MemoryDB {
         pinned: Option<bool>,
         limit: usize,
     ) -> Result<Vec<MemoryItem>, WenlanError> {
+        self.list_memories_scoped_with_holds(scope, memory_type, confirmed, pinned, limit, true)
+            .await
+    }
+
+    pub async fn list_memories_for_context(
+        &self,
+        scope: &ReadScope,
+        memory_type: Option<&str>,
+        confirmed: Option<bool>,
+        pinned: Option<bool>,
+        limit: usize,
+    ) -> Result<Vec<MemoryItem>, WenlanError> {
+        self.list_memories_scoped_with_holds(scope, memory_type, confirmed, pinned, limit, false)
+            .await
+    }
+
+    async fn list_memories_scoped_with_holds(
+        &self,
+        scope: &ReadScope,
+        memory_type: Option<&str>,
+        confirmed: Option<bool>,
+        pinned: Option<bool>,
+        limit: usize,
+        include_held: bool,
+    ) -> Result<Vec<MemoryItem>, WenlanError> {
         let conn = self.conn.lock().await;
 
         let hidden_by_superseder = not_hidden_by_superseder(scope, "memories");
+        let held_filter = if include_held {
+            "1 = 1".to_string()
+        } else {
+            not_held("memories")
+        };
         let is_archived = superseder_archives(scope, "memories");
         let columns = Self::memory_item_columns("title", &is_archived);
         let mut sql = format!(
@@ -37209,7 +37309,7 @@ impl MemoryDB {
              FROM memories
              WHERE source = 'memory'
                AND pending_revision = 0
-               AND {hidden_by_superseder}"
+               AND {hidden_by_superseder} AND {held_filter}"
         );
         let mut params: Vec<libsql::Value> = Vec::new();
 
@@ -37305,10 +37405,12 @@ impl MemoryDB {
               WHERE m.source = 'memory' AND m.source_id = ?1
                 AND m.pending_revision = 0
                 AND {self_ok}
+                AND {not_held}
                 AND {not_hidden}
                 AND NOT {archived}
               LIMIT 1",
             self_ok = not_self_archived("m"),
+            not_held = not_held("m"),
             not_hidden = not_hidden_by_superseder(&ReadScope::Global, "m"),
             archived = superseder_archives(&ReadScope::Global, "m"),
         );
@@ -37773,7 +37875,7 @@ impl MemoryDB {
                     COALESCE(MAX(authored_content), MAX(content)) as content,
                     {is_archived} AS is_archived,
                     MAX(CASE WHEN semantic_unit = '{chat_turn}' THEN 1 ELSE 0 END)
-                        AS conversation_text
+                        AS conversation_text, MAX(held_reason) AS on_hold
              FROM memories
              {}
              GROUP BY source_id
@@ -37822,6 +37924,7 @@ impl MemoryDB {
                     .unwrap_or_default(),
                 is_archived: row.get::<i64>(15).unwrap_or(0) != 0,
                 conversation_text: row.get::<i64>(16).unwrap_or(0) != 0,
+                on_hold: row.get::<Option<String>>(17).unwrap_or(None),
             });
         }
 
@@ -47449,6 +47552,7 @@ impl MemoryDB {
                 // The nurture predicate leaves imported chat turns out
                 // (UX-ADD-4), so no row here is conversation text.
                 conversation_text: false,
+                on_hold: None,
             });
         }
         Ok(results)
@@ -47743,7 +47847,7 @@ impl MemoryDB {
 
             conn.execute(
                 "UPDATE memories
-                 SET confirmed = 0, stability = 'new', version = version + 1,
+                 SET confirmed = 0, stability = 'new', held_reason = NULL, held_at = NULL, version = version + 1,
                      last_modified = CASE
                          WHEN last_modified >= ?2 THEN last_modified + 1 ELSE ?2 END
                  WHERE source_id = ?1",
@@ -53736,7 +53840,9 @@ impl MemoryDB {
                     {
                         if let Ok(title) = trow.get::<String>(0) {
                             if !title.is_empty() {
-                                activity.memory_titles.push(title);
+                                activity
+                                    .memory_titles
+                                    .push(crate::chunker::markdown::strip_section_label(&title));
                             }
                         }
                     }
@@ -53868,7 +53974,9 @@ impl MemoryDB {
                 })? {
                     if let Ok(title) = row.get::<String>(0) {
                         if !title.is_empty() {
-                            activity.memory_titles.push(title);
+                            activity
+                                .memory_titles
+                                .push(crate::chunker::markdown::strip_section_label(&title));
                         }
                     }
                 }
@@ -55269,6 +55377,46 @@ impl MemoryDB {
             entity_name: row.get::<String>(1).unwrap_or_default(),
             entity_id: row.get::<Option<String>>(2).unwrap_or(None),
         }))
+    }
+
+    /// Names of the given pages (id to title), for lists that show page names
+    /// without fetching each page. Pages without a title are left out, and so
+    /// are entity shadow pages, archived pages and pages outside `scope`.
+    pub async fn page_titles_by_id(
+        &self,
+        ids: &[String],
+        scope: &crate::read_scope::ReadScope,
+    ) -> Result<std::collections::HashMap<String, String>, WenlanError> {
+        let mut titles = std::collections::HashMap::new();
+        if ids.is_empty() {
+            return Ok(titles);
+        }
+        let conn = self.conn.lock().await;
+        for chunk in ids.chunks(200) {
+            let placeholders = chunk.iter().map(|_| "?").collect::<Vec<_>>().join(",");
+            let sql = format!(
+                "SELECT id, title, workspace FROM pages WHERE id IN ({placeholders}) \
+                 AND kind != 'entity' AND status = 'active'"
+            );
+            let values = chunk.iter().cloned().map(libsql::Value::Text);
+            let mut rows = conn
+                .query(&sql, libsql::params_from_iter(values))
+                .await
+                .map_err(|e| WenlanError::VectorDb(format!("page_titles_by_id: {e}")))?;
+            while let Some(row) = rows
+                .next()
+                .await
+                .map_err(|e| WenlanError::VectorDb(format!("page_titles_by_id row: {e}")))?
+            {
+                let id = row.get::<String>(0).unwrap_or_default();
+                let title = row.get::<String>(1).unwrap_or_default();
+                let space = row.get::<Option<String>>(2).unwrap_or(None);
+                if !title.trim().is_empty() && scope.matches(space.as_deref()) {
+                    titles.insert(id, title);
+                }
+            }
+        }
+        Ok(titles)
     }
 
     /// Retrieve a page by id. Returns None if not found.
@@ -57590,7 +57738,7 @@ impl MemoryDB {
             format!(
                 "SELECT m.source_id, m.content, m.chunk_index, m.source, m.source_agent, m.space, m.content_hash, m.version \
              FROM memories AS m \
-             WHERE m.source != 'episode' AND m.source_id IN ({}) \
+             WHERE m.source != 'episode' AND m.held_reason IS NULL AND m.source_id IN ({}) \
                AND (m.chunk_index = 0 OR EXISTS (\
                    SELECT 1 FROM memories AS head \
                    WHERE head.source_id = m.source_id AND head.chunk_index = 0 \
@@ -57608,7 +57756,7 @@ impl MemoryDB {
         } else {
             format!(
                 "SELECT source_id, content, chunk_index, source, source_agent, space, content_hash, version \
-             FROM memories WHERE source != 'episode' AND source_id IN ({}) AND chunk_index = 0 \
+             FROM memories WHERE source != 'episode' AND held_reason IS NULL AND source_id IN ({}) AND chunk_index = 0 \
                AND source_id NOT IN (\
                    SELECT supersedes FROM memories \
                    WHERE supersedes IS NOT NULL AND pending_revision = 0 \
@@ -57742,7 +57890,7 @@ impl MemoryDB {
                 .collect::<Vec<_>>()
                 .join(",");
             let id_sql = format!(
-                "SELECT id, content FROM memories WHERE source != 'episode' AND id IN ({}) \
+                "SELECT id, content FROM memories WHERE source != 'episode' AND held_reason IS NULL AND id IN ({}) \
                  AND source_id NOT IN (\
                      SELECT supersedes FROM memories \
                      WHERE supersedes IS NOT NULL AND pending_revision = 0 \
@@ -62449,7 +62597,9 @@ impl MemoryDB {
             sql.push_str(" AND space = ?");
             bind.push(libsql::Value::Text(d.to_string()));
         }
-        sql.push_str(" ORDER BY last_modified DESC LIMIT 10");
+        sql.push_str(&format!(
+            " ORDER BY last_modified DESC LIMIT {STALE_PAGES_LIST_CAP}"
+        ));
 
         let mut rows = conn
             .query(&sql, bind)
@@ -62464,6 +62614,41 @@ impl MemoryDB {
             result.push(Self::row_to_page(&row)?);
         }
         Ok(result)
+    }
+
+    /// Total active pages with the given stale_reason under the same scope as
+    /// `list_stale_pages_scoped`, without its row cap.
+    pub async fn count_stale_pages_scoped(
+        &self,
+        reason: &str,
+        entity_id_filter: Option<&str>,
+        domain_filter: Option<&str>,
+    ) -> Result<usize, WenlanError> {
+        let conn = self.conn.lock().await;
+        let mut sql = String::from(
+            "SELECT COUNT(*) FROM pages WHERE stale_reason = ?1 AND status = 'active' AND COALESCE(kind, 'concept') != 'entity'",
+        );
+        let mut bind: Vec<libsql::Value> = vec![libsql::Value::Text(reason.to_string())];
+        if let Some(eid) = entity_id_filter {
+            sql.push_str(" AND entity_id = ?");
+            bind.push(libsql::Value::Text(eid.to_string()));
+        }
+        if let Some(d) = domain_filter {
+            sql.push_str(" AND space = ?");
+            bind.push(libsql::Value::Text(d.to_string()));
+        }
+        let mut rows = conn
+            .query(&sql, bind)
+            .await
+            .map_err(|e| WenlanError::VectorDb(format!("count_stale_pages_scoped: {e}")))?;
+        let row = rows
+            .next()
+            .await
+            .map_err(|e| WenlanError::VectorDb(e.to_string()))?;
+        Ok(match row {
+            Some(r) => r.get::<i64>(0).unwrap_or(0).max(0) as usize,
+            None => 0,
+        })
     }
 
     /// Find archived pages that look like Mode B failures: large

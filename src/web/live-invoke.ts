@@ -722,6 +722,9 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
   team_rules_proposals: () => post("/api/team/rules/proposals", {}, AS_PERSON),
   team_rules_decide: (a) => post(`/api/team/rules/proposals/${enc(String(a.id))}/decision`, { accept: a.accept === true }, AS_PERSON),
   team_rules_everywhere: (a) => http("PUT", "/api/team/rules/everywhere", { team: a.team, on: a.on }, AS_PERSON),
+  team_skills_shared: () => get("/api/team/skills/shared", AS_PERSON),
+  team_skills_share: (a) => post("/api/team/skills/share", { name: a.name, space: a.space }, AS_PERSON),
+  team_skills_unshare: (a) => post("/api/team/skills/unshare", { name: a.name }, AS_PERSON),
   team_memberships: () => get("/api/team/membership", AS_PERSON),
   team_library_spaces: () => teamRequest("spaces", get("/api/team/library/spaces", AS_PERSON)),
   team_library_sent: (a) => teamRequest(
@@ -1471,9 +1474,11 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
     const read = await post("/api/brief", { space: name }) as { brief?: { last_session_summary: string; last_handoff_at?: number | null; active: { id: string; text: string; added_at: number }[] } | null };
     const brief = read?.brief;
     if (!brief) return null;
-    const plain = await (get(`/api/brief/plain${qs({ space: name })}`) as Promise<{ summary?: string | null; lines?: Record<string, string> }>).catch(() => ({} as { summary?: string | null; lines?: Record<string, string> }));
+    const plain = await (get(`/api/brief/plain${qs({ space: name })}`) as Promise<{ summary?: string | null; lines?: Record<string, string>; fallback?: Record<string, string> }>).catch(() => ({} as { summary?: string | null; lines?: Record<string, string>; fallback?: Record<string, string> }));
+    // Items without a plain line show the daemon's cleaned words (ids taken
+    // out, then cut at a word); the local cut only covers an older daemon.
     const short = (text: string) => { const flat = text.split(/\s+/).join(" ").trim(); return flat.length > 80 ? `${flat.slice(0, 80)}…` : flat; };
-    const active = [...brief.active].sort((x, y) => y.added_at - x.added_at).map(item => ({ id: item.id, line: plain.lines?.[item.id] ?? short(item.text), raw: !plain.lines?.[item.id] }));
+    const active = [...brief.active].sort((x, y) => y.added_at - x.added_at).map(item => ({ id: item.id, line: plain.lines?.[item.id] ?? plain.fallback?.[item.id] ?? short(item.text), raw: !plain.lines?.[item.id] }));
     const summary = plain.summary ?? (brief.last_session_summary.trim() ? brief.last_session_summary.trim() : null);
     if (!summary && active.length === 0) return null;
     return { summary, handed_off_at: brief.last_handoff_at ?? null, active };
@@ -1717,7 +1722,7 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
   get_pending_contradictions: () =>
     get("/api/memory/contradictions").then((r) => r.contradictions ?? r),
   get_nurture_cards_cmd: () => get("/api/memory/nurture").then((r) => r.cards ?? r),
-  list_refinements: () => get("/api/refinery/queue"),
+  list_refinements: a => get(`/api/refinery/queue${qs({include_found:a?.includeFound ? "true" : undefined})}`),
   // Review-only pass: POST /api/distill with an empty body never creates pages.
   distill_review: () => post("/api/distill", {}),
   list_new_material: () => get("/api/steep/new?limit=200"),

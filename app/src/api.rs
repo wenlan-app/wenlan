@@ -301,6 +301,9 @@ pub struct DistillReviewResponse {
     pub pending: Vec<DistillPendingCluster>,
     pub stale_pages: Vec<DistillStalePage>,
     pub stale_truncated: bool,
+    /// True number of out-of-date pages, which can exceed `stale_pages`.
+    #[serde(default)]
+    pub stale_total: Option<usize>,
     pub orphan_topics: Vec<DistillOrphanTopic>,
     #[serde(default)]
     pub clusters_found: Option<usize>,
@@ -1216,6 +1219,19 @@ impl WenlanClient {
         request: &wenlan_types::team::TeamRulesShareRequest,
     ) -> Result<wenlan_types::team::TeamRulesHostDecision, String> {
         self.post_json_as_person(&format!("/api/team/rules/{action}"), request)
+            .await
+    }
+
+    pub async fn team_skills_shared(&self) -> Result<wenlan_types::team::TeamSkillsShared, String> {
+        self.get_json_as_person("/api/team/skills/shared").await
+    }
+
+    pub async fn team_skills_share(
+        &self,
+        action: &str,
+        request: &wenlan_types::team::TeamSkillShareRequest,
+    ) -> Result<wenlan_types::team::TeamSkillShareAnswer, String> {
+        self.post_json_as_person(&format!("/api/team/skills/{action}"), request)
             .await
     }
 
@@ -2943,10 +2959,19 @@ impl WenlanClient {
     pub async fn list_refinements(
         &self,
         limit: Option<usize>,
+        include_found: bool,
     ) -> Result<wenlan_types::responses::ListRefinementsResponse, String> {
         let mut path = "/api/refinery/queue".to_string();
+        let mut query = Vec::new();
         if let Some(limit) = limit {
-            path.push_str(&format!("?limit={limit}"));
+            query.push(format!("limit={limit}"));
+        }
+        if include_found {
+            query.push("include_found=true".to_string());
+        }
+        if !query.is_empty() {
+            path.push('?');
+            path.push_str(&query.join("&"));
         }
         // The daemon can run ahead of our pinned wenlan-types and emit proposal
         // actions this build doesn't know yet. Parse proposals one-by-one so an

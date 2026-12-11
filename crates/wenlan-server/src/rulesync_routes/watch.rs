@@ -73,20 +73,29 @@ impl RulesWatch {
         };
         match tokio::task::spawn_blocking(move || {
             let result = self.round(true, &data, Setup::tool_home, |setup, root, manifest| {
-                let Some(generated) = generated else {
+                let Some(generated) = generated.as_ref() else {
                     return Ok(());
                 };
                 let session = RenderSession::new(&setup.binary);
                 setup.watch_delivery(
                     root,
                     manifest,
-                    &generated,
+                    generated,
                     |target, source| setup.render_member_rule(&session, target, source),
                     |target, skills| setup.render_skills(&session, target, skills),
                 )
             });
             match result {
-                Ok(true) => LAST_CHECK.store(chrono::Utc::now().timestamp(), Ordering::Relaxed),
+                Ok(true) => {
+                    LAST_CHECK.store(chrono::Utc::now().timestamp(), Ordering::Relaxed);
+                    // A plain list line a tool added to its own rules file
+                    // goes to every tool without a question (UX-SKILL-10).
+                    if let (Some(generated), Ok(setup)) = (&generated, Setup::system_ready()) {
+                        if let Err(error) = setup.share_added_rule_lines(generated) {
+                            tracing::debug!(%error, "Added rule lines stay questions");
+                        }
+                    }
+                }
                 Ok(false) => (),
                 // Saved rules that can't be read are logged once where they are read.
                 Err(error) if saved_rules_unreadable(&error) => (),

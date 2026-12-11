@@ -586,7 +586,7 @@ fn legacy_server_plist_is_owned(content: &str) -> bool {
 pub fn server_plist_program() -> Option<String> {
     #[cfg(not(target_os = "macos"))]
     {
-        return None;
+        None
     }
     #[cfg(target_os = "macos")]
     {

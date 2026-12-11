@@ -183,7 +183,7 @@ describe('getActivity', () => {
     const activity = await tauri.getActivity();
 
     expect(mockInvoke).toHaveBeenCalledWith('get_activity');
-    expect(activity.refinement).toEqual({ ready_for_review: 0, not_ready: 0, groups: [] });
+    expect(activity.refinement).toEqual({ ready_for_review: 0, not_ready: 0, found_not_applied: 0, groups: [] });
   });
 
   it('keeps the refinement the daemon sent', async () => {
@@ -524,7 +524,7 @@ describe('refinery queue', () => {
 
     await expect(tauri.listRefinements(6)).resolves.toEqual(response);
 
-    expect(mockInvoke).toHaveBeenCalledWith('list_refinements', { limit: 6 });
+    expect(mockInvoke).toHaveBeenCalledWith('list_refinements', { limit: 6, includeFound: false });
   });
 
   it('accepts and rejects daemon refinery proposals by id', async () => {

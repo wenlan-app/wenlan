@@ -6,6 +6,7 @@
 //! one group of their own rules onto one of these pages, and take it back:
 //! one yes proposes and accepts the change together.
 
+use std::collections::BTreeMap;
 use std::path::Path as FilePath;
 
 use axum::extract::{Path, State};
@@ -17,8 +18,8 @@ use wenlan_core::shared_space;
 use wenlan_types::team::{
     TeamRulesDecisionRequest, TeamRulesEverywhereAnswer, TeamRulesEverywhereRequest,
     TeamRulesHostDecision, TeamRulesHostProposal, TeamRulesHostProposeRequest,
-    TeamRulesOfferAnswer, TeamRulesOfferRequest, TeamRulesOfferWithdrawRequest, TeamRulesReceived,
-    TeamRulesShareRequest, TeamRulesShared, TeamRulesSharedScope,
+    TeamRulesOfferAnswer, TeamRulesOfferRequest, TeamRulesOfferWithdrawRequest, TeamRulesPlace,
+    TeamRulesReceived, TeamRulesShareRequest, TeamRulesShared, TeamRulesSharedScope, TeamSkillHeld,
 };
 
 use crate::error::ServerError;
@@ -44,7 +45,7 @@ async fn host_person(headers: &HeaderMap) -> Result<(), ServerError> {
 
 /// A refusal with a stable `code` beside the sentence, so a screen can say
 /// it in the person's language. The CLI and AI tools read `error` as usual.
-fn coded(status: StatusCode, code: &str, message: impl Into<String>) -> ServerError {
+pub(super) fn coded(status: StatusCode, code: &str, message: impl Into<String>) -> ServerError {
     ServerError::Structured {
         status,
         body: serde_json::json!({ "error": message.into(), "code": code }),
@@ -52,7 +53,7 @@ fn coded(status: StatusCode, code: &str, message: impl Into<String>) -> ServerEr
 }
 
 /// [`host_person`], with its refusals coded for the share screens.
-async fn share_person(headers: &HeaderMap) -> Result<(), ServerError> {
+pub(super) async fn share_person(headers: &HeaderMap) -> Result<(), ServerError> {
     host_person(headers).await.map_err(|error| match error {
         ServerError::ValidationError(message) if message == ONLY_THE_PERSON => {
             coded(StatusCode::UNPROCESSABLE_ENTITY, "only_person", message)
@@ -96,12 +97,43 @@ pub(super) async fn received(headers: HeaderMap) -> Result<Json<TeamRulesReceive
             shared_space::received_rules_at(&settings, &crate::rulesync_checkout::repos_here())?;
         received.hosts_team = hosts_here(&settings);
         received.tool_sync_off = !wenlan_core::rulesync_personal::enabled();
+        mark_held(
+            &mut received,
+            &crate::rulesync_routes::team_skills_held(),
+            &crate::rulesync_checkout::team_skills_held_here(),
+        );
         Ok::<_, WenlanError>(received)
     })
     .await
     .map_err(|error| ServerError::Internal(error.to_string()))?
     .map(Json)
     .map_err(ServerError::from)
+}
+
+/// Marks each received skill with why it is not put where it applies, as
+/// the last sync found: `everywhere` in the AI tools, `project` by the
+/// repository a Space's skill goes to. A team whose Everywhere switch is
+/// off here sent nothing to hold back.
+pub(super) fn mark_held(
+    received: &mut TeamRulesReceived,
+    everywhere: &BTreeMap<String, TeamSkillHeld>,
+    project: &BTreeMap<String, BTreeMap<String, TeamSkillHeld>>,
+) {
+    for team in &mut received.teams {
+        let off = team.everywhere_off;
+        for skill in &mut team.skills {
+            skill.held = match skill.place {
+                TeamRulesPlace::Everywhere if off => None,
+                TeamRulesPlace::Everywhere => everywhere.get(&skill.name).copied(),
+                TeamRulesPlace::Project { .. } => skill
+                    .repo_id
+                    .as_ref()
+                    .and_then(|repo| project.get(repo))
+                    .and_then(|held| held.get(&skill.name))
+                    .copied(),
+            };
+        }
+    }
 }
 
 /// The refusal of the Everywhere switch to an AI tool, or any caller but
@@ -578,4 +610,91 @@ pub(super) fn decide_at(
 ) -> Result<TeamRulesHostDecision, WenlanError> {
     rulesync_team::host_decide(settings, id, accept)
         .map_err(crate::repo_wiki_routes::team_rule_error)
+}
+
+#[cfg(test)]
+mod held_tests {
+    use super::*;
+    use wenlan_types::team::{TeamRulesReceivedSkill, TeamRulesReceivedTeam, TeamRulesRepository};
+
+    /// UX-SKILL-SHARE-2: a project skill held back in one repository is
+    /// shown held only for that repository's Space, never for another
+    /// Space whose skill has the same name.
+    #[test]
+    fn received_marks_a_held_project_skill_only_for_its_repository() {
+        let skill = |name: &str, repo: Option<&str>| TeamRulesReceivedSkill {
+            name: name.into(),
+            place: match repo {
+                None => TeamRulesPlace::Everywhere,
+                Some(_) => TeamRulesPlace::Project {
+                    space: "Roadmap".into(),
+                    repository: TeamRulesRepository::Here,
+                },
+            },
+            held: None,
+            description: None,
+            text: None,
+            approved_at: None,
+            repo_id: repo.map(str::to_string),
+        };
+        let mut received: TeamRulesReceived = serde_json::from_value(serde_json::json!({
+            "teams": [{"url": "http://team.test:7879", "reachable": true, "scopes": []}]
+        }))
+        .unwrap();
+        let team: &mut TeamRulesReceivedTeam = &mut received.teams[0];
+        team.skills = vec![
+            skill("review", None),
+            skill("review", Some("repo-a")),
+            skill("review", Some("repo-b")),
+            skill("lint", None),
+        ];
+        mark_held(
+            &mut received,
+            &BTreeMap::from([("lint".to_string(), TeamSkillHeld::SameName)]),
+            &BTreeMap::from([(
+                "repo-a".to_string(),
+                BTreeMap::from([("review".to_string(), TeamSkillHeld::YoursUsed)]),
+            )]),
+        );
+        let held: Vec<_> = received.teams[0]
+            .skills
+            .iter()
+            .map(|skill| skill.held)
+            .collect();
+        assert_eq!(
+            held,
+            [
+                None,
+                Some(TeamSkillHeld::YoursUsed),
+                None,
+                Some(TeamSkillHeld::SameName)
+            ]
+        );
+        received.teams[0].everywhere_off = true;
+        mark_held(
+            &mut received,
+            &BTreeMap::from([("lint".to_string(), TeamSkillHeld::SameName)]),
+            &BTreeMap::new(),
+        );
+        assert_eq!(received.teams[0].skills[3].held, None);
+
+        // UX-SKILL-SHARE-3: the web tile and tab read these from the wire;
+        // the repository id never leaves the daemon.
+        received.teams[0].skills[1].description = Some("A step".into());
+        received.teams[0].skills[1].text = Some("---\nname: review\n---\nRead it.\n".into());
+        received.teams[0].skills[1].approved_at = Some("2026-12-01T09:00:00Z".into());
+        let wire = serde_json::to_value(&received).unwrap();
+        let sent = &wire["teams"][0]["skills"][1];
+        assert_eq!(sent["description"], "A step");
+        assert_eq!(sent["text"], "---\nname: review\n---\nRead it.\n");
+        assert_eq!(sent["approved_at"], "2026-12-01T09:00:00Z");
+        assert!(sent.get("repo_id").is_none(), "{sent}");
+        let bare = &wire["teams"][0]["skills"][0];
+        assert!(
+            ["description", "text", "approved_at"]
+                .iter()
+                .all(|field| bare.get(field).is_none()),
+            "{bare}"
+        );
+    }
 }

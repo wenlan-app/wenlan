@@ -12,6 +12,7 @@ import {
   listAllTags,
   search,
   updateMemory,
+  confirmMemory,
   reclassifyMemory,
   pinMemory,
   unpinMemory,
@@ -249,7 +250,7 @@ export default function MemoryDetail({
   };
 
   const confirmMutation = useMutation({
-    mutationFn: ({ id, confirmed }: { id: string; confirmed: boolean }) => updateMemory(id, undefined, undefined, confirmed),
+    mutationFn: ({ id, confirmed }: { id: string; confirmed: boolean }) => confirmMemory(id, confirmed),
     onSuccess: async (_result, { id }) => {
       await Promise.all([
         ["memoryDetail", id], ["memory-revisions", id], ["memories"], ["knowledge-graph"], ["memoryStats"],
@@ -445,7 +446,8 @@ export default function MemoryDetail({
 
   const facetType = isMemoryType(memory.memory_type) ? memory.memory_type : "fact";
   const facetLabel = t(`importView.typeLabels.${facetType}`);
-  const isConfirmed = memory.confirmed;
+  // A held memory waits for the person, even if they confirmed it before.
+  const isConfirmed = memory.confirmed && !memory.on_hold;
   // An imported chat turn is the conversation's original text. It is not the
   // person's fact or decision, so it has no type to pick and nothing to
   // confirm as theirs (UX-ADD-4).
@@ -567,6 +569,7 @@ export default function MemoryDetail({
       <section className="memory-detail-reading reading-surface" aria-label={t("memoryDetail.readingLabel")}>
         <h2 className="sr-only">{title}</h2>
 
+        {memory.on_hold && <p role="status" className="memory-detail-on-hold">{t("memoryDetail.onHold", { reason: memory.on_hold.replace(/[.。]\s*$/, "") })}</p>}
         {memory.memory_type === "recap" ? (
           <div className="memory-detail-body-text"><ContentRenderer content={memory.content} structuredFields={memory.structured_fields} variant="detail" /></div>
         ) : (
@@ -618,7 +621,7 @@ export default function MemoryDetail({
         <DetailInfoContent className="memory-detail-context-content">
           {!isConversationText && <InfoAction
             label={t(isConfirmed ? "infoActions.contentConfirmed" : "infoActions.confirmContent")}
-            description={t(contentBusy ? "infoActions.saveMemoryFirst" : isConfirmed ? "infoActions.contentConfirmedHint" : "infoActions.confirmContentHint")}
+            description={t(contentBusy ? "infoActions.saveMemoryFirst" : isConfirmed ? "infoActions.contentConfirmedHint" : memory.on_hold ? "infoActions.confirmHeldHint" : "infoActions.confirmContentHint")}
             showDescription={!isConfirmed}
             active={isConfirmed}
             pending={confirmMutation.isPending}

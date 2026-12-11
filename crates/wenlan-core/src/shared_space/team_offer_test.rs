@@ -47,6 +47,7 @@ fn rules(markdown: &str, revision: char, offers: Vec<TeamRulesOwnOffer>) -> Team
             approved_at: None,
         }],
         offers,
+        skill_scopes: Vec::new(),
     }
 }
 

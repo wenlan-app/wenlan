@@ -157,6 +157,9 @@ async fn save_skill(
                     .keep(&request.name, request.scope, files, SkillModes::default());
                 store.save().map_err(failed_store)?;
                 drop(lock);
+                // The person's own edit through Wenlan: a skill they share
+                // with their team takes the team's copy along.
+                crate::team_routes::skills::follow_person_edit(&request.name);
                 saved(request.name)
             }
             Submitter::Agent(agent) => {
@@ -167,6 +170,7 @@ async fn save_skill(
                     source: Candidate::Agent { agent, files },
                     web: None,
                     twin: None,
+                    same: Vec::new(),
                 };
                 let proposal = store.state.propose_agent(draft).map_err(conflict)?;
                 store.save().map_err(failed_store)?;
@@ -210,7 +214,7 @@ async fn save_skill(
                                     .proposals
                                     .get(&proposal.id)
                                     .context("this skill proposal is no longer current")?;
-                                store.state.show(&setup, &proposal.id, draft, &enrolled)
+                                store.state.show(&setup, &proposal.id, draft, &enrolled, &HeldSkills::default())
                             })
                             .unwrap_or(proposal);
                         // Why it asks is for the person's list: the AI tool
@@ -253,11 +257,13 @@ pub(crate) fn pending_skill_reviews(
         return Ok(Vec::new());
     }
     let state = SkillStore::open(&setup.data)?.state;
+    // What Wenlan holds is read once for the whole list.
+    let held = HeldSkills::default();
     state
         .proposals
         .iter()
         .filter(|(id, _)| !state.quiet.contains(*id))
-        .map(|(id, draft)| state.show(setup, id, draft, enrolled))
+        .map(|(id, draft)| state.show(setup, id, draft, enrolled, &held))
         .collect()
 }
 
@@ -404,6 +410,7 @@ pub(crate) fn propose_web_skill(
             base_conflict: checked.base_conflict,
         }),
         twin: None,
+        same: Vec::new(),
     };
     let proposal = store.state.propose_agent(draft)?;
     store.save()?;
@@ -469,7 +476,14 @@ fn review_locked(
     check_name: fn(&str) -> Result<()>,
     render: impl Fn(&str, &SkillPackages) -> Result<SkillFiles>,
 ) -> Result<SaveSkillResult, ServerError> {
-    let _lock = setup.lock().map_err(failed_store)?;
+    // A preview only reads: it writes nothing, and the answer that follows it
+    // checks its token under the lock. Cards check what they change side by
+    // side, not one after another behind each other's lock.
+    let _lock = if request.action == SkillReviewAction::Preview {
+        None
+    } else {
+        Some(setup.lock().map_err(failed_store)?)
+    };
     let mut store = SkillStore::open(&setup.data).map_err(failed_store)?;
     if request.action == SkillReviewAction::Dismiss {
         let name = store
@@ -597,12 +611,21 @@ fn prepare_skill_review(
         .get(id)
         .context("this skill proposal is no longer current")?;
     let enrolled = setup.enrolled_target_ids()?;
-    let mut proposal = store.state.show(setup, id, draft, &enrolled)?;
+    let mut proposal = store
+        .state
+        .show(setup, id, draft, &enrolled, &HeldSkills::default())?;
     // Tools that keep their own copy of this skill and take the newer one.
-    let holders: BTreeSet<SavedSkillTool> = match (&draft.twin, draft.scope) {
+    let mut holders: BTreeSet<SavedSkillTool> = match (&draft.twin, draft.scope) {
         (Some(twin), SavedSkillScope::Tool { tool }) => twin.holders(tool),
         _ => BTreeSet::new(),
     };
+    // Tools whose own copy holds this same change take it with it.
+    if let SavedSkillScope::Tool { tool } = draft.scope {
+        if !draft.same.is_empty() {
+            holders.insert(tool);
+            holders.extend(draft.same.iter().map(|copy| copy.tool));
+        }
+    }
     let scope = scope
         .or_else(|| {
             store
@@ -676,6 +699,11 @@ fn prepare_skill_review(
             &blocked,
         ))?,
         files,
+        blocked_own_copy: blocked
+            .iter()
+            .filter(|path| setup.home.join(path).exists())
+            .cloned()
+            .collect(),
         blocked,
         cleared_overrides,
     };
@@ -906,6 +934,20 @@ impl ToolSkillChanges<Vec<u8>> {
     }
 }
 
+/// The skills Wenlan holds, read at most once while one list is shown.
+#[derive(Default)]
+struct HeldSkills(std::cell::OnceCell<Option<HeldSkillFiles>>);
+
+type HeldSkillFiles = BTreeMap<String, BTreeMap<PathBuf, Vec<u8>>>;
+
+impl HeldSkills {
+    fn get(&self) -> Option<&HeldSkillFiles> {
+        self.0
+            .get_or_init(crate::rulesync_registry::held_for_review)
+            .as_ref()
+    }
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 struct Draft<Content = Vec<u8>> {
     name: String,
@@ -921,6 +963,10 @@ struct Draft<Content = Vec<u8>> {
     /// of them (UX-SKILL-53).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     twin: Option<twin::TwinInfo>,
+    /// Other tools whose own copy holds exactly this change to a skill
+    /// Wenlan holds: one card, and its answer covers them too (UX-SKILL-53).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    same: Vec<twin::TwinCopy>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
@@ -1005,6 +1051,7 @@ impl Draft {
             from_web: self.web.is_some(),
             twin: None,
             hold: None,
+            same_in: Vec::new(),
         })
     }
 }
@@ -1182,6 +1229,42 @@ impl<Content> Default for SkillState<Content> {
     }
 }
 
+/// What makes two tools' copies the same change (UX-SKILL-53): the same
+/// files added, changed and removed, from the same bytes to the same bytes,
+/// and the same files allowed to run before and after, so a card never
+/// covers a change or a run permission it does not show. Other file modes
+/// are left out; one tool's folder often has its own.
+fn same_change_key(
+    name: &str,
+    base: &str,
+    snapshot: &ManagedSkill,
+    changes: Option<&ToolSkillChanges>,
+) -> Result<String> {
+    let files = snapshot.files();
+    let modes = snapshot.modes().files;
+    let can_run = |path: &PathBuf| modes.get(path).is_some_and(|mode| mode.can_run());
+    let runs_now: BTreeSet<&PathBuf> = modes.keys().filter(|path| can_run(path)).collect();
+    // What each copy changed: for every changed file whose bytes or run
+    // permission differ, what it was before (no bytes: it is new) and whether
+    // it could run then; and what it removed. A file only one tool changed,
+    // or added, keeps the copies apart.
+    let changed = changes.map(|changes| {
+        let mut changed: BTreeMap<&PathBuf, (Option<&Vec<u8>>, bool)> = BTreeMap::new();
+        for path in &changes.changed_paths {
+            let before = changes.previous.get(path);
+            let ran = changes
+                .previous_modes
+                .get(path)
+                .map_or_else(|| before.is_some() && can_run(path), |mode| mode.can_run());
+            if before != files.get(path) || ran != can_run(path) {
+                changed.insert(path, (before, ran));
+            }
+        }
+        (changed, &changes.removed_paths)
+    });
+    fingerprint(&(name, base, &files, &runs_now, &changed))
+}
+
 impl SkillState<Vec<u8>> {
     fn revision(&self, name: &str) -> Result<String> {
         fingerprint(&self.kept.get(name).map(|skill| {
@@ -1265,6 +1348,7 @@ impl SkillState<Vec<u8>> {
                     source: Candidate::Delivery,
                     web: None,
                     twin: None,
+                    same: Vec::new(),
                 };
                 self.proposals.entry(fingerprint(&draft)?).or_insert(draft);
                 let target = rulesync_personal::PERSONAL_TARGETS
@@ -1415,6 +1499,24 @@ impl SkillState<Vec<u8>> {
                 }
             }
             keep.sort_by(|a, b| (b.0, &b.1).cmp(&(a.0, &a.1)));
+            // A tool's copy folded beside any save of this skill stays beside
+            // the card that remains, also when a newer save replaced its card.
+            let group: Vec<&String> = std::iter::once(&card)
+                .chain(&dropped)
+                .chain(keep.iter().map(|(_, id, _)| id))
+                .collect();
+            let mut copies: Vec<String> = Vec::new();
+            for id in group {
+                for other in self.saved.get(id).into_iter().flat_map(|note| &note.others) {
+                    let is_copy = self
+                        .parked
+                        .get(other)
+                        .is_some_and(|draft| matches!(draft.source, Candidate::Tool { .. }));
+                    if is_copy && !copies.contains(other) {
+                        copies.push(other.clone());
+                    }
+                }
+            }
             for id in &dropped {
                 self.proposals.remove(id);
                 self.parked.remove(id);
@@ -1429,8 +1531,12 @@ impl SkillState<Vec<u8>> {
                     self.parked.insert(id.clone(), draft);
                 }
             }
-            self.saved.entry(card).or_default().others =
-                keep.into_iter().map(|(_, id, _)| id).collect();
+            let note = self.saved.entry(card).or_default();
+            note.others = keep
+                .into_iter()
+                .map(|(_, id, _)| id)
+                .chain(copies)
+                .collect();
         }
         let (proposals, parked) = (&self.proposals, &self.parked);
         self.saved
@@ -1438,6 +1544,126 @@ impl SkillState<Vec<u8>> {
         for note in self.saved.values_mut() {
             note.others.retain(|id| parked.contains_key(id));
         }
+    }
+
+    /// A tool's copy parked beside an AI save is read again on every scan.
+    fn forget_parked_tool_copies(&mut self) {
+        self.parked
+            .retain(|_, draft| matches!(draft.source, Candidate::Agent { .. }));
+        for note in self.saved.values_mut() {
+            let parked = &self.parked;
+            note.others.retain(|id| parked.contains_key(id));
+        }
+    }
+
+    /// A tool's own, different copy of a skill Wenlan holds is not a new skill:
+    /// when an AI tool also saved a version, both are one card for the skill,
+    /// the copy listed beside the save (UX-SKILL-53).
+    fn fold_held_copies(&mut self, held: &BTreeSet<String>) {
+        let copies: Vec<String> = self
+            .proposals
+            .iter()
+            .filter(|(id, draft)| {
+                matches!(draft.source, Candidate::Tool { .. })
+                    && draft.twin.is_none()
+                    && !self.quiet.contains(*id)
+                    && (self.kept.contains_key(&draft.name) || held.contains(&draft.name))
+            })
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in copies {
+            let Some(name) = self.proposals.get(&id).map(|draft| draft.name.clone()) else {
+                continue;
+            };
+            if self.review_holds.contains_key(&name) {
+                continue;
+            }
+            // The skill's card: its newest AI save.
+            let card = self
+                .proposals
+                .iter()
+                .filter(|(card, draft)| {
+                    draft.name == name
+                        && draft.web.is_none()
+                        && matches!(draft.source, Candidate::Agent { .. })
+                        && self.saved.contains_key(*card)
+                })
+                .max_by_key(|(card, _)| self.saved.get(*card).map_or(0, |note| note.at))
+                .map(|(card, _)| card.clone());
+            let Some(card) = card else { continue };
+            if let Some(draft) = self.proposals.remove(&id) {
+                self.parked.insert(id.clone(), draft);
+                self.saved.entry(card).or_default().others.push(id);
+            }
+        }
+    }
+
+    /// Two tools whose own copies of a skill Wenlan holds carry exactly the
+    /// same change are one card: the first tool's draft asks, the others ride
+    /// on it, and its answer covers them all (UX-SKILL-53).
+    fn fold_same_tool_changes(
+        &mut self,
+        held: &BTreeSet<String>,
+        covered: &mut BTreeSet<PathBuf>,
+    ) -> Result<()> {
+        let mut groups: BTreeMap<String, Vec<(SavedSkillTool, String)>> = BTreeMap::new();
+        for (id, draft) in &self.proposals {
+            let Candidate::Tool {
+                snapshot, changes, ..
+            } = &draft.source
+            else {
+                continue;
+            };
+            if draft.twin.is_some()
+                || self.quiet.contains(id)
+                || self.review_holds.contains_key(&draft.name)
+                || !(changes.is_some()
+                    || self.kept.contains_key(&draft.name)
+                    || held.contains(&draft.name))
+            {
+                continue;
+            }
+            let key = same_change_key(&draft.name, &draft.base, snapshot, changes.as_ref())?;
+            groups
+                .entry(key)
+                .or_default()
+                .push((snapshot.tool, id.clone()));
+        }
+        for (_, mut ids) in groups {
+            if ids.len() < 2 {
+                continue;
+            }
+            ids.sort();
+            let (_, card) = ids.remove(0);
+            let mut same = Vec::new();
+            for (_, id) in ids {
+                let Some(draft) = self.proposals.remove(&id) else {
+                    continue;
+                };
+                if let Candidate::Tool {
+                    folder, snapshot, ..
+                } = draft.source
+                {
+                    // The report gives one reason for the one card.
+                    covered.insert(folder.clone());
+                    same.push(twin::TwinCopy {
+                        tool: snapshot.tool,
+                        hash: fingerprint(&snapshot)?,
+                        folder,
+                        differs: false,
+                    });
+                }
+                same.extend(draft.same);
+            }
+            if let Some(draft) = self.proposals.get_mut(&card) {
+                for copy in same {
+                    if !draft.same.iter().any(|old| old.folder == copy.folder) {
+                        draft.same.push(copy);
+                    }
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Whether this card is one an AI tool saved with a time and no other
@@ -1464,14 +1690,15 @@ impl SkillState<Vec<u8>> {
         id: &str,
         draft: &Draft,
         enrolled: &BTreeSet<&str>,
+        held: &HeldSkills,
     ) -> Result<SkillProposal> {
-        let mut proposal = self.show_one(setup, id, draft, enrolled)?;
+        let mut proposal = self.show_one(setup, id, draft, enrolled, held)?;
         twin::show(&setup.home, draft, &mut proposal);
         // Another tool's different version waits beside the card: shown as a
         // change of its own, so the person can see it (UX-SKILL-50).
         for other in self.saved.get(id).map_or(&[][..], |note| &note.others) {
             if let Some(other_draft) = self.parked.get(other) {
-                let version = self.show_one(setup, other, other_draft, enrolled)?;
+                let version = self.show_one(setup, other, other_draft, enrolled, held)?;
                 if let SkillProposalOrigin::Agent { agent } = &version.origin {
                     proposal.also_saved_by.push(agent.clone());
                 }
@@ -1487,14 +1714,58 @@ impl SkillState<Vec<u8>> {
         id: &str,
         draft: &Draft,
         enrolled: &BTreeSet<&str>,
+        held_skills: &HeldSkills,
     ) -> Result<SkillProposal> {
         let mut proposal = draft.preview(id.to_owned())?;
-        let Candidate::Agent { files, .. } = &draft.source else {
-            return Ok(proposal);
+        proposal.same_in = draft.same.iter().map(|copy| copy.tool).collect();
+        let held_by_name = matches!(draft.source, Candidate::Tool { changes: None, .. })
+            && (held_skills
+                .get()
+                .is_some_and(|held| held.contains_key(&draft.name))
+                || setup
+                    .adopted_skill_source(&draft.name)
+                    .ok()
+                    .flatten()
+                    .is_some());
+        let copy;
+        let (files, from_tool) = match &draft.source {
+            Candidate::Agent { files, .. } => (files, false),
+            // A tool's own copy of a skill Wenlan holds shows what it
+            // changes against the held one, not as a new skill.
+            Candidate::Tool {
+                snapshot,
+                changes: None,
+                ..
+            } if self.kept.contains_key(&draft.name) || held_by_name => {
+                copy = snapshot.files();
+                (&copy, true)
+            }
+            // A tool's edit of a copy Wenlan delivered shows what the tool changed.
+            Candidate::Tool {
+                changes: Some(changes),
+                ..
+            } => {
+                for file in &mut proposal.files {
+                    let old = changes
+                        .previous
+                        .get(Path::new(&file.path))
+                        .and_then(|bytes| std::str::from_utf8(bytes).ok());
+                    if let (Some(old), Some(new)) = (old, file.text.as_deref()) {
+                        let diff =
+                            rulesync_personal::describe_personal_file_change(&file.path, old, new);
+                        file.diff =
+                            Some(skill_registry::printable(&diff).replace('\t', "<U+0009>"));
+                    }
+                }
+                return Ok(proposal);
+            }
+            _ => return Ok(proposal),
         };
         // A change to a skill Wenlan holds shows only what it changes, also
         // when an AI tool on this computer saved it (UX-SKILL-50).
-        if draft.web.is_some() {
+        if from_tool {
+            // No reason of its own: the card it sits on gives the reasons.
+        } else if draft.web.is_some() {
             proposal.reaches_tools = rulesync_personal::PERSONAL_TARGETS
                 .iter()
                 .filter(|target| enrolled.contains(target.id))
@@ -1506,14 +1777,34 @@ impl SkillState<Vec<u8>> {
                 .collect();
         }
         // A check that cannot be read shows no reason; the send refuses it.
-        proposal.hold = sent::save_hold(setup, self, id, draft, files).unwrap_or(None);
+        if !from_tool {
+            proposal.hold = sent::save_hold(setup, self, id, draft, files).unwrap_or(None);
+        }
+        let held;
         let current = self
             .kept
             .get(&draft.name)
             .and_then(|variants| match draft.scope {
                 SavedSkillScope::Shared => variants.shared.as_ref(),
-                SavedSkillScope::Tool { tool } => variants.tools.get(&tool),
+                SavedSkillScope::Tool { tool } => variants
+                    .tools
+                    .get(&tool)
+                    .or_else(|| from_tool.then_some(variants.shared.as_ref()).flatten()),
             });
+        // A tool's copy is compared with the skill Wenlan holds, wherever it
+        // holds it: saved here, taken in from the tools, or stored.
+        let current = match current {
+            Some(current) => Some(current),
+            None if from_tool => {
+                held = held_skills
+                    .get()
+                    .and_then(|held| held.get(&draft.name).cloned())
+                    .filter(|files| !files.is_empty())
+                    .or_else(|| setup.adopted_skill_source(&draft.name).ok().flatten());
+                held.as_ref()
+            }
+            None => None,
+        };
         let Some(current) = current else {
             return Ok(proposal);
         };
@@ -1572,6 +1863,10 @@ impl SkillState<Vec<u8>> {
             {
                 self.ignored.insert(folder.clone(), fingerprint(snapshot)?);
             }
+            // The same change in the other tools is left out with it.
+            for copy in &draft.same {
+                self.ignored.insert(copy.folder.clone(), copy.hash.clone());
+            }
             // Keeping each tool's own: it asks again only if a copy changes.
             if let Some(twin) = &draft.twin {
                 self.kept_twins.insert(twin.key.clone());
@@ -1618,6 +1913,8 @@ impl SkillState<Vec<u8>> {
             );
         }
         let mut written_in = None;
+        // Each tool holding the same change keeps its own file modes.
+        let mut same_modes: BTreeMap<SavedSkillTool, SkillModes> = BTreeMap::new();
         let (files, modes) = match &draft.source {
             Candidate::Delivery => {
                 ensure!(
@@ -1645,6 +1942,15 @@ impl SkillState<Vec<u8>> {
                     },
                     "accept for the tool that changed the skill or share across tools"
                 );
+                if interrupted.is_none() {
+                    // The other tools' copies hold this same change: taken with it.
+                    for (copy_folder, copy) in twin::unchanged_same(home, &draft.same)? {
+                        same_modes.insert(copy.tool, copy.modes());
+                        self.ignored.remove(&copy_folder);
+                        self.released.remove(&copy_folder);
+                        self.approved_local.insert(copy_folder, copy);
+                    }
+                }
                 if let (Some(twin), None) = (&draft.twin, interrupted) {
                     // The person chose to replace these copies with the newer one.
                     for (copy_folder, copy) in twin::unchanged_copies(home, twin)? {
@@ -1688,18 +1994,25 @@ impl SkillState<Vec<u8>> {
         if let SavedSkillScope::Tool { tool } = scope {
             // The tools that hold their own copy take the newer one too; no
             // other tool is given the skill.
-            let others = self
+            let mut others = self
                 .proposals
                 .get(&id)
                 .and_then(|draft| draft.twin.as_ref())
                 .map(|twin| twin.holders(tool))
                 .unwrap_or_default();
+            others.extend(
+                self.proposals
+                    .get(&id)
+                    .into_iter()
+                    .flat_map(|draft| draft.same.iter().map(|copy| copy.tool)),
+            );
             for other in others.into_iter().filter(|&other| other != tool) {
+                let modes = same_modes.get(&other).unwrap_or(&modes).clone();
                 self.keep(
                     &name,
                     SavedSkillScope::Tool { tool: other },
                     files.clone(),
-                    modes.clone(),
+                    modes,
                 );
             }
         }
@@ -1882,6 +2195,7 @@ fn map_drafts<From, To>(
                     source,
                     web: draft.web,
                     twin: draft.twin,
+                    same: draft.same,
                 },
             ))
         })
@@ -2052,6 +2366,9 @@ impl SkillStore {
         // 0.23.0 stored one card for every save of the same skill, with no
         // save time: they become one card that asks.
         state.collapse_agent_drafts();
+        // Cards stored before the same change in several tools became one
+        // card are one card from the first read (UX-SKILL-53).
+        state.fold_same_tool_changes(&BTreeSet::new(), &mut BTreeSet::new())?;
         Ok(Self { root, seen, state })
     }
 
@@ -2277,6 +2594,46 @@ pub(crate) fn keep_for_test(
     Ok(())
 }
 
+/// Store each tool copy folded into a card as a card of its own again, the
+/// way cards were stored before the fold, for tests.
+#[cfg(test)]
+pub(crate) fn unfold_same_for_test(setup: &Setup) -> Result<usize> {
+    let _lock = setup.lock()?;
+    let mut store = SkillStore::open(&setup.data)?;
+    let scanning = SkillHome::open(&setup.home)?;
+    let mut split = Vec::new();
+    for draft in store.state.proposals.values_mut() {
+        let Candidate::Tool { changes, .. } = &draft.source else {
+            continue;
+        };
+        let changes = changes.clone();
+        for copy in std::mem::take(&mut draft.same) {
+            let snapshot = scanning
+                .package(&copy.folder, copy.tool)?
+                .context("the copy is gone")?;
+            split.push(Draft {
+                name: draft.name.clone(),
+                scope: SavedSkillScope::Tool { tool: copy.tool },
+                base: draft.base.clone(),
+                source: Candidate::Tool {
+                    folder: copy.folder,
+                    snapshot,
+                    changes: changes.clone(),
+                },
+                web: None,
+                twin: None,
+                same: Vec::new(),
+            });
+        }
+    }
+    let count = split.len();
+    for draft in split {
+        store.state.proposals.insert(fingerprint(&draft)?, draft);
+    }
+    store.save()?;
+    Ok(count)
+}
+
 /// Propose a skill as an AI tool's `save_skill` would, for tests.
 #[cfg(test)]
 pub(crate) fn propose_for_test(
@@ -2297,6 +2654,7 @@ pub(crate) fn propose_for_test(
         },
         web: None,
         twin: None,
+        same: Vec::new(),
     })?;
     store.save()?;
     Ok(proposal)
@@ -2337,6 +2695,7 @@ pub(crate) fn stack_for_test(setup: &Setup, saves: &[(&str, &SaveSkillRequest)])
             },
             web: None,
             twin: None,
+            same: Vec::new(),
         };
         store.state.proposals.insert(fingerprint(&draft)?, draft);
     }
@@ -2754,6 +3113,7 @@ pub(crate) fn collect_tool_proposals_beside(
                 .is_some_and(|hold| hold.proposal == *id)
     });
     store.state.quiet.clear();
+    store.state.forget_parked_tool_copies();
     let mut blocked = BTreeMap::new();
     let mut credentials = BTreeMap::new();
     let mut covered = BTreeSet::new();
@@ -2963,6 +3323,7 @@ pub(crate) fn collect_tool_proposals_beside(
                 },
                 web: None,
                 twin: None,
+                same: Vec::new(),
             };
             let id = fingerprint(&draft)?;
             if quiet {
@@ -2993,6 +3354,11 @@ pub(crate) fn collect_tool_proposals_beside(
             break;
         }
     }
+    let held_names: BTreeSet<String> = held.keys().cloned().collect();
+    store
+        .state
+        .fold_same_tool_changes(&held_names, &mut covered)?;
+    store.state.fold_held_copies(&held_names);
     store
         .state
         .queue_new_tool_deliveries(enrolled, &mut blocked)?;
@@ -3008,6 +3374,58 @@ pub(crate) fn collect_tool_proposals_beside(
 mod tests {
     use super::*;
     use std::fs;
+
+    /// UX-SKILL-53: copies fold only when the same files may run, before and
+    /// after, so a card never covers a run permission it does not show.
+    #[test]
+    fn ux_skill_53_the_same_change_also_allows_the_same_files_to_run() {
+        let mode =
+            |bits: u32| -> FileMode { serde_json::from_value(serde_json::json!(bits)).unwrap() };
+        let skill = |tool, body: &str, skill_mode: u32, run_mode: u32| ManagedSkill {
+            tool,
+            files: BTreeMap::from([
+                (
+                    PathBuf::from("SKILL.md"),
+                    Snapshot::File {
+                        bytes: body.as_bytes().to_vec(),
+                        mode: mode(skill_mode),
+                    },
+                ),
+                (
+                    PathBuf::from("run.sh"),
+                    Snapshot::File {
+                        bytes: b"echo hi\n".to_vec(),
+                        mode: mode(run_mode),
+                    },
+                ),
+            ]),
+            directories: BTreeMap::new(),
+        };
+        let key = |tool, own_mode: u32, run_before: u32, run_after: u32| {
+            let before = skill(tool, "old", own_mode, run_before);
+            let after = skill(tool, "new", own_mode, run_after);
+            let changes = ToolSkillChanges::between(&before, &after);
+            same_change_key("eli5", "base", &after, changes.as_ref()).unwrap()
+        };
+        let claude = key(SavedSkillTool::ClaudeCode, 0o644, 0o755, 0o755);
+        // Codex's own modes alone do not keep the copies apart ...
+        assert_eq!(claude, key(SavedSkillTool::Codex, 0o600, 0o755, 0o755));
+        if cfg!(unix) {
+            // ... but a file Codex newly lets run does.
+            assert_ne!(claude, key(SavedSkillTool::Codex, 0o600, 0o644, 0o755));
+            assert_ne!(claude, key(SavedSkillTool::Codex, 0o600, 0o755, 0o644));
+        }
+        // A file one tool adds is not the same change as one the other
+        // tool already had.
+        let mut before = skill(SavedSkillTool::Codex, "old", 0o600, 0o755);
+        before.files.remove(Path::new("run.sh"));
+        let after = skill(SavedSkillTool::Codex, "new", 0o600, 0o755);
+        let added = ToolSkillChanges::between(&before, &after);
+        assert_ne!(
+            claude,
+            same_change_key("eli5", "base", &after, added.as_ref()).unwrap()
+        );
+    }
 
     fn write(home: &Path, path: &str, text: &str) -> PathBuf {
         let full = home.join(path);
@@ -3053,6 +3471,7 @@ mod tests {
                 },
                 web: None,
                 twin: None,
+                same: Vec::new(),
             })
             .unwrap();
         store.save().unwrap();
@@ -3112,6 +3531,7 @@ mod tests {
                 web: None,
 
                 twin: None,
+                same: Vec::new(),
             })
             .unwrap();
         store.save().unwrap();
@@ -3163,6 +3583,7 @@ mod tests {
                 },
                 web: None,
                 twin: None,
+                same: Vec::new(),
             })
             .unwrap()
             .id;
@@ -3177,6 +3598,7 @@ mod tests {
             source: Candidate::Delivery,
             web: None,
             twin: None,
+            same: Vec::new(),
         };
         let other = fingerprint(&other_draft).unwrap();
         store.state.proposals.insert(other.clone(), other_draft);
@@ -3239,6 +3661,7 @@ mod tests {
             },
             web: None,
             twin: None,
+            same: Vec::new(),
         };
         let held = store
             .state

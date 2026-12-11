@@ -338,6 +338,15 @@ async fn confirm_and_apply_personal_plan(
     client: &WenlanClient,
     plan: &wenlan_types::personal_rules::PersonalRulePlan,
 ) -> Result<()> {
+    answer_personal_plan(client, plan).await.map(|_| ())
+}
+
+/// Shows a plan's question and takes the person's answer. True when they
+/// answered it (yes or no), false when nothing was changed.
+async fn answer_personal_plan(
+    client: &WenlanClient,
+    plan: &wenlan_types::personal_rules::PersonalRulePlan,
+) -> Result<bool> {
     let mut request = wenlan_types::personal_rules::PersonalRuleApplyRequest {
         plan_id: plan.id.clone(),
         with_also: false,
@@ -364,13 +373,13 @@ async fn confirm_and_apply_personal_plan(
                     "Kept the current page rules delivery."
                 }
             );
-            return Ok(());
+            return Ok(true);
         }
         answer.is_some()
     };
     if !accepted {
         println!("Nothing was changed.");
-        return Ok(());
+        return Ok(false);
     }
     // The card above listed the steps, so a yes takes them.
     request.with_also = answer == Some(PlanAnswer::Yes) && !plan.also_does.is_empty();
@@ -389,7 +398,7 @@ async fn confirm_and_apply_personal_plan(
             plan.unmanaged_tools.join(", ")
         );
     }
-    Ok(())
+    Ok(true)
 }
 
 fn require_personal_rule_confirmation(
@@ -1292,8 +1301,10 @@ async fn run_inner(
                 let size = review_list_size(agent_name.is_some() || session.session.is_some());
                 // New rules from pages wait as one item, as in the web app.
                 let spaces = client.space_rules_suggestions().await.unwrap_or_default();
-                return show(format, quiet, &review, |review| {
-                    with_spaces_item(review_list_for_a_person(review, size), review, &spaces)
+                // The same Spaces item is in the JSON list, as one more item.
+                let listed = review_json_with_spaces(&review, &spaces)?;
+                return show(format, quiet, &listed, |_| {
+                    with_spaces_item(review_list_for_a_person(&review, size), &review, &spaces)
                 });
             };
             if let Some(line) = updated_line(&review, id).filter(|_| answer.is_none()) {
@@ -1312,6 +1323,18 @@ async fn run_inner(
                         one_line(&undone.to)
                     )
                 });
+            }
+            if answer.is_none() {
+                refuse_mixed_id(&review, id)?;
+            }
+            if let Some(line) = shared_line(&review, id).filter(|_| answer.is_none()) {
+                // Only the person undoes: one question, as for the other
+                // lines Wenlan took without asking.
+                if !confirm(&shared_undo_question(line))? {
+                    return Ok(());
+                }
+                let undone = client.undo_rules_skill_update(&line.id).await?;
+                return show(format, quiet, &undone, shared_undone);
             }
             if let Some(line) = sent_line(&review, id).filter(|_| answer.is_none()) {
                 let tools = tool_names(&line.tools);
@@ -1384,8 +1407,17 @@ async fn run_inner(
                     )
                 });
             }
+            if answer.is_none() && unlisted_shared_id(&review, id) {
+                // Not on the list: the daemon knows whether the record is
+                // gone (undone, kept, too old) or its line was changed, and
+                // says so with the next step. Nothing is undone unasked.
+                let undone = client.undo_rules_skill_update(id).await?;
+                return show(format, quiet, &undone, shared_undone);
+            }
             let tools = review.review_tools;
+            let all_items = review.items.clone();
             let item = review_item(review.items, id)?;
+            let twins = twin_plan_ids(&all_items, &item.id);
             if shows_item_without_answer(
                 &item.content,
                 !item_answers(&item).is_empty(),
@@ -1413,7 +1445,22 @@ async fn run_inner(
             return match review_step(item, answer, file.as_deref())? {
                 ReviewStep::Plan(plan) => {
                     print!("{}", personal_rule_plan(&plan));
-                    confirm_and_apply_personal_plan(&client, &plan).await
+                    if answer_personal_plan(&client, &plan).await? {
+                        // The same suggestion made again is answered with it,
+                        // as in the web app, so it does not come back (UX-SKILL-55).
+                        for twin in twins {
+                            let _ = client
+                                .decline_merge_page_rules(
+                                    &wenlan_types::personal_rules::PersonalRuleApplyRequest {
+                                        plan_id: twin,
+                                        with_also: false,
+                                        expected_plan: None,
+                                    },
+                                )
+                                .await;
+                        }
+                    }
+                    Ok(())
                 }
                 ReviewStep::Update(id) => {
                     let plan = client.rules_skill_update_plan(&id).await?;
@@ -1589,7 +1636,7 @@ fn applied_line<'a>(review: &'a RulesReviewList, id: &str) -> Option<&'a Applied
     (line.id == id || found.next().is_none()).then_some(line)
 }
 
-/// `3 rules added from your pages`, `2 rules taken out of your tools: no evidence`.
+/// `3 rules added from your pages`, `Wenlan stopped sending 2 rules an AI wrote without your say-so`.
 fn applied_result_line(line: &AppliedChangeLine) -> String {
     // The weekly pass says what it did in plain words, with no number.
     if let (Some(words), false) = (line.from.weekly_line(), line.waiting) {
@@ -1597,10 +1644,13 @@ fn applied_result_line(line: &AppliedChangeLine) -> String {
     }
     let rules = plural(line.count, "rule");
     match (line.kind, line.waiting) {
-        (_, true) => format!("{rules} wait until a tool's rule file is reviewed"),
+        (_, true) => format!(
+            "{rules} {}: a tool's rule file needs your review first",
+            if line.count == 1 { "waits" } else { "wait" }
+        ),
         (AppliedChangeKind::Added, _) => format!("{rules} added from your pages"),
         (AppliedChangeKind::TakenOut, _) => {
-            format!("{rules} taken out of your tools: no evidence")
+            format!("Wenlan stopped sending {rules} an AI wrote without your say-so")
         }
     }
 }
@@ -1624,6 +1674,10 @@ fn applied_for_a_person(applied: &[AppliedChangeLine]) -> String {
             one_line(&line.id)
         )
         .unwrap();
+        // The rules themselves, so the person sees which ones.
+        for text in &line.texts {
+            writeln!(out, "  - {}", one_line(text.trim())).unwrap();
+        }
     }
     out
 }
@@ -1631,6 +1685,15 @@ fn applied_for_a_person(applied: &[AppliedChangeLine]) -> String {
 /// What an Undo of a change Wenlan made says, in the web app's words.
 fn undone_message(undone: &wenlan_types::rulesync::AppliedChangeUndone) -> String {
     let mut out = match undone.kind {
+        // Nothing was written yet, so nothing was taken out or put back.
+        AppliedChangeKind::TakenOut if undone.waiting && undone.count == 1 => {
+            "Wenlan won't take this rule out.\n".to_string()
+        }
+        AppliedChangeKind::TakenOut if undone.waiting => {
+            format!("Wenlan won't take these {} rules out.\n", undone.count)
+        }
+        _ if undone.waiting && undone.count == 1 => "Wenlan won't send this rule.\n".to_string(),
+        _ if undone.waiting => format!("Wenlan won't send these {} rules.\n", undone.count),
         // Every line stayed: nothing was taken out, so it says nothing was.
         AppliedChangeKind::Added if undone.count == 0 => String::new(),
         AppliedChangeKind::Added => format!(
@@ -1702,9 +1765,12 @@ async fn answer_spaces(
         _ => bail!("Answer `{SPACES_ID}` with accept-all, accept or no."),
     };
     let mut done = 0;
-    for space in &spaces {
+    for (at, space) in spaces.iter().enumerate() {
+        // Each Space is answered as itself; the library's yes comes with the
+        // last one, so no Space the person was shown waits to be judged by
+        // the evidence bar in between.
         client
-            .answer_space_rules(&space.space_id, accept, library)
+            .answer_space_rules(&space.space_id, accept, library && at + 1 == spaces.len())
             .await?;
         done += 1;
     }
@@ -1744,6 +1810,119 @@ fn removed_line<'a>(
         return None;
     }
     let mut found = review.removed.iter().filter(|line| line.id.starts_with(id));
+    let line = found.next()?;
+    (line.id == id || found.next().is_none()).then_some(line)
+}
+
+/// The one question before shared rule lines leave every tool.
+fn shared_undo_question(line: &wenlan_types::rulesync::RuleLinesSharedLine) -> String {
+    let rule = line
+        .lines
+        .iter()
+        .map(|line| one_line(line.trim().trim_start_matches(['-', '*', '+']).trim()))
+        .collect::<Vec<_>>()
+        .join("; ");
+    if !line.waiting.is_empty() {
+        return format!(
+            "Take \u{201c}{rule}\u{201d} out of your tools, {} included? {} still keep{} it until the edit waiting for review there is answered.",
+            one_line(&line.tool),
+            tool_names(&line.waiting),
+            if line.waiting.len() == 1 { "s" } else { "" }
+        );
+    }
+    format!(
+        "Take \u{201c}{rule}\u{201d} out of every tool, {} included?",
+        one_line(&line.tool)
+    )
+}
+
+/// What Undo of shared rule lines did. A tool whose rules file has an edit
+/// waiting for review is never written, so it still has the line.
+fn shared_undone(undone: &wenlan_types::rulesync::SkillUpdateTaken) -> String {
+    let rule = one_line(&undone.name);
+    if undone.waiting.is_empty() {
+        return format!(
+            "Took \u{201c}{rule}\u{201d} out of the rules of every tool, {} included. Add it again in a tool to share it again.\n",
+            one_line(&undone.to)
+        );
+    }
+    let reached: Vec<String> = std::iter::once(&undone.to)
+        .chain(&undone.tools)
+        .filter(|tool| !undone.waiting.contains(tool))
+        .cloned()
+        .collect();
+    let waiting = tool_names(&undone.waiting);
+    let has = if undone.waiting.len() == 1 {
+        "has"
+    } else {
+        "have"
+    };
+    let out_of = if reached.is_empty() {
+        "the shared rules".to_owned()
+    } else {
+        tool_names(&reached)
+    };
+    format!(
+        "Took \u{201c}{rule}\u{201d} out of {out_of}. {waiting} {has} an edit waiting for review, so the line is still there until that edit is answered. Run `{TO_REVIEW_COMMAND}` to see it.\n"
+    )
+}
+
+/// A full shared-lines ID that the review list does not show: only the
+/// daemon can say why (undone, kept, older than 14 days, or changed since).
+fn unlisted_shared_id(review: &RulesReviewList, id: &str) -> bool {
+    is_full_shared_id(id)
+        && !review.items.iter().any(|item| item.id.starts_with(id))
+        && !review.shared_lines.iter().any(|line| line.id == id)
+}
+
+/// The ID of shared rule lines in full, as the review list gives it.
+fn is_full_shared_id(id: &str) -> bool {
+    id.strip_prefix("sent:rule:")
+        .is_some_and(|hex| hex.len() == 12 && hex.chars().all(|ch| ch.is_ascii_hexdigit()))
+}
+
+/// Refuses a start of an ID that names lines of more than one kind (an
+/// update, a sent edit, shared rule lines), so a short ID never undoes the
+/// wrong one.
+fn refuse_mixed_id(review: &RulesReviewList, id: &str) -> Result<()> {
+    if id.is_empty() || review.items.iter().any(|item| item.id.starts_with(id)) {
+        return Ok(());
+    }
+    let ids: Vec<&str> = review
+        .updated
+        .iter()
+        .map(|line| line.id.as_str())
+        .chain(review.sent.iter().map(|line| line.id.as_str()))
+        .chain(review.shared_lines.iter().map(|line| line.id.as_str()))
+        .chain(review.removed.iter().map(|line| line.id.as_str()))
+        .filter(|line| line.starts_with(id))
+        .collect();
+    if ids.len() > 1 && !ids.contains(&id) {
+        bail!(
+            "More than one item starts with {}: {}. Type more of the ID.",
+            one_line(id),
+            ids.iter()
+                .map(|id| one_line(id))
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+    }
+    Ok(())
+}
+
+/// The rule lines Wenlan shared that a person named, as [`sent_line`] finds
+/// a sent edit.
+fn shared_line<'a>(
+    review: &'a RulesReviewList,
+    id: &str,
+) -> Option<&'a wenlan_types::rulesync::RuleLinesSharedLine> {
+    if id.is_empty() || review.items.iter().any(|item| item.id.starts_with(id)) {
+        return None;
+    }
+    let mut found = review
+        .shared_lines
+        .iter()
+        .filter(|line| line.id.starts_with(id));
     let line = found.next()?;
     (line.id == id || found.next().is_none()).then_some(line)
 }
@@ -2743,7 +2922,7 @@ pub(super) async fn share_during_setup(details: bool, keep_rule: &[usize]) {
                     .rules_setup_review()
                     .await
                     .ok()
-                    .map(|list| list.items.len()),
+                    .map(|list| distinct_review_items(&list.items).len()),
                 Err(_) => None,
             };
             if let Some(count) = waiting.filter(|count| *count > 0) {
@@ -3147,6 +3326,36 @@ fn sent_for_a_person(review: &RulesReviewList) -> String {
     out
 }
 
+/// The Spaces card's line, in the web app's words: who has how many new rules,
+/// and where they apply. Up to three Spaces are named, then "and N more".
+fn spaces_card_line(spaces: &[wenlan_types::skills::SpaceRulesSuggestion]) -> String {
+    let names: Vec<String> = spaces
+        .iter()
+        .map(|space| one_line(&space.space_name))
+        .collect();
+    let named = match names.as_slice() {
+        [one] => one.clone(),
+        [a, b] => format!("{a} and {b}"),
+        [a, b, c] => format!("{a}, {b} and {c}"),
+        [a, b, rest @ ..] => format!("{a}, {b} and {} more", rest.len()),
+        [] => String::new(),
+    };
+    let rules: usize = spaces.iter().map(|space| space.lines.len()).sum();
+    let every = spaces
+        .iter()
+        .any(|space| space.lines.iter().any(|line| line.general));
+    format!(
+        "{named} {} {}. {}",
+        if names.len() == 1 { "has" } else { "have" },
+        plural(rules, "new rule"),
+        if every {
+            "Rules apply only in their own Space unless tagged Every Space."
+        } else {
+            "Rules apply only in their own Space."
+        }
+    )
+}
+
 /// The Spaces whose new rules wait, as one review item with the answers; they
 /// count as one item, like the Spaces row in the web app.
 fn with_spaces_item(
@@ -3157,20 +3366,9 @@ fn with_spaces_item(
     if spaces.is_empty() {
         return list;
     }
-    let names = spaces
-        .iter()
-        .map(|space| {
-            format!(
-                "{}: {}",
-                one_line(&space.space_name),
-                plural(space.lines.len(), "new rule")
-            )
-        })
-        .collect::<Vec<_>>()
-        .join(", ");
     let item = format!(
-        "\n{SPACES_ID}  New rules from your pages, in {}\n  {names}\n  Your answer is remembered for all Spaces.\n  `{TO_REVIEW_COMMAND} {SPACES_ID} accept-all` | `{TO_REVIEW_COMMAND} {SPACES_ID} no`\n",
-        plural(spaces.len(), "Space")
+        "\n{SPACES_ID}  New rules from your pages\n  {}\n  `{TO_REVIEW_COMMAND} {SPACES_ID} accept-all` | `{TO_REVIEW_COMMAND} {SPACES_ID} no`\n",
+        spaces_card_line(spaces)
     );
     if review.items.is_empty() {
         let rest = list.strip_prefix("Nothing to review.\n").unwrap_or(&list);
@@ -3184,6 +3382,29 @@ fn with_spaces_item(
             .unwrap_or(list.len());
         format!("{}{item}{}", &list[..at], &list[at..])
     }
+}
+
+/// The review list as JSON, with the Spaces whose new rules wait as one more
+/// item (id `spaces`), as the terminal list and the web app show them.
+fn review_json_with_spaces(
+    review: &RulesReviewList,
+    spaces: &[wenlan_types::skills::SpaceRulesSuggestion],
+) -> Result<serde_json::Value> {
+    let mut value = serde_json::to_value(review)?;
+    if !spaces.is_empty() {
+        if let Some(items) = value
+            .get_mut("items")
+            .and_then(|items| items.as_array_mut())
+        {
+            items.push(serde_json::json!({
+                "id": SPACES_ID,
+                "answers": ["accept_all", "accept", "no"],
+                "kind": "spaces",
+                "spaces": spaces,
+            }));
+        }
+    }
+    Ok(value)
 }
 
 /// The skills the person removed lately: nothing to answer, each can be
@@ -3220,6 +3441,45 @@ fn removed_skills_for_a_person(review: &RulesReviewList) -> String {
     out
 }
 
+/// The rule lines a tool added that Wenlan shared by itself: nothing to
+/// answer, each can be undone.
+fn shared_for_a_person(review: &RulesReviewList) -> String {
+    let mut out = String::new();
+    if review.shared_lines.is_empty() {
+        return out;
+    }
+    out.push_str("\nShared with all your tools\n");
+    for line in &review.shared_lines {
+        let lines = line
+            .lines
+            .iter()
+            .map(|line| {
+                let text = line.trim().trim_start_matches(['-', '*', '+']).trim();
+                format!("\u{201c}{}\u{201d}", one_line(text))
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        let reached = if line.tools.is_empty() {
+            String::new()
+        } else {
+            format!(", now also in {}", tool_names(&line.tools))
+        };
+        let waiting = if line.waiting.is_empty() {
+            String::new()
+        } else {
+            format!(". Waiting for review in {}", tool_names(&line.waiting))
+        };
+        writeln!(
+            out,
+            "  {lines}, added in {}{reached}{waiting}.  Undo: {TO_REVIEW_COMMAND} {}",
+            one_line(&line.tool),
+            one_line(&line.id)
+        )
+        .unwrap();
+    }
+    out
+}
+
 /// The tools a removal took a copy from; a skill with no tool copy left
 /// only Wenlan.
 fn removed_from(tools: &[String]) -> String {
@@ -3240,6 +3500,7 @@ fn review_list_for_a_person(review: &RulesReviewList, size: Option<ReviewListSiz
     out.push_str(&sent_for_a_person(review));
     out.push_str(&applied_section(&review.applied));
     out.push_str(&removed_skills_for_a_person(review));
+    out.push_str(&shared_for_a_person(review));
     out
 }
 
@@ -3351,12 +3612,58 @@ fn more_lines_note(hidden: usize, id: &str) -> String {
     format!("  … {hidden} more {lines}. `{TO_REVIEW_COMMAND} {id}` shows all of it.")
 }
 
+/// The items the person answers: a rule suggestion that two tools made with
+/// the same text is one item, as it is one row in the web app (UX-SKILL-55).
+fn distinct_review_items(items: &[RulesReviewItem]) -> Vec<&RulesReviewItem> {
+    let mut seen = std::collections::HashSet::new();
+    items
+        .iter()
+        .filter(|item| plan_signature(item).is_none_or(|signature| seen.insert(signature)))
+        .collect()
+}
+
+/// What a rule suggestion changes; two with the same signature say the same
+/// thing. A page merge is its own question and has none.
+fn plan_signature(item: &RulesReviewItem) -> Option<(Vec<(String, String)>, String)> {
+    match &item.content {
+        // Steps it also takes count too, so a twin never takes a step nobody saw.
+        RulesReviewContent::PersonalPlan { plan } if plan.page_merge.is_none() => Some((
+            plan.changes
+                .iter()
+                .map(|change| (format!("{:?}", change.layer), change.diff.clone()))
+                .collect(),
+            format!("{:?}", plan.also_does),
+        )),
+        _ => None,
+    }
+}
+
+/// The other suggestions with the same text as the one named `id`.
+fn twin_plan_ids(items: &[RulesReviewItem], id: &str) -> Vec<String> {
+    let Some(signature) = items
+        .iter()
+        .find(|item| item.id == id)
+        .and_then(plan_signature)
+    else {
+        return Vec::new();
+    };
+    items
+        .iter()
+        .filter(|item| item.id != id && plan_signature(item).as_ref() == Some(&signature))
+        .filter_map(|item| match &item.content {
+            RulesReviewContent::PersonalPlan { plan } => Some(plan.id.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
 fn review_items_with_limit(review: &RulesReviewList, limited: Option<ReviewListSize>) -> String {
-    if review.items.is_empty() {
+    let items = distinct_review_items(&review.items);
+    if items.is_empty() {
         return "Nothing to review.\n".into();
     }
     let mut out = String::from("To review\n");
-    for item in &review.items {
+    for item in items {
         let answers = item
             .answers
             .iter()
@@ -3926,10 +4233,28 @@ mod tests {
             "{out}"
         );
         assert!(
-            out.contains("1 rule taken out of your tools: no evidence."),
+            out.contains("Wenlan stopped sending 1 rule an AI wrote without your say-so."),
             "{out}"
         );
+        let with_texts = applied_for_a_person(&[AppliedChangeLine {
+            texts: vec!["Cite the source.".into(), "Keep it short.".into()],
+            ..line(AppliedChangeKind::TakenOut, 2, false)
+        }]);
+        assert!(
+            with_texts.contains("  - Cite the source.\n  - Keep it short.\n"),
+            "{with_texts}"
+        );
         assert!(out.contains("rules review abc123 undo"), "{out}");
+        // A change that waits for a tool's file review says what the web app says, with its Undo.
+        let waiting = applied_for_a_person(&[line(AppliedChangeKind::Added, 3, true)]);
+        assert!(
+            waiting.contains("3 rules wait: a tool's rule file needs your review first.  Undo:"),
+            "{waiting}"
+        );
+        let web = include_str!("../../../../src/i18n/resources.ts");
+        assert!(web.contains(
+            "appliedWaiting_other: \"{{count}} rules wait: a tool's rule file needs your review first\""
+        ));
         let review = RulesReviewList {
             applied: vec![line(AppliedChangeKind::Added, 2, false)],
             ..RulesReviewList::default()
@@ -4026,6 +4351,25 @@ mod tests {
     }
 
     #[test]
+    fn ux_skill_52_review_json_lists_the_waiting_spaces_item_too() {
+        let empty = RulesReviewList::default();
+        let none = review_json_with_spaces(&empty, &[]).unwrap();
+        assert_eq!(none["items"], serde_json::json!([]));
+        let spaces = vec![
+            space_suggestion("Reading", 2),
+            space_suggestion("Design", 1),
+        ];
+        let json = review_json_with_spaces(&empty, &spaces).unwrap();
+        let items = json["items"].as_array().unwrap();
+        assert_eq!(items.len(), 1, "the same one item the terminal shows");
+        assert_eq!(items[0]["id"], "spaces");
+        assert_eq!(items[0]["kind"], "spaces");
+        assert_eq!(items[0]["spaces"][0]["space_name"], "Reading");
+        // Everything else stays as it was.
+        assert!(json.get("review_tools").is_some());
+    }
+
+    #[test]
     fn ux_skill_52_review_lists_waiting_space_rules_as_one_item() {
         let empty = RulesReviewList::default();
         let spaces = vec![
@@ -4035,8 +4379,19 @@ mod tests {
         let text = with_spaces_item(review_for_a_person(&empty), &empty, &spaces);
         assert_eq!(
             text,
-            "To review\n\nspaces  New rules from your pages, in 2 Spaces\n  Reading: 2 new rules, Design: 1 new rule\n  Your answer is remembered for all Spaces.\n  `wenlan rules review spaces accept-all` | `wenlan rules review spaces no`\n"
+            "To review\n\nspaces  New rules from your pages\n  Reading and Design have 3 new rules. Rules apply only in their own Space.\n  `wenlan rules review spaces accept-all` | `wenlan rules review spaces no`\n"
         );
+        // The same words as the web app's Spaces card.
+        let web = include_str!("../../../../src/i18n/resources.ts");
+        for words in [
+            "spacesCardTitle: \"New rules from your pages\"",
+            "spacesLine_manySpaces_manyRules: \"{{names}} have {{rules}} new rules.\"",
+            "spacesLine_oneSpace_oneRule: \"{{names}} has 1 new rule.\"",
+            "whySpacesEvery: \"Rules apply only in their own Space unless tagged Every Space.\"",
+            "spacesReviewLine: \"Rules apply only in their own Space.\"",
+        ] {
+            assert!(web.contains(words), "{words} differs from the web app");
+        }
         assert_eq!(
             with_spaces_item(review_for_a_person(&empty), &empty, &[]),
             "Nothing to review.\n"
@@ -4051,6 +4406,7 @@ mod tests {
             kind,
             count,
             kept,
+            waiting: false,
         };
         assert_eq!(
             undone_message(&undone(AppliedChangeKind::Added, 2, 0)),
@@ -4065,6 +4421,34 @@ mod tests {
             undone_message(&undone(AppliedChangeKind::Added, 0, 1)),
             "1 rule stayed because it is yours now.\n"
         );
+        // A change that was still waiting wrote nothing, so nothing is "taken out".
+        let waiting = AppliedChangeUndone {
+            waiting: true,
+            ..undone(AppliedChangeKind::Added, 3, 0)
+        };
+        assert_eq!(
+            undone_message(&waiting),
+            "Wenlan won't send these 3 rules.\n"
+        );
+        assert_eq!(
+            undone_message(&AppliedChangeUndone {
+                count: 1,
+                ..waiting
+            }),
+            "Wenlan won't send this rule.\n"
+        );
+        // A removal that was still waiting: the rule stays, it is not "sent".
+        assert_eq!(
+            undone_message(&AppliedChangeUndone {
+                waiting: true,
+                ..undone(AppliedChangeKind::TakenOut, 2, 0)
+            }),
+            "Wenlan won't take these 2 rules out.\n"
+        );
+        let web = include_str!("../../../../src/i18n/resources.ts");
+        assert!(web.contains(
+            "appliedUndoneWaitingTakeOut_other: \"Wenlan won't take these {{count}} rules out.\""
+        ));
         assert_eq!(
             undone_message(&undone(AppliedChangeKind::Added, 1, 2)),
             "Took 1 rule out of your tools. Wenlan won't add it again.\n2 rules stayed because they are yours now.\n"
@@ -4267,6 +4651,57 @@ mod tests {
             "{text}"
         );
         assert!(text.contains("… 3 more lines."), "{text}");
+    }
+
+    #[test]
+    fn ux_skill_55_an_answer_in_the_terminal_covers_the_same_suggestion_made_twice() {
+        use super::*;
+        use wenlan_types::personal_rules::{
+            PersonalRuleLayer, PersonalRulePlan, PersonalRulePlanChange,
+        };
+        let plan = |id: &str, diff: &str, merge: bool| RulesReviewItem {
+            id: format!("item-{id}"),
+            answers: vec![],
+            content: RulesReviewContent::PersonalPlan {
+                plan: PersonalRulePlan {
+                    id: id.into(),
+                    expires_at: 0,
+                    proposer: None,
+                    changes: vec![PersonalRulePlanChange {
+                        layer: PersonalRuleLayer::Shared,
+                        before: String::new(),
+                        after: String::new(),
+                        diff: diff.into(),
+                        affected_tools: vec![],
+                    }],
+                    blocked_tools: vec![],
+                    skipped_tools: vec![],
+                    unmanaged_tools: vec![],
+                    also_does: vec![],
+                    needs_steps: false,
+                    kept_tools: vec![],
+                    page_merge: merge.then(|| wenlan_types::personal_rules::PageRuleMergePreview {
+                        rule_count: 1,
+                        excluded: vec![],
+                        excludes_space_only: false,
+                    }),
+                    removes_heading: false,
+                    base_changed: false,
+                    base_conflict: false,
+                },
+            },
+        };
+        let items = vec![
+            plan("a", "+ use pnpm\n", false),
+            plan("b", "+ use pnpm\n", false),
+            plan("c", "+ other\n", false),
+            plan("d", "+ use pnpm\n", true),
+        ];
+        // One row for the twins; a page merge is its own question.
+        assert_eq!(distinct_review_items(&items).len(), 3);
+        assert_eq!(twin_plan_ids(&items, "item-a"), vec!["b".to_string()]);
+        assert!(twin_plan_ids(&items, "item-c").is_empty());
+        assert!(twin_plan_ids(&items, "item-d").is_empty());
     }
 
     #[test]
@@ -4556,6 +4991,7 @@ mod tests {
                 older: vec![SavedSkillTool::Codex],
             }),
             hold: None,
+            same_in: Vec::new(),
         };
         let item = RulesReviewItem {
             id: proposal.id.clone(),
@@ -5555,6 +5991,154 @@ mod tests {
                 .to_string(),
             format!("Run `{TO_REVIEW_COMMAND} p1` and type yes or no when asked.")
         );
+    }
+
+    /// UX-SKILL-10: a rule line a tool added is shared with every tool by
+    /// itself; the list names it with one-step Undo, and its ID finds it.
+    #[test]
+    fn ux_skill_10_a_rule_line_shared_by_itself_is_listed_with_its_undo() {
+        let review = RulesReviewList {
+            shared_lines: vec![wenlan_types::rulesync::RuleLinesSharedLine {
+                id: "sent:rule:abc".into(),
+                tool: "Claude Code".into(),
+                tools: vec!["Codex".into(), "Cursor".into()],
+                waiting: Vec::new(),
+                lines: vec!["- Use pnpm, not npm.".into()],
+                at: 0,
+            }],
+            ..RulesReviewList::default()
+        };
+        assert_eq!(
+            review_for_a_person(&review),
+            "Nothing to review.\n\nShared with all your tools\n  \u{201c}Use pnpm, not npm.\u{201d}, added in Claude Code, now also in Codex and Cursor.  Undo: wenlan rules review sent:rule:abc\n"
+        );
+        assert_eq!(
+            shared_line(&review, "sent:rule:a").unwrap().tool,
+            "Claude Code"
+        );
+        assert!(shared_line(&review, "").is_none());
+        assert!(sent_line(&review, "sent:rule:a").is_none());
+        // Only the person undoes: the CLI asks once before it does.
+        assert_eq!(
+            shared_undo_question(shared_line(&review, "sent:rule:a").unwrap()),
+            "Take \u{201c}Use pnpm, not npm.\u{201d} out of every tool, Claude Code included?"
+        );
+    }
+
+    fn shared_line_named(waiting: &str) -> wenlan_types::rulesync::RuleLinesSharedLine {
+        wenlan_types::rulesync::RuleLinesSharedLine {
+            id: "sent:rule:abc".into(),
+            tool: "Claude Code".into(),
+            tools: vec!["Codex".into()],
+            waiting: vec![waiting.into()],
+            lines: vec!["- Use pnpm.".into()],
+            at: 0,
+        }
+    }
+
+    /// UX-SKILL-10: a tool whose rules file has an edit waiting for review was
+    /// not written, so the list and Undo name it instead of claiming it.
+    #[test]
+    fn ux_skill_10_shared_lines_name_the_tools_that_were_skipped() {
+        let review = RulesReviewList {
+            shared_lines: vec![wenlan_types::rulesync::RuleLinesSharedLine {
+                id: "sent:rule:abc".into(),
+                tool: "Claude Code".into(),
+                tools: vec!["Codex".into()],
+                waiting: vec!["Gemini CLI".into(), "OpenCode".into()],
+                lines: vec!["- Use pnpm, not npm.".into()],
+                at: 0,
+            }],
+            ..RulesReviewList::default()
+        };
+        assert_eq!(
+            review_for_a_person(&review),
+            "Nothing to review.\n\nShared with all your tools\n  \u{201c}Use pnpm, not npm.\u{201d}, added in Claude Code, now also in Codex. Waiting for review in Gemini CLI and OpenCode.  Undo: wenlan rules review sent:rule:abc\n"
+        );
+        let taken = |tools: &[&str], waiting: &[&str]| wenlan_types::rulesync::SkillUpdateTaken {
+            name: "Use pnpm, not npm.".into(),
+            to: "Codex".into(),
+            tools: tools.iter().map(|tool| (*tool).to_owned()).collect(),
+            waiting: waiting.iter().map(|tool| (*tool).to_owned()).collect(),
+        };
+        assert_eq!(
+            shared_undone(&taken(&["Claude Code"], &[])),
+            "Took \u{201c}Use pnpm, not npm.\u{201d} out of the rules of every tool, Codex included. Add it again in a tool to share it again.\n"
+        );
+        assert_eq!(
+            shared_undone(&taken(&["Gemini CLI"], &["Claude Code", "OpenCode"])),
+            format!("Took \u{201c}Use pnpm, not npm.\u{201d} out of Codex and Gemini CLI. Claude Code and OpenCode have an edit waiting for review, so the line is still there until that edit is answered. Run `{TO_REVIEW_COMMAND}` to see it.\n")
+        );
+        assert!(shared_undone(&taken(&[], &["Codex"])).starts_with(
+            "Took \u{201c}Use pnpm, not npm.\u{201d} out of the shared rules. Codex has an edit waiting"
+        ));
+        let mut waiting = shared_line_named("Gemini CLI");
+        assert_eq!(
+            shared_undo_question(&waiting),
+            "Take \u{201c}Use pnpm.\u{201d} out of your tools, Claude Code included? Gemini CLI still keeps it until the edit waiting for review there is answered."
+        );
+        waiting.waiting.clear();
+        assert!(shared_undo_question(&waiting).contains("every tool, Claude Code included?"));
+        assert!(is_full_shared_id("sent:rule:dbd32f235a31"));
+        assert!(!is_full_shared_id("sent:rule:dbd"));
+        assert!(!is_full_shared_id("sent:rule:zzzzzzzzzzzz"));
+        let listed = RulesReviewList {
+            shared_lines: vec![wenlan_types::rulesync::RuleLinesSharedLine {
+                id: "sent:rule:dbd32f235a31".into(),
+                tool: "Codex".into(),
+                tools: vec![],
+                waiting: vec![],
+                lines: vec!["- x".into()],
+                at: 0,
+            }],
+            ..RulesReviewList::default()
+        };
+        assert!(!unlisted_shared_id(&listed, "sent:rule:dbd32f235a31"));
+        // Not listed: the daemon, not the terminal, says why.
+        assert!(unlisted_shared_id(
+            &RulesReviewList::default(),
+            "sent:rule:dbd32f235a31"
+        ));
+        // A typo or a short start keeps the usual message.
+        assert!(!unlisted_shared_id(
+            &RulesReviewList::default(),
+            "sent:rule:dbd"
+        ));
+    }
+
+    /// A start of an ID that names a sent edit and shared lines is refused,
+    /// not guessed.
+    #[test]
+    fn ux_skill_10_a_short_id_naming_two_kinds_of_line_is_ambiguous() {
+        let review = RulesReviewList {
+            shared_lines: vec![wenlan_types::rulesync::RuleLinesSharedLine {
+                id: "sent:rule:abc".into(),
+                tool: "Claude Code".into(),
+                tools: vec!["Codex".into()],
+                waiting: Vec::new(),
+                lines: vec!["- Use pnpm.".into()],
+                at: 0,
+            }],
+            sent: vec![wenlan_types::rulesync::ToolChangeSentLine {
+                id: "sent:skill:xyz".into(),
+                name: "check".into(),
+                tool: "Codex".into(),
+                tools: vec!["Cursor".into()],
+                from_ai_tool: false,
+                at: 0,
+            }],
+            ..RulesReviewList::default()
+        };
+        let error = refuse_mixed_id(&review, "sent:").unwrap_err().to_string();
+        assert!(
+            error.contains("More than one item starts with sent:")
+                && error.contains("sent:rule:abc")
+                && error.contains("sent:skill:xyz")
+                && error.contains("Type more of the ID."),
+            "{error}"
+        );
+        assert!(refuse_mixed_id(&review, "sent:rule:").is_ok());
+        assert!(refuse_mixed_id(&review, "sent:rule:abc").is_ok());
     }
 
     /// UX-SKILL-43: an update Wenlan took is a line with its undo, not an

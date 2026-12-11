@@ -297,6 +297,16 @@ pub async fn handle_read_brief(
         wenlan_core::db::sessions::session_read_space_of(Some(&space)).into(),
     );
 
+    if let Some(related) = &related_context {
+        let ids = related
+            .results
+            .iter()
+            .filter(|r| r.source == "memory")
+            .map(|r| r.source_id.clone())
+            .collect::<Vec<_>>();
+        crate::memory_routes::record_served_points(&db, &headers, None, &ids).await;
+    }
+
     Ok(PageResponse::Local(BriefReadResponse {
         state: BriefReadState::Ready,
         space: Some(space),
@@ -454,10 +464,56 @@ pub async fn handle_brief_version(
         })
 }
 
+/// The plain lines that still describe the Brief as it is now. A line is kept
+/// while its item has not changed since the night wrote it (the Brief version
+/// moving on for other items does not matter); an item changed or added after
+/// that is left out, so the page shows the Brief's own words for it. The
+/// summary is kept unless a handoff has been written since.
+fn fresh_plain(
+    plain: wenlan_core::brief_plain::BriefPlain,
+    brief: &wenlan_types::Brief,
+) -> (Option<String>, std::collections::BTreeMap<String, String>) {
+    let written_at = plain.written_at;
+    let lines = plain
+        .lines
+        .into_iter()
+        .filter(|(id, _)| {
+            brief
+                .active
+                .iter()
+                .chain(brief.backlog.iter())
+                .find(|item| &item.id == id)
+                .is_some_and(|item| item.updated_at.max(item.added_at) <= written_at)
+        })
+        .collect();
+    let summary_current = plain.brief_version == brief.version
+        || brief.last_handoff_at.is_none_or(|at| at <= written_at);
+    (plain.summary.filter(|_| summary_current), lines)
+}
+
+/// The person-facing words for active items that have no plain line.
+fn fallback_lines(
+    brief: &wenlan_types::Brief,
+    lines: &std::collections::BTreeMap<String, String>,
+) -> std::collections::BTreeMap<String, String> {
+    brief
+        .active
+        .iter()
+        .filter(|item| !lines.contains_key(&item.id))
+        .map(|item| {
+            (
+                item.id.clone(),
+                wenlan_core::brief_text::plain_fallback(&item.text, 80),
+            )
+        })
+        .filter(|(_, line)| !line.is_empty())
+        .collect()
+}
+
 /// GET /api/brief/plain — the plain lines the night wrote for the resolved
-/// Space's Brief (UX-SPACE-2), for the Space's page. Lines written for an
-/// older Brief version are withheld so the page falls back to the current
-/// Brief's own words until the next night writes the new version.
+/// Space's Brief (UX-SPACE-2), for the Space's page. Each line is served while
+/// its item is unchanged since the night wrote it, even when the Brief's
+/// version has moved on; changed or new items fall back to the Brief's words.
 pub async fn handle_brief_plain(
     State(state): State<SharedState>,
     SpaceHeader(header_space): SpaceHeader,
@@ -474,21 +530,27 @@ pub async fn handle_brief_plain(
     let Some(record) = db.get_space(&space).await? else {
         return Ok(Json(wenlan_types::BriefPlainView::default()));
     };
-    let current_version = db
-        .get_brief_by_space_name(&space)
-        .await?
-        .map(|brief| brief.version);
-    let plain = crate::brief_plain_night::load(&db, &record.id)
-        .await
-        .filter(|plain| Some(plain.brief_version) == current_version);
-    Ok(Json(match plain {
-        Some(plain) => wenlan_types::BriefPlainView {
+    let brief = db.get_brief_by_space_name(&space).await?;
+    let plain = crate::brief_plain_night::load(&db, &record.id).await;
+    Ok(Json(match (plain, brief) {
+        (Some(plain), Some(brief)) => {
+            let brief_version = plain.brief_version;
+            let (summary, lines) = fresh_plain(plain, &brief);
+            let fallback = fallback_lines(&brief, &lines);
+            wenlan_types::BriefPlainView {
+                space: Some(space),
+                brief_version: Some(brief_version),
+                summary,
+                lines,
+                fallback,
+            }
+        }
+        (None, Some(brief)) => wenlan_types::BriefPlainView {
             space: Some(space),
-            brief_version: Some(plain.brief_version),
-            summary: plain.summary,
-            lines: plain.lines,
+            fallback: fallback_lines(&brief, &Default::default()),
+            ..Default::default()
         },
-        None => wenlan_types::BriefPlainView {
+        _ => wenlan_types::BriefPlainView {
             space: Some(space),
             ..Default::default()
         },
@@ -498,6 +560,54 @@ pub async fn handle_brief_plain(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn item(id: &str, added_at: i64, updated_at: i64) -> wenlan_types::BriefItem {
+        wenlan_types::BriefItem {
+            id: id.into(),
+            text: "raw".into(),
+            details: None,
+            state: wenlan_types::BriefItemState::Active,
+            added_at,
+            updated_at,
+            gate: None,
+            version: 1,
+            confirmed: true,
+            filled_by_wenlan: false,
+        }
+    }
+
+    #[test]
+    fn plain_lines_survive_a_version_bump_unless_their_item_changed() {
+        let brief = wenlan_types::Brief {
+            space_id: "s".into(),
+            space: "work".into(),
+            last_session_summary: String::new(),
+            last_handoff_at: Some(500),
+            version: 433,
+            active: vec![
+                item("same", 10, 0),
+                item("edited", 10, 200),
+                item("new", 150, 0),
+            ],
+            backlog: vec![],
+        };
+        let plain = wenlan_core::brief_plain::BriefPlain {
+            brief_version: 363,
+            language: "English".into(),
+            summary: Some("old summary".into()),
+            lines: ["same", "edited", "new", "gone"]
+                .into_iter()
+                .map(|id| (id.to_string(), format!("plain {id}")))
+                .collect(),
+            written_at: 100,
+        };
+        let (summary, lines) = fresh_plain(plain.clone(), &brief);
+        assert_eq!(lines.keys().collect::<Vec<_>>(), vec!["same"]);
+        assert_eq!(summary, None, "a handoff came after the summary");
+        let mut quiet = brief;
+        quiet.last_handoff_at = Some(50);
+        assert_eq!(fresh_plain(plain, &quiet).0.as_deref(), Some("old summary"));
+    }
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     #[tokio::test]

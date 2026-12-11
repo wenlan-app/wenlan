@@ -36,12 +36,23 @@ describe("rules applied line", () => {
   it("says what Wenlan did in plain words, with Undo, and shows nothing when nothing happened", () => {
     const { container, unmount } = renderLine([added, out]);
     expect(screen.getByText("3 rules added from your pages")).toBeTruthy();
-    expect(screen.getByText("1 rule taken out of your tools: no evidence")).toBeTruthy();
+    expect(screen.getByText("Wenlan stopped sending 1 rule an AI wrote without your say-so")).toBeTruthy();
     expect(screen.getAllByRole("button", { name: "Undo" })).toHaveLength(2);
     expect(container.textContent).not.toMatch(/c1|c2|\//u);
     expect(container.querySelector("li, [role='row']")).toBeNull();
     unmount();
     expect(renderLine([]).container.textContent).toBe("");
+  });
+
+  it("See them lists the rules Wenlan stopped sending, and Undo stays", () => {
+    renderLine([{ ...out, count: 2, texts: ["Cite the source.", "Keep it short."] }]);
+    expect(screen.queryByText("Cite the source.")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "See them" }));
+    expect(screen.getByText("Cite the source.")).toBeTruthy();
+    expect(screen.getByText("Keep it short.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Undo" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Hide them" }));
+    expect(screen.queryByText("Cite the source.")).toBeNull();
   });
 
   it("UX-SKILL-54 says what the weekly pass did in plain words with no number, and still offers Undo", () => {
@@ -64,6 +75,17 @@ describe("rules applied line", () => {
     expect(api.refresh).toHaveBeenCalled();
   });
 
+  it("Undo of a change that still waits says it will not be sent, not that rules were taken out", async () => {
+    api.undo.mockResolvedValueOnce({ id: "c3", kind: "added", count: 3, waiting: true });
+    const onUndone = vi.fn();
+    const client = new QueryClient();
+    render(<QueryClientProvider client={client}><RulesAppliedLine lines={[{ ...added, id: "c3", waiting: true }]} onUndone={onUndone} /></QueryClientProvider>);
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    expect(await screen.findByText("Wenlan won't send these 3 rules.")).toBeTruthy();
+    expect(screen.queryByText(/Took/u)).toBeNull();
+    expect(onUndone).toHaveBeenCalled();
+  });
+
   it("Undo of a taken-out change says in the past tense that the rules were put back", async () => {
     api.undo.mockResolvedValueOnce({ id: "c2", kind: "taken_out", count: 1 });
     renderLine([out]);
@@ -84,9 +106,9 @@ describe("rules applied line", () => {
     expect(second.container.textContent).not.toMatch(/Took/u);
   });
 
-  it("a change held for a tool's file review shows no Undo", () => {
+  it("UX-SKILL-55: a change held for a tool's file review shows Undo too", () => {
     renderLine([{ ...added, waiting: true }]);
     expect(screen.getByText("3 rules wait: a tool's rule file needs your review first")).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Undo" })).toBeTruthy();
   });
 });

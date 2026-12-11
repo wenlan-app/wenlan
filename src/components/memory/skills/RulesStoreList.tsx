@@ -11,7 +11,7 @@ import { useExampleWikiActive } from "../../../lib/exampleWiki/mode";
 import { useScope } from "../team/scope";
 import { targetAgentId, targetDisplayName, toolDisplayName } from "./RulesToolsHeader";
 import { toolList } from "./rulesSetupText";
-import { isHowIWorkPage, parseHowIWorkLines } from "./howIWorkModel";
+import { howIWorkSpaceName, isHowIWorkPage, parseHowIWorkLines } from "./howIWorkModel";
 import { BUSY_RETRY, RULES_OVERVIEW_QUERY_KEY, readHealth } from "./useRulesSetup";
 import { ALL_PLACES, inPlace, reachOf, ToolFilterChips, type WhereFilter } from "./ToolFilterChips";
 import { matchesQuery, TileSearch } from "./TileSearch";
@@ -267,21 +267,24 @@ export function receivedNameClashes(received: TeamRulesReceived | undefined, tea
 /** The terminal command that turns tool sync on (`wenlan rules on`). */
 export const TOOL_SYNC_ON_COMMAND = "wenlan rules on";
 
-/** The plain lines over received team rules (UX-RULE-SHARE-3): tool sync is
- *  off, with the command that turns it on as text (nothing here turns it on),
- *  and each team whose server could not be reached, with how old its rules
- *  are. `teams` names the teams (by address) whose rules show. */
-export function ReceivedStateLines({ received, teams }: { readonly received: TeamRulesReceived; readonly teams: ReadonlySet<string> }) {
+/** The plain lines over received team rules (UX-RULE-SHARE-3), or over
+ *  received team skills on the Skills page (`kind="skills"`,
+ *  UX-SKILL-SHARE-3): tool sync is off, with the command that turns it on as
+ *  text (nothing here turns it on), and each team whose server could not be
+ *  reached, with how old what it sent is. `teams` names the teams (by
+ *  address) whose tiles show. */
+export function ReceivedStateLines({ received, teams, kind = "rules" }: { readonly received: TeamRulesReceived; readonly teams: ReadonlySet<string>; readonly kind?: "rules" | "skills" }) {
   const { t, i18n } = useTranslation();
   const unreachable = received.teams.filter((team) => teams.has(team.url) && !team.reachable);
+  const words = kind === "skills" ? "rulesSetup.store.teamSkill" : "rulesSetup.store.teamReceived";
   return <>
-    {received.tool_sync_off && <CommandText className="rules-received-line" i18nKey="rulesSetup.store.teamReceived.syncOff" command={TOOL_SYNC_ON_COMMAND} />}
+    {received.tool_sync_off && <CommandText className="rules-received-line" i18nKey={`${words}.syncOff`} command={TOOL_SYNC_ON_COMMAND} />}
     {unreachable.map((team) => {
       const name = team.team?.trim() || t("rulesSetup.store.teamReceived.theTeam");
       const when = receivedWhen(t, i18n.resolvedLanguage, team.fetched_at);
       return <p key={team.url} className="rules-received-line">{when
-        ? t("rulesSetup.store.teamReceived.unreachable", { team: name, when })
-        : t("rulesSetup.store.teamReceived.unreachableNoTime", { team: name })}</p>;
+        ? t(`${words}.unreachable`, { team: name, when })
+        : t(`${words}.unreachableNoTime`, { team: name })}</p>;
     })}
   </>;
 }
@@ -329,8 +332,15 @@ export function storeRuleTiles(overview: PersonalRulesOverview | undefined): Rea
 /** How many rules the shared store hands out, counting each tool's own lines. */
 export function storeRuleCount(overview: PersonalRulesOverview | undefined): number {
   if (!overview) return 0;
-  return [overview.shared, ...overview.tools.map((tool) => tool.text)]
-    .flatMap(ruleGroups).reduce((sum, group) => sum + group.rules, 0) + (overview.read_when_needed?.length ?? 0);
+  return ruleGroups(overview.shared).reduce((sum, group) => sum + (group.rules || 1), 0)
+    + overview.tools.reduce((sum, tool) => sum + toolRuleCount(tool.text), 0) + (overview.read_when_needed?.length ?? 0);
+}
+
+/** The rules in a tool's own text. A tool-only rule is often one plain
+ *  sentence, not a list item: a group with no list item is one rule, so the
+ *  tile and every total count it. */
+export function toolRuleCount(text: string): number {
+  return ruleGroups(text).reduce((sum, group) => sum + (group.rules || 1), 0);
 }
 
 /** True once the overview has loaded and holds at least one readable rule. */
@@ -387,11 +397,57 @@ export function rulePreview(text: string): string {
 
 /** A tile's excerpt for a page: a How I work page reads as its first rule, without the
  *  stored line's tag, its "Source" tail or its hidden marker. */
-export function pageRulePreview(page: Pick<Page, "id" | "title" | "content">): string {
+export function pageRulePreview(page: Pick<Page, "id" | "title" | "content">, firstRule?: string): string {
+  if (firstRule !== undefined) return rulePreview(firstRule);
   const first = isHowIWorkPage(page) ? parseHowIWorkLines(page.content ?? "", page)[0] : undefined;
   return rulePreview(first ? first.text : page.content ?? "");
 }
 
+
+const LIST_ITEM = /^\s*(?:[-*+]|\d+[.)])\s+\S/;
+
+/** The rules of a body of rule text: its list items, as words. */
+function listItemTexts(body: string): string[] {
+  return body.split("\n").filter((line) => LIST_ITEM.test(line)).map((line) => line.replace(/^\s*(?:[-*+]|\d+[.)])\s+/, "").trim());
+}
+
+/** Every rule the shared store hands out to every tool, as the
+ *  daemon compares them. A rule of a Space's page that is already one of these
+ *  is shown once, in the store's tile (UX-SKILL-55). */
+export function storeRuleKeys(overview: PersonalRulesOverview | undefined): ReadonlySet<string> {
+  const keys = new Set<string>();
+  if (!overview) return keys;
+  // Only the shared text: a rule one tool holds in its own text is not what every tool gets,
+  // so a Space's rule that matches it is still the Space's own.
+  for (const group of ruleGroups(overview.shared)) for (const rule of listItemTexts(group.body)) keys.add(normalizedRule(rule));
+  return keys;
+}
+
+/** The rules a rules page shows as its own, and how many that is. A Space's
+ *  page lists its managed lines; any other page its list items. A Space's rule
+ *  the store already has (a rule for Every Space is in General) is left out
+ *  here, so each rule is shown and counted once. A page with no list item and
+ *  no Space is one prose rule; an empty page has none. */
+export function pageRules(page: Pick<Page, "id" | "title" | "content" | "space">, store: ReadonlySet<string>): { rules: string[]; count: number } {
+  const content = page.content ?? "";
+  const howIWork = isHowIWorkPage(page);
+  const own = howIWork ? parseHowIWorkLines(content, page).map((line) => line.text) : listItemTexts(content);
+  const seen = new Set<string>();
+  const unique = own.filter((text) => { const key = normalizedRule(text); if (!key || seen.has(key)) return false; seen.add(key); return true; });
+  const spaceRules = howIWork && !!howIWorkSpaceName(page);
+  const rules = spaceRules ? unique.filter((text) => !store.has(normalizedRule(text))) : unique;
+  const prose = unique.length === 0 && !spaceRules && content.trim().length > 0;
+  return { rules, count: prose ? 1 : rules.length };
+}
+
+/** The one number every count of the Rules page agrees on: the rules every
+ *  tool gets, each tool's own, the read-when-needed ones, and each rules
+ *  page's own rules, each rule once. The header, the sidebar and the chips
+ *  count rules, never tiles. */
+export function rulesTotal(overview: PersonalRulesOverview | undefined, pages: readonly Pick<Page, "id" | "title" | "content" | "space">[]): number {
+  const store = storeRuleKeys(overview);
+  return storeRuleCount(overview) + pages.reduce((sum, page) => sum + pageRules(page, store).count, 0);
+}
 
 /** A rule as the daemon compares it: case, spacing and punctuation aside. */
 export function normalizedRule(text: string): string {
@@ -420,7 +476,7 @@ function takenOutCount(body: string, taken: ReadonlySet<string>, page?: Page): {
   return { out: rules.filter((rule) => taken.has(rule)).length, total: rules.length };
 }
 
-export type RuleTile = { key: string; notSent?: boolean; notSentCount?: number; title: string; body: string; where: Where | undefined; tag: string | null; tools: string[] | null; toolIds?: string[]; rules?: number; page?: Page; waitingReviewKey?: string; waitingSpaceId?: string;
+export type RuleTile = { key: string; notSent?: boolean; notSentCount?: number; title: string; body: string; where: Where | undefined; tag: string | null; tools: string[] | null; toolIds?: string[]; rules?: number; firstRule?: string; page?: Page; waitingReviewKey?: string; waitingSpaceId?: string;
   /** A group of the person's own rules that may be shared with the team. */
   shareHeading?: string;
   /** Where on the team's Rules this person's group already is. */
@@ -462,7 +518,7 @@ export function storeRuleEntries(data: PersonalRulesOverview, t: TFunction, lang
     const sharedIn = places.size > 0 ? places : undefined;
     // Shared with the team is an exception worth marking; shared everywhere is not.
     entries.push({ key: sharedKeys[index], title: group.heading ?? t("rulesSetup.store.general"), body: group.body, where: null,
-      tag: sharedIn ? t("rulesSetup.store.teamShare.sharedShort") : null, tools: null, rules: group.rules,
+      tag: sharedIn ? t("rulesSetup.store.teamShare.sharedShort") : null, tools: null, rules: group.rules || 1,
       shareHeading: team && group.heading ? group.heading : undefined, sharedIn });
   }
   for (const tool of data.tools) {
@@ -470,7 +526,7 @@ export function storeRuleEntries(data: PersonalRulesOverview, t: TFunction, lang
     const groups = ruleGroups(tool.text);
     if (!groups.length) continue;
     const waitingReviewKey = waitingReviewKeys.get(targetAgentId(tool.tool));
-    entries.push({ key: `tool-${tool.tool}`, title: name, body: groups.map((group) => group.heading ? `### ${group.heading}\n\n${group.body}` : group.body).join("\n\n"), where: undefined, tag: t("rulesSetup.store.tileOnly", { name }), tools: [name], toolIds: [tool.tool], rules: groups.reduce((sum, group) => sum + group.rules, 0), waitingReviewKey });
+    entries.push({ key: `tool-${tool.tool}`, title: name, body: groups.map((group) => group.heading ? `### ${group.heading}\n\n${group.body}` : group.body).join("\n\n"), where: undefined, tag: t("rulesSetup.store.tileOnly", { name }), tools: [name], toolIds: [tool.tool], rules: toolRuleCount(tool.text), waitingReviewKey });
   }
   for (const item of data.read_when_needed ?? []) {
     const names = item.only.map(targetDisplayName);
@@ -850,18 +906,25 @@ export function RulesStoreList({ showStore, spacePages, pages, toolIds = [], wai
   if (teamShare.offers?.length) entries.push(...offerRuleEntries(team, teamShare.offers, t, i18n.resolvedLanguage));
   const tools = new Map<string, string>();
   for (const id of toolIds) tools.set(targetDisplayName(id), id);
+  const store = storeRuleKeys(data);
   for (const { page, label, space } of spacePages) {
     const waitingSpaceId = page.space ? waitingSpaceIds.get(page.space) : undefined;
     const { out, total } = takenOutCount(page.content ?? "", taken, page);
-    entries.push({ key: `page-${page.id}`, title: label, body: page.content, where: space, tag: null, tools: [], page, waitingSpaceId, ...(out > 0 && out === total ? { notSent: true } : out > 0 ? { notSentCount: out } : {}) });
+    const { rules, count } = pageRules(page, store);
+    // Every rule of this page is already in the shared tile: nothing of its own to show.
+    if (count === 0 && parseHowIWorkLines(page.content ?? "", page).length > 0) continue;
+    entries.push({ key: `page-${page.id}`, title: label, body: page.content, where: space, tag: null, tools: [], page, rules: count, firstRule: rules[0], waitingSpaceId, ...(out > 0 && out === total ? { notSent: true } : out > 0 ? { notSentCount: out } : {}) });
   }
-  for (const { page, label } of pages) entries.push({ key: `page-${page.id}`, title: label, body: page.content, where: page.space || undefined, tag: page.space ? null : t("rulesSetup.store.tilePage"), tools: [], page });
+  for (const { page, label } of pages) {
+    const { rules, count } = pageRules(page, store);
+    entries.push({ key: `page-${page.id}`, title: label, body: page.content, where: page.space || undefined, tag: page.space ? null : t("rulesSetup.store.tilePage"), tools: [], page, rules: count, firstRule: rules[0] });
+  }
   // The team rules this computer received come after the person's own rules and pages.
   if (received) entries.push(...receivedRuleEntries(received, t));
   // A rules page with no Space is only known to be a page: it carries no where chip.
   const matches = (entry: RuleTile, name: string) => entry.tools === null || entry.tools.includes(name);
-  // Chips count the person's own rules, as the title and the sidebar do; a rules
-  // page counts as one. A team tile is a copy that no tool here reads, so it adds none.
+  // Chips count the person's own rules, as the title and the sidebar do (rulesTotal),
+  // never tiles: a rules page counts its own rules. A team tile is a copy that no tool here reads, so it adds none.
   const ruleTotal = (list: readonly RuleTile[]) => list.reduce((sum, entry) => sum + (isTeamTile(entry) ? 0 : entry.rules ?? 1), 0);
   // Only in some tools: a tool's own rules, or a read-when-needed item for some tools.
   const isSome = isSomeTools;
@@ -901,7 +964,7 @@ export function RulesStoreList({ showStore, spacePages, pages, toolIds = [], wai
       {received && shownTeams.size > 0 && <ReceivedStateLines received={received} teams={shownTeams} />}
       <ul className="skills-list-tiles">
         {visible.map((entry) => {
-          const preview = entry.page ? pageRulePreview(entry.page) : rulePreview(entry.body);
+          const preview = entry.page ? pageRulePreview(entry.page, entry.firstRule) : rulePreview(entry.body);
           const title = rulePreview(entry.title);
           return <FragmentTile key={entry.key} entry={entry} title={title} preview={preview}
             open={() => onOpen(entry.key, title)} openPage={openPage} openMenu={openMenu} />;

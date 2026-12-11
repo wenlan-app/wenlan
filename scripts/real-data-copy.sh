@@ -199,7 +199,7 @@ fi
 # Only paths into folders this copy holds are moved; anything else (repos,
 # installed tools) stays as it was and is listed.
 python3 - "$REAL_HOME" "$FAKE_HOME" "$DATA" "$REAL_DATA" "$SUMMARY" <<'PY'
-import json, os, re, sys
+import json, os, re, sqlite3, sys
 real_home, fake_home, data, real_data, summary = sys.argv[1:]
 copied = [".wenlan", ".claude", ".codex", ".agents", ".config/muse", ".copilot", ".gemini", ".cursor"]
 out = open(summary, "a")
@@ -271,11 +271,13 @@ if os.path.exists(cfg_path):
     cfg["knowledge_path"] = os.path.join(data, "pages")
     cfg.pop("pending_knowledge_path", None)
     moved = 0
+    moved_sources = []
     for src in cfg.get("sources", []) or []:
         p = src.get("path")
         if isinstance(p, str) and os.path.isabs(p):
             new = map_path(p)
             if new:
+                moved_sources.append((src.get("id"), p, new))
                 src["path"] = new; moved += 1
             elif p.startswith(real_home):
                 note(f"  source left pointing outside the copy: {p.replace(real_home, '~')}")
@@ -284,6 +286,41 @@ if os.path.exists(cfg_path):
     json.dump(cfg, open(cfg_path, "w"), indent=2)
     os.chmod(cfg_path, 0o600)
     note(f"wenlan config: pages folder -> {cfg['knowledge_path']}; sources moved: {moved}")
+    # An indexed row names its file as `<source id>::<path>`. Follow the moved
+    # path, or the copy cannot tell a source's files from other rows. This opens
+    # only the copy's own database file, never the real one.
+    db_file = os.path.join(data, "memorydb", "origin_memory.db")
+    if moved_sources and not os.path.exists(db_file):
+        note("  indexed file ids NOT rewritten: the copy has no database file")
+    if moved_sources and os.path.exists(db_file):
+        if os.path.realpath(db_file) == os.path.realpath(os.path.join(real_data, "memorydb", "origin_memory.db")):
+            note("  indexed file ids NOT rewritten: the copy shares its database file with the real one")
+        else:
+            rows = 0
+            try:
+                con = sqlite3.connect(db_file)
+                for sid, old, new in moved_sources:
+                    if not sid:
+                        continue
+                    old_key, new_key = f"{sid}::{old}", f"{sid}::{new}"
+                    cur = con.execute(
+                        "UPDATE memories SET source_id = ? || substr(source_id, ?) "
+                        "WHERE substr(source_id, 1, ?) = ? AND (length(source_id) = ? OR substr(source_id, ?, 1) IN ('/', ':'))",
+                        (new_key, len(old_key) + 1, len(old_key), old_key, len(old_key), len(old_key) + 1))
+                    rows += cur.rowcount
+                con.commit(); con.close()
+                note(f"indexed file ids rewritten to the copy's paths: {rows}")
+                if rows == 0:
+                    note("  indexed file ids NOT rewritten: no row named a moved source's path")
+            except sqlite3.Error as e:
+                # The memories table can carry a vector index (libsql_vector_idx)
+                # that stock sqlite3 may refuse to update through. Say so: the
+                # copy's indexed files would not match its folders.
+                try:
+                    con.rollback(); con.close()
+                except Exception:
+                    pass
+                note(f"  indexed file ids NOT rewritten (database refused the update, nothing changed): {e}")
 
 # Anything left that still names the real Wenlan data or pages.
 left = []

@@ -4522,14 +4522,16 @@ fn macos_archive_contract_violations(ci_workflow: &str, planner: &str) -> Vec<St
     {
         violations.push("macOS archive producer does not fail closed on the platform plan".into());
     }
+    // Its own cache key: sharing `test` let the 5-minute test (macos-15) job
+    // save first, so this build could never save and rebuilt cold every run.
     let producer_cache = job_step_using(&ci, "macos-nextest-build", "Swatinem/rust-cache");
-    if producer_cache.and_then(|step| step["with"]["shared-key"].as_str()) != Some("test")
+    if producer_cache.and_then(|step| step["with"]["shared-key"].as_str()) != Some("macos-nextest")
         || producer_cache.and_then(|step| step["with"]["cache-targets"].as_str()) != Some("true")
         || producer_cache.and_then(|step| step["with"]["save-if"].as_str())
             != Some("${{ github.ref == 'refs/heads/main' }}")
     {
         violations
-            .push("macOS archive producer does not reuse the native test target cache".into());
+            .push("macOS archive producer does not keep its own main-saved target cache".into());
     }
 
     let publish = job_step(
@@ -7393,11 +7395,11 @@ fn canonical_acceptance_contract_violations(ci_workflow: &str) -> Vec<String> {
     ] {
         if job_step(&ci, "canonical-acceptance", step_name).and_then(|step| step["if"].as_str())
             != Some(
-                "needs.detect-changes.outputs.canonical-smokes-required == 'true' && github.event_name != 'pull_request'",
+                "needs.detect-changes.outputs.canonical-smokes-required == 'true' && (github.event_name != 'pull_request' || startsWith(github.head_ref, 'release-please--branches--'))",
             )
         {
             violations.push(format!(
-                "Canonical acceptance surface smoke {step_name} is not backstop-only and planner-gated"
+                "Canonical acceptance surface smoke {step_name} is not backstop-and-Release-PR-only and planner-gated"
             ));
         }
     }

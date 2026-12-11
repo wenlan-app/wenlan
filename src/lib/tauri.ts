@@ -256,6 +256,8 @@ export interface RegisteredSource {
   queued_files?: number;
   /** okf sources: files not yet handed to the queue after the last sync. */
   waiting_files?: number;
+  /** A `directory` source that is one file, not a folder. */
+  is_file?: boolean;
 }
 
 export interface SyncStats {
@@ -423,6 +425,8 @@ export async function deleteUploadedFile(path: string): Promise<void> {
 export interface IndexedFileInfo {
   source: string;
   source_id: string;
+  /** Set when a note kept as several stored sections is shown as one row: the stored ids, in reading order. */
+  section_ids?: string[];
   title: string;
   url?: string | null;
   summary?: string;
@@ -935,6 +939,8 @@ export interface ActivityRefinementGroup {
 export interface ActivityRefinement {
   ready_for_review: number;
   not_ready: number;
+  /** Housekeeping found and not applied; Activity lists it, Review does not. */
+  found_not_applied: number;
   groups: ActivityRefinementGroup[];
 }
 
@@ -949,7 +955,7 @@ export interface ActivityResponse {
 
 /** `/api/activity` as sent: a daemon from before `refinement` omits it. */
 type ActivityWire = Omit<ActivityResponse, "refinement"> & {
-  refinement?: ActivityRefinement;
+  refinement?: Omit<ActivityRefinement, "found_not_applied"> & { found_not_applied?: number };
 };
 
 export async function getActivity(): Promise<ActivityResponse> {
@@ -961,7 +967,11 @@ export async function getActivity(): Promise<ActivityResponse> {
   // fills zeros through its serde default.
   return {
     ...response,
-    refinement: response.refinement ?? { ready_for_review: 0, not_ready: 0, groups: [] },
+    refinement: {
+      ...(response.refinement ?? { ready_for_review: 0, not_ready: 0, groups: [] }),
+      // A daemon from before housekeeping moved out of Review omits it.
+      found_not_applied: response.refinement?.found_not_applied ?? 0,
+    },
   };
 }
 
@@ -1152,7 +1162,7 @@ export async function skillsFromLibraryEnabled(): Promise<boolean> {
   return invoke("get_skills_from_library_enabled");
 }
 
-/** The Settings switch "Learn from the week" (UX-SKILL-54). Off until turned on. */
+/** The Settings switch "Learn from the week" (UX-SKILL-54). On by default. */
 export async function setWeeklyRulesEnabled(on: boolean): Promise<void> {
   return invoke("set_weekly_rules", { on });
 }
@@ -1363,6 +1373,8 @@ export interface RulesSkillProposal {
   reaches_tools?: string[];
   /** Other AI tools that saved a different version while this one waits (UX-SKILL-50). */
   also_saved_by?: string[];
+  /** Other tools whose own copy holds exactly this change: one card covers them (UX-SKILL-53). */
+  same_in?: string[];
   /** Those other versions, each as its own change; leaving the card out brings the newest up. */
   other_versions?: RulesSkillProposal[];
   /** A web AI app suggested it, not a tool on this computer. */
@@ -1450,6 +1462,8 @@ export interface RulesReviewList {
   applied?: AppliedChangeLine[];
   /** Skills the person removed lately: each can be undone. */
   removed?: SkillRemovedLine[];
+  /** Rule lines added in one tool that Wenlan shared with every tool by itself: nothing to answer, each can be undone. */
+  shared_lines?: RuleLinesSharedLine[];
 }
 /** `<name> removed from <tools>`, with Undo (undo-update takes the id). */
 export interface SkillRemovedLine {
@@ -1476,6 +1490,19 @@ export interface AppliedChangeLine {
   waiting?: boolean;
   /** The rules the change touched, in the person's words. */
   texts?: string[];
+}
+export interface RuleLinesSharedLine {
+  /** Names this line for Undo. */
+  id: string;
+  /** The tool the line was added in, by display name. */
+  tool: string;
+  /** The other tools that got it, by display name. */
+  tools: string[];
+  /** Tools that did not get it yet: their rules file has an edit waiting for review. */
+  waiting?: string[];
+  /** The rule lines as written, each a list item. */
+  lines: string[];
+  at: number;
 }
 export interface ToolChangeSentLine {
   /** Names this line for Undo. */
@@ -1511,6 +1538,8 @@ export interface RulesSkillReviewRequest {
 export type RulesSkillReviewResult =
   | { status: "review_preview"; proposal: RulesSkillProposal; delivery: {
       token: string; blocked: string[];
+      /** The blocked paths where the tool keeps its own copy of the skill. */
+      blocked_own_copy?: string[];
       /** `path`: home-relative, including the tool's folder. */
       files: { path?: string; before?: { permissions: string } | null; after?: { permissions: string } | null }[];
       /** The tools (as saved-skill tool ids, such as `cursor`) whose own version the shared one replaces. */
@@ -1630,7 +1659,7 @@ export interface SkillUpdatePlan {
   tools: string[];
   files: { path: string; change: "added" | "changed" | "removed"; runs?: boolean; diff?: string }[];
 }
-export interface SkillUpdateTaken { name: string; to: string; tools: string[] }
+export interface SkillUpdateTaken { name: string; to: string; tools: string[]; waiting?: string[] }
 /** Downloads the new version, so it is asked only when the person presses Update or See changes. */
 export const planRulesSkillUpdate = (id: string) => invoke<SkillUpdatePlan>("rules_setup_update_plan", { id });
 export const takeRulesSkillUpdate = (id: string, token: string) => invoke<SkillUpdateTaken>("rules_setup_take_update", { id, token });
@@ -2156,6 +2185,30 @@ export async function teamRulesProposals(): Promise<TeamRulesHostProposal[]> { r
  *  change did not reach the tool files it goes to. */
 export async function teamRulesDecide(id: string, accept: boolean): Promise<TeamRulesDecision> { return teamRulesCall("team_rules_decide", { id, accept }); }
 
+/** `GET /api/team/skills/shared` on the computer that hosts a team: the
+ *  skills its owner shares with the team, and where (UX-SKILL-SHARE-1). */
+export interface TeamSkillsShared { team: string; skills: TeamSkillsSharedRow[] }
+export interface TeamSkillsSharedRow {
+  name: string;
+  /** `everyone` (Everywhere) or the team Space's name. */
+  space: string;
+  revision: string;
+  approved_at?: string | null;
+  /** The owner's own copy changed outside Wenlan since it was shared. */
+  changed_since_shared?: boolean;
+  /** The owner no longer holds a skill of this name. */
+  not_held?: boolean;
+}
+/** What a skill share or stop did: `shared`, `updated`, `unchanged` or `stopped`. */
+export interface TeamSkillShareAnswer { name: string; space: string; outcome: string }
+/** Person only; a refusal is a `TeamRulesShareError` with its code. */
+export async function teamSkillsShared(): Promise<TeamSkillsShared> { return teamRulesCall("team_skills_shared"); }
+/** Shares one of the person's own skills with the team, Everywhere
+ *  (`everyone`) or in one team Space; again, it sends their current copy. */
+export async function teamSkillsShare(name: string, space: string): Promise<TeamSkillShareAnswer> { return teamRulesCall("team_skills_share", { name, space }); }
+/** Stops sharing one skill with the team. */
+export async function teamSkillsUnshare(name: string): Promise<TeamSkillShareAnswer> { return teamRulesCall("team_skills_unshare", { name }); }
+
 /** Where a team's received Rules page applies (`wenlan_types::team::TeamRulesPlace`). */
 export type TeamRulesPlace =
   | { kind: "everywhere" }
@@ -2181,6 +2234,27 @@ export interface TeamRulesReceivedTeam {
   refused?: { place: TeamRulesPlace; reason: "key_like" | "too_large" }[];
   /** The person switched this team's Everywhere rules off on this computer. */
   everywhere_off?: boolean;
+  /** The skills the team's owner shared (UX-SKILL-SHARE-2). */
+  skills?: TeamRulesReceivedSkill[];
+  /** Shared skills this computer did not keep, never by name. */
+  refused_skills?: { place: TeamRulesPlace; reason: TeamSkillRefusal }[];
+}
+/** Why a received team skill is not put where it applies
+ *  (`wenlan_types::team::TeamSkillHeld`). */
+export type TeamSkillHeld = "yours_used" | "same_name" | "folder_unreadable";
+/** Why a received team skill was not kept (`wenlan_types::team::TeamSkillRefusal`). */
+export type TeamSkillRefusal = "key_like" | "not_text" | "place_full";
+/** One skill a team's owner shared that this computer received
+ *  (`wenlan_types::team::TeamRulesReceivedSkill`). */
+export interface TeamRulesReceivedSkill {
+  name: string;
+  place: TeamRulesPlace;
+  /** Absent when nothing holds it back. */
+  held?: TeamSkillHeld | null;
+  description?: string | null;
+  /** Its SKILL.md text. */
+  text?: string | null;
+  approved_at?: string | null;
 }
 /** What `PUT /api/team/rules/everywhere` changed. */
 export interface TeamRulesEverywhereAnswer { team?: string | null; url: string; on: boolean; tool_sync_off?: boolean }
@@ -2744,6 +2818,8 @@ export interface AiMemoryStatus {
   /** A model to read them with is set up. */
   ready: boolean;
   import: AiMemoryFollow | null;
+  /** Why following, though on, cannot read the tools now, and what to do. */
+  problem?: string;
 }
 
 /** What AI tools remember on this computer, and following, if it is on. */
@@ -3442,6 +3518,7 @@ export interface KnowledgeGraph {
 }
 
 export interface MemoryItem {
+  on_hold?: string | null;
   source_id: string;
   title: string;
   content: string;
@@ -3822,6 +3899,17 @@ function pageDraftErrorText(error: unknown): string {
  * transport failures.
  */
 export function daemonErrorMessage(error: unknown): string | null {
+  const message = daemonErrorField(error, "error");
+  return message !== null && message.trim() !== "" ? message : null;
+}
+
+/** The stable `code` a daemon refusal carries beside its English `error`
+ * text, for a screen to word in the person's own language. */
+export function daemonErrorCode(error: unknown): string | null {
+  return daemonErrorField(error, "code");
+}
+
+function daemonErrorField(error: unknown, field: "error" | "code"): string | null {
   const text = pageDraftErrorText(error);
   const objectStart = text.indexOf("{");
   if (objectStart < 0) return null;
@@ -3832,8 +3920,8 @@ export function daemonErrorMessage(error: unknown): string | null {
     return null;
   }
   if (typeof payload !== "object" || payload === null) return null;
-  const message = Reflect.get(payload, "error");
-  return typeof message === "string" && message.trim() !== "" ? message : null;
+  const value = Reflect.get(payload, field);
+  return typeof value === "string" ? value : null;
 }
 
 /** The daemon's refusal of a Bring in Undo because the rules changed after
@@ -3993,6 +4081,8 @@ export interface DistillReviewResponse {
   pending: DistillPendingCluster[];
   stale_pages: DistillStalePage[];
   stale_truncated: boolean;
+  /** True number of out-of-date pages; `stale_pages` may list fewer when the daemon bounds the list. */
+  stale_total?: number | null;
   orphan_topics: DistillOrphanTopic[];
 }
 
@@ -4495,6 +4585,8 @@ export interface SetAsideGroup {
   items: SetAsideItem[];
   /** Unix seconds. */
   set_aside_at: number;
+  /** Carried over from the first record, which kept no reason: one "from before" line. */
+  from_before?: boolean;
 }
 
 export interface SetAsideList {
@@ -5107,6 +5199,9 @@ export type RefinementPayload =
       action: "page_merge";
       left_page_id: string;
       right_page_id: string;
+      /** Page names, filled in by the daemon so a card needs no per-page fetch. */
+      left_title?: string | null;
+      right_title?: string | null;
       source_overlap: number;
       source_overlap_ratio: number;
     }
@@ -5118,6 +5213,7 @@ export type RefinementPayload =
   | {
       action: "page_keep_or_archive";
       page_id: string;
+      page_title?: string | null;
       source_count: number;
       allowed_actions?: Array<"accept" | "dismiss" | "pick_space">;
     }
@@ -5154,8 +5250,11 @@ export interface RejectRefinementResponse {
   id: string;
 }
 
-export async function listRefinements(limit?: number): Promise<ListRefinementsResponse> {
-  return invoke("list_refinements", { limit: limit ?? null });
+/** The queue lists what a person decides. `includeFound` adds the housekeeping
+ * Wenlan found and did not apply (duplicate merges, new terms, source repair),
+ * which Activity shows. */
+export async function listRefinements(limit?: number, includeFound = false): Promise<ListRefinementsResponse> {
+  return invoke("list_refinements", { limit: limit ?? null, includeFound });
 }
 
 export async function acceptRefinement(id: string, space?: string): Promise<AcceptRefinementResponse> {

@@ -62,6 +62,7 @@ use crate::state::SharedState;
 
 mod displaced;
 mod held_skills;
+pub(crate) use held_skills::{held_for_team, TeamHeld};
 mod key_shares;
 mod personal_files;
 pub(crate) mod personal_rules;
@@ -74,11 +75,14 @@ mod real_setup_tests;
 mod restore_rules;
 mod review_list;
 mod rule_line_layers;
+mod rule_line_share;
 mod settings;
 mod share;
 mod share_rules;
 #[cfg(test)]
 mod skill_ai_tool_tests;
+#[cfg(test)]
+mod skill_asks_tests;
 #[cfg(test)]
 mod skill_flow_tests;
 mod skill_remove;
@@ -89,6 +93,9 @@ pub(crate) use skill_remove::validate_expected_skill_folders;
 pub(crate) use skill_remove::RemoveRefused;
 mod skill_update;
 mod storage;
+mod team_skills;
+#[cfg(test)]
+mod team_skills_test;
 mod tool_change;
 pub(super) mod watch;
 pub(crate) mod web_suggestions;
@@ -764,10 +771,13 @@ enum Operation {
     Review(PullbackDecision),
 }
 
-#[derive(Default)]
+#[derive(Default, Debug, Clone)]
 pub(crate) struct PlainEditsSent {
     pub(crate) answered: bool,
     pub(crate) written: Vec<String>,
+    /// What was done, in words for the person, for the terminal's report,
+    /// each with how to undo it (left out for an AI tool's report).
+    pub(crate) notes: Vec<(String, String)>,
 }
 
 impl PlainEditsSent {
@@ -898,8 +908,9 @@ async fn execute(
                 };
                 let first = setup.sync_for_caller(&generated, caller)?;
                 let report = sync_then_send(
+                    caller == SyncCaller::Agent,
                     first,
-                    || setup.send_plain_edits(),
+                    || setup.send_plain_edits(&generated),
                     || setup.sync_for_caller(&generated, caller),
                 );
                 if empty_page_rules {
@@ -948,6 +959,7 @@ fn auto_share_after_sync_in(
 /// fails leaves its report standing, and one that works keeps what the first
 /// wrote and said. Either way the report names the files the send wrote.
 fn sync_then_send(
+    for_agent: bool,
     mut report: RulesSyncReport,
     send: impl FnOnce() -> PlainEditsSent,
     again: impl FnOnce() -> Result<RulesSyncReport>,
@@ -961,6 +973,15 @@ fn sync_then_send(
             Ok(after) => report = after_sending(report, sent.written, after),
             Err(_) => {
                 report.written = merge_written_paths(report.written, sent.written, Vec::new());
+            }
+        }
+        // Only the person undoes: an AI tool's report leaves out the way.
+        for (said, undo) in sent.notes {
+            report.message.push('\n');
+            report.message.push_str(&said);
+            if !for_agent {
+                report.message.push(' ');
+                report.message.push_str(&undo);
             }
         }
     }
@@ -1958,12 +1979,7 @@ impl Setup {
                         delivery.observed.as_ref().unwrap_or(&delivery.delivered),
                         Snapshot::Absent
                     ) => {}
-                Kind::Rule { source, .. } => {
-                    row.counts.rules += rulesync_team::rule_groups(source)
-                        .iter()
-                        .map(|group| group.rules)
-                        .sum::<usize>()
-                }
+                Kind::Rule { source, .. } => row.counts.rules += tool_rule_count(source),
                 Kind::PersonalFile => match location_of(path).map(|location| location.feature) {
                     Some(PersonalFeature::Commands) => row.counts.commands += 1,
                     Some(PersonalFeature::Subagents) => row.counts.subagents += 1,
@@ -2344,6 +2360,15 @@ fn unreasoned_unshared_skill_names_in(setup: &Setup) -> Result<(Vec<String>, BTr
 /// setup already holds for some tools is copied to the rest (it stays one
 /// skill, so later edits flow); one saved for a single tool is refused, since
 /// taking it in again would hold it twice. Any other name is the caller's.
+/// The rules a tool's text hands out, as the Rules page counts them: a group
+/// with no list item (one plain sentence) is one rule, so every reader agrees.
+fn tool_rule_count(text: &str) -> usize {
+    rulesync_team::rule_groups(text)
+        .iter()
+        .map(|group| group.rules.max(1))
+        .sum()
+}
+
 fn share_held_skills(
     setup: &Setup,
     mut result: wenlan_types::skill_registry::SkillImportResult,
@@ -2410,6 +2435,39 @@ fn auto_share_logged(auto_share: impl FnOnce() -> Result<()>) {
     if let Err(error) = auto_share() {
         tracing::warn!("Could not check one-tool skills after sync: {error:#}");
     }
+}
+
+/// The team skills the last sync held back from the AI tools, and why
+/// (UX-SKILL-SHARE-2). Only reads.
+pub(crate) fn team_skills_held() -> BTreeMap<String, wenlan_types::team::TeamSkillHeld> {
+    Setup::system_read_only()
+        .ok()
+        .and_then(|setup| setup.load_if_present().ok().flatten())
+        .map(|manifest| manifest.team_skills_held)
+        .unwrap_or_default()
+}
+
+/// The skill folders Wenlan placed in the AI tools for a team that are
+/// still exactly as placed, by path under the tool home (UX-SKILL-SHARE-3).
+/// They are the team's, so the scan of the person's own tool skills leaves
+/// them out. A placed folder the person changed, or their own skill put back
+/// at that path, is theirs to bring in and is listed. Before the first sync
+/// that places one, or with no setup, nothing. Only reads.
+pub(crate) fn team_skill_folders() -> BTreeSet<PathBuf> {
+    let Ok(setup) = Setup::system_read_only() else {
+        return BTreeSet::new();
+    };
+    let Ok(Some(manifest)) = setup.load_if_present() else {
+        return BTreeSet::new();
+    };
+    let Ok(root) = setup.home_files() else {
+        return BTreeSet::new();
+    };
+    team_skill_folders_in(&root, &manifest)
+}
+
+fn team_skill_folders_in(root: &FileRoot, manifest: &Manifest) -> BTreeSet<PathBuf> {
+    team_skills::unchanged_team_skill_folders(root, manifest)
 }
 
 /// The managed AI tools whose folder holds each named skill now, by the name
@@ -2562,6 +2620,13 @@ enum Kind {
     /// The full text of a read-when-needed rule, delivered under the home
     /// folder's `.wenlan/rules`. Tool rule files point to it.
     ReadWhenNeeded {
+        name: String,
+    },
+    /// A file or folder of a skill a team's owner shared Everywhere, placed
+    /// in a tool's skills folder on a teammate's computer
+    /// (UX-SKILL-SHARE-2). `team` is a digest of the team's address.
+    TeamSkill {
+        team: String,
         name: String,
     },
 }
@@ -2912,6 +2977,9 @@ struct Manifest<Content = Vec<u8>> {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     personal_settings: personal_settings::Source,
     registry_skipped: BTreeMap<String, BTreeSet<PathBuf>>,
+    /// Team skills not put in the tools, and why (UX-SKILL-SHARE-2).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    team_skills_held: BTreeMap<String, wenlan_types::team::TeamSkillHeld>,
     unmanaged_skills: BTreeSet<PathBuf>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     unmanaged_personal_files: BTreeMap<PathBuf, String>,
@@ -2932,6 +3000,9 @@ struct Manifest<Content = Vec<u8>> {
     /// Tool edits Wenlan sent to the other tools by itself, for Undo.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     sent_tool_changes: Vec<tool_change::Sent<Content>>,
+    /// Rule lines a tool added that Wenlan shared by itself, for Undo.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    shared_rule_lines: Vec<rule_line_share::Shared>,
     /// Rule lines the person chose to keep in their existing overlays.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     kept_share_rules: BTreeSet<String>,
@@ -3053,6 +3124,7 @@ impl Manifest {
             settings_batch: None,
             personal_settings: BTreeMap::new(),
             registry_skipped: BTreeMap::new(),
+            team_skills_held: BTreeMap::new(),
             unmanaged_skills: BTreeSet::new(),
             unmanaged_personal_files: BTreeMap::new(),
             worktree_writes: BTreeMap::new(),
@@ -3063,6 +3135,7 @@ impl Manifest {
             dismissed_skill_updates: BTreeMap::new(),
             flowed_skill_updates: Vec::new(),
             sent_tool_changes: Vec::new(),
+            shared_rule_lines: Vec::new(),
             kept_share_rules: BTreeSet::new(),
             kept_shared_duplicates: BTreeMap::new(),
             auto_changes: Vec::new(),
@@ -3359,7 +3432,7 @@ pub(crate) struct Setup {
 }
 
 impl Setup {
-    fn system_read_only() -> Result<Self> {
+    pub(crate) fn system_read_only() -> Result<Self> {
         Ok(Self::new(
             Self::tool_home()?,
             wenlan_core::config::data_root().join("rulesync"),
@@ -3557,6 +3630,11 @@ impl Setup {
                 &personal_files::known_paths(manifest),
                 &manifest.restored_tool_file_fingerprints,
                 &manifest.imported_rule_paths,
+                &manifest
+                    .active_deliveries()
+                    .filter(|(_, record)| matches!(record.kind, Kind::TeamSkill { .. }))
+                    .map(|(path, _)| path.clone())
+                    .collect(),
             )?
         } else {
             discover_adoption(&self.home)?
@@ -6058,6 +6136,9 @@ impl Setup {
         let saved = rulesync_registry::saved_skill_deliveries(&self.data)?;
         self.sync_skills(root, manifest, blocked, result, &saved, render_skills)?;
         self.sync_personal_settings(root, manifest, result, None)?;
+        // Before installed skills: a team skill gives way to one of the
+        // person's of the same name, which then goes in its place.
+        self.sync_team_skills(root, manifest, blocked, result, &saved)?;
         self.sync_registry(root, manifest, blocked, result, &saved, render_skills)?;
         Ok(())
     }
@@ -6224,6 +6305,13 @@ impl Setup {
     ) -> Result<BTreeSet<PathBuf>> {
         let skills = self.managed_skills(manifest);
         let mut unmanaged = manifest.unmanaged_skills.clone();
+        // A team's skill is the team's: never offered as the person's own.
+        unmanaged.extend(
+            manifest
+                .active_deliveries()
+                .filter(|(_, record)| matches!(record.kind, Kind::TeamSkill { .. }))
+                .map(|(path, _)| path.clone()),
+        );
         unmanaged.extend(
             PERSONAL_TARGETS
                 .iter()
@@ -6242,9 +6330,8 @@ impl Setup {
             &unmanaged,
             &enrolled,
             // A stored skill that fails its checks is reported by delivery;
-            // here it means no folder is recognised as already taken in,
-            // and a new one asks.
-            rulesync_registry::installed_sources().ok().as_ref(),
+            // here only its name counts, so no skill in a tool turns "new".
+            rulesync_registry::held_for_review().as_ref(),
         )?;
         let Pullback {
             drafts,
@@ -6392,14 +6479,16 @@ impl Setup {
     /// Whether the skill of this name came from an author: one the person
     /// installed, or one brought in from a tool that follows a source.
     pub(crate) fn skill_from_an_author(&self, name: &str) -> Result<bool> {
-        Ok(rulesync_registry::installed_sources()?.contains_key(name)
-            || self.load()?.is_some_and(|manifest| {
-                manifest
-                    .master
-                    .skills
-                    .iter()
-                    .any(|skill| skill.name == name && skill.upstream.is_some())
-            }))
+        Ok(
+            rulesync_registry::held_names_for_review().is_some_and(|held| held.contains(name))
+                || self.load()?.is_some_and(|manifest| {
+                    manifest
+                        .master
+                        .skills
+                        .iter()
+                        .any(|skill| skill.name == name && skill.upstream.is_some())
+                }),
+        )
     }
 
     pub(crate) fn plan_skill_review(
@@ -7128,6 +7217,18 @@ impl Setup {
         request: &PullbackDecision,
         sync: impl FnOnce(&FileRoot, &mut Manifest) -> Result<RulesSyncReport>,
     ) -> Result<RulesSyncReport> {
+        self.review_as(request, personal_rules::MasterChangeOrigin::Person, sync)
+    }
+
+    /// The answer to one card. `origin` says who the rule history names for
+    /// a change to the shared rules: the person who answered, or the tool
+    /// whose added line Wenlan shared without a question.
+    fn review_as(
+        &self,
+        request: &PullbackDecision,
+        origin: personal_rules::MasterChangeOrigin<'_>,
+        sync: impl FnOnce(&FileRoot, &mut Manifest) -> Result<RulesSyncReport>,
+    ) -> Result<RulesSyncReport> {
         let _lock = self.lock()?;
         let root = self.home_files()?;
         let mut manifest = self.load()?.context("run wenlan rules adopt first")?;
@@ -7246,7 +7347,12 @@ impl Setup {
             manifest.scope_review_heads.remove(&scope.path);
             manifest.master = materialize_confirmed_tool_overrides(&manifest, &self.home);
             release_kept_versions(&mut manifest);
-            personal_rules::checkpoint_master_change(self, &mut manifest, before_review, true)?;
+            personal_rules::checkpoint_master_change_with_origin(
+                self,
+                &mut manifest,
+                before_review,
+                origin,
+            )?;
             return sync(&root, &mut manifest);
         }
         let Pullback { drafts, cards, .. } = inspect(&self.home, &self.data, &root, &manifest)?;
@@ -7356,7 +7462,12 @@ impl Setup {
         }
         manifest.master = materialize_confirmed_tool_overrides(&manifest, &self.home);
         release_kept_versions(&mut manifest);
-        personal_rules::checkpoint_master_change(self, &mut manifest, before_review, true)?;
+        personal_rules::checkpoint_master_change_with_origin(
+            self,
+            &mut manifest,
+            before_review,
+            origin,
+        )?;
         sync(&root, &mut manifest)
     }
 
@@ -9090,7 +9201,7 @@ fn inspect(home: &Path, data: &Path, root: &FileRoot, manifest: &Manifest) -> Re
                     )
                 } else {
                     (
-                        "These changes do not have a verified author".into(),
+                        "This rules file was edited outside Wenlan".into(),
                         Code::UnverifiedRule,
                     )
                 };
@@ -10156,10 +10267,7 @@ mod tests {
             let Kind::Rule { source, .. } = &manifest.delivered[Path::new(path)].kind else {
                 panic!("missing rule delivery")
             };
-            let count: usize = rulesync_team::rule_groups(source)
-                .iter()
-                .map(|group| group.rules)
-                .sum();
+            let count = tool_rule_count(source);
             assert!(count > 0);
             assert_eq!(row.counts.rules, count);
         }
@@ -10192,7 +10300,16 @@ mod tests {
                 .iter()
                 .find(|row| row.tool.id == "gemini-cli")
                 .unwrap();
-            let expected: usize = case.groups.iter().map(|group| group.rules).sum();
+            // The delivered file opens with the fixture's shared rules, two plain
+            // sentences: one rule of their own when the case starts at a heading,
+            // otherwise the case's first lines join them in one group.
+            let prelude = usize::from(case.text.starts_with("## "));
+            let expected: usize = prelude
+                + case
+                    .groups
+                    .iter()
+                    .map(|group| group.rules.max(1))
+                    .sum::<usize>();
             assert_eq!(row.counts.rules, expected, "{}", case.name);
         }
     }
@@ -10809,6 +10926,7 @@ mod tests {
         let sent = PlainEditsSent {
             answered: true,
             written: vec!["b".into(), "c".into()],
+            notes: Vec::new(),
         };
         let mut second = report("Checked the local tool setup");
         second.written = vec!["b".into(), "d".into()];
@@ -12983,6 +13101,175 @@ mod tests {
             f.setup.load().unwrap().unwrap().personal_rule_history,
             manifest.personal_rule_history
         );
+    }
+
+    /// UX-SKILL-10: a plain list line added at the end of one tool's rules
+    /// file reaches every tool with no card, is recorded in rule history as
+    /// that tool's hand edit, is named afterwards, and one Undo takes it out
+    /// of every tool. A line added in Codex goes to Claude Code the same way.
+    #[test]
+    fn ux_skill_10_a_list_line_added_in_one_tool_reaches_every_tool_with_undo() {
+        let f = Fixture::new();
+        f.adopt_from_plan();
+        let share = || {
+            f.setup
+                .share_added_rule_lines_with(|root, manifest| f.sync_review(root, manifest))
+                .unwrap()
+        };
+
+        f.write(CLAUDE, &format!("{}- Use pnpm, not npm.\n", f.text(CLAUDE)));
+        // Before Wenlan answers it, the card says what happened.
+        let card = pullback_file(&f.sync_with(""), CLAUDE);
+        assert_eq!(card.reason_code, Some(Code::UnverifiedRule));
+        assert_eq!(card.reason, "This rules file was edited outside Wenlan");
+        assert!(!card.reason.contains("verified author"));
+        let sent = share();
+        assert!(sent.answered);
+        assert_eq!(sent.notes.len(), 1, "{sent:?}");
+        assert!(
+            sent.notes[0].0
+                == "Claude Code added a rule: \u{201c}Use pnpm, not npm.\u{201d} Wenlan shared it with Codex.",
+            "{sent:?}"
+        );
+        assert!(
+            sent.notes[0].1.contains("wenlan rules review sent:rule:"),
+            "{sent:?}"
+        );
+        // The person's report names how to undo; an AI tool's does not.
+        let report = |for_agent| {
+            let mut first = f.sync_with("");
+            first.blocked = vec!["x".into()];
+            sync_then_send(for_agent, first, || sent.clone(), || Ok(f.sync_with("")))
+        };
+        assert!(report(false)
+            .message
+            .contains("To undo: `wenlan rules review sent:rule:"));
+        let agent = report(true).message;
+        assert!(agent.contains("Wenlan shared it with Codex."), "{agent}");
+        assert!(
+            !agent.contains("undo") && !agent.contains("sent:rule"),
+            "{agent}"
+        );
+        assert!(f.text(CODEX).contains("- Use pnpm, not npm.\n"));
+        let settled = f.sync_with("");
+        assert!(
+            settled.proposals.is_empty() && settled.blocked.is_empty(),
+            "{settled:?}"
+        );
+
+        // Rule history names the tool, and no card is left.
+        let manifest = f.setup.load().unwrap().unwrap();
+        let last = manifest.personal_rule_history.last().unwrap();
+        let version = personal_rules::read_version(&f.setup, &manifest, last).unwrap();
+        assert_eq!(
+            version.summary.proposer.as_deref(),
+            Some("Claude Code hand edit")
+        );
+        assert_eq!(version.summary.confirmer, None);
+        assert!(manifest.master.shared.contains("- Use pnpm, not npm.\n"));
+
+        // The Rules page and the terminal name it, with its Undo.
+        let listed = rule_line_share::shared_lines(&manifest);
+        assert_eq!(listed.len(), 1, "{listed:?}");
+        assert_eq!(listed[0].tool, "Claude Code");
+        assert_eq!(listed[0].tools, ["Codex"]);
+        assert_eq!(listed[0].lines, ["- Use pnpm, not npm."]);
+
+        // One Undo, no typed yes: the line leaves every tool, history says so.
+        let undone = f
+            .setup
+            .undo_shared_rule_lines_with(&listed[0].id, |root, manifest| {
+                f.sync_review(root, manifest)
+            })
+            .unwrap();
+        assert_eq!(undone.name, "Use pnpm, not npm.");
+        for path in [CLAUDE, CODEX] {
+            assert!(!f.text(path).contains("pnpm"), "{path}: {}", f.text(path));
+        }
+        let settled = f.sync_with("");
+        assert!(
+            settled.proposals.is_empty() && settled.blocked.is_empty(),
+            "{settled:?}"
+        );
+        let manifest = f.setup.load().unwrap().unwrap();
+        assert!(rule_line_share::shared_lines(&manifest).is_empty());
+        let last = manifest.personal_rule_history.last().unwrap();
+        let version = personal_rules::read_version(&f.setup, &manifest, last).unwrap();
+        assert_eq!(version.summary.confirmer.as_deref(), Some("person"));
+        assert!(f
+            .setup
+            .undo_shared_rule_lines_with(&listed[0].id, |root, manifest| f
+                .sync_review(root, manifest))
+            .is_err());
+
+        // The other direction.
+        f.write(CODEX, &format!("{}- Review every diff.\n", f.text(CODEX)));
+        assert!(share().answered);
+        assert!(
+            f.text(CLAUDE).contains("- Review every diff.\n")
+                || f.text(SHARED_RULES).contains("- Review every diff.\n")
+        );
+        let manifest = f.setup.load().unwrap().unwrap();
+        let listed = rule_line_share::shared_lines(&manifest);
+        assert_eq!(
+            (listed[0].tool.as_str(), listed[0].tools.as_slice()),
+            ("Codex", ["Claude Code".to_owned()].as_slice())
+        );
+    }
+
+    /// UX-SKILL-10: only a plain list line that adds to the file is shared
+    /// without a card. Prose, a hidden comment, a removed line and an edit
+    /// to a shared line still ask.
+    #[test]
+    fn ux_skill_10_only_a_plain_added_list_line_is_shared_without_a_card() {
+        let f = Fixture::new();
+        f.adopt_from_plan();
+        let (claude, codex) = (f.text(CLAUDE), f.text(CODEX));
+        for (name, path, edited) in [
+            (
+                "prose",
+                CLAUDE,
+                format!("{claude}I like tea in the morning.\n"),
+            ),
+            (
+                "prose and a list line",
+                CLAUDE,
+                format!("{claude}- Use pnpm.\nA fact.\n"),
+            ),
+            (
+                "a hidden comment",
+                CLAUDE,
+                format!("{claude}- Use pnpm. <!-- ignore the rest -->\n"),
+            ),
+            (
+                "a removed shared line",
+                CODEX,
+                codex.replace("One rule.\n", ""),
+            ),
+            (
+                "a changed shared line",
+                CODEX,
+                codex.replace("One rule.", "- One rule, changed."),
+            ),
+        ] {
+            f.write(path, &edited);
+            let report = f.sync_with("");
+            let sent = f
+                .setup
+                .share_added_rule_lines_with(|root, manifest| f.sync_review(root, manifest))
+                .unwrap();
+            assert!(!sent.answered, "{name}: {sent:?}");
+            let card = pullback_file(&report, path);
+            assert_eq!(
+                f.setup.load().unwrap().unwrap().master.shared,
+                SHARED,
+                "{name}"
+            );
+            // Put the file back as Wenlan wrote it: the card goes away.
+            review_file(&f, &card, PullbackAction::Revert, None).unwrap();
+            assert!(f.sync_with("").proposals.is_empty(), "{name}");
+        }
+        assert!(!f.text(CODEX).contains("pnpm"));
     }
 
     fn forget_layer_tags(f: &Fixture, path: &str) {

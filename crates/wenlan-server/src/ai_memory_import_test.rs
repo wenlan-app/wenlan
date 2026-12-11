@@ -75,6 +75,20 @@ impl LlmProvider for Judge {
                             .then(|| label.to_string())
                         })
                     });
+                    if text.contains("manual release") {
+                        let candidate = prompt.lines().find_map(|line| {
+                            let label = line.split_whitespace().next()?;
+                            label
+                                .starts_with(&format!("{m}K"))
+                                .then(|| label.to_string())
+                        });
+                        if let Some(with) = candidate {
+                            answers.push(format!(
+                                r#"{{"m": "{m}", "verdict": "conflict", "with": "{with}"}}"#
+                            ));
+                            continue;
+                        }
+                    }
                     answers.push(match same.flatten() {
                         Some(with) => {
                             format!(r#"{{"m": "{m}", "verdict": "same", "with": "{with}"}}"#)
@@ -139,6 +153,22 @@ impl PointWriter for Keep<'_> {
     }
 }
 
+async fn follow(
+    db: &MemoryDB,
+    model: Option<&dyn LlmProvider>,
+    writer: &dyn PointWriter,
+    seen: Seen,
+) -> Result<AiMemoryImport, String> {
+    follow_with_facts(
+        db,
+        model,
+        writer,
+        seen,
+        &wenlan_core::db::derived_space::SpaceFacts::nothing_shared(),
+    )
+    .await
+}
+
 /// A pass runs one at a time in a process; so do the tests that run it.
 static ONE_AT_A_TIME: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
@@ -146,8 +176,12 @@ fn memory_in(file: &str, text: &str) -> FoundMemory {
     FoundMemory {
         tool: MemoryTool::ClaudeCode,
         project_dir: None,
+        cwd: None,
+        cwd_unclear: false,
         path: format!("/nowhere/memory/{file}").into(),
         text: text.into(),
+        sensitive: false,
+        modified: None,
     }
 }
 
@@ -662,6 +696,50 @@ fn scanning_leaves_the_tools_files_as_they_were() {
 /// store's quality checks do.
 struct Parts<'a>(Keep<'a>);
 
+struct DeduplicatingKeep<'a>(Keep<'a>);
+
+impl PointWriter for DeduplicatingKeep<'_> {
+    fn write(&self, request: StoreMemoryRequest) -> crate::things_intake::Written<'_> {
+        Box::pin(async move {
+            if !self.0 .2.lock().unwrap().is_empty() {
+                return Err("Duplicate: a memory with this content already exists".into());
+            }
+            self.0.write(request).await
+        })
+    }
+}
+
+#[tokio::test]
+async fn same_pass_duplicate_from_another_tool_is_attributed_to_point() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let db = MemoryDB::new(dir.path(), Arc::new(NoopEmitter))
+        .await
+        .unwrap();
+    on(&db).await;
+    let claude = memory("Lore must check the license before borrowing outside code.");
+    let mut codex = claude.clone();
+    codex.tool = MemoryTool::Codex;
+    let key = gates::memory_key(&codex);
+    let writer = DeduplicatingKeep(keep(&db));
+    let result = follow(
+        &db,
+        Some(Judge::new(false).as_ref()),
+        &writer,
+        seen(vec![claude, codex]),
+    )
+    .await
+    .unwrap();
+    assert_eq!((result.counts.added, result.counts.already), (1, 1));
+    assert!(db.ai_memory_ledger().await.unwrap().iter().any(
+        |row| row.key == key && matches!(&row.decided, Decided::Same { id } if id == "aimem_0")
+    ));
+    assert_eq!(
+        db.ai_memory_also_from("aimem_0").await.unwrap(),
+        vec!["claude-code", "codex"]
+    );
+}
+
 impl PointWriter for Parts<'_> {
     fn write(&self, mut request: StoreMemoryRequest) -> crate::things_intake::Written<'_> {
         Box::pin(async move {
@@ -791,4 +869,1414 @@ async fn a_duplicate_memory_is_already_held_and_does_not_stop_the_pass() {
             .any(|r| r.key == key && r.decided == Decided::Already),
         "the duplicate's row is Already"
     );
+}
+
+#[tokio::test]
+async fn old_nonempty_ledger_is_refused_without_changes() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let db = MemoryDB::new(dir.path(), Arc::new(NoopEmitter))
+        .await
+        .unwrap();
+    let old = AiMemoryImport {
+        at: 42,
+        ..Default::default()
+    };
+    db.record_ai_memory_import(&old).await.unwrap();
+    db.set_ai_memory_decided("codex\t\told", "old.md", &Decided::Already)
+        .await
+        .unwrap();
+    let before = db.ai_memory_ledger().await.unwrap();
+    let error = start(&db).await.unwrap_err();
+    assert!(error.contains("older Wenlan"));
+    assert_eq!(db.ai_memory_import().await.unwrap(), Some(old.clone()));
+    assert_eq!(db.ai_memory_ledger().await.unwrap(), before);
+    let error = follow(&db, None, &keep(&db), seen(vec![]))
+        .await
+        .unwrap_err();
+    assert!(error.contains("older Wenlan"));
+    assert_eq!(db.ai_memory_import().await.unwrap(), Some(old));
+    assert_eq!(db.ai_memory_ledger().await.unwrap(), before);
+}
+
+#[tokio::test]
+async fn newer_ledger_is_refused_without_changes() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let db = MemoryDB::new(dir.path(), Arc::new(NoopEmitter))
+        .await
+        .unwrap();
+    let newer = AiMemoryImport {
+        at: 42,
+        version: 3,
+        ..Default::default()
+    };
+    db.record_ai_memory_import(&newer).await.unwrap();
+    assert!(start(&db).await.unwrap_err().contains("newer Wenlan"));
+    let error = follow(&db, None, &keep(&db), seen(vec![]))
+        .await
+        .unwrap_err();
+    assert!(error.contains("newer Wenlan"));
+    assert_eq!(db.ai_memory_import().await.unwrap(), Some(newer));
+    assert!(db.ai_memory_ledger().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn undo_route_refuses_newer_ledger_without_changes() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Arc::new(
+        MemoryDB::new(dir.path(), Arc::new(NoopEmitter))
+            .await
+            .unwrap(),
+    );
+    let record = AiMemoryImport {
+        at: 42,
+        version: 3,
+        ..Default::default()
+    };
+    db.record_ai_memory_import(&record).await.unwrap();
+    db.set_ai_memory_decided("codex\t\tnew", "new.md", &Decided::Already)
+        .await
+        .unwrap();
+    let before = db.ai_memory_ledger().await.unwrap();
+    let state = Arc::new(tokio::sync::RwLock::new(crate::state::ServerState {
+        db: Some(db.clone()),
+        ..Default::default()
+    }));
+    let mut headers = axum::http::HeaderMap::new();
+    headers.insert(
+        wenlan_types::requests::CALLER_HEADER,
+        wenlan_types::requests::PERSON_CALLER_VALUE.parse().unwrap(),
+    );
+    let result = handle_undo(axum::extract::State(state), headers).await;
+    assert!(
+        matches!(result, Err(crate::error::ServerError::ValidationError(message)) if message == NEWER_LEDGER)
+    );
+    assert_eq!(db.ai_memory_import().await.unwrap(), Some(record));
+    assert_eq!(db.ai_memory_ledger().await.unwrap(), before);
+}
+
+#[tokio::test]
+async fn uncut_sensitive_flag_is_recorded_as_sensitive() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let db = MemoryDB::new(dir.path(), Arc::new(NoopEmitter))
+        .await
+        .unwrap();
+    on(&db).await;
+    let mut item = memory("A sufficiently long memory with a secret beyond the cut.");
+    item.sensitive = true;
+    let key = gates::memory_key(&item);
+    follow(
+        &db,
+        Some(Judge::new(false).as_ref()),
+        &keep(&db),
+        seen(vec![item]),
+    )
+    .await
+    .unwrap();
+    assert!(db
+        .ai_memory_ledger()
+        .await
+        .unwrap()
+        .iter()
+        .any(|row| row.key == key && matches!(&row.decided, Decided::Sensitive)));
+}
+
+#[tokio::test]
+async fn also_from_includes_original_and_deduplicates_same_sources() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = MemoryDB::new(dir.path(), Arc::new(NoopEmitter))
+        .await
+        .unwrap();
+    db.upsert_documents(vec![wenlan_core::sources::RawDocument {
+        source: "memory".into(),
+        source_id: "shared".into(),
+        content: "A sufficiently long stored memory about our project.".into(),
+        source_agent: Some("person".into()),
+        ..Default::default()
+    }])
+    .await
+    .unwrap();
+    for key in [
+        "codex\tproject\tone",
+        "codex\tproject\ttwo",
+        "claude-code\tproject\tthree",
+    ] {
+        db.set_ai_memory_decided(
+            key,
+            "memory.md",
+            &Decided::Same {
+                id: "shared".into(),
+            },
+        )
+        .await
+        .unwrap();
+    }
+    assert_eq!(
+        db.ai_memory_also_from("shared").await.unwrap(),
+        vec!["claude-code", "codex", "person"]
+    );
+    // A point no other tool's note matched lists no sources at all.
+    assert!(db.ai_memory_also_from("other").await.unwrap().is_empty());
+    // A tool whose own note matches its own point is not a second source.
+    db.upsert_documents(vec![wenlan_core::sources::RawDocument {
+        source: "memory".into(),
+        source_id: "alone".into(),
+        content: "Another sufficiently long stored memory about the project.".into(),
+        source_agent: Some("codex-memory".into()),
+        ..Default::default()
+    }])
+    .await
+    .unwrap();
+    db.set_ai_memory_decided(
+        "codex\tproject\tfour",
+        "memory.md",
+        &Decided::Same { id: "alone".into() },
+    )
+    .await
+    .unwrap();
+    assert!(db.ai_memory_also_from("alone").await.unwrap().is_empty());
+    // With no known author, the one tool whose note matched is still shown.
+    db.upsert_documents(vec![wenlan_core::sources::RawDocument {
+        source: "memory".into(),
+        source_id: "unsigned".into(),
+        content: "A third sufficiently long stored memory about the project.".into(),
+        ..Default::default()
+    }])
+    .await
+    .unwrap();
+    db.set_ai_memory_decided(
+        "codex\tproject\tfive",
+        "memory.md",
+        &Decided::Same {
+            id: "unsigned".into(),
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        db.ai_memory_also_from("unsigned").await.unwrap(),
+        vec!["codex"]
+    );
+}
+
+#[tokio::test]
+async fn empty_old_ledger_upgrades_and_unknown_folder_is_uncategorized() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let db = MemoryDB::new(dir.path(), Arc::new(NoopEmitter))
+        .await
+        .unwrap();
+    db.record_ai_memory_import(&AiMemoryImport {
+        at: 42,
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    let writer = keep(&db);
+    let mut item = memory("Lore has a durable lesson about checking licenses.");
+    item.cwd = Some(dir.path().join("unknown"));
+    let record = follow(
+        &db,
+        Some(Judge::new(false).as_ref()),
+        &writer,
+        seen(vec![item]),
+    )
+    .await
+    .unwrap();
+    assert_eq!(record.version, 2);
+    assert!(matches!(
+        writer.2.lock().unwrap()[0].space,
+        WriteSpaceTarget::Uncategorized
+    ));
+}
+
+#[tokio::test]
+async fn mapped_folder_matches_only_in_its_space_and_detail_reports_sources() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let db = Arc::new(
+        MemoryDB::new(dir.path(), Arc::new(NoopEmitter))
+            .await
+            .unwrap(),
+    );
+    db.create_space("orchard", None, false).await.unwrap();
+    let cwd = dir.path().join("project");
+    std::fs::create_dir_all(&cwd).unwrap();
+    let mapping = dir.path().join("spaces.toml");
+    std::fs::write(
+        &mapping,
+        format!(
+            "[[mapping]]\nprefix = {:?}\nspace = \"orchard\"\n",
+            cwd.to_string_lossy()
+        ),
+    )
+    .unwrap();
+    let facts = wenlan_core::db::derived_space::SpaceFacts::read(
+        &dir.path().join("sharing.json"),
+        &dir.path().join("bindings.json"),
+        Some(&mapping),
+        Some(dir.path()),
+    );
+    db.upsert_documents(vec![wenlan_core::sources::RawDocument {
+        source: "memory".into(),
+        source_id: "existing".into(),
+        title: "Releases".into(),
+        content: "Releases go out only through the merge queue.".into(),
+        source_agent: Some("person".into()),
+        space: Some("orchard".into()),
+        ..Default::default()
+    }])
+    .await
+    .unwrap();
+    on(&db).await;
+    let mut item = memory("Releases only go out through the merge queue, never by hand.");
+    item.cwd = Some(cwd.clone());
+    let key = gates::memory_key(&item);
+    let mut new_item = memory("Lore requires checking licenses before borrowing outside code.");
+    new_item.cwd = Some(cwd);
+    let writer = keep(&db);
+    let model = Judge::new(false);
+    let pass = follow_with_facts(
+        &db,
+        Some(model.as_ref()),
+        &writer,
+        seen(vec![item, new_item]),
+        &facts,
+    )
+    .await
+    .unwrap();
+    assert_eq!(pass.counts.already, 1);
+    assert_eq!(pass.counts.added, 1);
+    assert_eq!(
+        writer.2.lock().unwrap()[0].space,
+        WriteSpaceTarget::Named("orchard".into())
+    );
+    assert!(db
+        .ai_memory_ledger()
+        .await
+        .unwrap()
+        .iter()
+        .any(|row| row.key == key
+            && matches!(&row.decided, Decided::Same { id } if id == "existing")));
+
+    let state = crate::state::ServerState {
+        db: Some(db),
+        ..Default::default()
+    };
+    let state = Arc::new(tokio::sync::RwLock::new(state));
+    let axum::Json(response) = crate::memory_detail_routes::handle_get_memory_detail(
+        axum::extract::State(state),
+        crate::space_header::SpaceHeader(Some("orchard".into())),
+        axum::extract::Path("existing".into()),
+    )
+    .await
+    .unwrap();
+    assert_eq!(response.also_from, vec!["claude-code", "person"]);
+    let json = serde_json::to_value(response).unwrap();
+    assert_eq!(
+        json["also_from"],
+        serde_json::json!(["claude-code", "person"])
+    );
+}
+
+#[tokio::test]
+async fn run_route_reports_old_ledger_before_starting_background_work() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Arc::new(
+        MemoryDB::new(dir.path(), Arc::new(NoopEmitter))
+            .await
+            .unwrap(),
+    );
+    let old = AiMemoryImport {
+        at: 42,
+        ..Default::default()
+    };
+    db.record_ai_memory_import(&old).await.unwrap();
+    db.set_ai_memory_decided("codex\t\told", "old.md", &Decided::Already)
+        .await
+        .unwrap();
+    let before = db.ai_memory_ledger().await.unwrap();
+    let state = crate::state::ServerState {
+        db: Some(db.clone()),
+        ..Default::default()
+    };
+    let state = Arc::new(tokio::sync::RwLock::new(state));
+    let mut headers = axum::http::HeaderMap::new();
+    headers.insert(
+        wenlan_types::requests::CALLER_HEADER,
+        wenlan_types::requests::PERSON_CALLER_VALUE.parse().unwrap(),
+    );
+    // The status says so too, since the hourly pass fails out of sight.
+    let status = handle_status(axum::extract::State(state.clone()))
+        .await
+        .unwrap();
+    assert!(status
+        .problem
+        .as_deref()
+        .is_some_and(|p| p.contains("older Wenlan")));
+    let result = handle_run(axum::extract::State(state), headers).await;
+    assert!(
+        matches!(result, Err(crate::error::ServerError::ValidationError(message)) if message.contains("older Wenlan"))
+    );
+    assert_eq!(db.ai_memory_import().await.unwrap(), Some(old));
+    assert_eq!(db.ai_memory_ledger().await.unwrap(), before);
+}
+
+#[tokio::test]
+async fn facts_split_from_one_list_with_a_long_intro_are_not_repeats_of_each_other() {
+    let intro = "Before tagging any release of the desktop app and the background service, check each of these, in this order, because the signed build and the notes are both made from whatever is on main at that moment:";
+    let raw = format!(
+        "---\ndescription: Release checklist the team agreed on after the November rollback\n---\n{intro}\n- Run the whole release check on main first.\n- Write the notes from the merged changes only.\n- Wait for the signed build to finish before tagging.\n"
+    );
+    let facts = gates::topic_memories(&raw);
+    assert_eq!(facts.len(), 3);
+    let dir = tempfile::tempdir().unwrap();
+    let db = MemoryDB::new(dir.path(), Arc::new(NoopEmitter))
+        .await
+        .unwrap();
+    // Stored one by one, none reads to the store as one already held.
+    for (n, fact) in facts.iter().enumerate() {
+        assert!(!db.has_memory_content(fact).await.unwrap(), "fact {n}");
+        db.upsert_documents(vec![wenlan_core::sources::RawDocument {
+            source: "memory".into(),
+            source_id: format!("aimem_{n}"),
+            title: fact.lines().next().unwrap_or_default().into(),
+            content: fact.clone(),
+            last_modified: chrono::Utc::now().timestamp(),
+            ..Default::default()
+        }])
+        .await
+        .unwrap();
+        assert!(
+            db.has_memory_content(fact).await.unwrap(),
+            "fact {n} stored"
+        );
+    }
+    // Each title is the fact's own first line, never the shared intro.
+    let titles: std::collections::HashSet<_> =
+        facts.iter().map(|f| f.lines().next().unwrap()).collect();
+    assert_eq!(titles.len(), 3);
+}
+
+#[tokio::test]
+async fn a_project_whose_conversations_name_two_folders_is_never_guessed_into_a_space() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let db = Arc::new(
+        MemoryDB::new(dir.path(), Arc::new(NoopEmitter))
+            .await
+            .unwrap(),
+    );
+    db.create_space("orchard", None, false).await.unwrap();
+    let cwd = dir.path().join("project");
+    std::fs::create_dir_all(&cwd).unwrap();
+    let mapping = dir.path().join("spaces.toml");
+    std::fs::write(
+        &mapping,
+        format!(
+            "[[mapping]]\nprefix = {:?}\nspace = \"orchard\"\n",
+            cwd.to_string_lossy()
+        ),
+    )
+    .unwrap();
+    let facts = wenlan_core::db::derived_space::SpaceFacts::read(
+        &dir.path().join("sharing.json"),
+        &dir.path().join("bindings.json"),
+        Some(&mapping),
+        Some(dir.path()),
+    );
+    on(&db).await;
+    let project: String = cwd
+        .to_string_lossy()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect();
+    let project = dir.path().join("claude-projects").join(project);
+    // No conversation left: the one folder set up for it stands in.
+    let mut known = memory("Lore: the orchard build runs its checks before every push.");
+    known.project_dir = Some(project.clone());
+    // Conversations name two folders: which one is unknown, so no Space.
+    let mut unclear = memory("Lore: the scratch copy keeps its own key and never the real one.");
+    unclear.project_dir = Some(project);
+    unclear.cwd_unclear = true;
+    let writer = keep(&db);
+    let model = Judge::new(false);
+    follow_with_facts(
+        &db,
+        Some(model.as_ref()),
+        &writer,
+        seen(vec![known, unclear]),
+        &facts,
+    )
+    .await
+    .unwrap();
+    let written = writer.2.lock().unwrap();
+    let space_of = |words: &str| {
+        written
+            .iter()
+            .find(|r| r.content.contains(words))
+            .map(|r| r.space.clone())
+            .unwrap()
+    };
+    assert_eq!(
+        space_of("orchard build"),
+        WriteSpaceTarget::Named("orchard".into())
+    );
+    assert_eq!(space_of("scratch copy"), WriteSpaceTarget::Uncategorized);
+}
+
+#[tokio::test]
+async fn served_before_note_is_echo_only_for_same_tool() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    for (served_tool, at, echo) in [
+        ("codex", 100, true), // served .100, saved .900 in the same second
+        ("codex", 899, true),
+        ("codex", 1100, false),
+        ("claude-code", 100, false),
+        ("unknown", 100, false),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let db = db_with_a_point(dir.path()).await;
+        on(&db).await;
+        db.record_served(&["mem_release".into()], served_tool, None, at)
+            .await
+            .unwrap();
+        let mut item = memory("Releases only go out through the merge queue, never by hand.");
+        item.tool = MemoryTool::Codex;
+        item.modified = Some(900);
+        let key = gates::memory_key(&item);
+        follow(
+            &db,
+            Some(Judge::new(false).as_ref()),
+            &keep(&db),
+            seen(vec![item]),
+        )
+        .await
+        .unwrap();
+        let row = db
+            .ai_memory_ledger()
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|r| r.key == key)
+            .unwrap();
+        assert_eq!(matches!(row.decided, Decided::Echo { .. }), echo);
+        assert_eq!(
+            db.ai_memory_also_from("mem_release")
+                .await
+                .unwrap()
+                .iter()
+                .any(|t| t == "codex"),
+            !echo
+        );
+    }
+}
+
+#[tokio::test]
+async fn held_point_is_hidden_but_detail_survives_and_undo_releases() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let db = db_with_a_point(dir.path()).await;
+    on(&db).await;
+    db.hold_memory(
+        "mem_release",
+        "Codex remembers it differently: releases are manual",
+        100,
+    )
+    .await
+    .unwrap();
+    db.set_ai_memory_decided(
+        "codex\t\thold",
+        "note.md",
+        &Decided::Conflict {
+            held: Some("mem_release".into()),
+        },
+    )
+    .await
+    .unwrap();
+    let detail = db.get_memory_detail("mem_release").await.unwrap().unwrap();
+    assert!(detail.on_hold.is_some());
+    assert!(!db.memory_stands("mem_release").await.unwrap());
+    let listed = db
+        .list_filtered_confirmed_scoped(Some("memory"), None, &ReadScope::Global, None, 50)
+        .await
+        .unwrap();
+    assert!(listed
+        .iter()
+        .any(|row| row.source_id == "mem_release" && row.on_hold.is_some()));
+    assert!(db
+        .list_memories_scoped(&ReadScope::Global, None, None, None, 50)
+        .await
+        .unwrap()
+        .iter()
+        .any(|row| row.source_id == "mem_release" && row.on_hold.is_some()));
+    assert!(db
+        .search_memory(
+            "releases",
+            50,
+            None,
+            &ReadScope::Global,
+            None,
+            None,
+            None,
+            None
+        )
+        .await
+        .unwrap()
+        .is_empty());
+    db.undo_ai_memory_import().await.unwrap();
+    assert!(db
+        .get_memory_detail("mem_release")
+        .await
+        .unwrap()
+        .unwrap()
+        .on_hold
+        .is_none());
+}
+
+#[tokio::test]
+async fn conflict_holds_only_named_point_and_gone_does_not_release_it() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let db = db_with_a_point(dir.path()).await;
+    on(&db).await;
+    let item = memory("A manual release is the only way to ship updates.");
+    let key = gates::memory_key(&item);
+    let kept = Kept {
+        fresh: Fresh {
+            key: key.clone(),
+            memory: item,
+        },
+        personal: true,
+        space: None,
+        candidates: vec![Candidate {
+            kind: CandidateKind::Point,
+            id: "mem_release".into(),
+            title: "Releases".into(),
+            text: "Releases go out only through the merge queue.".into(),
+        }],
+    };
+    decide_and_write(
+        &db,
+        Judge::new(false).as_ref(),
+        &keep(&db),
+        vec![kept],
+        &mut ImportCounts::default(),
+    )
+    .await
+    .unwrap();
+    let row = db
+        .ai_memory_ledger()
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|r| r.key == key)
+        .unwrap();
+    assert!(matches!(&row.decided, Decided::Conflict { held: Some(_) }));
+    db.set_ai_memory_gone(&row, true).await.unwrap();
+    assert!(db
+        .get_memory_detail("mem_release")
+        .await
+        .unwrap()
+        .unwrap()
+        .on_hold
+        .is_some());
+}
+
+#[tokio::test]
+async fn recall_records_returned_points_for_session() {
+    use tower::ServiceExt;
+    let dir = tempfile::tempdir().unwrap();
+    let db = Arc::new(db_with_a_point(dir.path()).await);
+    let state = Arc::new(tokio::sync::RwLock::new(crate::state::ServerState {
+        db: Some(db.clone()),
+        ..Default::default()
+    }));
+    let app = crate::router::build_router(state);
+    let request = axum::http::Request::builder()
+        .method("POST")
+        .uri("/api/memory/search")
+        .header("content-type", "application/json")
+        .header("x-wenlan-session", "codex:abc")
+        .body(axum::body::Body::from(
+            r#"{"query":"releases merge queue"}"#,
+        ))
+        .unwrap();
+    let response = app.oneshot(request).await.unwrap();
+    assert_eq!(response.status(), axum::http::StatusCode::OK);
+    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert!(value["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|r| r["source_id"] == "mem_release"));
+    assert!(db
+        .served_before(
+            "mem_release",
+            "codex",
+            chrono::Utc::now().timestamp_millis() + 1
+        )
+        .await
+        .unwrap());
+}
+
+#[tokio::test]
+async fn recall_probe_does_not_record_served_points() {
+    use tower::ServiceExt;
+    let dir = tempfile::tempdir().unwrap();
+    let db = Arc::new(db_with_a_point(dir.path()).await);
+    let state = Arc::new(tokio::sync::RwLock::new(crate::state::ServerState {
+        db: Some(db.clone()),
+        ..Default::default()
+    }));
+    let request = axum::http::Request::builder()
+        .method("POST")
+        .uri("/api/memory/search")
+        .header("content-type", "application/json")
+        .header("x-wenlan-session", "codex:abc")
+        .header("x-wenlan-recall-probe", "1")
+        .body(axum::body::Body::from(
+            r#"{"query":"releases merge queue"}"#,
+        ))
+        .unwrap();
+    assert_eq!(
+        crate::router::build_router(state)
+            .oneshot(request)
+            .await
+            .unwrap()
+            .status(),
+        axum::http::StatusCode::OK
+    );
+    assert!(!db
+        .served_before(
+            "mem_release",
+            "codex",
+            chrono::Utc::now().timestamp_millis() + 1
+        )
+        .await
+        .unwrap());
+}
+
+#[tokio::test]
+async fn served_session_body_wins_over_header() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = db_with_a_point(dir.path()).await;
+    let mut headers = axum::http::HeaderMap::new();
+    headers.insert("x-wenlan-session", "codex:header".parse().unwrap());
+    crate::memory_routes::record_served_points(
+        &db,
+        &headers,
+        Some("claude-code:body"),
+        &["mem_release".into()],
+    )
+    .await;
+    let now = chrono::Utc::now().timestamp_millis() + 1;
+    assert!(db
+        .served_before("mem_release", "claude-code", now)
+        .await
+        .unwrap());
+    assert!(!db.served_before("mem_release", "codex", now).await.unwrap());
+}
+
+#[tokio::test]
+async fn confirm_and_supersede_clear_holds_and_a_restored_point_stays_held() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Arc::new(db_with_a_point(dir.path()).await);
+    let state = Arc::new(tokio::sync::RwLock::new(crate::state::ServerState {
+        db: Some(db.clone()),
+        ..Default::default()
+    }));
+    db.hold_memory("mem_release", "Codex remembers it differently: manual", 100)
+        .await
+        .unwrap();
+    let refused = crate::memory_routes::handle_confirm_memory(
+        axum::extract::State(state.clone()),
+        axum::http::HeaderMap::new(),
+        axum::extract::Path("mem_release".into()),
+        None,
+    )
+    .await;
+    assert!(
+        matches!(refused, Err(crate::error::ServerError::Structured { status, .. }) if status == axum::http::StatusCode::FORBIDDEN)
+    );
+    assert!(db
+        .get_memory_detail("mem_release")
+        .await
+        .unwrap()
+        .unwrap()
+        .on_hold
+        .is_some());
+    let mut person = axum::http::HeaderMap::new();
+    person.insert(
+        wenlan_types::requests::CALLER_HEADER,
+        wenlan_types::requests::PERSON_CALLER_VALUE.parse().unwrap(),
+    );
+    let _ = crate::memory_routes::handle_confirm_memory(
+        axum::extract::State(state),
+        person,
+        axum::extract::Path("mem_release".into()),
+        None,
+    )
+    .await
+    .unwrap();
+    assert!(db
+        .get_memory_detail("mem_release")
+        .await
+        .unwrap()
+        .unwrap()
+        .on_hold
+        .is_none());
+    db.hold_memory("mem_release", "Codex remembers it differently: manual", 100)
+        .await
+        .unwrap();
+    db.forget_memory("mem_release", "person", "test")
+        .await
+        .unwrap();
+    db.restore_forgotten_memory("mem_release", "person")
+        .await
+        .unwrap();
+    // Forgetting is not deciding: an Undo brings the point back still held.
+    assert!(db
+        .get_memory_detail("mem_release")
+        .await
+        .unwrap()
+        .unwrap()
+        .on_hold
+        .is_some());
+    db.hold_memory("mem_release", "Codex remembers it differently: manual", 100)
+        .await
+        .unwrap();
+    db.upsert_documents(vec![wenlan_core::sources::RawDocument {
+        source: "memory".into(),
+        source_id: "replacement".into(),
+        title: "Release".into(),
+        content: "Use the release queue for every shipment.".into(),
+        supersedes: Some("mem_release".into()),
+        ..Default::default()
+    }])
+    .await
+    .unwrap();
+    assert!(db
+        .get_memory_detail("mem_release")
+        .await
+        .unwrap()
+        .unwrap()
+        .on_hold
+        .is_none());
+}
+
+#[tokio::test]
+async fn conflict_with_page_does_not_hold_point() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = db_with_a_point(dir.path()).await;
+    let item = memory("A manual release is the only way to ship updates.");
+    let kept = Kept {
+        fresh: Fresh {
+            key: gates::memory_key(&item),
+            memory: item,
+        },
+        personal: true,
+        space: None,
+        candidates: vec![Candidate {
+            kind: CandidateKind::Page,
+            id: "page".into(),
+            title: "Releases".into(),
+            text: "Use a queue".into(),
+        }],
+    };
+    decide_and_write(
+        &db,
+        Judge::new(false).as_ref(),
+        &keep(&db),
+        vec![kept],
+        &mut ImportCounts::default(),
+    )
+    .await
+    .unwrap();
+    assert!(db
+        .get_memory_detail("mem_release")
+        .await
+        .unwrap()
+        .unwrap()
+        .on_hold
+        .is_none());
+    assert!(matches!(
+        &db.ai_memory_ledger().await.unwrap()[0].decided,
+        Decided::Conflict { held: None }
+    ));
+}
+
+#[tokio::test]
+async fn ready_brief_records_returned_related_points_for_session() {
+    use tower::ServiceExt;
+    let dir = tempfile::tempdir().unwrap();
+    let db = Arc::new(db_with_a_point(dir.path()).await);
+    db.create_space("orchard", None, false).await.unwrap();
+    db.upsert_documents(vec![wenlan_core::sources::RawDocument {
+        source: "memory".into(),
+        source_id: "orchard_release".into(),
+        title: "Releases".into(),
+        content: "Releases go out only through the merge queue.".into(),
+        space: Some("orchard".into()),
+        ..Default::default()
+    }])
+    .await
+    .unwrap();
+    db.apply_brief_update(&wenlan_types::BriefUpdateRequest {
+        space: "orchard".into(),
+        caller_id: "test".into(),
+        operation_id: "test".into(),
+        summary: None,
+        mutations: vec![wenlan_types::BriefMutation::Add {
+            text: "Ship the next release".into(),
+            details: None,
+            state: wenlan_types::BriefItemState::Active,
+            added_at: None,
+            gate: None,
+        }],
+    })
+    .await
+    .unwrap();
+    let state = Arc::new(tokio::sync::RwLock::new(crate::state::ServerState {
+        db: Some(db.clone()),
+        ..Default::default()
+    }));
+    let request = axum::http::Request::builder()
+        .method("POST")
+        .uri("/api/brief")
+        .header("content-type", "application/json")
+        .header("x-wenlan-session", "codex:abc")
+        .body(axum::body::Body::from(
+            r#"{"space":"orchard","topic":"releases merge queue"}"#,
+        ))
+        .unwrap();
+    let response = crate::router::build_router(state.clone())
+        .oneshot(request)
+        .await
+        .unwrap();
+    assert_eq!(response.status(), axum::http::StatusCode::OK);
+    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert!(value["related_context"]["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|r| r["source_id"] == "orchard_release"));
+    assert!(db
+        .served_before(
+            "orchard_release",
+            "codex",
+            chrono::Utc::now().timestamp_millis() + 1
+        )
+        .await
+        .unwrap());
+    db.hold_memory("orchard_release", "contradicted", 100)
+        .await
+        .unwrap();
+    let request = axum::http::Request::builder()
+        .method("POST")
+        .uri("/api/brief")
+        .header("content-type", "application/json")
+        .body(axum::body::Body::from(
+            r#"{"space":"orchard","topic":"releases merge queue"}"#,
+        ))
+        .unwrap();
+    let response = crate::router::build_router(state.clone())
+        .oneshot(request)
+        .await
+        .unwrap();
+    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert!(!value["related_context"]["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|r| r["source_id"] == "orchard_release"));
+    let request = axum::http::Request::builder()
+        .method("POST")
+        .uri("/api/search")
+        .header("content-type", "application/json")
+        .body(axum::body::Body::from(
+            r#"{"query":"releases merge queue","source_filter":"memory","space":"orchard"}"#,
+        ))
+        .unwrap();
+    let response = crate::router::build_router(state)
+        .oneshot(request)
+        .await
+        .unwrap();
+    assert_eq!(response.status(), axum::http::StatusCode::OK);
+    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert!(!value["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|r| r["source_id"] == "orchard_release"));
+}
+
+#[tokio::test]
+async fn conflict_with_document_finishes_and_records_no_hold() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let db = MemoryDB::new(dir.path(), Arc::new(NoopEmitter))
+        .await
+        .unwrap();
+    db.upsert_documents(vec![wenlan_core::sources::RawDocument {
+        source: "local_files".into(),
+        source_id: "doc_release".into(),
+        title: "Release".into(),
+        content: "A manual release is the only way to ship updates.".into(),
+        last_modified: chrono::Utc::now().timestamp(),
+        ..Default::default()
+    }])
+    .await
+    .unwrap();
+    on(&db).await;
+    let item = memory("A manual release is the only way to ship updates.");
+    let key = gates::memory_key(&item);
+    let judge = Judge::new(false);
+    follow(&db, Some(judge.as_ref()), &keep(&db), seen(vec![item]))
+        .await
+        .unwrap();
+    {
+        let prompts = judge.prompts.lock().unwrap();
+        let prompt = &prompts
+            .iter()
+            .find(|(label, _)| label == "ai_memory_match")
+            .unwrap()
+            .1;
+        assert!(prompt.contains("M0K0 (document) Release:"), "{prompt}");
+        assert_eq!(
+            prompt
+                .lines()
+                .filter(|line| line.trim_start().starts_with("M0K"))
+                .count(),
+            1,
+            "{prompt}"
+        );
+    }
+    let row = db
+        .ai_memory_ledger()
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|r| r.key == key)
+        .unwrap();
+    assert!(matches!(row.decided, Decided::Conflict { held: None }));
+    assert!(db
+        .get_memory_detail("doc_release")
+        .await
+        .unwrap()
+        .unwrap()
+        .on_hold
+        .is_none());
+}
+
+#[tokio::test]
+async fn conflict_with_gone_point_records_no_hold() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let db = MemoryDB::new(dir.path(), Arc::new(NoopEmitter))
+        .await
+        .unwrap();
+    let item = memory("A manual release is the only way to ship updates.");
+    let key = gates::memory_key(&item);
+    let kept = Kept {
+        fresh: Fresh {
+            key: key.clone(),
+            memory: item,
+        },
+        personal: true,
+        space: None,
+        candidates: vec![Candidate {
+            kind: CandidateKind::Point,
+            id: "gone".into(),
+            title: "Release".into(),
+            text: "Release".into(),
+        }],
+    };
+    decide_and_write(
+        &db,
+        Judge::new(false).as_ref(),
+        &keep(&db),
+        vec![kept],
+        &mut ImportCounts::default(),
+    )
+    .await
+    .unwrap();
+    let row = db
+        .ai_memory_ledger()
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|r| r.key == key)
+        .unwrap();
+    assert!(matches!(row.decided, Decided::Conflict { held: None }));
+}
+
+#[tokio::test]
+async fn conflict_with_forgotten_point_records_no_hold() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let db = db_with_a_point(dir.path()).await;
+    db.forget_memory("mem_release", "person", "forgotten")
+        .await
+        .unwrap();
+    let item = memory("A manual release is the only way to ship updates.");
+    let key = gates::memory_key(&item);
+    let kept = Kept {
+        fresh: Fresh {
+            key: key.clone(),
+            memory: item,
+        },
+        personal: true,
+        space: None,
+        candidates: vec![Candidate {
+            kind: CandidateKind::Point,
+            id: "mem_release".into(),
+            title: "Release".into(),
+            text: "Release".into(),
+        }],
+    };
+    decide_and_write(
+        &db,
+        Judge::new(false).as_ref(),
+        &keep(&db),
+        vec![kept],
+        &mut ImportCounts::default(),
+    )
+    .await
+    .unwrap();
+    let row = db
+        .ai_memory_ledger()
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|r| r.key == key)
+        .unwrap();
+    assert!(matches!(row.decided, Decided::Conflict { held: None }));
+    assert!(db
+        .get_memory_detail("mem_release")
+        .await
+        .unwrap()
+        .unwrap()
+        .on_hold
+        .is_none());
+}
+
+#[tokio::test]
+async fn conflict_with_replaced_point_records_no_hold() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let db = db_with_a_point(dir.path()).await;
+    db.upsert_documents(vec![wenlan_core::sources::RawDocument {
+        source: "memory".into(),
+        source_id: "replacement".into(),
+        title: "New release".into(),
+        content: "Releases are manual.".into(),
+        last_modified: chrono::Utc::now().timestamp(),
+        supersedes: Some("mem_release".into()),
+        supersede_mode: "hide".into(),
+        ..Default::default()
+    }])
+    .await
+    .unwrap();
+    let item = memory("A manual release is the only way to ship updates.");
+    let key = gates::memory_key(&item);
+    let kept = Kept {
+        fresh: Fresh {
+            key: key.clone(),
+            memory: item,
+        },
+        personal: true,
+        space: None,
+        candidates: vec![Candidate {
+            kind: CandidateKind::Point,
+            id: "mem_release".into(),
+            title: "Release".into(),
+            text: "Release".into(),
+        }],
+    };
+    decide_and_write(
+        &db,
+        Judge::new(false).as_ref(),
+        &keep(&db),
+        vec![kept],
+        &mut ImportCounts::default(),
+    )
+    .await
+    .unwrap();
+    let row = db
+        .ai_memory_ledger()
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|r| r.key == key)
+        .unwrap();
+    assert!(matches!(row.decided, Decided::Conflict { held: None }));
+    assert!(db
+        .get_memory_detail("mem_release")
+        .await
+        .unwrap()
+        .unwrap()
+        .on_hold
+        .is_none());
+}
+
+#[tokio::test]
+async fn cross_space_replacement_does_not_block_conflict_hold() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let db = db_with_a_point(dir.path()).await;
+    db.upsert_documents(vec![wenlan_core::sources::RawDocument {
+        source: "memory".into(),
+        source_id: "other_space_replacement".into(),
+        title: "Other release".into(),
+        content: "Releases are manual.".into(),
+        last_modified: chrono::Utc::now().timestamp(),
+        space: Some("other-space".into()),
+        supersedes: Some("mem_release".into()),
+        supersede_mode: "hide".into(),
+        ..Default::default()
+    }])
+    .await
+    .unwrap();
+    let item = memory("A manual release is the only way to ship updates.");
+    let key = gates::memory_key(&item);
+    let kept = Kept {
+        fresh: Fresh {
+            key: key.clone(),
+            memory: item,
+        },
+        personal: true,
+        space: None,
+        candidates: vec![Candidate {
+            kind: CandidateKind::Point,
+            id: "mem_release".into(),
+            title: "Release".into(),
+            text: "Release".into(),
+        }],
+    };
+    decide_and_write(
+        &db,
+        Judge::new(false).as_ref(),
+        &keep(&db),
+        vec![kept],
+        &mut ImportCounts::default(),
+    )
+    .await
+    .unwrap();
+    let row = db
+        .ai_memory_ledger()
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|r| r.key == key)
+        .unwrap();
+    assert!(matches!(row.decided, Decided::Conflict { held: Some(ref id) } if id == "mem_release"));
+    assert!(db
+        .get_memory_detail("mem_release")
+        .await
+        .unwrap()
+        .unwrap()
+        .on_hold
+        .is_some());
+}
+
+#[tokio::test]
+async fn conflict_with_a_preference_the_person_confirmed_records_no_hold() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let db = db_with_a_point(dir.path()).await;
+    db.upsert_documents(vec![wenlan_core::sources::RawDocument {
+        source: "memory".into(),
+        source_id: "mem_pref".into(),
+        title: "Releases".into(),
+        content: "I want releases to go out only through the merge queue.".into(),
+        last_modified: chrono::Utc::now().timestamp(),
+        memory_type: Some("preference".into()),
+        source_agent: Some("person".into()),
+        ..Default::default()
+    }])
+    .await
+    .unwrap();
+    db.set_stability("mem_pref", "confirmed").await.unwrap();
+    let item = memory("A manual release is the only way to ship updates.");
+    let key = gates::memory_key(&item);
+    let kept = Kept {
+        fresh: Fresh {
+            key: key.clone(),
+            memory: item,
+        },
+        personal: true,
+        space: None,
+        candidates: vec![Candidate {
+            kind: CandidateKind::Point,
+            id: "mem_pref".into(),
+            title: "Release".into(),
+            text: "Release".into(),
+        }],
+    };
+    decide_and_write(
+        &db,
+        Judge::new(false).as_ref(),
+        &keep(&db),
+        vec![kept],
+        &mut ImportCounts::default(),
+    )
+    .await
+    .unwrap();
+    let row = db
+        .ai_memory_ledger()
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|r| r.key == key)
+        .unwrap();
+    // The person's own yes stands over a tool's note: only the conflict is kept.
+    assert!(matches!(row.decided, Decided::Conflict { held: None }));
+    assert!(db
+        .get_memory_detail("mem_pref")
+        .await
+        .unwrap()
+        .unwrap()
+        .on_hold
+        .is_none());
+}
+
+#[tokio::test]
+async fn undoing_following_keeps_a_forgotten_held_point_restorable() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let db = db_with_a_point(dir.path()).await;
+    on(&db).await;
+    db.hold_memory("mem_release", "Codex remembers it differently", 100)
+        .await
+        .unwrap();
+    db.set_ai_memory_decided(
+        "codex\t\thold",
+        "note.md",
+        &Decided::Conflict {
+            held: Some("mem_release".into()),
+        },
+    )
+    .await
+    .unwrap();
+    db.forget_memory("mem_release", "person", "test")
+        .await
+        .unwrap();
+    db.undo_ai_memory_import().await.unwrap();
+    assert!(db
+        .restore_forgotten_memory("mem_release", "person")
+        .await
+        .unwrap());
+    assert!(db
+        .get_memory_detail("mem_release")
+        .await
+        .unwrap()
+        .unwrap()
+        .on_hold
+        .is_none());
+}
+
+#[tokio::test]
+async fn the_persons_own_correction_settles_a_hold_and_a_tools_does_not() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Arc::new(db_with_a_point(dir.path()).await);
+    let state = Arc::new(tokio::sync::RwLock::new(crate::state::ServerState {
+        db: Some(db.clone()),
+        ..Default::default()
+    }));
+    db.hold_memory("mem_release", "Codex remembers it differently", 100)
+        .await
+        .unwrap();
+    let held = || async {
+        db.get_memory_detail("mem_release")
+            .await
+            .unwrap()
+            .unwrap()
+            .on_hold
+            .is_some()
+    };
+    let edit = |text: &str| wenlan_types::requests::UpdateMemoryRequest {
+        content: Some(text.into()),
+        expected_content: None,
+        space: None,
+        confirmed: None,
+        memory_type: None,
+    };
+    let mut tool = axum::http::HeaderMap::new();
+    tool.insert("x-agent-name", "codex".parse().unwrap());
+    let _edited = crate::memory_routes::handle_update_memory(
+        axum::extract::State(state.clone()),
+        tool,
+        axum::extract::Path("mem_release".into()),
+        axum::Json(edit("Releases are manual now.")),
+    )
+    .await
+    .unwrap();
+    assert!(held().await, "a tool's edit never settles a hold");
+    let mut person = axum::http::HeaderMap::new();
+    person.insert(
+        wenlan_types::requests::CALLER_HEADER,
+        wenlan_types::requests::PERSON_CALLER_VALUE.parse().unwrap(),
+    );
+    let _ = crate::memory_routes::handle_update_memory(
+        axum::extract::State(state),
+        person,
+        axum::extract::Path("mem_release".into()),
+        axum::Json(edit(
+            "Releases go out only through the merge queue, never by hand.",
+        )),
+    )
+    .await
+    .unwrap();
+    assert!(!held().await);
+}
+
+#[tokio::test]
+async fn a_confirmed_memory_with_no_type_can_still_be_held() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let db = db_with_a_point(dir.path()).await;
+    db.upsert_documents(vec![wenlan_core::sources::RawDocument {
+        source: "memory".into(),
+        source_id: "mem_plain".into(),
+        title: "Releases".into(),
+        content: "Releases go out only through the merge queue.".into(),
+        last_modified: chrono::Utc::now().timestamp(),
+        memory_type: None,
+        source_agent: Some("codex".into()),
+        ..Default::default()
+    }])
+    .await
+    .unwrap();
+    db.set_stability("mem_plain", "confirmed").await.unwrap();
+    db.hold_ai_memory_conflict(
+        "codex\t\tplain",
+        "note.md",
+        "mem_plain",
+        "Codex remembers it differently",
+        100,
+    )
+    .await
+    .unwrap();
+    assert!(db
+        .get_memory_detail("mem_plain")
+        .await
+        .unwrap()
+        .unwrap()
+        .on_hold
+        .is_some());
 }

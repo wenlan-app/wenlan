@@ -153,8 +153,11 @@ pub struct Config {
     /// "Learn from the week" (UX-SKILL-54): once a week, at night, Wenlan
     /// turns what the person told their tools more than once, and tool
     /// problems and lessons that came back, into rules, and tells them
-    /// after with Undo. Off until the person turns it on.
-    #[serde(default)]
+    /// after with Undo. On by default since its walk on a copy of the
+    /// maintainer's real setup (2026-12-10). Stored as `weekly_rules`: the
+    /// earlier off-by-default key from before that walk is not read, so
+    /// nobody keeps an off they never chose.
+    #[serde(rename = "weekly_rules", default = "default_true")]
     pub weekly_rules_enabled: bool,
     /// Each Space's pages in a folder of its own (`space_folders`). `None`:
     /// not asked yet; `Some(false)`: the person said no.
@@ -241,6 +244,7 @@ impl Config {
                 space: None,
                 queued_files: 0,
                 waiting_files: 0,
+                is_file: false,
             });
         }
         // Clear legacy field so it doesn't re-migrate on next load
@@ -544,6 +548,7 @@ pub(crate) fn new_install_config() -> Config {
     Config {
         background_ai_enabled: Some(false),
         skills_from_library: true,
+        weekly_rules_enabled: true,
         ..Config::default()
     }
 }
@@ -691,6 +696,23 @@ mod tests {
         assert_eq!(invalid.open_in(), None);
     }
 
+    /// UX-SKILL-54: "Learn from the week" is on by default, for a new
+    /// install and for a saved config that never chose; the off written by
+    /// the build before its walk is not read; an off the person chose stays.
+    #[test]
+    fn learn_from_the_week_is_on_unless_the_person_turned_it_off() {
+        assert!(new_install_config().weekly_rules_enabled);
+        let never_chose: Config = serde_json::from_str("{}").unwrap();
+        assert!(never_chose.weekly_rules_enabled);
+        let before_walk: Config =
+            serde_json::from_str(r#"{"weekly_rules_enabled":false}"#).unwrap();
+        assert!(before_walk.weekly_rules_enabled);
+        let chose_off: Config = serde_json::from_str(r#"{"weekly_rules":false}"#).unwrap();
+        assert!(!chose_off.weekly_rules_enabled);
+        let saved = serde_json::to_value(&chose_off).unwrap();
+        assert_eq!(saved["weekly_rules"], false);
+    }
+
     #[test]
     fn new_install_is_off_but_old_config_keeps_legacy_behavior() {
         assert_eq!(new_install_config().background_ai_enabled, Some(false));
@@ -760,6 +782,7 @@ mod tests {
                             space: None,
                             queued_files: 0,
                             waiting_files: 0,
+                            is_file: false,
                         };
                         // Widen the window a racing writer would need.
                         std::thread::sleep(std::time::Duration::from_millis(5));
