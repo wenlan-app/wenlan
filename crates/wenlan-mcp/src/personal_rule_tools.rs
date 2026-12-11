@@ -162,40 +162,8 @@ struct ProposedPlan<'a> {
     warning: Option<String>,
 }
 
-/// How many existing lines the plan's new text drops. An edit sends a layer's
-/// whole text, so a one-line proposal replaces every other line.
-fn removed_line_count(plan: &PersonalRulePlan) -> usize {
-    plan.changes
-        .iter()
-        .map(|change| {
-            let mut kept: std::collections::BTreeMap<&str, usize> = Default::default();
-            for line in change
-                .after
-                .lines()
-                .map(str::trim)
-                .filter(|l| !l.is_empty())
-            {
-                *kept.entry(line).or_default() += 1;
-            }
-            change
-                .before
-                .lines()
-                .map(str::trim)
-                .filter(|line| !line.is_empty())
-                .filter(|line| match kept.get_mut(line) {
-                    Some(count) if *count > 0 => {
-                        *count -= 1;
-                        false
-                    }
-                    _ => true,
-                })
-                .count()
-        })
-        .sum()
-}
-
 fn removed_lines_warning(plan: &PersonalRulePlan) -> Option<String> {
-    let removed = removed_line_count(plan);
+    let removed = plan.removed_line_count();
     (removed > 0).then(|| {
         let lines = if removed == 1 {
             "1 existing line".to_string()
@@ -203,9 +171,8 @@ fn removed_lines_warning(plan: &PersonalRulePlan) -> Option<String> {
             format!("{removed} existing lines")
         };
         format!(
-            "This text would remove {lines}. If you meant to add a rule, send it again as the \
-             whole text from read_personal_rules with your new line added; the person sees every \
-             removed line before they answer."
+            "This text removes {lines} the person had. If you meant to add a rule, send it again \
+             as the whole text from read_personal_rules with your new line added."
         )
     })
 }
@@ -609,12 +576,12 @@ mod tests {
         };
         let one_line = plan("a\nb\nc", "d");
         let warning = removed_lines_warning(&one_line).expect("a warning");
-        assert!(warning.contains("remove 3 existing lines"), "{warning}");
+        assert!(warning.contains("removes 3 existing lines"), "{warning}");
         // Adding a line to the whole text removes nothing.
         assert_eq!(removed_lines_warning(&plan("a\nb", "a\nb\nc")), None);
         assert!(removed_lines_warning(&plan("a\nb", "a"))
             .unwrap()
-            .contains("remove 1 existing line."));
+            .contains("removes 1 existing line the person had."));
     }
 
     #[test]

@@ -1068,6 +1068,7 @@ impl Setup {
                 base_changed: false,
                 base_conflict: false,
                 told: None,
+                applied: false,
             },
             operations,
             next_master,
@@ -1390,6 +1391,7 @@ pub(super) async fn propose(
                         &|name, text| setup.render_member_rule(&session, name, text),
                     )?;
                     plan.told = Some(outcome.told());
+                    plan.applied = matches!(outcome, applied::AiPlanOutcome::Applied { .. });
                 }
                 Ok(plan)
             })
@@ -1658,7 +1660,10 @@ fn apply_and_settle_answered(
 
 /// The person declined a plan that does not move page rules.
 pub(super) fn decline_and_settle(setup: &Setup, plan_id: &str) -> Result<()> {
-    find_plan(setup, plan_id, true)?;
+    let held = find_plan(setup, plan_id, true)?;
+    if held.response.proposer.is_some() && held.pages.is_none() && held.restore.is_none() {
+        setup.remember_declined_ai_plan(&held.response)?;
+    }
     super::web_suggestions::settle(setup, plan_id, WebSuggestionStatus::Declined);
     Ok(())
 }

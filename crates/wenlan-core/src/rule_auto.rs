@@ -51,14 +51,24 @@ pub enum AutoTarget {
     SpaceLines,
     /// A change an AI tool proposed to the person's rules, applied as one
     /// whole new text in every layer it names (UX-SKILL-36, UX-CHAT-19).
-    /// `before` is the rule history version it started from, so Undo puts
-    /// that version back only while nothing else has changed the rules since.
+    /// `layers` keep each layer's text before and after, so Undo puts back
+    /// only those layers, and only while each still reads as the change left it.
     AiRules {
         /// The app or tool's own name; empty when it gave none.
         app: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        before: Option<String>,
+        /// The id of the plan the change was held under (a web suggestion's
+        /// card), so Undo can settle that suggestion's record.
+        card: String,
+        layers: Vec<AiLayerChange>,
     },
+}
+
+/// One layer of the person's rules an AI tool's change rewrote.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AiLayerChange {
+    pub layer: wenlan_types::personal_rules::PersonalRuleLayer,
+    pub before: String,
+    pub after: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

@@ -858,9 +858,13 @@ and wait for evidence that people need them.
   with `wenlan rules review <id> undo`.", the Rules page says "<tool> changed
   your rules" with Undo, and a newer waiting change from the same tool replaces
   an older one. Only what needs the person waits, with the reason in the reply
-  (hidden characters, a change that would replace newer lines, a text the
-  person undid before, a tool's file that needs review first, a restore, an
-  edit to page rules, a team's copies), and then, when that AI tool has its own
+  (a change that takes out the person's lines with nothing in their place, a
+  line with hidden characters, a change that would replace newer lines, a text
+  the person undid or declined before, a tool's file that needs review first,
+  a restore, an edit to page rules, a team's copies); the CLI prints that same
+  line instead of a plan when the change went on, and after the plan when it
+  waits. The Rules page names the tool as the person knows it ("Claude Code"),
+  and then, when that AI tool has its own
   question box, the box asks "Change your rules?" and shows every
   line the change removes and adds, in place under its full heading path,
   the line that introduces its list ("Prod:") and every list item it belongs
@@ -881,6 +885,10 @@ and wait for evidence that people need them.
   spot no single kept line names, or a character the box may not show as
   itself (only letters, digits, plain punctuation and common symbols pass).
   Tests `ux_chat_19_a_proposed_change_is_shown_whole_and_applied_on_the_persons_yes`,
+  `ux_chat_19_a_local_proposal_goes_on_by_itself_and_undo_puts_it_back`,
+  `ux_chat_19_what_needs_the_person_waits_and_says_why`,
+  `ux_chat_19_undo_keeps_a_later_edit_to_another_layer_and_refuses_the_same_layer`,
+  `ux_chat_19_a_change_the_daemon_applied_is_not_asked_about_or_shown_as_waiting`,
   `ux_chat_19_declining_a_proposed_change_leaves_it_waiting`,
   `ux_chat_19_without_the_host_box_a_proposed_change_waits_for_wenlan`,
   `ux_chat_19_the_card_button_never_answers_a_proposed_change`,
@@ -3539,12 +3547,17 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   and the app's reply says in one line "Changed your rules in N tools. The
   person can undo it on the Rules page or with `wenlan rules review <id> undo`."
   The lines are recorded as Wenlan's, never the person's. Undo is the person's
-  alone, puts the rules back as they were while that change is still the
-  latest, and is remembered, so the same text is not put on again. These still
-  wait as a card for the person, and the reply says why: text holding hidden
-  characters, a change that would replace Wenlan's newer lines, a text the
-  person undid before, a tool's rule file that needs review first, and any
-  change while Wenlan listens beyond this computer. A text that looks like a
+  alone, puts back each layer of the rules the change rewrote while that
+  layer still reads as the change left it (a later edit to another layer or
+  tool stays; one to the same layer refuses Undo and says to use the Rules page
+  or `wenlan rules history restore`), and is remembered, so the same text is not
+  put on again; the app's suggestion then reads as declined. These still
+  wait as a card for the person, and the reply says why: a change that takes
+  out lines of the person's with nothing in their place (a one-line text
+  replacing the whole layer), an added line with hidden characters, a change
+  that would replace Wenlan's newer lines, a text the person undid or declined
+  before, a tool's rule file that needs review first, and any change while
+  Wenlan listens beyond this computer. A text that looks like a
   key or password is refused, as is a text the person declined. A skill
   suggestion always waits as a card. The AI never approves a card, and there
   is no approve-all. Approved, a card reaches every connected AI tool and the
@@ -3598,6 +3611,7 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   `ux_skill_36_local_save_skill_keeps_its_fields_and_refuses_web_ones`,
   `ux_skill_36_new_shell_commands_count_as_runnable_code`,
   `ux_skill_36_a_plain_rules_suggestion_goes_on_by_itself_and_undo_puts_it_back`,
+  `ux_skill_36_a_declined_text_stays_refused_while_a_newer_one_waits`,
   `ux_skill_36_a_key_looking_rules_suggestion_is_not_put_on`,
   `ux_skill_36_a_hidden_character_or_replaced_newer_lines_still_wait_for_the_person`,
   `ux_skill_36_a_newer_skill_suggestion_replaces_the_waiting_one`,

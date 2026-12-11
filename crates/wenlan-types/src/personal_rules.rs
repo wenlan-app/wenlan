@@ -261,6 +261,10 @@ pub struct PersonalRulePlan {
     /// that it went on and how to undo it, or why it waits for the person.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub told: Option<String>,
+    /// The change an AI tool proposed already went on (see `told`); nothing
+    /// is left waiting under this plan's id.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub applied: bool,
 }
 
 /// A tool a rule change leaves unchanged until the person reviews it.
@@ -276,6 +280,50 @@ pub struct SkippedTool {
 }
 
 impl PersonalRulePlan {
+    /// How many existing lines the plan's new text drops. An edit sends a
+    /// layer's whole text, so a one-line proposal replaces every other line.
+    /// A line reworded in place counts as one dropped.
+    pub fn removed_line_count(&self) -> usize {
+        self.changes
+            .iter()
+            .map(|change| {
+                let mut kept: std::collections::BTreeMap<&str, usize> = Default::default();
+                for line in change
+                    .after
+                    .lines()
+                    .map(str::trim)
+                    .filter(|line| !line.is_empty())
+                {
+                    *kept.entry(line).or_default() += 1;
+                }
+                change
+                    .before
+                    .lines()
+                    .map(str::trim)
+                    .filter(|line| !line.is_empty())
+                    .filter(|line| match kept.get_mut(line) {
+                        Some(count) if *count > 0 => {
+                            *count -= 1;
+                            false
+                        }
+                        _ => true,
+                    })
+                    .count()
+            })
+            .sum()
+    }
+
+    /// How many lines the plan leaves fewer, layer by layer: lines taken out
+    /// with nothing in their place. Adding a line or rewording one in place
+    /// leaves none fewer.
+    pub fn lines_taken_out(&self) -> usize {
+        let count = |text: &str| text.lines().filter(|line| !line.trim().is_empty()).count();
+        self.changes
+            .iter()
+            .map(|change| count(&change.before).saturating_sub(count(&change.after)))
+            .sum()
+    }
+
     /// The plan "Apply without these" runs, as today's plan shows it: each
     /// tool its "Also does" steps would have reached is skipped, in its
     /// place among the others, with the reason today's plan gives and out of

@@ -9081,7 +9081,7 @@ impl WenlanMcpServer {
         self.read_personal_rules_impl(params).await
     }
     #[tool(
-        description = "Propose one plan for all edits. Name each shared, tool or read_when_needed layer; ask if unspecified. Put long, situational guidance (\"before X, read Y\") in read_when_needed, not the always-loaded rules: `When:` line, optional `Only:` tool ids, blank line, guidance; remove:true deletes. Only the person applies it: yes in this app's question box, or `wenlan rules shared apply <plan-id>`. merge_pages alone previews the page move.",
+        description = "Propose one plan for all edits. Name each shared, tool or read_when_needed layer; ask if unspecified. Put long, situational guidance (\"before X, read Y\") in read_when_needed, not the always-loaded rules: `When:` line, optional `Only:` tool ids, blank line, guidance; remove:true deletes. A plain change goes on at once and the person is told after, with Undo (see the reply's `told`). One that needs the person (it takes lines out, holds hidden characters, replaces newer lines, or they undid it before) waits for their yes in this app's question box, or `wenlan rules shared apply <plan-id>`. merge_pages alone previews the page move.",
         annotations(
             title = "Propose personal rules",
             read_only_hint = false,
@@ -9099,13 +9099,19 @@ impl WenlanMcpServer {
         let mut result = self
             .propose_personal_rules_from(params, &extensions)
             .await?;
-        // A plan changes nothing until the person applies it: in Wenlan, or
-        // in this app's own question box on this computer (UX-CHAT-19).
+        // A plain change went on already (`plan.applied`); any other plan
+        // changes nothing until the person applies it: in Wenlan, or in this
+        // app's own question box on this computer (UX-CHAT-19).
         if let Some(plan) =
             typed_structured::<wenlan_types::personal_rules::PersonalRulePlan>(&result)
         {
-            let answer = self.ask_about_proposed_change(&peer, &plan.id).await;
-            let applied = matches!(answer, Some(Ok(message)) if message == rule_answer_tool::CHANGE_APPLIED
+            let answer = if plan.applied {
+                None
+            } else {
+                self.ask_about_proposed_change(&peer, &plan.id).await
+            };
+            let applied = plan.applied
+                || matches!(answer, Some(Ok(message)) if message == rule_answer_tool::CHANGE_APPLIED
                     || message == rule_answer_tool::CHANGE_APPLIED_TEAM_LEFT);
             if let Some(answer) = answer {
                 let words = match answer {
