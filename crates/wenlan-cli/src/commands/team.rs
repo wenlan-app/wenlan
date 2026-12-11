@@ -578,14 +578,19 @@ async fn role(
     }
     let member = client.team_set_admin(&member.id, admin).await?;
     output(format, quiet, &member, || {
-        // The name as typed undoes it, unless two people share the name.
         let undo = if admin { "member" } else { "admin" };
         if admin {
             println!("{name} is now an admin of {team}.");
         } else {
             println!("{name} is no longer an admin of {team}.");
         }
-        println!("To undo: wenlan team role \"{}\" {undo}", given.trim());
+        // The name as typed when a shell reads it as it is, else the id.
+        let typed = given.trim();
+        let plain = typed
+            .chars()
+            .all(|c| c.is_alphanumeric() || matches!(c, ' ' | '-' | '_' | '.'));
+        let who = if plain { typed } else { member.id.as_str() };
+        println!("To undo: wenlan team role \"{who}\" {undo}");
     })
 }
 

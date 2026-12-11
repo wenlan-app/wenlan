@@ -3410,6 +3410,27 @@ async fn the_owner_manages_people_and_admins_on_the_server_itself() {
     assert!(team::authenticate(&f.state.team_path, &added.key)
         .unwrap()
         .is_some());
+    // A stolen account's credentials end whatever the address: the key comes
+    // without a link.
+    let (_, tool) = team::issue_tool_key(&f.state.team_path, &dee, "Cursor").unwrap();
+    let (status, body) = call(
+        &f.state,
+        Method::POST,
+        &format!("/team/v1/admin/members/{dee}/compromised?url=not-a-url"),
+        Some(&owner_key),
+        vec![],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    let reset: wenlan_types::team::TeamMemberKey = serde_json::from_slice(&body).unwrap();
+    assert!(reset.join_code.is_none());
+    assert!(team::authenticate(&f.state.team_path, &added.key)
+        .unwrap()
+        .is_none());
+    assert!(team::authenticate(&f.state.team_path, &tool)
+        .unwrap()
+        .is_none());
+    let added = reset;
     let (status, body) = call(
         &f.state,
         Method::POST,

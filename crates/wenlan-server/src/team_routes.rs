@@ -435,6 +435,11 @@ pub async fn handle_rename_team(
     Ok(Json(info))
 }
 
+/// The link address when a link can be made with it, else none.
+fn usable_link(url: Option<String>) -> Option<String> {
+    url.filter(|url| check_link(Some(url)).is_ok())
+}
+
 /// A link address given or saved, checked before anything changes: a key
 /// is never rotated for an answer that then cannot carry it.
 fn check_link(url: Option<&str>) -> Result<(), ServerError> {
@@ -482,7 +487,8 @@ pub(crate) const SERVER_TOO_OLD_FOR_ADMINS: &str = "The team server is too old t
 /// The refusal of making someone an admin, or an ordinary member again, to
 /// anyone but the person.
 pub(crate) const ONLY_THE_PERSON_GRANTS_ADMIN: &str = "Only the person can make someone an admin \
-     of the team or take it back. They run: wenlan team role MEMBER admin";
+     of the team or take it back. They run: wenlan team role MEMBER admin (or member to take it \
+     back)";
 
 /// The owner's member management answers only the person using this
 /// computer: checked before anything is read, changed or forwarded to a
@@ -684,7 +690,10 @@ pub async fn handle_compromised(
 ) -> Result<Json<TeamMemberKey>, ServerError> {
     manager_person(&headers)?;
     if let Some(owned) = managed_elsewhere().await? {
-        let path = format!("/members/{}/compromised", encoded(&id));
+        let mut path = format!("/members/{}/compromised", encoded(&id));
+        if let Some(url) = query.url.as_deref().filter(|url| !url.trim().is_empty()) {
+            path.push_str(&format!("?url={}", encoded(url)));
+        }
         return Ok(Json(
             on_server(&owned, reqwest::Method::POST, &path, None).await?,
         ));
@@ -693,7 +702,9 @@ pub async fn handle_compromised(
         Some(url) => Some(url),
         None => link_address().await?,
     };
-    check_link(url.as_deref())?;
+    // A stolen account's credentials end whatever the address: a link that
+    // cannot be made is left out, and the key is shown on its own.
+    let url = usable_link(url);
     let (member, key) = blocking(move || team::reset_compromised(&team::team_path(), &id)).await?;
     LIVE_SESSIONS.delete_member(&member.id);
     drop_member_mcp(&LIVE_MCP, &member.id);
@@ -769,6 +780,8 @@ pub async fn handle_set_admin(
         };
     }
     let member = blocking(move || team::set_admin(&team::team_path(), &id, req.admin)).await?;
+    // Their AI tools' sessions start again with the new role.
+    drop_member_mcp(&LIVE_MCP, &member.id);
     Ok(Json(member.to_wire()))
 }
 
@@ -3069,7 +3082,13 @@ async fn team_admin(
     // Handled here, not passed on: the team's own file is this server's.
     if plain && method.as_str() == "POST" {
         match rest.split('/').collect::<Vec<_>>().as_slice() {
-            ["", "members", id, "compromised"] => return reset_compromised(&state, id).await,
+            ["", "members", id, "compromised"] => {
+                let given = Query::<NewKeyQuery>::try_from_uri(req.uri())
+                    .ok()
+                    .and_then(|Query(query)| query.url)
+                    .filter(|url| !url.trim().is_empty());
+                return reset_compromised(&state, id, given).await;
+            }
             ["", "members", id, "invite"] => return reissue_invite(&state, id).await,
             ["", "members", id, "approve"] => return approve_pending(&state, id).await,
             ["", "invites"] => return create_invite(&state, req).await,
@@ -3169,21 +3188,19 @@ async fn team_admin(
 /// `POST /team/v1/admin/members/{id}/compromised`: the member's account was
 /// stolen. Every tool key and linked account goes, and a new key is made
 /// the way a new key is for a lost one; the answer carries it this once.
-async fn reset_compromised(state: &TeamState, id: &str) -> Response {
+async fn reset_compromised(state: &TeamState, id: &str, given: Option<String>) -> Response {
     let path = state.team_path.clone();
     let id = id.to_string();
-    let url = match tokio::task::spawn_blocking({
-        let path = path.clone();
-        move || team::read_team(&path).map(|file| file.url)
-    })
-    .await
-    {
-        Ok(Ok(url)) => env_value(TEAM_URL_ENV).or(url),
-        _ => return StatusCode::SERVICE_UNAVAILABLE.into_response(),
+    let url = match given {
+        Some(url) => Some(url),
+        None => match saved_link_address(state).await {
+            Ok(url) => url,
+            Err(refused) => return refused,
+        },
     };
-    if let Err(error) = check_link(url.as_deref()) {
-        return error.into_response();
-    }
+    // The credentials end whatever the address: a link that cannot be made
+    // is left out, and the key is shown on its own.
+    let url = usable_link(url);
     match tokio::task::spawn_blocking(move || team::reset_compromised(&path, &id)).await {
         Ok(Ok((member, key))) => {
             state.sessions.delete_member(&member.id);
@@ -3214,15 +3231,15 @@ async fn json_body<T: serde::de::DeserializeOwned>(req: Request) -> Result<T, Re
 
 /// The address put in a new member's link when the owner gives none:
 /// `WENLAN_TEAM_URL`, else the team's saved one.
-async fn saved_link_address(state: &TeamState) -> Option<String> {
+async fn saved_link_address(state: &TeamState) -> Result<Option<String>, Response> {
     if let Some(url) = env_value(TEAM_URL_ENV) {
-        return Some(url);
+        return Ok(Some(url));
     }
     let path = state.team_path.clone();
-    tokio::task::spawn_blocking(move || team::read_team(&path).ok()?.url)
-        .await
-        .ok()
-        .flatten()
+    match tokio::task::spawn_blocking(move || team::read_team(&path)).await {
+        Ok(Ok(file)) => Ok(file.url),
+        _ => Err(StatusCode::SERVICE_UNAVAILABLE.into_response()),
+    }
 }
 
 /// A member and their new key, with the link put together from `url`.
@@ -3249,7 +3266,10 @@ async fn add_member_here(state: &TeamState, req: Request) -> Response {
     };
     let url = match request.url.as_deref().map(str::trim) {
         Some(url) if !url.is_empty() => Some(url.to_string()),
-        _ => saved_link_address(state).await,
+        _ => match saved_link_address(state).await {
+            Ok(url) => url,
+            Err(refused) => return refused,
+        },
     };
     if let Err(error) = check_link(url.as_deref()) {
         return error.into_response();
@@ -3316,7 +3336,10 @@ async fn new_key_here(state: &TeamState, id: &str, req: Request) -> Response {
         .filter(|url| !url.trim().is_empty());
     let url = match given {
         Some(url) => Some(url),
-        None => saved_link_address(state).await,
+        None => match saved_link_address(state).await {
+            Ok(url) => url,
+            Err(refused) => return refused,
+        },
     };
     if let Err(error) = check_link(url.as_deref()) {
         return error.into_response();
@@ -3342,7 +3365,11 @@ async fn set_admin_here(state: &TeamState, id: &str, req: Request) -> Response {
     let path = state.team_path.clone();
     let id = id.to_string();
     match tokio::task::spawn_blocking(move || team::set_admin(&path, &id, request.admin)).await {
-        Ok(Ok(member)) => Json(member.to_wire()).into_response(),
+        Ok(Ok(member)) => {
+            // Their AI tools' sessions start again with the new role.
+            drop_member_mcp(&state.mcp, &member.id);
+            Json(member.to_wire()).into_response()
+        }
         Ok(Err(error)) => invite_failure(error),
         Err(_) => StatusCode::SERVICE_UNAVAILABLE.into_response(),
     }
