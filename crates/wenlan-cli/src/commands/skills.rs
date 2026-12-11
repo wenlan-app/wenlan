@@ -355,30 +355,32 @@ fn skill_share_result_for_a_person(
     )
 }
 
-/// The held list for a pipe, with each installed registry entry's fields on
-/// its row. `scope` is always the registry scope (absent on a row the registry
-/// does not hold) and `heldScope` the held one, so the key means one thing in
-/// every row. A registry entry missing from the held list (one that did not
-/// pass its check, for example) keeps its row, marked `held: false`.
+/// "Your skills" for a pipe: the held skills (`held: true`) and the skills a
+/// tool has that Wenlan does not hold yet (`held: false`), each once by name,
+/// the same names an AI tool's `list_skills` and the Skills page show. Each
+/// installed registry entry's fields are on its row. `scope` is always the
+/// registry scope (absent on a row the registry does not hold) and
+/// `heldScope` the held one, so the key means one thing in every row. A
+/// registry entry that is neither held nor in a tool's folder (one that did
+/// not pass its check, for example) is under `registryOnly`, not counted.
 fn held_skills_json(held: &HeldSkillsList, installed: &InstalledSkillsResponse) -> Result<String> {
     let mut result = serde_json::to_value(held)?;
-    let rows = result["skills"]
-        .as_array_mut()
+    let fields = result.as_object_mut().context("expected the held skills")?;
+    let not_held = fields.remove("notHeld");
+    let rows = fields
+        .get_mut("skills")
+        .and_then(serde_json::Value::as_array_mut)
         .context("expected skill rows")?;
     let mut registry: std::collections::BTreeMap<_, _> = installed
         .skills
         .iter()
         .map(|row| (row.skill.name.as_str(), row))
         .collect();
-    for row in rows.iter_mut() {
-        let name = row["name"].as_str().map(str::to_owned);
-        let fields = row.as_object_mut().context("expected a held skill")?;
-        if let Some(scope) = fields.remove("scope") {
-            fields.insert("heldScope".into(), scope);
-        }
-        fields.insert("held".into(), true.into());
-        let Some(installed) = name.as_deref().and_then(|name| registry.remove(name)) else {
-            continue;
+    let mut merge = |fields: &mut serde_json::Map<String, serde_json::Value>,
+                     name: Option<&str>|
+     -> Result<()> {
+        let Some(installed) = name.and_then(|name| registry.remove(name)) else {
+            return Ok(());
         };
         let legacy = serde_json::to_value(installed)?;
         for (key, value) in legacy.as_object().context("expected an installed skill")? {
@@ -391,17 +393,41 @@ fn held_skills_json(held: &HeldSkillsList, installed: &InstalledSkillsResponse) 
                 }
             }
         }
+        Ok(())
+    };
+    for row in rows.iter_mut() {
+        let name = row["name"].as_str().map(str::to_owned);
+        let fields = row.as_object_mut().context("expected a held skill")?;
+        if let Some(scope) = fields.remove("scope") {
+            fields.insert("heldScope".into(), scope);
+        }
+        fields.insert("held".into(), true.into());
+        merge(fields, name.as_deref())?;
     }
-    for installed in installed
+    for mut row in not_held
+        .and_then(|rows| rows.as_array().cloned())
+        .unwrap_or_default()
+    {
+        let name = row["name"].as_str().map(str::to_owned);
+        let fields = row.as_object_mut().context("expected a skill a tool has")?;
+        fields.insert("held".into(), false.into());
+        merge(fields, name.as_deref())?;
+        rows.push(row);
+    }
+    let left: Vec<_> = installed
         .skills
         .iter()
         .filter(|row| registry.contains_key(row.skill.name.as_str()))
-    {
-        let mut row = serde_json::to_value(installed)?;
-        row.as_object_mut()
-            .context("expected an installed skill")?
-            .insert("held".into(), false.into());
-        rows.push(row);
+        .map(|row| {
+            let mut row = serde_json::to_value(row)?;
+            row.as_object_mut()
+                .context("expected an installed skill")?
+                .insert("held".into(), false.into());
+            Ok(row)
+        })
+        .collect::<Result<_>>()?;
+    if !left.is_empty() {
+        fields.insert("registryOnly".into(), left.into());
     }
     terminal_json(&result)
 }
@@ -468,15 +494,76 @@ mod held_skills_json_tests {
         let value: serde_json::Value =
             serde_json::from_str(&held_skills_json(&held, &installed).unwrap()).unwrap();
         let rows = value["skills"].as_array().unwrap();
-        assert_eq!(rows.len(), 2, "{value}");
+        assert_eq!(rows.len(), 1, "{value}");
         assert_eq!(rows[0]["name"], "own");
         assert!(rows[0].get("scope").is_none(), "{value}");
         assert_eq!(rows[0]["heldScope"]["kind"], "every");
         assert_eq!(rows[0]["held"], true);
-        assert_eq!(rows[1]["name"], "waiting");
-        assert_eq!(rows[1]["scope"]["kind"], "all");
-        assert_eq!(rows[1]["verdict"], "warn");
+        // Neither held nor in a tool's folder: kept, but not one of the
+        // person's skills.
+        let left = value["registryOnly"].as_array().unwrap();
+        assert_eq!(left[0]["name"], "waiting");
+        assert_eq!(left[0]["scope"]["kind"], "all");
+        assert_eq!(left[0]["verdict"], "warn");
+        assert_eq!(left[0]["held"], false);
+    }
+
+    /// "Your skills" are the held ones and the ones a tool has that Wenlan
+    /// does not hold yet, each once: the same names the daemon lists for an
+    /// AI tool and the Skills page, whatever the registry also knows.
+    #[test]
+    fn ux_skill_12_list_json_names_are_the_held_and_not_held_skills() {
+        let held: HeldSkillsList = serde_json::from_value(serde_json::json!({
+            "skills": [{
+                "name": "own", "store": "personal",
+                "scope": {"kind": "every"}, "files": [], "shared": true
+            }],
+            "notHeld": [
+                {"name": "eli5", "description": "Explain simply.", "tool": "claudecode"},
+                {"name": "last30days", "tool": "claudecode", "tooLarge": true}
+            ],
+            "tools": ["claudecode", "codexcli"], "sharedCount": 1
+        }))
+        .unwrap();
+        let installed: InstalledSkillsResponse = serde_json::from_value(serde_json::json!({
+            "skills": [{
+                "name": "eli5", "source": "local", "skillId": "eli5",
+                "repoPath": "eli5", "commit": "c", "hash": "h",
+                "verdict": "pass", "scope": {"kind": "all"}, "description": "Explain simply.",
+                "installedAt": 1, "updatedAt": 2, "additions": ""
+            }]
+        }))
+        .unwrap();
+        let value: serde_json::Value =
+            serde_json::from_str(&held_skills_json(&held, &installed).unwrap()).unwrap();
+        let rows = value["skills"].as_array().unwrap();
+        let names: Vec<_> = rows
+            .iter()
+            .map(|row| row["name"].as_str().unwrap())
+            .collect();
+        let mut expected: Vec<_> = held
+            .skills
+            .iter()
+            .map(|skill| skill.name.as_str())
+            .collect();
+        expected.extend(held.not_held.iter().map(|skill| skill.name.as_str()));
+        assert_eq!(names, expected, "{value}");
         assert_eq!(rows[1]["held"], false);
+        assert_eq!(rows[1]["source"], "local");
+        assert_eq!(rows[2]["tooLarge"], true);
+        assert_eq!(rows[2]["held"], false);
+        assert!(value.get("notHeld").is_none(), "{value}");
+        assert!(value.get("registryOnly").is_none(), "{value}");
+        // The plain list names the same skills.
+        let text = super::held_for_a_person(&held, Some(&installed));
+        for name in expected {
+            assert!(text.contains(&format!("- {name}  ")), "{text}");
+        }
+        assert!(
+            text.contains("- last30days  Only in Claude Code, not held by Wenlan yet"),
+            "{text}"
+        );
+        assert!(text.contains("too large for Wenlan to take in"), "{text}");
     }
 }
 
@@ -1199,7 +1286,7 @@ fn installed_for_a_person(held: &InstalledSkillsResponse) -> String {
 }
 
 fn held_for_a_person(held: &HeldSkillsList, installed: Option<&InstalledSkillsResponse>) -> String {
-    if held.skills.is_empty() {
+    if held.skills.is_empty() && held.not_held.is_empty() {
         return format!(
             "Wenlan holds no skills yet. ({} shared across all tools)\n\
                 Find one: wenlan skills search <what your AI tools should do>\n\
@@ -1276,6 +1363,32 @@ fn held_for_a_person(held: &HeldSkillsList, installed: Option<&InstalledSkillsRe
         }
         if registry_row.is_some_and(|entry| !entry.additions.trim().is_empty()) {
             out.push_str("  with your additions\n");
+        }
+    }
+    // A tool's own skills that Wenlan does not hold yet are the person's too:
+    // the same list an AI tool and the Skills page show.
+    for row in &held.not_held {
+        let tool = row
+            .tool
+            .as_deref()
+            .and_then(wenlan_core::rulesync_personal::personal_target)
+            .map_or("one tool".to_owned(), |target| {
+                target.tool.display_name().to_owned()
+            });
+        out.push_str(&format!(
+            "- {}  Only in {tool}, not held by Wenlan yet\n",
+            one_line(&row.name)
+        ));
+        if let Some(description) = row.description.as_deref().filter(|d| !d.trim().is_empty()) {
+            out.push_str(&format!("  {}\n", one_line(description)));
+        }
+        if row.too_large {
+            out.push_str("  It is too large for Wenlan to take in, so it stays in that tool.\n");
+        } else {
+            out.push_str(&format!(
+                "  To take it in: wenlan skills import {}\n",
+                one_line(&row.name)
+            ));
         }
     }
     out
@@ -2397,6 +2510,7 @@ mod tests {
                 complete: true,
                 reason: None,
             }],
+            not_held: vec![],
         };
         assert!(held_for_a_person(&held, None)
             .contains("Now in every tool: example. Undo: wenlan skills undo-share example"));
@@ -3016,6 +3130,7 @@ mod tests {
             tools: vec![],
             shared_count: 1,
             auto_shared: vec![],
+            not_held: vec![],
         };
         assert_eq!(
             held_for_a_person(&response, None),
@@ -3031,6 +3146,7 @@ mod tests {
                 tools: Vec::new(),
                 shared_count: 0,
                 auto_shared: vec![],
+                not_held: vec![],
             },
             None,
         );

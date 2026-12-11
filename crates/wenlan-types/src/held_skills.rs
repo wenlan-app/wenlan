@@ -99,6 +99,26 @@ pub struct HeldSkillsList {
     /// notice with Undo and Keep-only actions.
     #[serde(rename = "autoShared", default, skip_serializing_if = "Vec::is_empty")]
     pub auto_shared: Vec<HeldSkillsAutoShare>,
+    /// Skills found in an AI tool's folder that Wenlan does not hold yet,
+    /// each once by name. With `skills`, these are "your skills": the CLI,
+    /// the AI tools and the Skills page list and count the same names.
+    #[serde(rename = "notHeld", default, skip_serializing_if = "Vec::is_empty")]
+    pub not_held: Vec<NotHeldSkill>,
+}
+
+/// A skill an AI tool has in its own folder that Wenlan does not hold yet.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NotHeldSkill {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    /// The tool whose folder holds it (Wenlan's tool id), when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool: Option<String>,
+    /// It is larger than Wenlan takes in, so it stays in that tool.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub too_large: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -174,6 +194,7 @@ mod tests {
                 complete: true,
                 reason: None,
             }],
+            not_held: vec![],
         };
         let json = serde_json::to_value(list).unwrap();
         assert_eq!(json["sharedCount"], 0);

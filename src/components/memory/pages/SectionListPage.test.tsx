@@ -379,6 +379,8 @@ describe("personal rules setup in the section lists", () => {
         { name: "warned-skill", path: "/h/.claude/skills/warned-skill", description: null },
         { name: "deploy-notes", path: "/h/.codex/skills/deploy-notes", description: null, tool: "codexcli", tooLarge: true },
         { name: "lint-notes", path: "/h/.codex/skills/lint-notes", description: null, tool: "codexcli" },
+        // Two tools have the same skill Wenlan does not hold yet: one skill.
+        { name: "lint-notes", path: "/h/.claude/skills/lint-notes", description: null, tool: "claudecode" },
       ];
       return undefined;
     });

@@ -1130,3 +1130,42 @@ async fn ux_skill_49_rules_text_sits_between_the_first_line_and_the_general_text
     assert!(!tail.contains("Zebra-rule"));
     assert!(tail.contains("Wenlan gives this app the user"));
 }
+
+/// "Your skills" are the same names everywhere: an AI tool's `list_skills`
+/// passes on the held skills and the ones a tool has that Wenlan does not
+/// hold yet (an unheld local one, a too-large one), as `wenlan skills list
+/// --json` and the Skills page list them.
+#[tokio::test]
+async fn ux_skill_12_list_skills_names_the_held_and_not_held_skills() {
+    let mock = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path(held_skill_tool::HELD_SKILLS_PATH))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "skills": [{
+                "name": "own", "store": "personal",
+                "scope": {"kind": "every"}, "files": [], "shared": true, "version": "v1"
+            }],
+            "notHeld": [
+                {"name": "eli5", "tool": "claudecode"},
+                {"name": "last30days", "tool": "claudecode", "tooLarge": true}
+            ],
+            "sharedCount": 1
+        })))
+        .mount(&mock)
+        .await;
+    let result = server(mock.uri(), TransportMode::Stdio)
+        .list_skills_impl(ListSkillsParams {})
+        .await
+        .unwrap();
+    assert_ne!(result.is_error, Some(true), "{}", text_of(&result));
+    let list: wenlan_types::held_skills::HeldSkillsList =
+        serde_json::from_value(result.structured_content.expect("structured list")).unwrap();
+    let names: Vec<_> = list
+        .skills
+        .iter()
+        .map(|skill| skill.name.as_str())
+        .chain(list.not_held.iter().map(|skill| skill.name.as_str()))
+        .collect();
+    assert_eq!(names, ["own", "eli5", "last30days"]);
+    assert!(list.not_held[1].too_large);
+}

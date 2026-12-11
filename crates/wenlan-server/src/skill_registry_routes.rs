@@ -313,6 +313,11 @@ async fn installed_in(world: &World) -> Result<InstalledSkillsResponse, ServerEr
     Ok(InstalledSkillsResponse { skills })
 }
 
+/// The skills found in the AI tools' folders, as the Skills page scans them.
+pub(crate) async fn local_skills_now() -> Result<Vec<LocalSkill>, ServerError> {
+    Ok(scan_local_in(&World::system().await?).await?.skills)
+}
+
 async fn scan_local_in(world: &World) -> Result<LocalSkillsResponse, ServerError> {
     let (root, delivery) = (world.root.clone(), world.delivery.clone());
     let skills = on_disk(move || match delivery {

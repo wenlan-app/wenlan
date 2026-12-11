@@ -1460,3 +1460,44 @@ fn ux_skill_42_kimi_bundle_does_not_reduce_user_skill_delivery() {
     place_on_disk_at(home.path(), None, None, &managed, &[], &mut summaries);
     assert!(summaries[0].shared);
 }
+
+/// "Your skills" are the held ones and the ones a tool has that Wenlan does
+/// not hold yet, each once by name: a name two tools have counts once, and a
+/// held name is not listed again.
+#[test]
+fn ux_skill_12_not_held_skills_are_each_name_once() {
+    let held = held_skills(
+        &[adopted(
+            "own",
+            true,
+            &["claudecode"],
+            &skill_md("own", "Mine"),
+        )],
+        Vec::new(),
+        Default::default(),
+        &BTreeMap::new(),
+    );
+    let summaries: Vec<_> = held.iter().map(|skill| skill.summary.clone()).collect();
+    let local =
+        |name: &str, tool: &str, too_large: bool| wenlan_types::skill_registry::LocalSkill {
+            name: name.into(),
+            path: format!("/home/x/.{tool}/skills/{name}"),
+            description: None,
+            tool: Some(tool.into()),
+            too_large,
+        };
+    let not = not_held(
+        &summaries,
+        vec![
+            local("own", "codexcli", false),
+            local("last30days", "claudecode", true),
+            local("eli5", "claudecode", false),
+            local("eli5", "codexcli", false),
+            local("remotion-best-practices", "codexcli", true),
+        ],
+    );
+    let names: Vec<_> = not.iter().map(|skill| skill.name.as_str()).collect();
+    assert_eq!(names, ["eli5", "last30days", "remotion-best-practices"]);
+    assert!(not[1].too_large);
+    assert_eq!(not[0].tool.as_deref(), Some("claudecode"));
+}

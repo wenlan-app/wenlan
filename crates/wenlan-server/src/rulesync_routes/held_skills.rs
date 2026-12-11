@@ -904,12 +904,40 @@ pub(super) async fn list(headers: HeaderMap) -> Result<Json<HeldSkillsList>, Ser
         Vec::new()
     };
     let (skills, tools) = gathered_with(&headers, true).await?;
-    Ok(Json(skills_list(
-        skills,
-        tools,
-        auto_shared,
-        &BTreeMap::new(),
-    )))
+    // The skills a tool has that Wenlan does not hold yet are the person's
+    // skills too: the same scan the Skills page lists them from. A scan that
+    // fails leaves them out; the held skills still show.
+    let scanned = crate::skill_registry_routes::local_skills_now()
+        .await
+        .inspect_err(|error| tracing::warn!(%error, "[skills] tool folders could not be scanned"))
+        .unwrap_or_default();
+    let mut list = skills_list(skills, tools, auto_shared, &BTreeMap::new());
+    list.not_held = not_held(&list.skills, scanned);
+    Ok(Json(list))
+}
+
+/// The skills found in a tool's folder that are not held, each once by name
+/// (the first tool's copy), in name order.
+pub(crate) fn not_held(
+    held: &[HeldSkillSummary],
+    scanned: Vec<wenlan_types::skill_registry::LocalSkill>,
+) -> Vec<wenlan_types::held_skills::NotHeldSkill> {
+    let held: BTreeSet<&str> = held.iter().map(|skill| skill.name.as_str()).collect();
+    let mut found = BTreeMap::new();
+    for skill in scanned {
+        if held.contains(skill.name.as_str()) {
+            continue;
+        }
+        found
+            .entry(skill.name.clone())
+            .or_insert(wenlan_types::held_skills::NotHeldSkill {
+                name: skill.name,
+                description: skill.description,
+                tool: skill.tool,
+                too_large: skill.too_large,
+            });
+    }
+    found.into_values().collect()
 }
 
 /// One Undo receipt per name. A receipt that cannot be read is logged and
@@ -959,6 +987,7 @@ fn skills_list(
         tools,
         shared_count,
         auto_shared,
+        not_held: Vec::new(),
     }
 }
 
