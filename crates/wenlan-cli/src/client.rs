@@ -808,6 +808,14 @@ impl WenlanClient {
         .await
     }
 
+    /// POST /api/import/ai-memory/told — asks whether this is the surface
+    /// that tells the person, once, that following brought something in.
+    /// The notice comes back only to the one call that marks it told.
+    pub async fn ai_memory_told(&self) -> Result<wenlan_types::ai_memory_import::AiMemoryTold> {
+        self.post_json("/api/import/ai-memory/told", &serde_json::json!({}))
+            .await
+    }
+
     /// GET /api/agents — list registered agents.
     pub async fn list_agents(&self) -> Result<Vec<AgentResponse>> {
         self.get_json("/api/agents", false).await

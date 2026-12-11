@@ -41,7 +41,8 @@ export default function SourcesSection({ onQuickChats }: { onQuickChats?: () => 
   });
 
   // What your AI tools remember is a source too, with its own row here,
-  // on or off: the one place to find it, turn it on and open it (UX-MEM-9).
+  // on or off: the one place to find it, open it and turn it off or on
+  // again. It is on by itself; off is only ever the person's (UX-MEM-9).
   // The same status the dialog reads, looked at again while a read runs.
   const aiMemory = useQuery({
     queryKey: ["aiMemoryImport"],
@@ -54,7 +55,10 @@ export default function SourcesSection({ onQuickChats }: { onQuickChats?: () => 
   const aiBroughtIn = aiFollowed.reduce((sum, b) => sum + b.memories, 0);
   const aiOn = aiMemory.data?.import != null;
   const aiFound = (aiMemory.data?.found ?? []).length > 0;
-  // Turn on is the dialog's Start: the person pressing it here is the person.
+  // The person turned it off: it stays off until they press Turn on.
+  const aiOff = !aiOn && aiMemory.data?.off === true;
+  const aiFoundTools = (aiMemory.data?.found ?? []).map((f) => aiToolName(f.tool)).join(t("sourceAccess.aiMemoryListJoin"));
+  // Turn on is the dialog's: the person pressing it here is the person.
   const [aiFailure, setAiFailure] = useState<string | null>(null);
   const aiStart = useMutation({
     mutationFn: startAiMemoryImport,
@@ -66,10 +70,15 @@ export default function SourcesSection({ onQuickChats }: { onQuickChats?: () => 
     ? aiFollowed.length === 0 ? t("sourceAccess.aiMemoryRowNoTool")
       : aiMemory.data?.reading ? t("sourceAccess.aiMemoryRowReading", { tools: aiTools })
       : t("sourceAccess.aiMemoryRowBroughtIn", { tools: aiTools, count: aiBroughtIn })
-    : !aiFound ? t("sourceAccess.aiMemoryRowNone")
-    : !aiMemory.data?.ready ? t("sourceAccess.aiMemoryRowNoModel")
-    : aiStart.isPending ? t("sourceAccess.aiMemoryReading")
-    : t("sourceAccess.aiMemoryRowOff");
+    : aiOff
+      ? !aiFound ? t("sourceAccess.aiMemoryRowNone")
+        : !aiMemory.data?.ready ? t("sourceAccess.aiMemoryRowNoModel")
+        : aiStart.isPending ? t("sourceAccess.aiMemoryReading")
+        : t("sourceAccess.aiMemoryRowOff")
+    // Nobody decided: it is on by itself, and says what it waits for.
+    : !aiFound ? t("sourceAccess.aiMemoryRowNothingYet")
+    : !aiMemory.data?.ready ? t("sourceAccess.aiMemoryRowWaitingModel")
+    : t("sourceAccess.aiMemoryRowNotRead", { tools: aiFoundTools });
   const aiButtonClass = "inline-flex items-center gap-1.5 rounded-[var(--mem-radius-sm)] px-3 py-1.5 text-xs font-medium transition-colors border border-[var(--mem-border)] text-[var(--mem-text-secondary)] hover:border-[var(--mem-accent-indigo)] hover:text-[var(--mem-accent-indigo)]";
   const aiRow = aiMemory.data && (
     <div className="rounded-[var(--mem-radius-lg)] border border-[var(--mem-border)] bg-[var(--mem-surface)]" data-testid="sources-ai-memory-row">
@@ -91,10 +100,11 @@ export default function SourcesSection({ onQuickChats }: { onQuickChats?: () => 
           </p>
         </div>
         <div className="flex items-center gap-2 ml-3">
-          {/* On: one Open for the dialog, where Take back, Follow again and
-              Turn off are. Off: Turn on, only when there is something to read
-              and an AI to read it with; otherwise the line says why. */}
-          {aiOn ? (
+          {/* On, also before the first read: one Open for the dialog, where
+              Take back, Follow again and Turn off are. Off (the person turned
+              it off): Turn on, only when there is something to read and an AI
+              to read it with; otherwise the line says why. */}
+          {!aiOff ? (
             <button type="button" onClick={() => setAiMemoryOpen(true)} aria-label={t("sourceAccess.aiMemoryOpenLabel")} className={aiButtonClass}>
               {t("sourceAccess.aiMemoryOpen")}
             </button>

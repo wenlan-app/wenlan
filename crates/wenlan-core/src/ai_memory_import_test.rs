@@ -708,3 +708,43 @@ fn explicit_conflict_names_only_a_shown_candidate() {
         vec![Verdict::Conflict]
     );
 }
+
+/// What the person is told once (UX-MEM-9): real counts, the tools named,
+/// "more are being read" only while it is true, and nothing at all when
+/// nothing came in.
+#[test]
+fn ux_mem_9_the_first_notice_names_the_tools_and_counts_what_came_in() {
+    let both = vec![("claude-code".to_string(), 9), ("codex".to_string(), 5)];
+    let notice = first_notice(&both, true).unwrap();
+    assert_eq!(
+        notice.text,
+        "Wenlan now shares what your AI tools remember. 14 memories came in from Claude Code and Codex, and more are being read. Every AI tool you use can now use them. Passwords stay out. Nothing is shared with a team."
+    );
+    assert_eq!(
+        notice.how,
+        "To take them back or turn this off, run `wenlan sources ai-memory`."
+    );
+    assert_eq!((notice.memories, notice.more), (14, true));
+    assert_eq!(notice.tools, vec!["Claude Code", "Codex"]);
+
+    // Nothing waiting and not reading: that clause is left out. A tool with
+    // nothing in is not named.
+    let one = vec![("claude-code".to_string(), 0), ("codex".to_string(), 1)];
+    assert_eq!(
+        first_notice(&one, false).unwrap().text,
+        "Wenlan now shares what your AI tools remember. 1 memory came in from Codex. Every AI tool you use can now use them. Passwords stay out. Nothing is shared with a team."
+    );
+
+    assert_eq!(first_notice(&[], true), None);
+    assert_eq!(first_notice(&[("codex".to_string(), 0)], true), None);
+}
+
+/// Following starts by itself only when nobody decided, background AI is
+/// ready and a tool keeps memories here (UX-MEM-9).
+#[test]
+fn ux_mem_9_starts_by_itself_only_undecided_ready_and_with_notes() {
+    assert!(starts_by_itself(true, true, 1));
+    assert!(!starts_by_itself(false, true, 1), "the person decided");
+    assert!(!starts_by_itself(true, false, 1), "no background AI");
+    assert!(!starts_by_itself(true, true, 0), "no notes here");
+}

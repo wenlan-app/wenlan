@@ -1901,7 +1901,7 @@ wenlan sources ai-memory [OPTIONS] [COMMAND]
 
 ##### `wenlan sources ai-memory start`
 
-Turn it on (or, when it is on, read the tools again).
+Turn it on again after you turned it off (or, when it is on, read the tools again). It is on by itself until you turn it off.
 
 ```text
 wenlan sources ai-memory start [OPTIONS]

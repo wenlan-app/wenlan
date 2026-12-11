@@ -79,10 +79,17 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         target = pathlib.Path("posts" + self.path)
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(body)
+        # Answers answers/<path> once when a test put one there, as the
+        # daemon gives its one-time notice to one asker only; otherwise {}.
+        answer = pathlib.Path("answers" + self.path)
+        reply = b"{}"
+        if answer.is_file():
+            reply = answer.read_bytes()
+            answer.unlink()
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
         self.end_headers()
-        self.wfile.write(b"{}")
+        self.wfile.write(reply)
 
 
 server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
@@ -125,6 +132,21 @@ rm -rf "$www/posts"
 drift_run '0.17.0' '0.17.0' >/dev/null
 registered=$(cat "$www/posts/api/agents" 2>/dev/null)
 check 'registers claude-code with a running daemon' '"name":"claude-code"' contains "$registered"
+
+# Told once (UX-MEM-9): the daemon's one-time notice that Wenlan began
+# sharing what the AI tools remember is passed on with how to take it back;
+# the next session, which gets none, says nothing.
+mkdir -p "$www/answers/api/import/ai-memory"
+printf '%s' '{"notice":{"memories":14,"tools":["Claude Code","Codex"],"more":true,"text":"Wenlan now shares what your AI tools remember. 14 memories came in from Claude Code and Codex, and more are being read. Every AI tool you use can now use them. Passwords stay out. Nothing is shared with a team.","how":"To take them back or turn this off, run `wenlan sources ai-memory`."}}' \
+    > "$www/answers/api/import/ai-memory/told"
+out=$(drift_run '0.17.0' '0.17.0')
+check 'ux_mem_9 first session relays the notice' \
+    '14 memories came in from Claude Code and Codex, and more are being read. Every AI tool you use can now use them. Passwords stay out. Nothing is shared with a team. To take them back or turn this off, run `wenlan sources ai-memory`.' contains "$out"
+out=$(drift_run '0.17.0' '0.17.0')
+check 'ux_mem_9 second session says nothing' 'what your AI tools remember' missing "$out"
+printf '%s' '{"notice":null}' > "$www/answers/api/import/ai-memory/told"
+out=$(drift_run '0.17.0' '0.17.0')
+check 'ux_mem_9 nothing came in, nothing said' 'what your AI tools remember' missing "$out"
 
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

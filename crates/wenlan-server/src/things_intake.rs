@@ -378,8 +378,8 @@ pub async fn look_once(
             }
         }
     }
-    // Following AI tools' memory, when the person turned it on: same model,
-    // same quiet moment, at most once an hour.
+    // Following AI tools' memory, on by itself unless the person turned it
+    // off (UX-MEM-9): same model, same quiet moment, at most once an hour.
     if let Err(error) = crate::ai_memory_import::follow_in_background(
         &db,
         models.group.as_ref(),

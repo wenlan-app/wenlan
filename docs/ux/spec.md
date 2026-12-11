@@ -1224,12 +1224,21 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   and look the facts up through their Wenlan connection; the pointer holds no
   facts.
   原文：brief v3 steps 4（2026-12-10）。
-- **UX-MEM-9** `planned` Old notes come in in batches, with Undo per tool or
-  per memory, and the person is told after. Following runs by itself only
-  after a fact crossing tools, a correction stopping, and projects not mixing
-  are proven on a real setup and checked by an independent agent. Notes are
-  judged by the same AI that already does background reading.
-  原文：brief v3 steps 2-4 與 Privacy（2026-12-10）。
+- **UX-MEM-9** `planned` Following is on by default: once background AI is
+  on and ready and an AI tool keeps notes on this computer, Wenlan reads them
+  by itself. There is no Start step anywhere. Old notes come in in batches,
+  with Undo per tool or per memory. The person is told once, after the first
+  batch brings something in, on whichever surface they meet first (an AI
+  tool's first reply, the terminal, or Home on the web); the others then stay
+  quiet. The notice says how many memories came in and from which tools
+  (Home names the tools without a count, UX-HOME-2), that passwords stay out
+  and nothing is shared with a team, and how to take them back or turn this
+  off. When nothing came in, nothing is said. Turning it off is the person's
+  and is remembered: it never restarts by itself, an AI tool cannot turn it
+  on again, and the person can. With no background AI nothing starts and
+  nothing is said; status says it is waiting. Notes are judged by the same AI
+  that already does background reading.
+  原文：brief v3 steps 2-4 與 Privacy（2026-12-10）；選擇卡「Yes, on by default」（2026-12-11 19:02Z，問「Make following on by default for everyone with background AI on?」：「No Start step anywhere. You're told once what came in, with Take back and Turn off. Anyone who turned it off stays off.」）
 
 ## Sharing pages with a team
 
