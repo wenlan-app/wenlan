@@ -92,7 +92,9 @@ export function RulesSetupReviews({ review, embedded }: { readonly review: Rules
           </ul> : undefined;
           Object.assign(request, { action: "accept", scope, token: result.delivery.token });
         }
-        setOtherPreview({ id: item.id, label, details, apply: () => reviewRulesSkill(request) }, false);
+        // An answer that changes nothing it could show (kept in the one tool
+        // it already lives in) answers in one tap, as on the Rules page.
+        setOtherPreview({ id: item.id, label, details, apply: () => reviewRulesSkill(request) }, action !== "dismiss" && !details);
       }
     } catch (error) {
       setFeedback({ failed: true, message: failure(error, "rulesSetup.previewFailed") });

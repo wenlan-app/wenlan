@@ -855,6 +855,23 @@ it("ux_skill_16_keeping_a_skill_in_one_tool_never_says_all_tools", async () => {
   expect(document.body).not.toHaveTextContent(/all tools reaches|0600/u);
 });
 
+it("ux_skill_16_keeping_a_skill_where_it_already_is_answers_in_one_tap", async () => {
+  mock.mockImplementation(async (command, args) => command === "rules_setup_skill_review"
+    && (args as { request: { action: string } }).request.action === "preview"
+    ? { status: "review_preview", proposal: {}, delivery: { token: "t", blocked: [], files: [] } }
+    : command === "rules_setup_skill_review" ? { status: "saved" } : undefined);
+  mount(<><h2 id="row-title">New skill: Improve harness</h2><RulesSetupReviews review={{ review_tools: {}, items: [
+    { id: "ai-skill", kind: "skill_proposal", answers: ["tool_only", "all_tools", "dismiss"], proposal: {
+      id: "ai-skill", name: "improve-harness", origin: { kind: "agent", agent: "claude-code" }, scope: { kind: "tool", tool: "claudecode" },
+      files: [{ path: "SKILL.md", text: "Improve.", diff: "" }],
+    } },
+  ] }} embedded={{ labelledBy: "row-title", onNote: () => undefined }} /></>);
+  await userEvent.click(within(screen.getByRole("article")).getByRole("button", { name: /only/u }));
+  await waitFor(() => expect(mock).toHaveBeenCalledWith("rules_setup_skill_review",
+    { request: { id: "ai-skill", action: "accept", scope: { kind: "tool", tool: "claudecode" }, token: "t" } }));
+  expect(screen.queryByText("Review a tool change")).toBeNull();
+});
+
 const readWhenNeededChange = (before: string, after: string, affected: string[]) => ({
   diff: `--- pr-proof\n+++ pr-proof\n@@ -1,${before ? 3 : 0} +1,${after ? 3 : 0} @@\n${before.split("\n").filter(Boolean).map((line) => `-${line}`).join("\n")}${before && after ? "\n" : ""}${after.split("\n").filter(Boolean).map((line) => `+${line}`).join("\n")}\n`,
   layer: { kind: "read_when_needed" as const, name: "pr-proof" }, before, after, affected_tools: affected,
