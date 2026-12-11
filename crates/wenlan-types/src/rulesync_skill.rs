@@ -524,6 +524,23 @@ pub struct AiToolSkillAnswerRequest {
     pub source: crate::personal_rules::AiToolAnswerSource,
 }
 
+/// An AI tool takes back skills it suggested that still wait for the person
+/// (`withdraw_skill`, or `save_skill` with `replaces`). Only that tool's own
+/// waiting suggestions are taken back; nothing reaches or leaves any tool.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WithdrawSkillsRequest {
+    pub names: Vec<String>,
+}
+
+/// Which named skills had a waiting suggestion from this AI tool that is now
+/// gone, and which had none.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WithdrawSkillsResponse {
+    pub withdrawn: Vec<String>,
+    pub not_waiting: Vec<String>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

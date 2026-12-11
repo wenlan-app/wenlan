@@ -484,3 +484,43 @@ fn ux_chat_20_each_delivery_guard_leaves_it_to_wenlan() {
         std::slice::from_ref(&changed_md)
     ));
 }
+
+/// An AI tool takes back its own waiting suggestions (`withdraw_skill`, or
+/// `save_skill` with `replaces`): only its own, and only ones still waiting.
+#[test]
+fn ux_skill_56_an_ai_tool_withdraws_only_its_own_waiting_skills() {
+    let fixture = skill_fixture();
+    let mut older = request(BODY, &[]);
+    older.name = "retro".into();
+    let retro = propose(&fixture, &older);
+    let mut theirs = request(BODY, &[]);
+    theirs.name = "improve-harness".into();
+    let other = propose_for_test(&fixture.setup, "claude-code", &theirs).unwrap();
+
+    // Another tool's card and a name nobody suggested are left alone.
+    let answer = crate::rulesync_registry::withdraw_ai_skills(
+        &fixture.setup,
+        "codex",
+        false,
+        &["retro".into(), "improve-harness".into(), "nothing".into()],
+    )
+    .unwrap();
+    assert_eq!(answer.withdrawn, vec!["retro".to_string()]);
+    assert_eq!(
+        answer.not_waiting,
+        vec!["improve-harness".to_string(), "nothing".to_string()]
+    );
+    assert!(!still_waiting(&fixture, &retro.id));
+    assert!(still_waiting(&fixture, &other.id));
+
+    // A local tool never takes back a web app's card of the same name.
+    let again = crate::rulesync_registry::withdraw_ai_skills(
+        &fixture.setup,
+        "claude-code",
+        true,
+        &["improve-harness".into()],
+    )
+    .unwrap();
+    assert!(again.withdrawn.is_empty());
+    assert!(still_waiting(&fixture, &other.id));
+}

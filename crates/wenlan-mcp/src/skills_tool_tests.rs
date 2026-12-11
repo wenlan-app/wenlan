@@ -51,6 +51,7 @@ fn skill_to_save() -> SaveSkillParams {
         }),
         skill_md: None,
         base_version: None,
+        replaces: Vec::new(),
     }
 }
 
@@ -176,14 +177,20 @@ async fn ux_skill_13_no_tool_installs_takes_in_or_removes_a_skill() {
     about_skills.sort_unstable();
     assert_eq!(
         about_skills,
-        ["list_skills", "read_skill", "save_skill", "search_skills"]
+        [
+            "list_skills",
+            "read_skill",
+            "save_skill",
+            "search_skills",
+            "withdraw_skill"
+        ]
     );
     for tool in WenlanMcpServer::tool_router().list_all() {
         if tool.name.contains("skill") {
             let hints = tool.annotations.expect("annotations");
             assert_eq!(
                 hints.read_only_hint,
-                Some(tool.name != "save_skill"),
+                Some(tool.name != "save_skill" && tool.name != "withdraw_skill"),
                 "{}",
                 tool.name
             );
@@ -380,7 +387,7 @@ async fn skill_tools_are_local_stdio_only() {
             .filter(|name| name.contains("skill"))
             .collect();
         let expected: &[&str] = if profile == ToolProfile::WebWrite {
-            &["read_skill", "save_skill"]
+            &["read_skill", "save_skill", "withdraw_skill"]
         } else {
             &[]
         };
@@ -475,6 +482,7 @@ fn web_skill(name: &str, base_version: Option<&str>) -> SaveSkillParams {
         scope: None,
         skill_md: Some(SKILL_MD.into()),
         base_version: base_version.map(Into::into),
+        replaces: Vec::new(),
     }
 }
 
@@ -1090,4 +1098,48 @@ async fn ux_skill_49_rules_text_sits_between_the_first_line_and_the_general_text
     assert!(head.contains("Zebra-rule"));
     assert!(!tail.contains("Zebra-rule"));
     assert!(tail.contains("Wenlan gives this app the user"));
+}
+
+/// An AI tool takes back its own waiting suggestions on this computer: the
+/// request names it like a save does, and the reply says what was taken back.
+#[tokio::test]
+async fn ux_skill_56_withdraw_skill_takes_back_only_what_the_daemon_found_waiting() {
+    let mock = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/api/skills/registry/withdraw"))
+        .and(header("x-agent-name", "agent"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "withdrawn": ["retro"], "not_waiting": ["nothing"],
+        })))
+        .mount(&mock)
+        .await;
+    let result = server(mock.uri(), TransportMode::Stdio)
+        .withdraw_skill(
+            Parameters(WithdrawSkillParams {
+                names: vec![" retro ".into(), "nothing".into(), " ".into()],
+            }),
+            rmcp::model::Extensions::default(),
+        )
+        .await
+        .unwrap();
+    assert_ne!(result.is_error, Some(true));
+    assert_eq!(
+        text_of(&result),
+        "Took back: retro. Nothing of yours was waiting for: nothing."
+    );
+    let requests = mock.received_requests().await.unwrap();
+    let body: serde_json::Value = serde_json::from_slice(&requests[0].body).unwrap();
+    assert_eq!(body, serde_json::json!({"names": ["retro", "nothing"]}));
+}
+
+/// A waiting skill is answered by the person: the AI tool gets the page to
+/// send them to on this computer, and is told it cannot answer it itself.
+#[test]
+fn ux_skill_56_a_waiting_skill_names_the_skills_page_the_person_opens() {
+    let local = server("http://127.0.0.1:7878".into(), TransportMode::Stdio);
+    let said = local.skill_waits_here();
+    assert!(said.contains("http://127.0.0.1:7878/#/skills"), "{said}");
+    assert!(said.contains("You cannot answer it for them."), "{said}");
+    let elsewhere = server("https://wenlan.example".into(), TransportMode::Stdio);
+    assert!(!elsewhere.skill_waits_here().contains("http"));
 }

@@ -583,8 +583,10 @@ impl WenlanMcpServer {
 pub(crate) const WEB_SUGGEST_PATH: &str = "/api/rules/web/suggest";
 /// The header the relay sets to the web app's verified name.
 pub(crate) const WEB_APP_HEADER: &str = "x-wenlan-app";
+/// Where a web app takes back its own waiting skill suggestions.
+pub(crate) const WEB_WITHDRAW_PATH: &str = "/api/rules/web/withdraw";
 /// The header the daemon reads that name from.
-const WEB_APP_DAEMON_HEADER: &str = "x-wenlan-web-app";
+pub(crate) const WEB_APP_DAEMON_HEADER: &str = "x-wenlan-web-app";
 pub(crate) const NO_VERIFIED_APP: &str = "This connection has no verified app name.";
 
 #[cfg(test)]

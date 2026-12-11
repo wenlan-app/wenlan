@@ -1465,6 +1465,7 @@ export default function Main({
         if (target.kind === "page") navigateToRef.current({ kind: "page", pageId: target.pageId });
         else if (target.kind === "review") navigateToRef.current({ kind: "distill-review" });
         else if (target.kind === "search") focusSearch();
+        else if (target.kind === "skills") navigateToRef.current({ kind: "pages", section: "skills" });
         else setWebCaptureOpen(true);
       }
     }

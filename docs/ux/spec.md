@@ -4192,6 +4192,29 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   `ux_skill_55_a_per_space_answer_is_for_that_space_only` and
   `ux_skill_55_an_answer_in_the_terminal_covers_the_same_suggestion_made_twice`.
   The maintainer, 2026-12-09: "the Rules and Skills pages ask me almost nothing".
+- **UX-SKILL-56** `shipped` An AI tool cleans up its own skill suggestions, and
+  a waiting skill is one click from where the person said yes. `save_skill`
+  takes `replaces`: names of the same AI tool's earlier suggestions that still
+  wait, which are taken back once the new one is filed, so a skill renamed
+  twice leaves one card, not three. `withdraw_skill` takes back the AI tool's
+  own waiting suggestions by name. Only that tool's own are taken back (a web
+  app's by the name the relay vouches for, a tool on this computer by its
+  connection's name), never another tool's, a tool's own copy, or a card whose
+  review the person left half done; nothing in any AI tool changes. When the AI
+  tool has no question box to ask in (UX-CHAT-20), its reply gives the link to
+  Wenlan's Skills page on this computer (`http://127.0.0.1:7878/#/skills`),
+  where the person's own click answers it, and says the AI tool cannot answer
+  it. The confirm before Use in all tools names the tools a skill reaches and
+  what it replaces or removes, in the words of the Rules page, never a file
+  mode or a line per file (UX-SKILL-16).
+  Tests `ux_skill_56_an_ai_tool_withdraws_only_its_own_waiting_skills`,
+  `ux_skill_56_withdraw_skill_takes_back_only_what_the_daemon_found_waiting`,
+  `ux_skill_56_a_waiting_skill_names_the_skills_page_the_person_opens`,
+  `ux_skill_16_a_new_skill_confirm_names_the_tools_never_a_file_mode` and
+  `parseOpenTarget recognizes supported destinations`.
+  原文：Qi-Xuan 2026-12-11 「不能這裡改？」 and "Find others to fix" (after accepting
+  self-improve in the app and declining its older names by hand), and "Weird"
+  on a confirm that showed only "Create a copy. · 0700".
 
 ## From the terminal
 

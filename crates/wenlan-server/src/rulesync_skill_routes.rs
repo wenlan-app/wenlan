@@ -28,7 +28,7 @@ use wenlan_types::rulesync_skill::{
     SaveSkillRequest, SaveSkillResult, SavedSkillScope, SavedSkillTool, SkillDeliveryChange,
     SkillDeliveryFile, SkillDeliveryPreview, SkillPermissionChange, SkillProposal,
     SkillProposalChanges, SkillProposalOrigin, SkillProposalsResponse, SkillReviewAction,
-    SkillReviewRequest, PENDING_SKILLS_COMMAND,
+    SkillReviewRequest, WithdrawSkillsRequest, WithdrawSkillsResponse, PENDING_SKILLS_COMMAND,
 };
 use wenlan_types::skill_registry::{InstalledSkill, InstalledSkillRow, Scope, Verdict};
 
@@ -70,6 +70,7 @@ pub(crate) fn register(router: TrackedRouter<SharedState>) -> TrackedRouter<Shar
             get(ai_tool::waiting),
         )
         .route("/api/skills/registry/ai-tool/answer", post(ai_tool::answer))
+        .route("/api/skills/registry/withdraw", post(withdraw_skills))
 }
 
 /// The daemon does not listen beyond this computer.
@@ -430,6 +431,51 @@ pub(crate) fn discard_web_skill(setup: &Setup, id: &str) -> Result<()> {
         store.save()?;
     }
     Ok(())
+}
+
+/// Take back skills `agent` suggested that still wait for the person
+/// (`web`: suggested from a web app). Nothing reaches or leaves any tool.
+pub(crate) fn withdraw_ai_skills(
+    setup: &Setup,
+    agent: &str,
+    web: bool,
+    names: &[String],
+) -> Result<WithdrawSkillsResponse> {
+    let _lock = setup.lock()?;
+    let mut store = SkillStore::open(&setup.data)?;
+    let withdrawn = store.state.withdraw_agent(agent, web, names);
+    if !withdrawn.is_empty() {
+        store.save()?;
+    }
+    let mut not_waiting: Vec<String> = Vec::new();
+    for name in names {
+        if !withdrawn.contains(name) && !not_waiting.contains(name) {
+            not_waiting.push(name.clone());
+        }
+    }
+    Ok(WithdrawSkillsResponse {
+        withdrawn,
+        not_waiting,
+    })
+}
+
+/// A local AI tool takes back its own waiting suggestions. The person
+/// declines a card instead; this is only for the tool that sent it.
+async fn withdraw_skills(
+    headers: HeaderMap,
+    Json(request): Json<WithdrawSkillsRequest>,
+) -> Result<Json<WithdrawSkillsResponse>, ServerError> {
+    require_personal_scope(&headers)?;
+    let Submitter::Agent(agent) = submitter(&headers)? else {
+        return Err(ServerError::ValidationError(
+            "Decline a waiting skill on the Skills page or with `wenlan skills review`; withdrawing is for the AI tool that suggested it.".into(),
+        ));
+    };
+    work_on_disk(move || {
+        let setup = Setup::system().map_err(validation)?;
+        withdraw_ai_skills(&setup, &agent, false, &request.names).map_err(failed_store)
+    })
+    .await
 }
 
 async fn review_skill(
@@ -1401,6 +1447,47 @@ impl SkillState<Vec<u8>> {
         note.from_parked = false;
         self.collapse_agent_drafts();
         Ok(proposal)
+    }
+
+    /// Take back the waiting suggestions `agent` made for the named skills:
+    /// a local AI tool's saves (`web` false) or a web app's (`web` true),
+    /// never the other kind, another tool's, a tool's own copy, or a skill
+    /// whose review the person left half done. Another tool's version parked
+    /// beside a withdrawn card becomes the card. Returns the names that had
+    /// one.
+    fn withdraw_agent(&mut self, agent: &str, web: bool, names: &[String]) -> Vec<String> {
+        let held: BTreeSet<String> = self
+            .review_holds
+            .values()
+            .map(|hold| hold.proposal.clone())
+            .collect();
+        let ids: Vec<(String, String)> = self
+            .proposals
+            .iter()
+            .chain(self.parked.iter())
+            .filter(|(id, draft)| {
+                names.contains(&draft.name)
+                    && draft.web.is_some() == web
+                    && !held.contains(*id)
+                    && !self.review_holds.contains_key(&draft.name)
+                    && matches!(&draft.source, Candidate::Agent { agent: by, .. } if by == agent)
+            })
+            .map(|(id, draft)| (id.clone(), draft.name.clone()))
+            .collect();
+        let mut withdrawn: Vec<String> = Vec::new();
+        for (id, name) in ids {
+            self.proposals.remove(&id);
+            self.parked.remove(&id);
+            self.saved.remove(&id);
+            self.quiet.remove(&id);
+            if !withdrawn.contains(&name) {
+                withdrawn.push(name);
+            }
+        }
+        if !withdrawn.is_empty() {
+            self.collapse_agent_drafts();
+        }
+        withdrawn
     }
 
     /// One waiting card for each skill and scope an AI tool saved. Among

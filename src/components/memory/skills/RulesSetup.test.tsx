@@ -813,8 +813,29 @@ it("ux_skill_36_a_skill_confirm_names_each_kind_of_change_once", async () => {
     } },
   ] }} />);
   await userEvent.click(within(screen.getByRole("article")).getAllByRole("button")[0]);
-  expect(await screen.findAllByText("Update the copy.")).toHaveLength(1);
-  expect(screen.getAllByText("Create a copy. · 0644")).toHaveLength(1);
+  expect(await screen.findAllByText("Use in all tools reaches Claude Code, Codex, and Cursor")).toHaveLength(1);
+  expect(screen.getAllByText("Replaces their own versions in Claude Code and Codex")).toHaveLength(1);
+});
+
+it("ux_skill_16_a_new_skill_confirm_names_the_tools_never_a_file_mode", async () => {
+  // Qi-Xuan's 12-11 screen: a new skill from a web app showed only
+  // "Create a copy. · 0700" and "Create a copy. · 0600".
+  mock.mockImplementation(async (command) => command === "rules_setup_skill_review" ? {
+    status: "review_preview", proposal: {}, delivery: { token: "t", blocked: [], files: [
+      { path: ".claude/skills/improve-harness", after: { permissions: "0700", directory: true } },
+      { path: ".claude/skills/improve-harness/SKILL.md", after: { permissions: "0600" } },
+      { path: ".agents/skills/improve-harness/SKILL.md", after: { permissions: "0600" } },
+    ] },
+  } : undefined);
+  mount(<RulesSetupReviews review={{ review_tools: {}, items: [
+    { id: "web-skill", kind: "skill_proposal", answers: ["all_tools", "dismiss"], proposal: {
+      id: "web-skill", name: "improve-harness", origin: { kind: "agent", agent: "Claude" }, scope: { kind: "shared" },
+      files: [{ path: "SKILL.md", text: "Improve.", diff: "" }],
+    } },
+  ] }} />);
+  await userEvent.click(within(screen.getByRole("article")).getAllByRole("button")[0]);
+  expect(await screen.findByText("Use in all tools reaches Claude Code and Codex")).toBeInTheDocument();
+  expect(document.body).not.toHaveTextContent(/0700|0600|Create a copy/u);
 });
 
 const readWhenNeededChange = (before: string, after: string, affected: string[]) => ({

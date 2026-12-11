@@ -918,6 +918,26 @@ fn route_error(error: anyhow::Error) -> ServerError {
 
 /// `POST /api/rules/web/suggest`: file a web app's suggestion as a card
 /// that waits for the person.
+/// A web app takes back skills it suggested that still wait for the person.
+/// Its other suggestions, and every other tool's, are left as they are.
+pub(super) async fn withdraw(
+    headers: HeaderMap,
+    Json(request): Json<wenlan_types::rulesync_skill::WithdrawSkillsRequest>,
+) -> Result<Json<wenlan_types::rulesync_skill::WithdrawSkillsResponse>, ServerError> {
+    let app = web_app(&headers)?;
+    tokio::task::spawn_blocking(move || {
+        let setup = Setup::system()?;
+        let _guard = RECORDS_LOCK
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        crate::rulesync_registry::withdraw_ai_skills(&setup, &app, true, &request.names)
+    })
+    .await
+    .map_err(|error| ServerError::Internal(error.to_string()))?
+    .map(Json)
+    .map_err(|error| ServerError::Internal(error.to_string()))
+}
+
 pub(super) async fn suggest(
     State(state): State<SharedState>,
     headers: HeaderMap,
