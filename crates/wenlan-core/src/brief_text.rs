@@ -184,13 +184,6 @@ fn label_run() -> String {
 /// "Release PR #12" goes whole: a bare "Release" would be left behind.
 static LABEL_REF: LazyLock<Regex> =
     LazyLock::new(|| re(&format!(r"{LEAD}(?:\b[Rr]elease\s+)?{}", label_run())));
-/// A link to the person's own machine: http://127.0.0.1:7878/, localhost:3000/x.
-/// A bare "localhost" is a word.
-static LOCAL_URL_REF: LazyLock<Regex> = LazyLock::new(|| {
-    re(&format!(
-        r"(?i){LEAD}(?:https?://(?:127\.0\.0\.1|localhost|\[::1\])(?::[0-9]+)?|(?:127\.0\.0\.1|localhost):[0-9]+)(?:/[^\s)\]]*[^\s)\].,;:!?])?/?"
-    ))
-});
 static LABEL_RUN: LazyLock<Regex> = LazyLock::new(|| re(&label_run()));
 static KEYWORD_REF: LazyLock<Regex> = LazyLock::new(|| {
     re(
@@ -276,7 +269,6 @@ fn remove_refs(text: &str) -> String {
             )
         }
     });
-    let out = replace_refs(&out, &LOCAL_URL_REF, |_| Some(String::new()));
     let out = replace_refs(&out, &LABEL_REF, |_| Some(String::new()));
     let out = replace_refs(&out, &HEX_REF, |caps| is_hex_id(&caps[1]).then(String::new));
     replace_refs(&out, &SLASH_REF, |caps| {
@@ -345,6 +337,9 @@ static REPEATED_PUNCT: LazyLock<Regex> = LazyLock::new(|| re(r"[,;:](?:\s*[,;:])
 static LEADING_CONJUNCTION: LazyLock<Regex> =
     LazyLock::new(|| re(r"(?i)([:(]\s*)(?:and|or|but)\s+"));
 static EDGE_PUNCT: LazyLock<Regex> = LazyLock::new(|| re(r"^[\s,;:]+|[\s,;:]+$"));
+/// "… —." and "… —": a dash left right before the final mark or at the end.
+static DASH_BEFORE_END: LazyLock<Regex> =
+    LazyLock::new(|| re(r"\s*[\x{2013}\x{2014}-]+\s*([.!?。！？]*)$"));
 
 /// Spacing and punctuation a removal left behind: no double spaces, " ,",
 /// "( )", doubled marks, or marks at the ends. A ";" stays a ";".
@@ -365,7 +360,8 @@ fn tidy(text: &str) -> String {
     });
     // "Remaining: PR 1, PR 2, and the docs" leaves "Remaining: , and the docs".
     let out = LEADING_CONJUNCTION.replace_all(&out, "$1");
-    EDGE_PUNCT.replace_all(&out, "").into_owned()
+    let out = EDGE_PUNCT.replace_all(&out, "");
+    DASH_BEFORE_END.replace(&out, "$1").into_owned()
 }
 
 // ---- Holes ------------------------------------------------------------------

@@ -538,10 +538,14 @@ pub async fn handle_brief_plain(
             let (summary, lines) = fresh_plain(plain, &brief);
             // One cleaning, here: every shown line reads the same on the
             // page and in the CLI, and no one cleans it a second time.
-            let summary = summary.map(|s| wenlan_core::brief_text::clean(&s));
+            let summary = summary
+                .map(|s| wenlan_core::brief_text::clean(&s))
+                .filter(|s| !s.is_empty());
+            // A line cleaned to nothing is left out, so the fallback covers it.
             let lines = lines
                 .into_iter()
                 .map(|(id, line)| (id, wenlan_core::brief_text::clean(&line)))
+                .filter(|(_, l)| !l.is_empty())
                 .collect();
             let fallback = fallback_lines(&brief, &lines);
             wenlan_types::BriefPlainView {

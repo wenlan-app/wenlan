@@ -13,11 +13,14 @@ export const BRIEF_REFRESH_MS = 5_000;
 /** Each line once: not twice among the items, and not again when the summary already says it. */
 export function distinctItems<T extends { readonly line: string }>(items: readonly T[], summary: string | null): T[] {
   const norm = (text: string) => text.replace(/\s+/g, " ").trim().toLowerCase().replace(/[.。]+$/, "");
-  const said = summary ? norm(summary) : "";
+  // Dropped only when it equals a whole sentence the summary already says.
+  const said = new Set((summary ?? "").split(/(?<=[.!?。！？])\s+|(?<=[。！？])/).map(norm).filter(Boolean));
   const seen = new Set<string>();
   return items.filter((item) => {
     const key = norm(item.line);
-    if (key === "" || seen.has(key) || (said !== "" && said.includes(key))) return false;
+    // Two lines both cut at 80 characters ("…") may differ past the cut: both stay.
+    const cut = key.endsWith("…");
+    if (key === "" || (!cut && seen.has(key)) || said.has(key)) return false;
     seen.add(key);
     return true;
   });

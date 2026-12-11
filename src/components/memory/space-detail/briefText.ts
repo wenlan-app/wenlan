@@ -90,11 +90,6 @@ const LABEL_RUN = `${LABEL_ITEM}(?:${LABEL_SEP}${LABEL_ITEM})*(?:\\s+and\\s+(?:m
 /** "Release PR #12" goes whole: a bare "Release" would be left behind. */
 const LABEL_RE = new RegExp(`${LEAD}(?:\\b[Rr]elease\\s+)?${LABEL_RUN}`, "g");
 const LABEL_RUN_RE = new RegExp(LABEL_RUN, "g");
-/** A link to the person's own machine: http://127.0.0.1:7878/, localhost:3000/x. A bare "localhost" is a word. */
-const LOCAL_URL_RE = new RegExp(
-  `${LEAD}(?:https?://(?:127\\.0\\.0\\.1|localhost|\\[::1\\])(?::\\d+)?|(?:127\\.0\\.0\\.1|localhost):\\d+)(?:/[^\\s)\\]]*[^\\s)\\].,;:!?])?/?`,
-  "gi",
-);
 const KEYWORD_RE = new RegExp(
   "(?:\\b(?:[Bb]uilt\\s+on|[Ss]ee|[Aa]t|[Tt]o|[Vv]ia)\\s+)?(?:\\b((?:on|in)\\s+))?(?:the\\s+)?\\b(branch|worktree|session|head|commit)[:\\s]+(`[^`]+`|\\S+)",
   "gi",
@@ -146,7 +141,6 @@ function removeRefs(text: string): string {
       ? (m[3] as string).startsWith("`") ? "" : (TRAILING_PUNCT.exec(m[3] as string)?.[0] ?? "")
       : null,
   );
-  out = replaceRefs(out, LOCAL_URL_RE, () => "");
   out = replaceRefs(out, LABEL_RE, () => "");
   out = replaceRefs(out, HEX_RE, (m) => (HEX_ID.test(m[1] as string) ? "" : null));
   const before = out;
@@ -205,7 +199,9 @@ function tidy(text: string): string {
     .replace(/[,;:](?:\s*[,;:])+/g, (run) => (run.includes(";") ? ";" : (run[0] as string)))
     // "Remaining: PR 1, PR 2, and the docs" leaves "Remaining: , and the docs".
     .replace(/([:(]\s*)(?:and|or|but)\s+/gi, "$1")
-    .replace(/^[\s,;:]+|[\s,;:]+$/g, "");
+    .replace(/^[\s,;:]+|[\s,;:]+$/g, "")
+    // "… —." and "… —": a dash left right before the final mark or at the end.
+    .replace(/\s*[–—-]+\s*([.!?。！？]*)$/, "$1");
 }
 
 // ---- Holes ------------------------------------------------------------------
@@ -371,5 +367,18 @@ export function readableBriefText(text: string, firstSentenceOnly = false): stri
   }
   out = out.trim();
   // Clean first, then take the first sentence: an id is never half kept.
-  return firstSentenceOnly ? (out.split(SENTENCE_END)[0] ?? out).trim() : out;
+  return firstSentenceOnly ? cutAtWord((out.split(SENTENCE_END)[0] ?? out).trim(), FALLBACK_MAX) : out;
+}
+
+/** The longest an unrewritten item shows; keep in step with the 80 the daemon passes to `plain_fallback`. */
+export const FALLBACK_MAX = 80;
+
+/** Cut at a word boundary to `max` characters with an ellipsis, as `plain_fallback` does. */
+function cutAtWord(sentence: string, max: number): string {
+  const chars = Array.from(sentence);
+  if (chars.length <= max) return sentence;
+  let cut = chars.slice(0, max).join("");
+  const at = cut.search(/\s\S*$/);
+  if (at > Math.floor(max / 2)) cut = cut.slice(0, at);
+  return `${cut.replace(/[ ,;:.-]+$/, "")}…`;
 }

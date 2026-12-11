@@ -260,7 +260,7 @@ fn format_ready_brief_body(
         output.push_str("  (none)\n");
     } else {
         for line in brief.last_session_summary.lines() {
-            let line = wenlan_core::brief_text::clean(line.trim());
+            let line = clean_or_raw(line.trim());
             if line.is_empty() {
                 continue;
             }
@@ -290,6 +290,16 @@ fn format_ready_brief_body(
     output
 }
 
+/// The cleaned text; the raw text when cleaning leaves nothing.
+fn clean_or_raw(text: &str) -> String {
+    let cleaned = wenlan_core::brief_text::clean(text);
+    if cleaned.is_empty() {
+        text.trim().to_string()
+    } else {
+        cleaned
+    }
+}
+
 fn format_items(output: &mut String, heading: &str, items: &[BriefItem]) {
     output.push_str(&format!("\n{heading}\n"));
     if items.is_empty() {
@@ -298,7 +308,7 @@ fn format_items(output: &mut String, heading: &str, items: &[BriefItem]) {
     }
     for item in items {
         output.push_str("  - ");
-        output.push_str(&wenlan_core::brief_text::clean(&item.text));
+        output.push_str(&clean_or_raw(&item.text));
         if let Some(gate) = item.gate.as_deref() {
             output.push_str(" [gate: ");
             output.push_str(gate);
