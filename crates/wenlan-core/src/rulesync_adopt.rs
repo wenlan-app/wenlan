@@ -2639,7 +2639,8 @@ impl SkillTree {
                 continue;
             }
             ensure!(
-                self.skill.files.len() + self.dirs.len() + self.credential_files.len()
+                self.skill.files.len() + self.dirs.len()
+                    + self.credential_files.iter().filter(|path| !self.skill.files.contains_key(*path)).count()
                     < MAX_ADOPTED_SKILL_ENTRIES,
                 "skill exceeds the {MAX_ADOPTED_SKILL_ENTRIES} files and directories allowed for import"
             );

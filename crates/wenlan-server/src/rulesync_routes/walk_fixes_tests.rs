@@ -1214,6 +1214,9 @@ fn old_marked_bundle_resolver_is_taken_in_and_syncs_again() {
     let report = f.sync_with("");
     assert!(report.blocked.is_empty(), "{report:?}");
     assert!(held(&f));
+    let restored = f.setup.restore().unwrap();
+    assert!(restored.blocked.is_empty(), "{restored:?}");
+    f.adopt_from_plan();
     // The same resolver with a key added is still held back.
     f.write(
         &format!("{folder}/scripts/resolve-space.sh"),
@@ -1227,4 +1230,51 @@ fn old_marked_bundle_resolver_is_taken_in_and_syncs_again() {
             .any(|line| line.contains("resolve-space.sh")),
         "{report:?}"
     );
+}
+
+#[test]
+fn old_resolver_in_new_tool_uses_its_own_marker() {
+    let f = Fixture::new();
+    f.adopt_from_plan();
+    let folder = ".cursor/skills/wenlan";
+    fs::create_dir_all(f.setup.home.join(format!("{folder}/scripts"))).unwrap();
+    f.write(
+        &format!("{folder}/SKILL.md"),
+        "---\nname: wenlan\ndescription: Wenlan skill\n---\nBody.\n",
+    );
+    f.write(&format!("{folder}/.wenlan-managed"), "0123456789abcdef\n");
+    let old = include_str!("../../../wenlan-core/src/old_resolve_space_fixture.sh");
+    f.write(&format!("{folder}/scripts/resolve-space.sh"), old);
+    fs::create_dir_all(f.setup.home.join(".cursor/rules")).unwrap();
+    f.adopt_from_plan();
+    let report = f.sync_with("");
+    assert!(report.blocked.is_empty(), "{report:?}");
+}
+
+#[test]
+fn marker_in_another_folder_does_not_allow_old_resolver() {
+    let f = Fixture::new();
+    let old = include_str!("../../../wenlan-core/src/old_resolve_space_fixture.sh");
+    for folder in [".agents/skills/wenlan", ".cursor/skills/wenlan"] {
+        fs::create_dir_all(f.setup.home.join(format!("{folder}/scripts"))).unwrap();
+        f.write(
+            &format!("{folder}/SKILL.md"),
+            "---\nname: wenlan\ndescription: Wenlan skill\n---\nBody.\n",
+        );
+        f.write(&format!("{folder}/scripts/resolve-space.sh"), old);
+    }
+    f.write(
+        ".agents/skills/wenlan/.wenlan-managed",
+        "0123456789abcdef\n",
+    );
+    f.adopt_from_plan();
+    let manifest = f.setup.load().unwrap().unwrap();
+    let path = std::path::Path::new(".cursor/skills/wenlan/scripts/resolve-space.sh");
+    let snap = crate::rulesync_apply::Snapshot::file(old.as_bytes().to_vec());
+    assert!(super::storage::path_snapshot_has_credentials(
+        &manifest,
+        path,
+        &snap,
+        Some(&f.setup.home)
+    ));
 }

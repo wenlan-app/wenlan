@@ -338,46 +338,43 @@ fn skill_paths(skill: &AdoptedSkill) -> BTreeSet<PathBuf> {
     paths
 }
 
-fn approved_old_resolver(skill: &AdoptedSkill, path: &Path, bytes: &[u8]) -> bool {
-    skill_paths(skill).iter().any(|folder| {
-        path.strip_prefix(folder).is_ok_and(|relative| {
-            wenlan_core::rulesync_adopt::shipped_bundle_resolver(
-                relative,
-                bytes,
-                skill
-                    .files
-                    .get(Path::new(".wenlan-managed"))
-                    .map(Vec::as_slice),
-            )
-        })
-    })
-}
-
-fn skill_snapshot_has_credentials(skill: &AdoptedSkill, path: &Path, snap: &Snapshot) -> bool {
-    match snap {
-        Snapshot::File { bytes, .. } if approved_old_resolver(skill, path, bytes) => false,
-        _ => snapshot_has_credentials(snap),
-    }
-}
-
 /// A key check on a file at `path`, where only the resolver an owned Wenlan
 /// bundle shipped before its variable was renamed is let through.
 pub(super) fn path_snapshot_has_credentials(
-    skills: &[AdoptedSkill],
+    manifest: &Manifest,
     path: &Path,
     snap: &Snapshot,
+    home: Option<&Path>,
 ) -> bool {
-    skills
-        .iter()
-        .find(|skill| {
-            skill_paths(skill)
+    let Snapshot::File { bytes, .. } = snap else {
+        return snapshot_has_credentials(snap);
+    };
+    let Some(folder) = path.parent().and_then(Path::parent) else {
+        return snapshot_has_credentials(snap);
+    };
+    let Ok(relative) = path.strip_prefix(folder) else {
+        return snapshot_has_credentials(snap);
+    };
+    let marker_path = folder.join(".wenlan-managed");
+    let marker = manifest
+        .delivered
+        .get(&marker_path)
+        .map(|record| &record.delivered)
+        .or_else(|| {
+            manifest
+                .pending
                 .iter()
-                .any(|folder| path.starts_with(folder))
+                .find(|op| op.path == marker_path)
+                .map(|op| &op.desired)
         })
-        .map_or_else(
-            || snapshot_has_credentials(snap),
-            |skill| skill_snapshot_has_credentials(skill, path, snap),
-        )
+        .or_else(|| manifest.backup.get(&marker_path));
+    let disk_marker = home.and_then(|home| std::fs::read(home.join(&marker_path)).ok());
+    let marker_bytes = match marker {
+        Some(Snapshot::File { bytes, .. }) => Some(bytes.as_slice()),
+        _ => disk_marker.as_deref(),
+    };
+    !wenlan_core::rulesync_adopt::shipped_bundle_resolver(relative, bytes, marker_bytes)
+        && snapshot_has_credentials(snap)
 }
 
 pub(super) fn remove_skill_paths(manifest: &mut Manifest, paths: &BTreeSet<PathBuf>) {
@@ -441,31 +438,29 @@ fn filter_key_skills(manifest: &mut Manifest, cache: &BTreeMap<String, Vec<u8>>)
     for skill in &manifest.master.skills {
         let folders = skill_paths(skill);
         let belongs = |path: &Path| folders.iter().any(|folder| path.starts_with(folder));
-        let found =
-            skill.files.iter().any(|(path, bytes)| {
-                contains_credential_bytes(bytes)
-                    && !wenlan_core::rulesync_adopt::shipped_bundle_resolver(
-                        path,
-                        bytes,
-                        skill
-                            .files
-                            .get(Path::new(".wenlan-managed"))
-                            .map(Vec::as_slice),
-                    )
-            }) || manifest.backup.iter().any(|(path, snap)| {
-                belongs(path) && skill_snapshot_has_credentials(skill, path, snap)
-            }) || manifest.delivered.iter().any(|(path, record)| {
-                belongs(path)
-                    && (skill_snapshot_has_credentials(skill, path, &record.delivered)
-                        || record
-                            .observed
-                            .as_ref()
-                            .is_some_and(|snap| skill_snapshot_has_credentials(skill, path, snap)))
-            }) || manifest.pending.iter().any(|op| {
-                belongs(&op.path)
-                    && (skill_snapshot_has_credentials(skill, &op.path, &op.seen)
-                        || skill_snapshot_has_credentials(skill, &op.path, &op.desired))
-            });
+        let found = skill.files.iter().any(|(path, bytes)| {
+            contains_credential_bytes(bytes)
+                && !wenlan_core::rulesync_adopt::shipped_bundle_resolver(
+                    path,
+                    bytes,
+                    skill
+                        .files
+                        .get(Path::new(".wenlan-managed"))
+                        .map(Vec::as_slice),
+                )
+        }) || manifest.backup.iter().any(|(path, snap)| {
+            belongs(path) && path_snapshot_has_credentials(manifest, path, snap, None)
+        }) || manifest.delivered.iter().any(|(path, record)| {
+            belongs(path)
+                && (path_snapshot_has_credentials(manifest, path, &record.delivered, None)
+                    || record.observed.as_ref().is_some_and(|snap| {
+                        path_snapshot_has_credentials(manifest, path, snap, None)
+                    }))
+        }) || manifest.pending.iter().any(|op| {
+            belongs(&op.path)
+                && (path_snapshot_has_credentials(manifest, &op.path, &op.seen, None)
+                    || path_snapshot_has_credentials(manifest, &op.path, &op.desired, None))
+        });
         if found {
             dropped.insert(skill.name.clone());
             paths.extend(folders);
@@ -641,7 +636,7 @@ fn check_saved_rules_and_skills(manifest: &Manifest) -> Result<()> {
                 contains_credential_bytes(bytes) && !wenlan_core::rulesync_adopt::shipped_bundle_resolver(path, bytes, skill.files.get(Path::new(".wenlan-managed")).map(Vec::as_slice))
             }))
             && !snapshots.into_iter().any(|(path, snap)| match path {
-                Some(path) => path_snapshot_has_credentials(&master.skills, path, snap),
+                Some(path) => path_snapshot_has_credentials(manifest, path, snap, None),
                 None => snapshot_has_credentials(snap),
             }),
         "The saved rules or skills setup holds text that looks like a key. Wenlan is leaving the existing backup and tool files in place."

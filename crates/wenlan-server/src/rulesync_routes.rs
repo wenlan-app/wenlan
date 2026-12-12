@@ -5052,7 +5052,12 @@ impl Setup {
                     .is_some_and(|record| is_rule_or_skill(&record.kind))
             {
                 let has_key = |snap| {
-                    storage::path_snapshot_has_credentials(&manifest.master.skills, &op.path, snap)
+                    storage::path_snapshot_has_credentials(
+                        manifest,
+                        &op.path,
+                        snap,
+                        Some(&self.home),
+                    )
                 };
                 ensure!(
                     !has_key(&op.seen) && !has_key(&op.desired),
@@ -5647,7 +5652,12 @@ impl Setup {
                         .delivered
                         .get(&path)
                         .is_some_and(|record| is_rule_or_skill(&record.kind))
-                        && snapshot_has_credentials(&current) =>
+                        && storage::path_snapshot_has_credentials(
+                            manifest,
+                            &path,
+                            &current,
+                            Some(&self.home),
+                        ) =>
                 {
                     block_path(result, &path, Code::RestoreBlocked, credential_note(&path));
                     continue;
