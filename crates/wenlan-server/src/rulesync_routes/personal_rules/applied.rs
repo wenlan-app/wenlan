@@ -1327,21 +1327,63 @@ fn cleanup_waited(waited: bool) {
         .unwrap_or_else(|error| error.into_inner()) = waited.then(std::time::Instant::now);
 }
 
-/// The cheap questions first: whether the cleanup could run at all now.
-async fn cleanup_may_run() -> Result<bool, ServerError> {
-    if !page_rules_unanswered()? {
-        return Ok(false);
-    }
-    let manifest = tokio::task::spawn_blocking(|| data_only_setup().load_if_present())
-        .await
-        .map_err(|error| ServerError::Internal(error.to_string()))?
-        .map_err(server_error)?;
-    Ok(manifest.is_some_and(|manifest| {
+/// Only the generated page section of an applied rule file counts. The
+/// same words in authored text or a project section are not a delivery.
+pub(super) fn cleanup_delivered(setup: &Setup) -> Result<Option<BTreeSet<String>>> {
+    use wenlan_core::skill_grow::{HOW_I_WORK_HEADING, TOOL_RULES_HEADING};
+
+    let Some(manifest) = setup.load_if_present()?.filter(|manifest| {
         manifest.adopted
             && !manifest.settings_only
-            && pages::merge_offered(&manifest)
-            && !must_wait(&manifest, false)
-    }))
+            && pages::merge_offered(manifest)
+            && !must_wait(manifest, false)
+    }) else {
+        return Ok(None);
+    };
+    let mut delivered = BTreeSet::new();
+    for (_, receipt) in manifest.active_deliveries() {
+        let Kind::Rule {
+            target,
+            base,
+            authored_ends,
+            ..
+        } = &receipt.kind
+        else {
+            continue;
+        };
+        let generated = match authored_ends {
+            Some([_, end]) => base.get(*end..),
+            None => {
+                let authored = manifest.master.authored_rule_text(target);
+                if !legacy_delivery_matches(base, &authored, target) {
+                    continue;
+                }
+                base.rfind("## How I work\n")
+                    .filter(|at| *at >= authored.trim_end().len())
+                    .map(|at| &base[at..])
+            }
+        };
+        let (Some(generated), Ok(file)) = (generated, text(&receipt.delivered)) else {
+            continue;
+        };
+        let mut lines = generated.lines();
+        if !lines.any(|line| {
+            matches!(
+                line.strip_prefix("## "),
+                Some(TOOL_RULES_HEADING | HOW_I_WORK_HEADING)
+            )
+        }) {
+            continue;
+        }
+        let sent: BTreeSet<_> = file.lines().collect();
+        delivered.extend(
+            lines
+                .take_while(|line| !line.starts_with('#'))
+                .filter(|line| sent.contains(line))
+                .filter_map(|line| line.strip_prefix("- ").map(str::to_owned)),
+        );
+    }
+    Ok(Some(delivered))
 }
 
 /// A slow library read in the cleanup backs it off, like a slow write does.
@@ -1356,9 +1398,16 @@ async fn cleanup_read<T>(
 }
 
 async fn cleanup(state: &SharedState) -> Result<(), ServerError> {
-    if cleanup_backing_off() || !cleanup_may_run().await? {
+    if cleanup_backing_off() || !page_rules_unanswered()? {
         return Ok(());
     }
+    let Some(delivered) = tokio::task::spawn_blocking(|| cleanup_delivered(&data_only_setup()))
+        .await
+        .map_err(|error| ServerError::Internal(error.to_string()))?
+        .map_err(server_error)?
+    else {
+        return Ok(());
+    };
     let (db, root) = {
         let state = state.read().await;
         (
@@ -1366,7 +1415,12 @@ async fn cleanup(state: &SharedState) -> Result<(), ServerError> {
             state.lint_config.page_root().map(Path::to_path_buf),
         )
     };
-    let snapshot = cleanup_read(crate::skill_grow::page_rules::all(&db, root.as_deref())).await?;
+    let snapshot = cleanup_read(crate::skill_grow::page_rules::all_with_delivered(
+        &db,
+        root.as_deref(),
+        &delivered,
+    ))
+    .await?;
     if !snapshot.has_candidates() {
         return Ok(());
     }

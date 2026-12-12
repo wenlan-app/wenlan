@@ -1753,6 +1753,36 @@ async fn a_large_library_lists_every_hand_written_rule_once() {
         assert!(tagged > 0);
         assert_eq!(kept, tagged, "a tagged sentence keeps its kind");
     }
+    // A decision on one page must not hide the same sentence kept as a rule on another.
+    for (number, title, body) in [
+        (
+            998,
+            "Repeated kind a",
+            "- [decision] Keep the same wording.\n",
+        ),
+        (999, "Repeated kind b", "- [rule] Keep the same wording.\n"),
+    ] {
+        write_page_in_folder(
+            &scratch,
+            number,
+            Some(library::SPACE),
+            "Rules",
+            title,
+            body,
+            "publish",
+        )
+        .await;
+    }
+    refresh_without_model(&scratch.shared, scratch.skill_dirs())
+        .await
+        .unwrap();
+    assert!(
+        project_rules(&scratch.db, Some(&scratch.pages), library::SPACE)
+            .await
+            .unwrap()
+            .iter()
+            .any(|line| line == "Keep the same wording.")
+    );
 }
 
 fn approve_project_master(scratch: &Scratch, space: &str, versions: &[&str]) {
@@ -8784,7 +8814,7 @@ fn ux_chat_18_a_rule_change_names_each_tool_its_delivery_reached() {
 }
 
 /// A Space's accepted rules page with one every-Space line from a source
-/// page, read the way cleanup reads it (`page_rules::all`). `ai_session`
+/// page, read for cleanup after an earlier delivery. `ai_session`
 /// makes the source page an AI-written one citing one memory from one
 /// conversation; otherwise the person wrote it.
 async fn evidence_of_the_one_page_rule(ai_session: bool) -> (usize, Vec<bool>, String) {
@@ -8862,7 +8892,17 @@ async fn evidence_of_the_one_page_rule(ai_session: bool) -> (usize, Vec<bool>, S
     )
     .await
     .unwrap();
-    let snapshot = page_rules::all(&scratch.db, Some(&scratch.pages))
+    let root = Some(scratch.pages.as_path());
+    if ai_session {
+        // Accepting a Space is not proof that the line reached a tool.
+        let fresh = page_rules::all(&scratch.db, root).await.unwrap();
+        assert!(fresh.rules.is_empty());
+        let generated = ToolFileLines::read(&scratch.db, root).await.unwrap();
+        assert!(!generated.iter().any(|line| line.contains(GENERAL_QUOTE)));
+    }
+    // Model the same line delivered by an older version.
+    let delivered = BTreeSet::from([GENERAL_QUOTE.to_owned()]);
+    let snapshot = page_rules::all_with_delivered(&scratch.db, root, &delivered)
         .await
         .unwrap();
     let evidence =
@@ -8950,9 +8990,8 @@ async fn ux_skill_52_an_ai_line_from_one_conversation_fails_the_cleanup_bar() {
         .get_or_init(|| tokio::sync::Mutex::new(()))
         .lock()
         .await;
-    // The line an AI wrote never reaches shared rules, so there is nothing to clean up.
     let (count, passes, _) = evidence_of_the_one_page_rule(true).await;
-    assert_eq!((count, passes), (0, vec![]), "one conversation");
+    assert_eq!((count, passes), (1, vec![false]), "one conversation");
 }
 
 /// UX-SKILL-50 through the real route: an AI tool's save of a skill nobody

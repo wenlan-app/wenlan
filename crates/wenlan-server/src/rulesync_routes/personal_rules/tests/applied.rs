@@ -671,6 +671,10 @@ fn ux_skill_52_what_is_taken_out_is_one_change_with_one_undo() {
     let f = adopted_fixture();
     let generated: Vec<String> = (0..4).map(|n| format!("Page rule {n}.")).collect();
     f.sync_generated(&generated);
+    assert_eq!(
+        applied::cleanup_delivered(&f.setup).unwrap().unwrap(),
+        generated.iter().cloned().collect::<BTreeSet<_>>()
+    );
     let rules: Vec<_> = generated
         .iter()
         .enumerate()

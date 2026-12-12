@@ -1035,7 +1035,7 @@ async fn read_personal_rules_for_space(
             rules_page_id = Some(page.id);
         }
     }
-    // Check authorship before deduplication so an AI copy cannot hide a person's line.
+    // Check authorship before delivery.
     let mut reads = wenlan_core::rule_evidence::SentenceReads::default();
     let mut eligible = Vec::with_capacity(lines.len());
     for line in lines {
@@ -1048,10 +1048,7 @@ async fn read_personal_rules_for_space(
             eligible.push(line);
         }
     }
-    let mut lines = eligible;
-    // The same sentence is told once; the person's own wording comes first.
-    let mut seen = HashSet::new();
-    lines.retain(|line| seen.insert(line.text.trim().to_lowercase()));
+    let lines = eligible;
     Ok(SpaceRulesResponse {
         space_id: space.id.clone(),
         space_name: space.name.clone(),
@@ -1118,6 +1115,7 @@ async fn read_rules_for_space(
             lines.retain(|line| line.general || line.kind != wenlan_types::SkillLineKind::Rule);
             let mut seen: HashSet<_> = lines
                 .iter()
+                .filter(|line| !line.general && line.kind == wenlan_types::SkillLineKind::Rule)
                 .map(|line| line.text.trim().to_lowercase())
                 .collect();
             for text in layer
@@ -1165,6 +1163,14 @@ async fn read_rules_for_space(
         }
         kept.push(line);
     }
+    let mut seen = HashSet::new();
+    kept.retain(|line| {
+        seen.insert((
+            line.text.trim().to_lowercase(),
+            line.kind.as_str(),
+            line.general,
+        ))
+    });
     response.lines = kept;
     Ok(response)
 }
@@ -1359,7 +1365,7 @@ async fn general_lines(
     let mut seen = HashSet::new();
     let mut out = Vec::new();
     for line in own.lines_in(None) {
-        if seen.insert(line.text.trim().to_lowercase()) {
+        if seen.insert((line.text.trim().to_lowercase(), line.kind.as_str())) {
             out.push((String::new(), line));
         }
     }
@@ -1369,14 +1375,14 @@ async fn general_lines(
         }
         // read_personal_rules_for_space already withheld lines an AI wrote.
         for line in read_personal_rules_for_space(db, own, &space).await?.lines {
-            if line.general && seen.insert(line.text.trim().to_lowercase()) {
+            if line.general && seen.insert((line.text.trim().to_lowercase(), line.kind.as_str())) {
                 out.push((space.id.clone(), line));
             }
         }
     }
     if preferences {
         for line in preference_lines(db).await? {
-            if seen.insert(line.text.trim().to_lowercase()) {
+            if seen.insert((line.text.trim().to_lowercase(), line.kind.as_str())) {
                 out.push((String::new(), line));
             }
         }
@@ -2399,7 +2405,7 @@ async fn rules_by_layer(
     let mut general = Vec::new();
     let mut seen = HashSet::new();
     for line in own.lines_in(None) {
-        if seen.insert(line.text.trim().to_lowercase()) {
+        if seen.insert((line.text.trim().to_lowercase(), line.kind.as_str())) {
             general.push(line);
         }
     }
@@ -2413,13 +2419,13 @@ async fn rules_by_layer(
         for line in read_rules_for_space(db, &own, &space).await?.lines {
             if !line.general {
                 layer.push(line);
-            } else if seen.insert(line.text.trim().to_lowercase()) {
+            } else if seen.insert((line.text.trim().to_lowercase(), line.kind.as_str())) {
                 general.push(line);
             }
         }
     }
     for line in preference_lines(db).await? {
-        if seen.insert(line.text.trim().to_lowercase()) {
+        if seen.insert((line.text.trim().to_lowercase(), line.kind.as_str())) {
             general.push(line);
         }
     }
@@ -2949,6 +2955,8 @@ pub(crate) async fn project_rules(
     };
     // Only rules: a decision or a pitfall read as a bare order misleads.
     lines.retain(|line| !line.general && line.kind == wenlan_types::SkillLineKind::Rule);
+    let mut seen = HashSet::new();
+    lines.retain(|line| seen.insert(line.text.trim().to_lowercase()));
     Some(lines.into_iter().map(|line| line.text).collect())
 }
 
