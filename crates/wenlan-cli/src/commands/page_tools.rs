@@ -716,7 +716,7 @@ pub async fn decide_memories(
                     wenlan_core::skill_registry::printable(tool)
                 )?;
             }
-            writeln!(output, "2 What Wenlan has   3 Neither   Enter: later")?;
+            writeln!(output, "2 What Wenlan has   3 Forget it   Enter: later")?;
             output.flush()?;
             let mut choice = String::new();
             if input.read_line(&mut choice)? == 0 {

@@ -1769,7 +1769,7 @@ fn preference_rule_failed(error: ServerError) -> ServerError {
 }
 
 /// A held fact, just like a held preference, needs the person's own choice.
-async fn refuse_ai_deciding_hold(
+pub(crate) async fn refuse_ai_deciding_hold(
     db: &wenlan_core::db::MemoryDB,
     headers: &HeaderMap,
     id: &str,
@@ -2055,7 +2055,7 @@ pub async fn handle_delete_memory(
 
     if !query.permanent {
         let outcome = db
-            .forget_memory(&source_id, &agent, &detail)
+            .forget_memory_by_caller(&source_id, &agent, &detail, is_person)
             .await
             .map_err(ServerError::from)?;
         let found = outcome != wenlan_core::db::ForgetOutcome::NotFound;
@@ -3023,6 +3023,7 @@ pub async fn handle_set_stability(
 /// POST /api/memory/{id}/correct — apply LLM correction to a memory
 pub async fn handle_correct_memory(
     State(state): State<Arc<RwLock<ServerState>>>,
+    headers: HeaderMap,
     Path(id): Path<String>,
     Json(req): Json<wenlan_types::requests::CorrectMemoryRequest>,
 ) -> Result<Json<serde_json::Value>, ServerError> {
@@ -3032,6 +3033,7 @@ pub async fn handle_correct_memory(
         let llm = s.llm.clone();
         (db, llm)
     };
+    refuse_ai_deciding_hold(&db, &headers, &id).await?;
     // Get the existing memory content first: a missing memory is a 404
     // regardless of whether an LLM is configured, so this must not wait on
     // the availability check below.

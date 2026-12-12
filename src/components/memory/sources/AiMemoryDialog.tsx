@@ -127,7 +127,7 @@ export default function AiMemoryDialog({ onClose, onPaste }: {
           </div>
           {showHeld && heldMemories.isError && <p role="alert">{t("sourceAccess.aiMemoryFailed")}</p>}
           {showHeld && heldMemories.data?.map((memory) => <div key={memory.source_id} className="source-ai-memory-row">
-            <button type="button" className="page-editor-action" onClick={() => { void emit("navigate-to-memory", { sourceId: memory.source_id }); onClose(); }}>
+            <button type="button" className="page-info-source-button" onClick={() => { void emit("navigate-to-memory", { sourceId: memory.source_id }); onClose(); }}>
               {memory.title.trim() || memory.content.trimStart().split("\n", 1)[0]}</button>
           </div>)}
         </>}

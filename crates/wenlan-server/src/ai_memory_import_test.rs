@@ -2260,6 +2260,29 @@ async fn undoing_following_keeps_a_forgotten_held_point_restorable() {
 }
 
 #[tokio::test]
+async fn a_non_person_cannot_forget_a_held_memory_in_the_transaction() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = db_with_a_point(dir.path()).await;
+    db.hold_memory("mem_release", "Codex remembers it differently", 100)
+        .await
+        .unwrap();
+    let error = db
+        .forget_memory_by_caller("mem_release", "codex", "test", false)
+        .await
+        .unwrap_err();
+    assert!(error
+        .to_string()
+        .contains("Only you can decide a held memory."));
+    assert!(db
+        .get_memory_detail("mem_release")
+        .await
+        .unwrap()
+        .unwrap()
+        .on_hold
+        .is_some());
+}
+
+#[tokio::test]
 async fn the_persons_own_correction_settles_a_hold_and_a_tools_does_not() {
     let dir = tempfile::tempdir().unwrap();
     let db = Arc::new(db_with_a_point(dir.path()).await);
@@ -2289,13 +2312,51 @@ async fn the_persons_own_correction_settles_a_hold_and_a_tools_does_not() {
     tool.insert("x-agent-name", "codex".parse().unwrap());
     let refused = crate::memory_routes::handle_update_memory(
         axum::extract::State(state.clone()),
-        tool,
+        tool.clone(),
         axum::extract::Path("mem_release".into()),
         axum::Json(edit("Releases are manual now.")),
     )
     .await;
     assert!(refused.is_err(), "a tool changes nothing on a held memory");
     assert!(held().await, "a tool's edit never settles a hold");
+    let before = db
+        .get_memory_detail("mem_release")
+        .await
+        .unwrap()
+        .unwrap()
+        .content;
+    let chunk = crate::indexed_files_routes::handle_update_chunk(
+        axum::extract::State(state.clone()),
+        tool.clone(),
+        axum::extract::Path("mem_release".into()),
+        axum::Json(wenlan_types::requests::UpdateChunkRequest {
+            content: "not chosen".into(),
+        }),
+    )
+    .await;
+    let correction = crate::memory_routes::handle_correct_memory(
+        axum::extract::State(state.clone()),
+        tool,
+        axum::extract::Path("mem_release".into()),
+        axum::Json(wenlan_types::requests::CorrectMemoryRequest {
+            correction_prompt: "not chosen".into(),
+        }),
+    )
+    .await;
+    for result in [chunk.map(|_| ()), correction.map(|_| ())] {
+        assert!(
+            matches!(result, Err(crate::error::ServerError::Structured { status, .. }) if status == axum::http::StatusCode::FORBIDDEN)
+        );
+    }
+    assert!(held().await);
+    assert_eq!(
+        db.get_memory_detail("mem_release")
+            .await
+            .unwrap()
+            .unwrap()
+            .content,
+        before
+    );
     let mut person = axum::http::HeaderMap::new();
     person.insert(
         wenlan_types::requests::CALLER_HEADER,

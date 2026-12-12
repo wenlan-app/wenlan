@@ -454,8 +454,8 @@ export default function MemoryDetail({
   if (holdOutcome === "forgotten") {
     // Plain text in the memory's own column, not a titled card.
     return (
-      <main className="memory-detail-dossier memory-detail-content-first" aria-label={t("memoryDetail.dossierLabel")}>
-        <DetailReadingFrame variant="compact" className="memory-document-frame">
+      <main className={`memory-detail-dossier memory-detail-content-first document-context-host${infoOpen ? " document-context-open" : ""}${documentToolsHost ? " memory-detail-forgotten-hosted" : ""}`} aria-label={t("memoryDetail.dossierLabel")}>
+        <DetailReadingFrame variant="compact" className={`memory-document-frame${documentToolsHost ? " memory-document-frame--tools-hosted" : ""}`}>
           <header className="memory-detail-header">
             <WorkspaceBackButton type="button" onClick={onBack} className="memory-detail-back" aria-label={t("memoryDetail.backToMemories")} title={t("memoryDetail.backToMemories")}>
               <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M19 12H5M12 19l-7-7 7-7" /></svg>
@@ -633,10 +633,10 @@ export default function MemoryDetail({
       <section className="memory-detail-reading reading-surface" aria-label={t("memoryDetail.readingLabel")}>
         <h2 className="sr-only">{title}</h2>
 
-        {memory.on_hold && holdOutcome === "restored" && <p role="status">{t("memoryDetail.holdBackOnHold")}</p>}
+        {memory.on_hold && holdOutcome === "restored" && <p role="status" className="memory-detail-on-hold">{t("memoryDetail.holdBackOnHold")}</p>}
         {memory.on_hold && <div className="memory-detail-on-hold">
           {disagreement ? <>
-            <p>{t("memoryDetail.holdDisagreement", { tool: disagreement.tool })}</p>
+            <p className="memory-detail-hold-heading">{t("memoryDetail.holdDisagreement", { tool: disagreement.tool })}</p>
             <p>{t("memoryDetail.holdWenlanHas")}</p>
             <p>{t(newerNote ? newerIsPreview ? "memoryDetail.holdToolPreview" : "memoryDetail.holdToolSays" : "memoryDetail.holdToolUnknown", { tool: disagreement.tool })}{newerNote && !newerIsPreview && newerNote.split(/(`[^`\n]+`)/u).map((part, index) => index % 2 ? <code key={index} className="memory-detail-inline-code">{part.slice(1, -1)}</code> : part)}</p>
             <p>{t("memoryDetail.holdChoose")}</p>

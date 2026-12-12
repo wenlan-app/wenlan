@@ -880,7 +880,7 @@ describe("MemoryDetail Info and history", () => {
     expect(await screen.findByText("Codex has a different note; open Codex to read it.")).toBeVisible();
     expect(screen.queryByRole("button", { name: "Codex's newer note" })).toBeNull();
     expect(screen.getByRole("button", { name: "What Wenlan has" })).toBeEnabled();
-    expect(screen.getByRole("button", { name: "Neither" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Forget it" })).toBeEnabled();
   });
 
   it("ux_mem_7_truncated_note_is_not_offered_as_full_note", async () => {
@@ -896,7 +896,7 @@ describe("MemoryDetail Info and history", () => {
     vi.mocked(tauri.deleteMemory).mockImplementation(async () => { vi.mocked(tauri.getMemoryDetail).mockResolvedValue(null); });
     const onBack = vi.fn();
     render(<MemoryDetail sourceId="mem-1" onBack={onBack} onNavigateEntity={vi.fn()} onNavigateMemory={vi.fn()} />, { wrapper });
-    await userEvent.click(await screen.findByRole("button", { name: "Neither" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Forget it" }));
     await waitFor(() => expect(tauri.deleteMemory).toHaveBeenCalledWith("mem-1", false));
     expect(await screen.findByText("Forgot this memory.")).toBeVisible();
     expect(onBack).not.toHaveBeenCalled();
@@ -904,7 +904,7 @@ describe("MemoryDetail Info and history", () => {
     await userEvent.click(screen.getByRole("button", { name: "Undo" }));
     expect(tauri.restoreMemory).toHaveBeenCalledWith("mem-1");
     expect(await screen.findByText("It is on hold again.")).toBeVisible();
-    expect(screen.getByRole("button", { name: "Neither" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Forget it" })).toBeEnabled();
   });
 
   it("ux_mem_7_refuses_changed_hold_reason", async () => {

@@ -111,7 +111,7 @@ fn held_schema(tool: Option<&str>, has_newer: bool) -> ElicitationSchema {
         titles.push(format!("{}'s newer note", tool.unwrap_or("The AI tool")));
     }
     values.extend(["keep".into(), "neither".into(), "later".into()]);
-    titles.extend(["What Wenlan has".into(), "Neither".into(), "Later".into()]);
+    titles.extend(["What Wenlan has".into(), "Forget it".into(), "Later".into()]);
     let choice = EnumSchema::builder(values)
         .enum_titles(titles)
         .expect("matching choices")
@@ -361,7 +361,11 @@ impl WenlanMcpServer {
                 .and_then(|v| v.as_str());
             let (Ok(_), Some(choice)) = (source, choice) else {
                 if decided == 0 {
-                    return Ok(result("Nothing changed."));
+                    return Ok(result(if refused.is_empty() {
+                        "Nothing changed.".into()
+                    } else {
+                        format!("{}\nNothing changed.", refused.join("\n"))
+                    }));
                 }
                 break;
             };

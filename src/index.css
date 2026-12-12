@@ -956,6 +956,14 @@ html[data-theme="light"] {
   line-height: 1.5;
 }
 
+.memory-detail-on-hold > p {
+  margin: 0 0 8px;
+}
+
+.memory-detail-on-hold > .memory-detail-hold-heading {
+  color: var(--mem-text);
+}
+
 .memory-detail-hold-actions {
   display: flex;
   flex-wrap: wrap;

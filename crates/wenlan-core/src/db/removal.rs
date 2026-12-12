@@ -42,6 +42,7 @@ struct ForgetRow {
     version: i64,
     changelog: Vec<serde_json::Value>,
     mode: Option<String>,
+    held: bool,
 }
 
 fn db_err(context: &str) -> impl Fn(libsql::Error) -> WenlanError + '_ {
@@ -292,12 +293,28 @@ impl MemoryDB {
         agent: &str,
         detail: &str,
     ) -> Result<ForgetOutcome, WenlanError> {
+        self.forget_memory_by_caller(source_id, agent, detail, true)
+            .await
+    }
+
+    pub async fn forget_memory_by_caller(
+        &self,
+        source_id: &str,
+        agent: &str,
+        detail: &str,
+        person: bool,
+    ) -> Result<ForgetOutcome, WenlanError> {
         let conn = self.conn.lock().await;
         conn.execute("BEGIN", ())
             .await
             .map_err(db_err("forget_memory begin"))?;
         let result = async {
             let rows = Self::forget_rows(&conn, source_id).await?;
+            if !person && rows.iter().any(|row| row.held) {
+                return Err(WenlanError::Conflict(
+                    "Only you can decide a held memory. Ask to decide here, or run `wenlan memories decide` in your own terminal.".into(),
+                ));
+            }
             if rows.is_empty() {
                 return Ok(ForgetOutcome::NotFound);
             }
@@ -440,7 +457,7 @@ impl MemoryDB {
     ) -> Result<Vec<ForgetRow>, WenlanError> {
         let mut rows = conn
             .query(
-                "SELECT id, COALESCE(version, 1), changelog, supersede_mode FROM memories \
+                "SELECT id, COALESCE(version, 1), changelog, supersede_mode, held_reason IS NOT NULL FROM memories \
                  WHERE source = 'memory' AND source_id = ?1",
                 libsql::params![source_id],
             )
@@ -460,6 +477,7 @@ impl MemoryDB {
                 version: row.get::<i64>(1).map_err(db_err("forget row version"))?,
                 changelog,
                 mode: row.get::<Option<String>>(3).ok().flatten(),
+                held: row.get::<i64>(4).map_err(db_err("forget row hold"))? != 0,
             });
         }
         Ok(out)
