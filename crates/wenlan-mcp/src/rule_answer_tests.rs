@@ -52,16 +52,19 @@ async fn daemon_with_waiting_plan() -> MockServer {
     daemon
 }
 
-/// The relayed yes, which must carry the AI-tool marker and name the plan
-/// that was shown. `expect` is how many times it may arrive.
+const KEY_NOTICE: &str = "billing keeps its key in Codex, so it isn't shared. Put the key in an environment variable, refer to it as ${NAME}, and it will be shared everywhere.";
+
+/// The relayed yes must carry the AI-tool marker and name the plan shown.
 async fn expect_answer(daemon: &MockServer, expect: u64) {
+    let mut body = summary_body();
+    body["mcp_key_notices"] = json!([KEY_NOTICE]);
     Mock::given(method("POST"))
         .and(path(ANSWER))
         .and(header(AI_TOOL_MARKER.0, AI_TOOL_MARKER.1))
         .and(body_partial_json(
             json!({"plan_id": PLAN_ID, "fingerprint": FINGERPRINT}),
         ))
-        .respond_with(ResponseTemplate::new(200).set_body_json(summary_body()))
+        .respond_with(ResponseTemplate::new(200).set_body_json(body))
         .expect(expect)
         .mount(daemon)
         .await;
@@ -168,7 +171,7 @@ async fn ux_chat_17_the_card_button_call_turns_it_on() {
     assert!(!is_error(&reply), "{reply}");
     assert_eq!(
         text_of(&reply),
-        "Turned on. Your rules now go to your tools and stay in sync."
+        format!("Turned on. Your rules now go to your tools and stay in sync.\n{KEY_NOTICE}")
     );
     daemon.verify().await;
     // The relayed request carries the AI-tool marker once and nothing that
@@ -216,7 +219,7 @@ async fn ux_chat_17_the_host_prompt_accept_turns_it_on() {
     assert!(!is_error(&reply), "{reply}");
     assert_eq!(
         text_of(&reply),
-        "Turned on. Your rules now go to your tools and stay in sync."
+        format!("Turned on. Your rules now go to your tools and stay in sync.\n{KEY_NOTICE}")
     );
     assert_eq!(
         shown["message"],
@@ -329,7 +332,7 @@ async fn ux_chat_17_over_the_web_the_card_is_shown_and_the_host_prompt_is_not_se
     let (reply, shown) = ask_with_host_prompt(&local, Some("accept")).await;
     assert_eq!(
         text_of(&reply),
-        "Turned on. Your rules now go to your tools and stay in sync."
+        format!("Turned on. Your rules now go to your tools and stay in sync.\n{KEY_NOTICE}")
     );
     assert_eq!(
         shown["message"],

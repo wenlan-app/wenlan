@@ -410,13 +410,8 @@ async fn share_preview(
             wenlan_core::rulesync_personal::SYNC_OFF.into(),
         ));
     }
-    let key_consent = !ai_caller(&headers);
     tokio::task::spawn_blocking(move || {
-        Setup::system_ready()?.preview_share(
-            &request.home,
-            request.keep_rule.as_deref(),
-            key_consent,
-        )
+        Setup::system_ready()?.preview_share(&request.home, request.keep_rule.as_deref())
     })
     .await
     .map_err(|error| ServerError::Internal(error.to_string()))?
@@ -428,7 +423,7 @@ fn validate_confirmed_share(request: &AdoptRequest, plan: &SharingPlan) -> Resul
     ensure!(
         !plan.plan_id.is_empty()
             && request.confirmed_plan_id.as_deref() == Some(plan.plan_id.as_str())
-            && key_shares::plan_token(&request.token) == key_shares::plan_token(&plan.token),
+            && request.token == plan.token,
         "The setup changed after the preview. Run `wenlan rules share --dry-run` again and show the person the new list."
     );
     Ok(())
@@ -896,15 +891,10 @@ async fn execute(
                         .home
                         .as_deref()
                         .context("A confirmed share needs the tool home")?;
-                    let plan = setup.preview_share(home, request.keep_rule.as_deref(), false)?;
+                    let plan = setup.preview_share(home, request.keep_rule.as_deref())?;
                     validate_confirmed_share(approval, &plan)?;
                 }
-                setup.share(
-                    &request,
-                    share::KeyAnswer::of(ai_caller, approval),
-                    &generated,
-                    !ai_caller,
-                )
+                setup.share(&request, &generated, !ai_caller)
             }
             Operation::Restore(options) => setup.restore_with_options(options),
             Operation::Sync => {
@@ -2014,7 +2004,9 @@ impl Setup {
                 })
                 .map(|review| scope_card(&manifest, &self.home, review)),
         );
-        let settings = self.personal_setting_proposals(&root, &manifest)?;
+        let view = personal_settings::View::read(&self.home, &root, &manifest)?;
+        status.mcp_key_notices = view.key_notices(&manifest);
+        let settings = self.personal_setting_proposals(&view, &manifest)?;
         status.in_sync &= settings.is_empty();
         // A settings file whose change waits for the person's answer needs
         // that answer, not a sync; any other settings file still counts.
@@ -2240,9 +2232,7 @@ impl Setup {
         root: &FileRoot,
         share: &key_shares::KeyShare,
     ) -> Result<bool> {
-        use wenlan_core::rulesync_settings::personal::{
-            mcp_refusal, same_key_server, Catalog, Refusal,
-        };
+        use wenlan_core::rulesync_settings::personal::{same_key_server, Catalog};
 
         let catalog = Catalog::read(&self.home)?;
         let Some(from) = catalog
@@ -2268,11 +2258,7 @@ impl Setup {
         let Ok(destination_file) = personal_settings::read(&self.home, root, to) else {
             return Ok(false);
         };
-        let Some(source) = source_file
-            .doc
-            .entry(&share.source_key)
-            .filter(|entry| mcp_refusal(from.tool, entry) == Some(Refusal::MayHoldKey))
-        else {
+        let Some(source) = source_file.doc.entry(&share.source_key) else {
             return Ok(false);
         };
         let Some(destination) = destination_file.doc.entry(&share.key) else {
@@ -7716,8 +7702,9 @@ impl Setup {
                 PullbackAction::Dismiss => PullbackAction::Revert,
                 action => action,
             };
+            let view = personal_settings::View::read(&self.home, &root, &manifest)?;
             let card = self
-                .personal_setting_proposals(&root, &manifest)?
+                .personal_setting_proposals(&view, &manifest)?
                 .into_iter()
                 .find(|card| card.id == request.id)
                 .with_context(|| {
@@ -15941,7 +15928,7 @@ mod tests {
 
         let plan = f.setup.preview_share_using(fixture_skill_renderer).unwrap();
         f.setup
-            .share_with_keys(&plan.token, share::KeyAnswer::No, fixture_skill_renderer)
+            .share_using(&plan.token, fixture_skill_renderer)
             .unwrap();
         f.write(
             ".codex/config.toml",
@@ -20666,7 +20653,6 @@ mod tests {
                     confirmed_plan_id: None,
                     token: String::new(),
                     home: Some(other),
-                    include_keys: false,
                 },
                 &crate::skill_grow::ToolFileLines::nothing_generated(),
             )
@@ -22144,7 +22130,6 @@ mod tests {
             token: plan.token.clone(),
             home: Some(home.clone()),
             confirmed_plan_id: Some(plan.plan_id.clone()),
-            include_keys: false,
         };
         validate_confirmed_adoption(&request, &plan).unwrap();
         let report = f
@@ -22191,7 +22176,6 @@ mod tests {
             token: plan.token.clone(),
             home: Some(home.clone()),
             confirmed_plan_id: None,
-            include_keys: false,
         };
         assert!(validate_confirmed_adoption(&request, &plan).is_err());
         request.confirmed_plan_id = Some("wrong".into());

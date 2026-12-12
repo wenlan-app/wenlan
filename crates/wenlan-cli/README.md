@@ -773,7 +773,6 @@ Options:
 - `--details`: Show every item in the preview.
 - `--keep-rule <N[,N]>`: Keep numbered rule lines in their own tools.
 - `--confirm <CONFIRM>`: Confirm the plan shown to the person.
-- `--include-keys`: Also offer the MCP servers that may contain a key. You are still asked to type y or yes; an AI tool cannot share them.
 
 #### `wenlan rules status`
 

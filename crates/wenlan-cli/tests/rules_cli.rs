@@ -1157,6 +1157,8 @@ fn rules_confirmed_adoption_refuses_changed_plan_in_session() {
     assert!(!state.path().join("unused-data-root/personal.json").exists());
 }
 
+const KEY_NOTICE: &str = "billing keeps its key in Claude Code, so it isn't shared. Put the key in an environment variable, refer to it as ${NAME}, and it will be shared everywhere.";
+
 /// A stub daemon whose share preview returns `plan`, then accepts a share.
 fn share_fixture(state: &Path) -> (Command, std::sync::mpsc::Receiver<(String, String)>) {
     fs::create_dir_all(state.join("ai-tools/home")).unwrap();
@@ -1166,10 +1168,11 @@ fn share_fixture(state: &Path) -> (Command, std::sync::mpsc::Receiver<(String, S
         "plan_id": "0123456789ab",
         "token": "fixture-token",
         "tools": [{"tool": "Codex", "skills": [], "commands": ["hello"], "subagents": [], "mcp_servers": ["docs"]}],
-        "stays": [{"tool": "Claude Code", "item": "an MCP server in .claude.json", "reason": "its name may contain a key"}],
+        "stays": [
+            {"tool": "Claude Code", "item": "an MCP server in .claude.json", "reason": "its name may contain a key"},
+            {"tool": "Claude Code", "item": "MCP server billing", "reason": KEY_NOTICE}
+        ],
         "already_there": 2,
-        "key_servers": ["billing", "search"],
-        "key_tools": ["Codex", "Cursor"],
         "rules": [
             {"number": 1, "line": "Run the release checklist.", "tools": ["Claude Code"], "kept": false},
             {"number": 2, "line": format!("Review {} for changes.", "規".repeat(60)), "tools": ["Claude Code"], "kept": false},
@@ -1190,7 +1193,7 @@ fn share_fixture(state: &Path) -> (Command, std::sync::mpsc::Receiver<(String, S
                 "written": [],
                 "blocked": [],
                 "proposals": [],
-                "message": "shared",
+                "message": format!("shared\n{KEY_NOTICE}"),
                 "kept_in_place": [
                     {"tool": "Claude Code", "count": 2},
                     {"tool": "Codex CLI", "count": 3}
@@ -1212,7 +1215,7 @@ fn shared(requests: &std::sync::mpsc::Receiver<(String, String)>) -> Option<Stri
 }
 
 #[test]
-fn rules_share_in_session_without_confirm_only_previews() {
+fn ux_skill_27_rules_share_in_session_without_confirm_only_previews() {
     let state = tempfile::tempdir().unwrap();
     let (mut cmd, requests) = share_fixture(state.path());
     // An AI session reads the plan as JSON.
@@ -1221,7 +1224,7 @@ fn rules_share_in_session_without_confirm_only_previews() {
         .success()
         .stdout(predicate::str::contains("\"plan_id\": \"0123456789ab\""))
         .stdout(predicate::str::contains("its name may contain a key"))
-        .stdout(predicate::str::contains("\"key_servers\""));
+        .stdout(predicate::str::contains(KEY_NOTICE).count(1));
     assert!(shared(&requests).is_none());
 
     // The person sees the same plan in words.
@@ -1236,10 +1239,7 @@ fn rules_share_in_session_without_confirm_only_previews() {
         .stdout(predicate::str::contains(
             "1 item stays in its own tool: 1 may hold credentials.",
         ))
-        .stdout(predicate::str::contains(
-            "These 2 servers may contain a key. Sharing copies the key into: Codex, Cursor.",
-        ))
-        .stdout(predicate::str::contains("  ? MCP server billing"))
+        .stdout(predicate::str::contains(KEY_NOTICE).count(1))
         .stdout(predicate::str::contains("Add --details to see every item."))
         .stdout(predicate::str::contains(
             "wenlan rules share --confirm 0123456789ab",
@@ -1258,6 +1258,7 @@ fn rules_share_in_session_without_confirm_only_previews() {
     .assert()
     .success()
     .stdout(predicate::str::contains("  + command hello"))
+    .stdout(predicate::str::contains(KEY_NOTICE).count(1))
     .stdout(predicate::str::contains(
         "Stays in Claude Code: an MCP server in .claude.json: its name may contain a key",
     ));
@@ -1288,8 +1289,18 @@ fn rules_share_in_session_applies_the_confirmed_plan() {
     );
     assert_eq!(request.approval.token, "fixture-token");
     assert_eq!(request.keep_rule, Some(vec![]));
-    // The AI confirm route never asks for the servers that may hold a key.
-    assert!(!request.approval.include_keys);
+    assert!(serde_json::to_value(request)
+        .unwrap()
+        .get("include_keys")
+        .is_none());
+
+    let (mut cmd, requests) = share_fixture(state.path());
+    cmd.args(["rules", "share", "--include-keys"])
+        .write_stdin("yes\nyes\n")
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("--include-keys"));
+    assert!(requests.try_iter().next().is_none());
 }
 
 #[test]
@@ -1377,7 +1388,7 @@ fn rules_share_reports_kept_in_place_counts_once() {
     let stdout = String::from_utf8(output.stdout).unwrap();
     assert_eq!(
         stdout,
-        "shared\nKept 5 settings in place in their own tools because they may hold keys or cannot be copied.\n"
+        format!("shared\n{KEY_NOTICE}\nKept 5 settings in place in their own tools because they may hold keys or cannot be copied.\n")
     );
     assert!(shared(&requests).is_some());
 }
@@ -2371,7 +2382,7 @@ fn setup_share_review_count_is_what_rules_review_lists() {
     let share_plan = json!({
         "plan_id": "0123456789ab", "token": "t",
         "tools": [{"tool": "Codex", "skills": [], "commands": ["hello"], "subagents": [], "mcp_servers": []}],
-        "stays": [], "already_there": 0, "key_servers": [], "key_tools": [],
+        "stays": [], "already_there": 0,
         "rules": [], "rule_stays": []
     });
     // The share report has no edit of its own: the old count would say 0.

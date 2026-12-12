@@ -303,7 +303,7 @@ impl WenlanMcpServer {
         source: AnswerSource,
         plan_id: String,
         fingerprint: String,
-    ) -> Result<bool, &'static str> {
+    ) -> Result<AiToolAnswerReply, &'static str> {
         tracing::debug!(
             ?source,
             "Relaying the person's answer to a waiting rule change"
@@ -326,7 +326,7 @@ impl WenlanMcpServer {
             )
             .await
         {
-            Ok(reply) => Ok(reply.team_copy_left),
+            Ok(reply) => Ok(reply),
             Err(WenlanError::Api {
                 status: 404 | 422, ..
             }) => Err(GONE),
@@ -362,8 +362,8 @@ impl WenlanMcpServer {
                 Ok(source) => self
                     .relay_answer(source, plan.id, plan.fingerprint)
                     .await
-                    .map(|team_copy_left| {
-                        if team_copy_left {
+                    .map(|reply| {
+                        if reply.team_copy_left {
                             CHANGE_APPLIED_TEAM_LEFT
                         } else {
                             CHANGE_APPLIED
@@ -535,8 +535,19 @@ impl WenlanMcpServer {
         fingerprint: String,
     ) -> CallToolResult {
         match self.relay_answer(source, plan_id, fingerprint).await {
-            Ok(false) => text(TURNED_ON),
-            Ok(true) => text(TURNED_ON_TEAM_LEFT),
+            Ok(reply) => {
+                let mut message = if reply.team_copy_left {
+                    TURNED_ON_TEAM_LEFT
+                } else {
+                    TURNED_ON
+                }
+                .to_owned();
+                for notice in reply.mcp_key_notices {
+                    message.push('\n');
+                    message.push_str(&notice);
+                }
+                text(&message)
+            }
             Err(refused) => refusal(refused),
         }
     }

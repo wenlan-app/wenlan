@@ -264,8 +264,6 @@ pub(crate) struct FileRoot {
     private_directories: bool,
     #[cfg(test)]
     pub(crate) simulate_cross_volume: bool,
-    #[cfg(test)]
-    fail_key_file_after_rename: bool,
     #[cfg(all(test, not(windows)))]
     pub(crate) refuse_windows_acl_in_test: bool,
 }
@@ -287,8 +285,6 @@ impl FileRoot {
             private_directories: false,
             #[cfg(test)]
             simulate_cross_volume: false,
-            #[cfg(test)]
-            fail_key_file_after_rename: false,
             #[cfg(all(test, not(windows)))]
             refuse_windows_acl_in_test: false,
         })
@@ -655,11 +651,6 @@ impl FileRoot {
         self.apply_key_file_after(path, temp, seen, desired, || Ok(()))
     }
 
-    #[cfg(test)]
-    pub(crate) fn inject_key_file_error_after_rename(&mut self) {
-        self.fail_key_file_after_rename = true;
-    }
-
     fn apply_key_file_after(
         &self,
         path: &Path,
@@ -780,10 +771,6 @@ impl FileRoot {
         }
         #[cfg(test)]
         crash_at("key-renamed", name);
-        #[cfg(test)]
-        if self.fail_key_file_after_rename {
-            return Err(io::Error::other("injected post-rename error"));
-        }
         after_replace()?;
         #[cfg(unix)]
         parent.open(".")?.sync_all()?;
