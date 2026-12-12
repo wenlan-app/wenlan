@@ -1125,6 +1125,17 @@ fn personal_share_records_personal_version_after_old_copy() {
         .setup
         .share_one_skill("brief", &fixture_skill_renderer)
         .unwrap());
+    // The next sync's receipt check keeps the person's Undo.
+    f.setup
+        .prune_stale_skill_share_undo(&fixture_skill_renderer)
+        .unwrap();
+    assert!(f
+        .setup
+        .load()
+        .unwrap()
+        .unwrap()
+        .skill_share_undo
+        .contains_key("brief"));
     f.setup
         .undo_one_skill_share("brief", &fixture_skill_renderer)
         .unwrap();
