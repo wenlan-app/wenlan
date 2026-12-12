@@ -259,6 +259,16 @@ class NeedYouTest(unittest.TestCase):
         self.assertIn("1 of 2", summary)
         self.assertEqual(pc.need_you(Waiting([]))[0], pc.TRUE)
 
+    def test_holds_name_their_cause(self):
+        held = proposal("a", "codex")
+        held["proposal"].update(hold="runs_command", changes={"x": 1})
+        twin = proposal("b", "codex")
+        twin["proposal"]["twin"] = {"name": "a"}
+        self.assertEqual(pc.need_you(Waiting([held, twin]))[0], pc.PARTLY)
+        undone = proposal("c", "claude")
+        undone["proposal"]["hold"] = "undone_before"
+        self.assertEqual(pc.need_you(Waiting([undone]))[0], pc.NOT_YET)
+
 
 class JudgeTest(unittest.TestCase):
     def setup_out(self, tmp, codex_body):

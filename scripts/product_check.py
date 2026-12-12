@@ -536,7 +536,10 @@ def web_walk(s):
             real = os.path.expanduser("~")
             mac = os.path.join(real, "Library", "Caches", "ms-playwright")
             env["PLAYWRIGHT_BROWSERS_PATH"] = mac if os.path.isdir(mac) else os.path.join(real, ".cache", "ms-playwright")
-        listed, _ = s.cli_json("spaces", "list")
+        try:  # only the Space refresh needs these; it says so if none is found
+            listed, _ = s.cli_json("spaces", "list")
+        except RuntimeError:
+            listed = []
         listed = listed.get("spaces", listed) if isinstance(listed, dict) else (listed or [])
         names = [x.get("name") for x in listed if isinstance(x, dict) and x.get("name")]
         out = subprocess.run(["node", script, "--pages", "\n".join(titles), "--spaces", "\n".join(names)]
@@ -684,11 +687,14 @@ def need_you(s):
             files = prop.get("files") or []
             text = " ".join(f.get("text") or "" for f in files)
             who = json.dumps(prop.get("origin") or {}, sort_keys=True)
-            if any(RUNS.search(f.get("path") or "") for f in files) or re.search(
-                    r"(api[_-]?key|token|secret)\s*[:=]\s*\S{8,}", text, re.I):
+            hold = prop.get("hold") or ""
+            if hold in ("runs_command", "looks_like_key") or any(RUNS.search(f.get("path") or "") for f in files) \
+                    or re.search(r"(api[_-]?key|token|secret)\s*[:=]\s*\S{8,}", text, re.I):
                 cause = "runs or holds a key"
-            elif prop.get("base_conflict"):
+            elif prop.get("base_conflict") or prop.get("twin") or hold in ("other_version", "tool_has_own_version"):
                 cause = "two tools disagree"
+            elif hold == "from_author" and who not in authors:
+                cause = "a first skill from a new author"
             elif not (prop.get("changes") or prop.get("hold") or prop.get("twin")) and who not in authors:
                 # A new skill (not an edit, a hold or a twin) from an author not seen
                 # in this list. Authors of skills already held are not known here,

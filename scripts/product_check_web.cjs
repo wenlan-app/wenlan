@@ -167,7 +167,8 @@ const clean = (e) => String((e && e.message) || e).replace(/pass=[^&\s#"']+/g, "
               .map((e) => e.getAttribute("aria-label") || e.getAttribute("title"))] : [];
             const by = t.querySelector(".skills-tile-set-by");
             const byText = by ? by.innerText.trim() : "";
-            const said = [...new Set([...marks, byText].map((m) => (m || "").trim()).filter((m) => m.length >= 3))];
+            // "<who> · <date>" on Rules: the who is what a line could repeat.
+            const said = [...new Set([...marks, byText, byText.split(" · ")[0]].map((m) => (m || "").trim()).filter((m) => m.length >= 3))];
             // Lines on the tile other than its title, description, tags and set-by line.
             const extra = [...t.querySelectorAll("p, .skills-tile-state, [role=status]")]
               .filter((e) => !(by && (by === e || by.contains(e) || e.contains(by))))
