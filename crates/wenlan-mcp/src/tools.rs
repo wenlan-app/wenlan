@@ -4645,11 +4645,14 @@ impl WenlanMcpServer {
             _ => return tool_error(error, verb),
         };
         let mut names = Vec::new();
-        if self.transport == TransportMode::Stdio && !crate::lock_state::is_locked() {
+        // A locked or team connection may not see every Space: name none.
+        if self.transport == TransportMode::Stdio
+            && !crate::lock_state::is_locked()
+            && self.agent_identity.team_member().is_none()
+        {
             if let Some(spaces) = self.client.space_names().await {
                 names.extend(spaces.into_iter().filter(|s| !s.contains(char::is_control)));
                 names.sort_unstable();
-                names.truncate(3);
             }
         }
         let step = if !names.is_empty() {
@@ -4660,7 +4663,7 @@ impl WenlanMcpServer {
         } else if effective_space(&None).as_deref() == space {
             "Ask the person to check the Space set for this connection.".to_owned()
         } else {
-            "Use a Space name exactly as brief shows it.".to_owned()
+            "Call brief with no space to see the Space this connection uses.".to_owned()
         };
         CallToolResult::error(vec![ContentBlock::text(format!(
             "No Space named '{name}'. {step}"
@@ -10086,17 +10089,7 @@ impl ServerHandler for WenlanMcpServer {
         if let Some(refusal) = self.local_only_refusal(request.name.as_ref()) {
             return Ok(refusal);
         }
-        let args = request.arguments.as_ref();
-        let missing = |key: &str| args.is_none_or(|args| !args.contains_key(key));
-        let message = match request.name.as_ref() {
-            "read_personal_rules" if missing("layer") => Some(
-                "Which rules should I read? Set `layer` to `shared`, `read_when_needed`, or a tool name such as `claude-code`.",
-            ),
-            "read_page" if missing("page_id") => Some(
-                "read_page needs a page ID. Find the page with recall or list_pages, then pass its ID as page_id.",
-            ),
-            _ => None,
-        };
+        let message = missing_argument_reply(request.name.as_ref(), request.arguments.as_ref());
         if let Some(message) = message {
             return Ok(CallToolResult::error(vec![ContentBlock::text(message)]));
         }
@@ -10311,6 +10304,23 @@ impl ServerHandler for WenlanMcpServer {
             *instructions = format!("{rules}\n\n{instructions}");
         }
         info
+    }
+}
+
+/// A plain reply for a read tool called without the one argument it needs.
+fn missing_argument_reply(
+    tool: &str,
+    args: Option<&serde_json::Map<String, serde_json::Value>>,
+) -> Option<&'static str> {
+    let missing = |key: &str| args.is_none_or(|args| !args.contains_key(key));
+    match tool {
+        "read_personal_rules" if missing("layer") => Some(
+            "read_personal_rules needs `layer`: `shared`, `read_when_needed`, or a tool name such as `claude-code`.",
+        ),
+        "read_page" if missing("page_id") => Some(
+            "read_page needs a page ID. Find the page with recall or list_pages, then pass its ID as page_id.",
+        ),
+        _ => None,
     }
 }
 
@@ -14905,6 +14915,42 @@ mod tests {
         assert_eq!(
             text_of(&pinned),
             "No Space named 'nosuchspace'. Ask the person to check the Space set for this connection."
+        );
+        // A team connection is never told other Spaces' names.
+        let team = WenlanMcpServer::new_with_identity(
+            WenlanClient::new(mock.uri()),
+            TransportMode::Stdio,
+            AgentIdentity::new("agent".into(), false).for_team_member("member".into()),
+            None,
+        );
+        let args = serde_json::json!({"space": "nosuchspace"});
+        let result = team
+            .brief_impl(serde_json::from_value(args).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(
+            text_of(&result),
+            "No Space named 'nosuchspace'. Call brief with no space to see the Space this connection uses."
+        );
+    }
+
+    #[test]
+    fn a_read_tool_without_its_argument_says_what_to_pass() {
+        let empty = serde_json::Map::new();
+        for args in [None, Some(&empty)] {
+            assert!(missing_argument_reply("read_personal_rules", args)
+                .unwrap()
+                .starts_with("read_personal_rules needs `layer`"));
+            assert!(missing_argument_reply("read_page", args)
+                .unwrap()
+                .starts_with("read_page needs a page ID"));
+            assert_eq!(missing_argument_reply("brief", args), None);
+        }
+        let mut given = serde_json::Map::new();
+        given.insert("layer".into(), "shared".into());
+        assert_eq!(
+            missing_argument_reply("read_personal_rules", Some(&given)),
+            None
         );
     }
 
