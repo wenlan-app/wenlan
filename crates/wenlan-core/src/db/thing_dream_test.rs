@@ -1822,13 +1822,23 @@ async fn weekly_retro_reads_repeats_with_their_separate_conversations() {
         ("gone_pref", "preference"),
         ("keep_lesson", "lesson"),
         ("once_lesson", "lesson"),
+        ("paraphrase", "preference"),
     ] {
-        remember(&db, id, &format!("Text of {id}."), kind, None).await;
-        db.attach_dream_working(id, &first.session_id, None)
+        let text = format!("Text of {id}.");
+        let (content, said) = if id == "paraphrase" {
+            ("Keep responses concise.", "Please use short sentences.")
+        } else if id == "keep_pref" {
+            let exact = "Keep responses concise. Use short sentences.";
+            (exact, exact)
+        } else {
+            (text.as_str(), text.as_str())
+        };
+        remember(&db, id, content, kind, None).await;
+        db.attach_dream_working(id, &first.session_id, Some(said))
             .await
             .unwrap();
     }
-    for id in ["keep_pref", "gone_pref", "keep_lesson"] {
+    for id in ["keep_pref", "gone_pref", "keep_lesson", "paraphrase"] {
         assert!(db.record_seen_again(id, &second, now).await.unwrap());
     }
     db.forget_memory("gone_pref", "person", "forgot preference")
@@ -1840,6 +1850,10 @@ async fn weekly_retro_reads_repeats_with_their_separate_conversations() {
         .unwrap();
     let mut ids: Vec<_> = rows.iter().map(|row| row.id.as_str()).collect();
     ids.sort_unstable();
+    assert!(
+        !ids.contains(&"paraphrase"),
+        "repetition cannot supply wording"
+    );
     // Never seen again: not read at all. Forgotten: gone.
     assert_eq!(ids, ["keep_lesson", "keep_pref"]);
     let lines = crate::weekly_retro::retro_lines(&rows);
@@ -1876,7 +1890,7 @@ async fn weekly_retro_leaves_out_what_a_tidy_made_of_something_undone() {
     ] {
         for id in [old, new] {
             remember(&db, id, &format!("Text of {id}."), kind, None).await;
-            db.attach_dream_working(id, &first.session_id, None)
+            db.attach_dream_working(id, &first.session_id, Some(&format!("Text of {id}.")))
                 .await
                 .unwrap();
         }
@@ -1931,8 +1945,8 @@ async fn weekly_retro_leaves_out_what_a_tidy_made_of_something_undone() {
     );
 }
 
-/// UX-SKILL-54: an AI's own saved preference is never read, while its lesson
-/// counts once a night sees it again; nothing that lives in a Space (a lesson
+/// UX-SKILL-54: an AI's own saved preference is never read, while its lessons
+/// and gotchas can count. Nothing that lives in a Space (a lesson
 /// of a shared Space) is turned into a rule.
 #[tokio::test]
 async fn weekly_retro_reads_only_what_the_night_kept_outside_spaces() {
@@ -1952,6 +1966,7 @@ async fn weekly_retro_reads_only_what_the_night_kept_outside_spaces() {
         ("kept_pref", "preference"),
         ("mcp_pref", "preference"),
         ("mcp_lesson", "lesson"),
+        ("mcp_gotcha", "gotcha"),
         ("kept_lesson", "lesson"),
         ("space_lesson", "lesson"),
         ("space_gotcha", "gotcha"),
@@ -1959,7 +1974,7 @@ async fn weekly_retro_reads_only_what_the_night_kept_outside_spaces() {
         remember(&db, id, &format!("Text of {id}."), kind, None).await;
     }
     for id in ["kept_pref", "kept_lesson", "space_lesson", "space_gotcha"] {
-        db.attach_dream_working(id, &first.session_id, None)
+        db.attach_dream_working(id, &first.session_id, Some(&format!("Text of {id}.")))
             .await
             .unwrap();
     }
@@ -1967,8 +1982,8 @@ async fn weekly_retro_reads_only_what_the_night_kept_outside_spaces() {
         // An AI saved this one itself, with its own session and name.
         let conn = db.conn.lock().await;
         conn.execute(
-            "UPDATE memories SET source_agent = 'claude-code', session_id = ?1
-              WHERE source_id IN ('mcp_pref', 'mcp_lesson')",
+            "UPDATE memories SET source_agent = 'claude-code', session_id = ?1, said_line = NULL
+              WHERE source_id IN ('mcp_pref', 'mcp_lesson', 'mcp_gotcha')",
             libsql::params![first.session_id.as_str()],
         )
         .await
@@ -1985,6 +2000,7 @@ async fn weekly_retro_reads_only_what_the_night_kept_outside_spaces() {
         "kept_pref",
         "mcp_pref",
         "mcp_lesson",
+        "mcp_gotcha",
         "kept_lesson",
         "space_lesson",
         "space_gotcha",
@@ -2000,7 +2016,8 @@ async fn weekly_retro_reads_only_what_the_night_kept_outside_spaces() {
         .unwrap();
     let mut ids: Vec<_> = rows.iter().map(|row| row.id.as_str()).collect();
     ids.sort_unstable();
-    // An AI's own lesson counts once a night sees it again; an AI's own
-    // preference never does.
-    assert_eq!(ids, ["kept_lesson", "kept_pref", "mcp_lesson"]);
+    assert_eq!(
+        ids,
+        ["kept_lesson", "kept_pref", "mcp_gotcha", "mcp_lesson"]
+    );
 }
