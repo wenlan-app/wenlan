@@ -4350,13 +4350,13 @@ async fn ux_skill_8_a_file_changed_since_it_was_planned_is_left_for_the_next_pas
         .await;
     let (scratch, codex) = scratch_with_codex_file(b"# Mine\n").await;
     let dirs = scratch.skill_dirs();
-    let (general, layers) = rules_by_layer(&scratch.db, Some(&scratch.pages))
+    let (general, _) = rules_by_layer(&scratch.db, Some(&scratch.pages))
         .await
         .unwrap();
     let connected = connected_rules_tools(&scratch.db).await.unwrap();
 
     // The person saves between the plan and the write.
-    let plans = plan_tool_rules(&dirs, &connected, &general, &layers);
+    let plans = plan_tool_rules(&dirs, &connected, &general);
     std::fs::write(&codex, "# Mine\n\nA line saved just now.\n").unwrap();
     apply_tool_rules(&dirs, plans);
     assert_eq!(read(&codex), "# Mine\n\nA line saved just now.\n");
@@ -4371,7 +4371,7 @@ async fn ux_skill_8_a_file_changed_since_it_was_planned_is_left_for_the_next_pas
 
     // The same for a file that appeared where none was, and one that went.
     std::fs::remove_file(&codex).unwrap();
-    let plans = plan_tool_rules(&dirs, &connected, &general, &layers);
+    let plans = plan_tool_rules(&dirs, &connected, &general);
     std::fs::write(&codex, "Just made.\n").unwrap();
     apply_tool_rules(&dirs, plans);
     assert_eq!(read(&codex), "Just made.\n");
@@ -4383,7 +4383,7 @@ async fn ux_skill_8_a_file_changed_since_it_was_planned_is_left_for_the_next_pas
 
     // Taking the part out is held back the same way.
     turn_off(&scratch, "codex").await;
-    let plans = plan_tool_rules(&dirs, &HashSet::new(), &general, &layers);
+    let plans = plan_tool_rules(&dirs, &HashSet::new(), &general);
     let edited = format!("{text}\nAdded while Wenlan planned.\n");
     std::fs::write(&codex, &edited).unwrap();
     apply_tool_rules(&dirs, plans);
@@ -8730,11 +8730,20 @@ async fn ux_skill_38_project_rules_stay_out_of_every_global_tool_file() {
     std::fs::write(&kiro_mine, mine).unwrap();
     std::fs::write(&kiro, format!("---\ninclusion: always\n---\n{}\n\n## Rules for one project\n\nProject Origin:\n- {project_rule}\n", skill_grow::RULES_FILE_MARK)).unwrap();
     let dirs = scratch.skill_dirs();
+    let both_projects = read(&files[1]).replace(
+        "<!-- WENLAN:RULES:END -->",
+        &format!("\nProject Studio:\n- {other_rule}\n<!-- WENLAN:RULES:END -->"),
+    );
+    std::fs::write(&files[1], &both_projects).unwrap();
     let mut records = ToolFileRecords::new();
     for file in files.iter().chain([&kiro]) {
+        let text = read(file);
         records.insert(
             canonical_target(file).to_string_lossy().into_owned(),
-            ToolFileRecord::default(),
+            ToolFileRecord {
+                block_hash: Some(content_hash(&text[wenlans_part(&text).unwrap()])),
+                ..ToolFileRecord::default()
+            },
         );
     }
     let windsurf = scratch
@@ -8746,10 +8755,6 @@ async fn ux_skill_38_project_rules_stay_out_of_every_global_tool_file() {
     let edited_owned = format!("{old_owned}My own note.\n");
     std::fs::write(&windsurf, &edited).unwrap();
     std::fs::write(&kiro, &edited_owned).unwrap();
-    let both_projects = read(&files[1]).replace(
-        "<!-- WENLAN:RULES:END -->",
-        &format!("\nProject Studio:\n- {other_rule}\n<!-- WENLAN:RULES:END -->"),
-    );
     // The person copied Studio's rule into Origin.
     let copied = both_projects.replace(
         &format!("- {project_rule}"),
@@ -8758,8 +8763,28 @@ async fn ux_skill_38_project_rules_stay_out_of_every_global_tool_file() {
     std::fs::write(&files[1], &copied).unwrap();
     let unrecorded = read(&files[0]);
     let key = canonical_target(&files[0]).to_string_lossy().into_owned();
-    records.remove(&key);
+    let missing = records.remove(&key).unwrap();
     write_tool_file_records(&dirs, &records);
+
+    // A later Origin rule cannot prove Wenlan wrote the same line in this block.
+    let later = "Check the release notes before publishing.";
+    write_page_in_folder(
+        &scratch,
+        4,
+        Some("Origin"),
+        "Rules",
+        "Release notes",
+        &format!("- {later}\n"),
+        "publish",
+    )
+    .await;
+    assert!(project_rules(&scratch.db, Some(&scratch.pages), "Origin")
+        .await
+        .unwrap()
+        .iter()
+        .any(|rule| rule == later));
+    let handwritten = old_block.replace("Project Origin:", &format!("Project Origin:\n- {later}"));
+    std::fs::write(&files[2], &handwritten).unwrap();
     let outcome = sync_rules_files_in(&scratch.db, Some(&scratch.pages), &dirs).await;
     assert!(
         matches!(outcome, ToolFiles::NotUpdated(reason) if reason.contains("untouched"))
@@ -8768,8 +8793,10 @@ async fn ux_skill_38_project_rules_stay_out_of_every_global_tool_file() {
             && read(&files[0]) == unrecorded
     );
     assert_eq!(read(&files[1]), copied);
+    assert_eq!(read(&files[2]), handwritten);
+    std::fs::write(&files[2], &old_block).unwrap();
     std::fs::write(&files[1], both_projects).unwrap();
-    records.insert(key, ToolFileRecord::default());
+    records.insert(key, missing);
     write_tool_file_records(&dirs, &records);
     std::fs::write(&windsurf, &old_block).unwrap();
     std::fs::write(&kiro, &old_owned).unwrap();
@@ -8791,6 +8818,7 @@ async fn ux_skill_38_project_rules_stay_out_of_every_global_tool_file() {
     assert_eq!(read(&kiro_mine), mine);
 
     // The personal writer has no targets for these two legacy destinations.
+    write_tool_file_records(&dirs, &records);
     std::fs::write(&windsurf, old_block).unwrap();
     std::fs::write(&kiro, old_owned).unwrap();
     let _env = isolate_page_rule_store(&scratch);

@@ -1746,6 +1746,9 @@ struct ToolFileRecord {
     /// Wenlan also made the folder the file is in.
     #[serde(default)]
     created_folder: bool,
+    /// Hash of just the managed text last written. Older records prove only the path.
+    #[serde(default)]
+    block_hash: Option<String>,
 }
 
 type ToolFileRecords = std::collections::BTreeMap<String, ToolFileRecord>;
@@ -1781,10 +1784,23 @@ fn write_tool_file_records(dirs: &SkillDirs, records: &ToolFileRecords) {
     }
 }
 
-/// Whether `text` holds what Wenlan writes: its one marked part, or a whole
-/// file of its own.
-fn holds_wenlans_part(text: &str) -> bool {
-    skill_grow::holds_tool_rules_block(text) || skill_grow::is_wenlan_rules_text(text)
+/// The text Wenlan writes between its markers, or the whole file it owns.
+fn wenlans_part(text: &str) -> Option<std::ops::Range<usize>> {
+    use wenlan_core::skill_grow::{TOOL_RULES_END, TOOL_RULES_START};
+    if skill_grow::is_wenlan_rules_text(text) {
+        return Some(0..text.len());
+    }
+    if !skill_grow::holds_tool_rules_block(text) {
+        return None;
+    }
+    let lines = skill_grow::lines_outside_code_fences(text);
+    let marker = |mark: &str| {
+        lines
+            .iter()
+            .find(|(_, line)| line.trim().trim_start_matches('\u{feff}') == mark)
+            .map(|(range, _)| range)
+    };
+    Some(marker(TOOL_RULES_START)?.end..marker(TOOL_RULES_END)?.start)
 }
 
 /// What Wenlan does about one tool's always-read file.
@@ -1873,33 +1889,16 @@ pub(crate) const OLD_PROJECT_INTRO: &str =
 pub(crate) const OLD_PROJECT_MORE: &str =
     " more rules of this project are not written here: read_space_rules has them.)";
 
-/// Legacy receipts prove the destination, not its bytes. Before replacing a
-/// marked block or an owned file, account for every line that would be lost.
+/// Only the last delivery can establish which lines Wenlan wrote.
 fn checked_project_section(
     text: &str,
-    recorded: bool,
-    general: &[SkillLine],
-    layers: &HashMap<String, (String, Vec<SkillLine>)>,
+    record: Option<&ToolFileRecord>,
 ) -> Result<Option<std::ops::Range<usize>>, &'static str> {
-    use wenlan_core::skill_grow::{tool_file_text, TOOL_RULES_END, TOOL_RULES_START};
     const HEADING: &str = "## Rules for one project";
     if !text.contains(HEADING) {
         return Ok(None);
     }
-    let owned = skill_grow::is_wenlan_rules_text(text);
-    let part = if owned {
-        0..text.len()
-    } else if skill_grow::holds_tool_rules_block(text) {
-        let lines = skill_grow::lines_outside_code_fences(text);
-        let marker = |mark: &str| {
-            lines
-                .iter()
-                .find(|(_, line)| line.trim().trim_start_matches('\u{feff}') == mark)
-                .map(|(range, _)| range)
-                .ok_or("unverified_project_rules")
-        };
-        marker(TOOL_RULES_START)?.end..marker(TOOL_RULES_END)?.start
-    } else {
+    let Some(part) = wenlans_part(text) else {
         return Ok(None);
     };
     let mut offset = part.start;
@@ -1919,110 +1918,10 @@ fn checked_project_section(
     let Some(start) = start else {
         return Ok(None);
     };
-    if !recorded {
-        return Err("missing_project_rules_record");
-    }
-
-    let front = wenlan_core::skill_locations::KIRO_ALWAYS_FRONT_MATTER;
-    let template = if owned {
-        skill_grow::tool_rules_owned_file(general, Some(front))
-    } else {
-        skill_grow::tool_rules_block(general)
-    };
-    let mut known: HashSet<String> = template
-        .as_deref()
-        .unwrap_or_default()
-        .lines()
-        .map(str::to_owned)
-        .collect();
-    known.extend(
-        skill_grow::memory_pointer_section()
-            .lines()
-            .map(str::to_owned),
-    );
-    known.insert(HEADING.into());
-    known.insert(OLD_PROJECT_INTRO.into());
-    if owned {
-        known.extend(front.lines().map(str::to_owned));
-        known.insert(skill_grow::RULES_FILE_MARK.into());
-        known.insert(format!("# {}", skill_grow::TOOL_RULES_HEADING));
-    }
-    let mut projects = HashMap::new();
-    for (space, rules) in layers.values() {
-        let heading = format!("Project {}:", tool_file_text(space));
-        // Two Space names can render identically. Neither can prove ownership.
-        projects
-            .entry(heading)
-            .and_modify(|v| *v = None)
-            .or_insert(Some(rules));
-    }
-    // The old introduction included the actual folder list. Never accept
-    // arbitrary text between its fixed opening and closing sentences.
-    let fallback = "project is the one named like the folder of the Git repository your working \
-                    folder is in.";
-    let tail = "With no project, or a project with no group here, follow none of them.";
-    known.insert(format!("{OLD_PROJECT_INTRO} The {fallback} {tail}"));
-    if text.contains("If your working folder is inside one of these folders,") {
-        let mut first = Vec::new();
-        for (folder, space) in wenlan_core::db::derived_space::SpaceFacts::here().folder_mappings()
-        {
-            if !first.iter().any(|(path, _)| path == &folder) {
-                let registered = layers.values().any(|(name, _)| name == &space);
-                first.push((folder, registered.then_some(space)));
-            }
-        }
-        let mut listed = Vec::new();
-        let mut otherwise = "Otherwise,";
-        for (folder, space) in &first {
-            let path = tool_file_text(&folder.to_string_lossy());
-            if let Some(space) = space {
-                listed.push(format!("{path} is project {}", tool_file_text(space)));
-            } else if first
-                .iter()
-                .any(|(outer, name)| name.is_some() && folder.starts_with(outer))
-            {
-                listed.push(format!("{path} is no project"));
-                otherwise = "Otherwise, or when that folder is no project,";
-            }
-        }
-        known.insert(format!(
-            "{OLD_PROJECT_INTRO} If your working folder is inside one of these folders, the project \
-             is the one of the longest such folder: {}. {otherwise} the {fallback} {tail}",
-            listed.join("; ")
-        ));
-    }
-    let mut in_projects = false;
-    let mut project_rules = HashSet::new();
-    for line in text[part].lines() {
-        if line.starts_with("## ") {
-            in_projects = line == HEADING;
-        }
-        if in_projects {
-            if let Some(Some(rules)) = projects.remove(line) {
-                project_rules = skill_grow::tool_rules(rules).into_iter().collect();
-                continue;
-            }
-            // A bullet here must belong to this group, even if it also
-            // appears among the general rules or another Space's rules.
-            if let Some(rule) = line.strip_prefix("- ") {
-                if !project_rules.remove(rule) {
-                    return Err("unverified_project_rules");
-                }
-                continue;
-            }
-        }
-        if line.is_empty() || known.contains(line) {
-            continue;
-        }
-        if let Some(count) = line
-            .strip_prefix('(')
-            .and_then(|rest| rest.strip_suffix(OLD_PROJECT_MORE))
-            .and_then(|number| number.parse::<usize>().ok())
-        {
-            if count > 0 && line == format!("({count}{OLD_PROJECT_MORE}") {
-                continue;
-            }
-        }
+    let hash = record
+        .and_then(|record| record.block_hash.as_ref())
+        .ok_or("missing_project_rules_record")?;
+    if &content_hash(&text[part]) != hash {
         return Err("unverified_project_rules");
     }
     Ok(Some(start..end))
@@ -2039,7 +1938,6 @@ fn plan_tool_rules(
     dirs: &SkillDirs,
     connected: &HashSet<&'static str>,
     general: &[SkillLine],
-    layers: &HashMap<String, (String, Vec<SkillLine>)>,
 ) -> Vec<ToolRulesPlan> {
     let roots = dirs.rules_roots();
     let records = read_tool_file_records(dirs);
@@ -2118,8 +2016,7 @@ fn plan_tool_rules(
             }
         };
         if let Some(current) = file.seen.as_deref() {
-            if let Err(reason) = checked_project_section(current, record.is_some(), general, layers)
-            {
+            if let Err(reason) = checked_project_section(current, record) {
                 file.outcome = ToolRulesOutcome::Blocked(reason);
                 file.change = None;
                 file.covered_by = None;
@@ -2377,13 +2274,18 @@ fn apply_tool_rules(dirs: &SkillDirs, plans: Vec<ToolRulesPlan>) {
         // found still held its part.
         let earlier = records
             .remove(&key)
-            .filter(|_| plan.seen.as_deref().is_some_and(holds_wenlans_part));
+            .filter(|_| plan.seen.as_deref().and_then(wenlans_part).is_some());
         match change {
-            ToolFileChange::Write(text) if holds_wenlans_part(&text) => {
+            ToolFileChange::Write(text) => {
+                let Some(part) = wenlans_part(&text) else {
+                    // Wenlan's part was taken out; the rest is the person's.
+                    continue;
+                };
                 records.insert(
                     key,
                     ToolFileRecord {
                         written_at: chrono::Utc::now().timestamp(),
+                        block_hash: Some(content_hash(&text[part])),
                         created_file: plan.seen.is_none()
                             || earlier.as_ref().is_some_and(|record| record.created_file),
                         created_folder: created_folder
@@ -2391,8 +2293,6 @@ fn apply_tool_rules(dirs: &SkillDirs, plans: Vec<ToolRulesPlan>) {
                     },
                 );
             }
-            // Wenlan's part was taken out; the rest is the person's.
-            ToolFileChange::Write(_) => {}
             ToolFileChange::Remove => {
                 // A folder goes only when Wenlan's record says it made it,
                 // and only when it is empty.
@@ -2418,7 +2318,6 @@ async fn sync_tool_rules(
     db: &MemoryDB,
     dirs: &SkillDirs,
     general: &[SkillLine],
-    layers: &HashMap<String, (String, Vec<SkillLine>)>,
     cleanup_only: bool,
 ) -> Result<(), String> {
     if !dirs.tool_files {
@@ -2429,13 +2328,15 @@ async fn sync_tool_rules(
     } else {
         connected_rules_tools(db).await.map_err(|e| e.to_string())?
     };
-    let (dirs, general, layers) = (dirs.clone(), general.to_vec(), layers.clone());
+    let (dirs, general) = (dirs.clone(), general.to_vec());
     tokio::task::spawn_blocking(move || {
         let mut held = Vec::new();
         if cleanup_only {
             // Personal sync disables rules_location. Visit the actual old
             // destinations, without enrolling tools or adding new rules.
-            for path in read_tool_file_records(&dirs).keys() {
+            let mut records = read_tool_file_records(&dirs);
+            let mut changed = false;
+            for (path, record) in &mut records {
                 let target = Path::new(path);
                 if !target.is_absolute() || canonical_target(target) != target {
                     held.push(path.clone());
@@ -2449,7 +2350,7 @@ async fn sync_tool_rules(
                         continue;
                     }
                 };
-                let range = match checked_project_section(&current, true, &general, &layers) {
+                let range = match checked_project_section(&current, Some(record)) {
                     Ok(None) => continue,
                     Ok(Some(range)) if !is_read_only(target) => range,
                     _ => {
@@ -2459,15 +2360,23 @@ async fn sync_tool_rules(
                 };
                 let mut updated = current.clone();
                 updated.replace_range(range, "");
-                if !matches!(
+                let hash = wenlans_part(&updated).map(|part| content_hash(&updated[part]));
+                if matches!(
                     apply_tool_file_change(target, Some(&current), &ToolFileChange::Write(updated)),
                     Ok(ToolFileApplied::Done { .. })
                 ) {
+                    record.block_hash = hash;
+                    record.written_at = chrono::Utc::now().timestamp();
+                    changed = true;
+                } else {
                     held.push(path.clone());
                 }
             }
+            if changed {
+                write_tool_file_records(&dirs, &records);
+            }
         } else {
-            let plans = plan_tool_rules(&dirs, &connected, &general, &layers);
+            let plans = plan_tool_rules(&dirs, &connected, &general);
             for plan in &plans {
                 if matches!(
                     plan.outcome,
@@ -2656,7 +2565,7 @@ async fn rules_delivery(
     page_root: Option<&Path>,
     dirs: &SkillDirs,
 ) -> Result<RulesDeliveryResponse, ServerError> {
-    let (general, layers) = rules_by_layer(db, page_root).await?;
+    let (general, _) = rules_by_layer(db, page_root).await?;
     let rule_count = skill_grow::tool_rules(&general).len();
     let agents = db.list_agents().await?;
     if wenlan_core::rulesync_personal::enabled() {
@@ -2699,7 +2608,7 @@ async fn rules_delivery(
             // A run that may not write the tools' files does not read them either.
             let (plans, records) = if dirs.tool_files {
                 (
-                    plan_tool_rules(&dirs, &connected, &general, &layers),
+                    plan_tool_rules(&dirs, &connected, &general),
                     read_tool_file_records(&dirs),
                 )
             } else {
@@ -2865,8 +2774,7 @@ async fn sync_rules_files(
         &skill_grow::rules_layer_files(None, projected.as_deref().unwrap_or(&general)),
     );
     let personal = wenlan_core::rulesync_personal::enabled();
-    let cleanup =
-        sync_tool_rules(db, dirs, &general, &layers, personal || projected.is_some()).await;
+    let cleanup = sync_tool_rules(db, dirs, &general, personal || projected.is_some()).await;
     let mut tool_files = if personal {
         // After the move every line reaches tools from shared rules.
         let team_part = crate::rulesync_layers::team_part_now().await;
