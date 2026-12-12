@@ -1072,13 +1072,17 @@ async fn page_rule_lines(
     Ok(lines)
 }
 
-/// The Space lines kept off the tools, read once for a pass over Spaces:
-/// reading them loads the whole tool setup.
-async fn held_lines() -> Result<BTreeSet<(String, String)>, ServerError> {
+/// The Space lines kept off the tools, read once for a pass over Spaces
+/// (reading them loads the whole tool setup). `None` while sync is off. Read
+/// after the Space lines, as a Space accepted mid-pass records its hold before
+/// its page is published.
+async fn held_lines() -> Result<Option<BTreeSet<(String, String)>>, ServerError> {
     if wenlan_core::rulesync_personal::enabled() {
-        crate::rulesync_routes::personal_rules::applied::held_back_lines().await
+        Ok(Some(
+            crate::rulesync_routes::personal_rules::applied::held_back_lines().await?,
+        ))
     } else {
-        Ok(BTreeSet::new())
+        Ok(None)
     }
 }
 
@@ -1087,17 +1091,39 @@ async fn read_rules_for_space(
     own: &OwnRulePages,
     space: &wenlan_types::Space,
 ) -> Result<SpaceRulesResponse, ServerError> {
-    read_rules_for_space_held(db, own, space, &held_lines().await?).await
+    let response = read_personal_rules_for_space(db, own, space).await?;
+    let held = held_lines().await?;
+    finish_space_rules(db, space, response, held.as_ref()).await
 }
 
-async fn read_rules_for_space_held(
+/// Each Space's own lines, then the held set once, then each Space finished.
+async fn read_rules_for_spaces(
     db: &MemoryDB,
     own: &OwnRulePages,
+    spaces: &[wenlan_types::Space],
+) -> Result<Vec<SpaceRulesResponse>, ServerError> {
+    let mut responses = Vec::with_capacity(spaces.len());
+    for space in spaces {
+        responses.push(read_personal_rules_for_space(db, own, space).await?);
+    }
+    if spaces.is_empty() {
+        return Ok(responses);
+    }
+    let held = held_lines().await?;
+    let mut finished = Vec::with_capacity(spaces.len());
+    for (space, response) in spaces.iter().zip(responses) {
+        finished.push(finish_space_rules(db, space, response, held.as_ref()).await?);
+    }
+    Ok(finished)
+}
+
+async fn finish_space_rules(
+    db: &MemoryDB,
     space: &wenlan_types::Space,
-    held: &BTreeSet<(String, String)>,
+    mut response: SpaceRulesResponse,
+    held: Option<&BTreeSet<(String, String)>>,
 ) -> Result<SpaceRulesResponse, ServerError> {
-    let mut response = read_personal_rules_for_space(db, own, space).await?;
-    if wenlan_core::rulesync_personal::enabled() {
+    if let Some(held) = held {
         // Lines kept off the tools for want of evidence stay on their page,
         // and no AI tool reads them here.
         if !held.is_empty() {
@@ -2389,21 +2415,14 @@ async fn rules_by_layer(
     }
     let mut layers: HashMap<String, (String, Vec<SkillLine>)> = HashMap::new();
     let spaces = db.list_spaces().await?;
-    let held = if spaces.is_empty() {
-        BTreeSet::new()
-    } else {
-        held_lines().await?
-    };
-    for space in spaces {
+    let responses = read_rules_for_spaces(db, &own, &spaces).await?;
+    for (space, response) in spaces.iter().zip(responses) {
         let folder = wenlan_core::space_folders::folder_name(&space.name);
         let layer = &mut layers
             .entry(folder)
             .or_insert_with(|| (space.name.clone(), Vec::new()))
             .1;
-        for line in read_rules_for_space_held(db, &own, &space, &held)
-            .await?
-            .lines
-        {
+        for line in response.lines {
             if !line.general {
                 layer.push(line);
             } else if seen.insert(line.text.trim().to_lowercase()) {
@@ -4467,13 +4486,7 @@ async fn approved_rule_ids(db: &MemoryDB) -> Result<HashSet<String>, ServerError
     let own = OwnRulePages::none();
     let mut ids = HashSet::new();
     let spaces = db.list_spaces().await?;
-    let held = if spaces.is_empty() {
-        BTreeSet::new()
-    } else {
-        held_lines().await?
-    };
-    for space in spaces {
-        let response = read_rules_for_space_held(db, &own, &space, &held).await?;
+    for response in read_rules_for_spaces(db, &own, &spaces).await? {
         ids.extend(response.lines.into_iter().map(|line| line.id));
     }
     Ok(ids)
