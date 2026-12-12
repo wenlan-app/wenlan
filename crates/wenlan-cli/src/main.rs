@@ -192,7 +192,7 @@ enum Commands {
         #[arg(long, requires = "query", conflicts_with = "resolve_id")]
         print: bool,
     },
-    /// Manage folders and files Wenlan should learn from (add, save, read, remove).
+    /// Manage folders and files Wenlan should learn from (add, save, read, remove), and what your AI tools remember (ai-memory).
     Sources {
         #[command(subcommand)]
         command: commands::ingest::SourcesCommand,
@@ -223,6 +223,9 @@ enum Commands {
         /// Only pending captures (not yet confirmed; what the MCP list_pending tool returns).
         #[arg(long)]
         pending: bool,
+        /// Only memories on hold: an AI tool's note disagrees with them, so no AI tool is given them until you decide.
+        #[arg(long)]
+        held: bool,
     },
     /// List changes waiting for review, or dismiss one. Accepting is done in the Wenlan app.
     Curate {
@@ -1156,7 +1159,19 @@ async fn dispatch(cli: Cli) -> anyhow::Result<ExitCode> {
             limit,
             memory_type,
             pending,
-        } => commands::list::run(&client, format, cli.quiet, limit, memory_type, pending).await?,
+            held,
+        } => {
+            commands::list::run(
+                &client,
+                format,
+                cli.quiet,
+                limit,
+                memory_type,
+                pending,
+                held,
+            )
+            .await?
+        }
         Commands::Curate { action } => {
             commands::curate::run(&client, format, cli.quiet, action).await?
         }

@@ -75,10 +75,27 @@ if [[ "$PRINT_PATHS" == "true" ]]; then
   exit 0
 fi
 
+# The release workflow puts the receipt-validated, already-tested binaries of
+# the release archives in SOURCE_DIR and sets WENLAN_SIDECARS_PREBUILT=1, so the
+# app ships the exact bytes the CLI archives ship instead of a second compile.
+# Those were built with `linux-gui` (scripts/build-release-binaries.sh). Missing
+# files are an error here, never a silent rebuild.
+if [[ "${WENLAN_SIDECARS_PREBUILT:-}" == "1" ]]; then
+  if [[ "$FORCE_BUILD" == "true" ]]; then
+    echo "error: --force-build and WENLAN_SIDECARS_PREBUILT=1 contradict each other" >&2
+    exit 2
+  fi
+  for prebuilt in "$SERVER_SRC" "$MCP_SRC" "$CLI_SRC" "$TRAY_SRC"; do
+    if [[ ! -x "$prebuilt" ]]; then
+      echo "error: WENLAN_SIDECARS_PREBUILT=1 but $prebuilt is missing or not executable" >&2
+      exit 1
+    fi
+  done
+  echo "Using prebuilt release sidecars from $SOURCE_DIR"
 # A cached Linux tray can be the no-GUI stub from an ordinary Cargo build.
 # Always run Cargo for Linux staging so feature unification rebuilds it with
 # `linux-gui`; Cargo still skips outputs whose feature fingerprint is current.
-if [[ "$FORCE_BUILD" == "true" || "$TRIPLE" == *linux* || ! -x "$SERVER_SRC" || ! -x "$MCP_SRC" || ! -x "$CLI_SRC" || ! -x "$TRAY_SRC" ]]; then
+elif [[ "$FORCE_BUILD" == "true" || "$TRIPLE" == *linux* || ! -x "$SERVER_SRC" || ! -x "$MCP_SRC" || ! -x "$CLI_SRC" || ! -x "$TRAY_SRC" ]]; then
   if [[ "$USE_TARGET_DIR" == "true" && "$PROFILE" == "release" ]]; then
     cargo build --manifest-path "$BACKEND_DIR/Cargo.toml" --target "$TRIPLE" --release -p wenlan-server -p wenlan-mcp -p wenlan -p wenlan-tray --features wenlan-tray/linux-gui
   elif [[ "$USE_TARGET_DIR" == "true" ]]; then

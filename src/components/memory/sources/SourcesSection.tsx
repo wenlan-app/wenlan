@@ -6,11 +6,15 @@ import {
   syncRegisteredSource,
   removeSource,
   openFile,
+  getAiMemoryImport,
+  startAiMemoryImport,
   type RegisteredSource,
 } from "../../../lib/tauri";
 import { folderName } from "../../../lib/dateFormat";
 import { relativeMs } from "../page/format";
 import AddSourceMenu from "./AddSourceMenu";
+import AiMemoryDialog from "./AiMemoryDialog";
+import { aiToolName, followedAiTools } from "./aiMemoryFollowed";
 import ZoteroDisconnectDialog from "./ZoteroDisconnectDialog";
 import { FolderImportOrganize } from "./FolderImportOrganize";
 import { Button } from "../settings/primitives";
@@ -26,6 +30,7 @@ export default function SourcesSection({ onQuickChats }: { onQuickChats?: () => 
   const [syncingId, setSyncingId] = useState<string | null>(null);
   const [justSyncedId, setJustSyncedId] = useState<string | null>(null);
   const [menuOpenId, setMenuOpenId] = useState<string | null>(null);
+  const [aiMemoryOpen, setAiMemoryOpen] = useState(false);
   // A browser cannot show a folder on this computer in Finder or Explorer.
   const canRevealHere = !isWebBuild();
 
@@ -34,6 +39,85 @@ export default function SourcesSection({ onQuickChats }: { onQuickChats?: () => 
     queryFn: listRegisteredSources,
     refetchInterval: 10_000,
   });
+
+  // What your AI tools remember is a source too, with its own row here,
+  // on or off: the one place to find it, open it and turn it off or on
+  // again. It is on by itself; off is only ever the person's (UX-MEM-9).
+  // The same status the dialog reads, looked at again while a read runs.
+  const aiMemory = useQuery({
+    queryKey: ["aiMemoryImport"],
+    queryFn: getAiMemoryImport,
+    retry: false,
+    refetchInterval: (query) => query.state.data?.reading ? 2000 : false,
+  });
+  const aiFollowed = followedAiTools(aiMemory.data);
+  const aiTools = aiFollowed.map((b) => aiToolName(b.tool)).join(t("sourceAccess.aiMemoryListJoin"));
+  const aiBroughtIn = aiFollowed.reduce((sum, b) => sum + b.memories, 0);
+  const aiOn = aiMemory.data?.import != null;
+  const aiFound = (aiMemory.data?.found ?? []).length > 0;
+  // The person turned it off: it stays off until they press Turn on.
+  const aiOff = !aiOn && aiMemory.data?.off === true;
+  const aiFoundTools = (aiMemory.data?.found ?? []).map((f) => aiToolName(f.tool)).join(t("sourceAccess.aiMemoryListJoin"));
+  // Turn on is the dialog's: the person pressing it here is the person.
+  const [aiFailure, setAiFailure] = useState<string | null>(null);
+  const aiStart = useMutation({
+    mutationFn: startAiMemoryImport,
+    onMutate: () => setAiFailure(null),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["aiMemoryImport"] }),
+    onError: (error) => setAiFailure(error instanceof Error ? error.message : String(error)),
+  });
+  const aiLine = aiOn
+    ? aiFollowed.length === 0 ? t("sourceAccess.aiMemoryRowNoTool")
+      : aiMemory.data?.reading ? t("sourceAccess.aiMemoryRowReading", { tools: aiTools })
+      : t("sourceAccess.aiMemoryRowBroughtIn", { tools: aiTools, count: aiBroughtIn })
+    : aiOff
+      ? !aiFound ? t("sourceAccess.aiMemoryRowNone")
+        : !aiMemory.data?.ready ? t("sourceAccess.aiMemoryRowNoModel")
+        : aiStart.isPending ? t("sourceAccess.aiMemoryReading")
+        : t("sourceAccess.aiMemoryRowOff")
+    // Nobody decided: it is on by itself, and says what it waits for.
+    : !aiFound ? t("sourceAccess.aiMemoryRowNothingYet")
+    : !aiMemory.data?.ready ? t("sourceAccess.aiMemoryRowWaitingModel")
+    : t("sourceAccess.aiMemoryRowNotRead", { tools: aiFoundTools });
+  const aiButtonClass = "inline-flex items-center gap-1.5 rounded-[var(--mem-radius-sm)] px-3 py-1.5 text-xs font-medium transition-colors border border-[var(--mem-border)] text-[var(--mem-text-secondary)] hover:border-[var(--mem-accent-indigo)] hover:text-[var(--mem-accent-indigo)]";
+  const aiRow = aiMemory.data && (
+    <div className="rounded-[var(--mem-radius-lg)] border border-[var(--mem-border)] bg-[var(--mem-surface)]" data-testid="sources-ai-memory-row">
+      <div className="flex items-center justify-between px-4 py-3">
+        <div className="flex-1 min-w-0">
+          <span className="block text-sm font-medium text-[var(--mem-text)] truncate">
+            {t("sourceAccess.aiMemory")}
+          </span>
+          <p
+            className="mt-0.5"
+            role="status"
+            style={{
+              fontFamily: "var(--mem-font-mono)",
+              fontSize: "var(--mem-text-2xs)",
+              color: "var(--mem-text-tertiary)",
+            }}
+          >
+            {aiLine}
+          </p>
+        </div>
+        <div className="flex items-center gap-2 ml-3">
+          {/* On, also before the first read: one Open for the dialog, where
+              Take back, Follow again and Turn off are. Off (the person turned
+              it off): Turn on, only when there is something to read and an AI
+              to read it with; otherwise the line says why. */}
+          {!aiOff ? (
+            <button type="button" onClick={() => setAiMemoryOpen(true)} aria-label={t("sourceAccess.aiMemoryOpenLabel")} className={aiButtonClass}>
+              {t("sourceAccess.aiMemoryOpen")}
+            </button>
+          ) : aiFound && aiMemory.data?.ready ? (
+            <button type="button" onClick={() => aiStart.mutate()} disabled={aiStart.isPending} aria-label={t("sourceAccess.aiMemoryTurnOnLabel")} className={aiButtonClass}>
+              {t("sourceAccess.aiMemoryStart")}
+            </button>
+          ) : null}
+        </div>
+      </div>
+      {aiFailure && <div role="alert" className="px-4 pb-3 text-xs text-[var(--mem-status-danger-text)]">{t("sourceAccess.aiMemoryFailed")} {aiFailure}</div>}
+    </div>
+  );
 
 
   const syncMutation = useMutation({
@@ -100,14 +184,17 @@ export default function SourcesSection({ onQuickChats }: { onQuickChats?: () => 
     <section className="space-y-3">
       {/* A folder added here finishes like every other import. */}
       <FolderImportOrganize />
-      {sources.length === 0 ? (
-        <div className="rounded-[var(--mem-radius-lg)] border border-dashed border-[var(--mem-border)] p-8 text-center">
-          <p className="text-sm text-[var(--mem-text-secondary)] mb-3">
-            {t("settings.sources.empty")}
-          </p>
-          <Button variant="primary" onClick={() => setDialogOpen(true)}>
-            {t("settings.sources.addFirst")}
-          </Button>
+      {sources.length === 0 && !aiOn ? (
+        <div className="space-y-2">
+          <div className="rounded-[var(--mem-radius-lg)] border border-dashed border-[var(--mem-border)] p-8 text-center">
+            <p className="text-sm text-[var(--mem-text-secondary)] mb-3">
+              {t("settings.sources.empty")}
+            </p>
+            <Button variant="primary" onClick={() => setDialogOpen(true)}>
+              {t("settings.sources.addFirst")}
+            </Button>
+          </div>
+          {aiRow}
         </div>
       ) : (
         <div className="space-y-2">
@@ -255,6 +342,7 @@ export default function SourcesSection({ onQuickChats }: { onQuickChats?: () => 
               </div>
             );
           })}
+          {aiRow}
           <button
             onClick={() => setDialogOpen(true)}
             className="inline-flex w-full items-center justify-center gap-1.5 rounded-[var(--mem-radius-lg)] border border-dashed border-[var(--mem-border)] py-2 text-xs text-[var(--mem-text-tertiary)] hover:border-[var(--mem-accent-indigo)] hover:text-[var(--mem-accent-indigo)] transition-colors"
@@ -281,6 +369,7 @@ export default function SourcesSection({ onQuickChats }: { onQuickChats?: () => 
       {/* One way in for every kind of source, Zotero included: the same
           menu the Sources library opens. */}
       {dialogOpen && <AddSourceMenu onQuickChats={onQuickChats} onClose={() => setDialogOpen(false)} />}
+      {aiMemoryOpen && <AiMemoryDialog onPaste={onQuickChats} onClose={() => setAiMemoryOpen(false)} />}
 
       {/* Remove Confirmation Dialog */}
       {confirmRemove?.source_type === "zotero" && <ZoteroDisconnectDialog id={confirmRemove.id} onClose={() => setConfirmRemove(null)} />}

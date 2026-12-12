@@ -75,7 +75,12 @@ remove_setup() {
   if [[ -f $dir/IN-USE ]] && [[ "$(cat "$dir/IN-USE")" == "$RUN_ID" ]]; then
     WENLAN_BIN_DIR="$BIN" bash "$REPO/scripts/real-data-daemon.sh" "$dir" --stop >>"$LOGF" 2>&1 || true
     # PRODUCT_CHECK_KEEP=1 keeps the setup for a closer look; the daemon is still stopped.
-    [[ ${PRODUCT_CHECK_KEEP:-0} == 1 ]] || rm -rf "$dir"
+    # A copy keeps the real files' modes, so some folders in it are read-only:
+    # make them writable first, and never let a failed cleanup stop the page.
+    if [[ ${PRODUCT_CHECK_KEEP:-0} != 1 ]]; then
+      chmod -R u+w "$dir" 2>>"$LOGF" || true
+      rm -rf "$dir" 2>>"$LOGF" || log "could not remove all of $dir; see $LOGF"
+    fi
   else
     log "left $dir in place: its IN-USE file does not name this run"
   fi
@@ -105,6 +110,7 @@ check_setup() (
 if ((FRESH)); then
   EXPECT="fresh"
   dir="$SCRATCH/fresh"
+  [[ -d $dir ]] && { chmod -R u+w "$dir" 2>>"$LOGF" || true; }
   rm -rf "$dir"
   mkdir -p "$dir/data" "$dir/ai-tools/home" "$dir/ai-tools/config"
   printf '%s\n' "$RUN_ID" >"$dir/IN-USE"

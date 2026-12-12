@@ -14,7 +14,7 @@ import { forgetRecentPlace, recordRecentPlace } from "../../../lib/recentPlaces"
 import { DetailReadingFrame } from "../DetailLayout";
 import { HELD_SKILLS_KEY, INSTALLED_SKILLS_KEY, LOCAL_SKILLS_KEY, refusalText } from "./FindSkillsView";
 import { skillBodyText } from "./RulesNeedYou";
-import { InstalledParts, SkillTags, skillOrigin, toolNames, useInAllTools, usedNoteText, waitingReview, placed } from "./SkillsList";
+import { AutoShareNotice, InstalledParts, KeepOnlyAction, localSkillsByName, localSkillTag, SkillTags, skillOrigin, toolNames, useInAllTools, usedNoteText, waitingReview, placed } from "./SkillsList";
 import { offerKey, offerRuleEntries, offersTouching, offerTouchLine, ReceivedStateLines, receivedRuleEntries, receivedUpdated, rulesStoreReadable, storeRuleEntries, teamRuleEntries, useReceivedTeamRules, useRulesOverview, useRulesStoreShown, useTeamRuleShare, rulePreview, sharedWithTeamText } from "./RulesStoreList";
 import { useOfferDecision } from "./TeamOfferTab";
 import { ReceivedEverywhereSwitch } from "./ReceivedEverywhereSwitch";
@@ -154,7 +154,8 @@ function OwnSkillTabView({ name, onBackToList, onTitle }: { readonly name: strin
   const local = useQuery({ queryKey: LOCAL_SKILLS_KEY, queryFn: scanLocalSkills, retry: false });
   // A skill Wenlan does not hold, that one tool has: the scan is all that is known of it.
   // The scan also lists a held skill's own folders, so it is read as this only once Wenlan's list is in.
-  const localSkill: LocalSkill | undefined = held.isSuccess && !skill ? local.data?.find((item) => item.name === name) : undefined;
+  // Two tools can have the same skill: the tile names every tool with a copy.
+  const localSkill = held.isSuccess && !skill ? localSkillsByName((local.data ?? []).filter((item) => item.name === name))[0] : undefined;
   const gone = held.isSuccess && !skill && !localSkill && !local.isPending;
   const canUse = rulesRead.hasData && (!rulesSetup || rulesSetup.adopted);
   const source = canUse ? local.data?.find((item) => item.name === name && !item.tooLarge) : undefined;
@@ -162,8 +163,11 @@ function OwnSkillTabView({ name, onBackToList, onTitle }: { readonly name: strin
   const read = useQuery({ queryKey: ["held-skill", name], queryFn: () => readHeldSkill(name), retry: false, staleTime: 30_000, enabled: !!skill });
   const installedList = useQuery({ queryKey: INSTALLED_SKILLS_KEY, queryFn: listInstalledSkills, enabled: skill?.store === "registry" || skill?.store === "personal" || skill?.store === "saved", retry: false });
   const installed = installedList.data?.find((item) => item.name === name);
-  const [used, setUsed] = useState(false);
-  const use = useInAllTools(name, () => setUsed(true));
+  // A copy the person removed by hand from some tools: the reason and Use in all tools win over an older share's notice.
+  const leftOut = !!skill?.leftOut?.length && skill.store === "personal";
+  const autoShared = leftOut ? undefined : held.data?.autoShared?.find((receipt) => receipt.name === name);
+  const [used, setUsed] = useState<{ readonly reached?: readonly string[] } | false>(false);
+  const use = useInAllTools(name, (reached) => setUsed({ reached }), !!skill?.onlyToolId || leftOut);
   // On the computer that hosts a team: share it with the team, update the team's copy, or stop (UX-SKILL-SHARE-3).
   const team = useTeamSkillShare(name, true);
   useEffect(() => { if (skill) recordRecentPlace({ kind: "skill", id: name, title: name }); }, [skill !== undefined, name]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -174,8 +178,7 @@ function OwnSkillTabView({ name, onBackToList, onTitle }: { readonly name: strin
     const tool = localSkill.tool ?? undefined;
     const tooLarge = localSkill.tooLarge === true || use.refusedForSize;
     const canShareLocal = !!source && !waiting && !use.refusedForKey && !use.refusedForSize;
-    const tag = tooLarge ? (tool ? t("rulesSetup.skillList.tagTooLargeTool", { name: targetDisplayName(tool) }) : t("rulesSetup.skillList.tagTooLarge"))
-      : tool ? t("rulesSetup.skillList.tagOnly", { name: targetDisplayName(tool) }) : t("rulesSetup.skillList.tagNone");
+    const tag = localSkillTag(t, i18n.resolvedLanguage, localSkill, tooLarge);
     return (
       <TileFrame title={name} chips={<span className="skills-tile-tag">{tag}</span>} description={localSkill.description ?? undefined}
         origin={t("rulesSetup.skillList.localFolder", { path: localSkill.path })} actions={<>
@@ -197,16 +200,19 @@ function OwnSkillTabView({ name, onBackToList, onTitle }: { readonly name: strin
   </DetailReadingFrame></div>;
   const description = read.data?.description ?? skill.description;
   const more = (read.data?.files.length ?? 1) - 1;
-  const canShare = !!source && !waiting && skill.store === "personal" && placed(skill).kind === "tools" && toolNames(skill).length === 1 && !use.refusedForKey && !use.refusedForSize;
+  const canShare = !waiting && !use.refusedForKey && !use.refusedForSize && (leftOut || ((!!source || !!skill.onlyToolId) && skill.store === "personal" && placed(skill).kind === "tools" && toolNames(skill).length === 1));
+  const names = toolNames(skill);
+  const canKeepOnly = !leftOut && skill.store === "personal" && skill.shared === false && placed(skill).kind === "tools" && names.length === 1 && !autoShared;
   // A skill Wenlan took in is shared to every tool and can be undone; one it installed or saved asks as it always did.
   const personal = skill.store === "personal";
   const taken = personal && !installed;
   const removeKnown = taken || skill.store === "saved" || installedList.isSuccess || installedList.isError;
-  const actions = canShare || use.isError || installed || removeKnown || team.actions ? <>
+  const actions = canShare || use.isError || installed || removeKnown || canKeepOnly || team.actions ? <>
     {canShare && <button type="button" className="find-skills-link-button skills-list-use" disabled={use.isPending}
       aria-label={t("rulesSetup.skillList.useInAllToolsNamed", { name })} onClick={() => use.mutate()}>
       {t(use.isPending ? "rulesSetup.skillList.usingInAllTools" : "rulesSetup.skillList.useInAllTools")}</button>}
     {use.isError && <p className="find-skills-note" role="alert">{t("rulesSetup.skillList.useRefused", { message: refusalText(use.error, t) })}</p>}
+    {canKeepOnly && <KeepOnlyAction name={name} tool={skill.onlyTool ?? names[0]} alreadyKept={!!skill.onlyToolId} />}
     {installed && <InstalledParts key={name} skill={installed} />}
     {removeKnown && <RemoveSkill key={name} name={name} onRemoved={onBackToList} getPlan={async () => {
       let rows = installedList.data;
@@ -235,7 +241,9 @@ function OwnSkillTabView({ name, onBackToList, onTitle }: { readonly name: strin
   return (<>
     <TileFrame title={name} chips={<><SkillTags skill={skill} />{team.chip && <span className="skills-tile-tag" data-team>{team.chip}</span>}</>}
       description={description ?? undefined} origin={skillOrigin(t, skill, installed)} notes={team.notes} actions={actions}>
-      {used && <p className="find-skills-muted" role="status">{usedNoteText(t, i18n.resolvedLanguage, skill)}</p>}
+      {used && <p className="find-skills-muted" role="status">{usedNoteText(t, i18n.resolvedLanguage, skill, used ? used.reached : undefined)}</p>}
+      {!skill.shared && skill.reason && !autoShared && <p className="find-skills-muted" role="note">{skill.reason}</p>}
+      <AutoShareNotice name={name} onlyTool={skill.onlyTool} receipt={autoShared} />
       {read.isPending && <p className="find-skills-muted" role="status">{t("findSkills.opening")}</p>}
       {read.isError && <p className="find-skills-note" role="alert">{t("rulesSetup.skillList.readFailed")}</p>}
       {read.data && <TileMarkdown text={skillBodyText(read.data.text)} name={name} />}

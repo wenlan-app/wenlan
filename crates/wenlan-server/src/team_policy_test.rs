@@ -28,6 +28,7 @@ fn member(
         added_at: "2026-11-17T00:00:00Z".into(),
         removed_at: removed.then(|| "2026-11-17T01:00:00Z".into()),
         role,
+        admin: false,
         everyone: map(everyone),
         team: None,
     }
@@ -109,6 +110,48 @@ fn only_an_active_owner_manages_the_team() {
         Action::Manage,
         None,
         false
+    ));
+}
+
+/// An admin governs the team's Rules but never manages the team (its
+/// people, invites, Spaces, or who is an admin); an ordinary member does
+/// neither; the owner does both; a removed admin does nothing at all.
+#[test]
+fn an_admin_governs_rules_and_never_manages_the_team() {
+    let admin = |removed: bool| Member {
+        admin: true,
+        ..member(
+            TeamRole::Member,
+            removed,
+            &[("Plans", TeamAccess::Read)],
+            &[],
+        )
+    };
+    let plain = member(
+        TeamRole::Member,
+        false,
+        &[("Plans", TeamAccess::Write)],
+        &[],
+    );
+    let owner = member(TeamRole::Owner, false, &[], &[]);
+    let can = |m: &Member, action| allowed(m, action, None, false);
+    assert!(can(&admin(false), Action::Govern));
+    assert!(!can(&admin(false), Action::Manage));
+    assert!(!can(&plain, Action::Govern));
+    assert!(!can(&plain, Action::Manage));
+    assert!(can(&owner, Action::Govern));
+    assert!(can(&owner, Action::Manage));
+    let gone = admin(true);
+    for action in [Action::Govern, Action::Manage, Action::Read, Action::Write] {
+        assert!(!allowed(&gone, action, Some("Plans"), true), "{action:?}");
+    }
+    // Being an admin opens no Space: what they read stays what they were given.
+    assert_eq!(access(&admin(false), "Plans", true), Some(TeamAccess::Read));
+    assert_eq!(access(&admin(false), "Other", true), None);
+    // A removed owner governs nothing either.
+    assert!(!can(
+        &member(TeamRole::Owner, true, &[], &[]),
+        Action::Govern
     ));
 }
 

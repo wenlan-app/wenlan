@@ -10,6 +10,10 @@
 //!   local day, counted from that log.
 //! - [`decision_context`] (UserPromptSubmit hook): the past decisions a prompt
 //!   touches, handed to the AI before it answers.
+//! - [`fact_context`] (the same UserPromptSubmit call, UX-MEM-8): the
+//!   remembered facts of the project's Space that bear on the prompt, found
+//!   with recall's own ranking. Unlike decisions these are not behind the
+//!   in-chat check's switch.
 //!
 //! The comparison is the decision comparison the background resolution
 //! already uses (`contradiction::fields_may_contradict` on decision fields),
@@ -24,9 +28,9 @@ use chrono::{DateTime, Local, TimeZone, Utc};
 use std::collections::HashSet;
 use wenlan_types::chat_check::{
     memory_link, page_link, ChatCheckResponse, ChatCheckSkipped, ChatReminder, DecisionSource,
-    PastDecision, SourcePageRef, CHAT_REMINDER_DAILY_CAP, CHAT_REMINDER_OP,
+    PastDecision, RememberedFact, SourcePageRef, CHAT_REMINDER_DAILY_CAP, CHAT_REMINDER_OP,
 };
-use wenlan_types::MemoryItem;
+use wenlan_types::{MemoryItem, SearchResult};
 
 /// The work of one check must finish within this, or the route answers
 /// empty (`skipped: timeout`). It is under one second so the answer, framing
@@ -467,19 +471,147 @@ pub async fn decision_context(
     Ok(out)
 }
 
-/// The context block the UserPromptSubmit hook hands the AI.
-pub fn context_block(decisions: &[PastDecision]) -> String {
-    if decisions.is_empty() {
-        return String::new();
+/// How closely a remembered fact must match the prompt to be handed out
+/// with it (UX-MEM-8): both bars must pass.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FactFloor {
+    /// recall's own score for the hit (`SearchResult::score`, normalized by
+    /// `search_memory`) is at least this.
+    pub score: f32,
+    /// The fact and the prompt share at least this many content words
+    /// (the words [`decision_context`] compares).
+    pub shared_words: usize,
+}
+
+/// The bar a fact must pass to come with a prompt, and how many may come.
+/// Set from a measurement on a copy of the maintainer's real library
+/// (2026-12-11, 40 of his own prompts in 4 Spaces, every recall hit
+/// labelled): sending recall's top 10 was 0.08 precise (about 950 tokens a
+/// prompt); a score or a word bar alone never passed 0.17, because recall's
+/// score follows the Space's size (a 9-memory Space scores every memory
+/// 0.26-0.50 for any prompt). Both bars together, at most 2, was the most
+/// precise (0.67, about 8 tokens a prompt on average; 9 prompts in 10 get
+/// nothing). Kept strict on purpose: a wrong fact in every prompt costs more
+/// than a missed one, which a tool can still find with recall.
+pub const FACT_FLOOR: FactFloor = FactFloor {
+    score: 0.15,
+    shared_words: 3,
+};
+/// The most facts handed out with one prompt (see [`FACT_FLOOR`]).
+pub const FACTS_PER_PROMPT: usize = 2;
+/// Hits read from recall's ranking before the fact bar is applied: recall's
+/// own default limit (`SearchMemoryRequest::limit` default, and MCP `recall`'s
+/// `limit.unwrap_or(10)`), or the most facts asked for when that is more.
+const RECALL_DEFAULT_LIMIT: usize = 10;
+
+/// The hits of recall's ranking that pass `floor`, best first, at most `max`,
+/// one per memory. Only memory rows that are current count: a page row or an
+/// archived (replaced) memory is never a fact to hand out, as in recall. A
+/// remembered decision is a fact like any other, as in recall: with the Beta
+/// in-chat check off it still comes, under the facts, not as a reminder.
+pub fn pick_facts<'a>(
+    prompt: &str,
+    hits: &'a [SearchResult],
+    floor: FactFloor,
+    max: usize,
+) -> Vec<&'a SearchResult> {
+    let prompt_tokens = tokens(prompt);
+    let mut seen = HashSet::new();
+    hits.iter()
+        .filter(|hit| hit.source == "memory" && !hit.is_archived)
+        .filter(|hit| hit.score.is_finite() && hit.score >= floor.score)
+        .filter(|hit| {
+            let mut words = tokens(&hit.content);
+            words.extend(tokens(&hit.title));
+            words.intersection(&prompt_tokens).count() >= floor.shared_words
+        })
+        .filter(|hit| seen.insert(hit.source_id.clone()))
+        .take(max)
+        .collect()
+}
+
+/// The remembered facts `prompt` bears on, most relevant first (UX-MEM-8).
+///
+/// Ranked by recall's own search (`MemoryDB::search_memory`, which already
+/// leaves out held, forgotten, pending and superseded memories) in `scope`,
+/// then cut by `floor` and `max`: the daemon passes [`FACT_FLOOR`] and
+/// [`FACTS_PER_PROMPT`]; a test of the plumbing may pass a looser bar, since
+/// recall's score in a tiny test library is far below one measured on a real
+/// library. Facts come only when
+/// `scope` is one Space: with no Space (or only the unsorted memories) the
+/// project is unknown, and such facts are kept out of project work rather
+/// than guessed (UX-MEM-6). `leave_out` names memories already handed out in
+/// the same answer (the decisions), so nothing is given twice.
+pub async fn fact_context(
+    db: &MemoryDB,
+    prompt: &str,
+    scope: &ReadScope,
+    leave_out: &HashSet<String>,
+    floor: FactFloor,
+    max: usize,
+) -> Result<Vec<RememberedFact>, WenlanError> {
+    if !matches!(scope, ReadScope::Space(_)) || prompt.trim().is_empty() {
+        return Ok(Vec::new());
     }
-    let mut out = String::from(
-        "Past decisions in Wenlan that bear on this (check before contradicting them):\n",
-    );
-    for decision in decisions {
-        out.push_str(&format!(
-            "- {}: {} ({})\n",
-            decision.decided_on, decision.decided, decision.source.link
-        ));
+    let hits = db
+        .search_memory(
+            prompt,
+            RECALL_DEFAULT_LIMIT.max(max),
+            None,
+            scope,
+            None,
+            None,
+            None,
+            None,
+        )
+        .await?;
+    let hits: Vec<SearchResult> = hits
+        .into_iter()
+        .filter(|hit| !leave_out.contains(&hit.source_id))
+        .collect();
+    let picked: Vec<String> = pick_facts(prompt, &hits, floor, max)
+        .into_iter()
+        .map(|hit| hit.source_id.clone())
+        .collect();
+    // The whole memory, read again in the same scope, for its full text and
+    // version; one the scope does not hold is not handed out.
+    let memories = db.get_memories_by_source_ids_scoped(&picked, scope).await?;
+    let mut out = Vec::new();
+    for id in &picked {
+        let Some(memory) = memories.iter().find(|m| &m.source_id == id) else {
+            continue;
+        };
+        out.push(RememberedFact {
+            fact: decided_text(memory),
+            source: decision_source(db, memory, scope).await?,
+        });
+    }
+    Ok(out)
+}
+
+/// The context block the UserPromptSubmit hook hands the AI: the past
+/// decisions, then the remembered facts. Empty when there are neither.
+pub fn context_block(decisions: &[PastDecision], facts: &[RememberedFact]) -> String {
+    let mut out = String::new();
+    if !decisions.is_empty() {
+        out.push_str(
+            "Past decisions in Wenlan that bear on this (check before contradicting them):\n",
+        );
+        for decision in decisions {
+            out.push_str(&format!(
+                "- {}: {} ({})\n",
+                decision.decided_on, decision.decided, decision.source.link
+            ));
+        }
+    }
+    if !facts.is_empty() {
+        if !out.is_empty() {
+            out.push('\n');
+        }
+        out.push_str("Wenlan remembers (from your earlier work):\n");
+        for fact in facts {
+            out.push_str(&format!("- {} ({})\n", fact.fact, fact.source.link));
+        }
     }
     out
 }

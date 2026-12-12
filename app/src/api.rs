@@ -2464,6 +2464,41 @@ impl WenlanClient {
             .await
     }
 
+    /// `POST /api/import/ai-memory/undo-tool`: the person takes back what
+    /// following brought in from one tool, and stops following it.
+    pub async fn undo_ai_memory_tool(
+        &self,
+        tool: &str,
+    ) -> Result<wenlan_types::ai_memory_import::AiMemoryToolUndo, String> {
+        self.post_json_as_person(
+            "/api/import/ai-memory/undo-tool",
+            &wenlan_types::ai_memory_import::AiMemoryToolRequest { tool: tool.into() },
+        )
+        .await
+    }
+
+    /// `POST /api/import/ai-memory/told`: asks whether this window is the
+    /// surface that tells the person, once, that following brought
+    /// something in; the notice comes back only to the call that marks it.
+    pub async fn tell_ai_memory_import(
+        &self,
+    ) -> Result<wenlan_types::ai_memory_import::AiMemoryTold, String> {
+        self.post_json("/api/import/ai-memory/told", &()).await
+    }
+
+    /// `POST /api/import/ai-memory/follow-tool`: the person follows a tool
+    /// they stopped following again.
+    pub async fn follow_ai_memory_tool(
+        &self,
+        tool: &str,
+    ) -> Result<wenlan_types::ai_memory_import::AiMemoryImportSummary, String> {
+        self.post_json_as_person(
+            "/api/import/ai-memory/follow-tool",
+            &wenlan_types::ai_memory_import::AiMemoryToolRequest { tool: tool.into() },
+        )
+        .await
+    }
+
     /// `POST /api/things/nights/undo`: the person takes back the whole night
     /// on the big map, every thing whose newest night ran at or after `since`
     /// (UX-GRAPH-5).

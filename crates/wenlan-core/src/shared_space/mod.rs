@@ -101,7 +101,10 @@ pub use received_rules::{
     everywhere_layers, everywhere_on, everywhere_skills, project_skills, received_rules_at,
     set_everywhere, EverywhereSwitch, ReceivedSkill, EVERYWHERE_OFF,
 };
-pub use team_offer::{offer_team_rules, withdraw_team_offer, OFFER_ON_THE_HOST};
+pub use team_offer::{
+    decide_governed, decides_elsewhere, governed_proposals, offer_team_rules, withdraw_team_offer,
+    OFFER_ON_THE_HOST,
+};
 pub use team_skill_offer::{offer_team_skill, team_skill_offer_team, withdraw_team_skill_offer};
 
 pub const OUTDATED_HOST_EDIT_MESSAGE: &str =
@@ -300,6 +303,11 @@ pub struct Membership {
     /// They own the team: they manage it from this computer.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub owner: bool,
+    /// The owner made them an admin of the team, as the server last said
+    /// (`TeamMe::admin`). Only for showing: the server checks it again on
+    /// every admin call.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub admin: bool,
     /// Per-Space grants from the last authenticated response. A refused
     /// grant also fences any earlier pull that hasn't completed yet.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -327,6 +335,7 @@ pub fn remember_membership(
         key: key.to_string(),
         member_id: me.member_id.clone(),
         owner: me.role == wenlan_types::team::TeamRole::Owner,
+        admin: me.admin && me.role != wenlan_types::team::TeamRole::Owner,
         rule_grants: Some(grants.clone()),
         library_spaces: me.library_spaces.clone(),
     };
@@ -638,6 +647,7 @@ pub fn membership_infos_at(
             url: url.clone(),
             team: store.teams.get(url).cloned(),
             owner: membership.owner,
+            admin: membership.admin,
             library_spaces: membership.library_spaces.clone(),
         })
         .collect())

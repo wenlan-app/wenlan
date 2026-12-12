@@ -914,7 +914,7 @@ impl Host {
     }
 
     fn scope(&self, space: &str) -> Option<wenlan_types::team::TeamRulesSharedScope> {
-        rules::shared_at(self.settings())
+        rules::shared_at(self.settings(), PERSONAL)
             .unwrap()
             .scopes
             .into_iter()
@@ -1057,6 +1057,78 @@ async fn team_rules_share_again_updates_the_team_copy() {
     // A first share is not an update.
     assert!(
         !h.share(rulesync_team::SPACE, "寫作：語氣 & \"quotes\" (v2)")
+            .unwrap()
+            .replaced
+    );
+}
+
+/// Before the owner shares a rule again, the picker's read shows what it
+/// replaces: the team's copy going and the owner's text coming, and the
+/// teammate whose change the owner accepted there and the text would drop.
+/// Text that keeps that change names no one; the same text asks nothing.
+#[tokio::test]
+async fn team_rules_share_again_shows_what_it_replaces() {
+    let h = host().await;
+    h.share(rulesync_team::SPACE, "Writing").unwrap();
+    let amy = h.teammate("Amy", &[]);
+    let library = &h.f.state.library.as_ref().unwrap().library;
+    let reader = library.reader(&amy.member.id, None).unwrap();
+    let amys = format!("{WRITING}- Name the owner of each step.\n");
+    let receipt = rulesync_team::member_offer(
+        h.settings(),
+        &reader,
+        &wenlan_types::team::TeamRulesOffer {
+            space: rulesync_team::SPACE.into(),
+            base: h.head(rulesync_team::SPACE),
+            markdown: amys.clone(),
+            by_ai_tool: false,
+        },
+        wenlan_core::shared_space::version::AuthorKind::Person,
+    )
+    .unwrap();
+    rules::decide_at(h.settings(), &receipt.id, true).unwrap();
+    assert_eq!(h.approved(rulesync_team::SPACE).unwrap(), amys);
+
+    let read = |personal: &str| {
+        rules::shared_at(h.settings(), personal)
+            .unwrap()
+            .scopes
+            .into_iter()
+            .find(|scope| scope.space == rulesync_team::SPACE)
+            .unwrap()
+            .replacing
+    };
+    let replacing = read(EDITED);
+    assert_eq!(replacing.len(), 1, "{replacing:?}");
+    let writing = &replacing[0];
+    assert_eq!(writing.heading, "Writing");
+    assert_eq!(writing.text, seen_text(EDITED, "Writing"));
+    assert!(
+        writing.diff.contains("\n-- Name the owner of each step.\n")
+            && writing.diff.contains("\n+- Keep it shorter still.\n"),
+        "{}",
+        writing.diff
+    );
+    assert_eq!(writing.undoes.len(), 1, "{writing:?}");
+    assert_eq!(writing.undoes[0].author_name.as_deref(), Some("Amy"));
+    assert!(rulesync_team::replace::undone_sentence(&writing.undoes[0])
+        .starts_with("This undoes Amy's change you accepted on "));
+
+    // The owner's text keeps Amy's line: it replaces, and undoes nothing.
+    let keeps = EDITED.replace(
+        "- Keep it shorter still.\n",
+        "- Keep it shorter still.\n- Name the owner of each step.\n",
+    );
+    let replacing = read(&keeps);
+    assert_eq!(replacing.len(), 1, "{replacing:?}");
+    assert!(replacing[0].undoes.is_empty(), "{replacing:?}");
+    // The owner's rule reads as the team's copy: nothing to replace.
+    let same = format!("## Writing\n{}\n", seen_text(&amys, "Writing"));
+    assert!(read(&same).is_empty());
+
+    // The yes goes through as before.
+    assert!(
+        h.share_from(EDITED, rulesync_team::SPACE, "Writing")
             .unwrap()
             .replaced
     );
@@ -1605,7 +1677,7 @@ async fn team_rules_share_names_only_team_spaces() {
     );
 
     h.propose("Roadmap", SPACE_TEXT);
-    let shared = rules::shared_at(h.settings()).unwrap();
+    let shared = rules::shared_at(h.settings(), PERSONAL).unwrap();
     let names: Vec<_> = shared
         .scopes
         .iter()
@@ -1749,6 +1821,7 @@ async fn team_rules_share_routes_refuse_a_computer_that_is_not_the_host() {
             has_write_grant: None,
             team: None,
             role: wenlan_types::team::TeamRole::Owner,
+            admin: false,
             signed_in_with: None,
             accounts: Vec::new(),
         },
@@ -2594,6 +2667,7 @@ async fn ux_rule_share_5_a_teammates_daemon_offers_as_the_person_or_their_ai_too
             name: Some("Acme".into()),
         }),
         role: wenlan_types::team::TeamRole::Member,
+        admin: false,
         signed_in_with: None,
         accounts: Vec::new(),
     };
@@ -2734,20 +2808,159 @@ async fn ux_rule_share_5_a_teammates_daemon_offers_as_the_person_or_their_ai_too
     assert_eq!(waiting[0].proposal.markdown, "- From a host too.\n");
 }
 
-/// The member key's one library write: the offer paths, by POST, and no
-/// other path or key.
+/// UX-RULE-SHARE-7: on an admin's own computer, the person sees the
+/// changes waiting on the team's Rules (with the team's name) and decides
+/// them through their own daemon, which sends the member key only after it
+/// checked the person; an AI tool is refused before anything is sent. The
+/// same route on a computer on no team still answers as it always did.
+#[tokio::test]
+async fn ux_rule_share_7_an_admins_daemon_decides_as_the_person() {
+    let scratch = tempfile::tempdir().unwrap();
+    if !crate::person_key::person_key_test::in_isolated_child(
+        "team_routes::tests::library_rules::ux_rule_share_7_an_admins_daemon_decides_as_the_person",
+        &[],
+        scratch.path(),
+    ) {
+        return;
+    }
+    let h = host_with_rules().await;
+    let amy = h.teammate("Amy", &[]);
+    let bo = h.teammate("Bo", &[]);
+    let url = listening(&h).await;
+    let app = crate::router::build_router(Arc::new(tokio::sync::RwLock::new(
+        crate::state::ServerState::default(),
+    )));
+    // A computer on no team: the answer it always gave, never a 500.
+    let (status, answer) = local_post(
+        &app,
+        LocalCaller::Person,
+        "/api/team/rules/proposals",
+        serde_json::json!({}),
+    )
+    .await;
+    assert!(status.is_client_error(), "{status}: {answer}");
+
+    // Bo's computer is on the team; the owner made Bo an admin.
+    let base = revision_of(&read_rules(&h, &amy.key).await, rulesync_team::SPACE);
+    let (_, receipt) = offer(&h, &Caller::Key(&amy.key), "everyone", Some(&base), OFFERED).await;
+    let id = receipt["id"].as_str().unwrap().to_string();
+    let settings = wenlan_core::shared_space::settings_path();
+    std::fs::create_dir_all(settings.parent().unwrap()).unwrap();
+    let me = |admin: bool| wenlan_types::team::TeamMe {
+        member_id: bo.member.id.clone(),
+        name: "Bo".into(),
+        spaces: Vec::new(),
+        library_spaces: Vec::new(),
+        library_access: None,
+        app_read_only: None,
+        has_write_grant: None,
+        team: Some(wenlan_types::team::TeamInfo {
+            id: "fixture-team".into(),
+            name: Some("Acme".into()),
+        }),
+        role: wenlan_types::team::TeamRole::Member,
+        admin,
+        signed_in_with: None,
+        accounts: Vec::new(),
+    };
+    // Not an admin here yet: nothing is asked of the team server.
+    wenlan_core::shared_space::remember_membership(&settings, &url, &bo.key, &me(false)).unwrap();
+    let (status, _) = local_post(
+        &app,
+        LocalCaller::Person,
+        "/api/team/rules/proposals",
+        serde_json::json!({}),
+    )
+    .await;
+    assert!(status.is_client_error(), "{status}");
+    // The flag here says admin, the server does not yet: no changes shown.
+    wenlan_core::shared_space::remember_membership(&settings, &url, &bo.key, &me(true)).unwrap();
+    let (status, answer) = local_post(
+        &app,
+        LocalCaller::Person,
+        "/api/team/rules/proposals",
+        serde_json::json!({}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert_eq!(answer, serde_json::json!([]));
+    team::set_admin(&h.f.state.team_path, &bo.member.id, true).unwrap();
+
+    // An AI tool, or a terminal that named one, is refused here.
+    for caller in [LocalCaller::AiTool, LocalCaller::Agent] {
+        for (path, body) in [
+            (
+                "/api/team/rules/proposals".to_string(),
+                serde_json::json!({}),
+            ),
+            (
+                format!("/api/team/rules/proposals/{id}/decision"),
+                serde_json::json!({ "accept": true }),
+            ),
+        ] {
+            let (status, answer) = local_post(&app, caller, &path, body).await;
+            assert!(status.is_client_error(), "{caller:?} {path}: {answer}");
+        }
+    }
+    assert_eq!(rules::proposals_at(h.settings()).unwrap().len(), 1);
+
+    let (status, answer) = local_post(
+        &app,
+        LocalCaller::Person,
+        "/api/team/rules/proposals",
+        serde_json::json!({}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert_eq!(answer[0]["id"], id.as_str(), "{answer}");
+    assert_eq!(answer[0]["team"], "Acme");
+    assert_eq!(answer[0]["author_name"], "Amy");
+
+    // An unknown ID is not found; the real one is accepted, as Bo.
+    let (status, answer) = local_post(
+        &app,
+        LocalCaller::Person,
+        &format!("/api/team/rules/proposals/{}/decision", "0".repeat(64)),
+        serde_json::json!({ "accept": true }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{answer}");
+    let (status, answer) = local_post(
+        &app,
+        LocalCaller::Person,
+        &format!("/api/team/rules/proposals/{id}/decision"),
+        serde_json::json!({ "accept": true }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert_eq!(answer["accepted"], true, "{answer}");
+    assert_eq!(answer["space"], rulesync_team::SPACE);
+    assert!(rules::proposals_at(h.settings()).unwrap().is_empty());
+    assert_eq!(read_rules(&h, &amy.key).await.scopes[0].markdown, OFFERED);
+    // Decided, it no longer waits on any team, so deciding it again finds
+    // nothing: the ID goes only to a team that lists it.
+    let (status, answer) = local_post(
+        &app,
+        LocalCaller::Person,
+        &format!("/api/team/rules/proposals/{id}/decision"),
+        serde_json::json!({ "accept": false }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{answer}");
+}
+
+/// The member key's library writes: the offer paths and a decision, by
+/// POST, and no other path or key.
 #[test]
-fn only_the_offer_paths_open_to_a_member_key() {
+fn only_the_offer_and_decision_paths_open_to_a_member_key() {
     use team::CredentialKind::{BrowserSession, LegacyKey, ToolKey};
     let offers = "/team/v1/library/rules/offers";
     let withdraw = "/team/v1/library/rules/offers/abc/withdraw";
-    assert!(member_key_may_offer(LegacyKey, &Method::POST, offers));
-    assert!(member_key_may_offer(LegacyKey, &Method::POST, withdraw));
     // UX-SKILL-SHARE-4: the skill offer paths, the same way.
     let skill_offers = "/team/v1/library/skills/offers";
     let skill_withdraw = "/team/v1/library/skills/offers/abc/withdraw";
-    assert!(member_key_may_offer(LegacyKey, &Method::POST, skill_offers));
-    assert!(member_key_may_offer(
+    assert!(member_key_may_write(LegacyKey, &Method::POST, skill_offers));
+    assert!(member_key_may_write(
         LegacyKey,
         &Method::POST,
         skill_withdraw
@@ -2778,16 +2991,43 @@ fn only_the_offer_paths_open_to_a_member_key() {
         (LegacyKey, Method::POST, "/team/v1/library/skills/share"),
     ] {
         assert!(
-            !member_key_may_offer(kind, &method, path),
+            !member_key_may_write(kind, &method, path),
             "{kind:?} {method} {path}"
+        );
+    }
+    let decision = "/team/v1/library/rules/review/abc/decision";
+    for path in [offers, withdraw, decision] {
+        assert!(
+            member_key_may_write(LegacyKey, &Method::POST, path),
+            "{path}"
         );
     }
     for (kind, method, path) in [
         (ToolKey, Method::POST, offers),
         (ToolKey, Method::POST, withdraw),
+        (ToolKey, Method::POST, decision),
         (BrowserSession, Method::POST, offers),
+        (BrowserSession, Method::POST, decision),
         (LegacyKey, Method::PUT, offers),
         (LegacyKey, Method::DELETE, withdraw),
+        (LegacyKey, Method::PUT, decision),
+        (LegacyKey, Method::POST, "/team/v1/library/rules/review"),
+        (LegacyKey, Method::POST, "/team/v1/library/rules/review/abc"),
+        (
+            LegacyKey,
+            Method::POST,
+            "/team/v1/library/rules/review//decision",
+        ),
+        (
+            LegacyKey,
+            Method::POST,
+            "/team/v1/library/rules/review/a/b/decision",
+        ),
+        (
+            LegacyKey,
+            Method::POST,
+            "/team/v1/library/rules/review/abc/decisions",
+        ),
         (LegacyKey, Method::POST, "/team/v1/library/rules/offers/"),
         (
             LegacyKey,
@@ -2805,10 +3045,158 @@ fn only_the_offer_paths_open_to_a_member_key() {
         (LegacyKey, Method::POST, "/team/v1/library/rules"),
     ] {
         assert!(
-            !member_key_may_offer(kind, &method, path),
+            !member_key_may_write(kind, &method, path),
             "{kind:?} {method} {path}"
         );
     }
+}
+
+// ── The owner or an admin decides offers from their own computer ───────
+
+/// `GET /team/v1/library/rules/review` with `key`.
+async fn review_get(h: &Host, key: &str) -> (StatusCode, serde_json::Value) {
+    let request = Request::builder()
+        .method(Method::GET)
+        .uri("/team/v1/library/rules/review")
+        .header(header::AUTHORIZATION, format!("Bearer {key}"));
+    json_reply(
+        team_router(h.f.state.clone())
+            .oneshot(request.body(Body::empty()).unwrap())
+            .await
+            .unwrap(),
+    )
+    .await
+}
+
+/// `POST /team/v1/library/rules/review/{id}/decision` as `caller`.
+async fn review_decide(
+    h: &Host,
+    caller: &Caller<'_>,
+    id: &str,
+    accept: bool,
+) -> (StatusCode, serde_json::Value) {
+    json_reply(
+        offer_post(
+            h,
+            caller,
+            &format!("review/{id}/decision"),
+            serde_json::json!({ "accept": accept }),
+        )
+        .await,
+    )
+    .await
+}
+
+/// UX-RULE-SHARE-6, UX-RULE-SHARE-7: on the team server, the owner and an
+/// admin see the changes waiting on the Rules pages they may read and
+/// decide them, recorded as theirs; a plain member, an AI tool's own key, a
+/// removed admin and a page the admin may not read are refused. An admin
+/// may accept their own offer.
+#[tokio::test]
+async fn ux_rule_share_7_an_admin_decides_offers_on_the_team_server() {
+    const HIDDEN_TEXT: &str = "- Only the inner circle reads this.";
+    let h = host_with_rules().await;
+    h.create_with("Hidden", true).await.unwrap();
+    let hidden = h.propose("Hidden", HIDDEN_TEXT);
+    let amy = h.teammate("Amy", &[]);
+    let bo = h.teammate("Bo", &[]);
+    team::set_admin(&h.f.state.team_path, &bo.member.id, true).unwrap();
+    let (_, bo_tool) = team::issue_tool_key(&h.f.state.team_path, &bo.member.id, "Cursor").unwrap();
+    let base = revision_of(&read_rules(&h, &amy.key).await, rulesync_team::SPACE);
+    let (status, receipt) =
+        offer(&h, &Caller::Key(&amy.key), "everyone", Some(&base), OFFERED).await;
+    assert_eq!(status, StatusCode::OK, "{receipt}");
+    let id = receipt["id"].as_str().unwrap().to_string();
+
+    // A plain member and an AI tool's own key see nothing and decide nothing.
+    let (status, refused) = review_get(&h, &amy.key).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{refused}");
+    assert_eq!(refused["error"], library::NOT_GOVERNOR);
+    let (status, refused) = review_decide(&h, &Caller::Key(&amy.key), &id, true).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{refused}");
+    for (status, refused) in [
+        review_get(&h, &bo_tool).await,
+        review_decide(&h, &Caller::Key(&bo_tool), &id, true).await,
+    ] {
+        assert_eq!(status, StatusCode::FORBIDDEN, "{refused}");
+    }
+
+    // The admin sees Amy's offer, not the change on a Space they may not read.
+    let (status, list) = review_get(&h, &bo.key).await;
+    assert_eq!(status, StatusCode::OK, "{list}");
+    let list: Vec<wenlan_types::team::TeamRulesHostProposal> =
+        serde_json::from_value(list).unwrap();
+    assert_eq!(list.len(), 1, "{list:?}");
+    assert_eq!(list[0].proposal.id, id);
+    assert_eq!(list[0].author_name.as_deref(), Some("Amy"));
+    assert!(!list[0].by_owner && !list[0].stale);
+    let (status, refused) = review_decide(&h, &Caller::Key(&bo.key), &hidden, true).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{refused}");
+    assert_eq!(
+        rules::proposals_at(h.settings()).unwrap().len(),
+        2,
+        "nothing was decided"
+    );
+
+    // Accepted by the admin, recorded as theirs; Amy's next read has it.
+    let (status, decided) = review_decide(&h, &Caller::Key(&bo.key), &id, true).await;
+    assert_eq!(status, StatusCode::OK, "{decided}");
+    assert_eq!(decided["accepted"], true);
+    assert_eq!(decided["space"], rulesync_team::SPACE);
+    let after = read_rules(&h, &amy.key).await;
+    assert_eq!(after.scopes[0].markdown, OFFERED, "{:?}", after.scopes);
+    assert!(
+        files_under(&h.rules_dir())
+            .keys()
+            .any(|path| path.to_string_lossy().contains(&bo.member.id)),
+        "the accepted version is the admin's"
+    );
+    let (status, again) = review_decide(&h, &Caller::Key(&bo.key), &id, false).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{again}");
+
+    // An admin may accept their own offer (as the owner may their own).
+    let base = revision_of(&after, rulesync_team::SPACE);
+    let (_, own) = offer(
+        &h,
+        &Caller::Key(&bo.key),
+        "everyone",
+        Some(&base),
+        "- Bo's own rule.\n",
+    )
+    .await;
+    let own = own["id"].as_str().unwrap().to_string();
+    let (_, list) = review_get(&h, &bo.key).await;
+    let mine = list
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|change| change["id"] == own.as_str())
+        .unwrap();
+    assert_eq!(mine["by_owner"], true, "the admin's own change: {mine}");
+    // A browser must have signed in within the last few minutes.
+    let stale_session = h.f.state.sessions.create(&bo.member.id).unwrap();
+    let (status, refused) = review_decide(&h, &Caller::Session(&stale_session), &own, true).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert!(
+        refused["error"].as_str().unwrap().contains("sign in again"),
+        "{refused}"
+    );
+    let (status, decided) = review_decide(&h, &bo.browser(), &own, true).await;
+    assert_eq!(status, StatusCode::OK, "{decided}");
+
+    // The owner decides on every page, the Space the admin may not read too.
+    let (_, owner_key) = team::owner_key(&h.f.state.team_path, "Owner").unwrap();
+    let (status, list) = review_get(&h, &owner_key).await;
+    assert_eq!(status, StatusCode::OK, "{list}");
+    assert_eq!(list.as_array().unwrap().len(), 1, "{list}");
+    let (status, decided) = review_decide(&h, &Caller::Key(&owner_key), &hidden, true).await;
+    assert_eq!(status, StatusCode::OK, "{decided}");
+    assert_eq!(decided["space"], "Hidden");
+
+    // Admin taken back: refused again.
+    team::set_admin(&h.f.state.team_path, &bo.member.id, false).unwrap();
+    let (status, _) = review_get(&h, &bo.key).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
 }
 
 #[path = "team_skills_share_test.rs"]

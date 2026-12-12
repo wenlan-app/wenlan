@@ -30,6 +30,9 @@ const ACCEPTS: &str = "accepts_team_proposal";
 #[path = "rulesync_team_skills.rs"]
 pub mod skills;
 
+#[path = "rulesync_team_replace.rs"]
+pub mod replace;
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TeamRuleLayer {
     pub id: String,
@@ -1247,6 +1250,11 @@ fn review_authority(
     if member.access(space) != Some(TeamAccess::Write) {
         return Err(ReviewError::Forbidden);
     }
+    // Members offer; only the owner or an admin decides. Write on the
+    // Space alone no longer lets a signed-in member decide here.
+    if member.role != TeamRole::Owner && !member.is_admin() {
+        return Err(ReviewError::Forbidden);
+    }
     // The team listener serves hosted Spaces only; library Rules stay on
     // the host's own loopback daemon.
     let hosted = if person.is_some() {
@@ -1404,11 +1412,33 @@ pub fn host_proposals(settings_path: &Path) -> Result<Vec<TeamRulesHostProposal>
     let _authority = authority_lock(&team_path)?;
     let file = team::read_team(&team_path)?;
     let owner = host_owner(&file)?;
+    let pages = host_pages(&file, settings_path)?;
+    Ok(review_list(&file, pages, &owner.id))
+}
+
+/// Every Rules page this host keeps, by its place's name.
+fn host_pages(
+    file: &TeamFile,
+    settings_path: &Path,
+) -> Result<Vec<(String, HostedRules)>, WenlanError> {
+    let mut pages = Vec::new();
+    for space in host_scope_names(file, settings_path)? {
+        if let Some(hosted) = scope_rules_in(file, settings_path, &space)? {
+            pages.push((space, hosted));
+        }
+    }
+    Ok(pages)
+}
+
+/// The pending changes on `pages`, oldest first, as `decider` (the owner,
+/// or an admin) sees them: `by_owner` marks the decider's own change.
+fn review_list(
+    file: &TeamFile,
+    pages: Vec<(String, HostedRules)>,
+    decider: &str,
+) -> Vec<TeamRulesHostProposal> {
     let mut all = Vec::new();
-    for space in host_scope_names(&file, settings_path)? {
-        let Some(hosted) = scope_rules_in(&file, settings_path, &space)? else {
-            continue;
-        };
+    for (space, hosted) in pages {
         // A page whose approved version cannot be read makes every change
         // to it stale: none can be accepted until it can.
         let head = hosted.head().ok().flatten();
@@ -1429,9 +1459,10 @@ pub fn host_proposals(settings_path: &Path) -> Result<Vec<TeamRulesHostProposal>
                 space: space.clone(),
                 author_name,
                 by_ai_tool: kind == version::AuthorKind::Ai,
-                by_owner: kind == version::AuthorKind::Person && proposal.author == owner.id,
+                by_owner: kind == version::AuthorKind::Person && proposal.author == decider,
                 stale: head.as_ref().map(|head| head.sha.as_str()) != Some(proposal.base.as_str()),
                 changes: group_changes(approved, &proposal.markdown),
+                team: None,
                 proposal,
             });
         }
@@ -1439,7 +1470,72 @@ pub fn host_proposals(settings_path: &Path) -> Result<Vec<TeamRulesHostProposal>
     all.sort_by(|a, b| {
         (&a.proposal.proposed_at, &a.proposal.id).cmp(&(&b.proposal.proposed_at, &b.proposal.id))
     });
-    Ok(all)
+    all
+}
+
+/// The member `reader` acts for, when they may decide offered changes to
+/// the team's Rules: the owner, or an admin. The team listener asks the
+/// permission rules first; this is checked again under the authority lock,
+/// against the team file as it is now.
+fn governor(file: &TeamFile, reader: &team_library::Reader) -> Result<Member, ReviewError> {
+    file.members
+        .iter()
+        .find(|member| {
+            member.id == reader.actor()
+                && member.is_active()
+                && (member.role == TeamRole::Owner || member.is_admin())
+        })
+        .cloned()
+        .ok_or(ReviewError::Forbidden)
+}
+
+/// The Rules pages `reader` may read, by place: the ones an admin decides
+/// on. A page they may not read is left out, as for their own offers.
+fn governed_pages(
+    file: &TeamFile,
+    settings_path: &Path,
+    reader: &team_library::Reader,
+) -> Result<Vec<(String, HostedRules)>, WenlanError> {
+    Ok(host_scope_names(file, settings_path)?
+        .into_iter()
+        .filter_map(|space| {
+            readable_page(file, settings_path, reader, &space).map(|hosted| (space, hosted))
+        })
+        .collect())
+}
+
+/// Call only for a member the team listener authenticated and found to
+/// govern the team's Rules, with their team-library `reader`. Every pending
+/// change on the Rules pages they may read, oldest first. Anyone but the
+/// owner or an admin is refused.
+pub fn member_review(
+    settings_path: &Path,
+    reader: &team_library::Reader,
+) -> Result<Vec<TeamRulesHostProposal>, ReviewError> {
+    let team_path = team_path(settings_path);
+    let _authority = authority_lock(&team_path)?;
+    let file = team::read_team(&team_path)?;
+    let decider = governor(&file, reader)?;
+    let pages = governed_pages(&file, settings_path, reader)?;
+    Ok(review_list(&file, pages, &decider.id))
+}
+
+/// Call only for a member the team listener authenticated and found to
+/// govern the team's Rules, with their team-library `reader`. Decides the
+/// pending change `proposal` on a Rules page they may read, recorded as
+/// theirs. A change on a page they may not read is not found.
+pub fn member_decide(
+    settings_path: &Path,
+    reader: &team_library::Reader,
+    proposal: &str,
+    accept: bool,
+) -> Result<TeamRulesHostDecision, ReviewError> {
+    let team_path = team_path(settings_path);
+    let _authority = authority_lock(&team_path)?;
+    let file = team::read_team(&team_path)?;
+    let decider = governor(&file, reader)?;
+    let pages = governed_pages(&file, settings_path, reader)?;
+    decide_among(settings_path, pages, &decider.id, proposal, accept)
 }
 
 pub const UNBOUND_SPACE_NOTE: &str =
@@ -1457,23 +1553,30 @@ pub fn host_decide(
     let _authority = authority_lock(&team_path)?;
     let file = team::read_team(&team_path)?;
     let owner = host_owner(&file)?;
-    let mut target = None;
-    for space in host_scope_names(&file, settings_path)? {
-        let Some(hosted) = scope_rules_in(&file, settings_path, &space)? else {
-            continue;
-        };
-        let holds = hosted
-            .history()
-            .proposals
-            .get(&hosted.page_id)
-            .is_some_and(|versions| versions.iter().any(|version| version.sha == proposal));
-        if holds && target.is_none() {
-            target = Some((space, hosted));
-        }
-    }
-    let (space, hosted) =
-        target.ok_or_else(|| WenlanError::NotFound("team Rules proposal".into()))?;
-    decide(&hosted, &owner.id, proposal, accept)?;
+    let pages = host_pages(&file, settings_path)?;
+    decide_among(settings_path, pages, &owner.id, proposal, accept)
+}
+
+/// Decides the pending change `proposal` on whichever of `pages` holds it,
+/// as `member`. The caller holds the authority lock.
+fn decide_among(
+    settings_path: &Path,
+    pages: Vec<(String, HostedRules)>,
+    member: &str,
+    proposal: &str,
+    accept: bool,
+) -> Result<TeamRulesHostDecision, ReviewError> {
+    let (space, hosted) = pages
+        .into_iter()
+        .find(|(_, hosted)| {
+            hosted
+                .history()
+                .proposals
+                .get(&hosted.page_id)
+                .is_some_and(|versions| versions.iter().any(|version| version.sha == proposal))
+        })
+        .ok_or_else(|| WenlanError::NotFound("team Rules proposal".into()))?;
+    decide(&hosted, member, proposal, accept)?;
     let note = if accept {
         accepted_note(settings_path, &space, &hosted)
     } else {
@@ -2035,6 +2138,9 @@ pub struct HostSharedScope {
     /// A version of the page cannot be read yet (a cloud placeholder), so
     /// `markdown` and `head` may be behind; a change there is refused.
     pub unreadable: bool,
+    /// The teammates' offers the owner accepted into the page, oldest
+    /// first: what a share again may undo ([`replace::replacing`]).
+    pub accepted: Vec<replace::AcceptedChange>,
 }
 
 /// Call only after authenticating the person on the team host's loopback
@@ -2044,7 +2150,7 @@ pub fn host_shared_rules(settings_path: &Path) -> Result<HostSharedRules, Review
     let path = team_path(settings_path);
     let _authority = authority_lock(&path)?;
     let file = team::read_team(&path)?;
-    host_owner(&file)?;
+    let owner = host_owner(&file)?;
     let info = file.info().ok_or(ReviewError::NotConfigured)?;
     let mut scopes = Vec::new();
     for space in host_scope_names(&file, settings_path)? {
@@ -2053,15 +2159,16 @@ pub fn host_shared_rules(settings_path: &Path) -> Result<HostSharedRules, Review
         if hosted.is_none() && space != SPACE {
             continue;
         }
-        let (head, unreadable) = match hosted {
+        let (head, unreadable, accepted) = match hosted {
             Some(hosted) => {
                 let history = hosted.history();
                 (
                     approved_head(&history, &hosted.page_id)?.cloned(),
                     history.skipped > 0,
+                    replace::accepted_changes(&file, &owner.id, &history, &hosted.page_id),
                 )
             }
-            None => (None, false),
+            None => (None, false, Vec::new()),
         };
         let entry = HostSharedScope {
             space,
@@ -2071,6 +2178,7 @@ pub fn host_shared_rules(settings_path: &Path) -> Result<HostSharedRules, Review
                 .unwrap_or_default(),
             head: head.map(|head| head.sha),
             unreadable,
+            accepted,
         };
         if entry.space == SPACE {
             scopes.insert(0, entry);

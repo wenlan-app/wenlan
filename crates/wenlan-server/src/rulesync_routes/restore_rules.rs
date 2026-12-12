@@ -125,7 +125,9 @@ impl AuthoredRules {
         overlay_before: &str,
         overlay_after: &str,
     ) -> Result<Self> {
-        let mut local: BTreeMap<_, _> = retained_local_lines(self, source)?.into_iter().collect();
+        let mut local: BTreeMap<_, _> = retained_local_lines(self, source, shared_before)?
+            .into_iter()
+            .collect();
         let mut previous = self.clone();
         previous.remove_deleted_shared(shared_before, shared_after)?;
         let mut reconciled = Vec::new();
@@ -307,7 +309,11 @@ impl AuthoredRules {
         }
         let mut combined: BTreeMap<_, _> = additions.into_iter().collect();
         // Prefer the originally accepted bytes to renderer-normalized output.
-        combined.extend(retained_local_lines(&previous, &live)?);
+        combined.extend(retained_local_lines(
+            &previous,
+            &live,
+            &manifest.master.shared,
+        )?);
         let mut additions: Vec<_> = combined.into_iter().collect();
         mark_shared(&live, &mut additions)?;
         for (_, line) in &mut additions {
@@ -447,7 +453,13 @@ fn local_additions(
     Ok((additions, original_edited))
 }
 
-fn retained_local_lines(previous: &AuthoredRules, live: &str) -> Result<Vec<PositionedLine>> {
+/// `shared`: the rules every tool uses; a tool's own copy of one of them
+/// that the person deletes is taken, whichever record holds the shared one.
+fn retained_local_lines(
+    previous: &AuthoredRules,
+    live: &str,
+    shared: &str,
+) -> Result<Vec<PositionedLine>> {
     let Some(reference) = &previous.reference else {
         // Old receipts did not persist local positions. Their local lines are
         // still recovered from the delivery baseline by local_additions.
@@ -480,12 +492,47 @@ fn retained_local_lines(previous: &AuthoredRules, live: &str) -> Result<Vec<Posi
         });
         // A blank line is spacing, never a repeated rule (see shared_rule).
         let blank = is_blank(key);
+        // The tool's own copy of a shared rule, deleted from the file while
+        // the shared rule stays: the deletion is taken, but only when this
+        // line's own place is what the person deleted. A deleted shared copy
+        // elsewhere leaves the tool's own line (under its heading) where it is.
+        let repeats_shared = previous
+            .lines
+            .iter()
+            .any(|other| other.shared_rule() && line_key(&other.text) == key)
+            || shared.lines().any(|item| item == key);
+        let own_place_deleted = changes.iter().any(|(old, _)| old.contains(&position));
+        if !blank
+            && changed_occurrence
+            && repeats_shared
+            && own_place_deleted
+            && matching_after.len() < count
+        {
+            tracing::info!(
+                "[rules] a tool's own copy of a shared rule was deleted; the shared rule stays"
+            );
+            continue;
+        }
+        // The shared copy was deleted and this line's own place was not:
+        // the line is followed by its place, so its origin is clear.
+        let own_place_kept = repeats_shared && !own_place_deleted;
+        if !(blank
+            || own_place_kept
+            || !changed_occurrence
+            || matching_after.is_empty()
+            || (count == 1 && matching_after.len() == 1))
+        {
+            tracing::warn!(
+                "[rules] a rule written more than once in a tool's file changed and its copies cannot be told apart"
+            );
+        }
         ensure!(
             blank
+                || own_place_kept
                 || !changed_occurrence
                 || matching_after.is_empty()
                 || (count == 1 && matching_after.len() == 1),
-            "A repeated rule has an unclear origin. The rules were left unchanged."
+            "A repeated rule has an unclear origin: a line written more than once in a tool's rules file changed. The rules were left unchanged. Keep one copy of that line in the file, then sync your tools again."
         );
         let mut old_end = 0;
         let mut new_end = 0;
@@ -564,4 +611,99 @@ fn keep_shared_in_order(
     }
     ordered.extend(current);
     Ok(ordered)
+}
+
+#[cfg(test)]
+mod repeat_tests {
+    use super::*;
+
+    fn line(text: &str, shared: bool, position: Option<usize>) -> AuthoredLine {
+        AuthoredLine {
+            text: text.into(),
+            shared,
+            position,
+        }
+    }
+
+    /// The person deletes a tool's own copy of a shared rule from the file:
+    /// it is taken, and never stops the sync with "unclear origin".
+    #[test]
+    fn ux_skill_56_a_deleted_copy_of_a_shared_rule_is_taken() {
+        let reference = "- Reply in English.\n- Be brief.\n# Codex\n- Reply in English.\n";
+        let previous = AuthoredRules {
+            lines: vec![
+                line("- Reply in English.\n", true, None),
+                line("- Be brief.\n", true, None),
+                line("# Codex\n", false, Some(2)),
+                line("- Reply in English.\n", false, Some(3)),
+            ],
+            original_edited: false,
+            reference: Some(reference.into()),
+        };
+        let live = "- Reply in English.\n- Be brief.\n# Codex\n";
+        let kept = retained_local_lines(&previous, live, "").unwrap();
+        let texts: Vec<_> = kept.iter().map(|(_, line)| line.text.as_str()).collect();
+        assert_eq!(texts, ["# Codex\n"]);
+        // Two of the tool's own copies, one deleted: still a refusal, which
+        // says what to do next.
+        let previous = AuthoredRules {
+            lines: vec![
+                line("- Mine.\n", false, Some(0)),
+                line("- Mine.\n", false, Some(1)),
+            ],
+            original_edited: false,
+            reference: Some("- Mine.\n- Mine.\n".into()),
+        };
+        let error = retained_local_lines(&previous, "- Mine.\n", "").unwrap_err();
+        assert!(
+            error.to_string().contains("Keep one copy of that line"),
+            "{error:#}"
+        );
+    }
+
+    /// The walk's shape: the planted copy was saved as the tool's own line,
+    /// and no saved line marks the shared one. The shared rules still hold
+    /// it, so deleting the copy is taken, not refused.
+    #[test]
+    fn ux_skill_56_a_deleted_copy_is_taken_when_only_the_shared_rules_hold_it() {
+        let reference = "- Reply in English.\n- Be brief.\n# Codex\n- Reply in English.\n";
+        let previous = AuthoredRules {
+            lines: vec![
+                line("# Codex\n", false, Some(2)),
+                line("- Reply in English.\n", false, Some(3)),
+            ],
+            original_edited: false,
+            reference: Some(reference.into()),
+        };
+        let live = "- Reply in English.\n- Be brief.\n# Codex\n";
+        assert!(retained_local_lines(&previous, live, "").is_err());
+        let kept =
+            retained_local_lines(&previous, live, "- Reply in English.\n- Be brief.\n").unwrap();
+        let texts: Vec<_> = kept.iter().map(|(_, line)| line.text.as_str()).collect();
+        assert_eq!(texts, ["# Codex\n"]);
+    }
+
+    /// The person deletes the shared copy, not the tool's own line under
+    /// its heading: the tool's own line stays, at its place.
+    #[test]
+    fn ux_skill_56_deleting_the_shared_copy_keeps_the_tool_own_line() {
+        let reference = "- Reply in English.\n- Be brief.\n# Codex\n- Reply in English.\n";
+        let previous = AuthoredRules {
+            lines: vec![
+                line("- Reply in English.\n", true, None),
+                line("- Be brief.\n", true, None),
+                line("# Codex\n", false, Some(2)),
+                line("- Reply in English.\n", false, Some(3)),
+            ],
+            original_edited: false,
+            reference: Some(reference.into()),
+        };
+        let live = "- Be brief.\n# Codex\n- Reply in English.\n";
+        let kept = retained_local_lines(&previous, live, "").unwrap();
+        let placed: Vec<_> = kept
+            .iter()
+            .map(|(at, line)| (*at, line.text.as_str()))
+            .collect();
+        assert_eq!(placed, [(1, "# Codex\n"), (2, "- Reply in English.\n")]);
+    }
 }

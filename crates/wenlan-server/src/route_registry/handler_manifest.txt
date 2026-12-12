@@ -138,6 +138,9 @@ main|post|/api/documents/{source_id}/space|wenlan_server::spaces_routes::handle_
 main|post|/api/documents/{source_id}/tags|wenlan_server::activity_tag_routes::handle_patch_document_tag
 main|post|/api/import/ai-memory|wenlan_server::ai_memory_import::handle_run
 main|post|/api/import/ai-memory/undo|wenlan_server::ai_memory_import::handle_undo
+main|post|/api/import/ai-memory/undo-tool|wenlan_server::ai_memory_import::handle_undo_tool
+main|post|/api/import/ai-memory/follow-tool|wenlan_server::ai_memory_import::handle_follow_tool
+main|post|/api/import/ai-memory/told|wenlan_server::ai_memory_import::handle_told
 main|post|/api/import/chat-export|wenlan_server::import_routes::handle_chat_export_import
 main|post|/api/import/memories|wenlan_server::import_routes::handle_import_memories
 main|post|/api/ingest/memory|wenlan_server::ingest_routes::handle_ingest_memory
@@ -377,6 +380,7 @@ main|post|/api/team/invites|wenlan_server::team_routes::handle_create_invite
 main|post|/api/team/members/{id}/invite|wenlan_server::team_routes::handle_reissue_invite
 main|post|/api/team/members/{id}/approve|wenlan_server::team_routes::handle_approve_member
 main|post|/api/team/members/{id}/compromised|wenlan_server::team_routes::handle_compromised
+main|put|/api/team/members/{id}/admin|wenlan_server::team_routes::handle_set_admin
 main|get|/api/team/members/{id}/keys|wenlan_server::team_routes::handle_member_keys
 main|delete|/api/team/members/{id}/keys/{key}|wenlan_server::team_routes::handle_revoke_member_key
 main|get|/api/team/my-tools|wenlan_server::team_routes::handle_my_tools
@@ -446,6 +450,7 @@ main|post|/api/rules/personal/applied/{id}/undo|wenlan_server::rulesync_routes::
 main|get|/api/rules/personal/history|wenlan_server::rulesync_routes::personal_rules::history
 main|get|/api/rules/personal/history/{id}|wenlan_server::rulesync_routes::personal_rules::history_version
 main|post|/api/rules/personal/history/{id}/propose|wenlan_server::rulesync_routes::personal_rules::propose_restore
+main|post|/api/rules/personal/history/{id}/undo-bring-in|wenlan_server::rulesync_routes::personal_rules::undo_bring_in
 main|get|/api/rules/setup/review|wenlan_server::rulesync_routes::review_list::list
 main|post|/api/rules/setup/review/dismiss-update|wenlan_server::rulesync_routes::review_list::dismiss_update
 main|post|/api/rules/setup/review/update-plan|wenlan_server::rulesync_routes::skill_update::plan
@@ -481,6 +486,9 @@ main|get|/api/skills/registry/preview|wenlan_server::skill_registry_routes::hand
 main|get|/api/skills/registry/installed|wenlan_server::skill_registry_routes::handle_registry_installed
 main|get|/api/skills/registry/local|wenlan_server::skill_registry_routes::handle_registry_scan_local
 main|post|/api/skills/registry/import|wenlan_server::skill_registry_routes::handle_registry_import_local
+main|post|/api/skills/registry/share|wenlan_server::skill_registry_routes::handle_registry_share
+main|post|/api/skills/registry/share/undo|wenlan_server::skill_registry_routes::handle_registry_share_undo
+main|post|/api/skills/registry/share/dismiss|wenlan_server::skill_registry_routes::handle_registry_share_dismiss
 main|post|/api/skills/registry/install|wenlan_server::skill_registry_routes::handle_registry_install
 main|post|/api/skills/registry/remove|wenlan_server::skill_registry_routes::handle_registry_remove
 main|post|/api/skills/registry/remove/preview|wenlan_server::skill_registry_routes::handle_registry_remove_preview

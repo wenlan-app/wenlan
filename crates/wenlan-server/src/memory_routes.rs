@@ -1866,11 +1866,12 @@ pub async fn handle_list_memories(
         crate::read_scope::effective_read_scope(&db, req.space.as_deref(), header_space.as_deref())
             .await?;
     let memories = db
-        .list_filtered_confirmed_scoped(
+        .list_filtered_held_scoped(
             Some("memory"),
             req.memory_type.as_deref(),
             &scope,
             req.confirmed,
+            req.held,
             req.limit,
         )
         .await
@@ -5337,6 +5338,7 @@ mod partition_pages_tests {
 
     fn make_result(source: &str, id: &str) -> SearchResult {
         SearchResult {
+            on_hold: None,
             matched_section: None,
             basis: Vec::new(),
             code_basis: Vec::new(),

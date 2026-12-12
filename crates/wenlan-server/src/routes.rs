@@ -308,6 +308,7 @@ async fn handle_search_inner(
             .await
             .map_err(|e| ServerError::SearchFailed(e.to_string()))?
     };
+    let results = with_held_for_person(&db, &headers, &req, &scope, results).await?;
 
     // Mark the caller seen (throttled, off the response path, never writes
     // trust or memory counts), so the Connections list shows a tool that only
@@ -388,6 +389,64 @@ async fn handle_search_inner(
         took_ms,
         supplemental_pages,
     }))
+}
+
+/// The person's own search also finds memories on hold, each marked with
+/// why (UX-MEM-7), so they can find and decide them; every other caller,
+/// AI tools included, never gets a held memory. Held matches come after the
+/// page, in addition to it: searches have no score cutoff, so a full page
+/// would otherwise never leave room for one. They are bounded by the same
+/// `limit` (at most `limit` normal plus `limit` held results) and score below
+/// every normal result: their keyword rank is not comparable with the normal
+/// scores, so a held memory never pushes out or sorts above one Wenlan hands
+/// out.
+async fn with_held_for_person(
+    db: &wenlan_core::db::MemoryDB,
+    headers: &HeaderMap,
+    req: &SearchRequest,
+    scope: &wenlan_core::read_scope::ReadScope,
+    mut results: Vec<wenlan_types::memory::SearchResult>,
+) -> Result<Vec<wenlan_types::memory::SearchResult>, ServerError> {
+    let memories_asked = matches!(req.source_filter.as_deref(), None | Some("memory"));
+    if !memories_asked || !crate::memory_routes::caller_is_person(headers) {
+        return Ok(results);
+    }
+    // A held lookup that fails leaves the normal results as they are: the
+    // person's search never fails for the memories on hold.
+    let held = match db.search_held_memories(&req.query, req.limit, scope).await {
+        Ok(held) => held,
+        Err(error) => {
+            tracing::warn!("[search] held lookup failed, normal results only: {error}");
+            return Ok(results);
+        }
+    };
+    let lowest = results
+        .iter()
+        .map(|r| r.score)
+        .filter(|s| s.is_finite())
+        .fold(None, |low: Option<f32>, s| {
+            Some(low.map_or(s, |l| l.min(s)))
+        });
+    let held: Vec<_> = held
+        .into_iter()
+        .filter(|h| !results.iter().any(|r| r.source_id == h.source_id))
+        .enumerate()
+        .map(|(rank, mut hit)| {
+            if let Some(lowest) = lowest {
+                // Below the last normal result, still in keyword order.
+                let step = 1.0 / (rank as f32 + 2.0);
+                hit.score = if lowest > 0.0 {
+                    lowest * step
+                } else {
+                    lowest - 1.0 + step
+                };
+                hit.raw_score = hit.score;
+            }
+            hit
+        })
+        .collect();
+    results.extend(held);
+    Ok(results)
 }
 
 // ===== Context Endpoints =====

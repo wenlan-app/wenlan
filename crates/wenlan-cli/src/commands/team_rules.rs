@@ -58,13 +58,14 @@ pub enum TeamRulesCmd {
         #[arg(long, value_name = "NAME", default_value = "everyone")]
         space: String,
     },
-    /// List the changes to the team's Rules waiting for review.
+    /// List the changes to the team's Rules waiting for review: on the team
+    /// host, or on the computer of the team's owner or an admin.
     Proposals {
         #[command(subcommand)]
         command: Option<TeamRulesProposalsCmd>,
     },
-    /// Offer a change to one of a team's Rules pages: the team's owner
-    /// decides. Or take back your offer while it waits, with --withdraw.
+    /// Offer a change to one of a team's Rules pages: the team's owner or
+    /// an admin decides. Or take back your offer while it waits, with --withdraw.
     #[command(group(
         clap::ArgGroup::new("offer").required(true).args(["file", "withdraw"])
     ))]
@@ -365,6 +366,7 @@ async fn change_share(
             .map(|tool| (tool_display_name(&tool.tool), tool.text.as_str()))
             .collect(),
         team_copy: team_copy(&shared, space, rule),
+        replacing: replacing(&shared, space, rule),
     });
     println!("Team: {}", one_line(&shared.team));
     let Some(text) = ask_to_change(
@@ -411,6 +413,9 @@ struct Mine<'a> {
     /// The text of the team's rule with the same heading there, as its tile
     /// shows it, when the team's page has it once.
     team_copy: Option<String>,
+    /// What sharing it again replaces there, as the daemon read it with the
+    /// person's rules.
+    replacing: Option<wenlan_types::team::TeamRuleReplace>,
 }
 
 /// The display name of a personal tool's agent id (`claude-code`).
@@ -436,6 +441,22 @@ fn team_copy(
         (Some(group), None) => Some(group.body),
         _ => None,
     }
+}
+
+/// What sharing the rule `rule` again on `space`'s page replaces there.
+fn replacing(
+    shared: &wenlan_types::team::TeamRulesShared,
+    space: &str,
+    rule: &str,
+) -> Option<wenlan_types::team::TeamRuleReplace> {
+    shared
+        .scopes
+        .iter()
+        .find(|scope| scope.space == space)?
+        .replacing
+        .iter()
+        .find(|entry| entry.heading == rule)
+        .cloned()
 }
 
 /// What a share that put the person's text in place of the team's says.
@@ -502,9 +523,53 @@ fn ask_to_change(
         )?;
         return Ok(None);
     }
+    // A replace shows what goes away first: the yes covers the change from
+    // the team's copy, read with this same text.
+    let replacing = match (&mine.team_copy, &mine.replacing) {
+        (None, _) => None,
+        (Some(_), Some(entry)) if entry.text == group.body => Some(entry),
+        (Some(_), Some(_)) => anyhow::bail!(
+            "Your rule or the team's copy of \"{}\" changed while Wenlan read them, so nothing was shared. Run the command again.",
+            one_line(rule)
+        ),
+        (Some(_), None) => anyhow::bail!(
+            "Wenlan could not read what sharing \"{}\" again would replace in the team's copy, so nothing was shared. Run the command again; if this keeps happening, run `wenlan restart` so Wenlan matches this command, then try again.",
+            one_line(rule)
+        ),
+    };
     writeln!(output, "## {}\n", one_line(rule))?;
     for line in printable(&group.body).lines() {
         writeln!(output, "    {line}")?;
+    }
+    if let Some(entry) = replacing {
+        writeln!(
+            output,
+            "\nWhat changes in the team's copy (- goes away, + comes in):"
+        )?;
+        // After the two lines that name the file, each hunk's own header
+        // line is the only one that does not start with - or +. A change
+        // only in line endings is one plain sentence.
+        let diff = printable(&entry.diff);
+        let lines: Vec<&str> = if diff.starts_with("--- ") {
+            diff.lines()
+                .skip(2)
+                .filter(|line| line.starts_with(['-', '+']))
+                .collect()
+        } else {
+            diff.lines().collect()
+        };
+        for line in lines {
+            writeln!(output, "    {line}")?;
+        }
+        for undone in &entry.undoes {
+            writeln!(
+                output,
+                "{}",
+                one_line(&wenlan_core::rulesync_team::replace::undone_sentence(
+                    undone
+                ))
+            )?;
+        }
     }
     let question = if mine.team_copy.is_some() {
         format!(
@@ -605,8 +670,8 @@ fn finish_offer(
 /// text now (in `current_markdown` with `json`, else after the words).
 fn describe_offer(answer: &TeamRulesOfferAnswer, again: Option<&str>, json: bool) -> String {
     let owner = match &answer.team {
-        Some(team) => format!("{}'s owner", one_line(team)),
-        None => "The team's owner".to_string(),
+        Some(team) => format!("{}'s owner or an admin", one_line(team)),
+        None => "The team's owner or an admin".to_string(),
     };
     let withdrawing = again.is_none();
     let again = again.unwrap_or("wenlan team rules offer --space NAME FILE");
@@ -973,11 +1038,15 @@ fn describe(proposal: &TeamRulesHostProposal) -> String {
 
 /// [`describe`] without the note on a stale change.
 fn describe_change(proposal: &TeamRulesHostProposal) -> String {
-    let place = if proposal.space == wenlan_core::rulesync_team::SPACE {
+    let mut place = if proposal.space == wenlan_core::rulesync_team::SPACE {
         "Everywhere".to_string()
     } else {
         format!("\"{}\"", one_line(&proposal.space))
     };
+    // On a computer that decides for a team hosted elsewhere, the team.
+    if let Some(team) = proposal.team.as_deref().map(one_line) {
+        place = format!("{place} in {team}");
+    }
     let what = if proposal.by_owner {
         format!("Your change to {place}")
     } else {
@@ -1069,6 +1138,7 @@ mod tests {
             by_owner: false,
             stale: false,
             changes,
+            team: None,
             proposal: TeamRulesProposal {
                 id: "abc".into(),
                 author: "member-1".into(),
@@ -1091,6 +1161,18 @@ mod tests {
         proposal.by_ai_tool = true;
         proposal.space = "Roadmap".into();
         assert!(describe(&proposal).contains("Amy's AI tool offers a change to \"Roadmap\""));
+    }
+
+    #[test]
+    fn a_change_on_a_team_hosted_elsewhere_names_the_team() {
+        let mut proposal = offered(Vec::new());
+        proposal.author_name = Some("Amy".into());
+        proposal.team = Some("Acme".into());
+        let said = describe(&proposal);
+        assert!(
+            said.starts_with("abc  Amy offers a change to Everywhere in Acme  "),
+            "{said}"
+        );
     }
 
     #[test]
@@ -1189,6 +1271,7 @@ mod share_command_tests {
             shared: personal,
             tools: Vec::new(),
             team_copy: None,
+            replacing: None,
         };
         let personal = &mine;
         let mut out = Vec::new();
@@ -1499,6 +1582,20 @@ mod share_command_tests {
             shared: "## Reviews\n- Ask for a second review on schema changes and migrations.\n",
             tools: vec![("Claude Code", "## Only here\n- Claude only.\n")],
             team_copy: Some("- Ask for a second review on schema changes.".into()),
+            replacing: Some(wenlan_core::rulesync_team::replace::replace(
+                "Reviews",
+                "- Ask for a second review on schema changes.",
+                "- Ask for a second review on schema changes and migrations.",
+                &[wenlan_core::rulesync_team::replace::AcceptedChange {
+                    author_name: Some("Amy".into()),
+                    accepted_at: "2025-12-09T12:00:00Z".into(),
+                    changes: vec![wenlan_types::team::TeamRuleGroupChange {
+                        heading: Some("Reviews".into()),
+                        before: "- Ask for a review.".into(),
+                        after: "- Ask for a second review on schema changes.".into(),
+                    }],
+                }],
+            )),
         };
         let mut out = Vec::new();
         let sent = ask_to_change(
@@ -1516,6 +1613,69 @@ mod share_command_tests {
             ),
             "{said}"
         );
+        // Before the yes: what goes from the team's copy and what comes in,
+        // and the teammate's accepted change it drops, by name.
+        assert!(
+            said.contains(
+                "What changes in the team's copy (- goes away, + comes in):\n    -- Ask for a second review on schema changes.\n    +- Ask for a second review on schema changes and migrations.\n"
+            ),
+            "{said}"
+        );
+        assert!(
+            said.contains("This undoes Amy's change you accepted on Dec ")
+                && said.contains(", 2025.\n"),
+            "{said}"
+        );
+        assert!(
+            said.find("This undoes").unwrap() < said.find("Replace the team's").unwrap(),
+            "{said}"
+        );
+        // A read that does not match the rule's text now asks nothing.
+        let moved = Mine {
+            shared: mine.shared,
+            tools: mine.tools.clone(),
+            team_copy: mine.team_copy.clone(),
+            replacing: mine
+                .replacing
+                .clone()
+                .map(|entry| wenlan_types::team::TeamRuleReplace {
+                    text: "- Older text.".into(),
+                    ..entry
+                }),
+        };
+        let mut out = Vec::new();
+        let error = ask_to_change(
+            &mut io::Cursor::new("y\n"),
+            &mut out,
+            Some(&moved),
+            "Reviews",
+            "everyone",
+        )
+        .unwrap_err();
+        assert!(
+            error.to_string().contains("Run the command again"),
+            "{error}"
+        );
+        assert!(!String::from_utf8(out).unwrap().contains("Replace"));
+        // No read of the change at all: nothing is asked either, and the
+        // next step is not only to try again.
+        let unread = Mine {
+            shared: mine.shared,
+            tools: mine.tools.clone(),
+            team_copy: mine.team_copy.clone(),
+            replacing: None,
+        };
+        let mut out = Vec::new();
+        let error = ask_to_change(
+            &mut io::Cursor::new("y\n"),
+            &mut out,
+            Some(&unread),
+            "Reviews",
+            "everyone",
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("wenlan restart"), "{error}");
+        assert!(!String::from_utf8(out).unwrap().contains("Replace"));
         assert_eq!(
             sent,
             Some(Some(
@@ -1533,6 +1693,7 @@ mod share_command_tests {
 
         let same = Mine {
             team_copy: Some("- Ask for a second review on schema changes and migrations.".into()),
+            replacing: None,
             ..mine
         };
         let mut out = Vec::new();
@@ -1636,7 +1797,7 @@ mod share_command_tests {
             false,
         );
         assert!(
-            sent.starts_with("Sent. Acme's owner decides; once accepted it reaches your tools with the team's rules.\n"),
+            sent.starts_with("Sent. Acme's owner or an admin decides; once accepted it reaches your tools with the team's rules.\n"),
             "{sent}"
         );
         assert!(

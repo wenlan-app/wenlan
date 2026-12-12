@@ -133,8 +133,9 @@ pub struct Config {
     #[serde(default)]
     pub page_map_auto_suggest: bool,
     /// "Remind me in chat when an AI reply goes against an earlier
-    /// decision" (the in-chat check, `POST /api/check` and
-    /// `/api/check/context`). A Beta setting: the need is not confirmed yet,
+    /// decision" (the in-chat check, `POST /api/check` and the decisions
+    /// of `/api/check/context`; the remembered facts that route also hands
+    /// out, UX-MEM-8, do not depend on it). A Beta setting: the need is not confirmed yet,
     /// so it is off unless the person turns it on, for existing and new
     /// installs alike, and any screen offering it labels it Beta.
     #[serde(default)]
@@ -346,11 +347,21 @@ pub(crate) fn config_root() -> PathBuf {
 pub fn data_root() -> PathBuf {
     crate::env_compat::var_compat("WENLAN_DATA_DIR")
         .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            dirs::data_local_dir()
-                .unwrap_or_else(|| PathBuf::from("."))
-                .join("wenlan")
-        })
+        .unwrap_or_else(default_data_root)
+}
+
+#[cfg(any(test, feature = "scratch-config"))]
+fn default_data_root() -> PathBuf {
+    // Integration tests link wenlan-core without cfg(test). The scratch-config
+    // feature must cover rulesync manifests too, not just config.json.
+    default_config_root()
+}
+
+#[cfg(not(any(test, feature = "scratch-config")))]
+fn default_data_root() -> PathBuf {
+    dirs::data_local_dir()
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join("wenlan")
 }
 
 /// Stable instance identity for lifecycle requests, including symlink aliases.
@@ -669,6 +680,12 @@ fn write_config_locked(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ux_skill_56_test_data_root_uses_the_same_scratch_root_as_config() {
+        assert_eq!(default_data_root(), default_config_root());
+        assert!(default_data_root().starts_with(std::env::temp_dir()));
+    }
 
     #[test]
     fn open_in_reads_known_values_and_ignores_invalid_stored_values() {

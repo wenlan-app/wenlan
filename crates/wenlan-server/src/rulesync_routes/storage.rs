@@ -499,6 +499,7 @@ fn check_saved_rules_and_skills(manifest: &Manifest) -> Result<()> {
                 .flat_map(|local| [&local.base, &local.edited]),
         )
         .chain(&manifest.kept_share_rules)
+        .chain(manifest.kept_shared_duplicates.values().flatten())
         .chain(
             manifest
                 .authored_rules
@@ -695,6 +696,11 @@ fn map_contents<From, To>(
             skills,
             overrides: master.overrides.clone(),
         },
+        skill_share_undo: manifest.skill_share_undo.clone(),
+        skill_keep_only: manifest.skill_keep_only.clone(),
+        skill_share_reasons: manifest.skill_share_reasons.clone(),
+        skill_share_reason_versions: manifest.skill_share_reason_versions.clone(),
+        bring_in_rule_undo: manifest.bring_in_rule_undo.clone(),
         personal_rule_origins: manifest.personal_rule_origins.clone(),
         personal_rule_history: manifest.personal_rule_history.clone(),
         personal_rule_journal: manifest.personal_rule_journal.clone(),
@@ -778,6 +784,7 @@ fn map_contents<From, To>(
         sent_tool_changes,
         shared_rule_lines: manifest.shared_rule_lines.clone(),
         kept_share_rules: manifest.kept_share_rules.clone(),
+        kept_shared_duplicates: manifest.kept_shared_duplicates.clone(),
         auto_changes: manifest.auto_changes.clone(),
         auto_undone: manifest.auto_undone.clone(),
         credentials: manifest.credentials.clone(),

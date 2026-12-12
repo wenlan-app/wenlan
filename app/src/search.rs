@@ -1850,7 +1850,9 @@ pub async fn search(
         source_filter,
         space: None,
     };
-    let resp: responses::SearchResponse = client.post_json("/api/search", &req).await?;
+    // As the person: their own search also finds memories on hold, marked
+    // (UX-MEM-7), which no AI tool is given.
+    let resp: responses::SearchResponse = client.post_json_as_person("/api/search", &req).await?;
     Ok(search_results_from_response(resp))
 }
 
@@ -2091,6 +2093,7 @@ pub async fn list_memories_cmd(
         space: domain,
         limit: limit.unwrap_or(200),
         confirmed,
+        held: false,
     };
     let resp: responses::ListMemoriesResponse =
         client.post_json("/api/memory/list", &daemon_req).await?;
@@ -3827,7 +3830,7 @@ pub async fn team_add_member(
 ) -> Result<team::TeamMemberKey, String> {
     let client = daemon_client(&state).await;
     client
-        .post_json(
+        .post_json_as_person(
             "/api/team/members",
             &team::TeamAddMemberRequest { name, spaces, url },
         )
@@ -3844,9 +3847,28 @@ pub async fn team_update_member(
 ) -> Result<team::TeamMember, String> {
     let client = daemon_client(&state).await;
     client
-        .put_json(
+        .put_json_as_person(
             &format!("/api/team/members/{}", percent_encode_path_segment(&id)),
             &team::TeamUpdateMemberRequest { name, spaces },
+        )
+        .await
+}
+
+/// Makes a person an admin of the team, or an ordinary member again.
+#[tauri::command]
+pub async fn team_set_admin(
+    state: tauri::State<'_, State>,
+    id: String,
+    admin: bool,
+) -> Result<team::TeamMember, String> {
+    let client = daemon_client(&state).await;
+    client
+        .put_json_as_person(
+            &format!(
+                "/api/team/members/{}/admin",
+                percent_encode_path_segment(&id)
+            ),
+            &team::TeamAdminRequest { admin },
         )
         .await
 }
@@ -3859,7 +3881,7 @@ pub async fn team_remove_member(
 ) -> Result<team::TeamMember, String> {
     let client = daemon_client(&state).await;
     client
-        .delete_path(&format!(
+        .delete_path_as_person(&format!(
             "/api/team/members/{}",
             percent_encode_path_segment(&id)
         ))
@@ -3878,7 +3900,7 @@ pub async fn team_new_member_key(
     if let Some(url) = url.filter(|u| !u.trim().is_empty()) {
         path.push_str(&format!("?url={}", percent_encode_path_segment(&url)));
     }
-    client.post_empty(&path).await
+    client.post_empty_as_person(&path).await
 }
 
 /// Invites a person to sign in with their own Google or GitHub account; the
@@ -3892,7 +3914,7 @@ pub async fn team_invite(
 ) -> Result<team::TeamInviteLink, String> {
     let client = daemon_client(&state).await;
     client
-        .post_json(
+        .post_json_as_person(
             "/api/team/invites",
             &team::TeamInviteRequest {
                 name,
@@ -3911,7 +3933,7 @@ pub async fn team_new_invite_link(
 ) -> Result<team::TeamInviteLink, String> {
     let client = daemon_client(&state).await;
     client
-        .post_empty(&format!(
+        .post_empty_as_person(&format!(
             "/api/team/members/{}/invite",
             percent_encode_path_segment(&id)
         ))
@@ -3926,7 +3948,7 @@ pub async fn team_approve_member(
 ) -> Result<team::TeamMember, String> {
     let client = daemon_client(&state).await;
     client
-        .post_empty(&format!(
+        .post_empty_as_person(&format!(
             "/api/team/members/{}/approve",
             percent_encode_path_segment(&id)
         ))
@@ -3949,7 +3971,7 @@ pub async fn team_member_compromised(
     if let Some(url) = url.filter(|u| !u.trim().is_empty()) {
         path.push_str(&format!("?url={}", percent_encode_path_segment(&url)));
     }
-    client.post_empty(&path).await
+    client.post_empty_as_person(&path).await
 }
 
 /// A person's AI tools (their tool keys, never the keys), for the owner.
@@ -3977,7 +3999,7 @@ pub async fn team_remove_member_tool(
 ) -> Result<Vec<team::TeamToolKey>, String> {
     let client = daemon_client(&state).await;
     client
-        .delete_path(&format!(
+        .delete_path_as_person(&format!(
             "/api/team/members/{}/keys/{}",
             percent_encode_path_segment(&id),
             percent_encode_path_segment(&key)
@@ -4554,6 +4576,20 @@ pub async fn rules_setup_adopt(
 }
 
 #[tauri::command]
+pub async fn rules_setup_undo_bring_in(
+    state: tauri::State<'_, State>,
+    previous_version: String,
+) -> Result<wenlan_types::personal_rules::PersonalRuleVersion, String> {
+    daemon_client(&state)
+        .await
+        .post_empty_as_person(&format!(
+            "/api/rules/personal/history/{}/undo-bring-in",
+            percent_encode_path_segment(&previous_version)
+        ))
+        .await
+}
+
+#[tauri::command]
 pub async fn rules_setup_use_shared_again_preview(
     state: tauri::State<'_, State>,
     tool: String,
@@ -4643,6 +4679,48 @@ pub async fn rules_setup_held_skills(
     daemon_client(&state)
         .await
         .get_json_as_person("/api/rules/personal/skills")
+        .await
+}
+
+#[tauri::command]
+pub async fn rules_setup_share_skill(
+    state: tauri::State<'_, State>,
+    name: String,
+) -> Result<wenlan_types::skill_registry::SkillShareResult, String> {
+    daemon_client(&state)
+        .await
+        .post_json_as_person(
+            "/api/skills/registry/share",
+            &wenlan_types::skill_registry::SkillShareRequest { name },
+        )
+        .await
+}
+
+#[tauri::command]
+pub async fn rules_setup_undo_share_skill(
+    state: tauri::State<'_, State>,
+    name: String,
+) -> Result<wenlan_types::skill_registry::SkillShareUndoResult, String> {
+    daemon_client(&state)
+        .await
+        .post_json_as_person(
+            "/api/skills/registry/share/undo",
+            &wenlan_types::skill_registry::SkillShareUndoRequest { name },
+        )
+        .await
+}
+
+#[tauri::command]
+pub async fn rules_setup_dismiss_share_skill(
+    state: tauri::State<'_, State>,
+    name: String,
+) -> Result<(), String> {
+    daemon_client(&state)
+        .await
+        .post_json_as_person(
+            "/api/skills/registry/share/dismiss",
+            &wenlan_types::skill_registry::SkillShareUndoRequest { name },
+        )
         .await
 }
 
@@ -5032,25 +5110,10 @@ pub async fn get_space_brief(
     Ok(space_brief_view(brief, plain))
 }
 
-/// The first sentence of an item an AI wrote, cut short, until the night
-/// writes its plain line.
+/// The first sentence of an item an AI wrote, cleaned of ids and cut short,
+/// until the night writes its plain line. The page shows it as given.
 fn first_sentence(text: &str) -> String {
-    const MAX: usize = 80;
-    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    let end = text
-        .char_indices()
-        .find(|(i, c)| {
-            matches!(c, '。' | '！' | '？')
-                || (matches!(c, '.' | '!' | '?') && text[i + c.len_utf8()..].starts_with(' '))
-        })
-        .map(|(i, c)| i + c.len_utf8())
-        .unwrap_or(text.len());
-    let sentence = text[..end].trim();
-    if sentence.chars().count() <= MAX {
-        sentence.to_string()
-    } else {
-        format!("{}…", sentence.chars().take(MAX).collect::<String>())
-    }
+    wenlan_core::brief_text::plain_fallback(text, 80)
 }
 
 fn space_brief_view(brief: Brief, plain: BriefPlainView) -> Option<SpaceBriefView> {
@@ -5059,7 +5122,11 @@ fn space_brief_view(brief: Brief, plain: BriefPlainView) -> Option<SpaceBriefVie
     let summary = plain
         .summary
         .filter(|s| !s.trim().is_empty())
-        .or_else(|| Some(brief.last_session_summary.trim().to_string()))
+        .or_else(|| {
+            Some(wenlan_core::brief_text::clean(
+                brief.last_session_summary.trim(),
+            ))
+        })
         .filter(|s| !s.is_empty());
     let mut active: Vec<_> = brief.active.into_iter().collect();
     active.sort_by(|a, b| b.added_at.cmp(&a.added_at).then_with(|| a.id.cmp(&b.id)));
@@ -6764,6 +6831,7 @@ mod search_response_type_tests {
 
     fn search_result(source: &str, source_id: &str) -> SearchResult {
         SearchResult {
+            on_hold: None,
             basis: Vec::new(),
             code_basis: Vec::new(),
             matched_section: None,
@@ -7169,6 +7237,36 @@ pub async fn stop_ai_memory_import(
 ) -> Result<wenlan_types::ai_memory_import::AiMemoryImportUndo, String> {
     let client = { state.read().await.client.clone() };
     client.stop_ai_memory_import().await
+}
+
+/// The person takes back what following brought in from one AI tool.
+#[tauri::command]
+pub async fn undo_ai_memory_tool(
+    state: tauri::State<'_, State>,
+    tool: String,
+) -> Result<wenlan_types::ai_memory_import::AiMemoryToolUndo, String> {
+    let client = { state.read().await.client.clone() };
+    client.undo_ai_memory_tool(&tool).await
+}
+
+/// Asks whether this window tells the person, once, that following
+/// brought something in (the daemon gives the notice to one asker only).
+#[tauri::command]
+pub async fn tell_ai_memory_import(
+    state: tauri::State<'_, State>,
+) -> Result<wenlan_types::ai_memory_import::AiMemoryTold, String> {
+    let client = { state.read().await.client.clone() };
+    client.tell_ai_memory_import().await
+}
+
+/// The person follows an AI tool they stopped following again.
+#[tauri::command]
+pub async fn follow_ai_memory_tool(
+    state: tauri::State<'_, State>,
+    tool: String,
+) -> Result<wenlan_types::ai_memory_import::AiMemoryImportSummary, String> {
+    let client = { state.read().await.client.clone() };
+    client.follow_ai_memory_tool(&tool).await
 }
 
 /// Move a conversation between things (UX-THING-1): into `to_thing_id`, or
@@ -9515,7 +9613,7 @@ mod working_on_tests {
             }
         );
         let raw = space_brief_view(b, BriefPlainView::default()).unwrap();
-        assert_eq!(raw.summary.as_deref(), Some("Trust fixes merged (#1236)."));
+        assert_eq!(raw.summary.as_deref(), Some("Trust fixes merged."));
         assert!(raw.active.iter().all(|line| line.raw));
 
         // The daemon's cleaned words win over the local cut for an item without a plain line.

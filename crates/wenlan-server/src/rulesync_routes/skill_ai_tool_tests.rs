@@ -488,7 +488,7 @@ fn ux_chat_20_each_delivery_guard_leaves_it_to_wenlan() {
 /// An AI tool takes back its own waiting suggestions (`withdraw_skill`, or
 /// `save_skill` with `replaces`): only its own, and only ones still waiting.
 #[test]
-fn ux_skill_56_an_ai_tool_withdraws_only_its_own_waiting_skills() {
+fn ux_skill_57_an_ai_tool_withdraws_only_its_own_waiting_skills() {
     let fixture = skill_fixture();
     let mut older = request(BODY, &[]);
     older.name = "retro".into();
@@ -537,10 +537,10 @@ fn ux_skill_56_an_ai_tool_withdraws_only_its_own_waiting_skills() {
     assert!(still_waiting(&fixture, &other.id));
 }
 
-/// UX-SKILL-56: when one tool takes back its card, another tool's version
+/// UX-SKILL-57: when one tool takes back its card, another tool's version
 /// parked beside it becomes the card.
 #[test]
-fn ux_skill_56_another_tools_version_takes_the_withdrawn_cards_place() {
+fn ux_skill_57_another_tools_version_takes_the_withdrawn_cards_place() {
     let fixture = skill_fixture();
     let theirs = propose_for_test(&fixture.setup, "claude-code", &request(BODY, &[])).unwrap();
     let ours = propose(&fixture, &request(PLAIN, &[]));

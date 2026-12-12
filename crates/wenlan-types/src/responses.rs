@@ -433,6 +433,9 @@ pub struct FilesMirrorStatus {
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct SearchResponse {
+    /// At most `limit` results. The person's own memory search adds up to
+    /// `limit` held memories after them, each with `on_hold` set and scored
+    /// below every other result (UX-MEM-7); no other caller gets those.
     pub results: Vec<SearchResult>,
     pub took_ms: f64,
     /// Distilled pages surfaced by the shared visibility gate on `/api/search`.

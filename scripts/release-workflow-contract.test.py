@@ -5318,6 +5318,67 @@ fi
     return violations
 
 
+PREBUILT_SIDECAR_JOBS = (
+    ("app-bundle", "Build macOS desktop app bundle", "aarch64-apple-darwin"),
+    ("app-bundle-windows", "Build Windows desktop app bundle", "x86_64-pc-windows-msvc"),
+    ("app-bundle-linux", "Build Linux desktop app bundle", "x86_64-unknown-linux-gnu"),
+)
+STAGE_SIDECARS_STEP = "Stage the tested release binaries as sidecars"
+
+
+def prebuilt_sidecar_contract_violations(release: str, tauri_conf: str) -> list[str]:
+    """Each desktop bundle ships the tested release binaries as its sidecars.
+
+    The build step must forbid the hook from compiling them, the staging step
+    must run first and put them where the hook looks (the build's own
+    TARGET_TRIPLE), and the staging scripts must come from this run's control
+    checkout without credentials.
+    """
+
+    violations: list[str] = []
+    for job_name, build_step, triple in PREBUILT_SIDECAR_JOBS:
+        job = job_body(release, job_name)
+        build = named_step_body(job, build_step)
+        stage = named_step_body(job, STAGE_SIDECARS_STEP)
+        if not build or not stage:
+            violations.append(f"{job_name} lacks its sidecar staging or build step")
+            continue
+        if 'WENLAN_SIDECARS_PREBUILT: "1"' not in build:
+            violations.append(f"{job_name} build may compile the sidecars again")
+        if f"TARGET_TRIPLE: {triple}" not in build:
+            violations.append(f"{job_name} build does not set TARGET_TRIPLE {triple}")
+        if job.find(f"- name: {STAGE_SIDECARS_STEP}") > job.find(f"- name: {build_step}"):
+            violations.append(f"{job_name} stages its sidecars after the build")
+        if f"--target {triple}" not in stage or f'--dest "target/{triple}/release"' not in stage:
+            violations.append(f"{job_name} stages sidecars for another target or directory")
+        if ".release-control/scripts/release-promotion.py download-assets" not in stage:
+            violations.append(f"{job_name} stages sidecars without the receipt-checked download")
+        checkout = re.search(
+            r"- name: Check out release control scripts\n(?P<body>.*?)(?=\n      - )",
+            job,
+            re.DOTALL,
+        )
+        if (
+            checkout is None
+            or "ref: ${{ github.sha }}" not in checkout.group("body")
+            or "persist-credentials: false" not in checkout.group("body")
+            or "path: .release-control" not in checkout.group("body")
+        ):
+            violations.append(f"{job_name} control checkout is not this run's SHA without credentials")
+        permissions = job.split("    steps:", 1)[0]
+        if "actions: read" not in permissions:
+            violations.append(f"{job_name} cannot read the validated release archives")
+    stage_script = Path(__file__).with_name("stage-validated-sidecars.py").read_text(encoding="utf-8")
+    sidecars = re.search(r"^SIDECARS = \((?P<names>[^)]*)\)", stage_script, re.MULTILINE)
+    external = json.loads(tauri_conf).get("bundle", {}).get("externalBin", [])
+    staged = sorted(re.findall(r'"([^"]+)"', sidecars.group("names"))) if sidecars else []
+    if staged != sorted(Path(entry).name for entry in external):
+        violations.append(
+            f"staged sidecars {staged} differ from Tauri externalBin {external}"
+        )
+    return violations
+
+
 def main() -> None:
     publish_helper_tests = subprocess.run(
         [sys.executable, str(PUBLISH_CRATE_TEST_PATH)],
@@ -5352,6 +5413,19 @@ def main() -> None:
     violations.extend(candidate_observer_contract_violations(ci, observer, validator, archive))
     violations.extend(trusted_candidate_gate_violations(ci, classifier, validator))
     violations.extend(signpath_status_violations())
+    tauri_conf = (Path(__file__).resolve().parents[1] / "app/tauri.conf.json").read_text(encoding="utf-8")
+    violations.extend(prebuilt_sidecar_contract_violations(release, tauri_conf))
+    for needle, mutant, label in [
+        ('          WENLAN_SIDECARS_PREBUILT: "1"\n', "", "build may compile the sidecars again"),
+        ("--target x86_64-pc-windows-msvc \\\n", "--target x86_64-unknown-linux-gnu \\\n", "another target"),
+        ("      # actions: read downloads the validated release archives.\n      actions: read\n", "", "cannot read the validated"),
+    ]:
+        if needle not in release:
+            violations.append(f"prebuilt sidecar mutation anchor missing: {needle!r}")
+            continue
+        caught = prebuilt_sidecar_contract_violations(release.replace(needle, mutant, 1), tauri_conf)
+        if not any(label in v for v in caught):
+            violations.append(f"prebuilt sidecar contract misses mutation: {label}")
     if violations:
         raise AssertionError("release workflow contract drift:\n" + "\n".join(violations))
 

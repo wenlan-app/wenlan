@@ -115,6 +115,11 @@ export function resolveAgentDisplayName(
   const known = KNOWN_CLIENT_NAMES[normalized];
   if (known) return known.display;
 
+  // A memory Wenlan followed from a tool's own notes ("codex-memory") is
+  // that tool's, named as the tool itself (UX-MEM-1).
+  const followedFrom = /^(.+)-memory$/u.exec(normalized)?.[1];
+  if (followedFrom && KNOWN_CLIENT_NAMES[followedFrom]) return resolveAgentActionName(followedFrom);
+
   // A session id glued to a tool name ("codex:01a1...-...") is not a name.
   const withoutId = trimmed.replace(SESSION_ID_TAIL, "").trim();
   if (withoutId && withoutId !== trimmed) return resolveAgentDisplayName(withoutId, connections);

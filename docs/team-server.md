@@ -46,10 +46,12 @@ It serves only:
 | `/team/v1/admin…` | the owner only (403 for anyone else): the team's people, name, invites and new Spaces, for an owner who manages a server nobody sits at from their own computer |
 | `GET /team/v1/spaces/{space}/files`, `…/file?path=` | the Space's page versions |
 | `GET /team/v1/library/rules` | the team's approved Rules pages the member can read, and where each of their own offers stands |
-| `POST /team/v1/library/rules/offers` | a member offers new text for one of those Rules pages; it waits for the owner |
+| `POST /team/v1/library/rules/offers` | a member offers new text for one of those Rules pages; it waits for the owner or an admin |
 | `POST /team/v1/library/rules/offers/{id}/withdraw` | a member takes back their own offer still waiting |
 | `POST /team/v1/library/skills/offers` | a member offers a new copy of a skill the team shares with them; it waits for the owner |
 | `POST /team/v1/library/skills/offers/{id}/withdraw` | a member takes back their own skill offer still waiting |
+| `GET /team/v1/library/rules/review` | the owner or an admin only (403 for anyone else): the changes waiting on the Rules pages they can read |
+| `POST /team/v1/library/rules/review/{id}/decision` | the owner or an admin accepts a waiting change, or sets it aside (`{"accept": true}`), recorded as theirs |
 | `PUT /team/v1/spaces/{space}/versions/{page}/{sha}.wlv` | refused for members once the team library is on; Rules proposals for a hosted Space still go through (the older way; team-library members offer changes with the route above) |
 | `/mcp`, `/mcp/{space}` | MCP for AI tools, pinned to that Space |
 | `/app`, `/auth/…`, `/team/v1/account/…` | with sign-in on (see *Sign in with Google or GitHub*): the team's pages in a browser, signing in, a member's own AI tools |
@@ -62,9 +64,10 @@ are refused once the team library is on; Rules proposals for a hosted Space
 still go through. Team-library members offer Rules changes through
 `/team/v1/library/rules/offers` instead, and skill changes through
 `/team/v1/library/skills/offers`. A member key may change nothing in
-the team library except sending those offers and taking one back; every
-other team-library change needs a person's signed-in browser session, and an
-AI tool's own key reaches no team-library route.
+the team library except sending those offers and taking one back, and, for
+the owner or an admin, deciding a rule offer; every other team-library change
+needs a person's signed-in browser session, and an AI tool's own key reaches no
+team-library route.
 The daemon's own routes (settings, other Spaces, memories, shutdown) are never
 served on the team listener.
 
@@ -406,7 +409,7 @@ team Space's page with access to that Space
 (`POST /team/v1/library/rules/offers` with the Space, the page's version
 they read, and the whole new text; no version, or an empty one, for a page
 they received no rules from, which matches a page that has none). Nothing changes until the team's owner
-accepts it. The server refuses, and writes nothing, when the page is not
+or an admin accepts it. The server refuses, and writes nothing, when the page is not
 there or the member may not read it (the same "not found" for both), when
 the page's Rules changed since that version (it answers the version now),
 when the text is already the Rules (empty text on a page with no Rules yet
@@ -445,6 +448,23 @@ rules it changes, before and after, and when the team's Rules changed after
 it was offered, that it can no longer be accepted ("choose Not now and ask
 Amy to offer again"). `wenlan team rules proposals decide ID --accept` makes
 it the Rules; `--not-now` sets it aside and leaves the Rules as they are.
+
+**Admins.** The owner can make a member an admin (`wenlan team role Amy
+admin`, or *Make admin* in the person's menu on the Team page) and take it
+back (`wenlan team role Amy member`). An admin decides offered changes to the
+team's Rules from their own computer, with the same commands and the same
+offer tiles on the Rules page as the host; so does an owner whose team runs
+on a server elsewhere. Their own Wenlan takes the request only from the
+person, then sends it with their member key to
+`/team/v1/library/rules/review`; the server checks that they are the owner
+or an admin and shows only the pages they can read. An admin's decision is
+recorded as theirs. An admin cannot manage people, invites, Spaces or other
+admins: everything under `/team/v1/admin…` stays the owner's. The older
+per-Space route (`/team/v1/spaces/{space}/rules/proposals/{id}/decision`)
+also takes only the owner or an admin with Write on that Space; Write alone
+no longer decides there. A team server on an older Wenlan ignores the
+`admin` flag (an admin there is an ordinary member) and has no review
+routes, so the admin's computer says the server is too old.
 
 Where the received Rules go on a teammate's computer:
 

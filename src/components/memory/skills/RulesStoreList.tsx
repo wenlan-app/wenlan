@@ -20,7 +20,7 @@ import { ToolMarks } from "./ToolMarks";
 import { useTileListState } from "./tileListMemory";
 import "./findSkills.css";
 import { RulesReadState } from "./RulesReadState";
-import { useTeamStatus } from "../sharing/team";
+import { useTeamMemberships, useTeamStatus } from "../sharing/team";
 import { confirmAction } from "../../../lib/confirmAction";
 import { ShareRuleDialog, staleShareRefusal, teamPlace, teamShareRefusal } from "./ShareRuleDialog";
 import "./rulesSetup.css";
@@ -169,7 +169,7 @@ function ruleText(body: string): string {
 /** Where on the team's Rules this rule already is: a group with the same
  *  heading and the same text. A group with the heading but other text is
  *  another rule, so it is not counted. */
-export function teamSharedPlaces(shared: TeamRulesShared | undefined, group: RuleGroup): ReadonlySet<string> {
+export function teamSharedPlaces(shared: TeamRulesShared | undefined, group: Pick<RuleGroup, "heading" | "body">): ReadonlySet<string> {
   const places = new Set<string>();
   if (!group.heading) return places;
   const text = ruleText(group.body);
@@ -196,13 +196,19 @@ function useHostTeamRulesState(showStore: boolean): { team: TeamRulesShared | un
   // managed on a server elsewhere shares from there.
   const hosting = Boolean(host.data?.team) && !host.data?.remote;
   const shared = useQuery({ queryKey: TEAM_RULES_SHARED_QUERY_KEY, queryFn: teamRulesShared, enabled: showStore && hosting, retry: false });
+  // The owner of a team hosted elsewhere, or an admin, decides offers from
+  // here too (UX-RULE-SHARE-7); the team server checks again on each call.
+  const memberships = useTeamMemberships({ enabled: showStore });
+  const decides = (memberships.data ?? []).some((membership) => membership.owner === true || membership.admin === true);
+  const reviews = hosting || decides;
   // The changes teammates offer to those Rules (UX-RULE-SHARE-4), read as the person.
-  const offers = useQuery({ queryKey: TEAM_RULES_OFFERS_QUERY_KEY, queryFn: teamRulesProposals, enabled: showStore && hosting, retry: false });
+  const offers = useQuery({ queryKey: TEAM_RULES_OFFERS_QUERY_KEY, queryFn: teamRulesProposals, enabled: showStore && reviews, retry: false });
   const statusSettled = host.isSuccess || host.isError;
+  const membershipsSettled = memberships.isSuccess || memberships.isError;
   return {
-    offers: showStore && hosting ? offers.data : undefined,
-    offersSettled: !showStore || (statusSettled && (!hosting || offers.data !== undefined || offers.isError)),
-    offersFailed: showStore && hosting && offers.isError && offers.data === undefined,
+    offers: showStore && reviews ? offers.data : undefined,
+    offersSettled: !showStore || (statusSettled && membershipsSettled && (!reviews || offers.data !== undefined || offers.isError)),
+    offersFailed: showStore && reviews && offers.isError && offers.data === undefined,
     team: showStore && hosting ? shared.data : undefined,
     hosting: showStore && hosting,
     settled: !showStore || (statusSettled && (!hosting || shared.data !== undefined || shared.isError)),
@@ -594,9 +600,11 @@ export function offerTouchLine(t: TFunction, offer: TeamRulesHostProposal): stri
 export function offersTouching(offers: readonly TeamRulesHostProposal[] | undefined, entry: RuleTile, team?: TeamRulesShared): TeamRulesHostProposal[] {
   if (entry.teamSpace === undefined) return [];
   const heading = entry.shareHeading ?? null;
+  // An offer to a team hosted elsewhere never changes a tile hosted here,
+  // even when a Space shares its name.
   const scope = team?.scopes.find((item) => item.space === entry.teamSpace);
   const onlyTile = scope !== undefined && ruleGroups(scope.markdown).length === 1;
-  return (offers ?? []).filter((offer) => offer.space === entry.teamSpace && (offer.changes ?? []).some((change) => {
+  return (offers ?? []).filter((offer) => offer.team == null && offer.space === entry.teamSpace && (offer.changes ?? []).some((change) => {
     if ((change.heading ?? null) !== heading) return false;
     const whole = change.heading == null && change.after === offer.markdown;
     return !whole || onlyTile;
@@ -631,7 +639,8 @@ export const offerKey = (offer: TeamRulesHostProposal) => `offer-${offer.id}`;
  *  applies and who offers it. */
 export function offerRuleEntries(team: TeamRulesShared | undefined, offers: readonly TeamRulesHostProposal[], t: TFunction, language: string | undefined): RuleTile[] {
   return offers.map((offer) => {
-    const chip = hostedTeamChip(t, team?.team, offer.space);
+    // An offer on a team hosted elsewhere names its own team.
+    const chip = hostedTeamChip(t, offer.team ?? team?.team, offer.space);
     const changes = offer.changes ?? [];
     const names = [...new Set(changes.map((change) => change.heading?.trim() || t("rulesSetup.store.general")))];
     const title = names.length === 0 ? t("rulesSetup.store.teamOffer.titleNone")
@@ -712,7 +721,8 @@ export function useTeamRuleShare(showStore: boolean) {
   // The dialog keeps the read it opened on: what it offers, the page
   // versions the share names, and the rule's text as its tile showed it, so
   // a page or a rule changed since is refused.
-  const [sharing, setSharing] = useState<{ from: string; heading: string; text: string; sharedIn: ReadonlySet<string>; team: TeamRulesShared } | null>(null);
+  // `reading`: the fresh read the dialog asked for on opening is not back yet.
+  const [sharing, setSharing] = useState<{ from: string; heading: string; text: string; sharedIn: ReadonlySet<string>; team: TeamRulesShared; reading?: boolean } | null>(null);
   // A notice belongs to the team's Rules shown here: once they are not
   // (a joined team's view, or no team), it goes, and a late answer is dropped.
   const live = useRef(false);
@@ -829,7 +839,16 @@ export function useTeamRuleShare(showStore: boolean) {
     const actions: TileAction[] = [{ label: t("rulesSetup.store.teamShare.action"), disabled: busy, run: () => {
       if (!team) return;
       setNotice(null);
-      setSharing({ from: entry.key, heading, text: entry.body, sharedIn: entry.sharedIn ?? new Set(), team });
+      // The dialog opens at once and reads the team's Rules again: what a
+      // replace there would change is read with the person's rules as they
+      // are now. The person's rules are read again too, so a tile behind
+      // them is current when the person closes this and shares again.
+      const opened = { from: entry.key, heading, text: entry.body };
+      setSharing({ ...opened, sharedIn: entry.sharedIn ?? new Set(), team, reading: true });
+      void client.invalidateQueries({ queryKey: RULES_OVERVIEW_QUERY_KEY });
+      void reread().catch(() => undefined).then((fresh) => setSharing((now) =>
+        now && now.from === opened.from && now.heading === opened.heading && now.text === opened.text
+          ? { ...now, reading: false, ...(fresh ? { team: fresh, sharedIn: teamSharedPlaces(fresh, { heading, body: entry.body }) } : {}) } : now));
     } }];
     for (const space of sortedPlaces(entry.sharedIn)) {
       actions.push({ label: t("rulesSetup.store.teamShare.stopAt", { place: teamPlace(t, space) }), disabled: busy,
@@ -849,10 +868,13 @@ export function useTeamRuleShare(showStore: boolean) {
   </div> : null;
   const dialog: ReactNode = sharing && team ? <ShareRuleDialog heading={sharing.heading} team={sharing.team.team}
     spaces={sharing.team.scopes.map((scope) => scope.space).filter((space) => space !== TEAM_RULES_EVERYONE)}
-    sharedIn={sharing.sharedIn} onClose={() => setSharing(null)}
+    sharedIn={sharing.sharedIn} reading={sharing.reading} onClose={() => setSharing(null)}
     notHere={new Set(sharing.team.scopes.filter((scope) => scope.unreadable).map((scope) => scope.space))}
     differsIn={new Set(sharing.team.scopes.map((scope) => scope.space)
       .filter((space) => !sharing.sharedIn.has(space) && groupsThere(sharing.team, space, sharing.heading) > 0))}
+    repeatedIn={new Set(sharing.team.scopes.map((scope) => scope.space).filter((space) => groupsThere(sharing.team, space, sharing.heading) > 1))}
+    replacing={new Map(sharing.team.scopes.flatMap((scope) => (scope.replacing ?? [])
+      .filter((entry) => entry.heading === sharing.heading && entry.text === sharing.text).map((entry) => [scope.space, entry] as const)))}
     onShare={(space) => share(sharing.from, sharing.heading, sharing.text, space, sharing.team)} /> : null;
   /** The notice in a rule's tab: only the tab it came from shows it. */
   const noticeIn = (tileKey: string): ReactNode => notice?.from === tileKey ? noticeView : null;
@@ -955,6 +977,7 @@ export function RulesStoreList({ showStore, spacePages, pages, toolIds = [], wai
   return <>
     {status}
     {teamShare.noticeView}
+    {teamShare.offersFailed && <CommandText className="rules-received-line" i18nKey="rulesSetup.store.teamOffer.listFailed" command="wenlan team rules proposals" />}
     {entries.length > 0 && <section className="skills-list rules-tiles" aria-label={t("sidebar.rules")}>
       <TileSearch value={query} onChange={setQuery} label={t("rulesSetup.store.search")} />
       {ownTiles && <ToolFilterChips all={ruleTotal(entries)} active={shownFilter} onChange={setFilter} label={t("rulesSetup.where.placeLabel")} toolsLabel={t("rulesSetup.store.filterLabel")}

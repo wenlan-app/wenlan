@@ -189,6 +189,43 @@ fn keep_prompt_preserves_every_memory() {
     assert!(prompt.contains("\"useful\": false"));
 }
 
+#[test]
+fn keep_prompt_keeps_corrections_as_what_holds_now_and_leaves_out_time_bound_details() {
+    let prompt =
+        keep_prompt(&["Releases no longer go through the merge queue; now they are cut by hand."]);
+    // A correction is not "expires" for saying "now".
+    for cue in [
+        "\"no longer\"",
+        "\"now\"",
+        "\"used to\"",
+        "\"changed to\"",
+        "\"instead\"",
+    ] {
+        assert!(prompt.contains(cue), "{cue}");
+    }
+    assert!(prompt.contains("it does not expire for saying \"now\""));
+    // A dated note keeps its lasting fact.
+    assert!(prompt.contains(
+        "A lasting fact does not expire because the memory also carries time-bound details"
+    ));
+    assert!(prompt.contains("a star or download count, a version or release tag, a \"verified\""));
+    // The model only judges: it never rewrites the memory.
+    assert!(!prompt.contains("\"fact\""));
+    // Unsure keeps nothing.
+    assert!(prompt.contains("When you are not sure, answer \"useful\": false."));
+    assert!(!prompt.contains("what is \"current\" or \"now\""));
+}
+
+#[test]
+fn match_prompt_calls_a_correction_a_conflict_with_the_earlier_fact() {
+    let prompt = match_prompt(&[MatchItem {
+        memory: "Releases are cut by hand, not through the merge queue.",
+        candidates: &[],
+    }]);
+    assert!(prompt.contains("updates or corrects an earlier fact"));
+    assert!(prompt.contains("answer \"conflict\" and name that one, never \"new\""));
+}
+
 fn page(id: &str, text: &str) -> Candidate {
     Candidate {
         kind: CandidateKind::Page,
@@ -670,4 +707,44 @@ fn explicit_conflict_names_only_a_shown_candidate() {
         parse_match(r#"{"answers":[{"m":"M0","verdict":"conflict"}]}"#, &items),
         vec![Verdict::Conflict]
     );
+}
+
+/// What the person is told once (UX-MEM-9): real counts, the tools named,
+/// "more are being read" only while it is true, and nothing at all when
+/// nothing came in.
+#[test]
+fn ux_mem_9_the_first_notice_names_the_tools_and_counts_what_came_in() {
+    let both = vec![("claude-code".to_string(), 9), ("codex".to_string(), 5)];
+    let notice = first_notice(&both, true).unwrap();
+    assert_eq!(
+        notice.text,
+        "Wenlan now shares what your AI tools remember. 14 memories came in from Claude Code and Codex, and more are being read. Every AI tool you use can now use them. Passwords stay out. Nothing is shared with a team."
+    );
+    assert_eq!(
+        notice.how,
+        "To take them back or turn this off, run `wenlan sources ai-memory`."
+    );
+    assert_eq!((notice.memories, notice.more), (14, true));
+    assert_eq!(notice.tools, vec!["Claude Code", "Codex"]);
+
+    // Nothing waiting and not reading: that clause is left out. A tool with
+    // nothing in is not named.
+    let one = vec![("claude-code".to_string(), 0), ("codex".to_string(), 1)];
+    assert_eq!(
+        first_notice(&one, false).unwrap().text,
+        "Wenlan now shares what your AI tools remember. 1 memory came in from Codex. Every AI tool you use can now use them. Passwords stay out. Nothing is shared with a team."
+    );
+
+    assert_eq!(first_notice(&[], true), None);
+    assert_eq!(first_notice(&[("codex".to_string(), 0)], true), None);
+}
+
+/// Following starts by itself only when nobody decided, background AI is
+/// ready and a tool keeps memories here (UX-MEM-9).
+#[test]
+fn ux_mem_9_starts_by_itself_only_undecided_ready_and_with_notes() {
+    assert!(starts_by_itself(true, true, 1));
+    assert!(!starts_by_itself(false, true, 1), "the person decided");
+    assert!(!starts_by_itself(true, false, 1), "no background AI");
+    assert!(!starts_by_itself(true, true, 0), "no notes here");
 }

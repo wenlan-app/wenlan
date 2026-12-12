@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! `wenlan memories [--limit N] [--type X] [--pending]` — POST /api/memory/list.
+//! `wenlan memories [--limit N] [--type X] [--pending] [--held]` — POST /api/memory/list.
 
 use anyhow::Result;
 use wenlan_types::responses::ListMemoriesResponse;
@@ -14,6 +14,7 @@ pub async fn run(
     limit: usize,
     memory_type: Option<String>,
     pending: bool,
+    held: bool,
 ) -> Result<()> {
     anyhow::ensure!(
         limit > 0,
@@ -25,6 +26,7 @@ pub async fn run(
             Some(limit.saturating_add(1)),
             memory_type,
             pending.then_some(false),
+            held,
         )
         .await?;
     let more = resp.memories.len() > limit;
@@ -34,6 +36,9 @@ pub async fn run(
     }
     match format {
         ResolvedFormat::Json => print_json(&resp)?,
+        ResolvedFormat::Table if held && resp.memories.is_empty() => {
+            println!("No memories are on hold: Wenlan gives every memory to your AI tools.")
+        }
         ResolvedFormat::Table => print!("{}", table_text(&resp, more)),
     }
     Ok(())
@@ -58,7 +63,8 @@ fn table_text(resp: &ListMemoriesResponse, more: bool) -> String {
         } else {
             &m.title
         };
-        let title_disp = if title.chars().count() > 60 {
+        let cut = title.chars().count() > 60;
+        let title_disp = if cut {
             format!("{}...", title.chars().take(57).collect::<String>())
         } else {
             title.to_string()
@@ -69,7 +75,9 @@ fn table_text(resp: &ListMemoriesResponse, more: bool) -> String {
             let _ = writeln!(
                 out,
                 "    {}",
-                wenlan_types::memory::on_hold_line(reason, &m.source_id)
+                // What Wenlan has is the line above; said again only
+                // where that line was cut short.
+                wenlan_types::memory::on_hold_line_listed(reason, cut.then_some(title))
             );
         }
     }
@@ -94,6 +102,7 @@ mod tests {
             0,
             None,
             false,
+            false,
         )
         .await
         .unwrap_err();
@@ -110,7 +119,9 @@ mod tests {
         }]}))
         .unwrap();
         let text = table_text(&one, true);
-        assert!(text.contains("On hold: Codex remembers it differently: use npm. Wenlan gives it to no AI tool until the person decides: in their own terminal, `wenlan memories confirm mem_1` keeps it, or they can correct or forget it."));
+        // UX-MEM-7: the hold speaks to you and names both versions; the id
+        // is only at the start of the entry, never in the hold line.
+        assert!(text.contains("  mem_1 [fact] Use pnpm\n    On hold: Codex remembers it differently. Wenlan has the memory above; Codex now says: use npm. No AI tool gets it until you decide: to keep it, run `wenlan memories confirm` with the id at the start of this entry; or correct or forget it.\n"), "{text}");
         assert!(
             text.ends_with("There are more. Add --limit <number> to see more of them.\n"),
             "{text}"

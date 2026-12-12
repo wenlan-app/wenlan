@@ -948,11 +948,11 @@ fn ux_skill_36_a_rules_edit_checked_against_text_that_changed_since_is_refused()
     assert_eq!(web.shared().text, NEWER);
 }
 
-/// UX-SKILL-56: a web app takes back its own waiting skill card; another app
+/// UX-SKILL-57: a web app takes back its own waiting skill card; another app
 /// and a tool on this computer cannot, and a withdrawal never lets a text the
 /// person declined come back.
 #[test]
-fn ux_skill_56_a_web_app_withdraws_its_own_card_and_declined_texts_stay_declined() {
+fn ux_skill_57_a_web_app_withdraws_its_own_card_and_declined_texts_stay_declined() {
     let web = Web::new();
     let first = skill_md("notes", "Use short notes.");
     let filed = web.skill("notes", &first, "").unwrap();

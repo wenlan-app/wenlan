@@ -695,11 +695,13 @@ pub async fn confirm_memory_as_person(
         return Ok(not_found());
     };
     if let Some(reason) = &memory.on_hold {
-        // The person is already confirming: say what that does, not how.
+        // You are already confirming: say what that does, not how. What
+        // Wenlan has is printed in full below, so only the tool's side is
+        // named here (UX-MEM-7).
         writeln!(
             output,
-            "On hold: {}. Confirming keeps it and gives it to your AI tools again.",
-            reason.trim().trim_end_matches('.')
+            "{} Confirming keeps what Wenlan has, shown below, and gives it to your AI tools again.",
+            wenlan_types::memory::hold_versions(reason, None)
         )?;
     }
     if memory.confirmed && memory.on_hold.is_none() {
@@ -854,14 +856,13 @@ fn page_as_text(answer: &Value) -> String {
                 .chars()
                 .take(100)
                 .collect();
-            let held_id = [memory, id, source]
-                .iter()
-                .find_map(|from| from.get("source_id").and_then(Value::as_str))
-                .unwrap_or("<id>");
+            // What Wenlan has is the memory's own text; the line names it
+            // beside what the tool now says, and no id (UX-MEM-7).
+            let held = memory.get("content").and_then(Value::as_str);
             Some(match memory.get("on_hold").and_then(Value::as_str) {
                 Some(reason) => format!(
                     "{name}\n    {}",
-                    wenlan_types::memory::on_hold_line(reason, held_id)
+                    wenlan_types::memory::on_hold_line(reason, held)
                 ),
                 None => name,
             })

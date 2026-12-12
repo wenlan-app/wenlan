@@ -78,6 +78,10 @@ pub struct TeamMember {
     pub removed_at: Option<String>,
     #[serde(default, skip_serializing_if = "TeamRole::is_member")]
     pub role: TeamRole,
+    /// The owner made them an admin of the team. Left out when not (and by
+    /// an older server, whose admins are ordinary members there).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub admin: bool,
     /// How they sign in, for the owner's list. Left out when all they have
     /// is a key (and by an older server).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -197,10 +201,22 @@ pub struct TeamMembershipInfo {
     /// This person owns the team and manages it from this computer.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub owner: bool,
+    /// The team's owner made this person an admin, as the server last said
+    /// (`TeamMe::admin`). The server checks it again on every admin call.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub admin: bool,
     /// Team-only library Spaces open to this person, as the server last
     /// said (`TeamMe::library_spaces`). Not synced here.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub library_spaces: Vec<TeamSpaceAccess>,
+}
+
+/// Body of `PUT /api/team/members/{id}/admin` (and the team server's
+/// `PUT /team/v1/admin/members/{id}/admin`): the owner makes a member an
+/// admin of the team, or an ordinary member again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TeamAdminRequest {
+    pub admin: bool,
 }
 
 /// Body of `POST /api/team/members`.
@@ -364,6 +380,10 @@ pub struct TeamMe {
     pub team: Option<TeamInfo>,
     #[serde(default, skip_serializing_if = "TeamRole::is_member")]
     pub role: TeamRole,
+    /// The owner made this member an admin of the team. Left out when not
+    /// (and by an older server, which has no admins).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub admin: bool,
     /// How this request signed in. Left out by an older server.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub signed_in_with: Option<TeamSignedInWith>,
@@ -480,9 +500,10 @@ pub struct TeamRulesHostProposal {
     /// accepts it.
     #[serde(default)]
     pub by_ai_tool: bool,
-    /// The host's owner wrote it as a person (`wenlan team rules propose`
-    /// or the shared-rules propose route): the owner's own change, not a
-    /// teammate's offer. It still waits for the owner's Accept.
+    /// The person who decides it wrote it as a person: on the team host,
+    /// the owner's own change (`wenlan team rules propose` or the
+    /// shared-rules propose route); on an admin's computer, the admin's own
+    /// offer. It still waits for their Accept.
     #[serde(default)]
     pub by_owner: bool,
     /// The page's approved Rules changed after this was offered: it cannot
@@ -493,6 +514,10 @@ pub struct TeamRulesHostProposal {
     /// and after (`""` for a group it adds or takes away).
     #[serde(default)]
     pub changes: Vec<TeamRuleGroupChange>,
+    /// The team's name, on a computer that decides for a team hosted
+    /// elsewhere (a remote owner's or an admin's). Left out on the host.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub team: Option<String>,
     #[serde(flatten)]
     pub proposal: TeamRulesProposal,
 }
@@ -931,6 +956,38 @@ pub struct TeamRulesSharedScope {
     /// refused (`unreadable`).
     #[serde(default)]
     pub unreadable: bool,
+    /// The person's own rules whose heading the page has once with other
+    /// text: what sharing each again would replace.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub replacing: Vec<TeamRuleReplace>,
+}
+
+/// What sharing one of the person's own rules again would do to the team's
+/// copy of it, read before the person's yes ("Replace the team's …?").
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TeamRuleReplace {
+    /// The rule's heading, without `##`.
+    pub heading: String,
+    /// The person's rule as their tile shows it: the text a share sends.
+    pub text: String,
+    /// From the team's copy to `text`, as a line diff (the form the Rules
+    /// review's "See changes" reads).
+    pub diff: String,
+    /// Teammates' changes the owner accepted into the team's copy that
+    /// `text` would drop, oldest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub undoes: Vec<TeamRuleUndone>,
+}
+
+/// A teammate's change in the team's copy of a rule that a share again
+/// would drop.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TeamRuleUndone {
+    /// The teammate who offered it; `None` when no person is recorded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub author_name: Option<String>,
+    /// When the owner accepted it (RFC 3339).
+    pub accepted_at: String,
 }
 
 /// Answer to `GET /team/v1/library/rules` on a team server: the team's
@@ -1448,6 +1505,37 @@ pub struct TeamRulesEverywhereAnswer {
     pub tool_sync_off: bool,
 }
 
+/// The team server's plain refusals of an admin's review of offered
+/// changes. An admin's own Wenlan passes on only these words; anything else
+/// a team server says is logged and replaced by one of them.
+pub mod team_review {
+    /// The refusal to a member who is neither the owner nor an admin.
+    pub const NOT_GOVERNOR: &str = "Only the team's owner or an admin decides offered changes to the team's rules. To change a rule, offer a change: wenlan team rules offer --space NAME FILE";
+    /// A change that is not waiting on a page the caller may decide.
+    pub const NO_SUCH_CHANGE: &str = "No change with that ID is waiting on the team's rules you decide. See the waiting changes with: wenlan team rules proposals";
+    pub const ALREADY_DECIDED: &str =
+        "This change was already decided. See the waiting changes with: wenlan team rules proposals";
+    pub const CHANGED_SINCE: &str = "The team's rules changed after this was offered, so it cannot be accepted. Choose Not now, and the change can be offered again on the new rules.";
+    pub const LOOKS_LIKE_KEY: &str = "This change has a line that looks like a password or key, so it cannot be accepted. Choose Not now.";
+    pub const NOT_ACCEPTABLE: &str =
+        "This change cannot be accepted as it is, so nothing changed. Choose Not now.";
+    pub const PAGE_UNREADABLE: &str = "The team's Rules page for this change cannot be read right now, so nothing changed. Try again in a minute.";
+
+    /// Whether `reason` is exactly one of the refusals above.
+    pub fn is_known(reason: &str) -> bool {
+        [
+            NOT_GOVERNOR,
+            NO_SUCH_CHANGE,
+            ALREADY_DECIDED,
+            CHANGED_SINCE,
+            LOOKS_LIKE_KEY,
+            NOT_ACCEPTABLE,
+            PAGE_UNREADABLE,
+        ]
+        .contains(&reason)
+    }
+}
+
 /// The fixed refusals of choosing a team on this computer (`--team`), of
 /// an offer on the team's own host, and of an offer the team server did not
 /// take. They name no team, address or text,
@@ -1476,6 +1564,15 @@ pub mod team_choice {
     /// skill changes.
     pub const SKILL_TEAM_SERVER_TOO_OLD: &str = "The team server is too old to take skill change offers, so nothing was sent. The team's owner updates Wenlan on the computer that hosts the team; then offer the change again.";
 
+    /// A decision (or the list of waiting changes) for a team server from
+    /// before an admin, or an owner on their own computer, could decide.
+    pub const TEAM_SERVER_TOO_OLD_TO_DECIDE: &str = "The team server is too old to take an admin's decisions, so nothing changed. The team's owner updates Wenlan on the computer that hosts the team; until then the owner decides there.";
+    /// The waiting changes of a team server that could not be reached.
+    pub const REVIEW_UNREACHABLE: &str = "The team server could not be reached or did not answer, so its waiting changes are not shown and nothing changed. Try again later.";
+    /// A decision or list refused because this computer's member key was
+    /// removed or replaced.
+    pub const REVIEW_KEY_REVOKED: &str = "The team server no longer accepts this computer's member key, so nothing changed. The person asks the team's owner for a new invite, then joins again with: wenlan team join <INVITE LINK>";
+
     /// Whether `reason` is exactly one of the refusals above.
     pub fn is_fixed(reason: &str) -> bool {
         [
@@ -1489,6 +1586,9 @@ pub mod team_choice {
             TEAM_SERVER_TOO_OLD,
             SKILL_OFFER_ON_THE_HOST,
             SKILL_TEAM_SERVER_TOO_OLD,
+            TEAM_SERVER_TOO_OLD_TO_DECIDE,
+            REVIEW_UNREACHABLE,
+            REVIEW_KEY_REVOKED,
         ]
         .contains(&reason)
     }

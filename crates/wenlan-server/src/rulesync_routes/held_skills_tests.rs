@@ -38,6 +38,397 @@ fn adopted(name: &str, shared: bool, targets: &[&str], body: &str) -> AdoptedSki
     }
 }
 
+#[test]
+fn ux_skill_42_canonical_named_copy_does_not_hide_personal_skill() {
+    let mut own = adopted("brief", true, &["musecode"], &skill_md("brief", "Wenlan"));
+    own.files.insert(
+        PathBuf::from(".wenlan-managed"),
+        b"0123456789abcdef".to_vec(),
+    );
+    let personal = adopted(
+        "brief",
+        false,
+        &["claudecode"],
+        &skill_md("brief", "Personal"),
+    );
+    let held = held_skills(
+        &[personal, own],
+        Vec::new(),
+        HeldRegistrySkills::default(),
+        &BTreeMap::new(),
+    );
+    assert_eq!(
+        names(&held),
+        [
+            ("brief", HeldSkillStore::Personal),
+            ("wenlan-brief", HeldSkillStore::Personal)
+        ]
+    );
+    assert!(read_one(&held, "brief", None)
+        .unwrap()
+        .text
+        .contains("Personal"));
+    assert!(read_one(&held, "wenlan-brief", None)
+        .unwrap()
+        .text
+        .contains("Wenlan"));
+}
+
+#[test]
+fn ux_skill_42_owned_copy_avoids_both_personal_names() {
+    let home = tempfile::tempdir().unwrap();
+    let mut own = adopted(
+        "wenlan-brief",
+        true,
+        &["musecode"],
+        &skill_md("brief", "Wenlan"),
+    );
+    own.files.insert(
+        PathBuf::from(".wenlan-managed"),
+        b"0123456789abcdef".to_vec(),
+    );
+    let personal = [
+        adopted(
+            "brief",
+            false,
+            &["claudecode"],
+            &skill_md("brief", "Personal"),
+        ),
+        adopted(
+            "wenlan-brief",
+            false,
+            &["codexcli"],
+            &skill_md("wenlan-brief", "Also personal"),
+        ),
+        own,
+    ];
+    let held = held_skills(
+        &personal,
+        Vec::new(),
+        HeldRegistrySkills::default(),
+        &BTreeMap::new(),
+    );
+    assert_eq!(names(&held).len(), 3);
+    assert!(read_one(&held, "brief", None)
+        .unwrap()
+        .text
+        .contains("Personal"));
+    assert!(read_one(&held, "wenlan-brief", None)
+        .unwrap()
+        .text
+        .contains("Also personal"));
+    assert!(read_one(&held, "wenlan-wenlan-brief", None)
+        .unwrap()
+        .text
+        .contains("Wenlan"));
+    let bundle = home.path().join(".agents/skills/wenlan-brief");
+    std::fs::create_dir_all(&bundle).unwrap();
+    std::fs::write(bundle.join("SKILL.md"), skill_md("brief", "Wenlan")).unwrap();
+    std::fs::write(bundle.join(".wenlan-managed"), "0123456789abcdef").unwrap();
+    let reversed = [
+        personal[2].clone(),
+        personal[0].clone(),
+        personal[1].clone(),
+    ];
+    for order in [&personal[..], &reversed[..]] {
+        let mut summaries: Vec<_> = held.iter().map(|skill| skill.summary.clone()).collect();
+        place_on_disk_at(
+            home.path(),
+            None,
+            None,
+            &["kimi_code"],
+            order,
+            &mut summaries,
+        );
+        assert!(
+            summaries
+                .iter()
+                .find(|skill| skill.name == "wenlan-wenlan-brief")
+                .unwrap()
+                .shared
+        );
+        assert!(
+            !summaries
+                .iter()
+                .find(|skill| skill.name == "wenlan-brief")
+                .unwrap()
+                .shared
+        );
+    }
+}
+
+#[test]
+fn ux_skill_42_plugin_owned_brief_survives_two_personal_name_collisions() {
+    let home = tempfile::tempdir().unwrap();
+    let codex_home = home.path().join(".codex");
+    std::fs::create_dir_all(&codex_home).unwrap();
+    std::fs::write(
+        codex_home.join("config.toml"),
+        "[plugins.\"wenlan@7xuanlu-wenlan\"]\nenabled = true\n",
+    )
+    .unwrap();
+    let personal = [
+        adopted(
+            "brief",
+            false,
+            &["claudecode"],
+            &skill_md("brief", "Personal"),
+        ),
+        adopted(
+            "wenlan-brief",
+            false,
+            &["codexcli"],
+            &skill_md("wenlan-brief", "Also personal"),
+        ),
+    ];
+    let mut held = held_skills(
+        &personal,
+        Vec::new(),
+        HeldRegistrySkills::default(),
+        &BTreeMap::new(),
+    );
+    add_observed_wenlan_skills(
+        home.path(),
+        Some(&codex_home),
+        None,
+        &["codexcli"],
+        &mut held,
+    );
+    assert!(read_one(&held, "brief", None)
+        .unwrap()
+        .text
+        .contains("Personal"));
+    assert!(read_one(&held, "wenlan-brief", None)
+        .unwrap()
+        .text
+        .contains("Also personal"));
+    assert!(read_one(&held, "wenlan-wenlan-brief", None)
+        .unwrap()
+        .text
+        .contains("Read the current Space-owned project Brief"));
+    let mut summaries: Vec<_> = held.iter().map(|skill| skill.summary.clone()).collect();
+    place_on_disk_at(
+        home.path(),
+        Some(&codex_home),
+        None,
+        &["codexcli"],
+        &personal,
+        &mut summaries,
+    );
+    assert!(
+        summaries
+            .iter()
+            .find(|skill| skill.name == "wenlan-wenlan-brief")
+            .unwrap()
+            .shared
+    );
+}
+
+#[test]
+fn ux_skill_42_personal_brief_and_wenlan_brief_are_both_readable() {
+    let root = tempfile::tempdir().unwrap();
+    let mut own_copy = adopted(
+        "wenlan-brief",
+        true,
+        &["muse_code"],
+        &skill_md("brief", "Wenlan"),
+    );
+    own_copy.files.insert(
+        PathBuf::from(".wenlan-managed"),
+        b"0123456789abcdef".to_vec(),
+    );
+    let personal = adopted(
+        "brief",
+        false,
+        &["claudecode"],
+        &skill_md("brief", "Personal"),
+    );
+    let adopted = [personal, own_copy];
+    let held = held_skills(
+        &adopted,
+        Vec::new(),
+        held_ready_skills(root.path()).unwrap(),
+        &BTreeMap::new(),
+    );
+    assert_eq!(
+        names(&held),
+        [
+            ("brief", HeldSkillStore::Personal),
+            ("wenlan-brief", HeldSkillStore::Personal)
+        ]
+    );
+    assert!(read_one(&held, "brief", None)
+        .unwrap()
+        .text
+        .contains("Personal"));
+    assert!(read_one(&held, "wenlan-brief", None)
+        .unwrap()
+        .text
+        .contains("Wenlan"));
+    let kimi_copy = root.path().join(".agents/skills/wenlan-brief");
+    std::fs::create_dir_all(&kimi_copy).unwrap();
+    std::fs::write(kimi_copy.join("SKILL.md"), skill_md("brief", "Wenlan")).unwrap();
+    std::fs::write(kimi_copy.join(".wenlan-managed"), "test-version").unwrap();
+    let mut summaries: Vec<_> = held.iter().map(|skill| skill.summary.clone()).collect();
+    place_on_disk_at(
+        root.path(),
+        None,
+        None,
+        &["kimi_code"],
+        &adopted,
+        &mut summaries,
+    );
+    assert!(
+        !summaries[0].shared,
+        "the person's brief must not claim Kimi"
+    );
+    assert!(summaries[1].shared, "Wenlan's brief is present in Kimi");
+}
+
+#[test]
+fn ux_skill_42_saved_brief_and_wenlan_brief_are_both_readable() {
+    let home = tempfile::tempdir().unwrap();
+    let mut own_copy = adopted(
+        "wenlan-brief",
+        true,
+        &["musecode"],
+        &skill_md("brief", "Wenlan"),
+    );
+    own_copy.files.insert(
+        PathBuf::from(".wenlan-managed"),
+        b"0123456789abcdef".to_vec(),
+    );
+    let adopted = [own_copy];
+    let held = held_skills(
+        &adopted,
+        vec![(
+            "brief".into(),
+            HeldSkillScope::Every,
+            files(&[("SKILL.md", &skill_md("brief", "Saved by person"))]),
+        )],
+        HeldRegistrySkills {
+            ready: Vec::new(),
+            withheld: BTreeSet::new(),
+            unchecked: Vec::new(),
+            unreadable: Vec::new(),
+        },
+        &BTreeMap::new(),
+    );
+    assert_eq!(
+        names(&held),
+        [
+            ("brief", HeldSkillStore::Saved),
+            ("wenlan-brief", HeldSkillStore::Personal),
+        ]
+    );
+    assert!(read_one(&held, "brief", None)
+        .unwrap()
+        .text
+        .contains("Saved by person"));
+    assert!(read_one(&held, "wenlan-brief", None)
+        .unwrap()
+        .text
+        .contains("Wenlan"));
+    let bundle = home.path().join(".agents/skills/wenlan-brief");
+    std::fs::create_dir_all(&bundle).unwrap();
+    std::fs::write(bundle.join("SKILL.md"), skill_md("brief", "Wenlan")).unwrap();
+    std::fs::write(bundle.join(".wenlan-managed"), "0123456789abcdef").unwrap();
+    let mut summaries: Vec<_> = held.iter().map(|skill| skill.summary.clone()).collect();
+    place_on_disk_at(
+        home.path(),
+        None,
+        None,
+        &["kimi_code"],
+        &adopted,
+        &mut summaries,
+    );
+    assert!(
+        !summaries
+            .iter()
+            .find(|skill| skill.name == "brief")
+            .unwrap()
+            .shared
+    );
+    assert!(
+        summaries
+            .iter()
+            .find(|skill| skill.name == "wenlan-brief")
+            .unwrap()
+            .shared
+    );
+}
+
+#[test]
+fn ux_skill_42_saved_skill_does_not_inherit_an_unrelated_tool_folder() {
+    let home = tempfile::tempdir().unwrap();
+    let mut ship = adopted("ship", false, &["codexcli"], &skill_md("ship", "Personal"));
+    ship.locations.insert(
+        "codexcli".into(),
+        BTreeSet::from([PathBuf::from(".agents/skills/ship")]),
+    );
+    let folder = home.path().join(".agents/skills/ship");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("SKILL.md"), skill_md("ship", "Personal")).unwrap();
+    let adopted = [ship];
+    let held = held_skills(
+        &adopted,
+        vec![(
+            "notes".into(),
+            HeldSkillScope::Every,
+            files(&[("SKILL.md", &skill_md("notes", "Saved"))]),
+        )],
+        HeldRegistrySkills::default(),
+        &BTreeMap::new(),
+    );
+    let mut summaries: Vec<_> = held.iter().map(|skill| skill.summary.clone()).collect();
+    place_on_disk_at(
+        home.path(),
+        None,
+        None,
+        &["codexcli"],
+        &adopted,
+        &mut summaries,
+    );
+    assert!(
+        !summaries
+            .iter()
+            .find(|skill| skill.name == "notes")
+            .unwrap()
+            .shared
+    );
+}
+
+#[test]
+fn ux_skill_42_a_failed_share_receipt_read_does_not_fail_the_skills_list() {
+    let receipts = receipts_or_empty(Err("unreadable receipt".into()));
+    let list = skills_list(Vec::new(), Vec::new(), receipts, &BTreeMap::new());
+    assert!(list.skills.is_empty());
+    assert_eq!(list.shared_count, 0);
+    assert!(list.auto_shared.is_empty());
+}
+
+#[test]
+fn ux_skill_42_one_unreadable_share_receipt_leaves_the_other_undo_receipts() {
+    let receipts = each_receipt(vec!["broken".into(), "solo".into()], |name| {
+        if name == "broken" {
+            return Err("the skill share has no undo source".into());
+        }
+        Ok(HeldSkillsAutoShare {
+            name,
+            tools: vec!["Claude Code".into(), "Codex".into()],
+            only_tool_id: "claudecode".into(),
+            only_tool: "Claude Code".into(),
+            complete: true,
+            reason: None,
+        })
+    });
+    let names: Vec<_> = receipts
+        .iter()
+        .map(|receipt| receipt.name.as_str())
+        .collect();
+    assert_eq!(names, ["solo"]);
+}
+
 fn author_hash(files: &[SkillFile]) -> String {
     let mut sorted: Vec<&SkillFile> = files.iter().collect();
     sorted.sort_by(|a, b| a.path.cmp(&b.path));
@@ -167,6 +558,24 @@ fn held_skills_lists_all_three_stores_deduped_by_name() {
             ("space-reg", HeldSkillStore::Registry),
         ]
     );
+    let home = tempfile::tempdir().unwrap();
+    let mut summaries: Vec<_> = skills.iter().map(|skill| skill.summary.clone()).collect();
+    place_on_disk(
+        home.path(),
+        &["claudecode", "codexcli"],
+        &personal,
+        &mut summaries,
+    );
+    assert!(summaries.iter().filter(|skill| !skill.shared).all(|skill| {
+        skill
+            .reason
+            .as_ref()
+            .is_some_and(|reason| !reason.is_empty())
+    }));
+    assert_eq!(summaries[1].store, HeldSkillStore::Registry);
+    assert!(summaries[1].reason.is_some());
+    assert_eq!(summaries[2].store, HeldSkillStore::Saved);
+    assert!(summaries[2].reason.is_some());
     let both = &skills[0].summary;
     assert_eq!(both.description.as_deref(), Some("Personal"));
     assert_eq!(both.scope, HeldSkillScope::Every);
@@ -189,7 +598,10 @@ fn held_skills_lists_all_three_stores_deduped_by_name() {
 }
 
 #[test]
-fn held_skills_leave_out_a_registry_skill_that_has_not_passed() {
+/// A registry skill that has not passed is listed as the installed skill it
+/// is, as every list (the Skills page too) counts it; no other copy of the
+/// name is, and one whose stored files changed is left out.
+fn held_skills_list_a_registry_skill_that_has_not_passed_as_installed() {
     let root = tempfile::tempdir().unwrap();
     install(root.path(), "warned", &[], Verdict::Warn, Scope::All);
     install(root.path(), "passed", &[], Verdict::Pass, Scope::All);
@@ -223,7 +635,27 @@ fn held_skills_leave_out_a_registry_skill_that_has_not_passed() {
         files(&[("SKILL.md", &skill_md("tampered", "Copy"))]),
     )];
     let skills = held_skills(&personal, saved, registry, &BTreeMap::new());
-    assert_eq!(names(&skills), [("passed", HeldSkillStore::Registry)]);
+    assert_eq!(
+        names(&skills),
+        [
+            ("failed", HeldSkillStore::Registry),
+            ("passed", HeldSkillStore::Registry),
+            ("tampered", HeldSkillStore::Registry),
+            ("warned", HeldSkillStore::Registry),
+        ]
+    );
+    // Each one no tool gets says why, and lists no files to read.
+    for skill in &skills {
+        let row = &skill.summary;
+        let reason = match row.name.as_str() {
+            "passed" => None,
+            "tampered" => Some(UNREADABLE_REASON),
+            _ => Some(CHECK_FAILED_REASON),
+        };
+        assert_eq!(row.reason.as_deref(), reason, "{}", row.name);
+        assert_eq!(row.withheld, reason.is_some(), "{}", row.name);
+        assert_eq!(row.files.is_empty(), reason.is_some(), "{}", row.name);
+    }
 }
 
 #[test]
@@ -610,6 +1042,68 @@ fn held_skills_say_which_managed_tools_hold_each_one_on_disk() {
             ("space-only", None),
         ]
     );
+    assert!(skills[0].shared);
+    assert!(!skills[1].shared, "all enabled tools must receive it");
+    assert!(!skills[2].shared);
+    assert_eq!(
+        skills[2].only_tool_id, None,
+        "Every scope has no keep-only source"
+    );
+    assert_eq!(skills[2].reason.as_deref(), Some(NOT_IN_EVERY_TOOL));
+    assert_eq!(skills[4].only_tool_id.as_deref(), Some("claudecode"));
+    assert_eq!(skills[4].only_tool.as_deref(), Some("Claude Code"));
+    assert_eq!(
+        skills[4].reason.as_deref(),
+        Some("Will be shared to every tool on the next sync.")
+    );
+    assert_eq!(skills[1].reason.as_deref(), Some(NOT_IN_EVERY_TOOL));
+    assert_eq!(skills[3].reason.as_deref(), Some(NOT_IN_ANY_TOOL));
+    // Plain reasons for every surface: no command, no app, no contradiction.
+    for skill in &skills[1..5] {
+        let reason = skill.reason.as_deref().unwrap();
+        assert!(!reason.contains("wenlan "), "{reason}");
+        assert!(!reason.contains("Wenlan app"), "{reason}");
+    }
+    assert_eq!(skills.iter().filter(|skill| skill.shared).count(), 1);
+}
+
+/// A skill the setup holds for two of three tools is not promised to the
+/// third by the next sync: no sync copies it there (B4 of the PR walk).
+#[test]
+fn ux_skill_42_a_skill_held_for_some_tools_says_so_and_promises_no_sync() {
+    use wenlan_core::rulesync_personal::personal_target;
+    let home = tempfile::tempdir().unwrap();
+    let root = |tool: &str| personal_target(tool).unwrap().skills.destination;
+    let mut partial = adopted("partial", false, &["claudecode", "codexcli"], "Body.\n");
+    for tool in ["claudecode", "codexcli"] {
+        let folder = Path::new(root(tool)).join("partial");
+        std::fs::create_dir_all(home.path().join(&folder)).unwrap();
+        std::fs::write(home.path().join(&folder).join("SKILL.md"), "Body.\n").unwrap();
+        partial
+            .locations
+            .insert(tool.into(), BTreeSet::from([folder]));
+    }
+    let mut skills = vec![
+        one_skill(
+            "partial".into(),
+            HeldSkillStore::Personal,
+            HeldSkillScope::Tools {
+                tools: vec!["claudecode".into(), "codexcli".into()],
+            },
+            files(&[("SKILL.md", "Body.\n")]),
+            None,
+        )
+        .unwrap()
+        .summary,
+    ];
+    place_on_disk(
+        home.path(),
+        &["claudecode", "codexcli", "cursor"],
+        &[partial],
+        &mut skills,
+    );
+    assert!(!skills[0].shared);
+    assert_eq!(skills[0].reason.as_deref(), Some(IN_SOME_TOOLS_ONLY));
 }
 
 #[test]
@@ -652,4 +1146,721 @@ fn held_skills_in_a_large_library_list_every_name_once() {
     // 300 characters and the mark that says it was cut, on a character edge.
     assert_eq!(description.chars().count(), 301);
     assert!(description.ends_with('…'), "{description}");
+}
+
+#[test]
+fn ux_skill_42_wenlan_plugin_and_muse_bundle_copy_are_one_shared_skill_row() {
+    let home = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(home.path().join(".claude")).unwrap();
+    std::fs::write(
+        home.path().join(".claude/settings.json"),
+        r#"{"enabledPlugins":{"wenlan@7xuanlu-wenlan":true}}"#,
+    )
+    .unwrap();
+    let codex_home = home.path().join(".codex");
+    std::fs::create_dir_all(&codex_home).unwrap();
+    std::fs::write(
+        codex_home.join("config.toml"),
+        "[plugins.\"wenlan@7xuanlu-wenlan\"]\nenabled = true\n",
+    )
+    .unwrap();
+    let muse_skill = home.path().join(".config/muse/skills/wenlan-brief");
+    std::fs::create_dir_all(&muse_skill).unwrap();
+    std::fs::write(
+        muse_skill.join("SKILL.md"),
+        skill_md("wenlan-brief", "Give a short project brief."),
+    )
+    .unwrap();
+    std::fs::write(muse_skill.join(".wenlan-managed"), "012f2b943a2b2c0c").unwrap();
+
+    let mut muse_copy = adopted(
+        "wenlan-brief",
+        false,
+        &["musecode"],
+        &skill_md("wenlan-brief", "Give a short project brief."),
+    );
+    muse_copy.files.insert(
+        PathBuf::from(".wenlan-managed"),
+        b"012f2b943a2b2c0c".to_vec(),
+    );
+    let personal = vec![muse_copy];
+    let mut held = held_skills(
+        &personal,
+        Vec::new(),
+        HeldRegistrySkills {
+            ready: Vec::new(),
+            withheld: BTreeSet::new(),
+            unchecked: Vec::new(),
+            unreadable: Vec::new(),
+        },
+        &BTreeMap::new(),
+    );
+    add_observed_wenlan_skills(
+        home.path(),
+        None,
+        None,
+        &["claudecode", "codexcli", "musecode"],
+        &mut held,
+    );
+    assert_eq!(held.len(), 6);
+    assert_eq!(
+        held.iter()
+            .filter(|skill| skill.summary.name == "brief")
+            .count(),
+        1,
+        "the Muse copy and plugin delivery make one canonical brief row"
+    );
+    assert!(held.iter().any(|skill| {
+        skill.summary.name == "brief" && skill.summary.store == HeldSkillStore::Personal
+    }));
+
+    let mut summaries: Vec<_> = held.iter().map(|skill| skill.summary.clone()).collect();
+    // Held for one tool though every tool has it (as deliver-work was on a
+    // walk): in every tool means kept for every tool, so the two agree.
+    summaries[0].scope = HeldSkillScope::Tools {
+        tools: vec!["claudecode".into()],
+    };
+    let tools = place_on_disk(
+        home.path(),
+        &["claudecode", "codexcli", "musecode"],
+        &personal,
+        &mut summaries,
+    );
+    assert_eq!(tools, ["claudecode", "codexcli", "musecode"]);
+    assert_eq!(summaries.len(), 6);
+    assert_eq!(summaries[0].scope, HeldSkillScope::Every);
+    assert_eq!(
+        summaries[0]
+            .delivered
+            .as_deref()
+            .unwrap()
+            .iter()
+            .map(String::as_str)
+            .collect::<Vec<_>>(),
+        ["claudecode", "codexcli", "musecode"]
+    );
+    assert!(summaries[0].shared);
+    assert_eq!(summaries.iter().filter(|summary| summary.shared).count(), 1);
+
+    let mut no_claude_plugin = summaries.clone();
+    std::fs::write(
+        home.path().join(".claude/settings.json"),
+        r#"{"enabledPlugins":{"other@marketplace":true}}"#,
+    )
+    .unwrap();
+    place_on_disk(
+        home.path(),
+        &["claudecode", "codexcli", "musecode"],
+        &personal,
+        &mut no_claude_plugin,
+    );
+    assert!(!no_claude_plugin[0].shared);
+    assert_eq!(
+        no_claude_plugin[0]
+            .delivered
+            .as_deref()
+            .unwrap()
+            .iter()
+            .map(String::as_str)
+            .collect::<Vec<_>>(),
+        ["codexcli", "musecode"]
+    );
+}
+
+#[test]
+fn ux_skill_42_plugin_only_wenlan_skills_are_listed_and_counted_once_when_enabled() {
+    let home = tempfile::tempdir().unwrap();
+    let codex_home = home.path().join(".codex");
+    std::fs::create_dir_all(&codex_home).unwrap();
+    let managed = ["claudecode", "codexcli"];
+    let mut held = Vec::new();
+
+    add_observed_wenlan_skills(home.path(), Some(&codex_home), None, &managed, &mut held);
+    assert!(held.is_empty(), "unknown plugin state does not create rows");
+
+    std::fs::create_dir_all(home.path().join(".claude")).unwrap();
+    std::fs::write(
+        home.path().join(".claude/settings.json"),
+        r#"{"enabledPlugins":{"wenlan@7xuanlu-wenlan":true}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        codex_home.join("config.toml"),
+        "[plugins.\"wenlan@7xuanlu-wenlan\"]\nenabled = true\n",
+    )
+    .unwrap();
+
+    add_observed_wenlan_skills(home.path(), Some(&codex_home), None, &managed, &mut held);
+    assert_eq!(
+        held.iter()
+            .map(|skill| skill.summary.name.as_str())
+            .collect::<Vec<_>>(),
+        [
+            "brief",
+            "capture",
+            "handoff",
+            "how-i-work",
+            "recall",
+            "wenlan"
+        ]
+    );
+    assert!(held
+        .iter()
+        .all(|skill| skill.summary.store == HeldSkillStore::Builtin));
+
+    let mut summaries: Vec<_> = held.iter().map(|skill| skill.summary.clone()).collect();
+    let tools = place_on_disk_at(
+        home.path(),
+        Some(&codex_home),
+        None,
+        &managed,
+        &[],
+        &mut summaries,
+    );
+    assert_eq!(tools, managed);
+    assert_eq!(summaries.iter().filter(|skill| skill.shared).count(), 6);
+    assert!(read_one(&held, "brief", None)
+        .unwrap()
+        .text
+        .contains("Read the current Space-owned project Brief"));
+    let list = skills_list(held.clone(), tools, Vec::new(), &BTreeMap::new());
+    for summary in &list.skills {
+        let read = read_one(&held, &summary.name, None).unwrap();
+        assert_eq!(read.name, summary.name);
+        assert_eq!(read.version, summary.version);
+    }
+}
+
+#[test]
+fn ux_skill_42_wenlan_owned_skill_list_matches_the_plugin_contract_shared_surface() {
+    let contract: serde_json::Value =
+        serde_json::from_str(include_str!("../../../../plugin-contract.json")).unwrap();
+    let names: Vec<_> = contract["skills"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|skill| skill["status"] == "shared_now")
+        .map(|skill| skill["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, WENLAN_OWN_SKILLS);
+}
+
+#[test]
+fn ux_skill_42_kimi_code_and_desktop_bundle_copies_share_the_owned_skill_rows() {
+    let home = tempfile::tempdir().unwrap();
+    let config = tempfile::tempdir().unwrap();
+    let managed = ["kimi_code", "kimi_desktop"];
+    for name in WENLAN_OWN_SKILLS {
+        let copy = wenlan_bundle_copy_name(name).unwrap();
+        for root in [
+            home.path().join(".agents/skills"),
+            config
+                .path()
+                .join("kimi-desktop/daimon-share/daimon/skills"),
+        ] {
+            let folder = root.join(&copy);
+            std::fs::create_dir_all(&folder).unwrap();
+            std::fs::write(folder.join("SKILL.md"), skill_md(&copy, "Wenlan skill")).unwrap();
+            std::fs::write(folder.join(".wenlan-managed"), "test-version").unwrap();
+        }
+    }
+
+    let mut held = Vec::new();
+    add_observed_wenlan_skills(home.path(), None, Some(config.path()), &managed, &mut held);
+    assert_eq!(held.len(), 6);
+    assert!(held
+        .iter()
+        .all(|skill| skill.summary.store == HeldSkillStore::Builtin));
+    assert!(read_one(&held, "brief", None).is_ok());
+
+    let mut summaries: Vec<_> = held.iter().map(|skill| skill.summary.clone()).collect();
+    let tools = place_on_disk_at(
+        home.path(),
+        None,
+        Some(config.path()),
+        &managed,
+        &[],
+        &mut summaries,
+    );
+    assert_eq!(tools, managed);
+    assert!(summaries.iter().all(|skill| skill.shared));
+    assert!(summaries.iter().all(|skill| {
+        skill.delivered.as_deref().is_some_and(|delivered| {
+            delivered.iter().map(String::as_str).collect::<Vec<_>>() == managed
+        })
+    }));
+}
+
+#[test]
+fn ux_skill_42_kimi_unmarked_copy_does_not_count_as_delivered() {
+    let home = tempfile::tempdir().unwrap();
+    let root = home.path().join(".agents/skills");
+    for (name, copy) in [("wenlan", "wenlan"), ("brief", "wenlan-brief")] {
+        let folder = root.join(copy);
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("SKILL.md"), skill_md(name, "Wenlan skill")).unwrap();
+        std::fs::write(folder.join(".wenlan-managed"), "test-version").unwrap();
+    }
+    let managed = managed_targets(home.path(), None, std::iter::empty());
+    assert_eq!(managed, ["kimi_code"]);
+    let mut held = Vec::new();
+    add_observed_wenlan_skills(home.path(), None, None, &managed, &mut held);
+    let mut summaries: Vec<_> = held.iter().map(|skill| skill.summary.clone()).collect();
+    std::fs::remove_file(root.join("wenlan-brief/.wenlan-managed")).unwrap();
+    place_on_disk_at(home.path(), None, None, &managed, &[], &mut summaries);
+    let brief = summaries
+        .iter()
+        .find(|skill| skill.name == "brief")
+        .unwrap();
+    assert!(!brief.shared, "an unmarked copy is not Wenlan delivery");
+    // The tile says how Wenlan's own skill reaches a tool, not a sync.
+    assert_eq!(
+        brief.reason.as_deref(),
+        Some(super::super::share::WENLAN_OWN_SKILL_REASON)
+    );
+    let mut fresh = Vec::new();
+    add_observed_wenlan_skills(home.path(), None, None, &managed, &mut fresh);
+    assert!(fresh.iter().all(|skill| skill.summary.name != "brief"));
+}
+
+#[test]
+fn ux_skill_42_kimi_installed_copies_contribute_to_the_skills_list_shared_count() {
+    let home = tempfile::tempdir().unwrap();
+    let config = tempfile::tempdir().unwrap();
+    let managed = managed_targets(home.path(), Some(config.path()), std::iter::empty());
+    assert!(managed.is_empty());
+
+    let roots = [
+        home.path().join(".agents/skills"),
+        config
+            .path()
+            .join("kimi-desktop/daimon-share/daimon/skills"),
+    ];
+    for root in &roots {
+        for name in WENLAN_OWN_SKILLS {
+            let folder = root.join(wenlan_bundle_copy_name(name).unwrap());
+            std::fs::create_dir_all(&folder).unwrap();
+            std::fs::write(folder.join("SKILL.md"), skill_md(name, "Wenlan skill")).unwrap();
+            std::fs::write(folder.join(".wenlan-managed"), "test-version").unwrap();
+        }
+    }
+    let managed = managed_targets(home.path(), Some(config.path()), std::iter::empty());
+    assert_eq!(managed, ["kimi_code", "kimi_desktop"]);
+
+    let mut held = Vec::new();
+    add_observed_wenlan_skills(home.path(), None, Some(config.path()), &managed, &mut held);
+    let mut summaries: Vec<_> = held.iter().map(|skill| skill.summary.clone()).collect();
+    let tools = place_on_disk_at(
+        home.path(),
+        None,
+        Some(config.path()),
+        &managed,
+        &[],
+        &mut summaries,
+    );
+    for (skill, summary) in held.iter_mut().zip(summaries) {
+        skill.summary = summary;
+    }
+    let list = skills_list(held, tools, Vec::new(), &BTreeMap::new());
+    assert_eq!(list.shared_count, 6);
+    assert_eq!(list.tools, ["kimi_code", "kimi_desktop"]);
+    assert_eq!(serde_json::to_value(list).unwrap()["sharedCount"], 6);
+}
+
+#[test]
+fn ux_skill_42_kimi_bundle_does_not_reduce_user_skill_delivery() {
+    let home = tempfile::tempdir().unwrap();
+    let folder = home.path().join(".claude/skills/custom");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("SKILL.md"), skill_md("custom", "Custom")).unwrap();
+    let kimi = home.path().join(".agents/skills/wenlan");
+    std::fs::create_dir_all(&kimi).unwrap();
+    std::fs::write(kimi.join("SKILL.md"), skill_md("wenlan", "Wenlan")).unwrap();
+    std::fs::write(kimi.join(".wenlan-managed"), "test-version").unwrap();
+    let managed = managed_targets(home.path(), None, ["claudecode"].into_iter());
+    let mut held = held_skills(
+        &[adopted(
+            "custom",
+            true,
+            &["claudecode"],
+            &skill_md("custom", "Custom"),
+        )],
+        Vec::new(),
+        HeldRegistrySkills::default(),
+        &BTreeMap::new(),
+    );
+    let mut summaries: Vec<_> = held.drain(..).map(|skill| skill.summary).collect();
+    place_on_disk_at(home.path(), None, None, &managed, &[], &mut summaries);
+    assert!(summaries[0].shared);
+}
+
+/// "Your skills" are the held ones and the ones a tool has that Wenlan does
+/// not hold yet, each once by name: a name two tools have counts once, and a
+/// held name is not listed again.
+#[test]
+fn ux_skill_12_not_held_skills_are_each_name_once() {
+    let held = held_skills(
+        &[adopted(
+            "own",
+            true,
+            &["claudecode"],
+            &skill_md("own", "Mine"),
+        )],
+        Vec::new(),
+        Default::default(),
+        &BTreeMap::new(),
+    );
+    let summaries: Vec<_> = held.iter().map(|skill| skill.summary.clone()).collect();
+    let local =
+        |name: &str, tool: &str, too_large: bool| wenlan_types::skill_registry::LocalSkill {
+            name: name.into(),
+            path: format!("/home/x/.{tool}/skills/{name}"),
+            description: None,
+            tool: Some(tool.into()),
+            too_large,
+        };
+    let not = not_held(
+        &summaries,
+        vec![
+            local("own", "codexcli", false),
+            local("last30days", "claudecode", true),
+            local("eli5", "claudecode", false),
+            local("eli5", "codexcli", false),
+            local("remotion-best-practices", "codexcli", true),
+            local("remotion-best-practices", "claudecode", false),
+        ],
+    );
+    let names: Vec<_> = not.iter().map(|skill| skill.name.as_str()).collect();
+    assert_eq!(names, ["eli5", "last30days", "remotion-best-practices"]);
+    assert!(not[1].too_large);
+    assert_eq!(not[1].too_large_in, ["claudecode"]);
+    // A skill two tools have names both, not only the first one found.
+    assert_eq!(not[0].tools, ["claudecode", "codexcli"]);
+    assert!(!not[0].too_large);
+    // Too large if any copy is, and which one.
+    assert!(not[2].too_large);
+    assert_eq!(not[2].tools, ["codexcli", "claudecode"]);
+    assert_eq!(not[2].too_large_in, ["codexcli"]);
+}
+
+/// For a team share, the copy every tool holds wins over another copy of
+/// the same name listed first, and its files are the ones shared.
+#[test]
+fn held_for_a_team_share_prefers_the_copy_every_tool_holds() {
+    let other = adopted("glossary", false, &["codexcli"], "Old text.\n");
+    let claude = adopted("glossary", false, &["claudecode"], "Current text.\n");
+    let gemini = adopted("glossary", false, &["geminicli"], "Current text.\n");
+    let personal = [other, claude, gemini];
+    let team = ForTeam {
+        every: PERSONAL_TARGETS
+            .iter()
+            .filter(|target| ["claudecode", "geminicli"].contains(&target.id))
+            .collect(),
+        on_disk: &|_| None,
+    };
+    let (held, _) = held_and_key_like(
+        &personal,
+        Vec::new(),
+        HeldRegistrySkills::default(),
+        &BTreeMap::new(),
+        Some(&team),
+    );
+    assert_eq!(held[0].summary.scope, HeldSkillScope::Every);
+    assert_eq!(held[0].bytes["SKILL.md"], b"Current text.\n");
+    // A person's own list keeps naming the tools of the first copy.
+    let listed = held_skills(
+        &personal,
+        Vec::new(),
+        HeldRegistrySkills::default(),
+        &BTreeMap::new(),
+    );
+    assert_eq!(
+        listed[0].summary.scope,
+        HeldSkillScope::Tools {
+            tools: vec!["codexcli".into()]
+        }
+    );
+}
+
+/// For a team share a saved copy is read first, and an adopted copy of the
+/// same name that holds a key still keeps the name out.
+#[test]
+fn held_for_a_team_share_reads_the_saved_copy_and_still_blocks_a_key() {
+    let team = ForTeam {
+        every: PERSONAL_TARGETS
+            .iter()
+            .filter(|target| target.id == "claudecode")
+            .collect(),
+        on_disk: &|_| None,
+    };
+    let saved = |name: &str, text: &str| {
+        (
+            name.to_string(),
+            HeldSkillScope::Every,
+            files(&[("SKILL.md", text)]),
+        )
+    };
+    let personal = [
+        adopted("ship", true, &["claudecode"], "Adopted text.\n"),
+        adopted("keyed", false, &["claudecode"], KEY_SHAPED),
+    ];
+    let (held, key_like) = held_and_key_like(
+        &personal,
+        vec![saved("ship", "Saved text.\n"), saved("keyed", "Clean.\n")],
+        HeldRegistrySkills::default(),
+        &BTreeMap::new(),
+        Some(&team),
+    );
+    assert_eq!(names(&held), [("ship", HeldSkillStore::Saved)]);
+    assert_eq!(held[0].bytes["SKILL.md"], b"Saved text.\n");
+    assert_eq!(key_like, BTreeSet::from(["keyed".to_string()]));
+}
+
+/// A key in any adopted copy of a name keeps it out of a team share, even
+/// when another, clean copy every tool holds is the one read; and a tool
+/// folder's copy that holds a key never makes a skill count as in every
+/// tool, while a `.DS_Store` beside an equal copy does not make it differ.
+#[test]
+fn held_for_a_team_share_blocks_a_key_in_any_copy_and_ignores_tool_state() {
+    let keyed = adopted("glossary", false, &["codexcli"], KEY_SHAPED);
+    let claude = adopted("glossary", false, &["claudecode"], "Current text.\n");
+    let gemini = adopted("glossary", false, &["geminicli"], "Current text.\n");
+    let every = || {
+        PERSONAL_TARGETS
+            .iter()
+            .filter(|target| ["claudecode", "geminicli"].contains(&target.id))
+            .collect()
+    };
+    let team = ForTeam {
+        every: every(),
+        on_disk: &|_| None,
+    };
+    let (held, key_like) = held_and_key_like(
+        &[keyed, claude.clone(), gemini],
+        Vec::new(),
+        HeldRegistrySkills::default(),
+        &BTreeMap::new(),
+        Some(&team),
+    );
+    assert!(held.is_empty(), "{:?}", names(&held));
+    assert_eq!(key_like, BTreeSet::from(["glossary".to_string()]));
+
+    let gemini_folder = |extra: &'static [(&'static str, &'static str)]| {
+        move |folder: &Path| {
+            folder.starts_with(".gemini").then(|| {
+                let mut copy = files(&[("SKILL.md", "Current text.\n")]);
+                copy.extend(files(extra));
+                copy
+            })
+        }
+    };
+    let read = |on_disk: &dyn Fn(&Path) -> Option<SkillFiles>| {
+        let team = ForTeam {
+            every: every(),
+            on_disk,
+        };
+        held_and_key_like(
+            std::slice::from_ref(&claude),
+            Vec::new(),
+            HeldRegistrySkills::default(),
+            &BTreeMap::new(),
+            Some(&team),
+        )
+        .0[0]
+            .summary
+            .scope
+            .clone()
+    };
+    assert_eq!(
+        read(&gemini_folder(&[(".DS_Store", "finder state")])),
+        HeldSkillScope::Every
+    );
+    assert_eq!(
+        read(&gemini_folder(&[("notes.env", KEY_SHAPED)])),
+        HeldSkillScope::Tools {
+            tools: vec!["claudecode".into()]
+        }
+    );
+}
+
+/// Copies whose front matter differs only in how it is written are the same
+/// skill; a setting with another value, text or not, is not.
+#[test]
+fn same_skill_reads_every_front_matter_setting() {
+    let md = |front: &str| files(&[("SKILL.md", &format!("---\n{front}---\nBody.\n"))]);
+    let plain = md("name: x\ndescription: Do it\ndisable-model-invocation: true\n");
+    assert!(same_skill(
+        &plain,
+        &md("name: x\ndescription: \"Do it\"\ndisable-model-invocation: true\n")
+    ));
+    assert!(!same_skill(
+        &plain,
+        &md("name: x\ndescription: Do it\ndisable-model-invocation: false\n")
+    ));
+    assert!(!same_skill(
+        &md("name: x\nmetadata:\n  a:\n    b: 1\n"),
+        &md("name: x\nmetadata:\n  a:\n  b: 1\n")
+    ));
+    assert!(!same_skill(
+        &md("name: x\ndescription: Do it\nallowed-tools:\n  - Read\n"),
+        &md("name: x\ndescription: Do it\nallowed-tools:\n  - Bash\n")
+    ));
+}
+
+/// One list for every reader (UX-SKILL-12): the held skills, an installed
+/// skill whose check said "warn" among them, then each skill a tool's folder
+/// has that Wenlan does not hold, a too-large one too; each name once.
+#[test]
+fn ux_skill_12_the_list_names_held_installed_and_not_held_skills_once() {
+    let root = tempfile::tempdir().unwrap();
+    install(root.path(), "eli5", &[], Verdict::Warn, Scope::All);
+    let registry = held_ready_skills(root.path()).unwrap();
+    let personal = vec![adopted(
+        "cite",
+        true,
+        &["claudecode"],
+        &skill_md("cite", "Held"),
+    )];
+    let skills = held_skills(&personal, Vec::new(), registry, &BTreeMap::new());
+    let summaries: Vec<_> = skills.iter().map(|skill| skill.summary.clone()).collect();
+    let local =
+        |name: &str, tool: &str, too_large: bool| wenlan_types::skill_registry::LocalSkill {
+            name: name.into(),
+            path: format!("/home/{tool}/{name}"),
+            description: None,
+            tool: Some(tool.into()),
+            too_large,
+        };
+    let scanned = vec![
+        local("cite", "claudecode", false),
+        local("eli5", "claudecode", false),
+        local("huge", "claudecode", true),
+        local("huge", "codexcli", true),
+    ];
+    let not_held = not_held(&summaries, scanned);
+    let mut listed: Vec<&str> = summaries.iter().map(|skill| skill.name.as_str()).collect();
+    listed.extend(not_held.iter().map(|skill| skill.name.as_str()));
+    assert_eq!(listed, ["cite", "eli5", "huge"]);
+    assert!(not_held[0].too_large);
+}
+
+/// An installed skill whose safety check said "warn" is listed once by
+/// name, in no tool and with why, so every list counts it; but its text is
+/// never read and a team share never sees it.
+#[test]
+fn ux_skill_12_a_skill_whose_check_did_not_pass_is_named_but_never_read_or_shared() {
+    let f = crate::rulesync_routes::tests::Fixture::new();
+    f.adopt_from_plan();
+    let root = tempfile::tempdir().unwrap();
+    install(root.path(), "eli5", &[], Verdict::Warn, Scope::All);
+    let skills = held_skills(
+        &[],
+        Vec::new(),
+        held_ready_skills(root.path()).unwrap(),
+        &BTreeMap::new(),
+    );
+    let rows: Vec<_> = skills.iter().filter(|s| s.summary.name == "eli5").collect();
+    assert_eq!(rows.len(), 1);
+    let row = &rows[0].summary;
+    assert!(row.withheld);
+    assert!(!row.shared);
+    assert!(row.files.is_empty());
+    assert_eq!(row.scope, HeldSkillScope::Tools { tools: Vec::new() });
+    assert_eq!(row.reason.as_deref(), Some(CHECK_FAILED_REASON));
+    let refused = read_one(&skills, "eli5", None).unwrap_err();
+    assert!(refused.starts_with("held_skill_withheld:"), "{refused}");
+    assert!(!refused.contains("Body of eli5"), "{refused}");
+    // The reasons a tile states after the disk is read leave it as it is.
+    let mut summaries = vec![row.clone()];
+    let manifest = f.setup.load().unwrap().unwrap();
+    stated_reasons(&f.setup.home, &f.setup.data, &manifest, &mut summaries);
+    assert_eq!(summaries[0].reason.as_deref(), Some(CHECK_FAILED_REASON));
+    // A team share does not see it.
+    let team = held_for_team_in(&f.setup, root.path()).unwrap();
+    assert!(!team.skills.contains_key("eli5"));
+}
+
+/// UX-SKILL-12 on a real-shape setup: a skill a tool holds that is too large
+/// for Wenlan to take in is not held, and the list route names it once,
+/// too large, beside the held ones: the CLI, the AI tools and the page read
+/// the same names.
+#[test]
+fn ux_skill_12_a_too_large_skill_a_tool_holds_is_listed_once_as_not_held() {
+    let f = crate::rulesync_routes::tests::Fixture::new();
+    for folder in [".claude/skills/cite", ".claude/skills/huge/data"] {
+        std::fs::create_dir_all(f.setup.home.join(folder)).unwrap();
+    }
+    f.write(".claude/skills/cite/SKILL.md", &skill_md("cite", "Cite"));
+    f.write(".claude/skills/huge/SKILL.md", &skill_md("huge", "Huge"));
+    // Over what the setup brings in (2048 entries), so it is not held.
+    for index in 0..2100 {
+        f.write(&format!(".claude/skills/huge/data/{index}.txt"), "x");
+    }
+    f.adopt_from_plan();
+    let registry = tempfile::tempdir().unwrap();
+    let (held, _, _) = gather_in(&f.setup, registry.path(), true, false).unwrap();
+    let summaries: Vec<_> = held.into_iter().map(|skill| skill.summary).collect();
+    let scanned =
+        crate::rulesync_registry::scan_sources(registry.path(), &f.setup.home, &BTreeSet::new());
+    let not_held = not_held(&summaries, scanned_not_in_setup(&f.setup, scanned));
+    let mut names: Vec<&str> = summaries.iter().map(|skill| skill.name.as_str()).collect();
+    names.extend(not_held.iter().map(|skill| skill.name.as_str()));
+    names.retain(|name| ["cite", "huge"].contains(name));
+    assert_eq!(names, ["cite", "huge"], "{summaries:?} {not_held:?}");
+    let huge = not_held
+        .iter()
+        .find(|skill| skill.name == "huge")
+        .expect("the too-large skill is listed as not held");
+    assert!(huge.too_large, "{huge:?}");
+}
+
+/// The scan as the Skills page and the list route read it: what the setup
+/// holds is left out.
+fn scanned_not_in_setup(
+    setup: &Setup,
+    mut scanned: Vec<wenlan_types::skill_registry::LocalSkill>,
+) -> Vec<wenlan_types::skill_registry::LocalSkill> {
+    let held = crate::rulesync_routes::personal_skill_names_in(setup);
+    scanned.retain(|skill| !held.contains(&skill.name));
+    scanned
+}
+
+/// UX-SKILL-12: a skill added to one tool later that is over the take-in
+/// size limit by bytes (one file over 1 MiB) is not held, and the list route
+/// names it once as not held and too large, from the same scan the Skills
+/// page reads, so the CLI, the AI tools and the page list the same names.
+#[test]
+fn ux_skill_12_a_skill_too_large_by_bytes_is_listed_once_as_not_held() {
+    let f = crate::rulesync_routes::tests::Fixture::new();
+    for folder in [".claude/skills/cite", ".codex"] {
+        std::fs::create_dir_all(f.setup.home.join(folder)).unwrap();
+    }
+    f.write(".claude/skills/cite/SKILL.md", &skill_md("cite", "Cite"));
+    f.adopt_from_plan();
+    f.sync_with("");
+    std::fs::create_dir_all(f.setup.home.join(".claude/skills/big")).unwrap();
+    f.write(".claude/skills/big/SKILL.md", &skill_md("big", "Big"));
+    f.write(".claude/skills/big/blob.txt", &"x".repeat(1024 * 1024 + 1));
+    for _ in 0..2 {
+        assert!(f.sync_with("").blocked.is_empty());
+    }
+    let registry = tempfile::tempdir().unwrap();
+    let (held, _, _) = gather_in(&f.setup, registry.path(), true, false).unwrap();
+    let summaries: Vec<_> = held.into_iter().map(|skill| skill.summary).collect();
+    let scanned =
+        crate::rulesync_registry::scan_sources(registry.path(), &f.setup.home, &BTreeSet::new());
+    // What the Skills page lists beside the held skills.
+    let page: Vec<String> = scanned_not_in_setup(&f.setup, scanned.clone())
+        .into_iter()
+        .filter(|skill| !summaries.iter().any(|held| held.name == skill.name))
+        .map(|skill| skill.name)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let not_held = not_held(&summaries, scanned_not_in_setup(&f.setup, scanned));
+    let listed: Vec<String> = not_held.iter().map(|skill| skill.name.clone()).collect();
+    assert_eq!(listed, ["big"], "{summaries:?}");
+    assert_eq!(listed, page);
+    assert!(not_held[0].too_large && not_held[0].too_large_in == ["claudecode"]);
+    assert!(!summaries.iter().any(|skill| skill.name == "big"));
 }

@@ -1246,14 +1246,19 @@ cmd_previews() {
 # own so it outlives the watcher's run. WENLAN_DEV_NIGHTLY_HOUR (for tests)
 # replaces the clock's hour.
 cmd_nightly() {
-  local hour day out bin embed build sha f
+  local hour day out bin embed build sha f tries _
   [[ -f $DEV_ROOT/product-check.off ]] && return 0
   hour="${WENLAN_DEV_NIGHTLY_HOUR:-$(date +%H)}"
   hour=$((10#$hour))
   ((hour >= 2 && hour < 5)) || return 0
   day=$(date +%Y-%m-%d)
   out="$DEV_ROOT/product-check/$day"
-  [[ -e $out ]] && return 0
+  # Done for tonight once a check has really started (it writes `started` itself,
+  # in its own session). A start that died with the watcher's run is tried
+  # again on the next round, three times at most.
+  [[ -e $out/started ]] && return 0
+  tries=$(cat "$out/tries" 2>/dev/null || echo 0)
+  ((tries < 3)) || return 0
   bin="$BUILDS/current"
   [[ -x $bin/wenlan-server && -f $SRC/scripts/product-check.sh ]] || { say "nightly: no main build or check script yet"; return 0; }
   # The commit of the build being checked: the source tree may already be on a
@@ -1263,6 +1268,7 @@ cmd_nightly() {
   [[ -n $sha ]] || { say "nightly: cannot tell which commit $build is"; return 0; }
   embed="$DATA_ROOT/memorydb/fastembed_cache"
   mkdir -p "$out/check/scripts"
+  echo $((tries + 1)) >"$out/tries"
   # The check runs from its own copy of main's scripts, so the watcher's next
   # checkout can't change them halfway through the night.
   # They come from the built commit itself, not from the working tree.
@@ -1273,13 +1279,23 @@ cmd_nightly() {
     fi
   done
   say "nightly: product check started ($out)"
+  # In a session of its own, so it outlives the watcher's run; launchd ends the
+  # run's whole process group when it exits. The child writes `started` only
+  # once it is in its new session, and the watcher waits for that before it
+  # exits (it once exited first, and the check died with it).
   nohup /usr/bin/python3 -c 'import os, sys
 try:
     os.setsid()
 except OSError:
     pass
-os.execv(sys.argv[1], sys.argv[1:])' /bin/bash "$out/check/scripts/product-check.sh" --fresh --your-setup \
+open(sys.argv[1], "w").close()
+os.execv(sys.argv[2], sys.argv[2:])' "$out/started" /bin/bash "$out/check/scripts/product-check.sh" --fresh --your-setup \
     --bin "$bin" --out "$out" --embed-cache "$embed" --publish --sha "$sha" >"$out/nightly.log" 2>&1 &
+  for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+    [[ -e $out/started ]] && break
+    /bin/sleep 0.5
+  done
+  [[ -e $out/started ]] || say "nightly: the product check did not start; trying again next round"
   # Old nights past two weeks are removed; the Wenlan page keeps the latest.
   find "$DEV_ROOT/product-check" -mindepth 1 -maxdepth 1 -type d -mtime +14 -exec rm -rf {} + 2>/dev/null || true
 }

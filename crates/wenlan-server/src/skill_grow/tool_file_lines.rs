@@ -1,8 +1,9 @@
 //! What Wenlan itself writes into a tool's own rule file, besides the rules
 //! the person keeps in shared rules: the general tool rules until the page
-//! rules move, the part of rules for one project (UX-SKILL-38) always, and
-//! last the team part: the Everywhere rules of each team this person is on
-//! and keeps on here (UX-RULE-SHARE-3).
+//! rules move, the part of rules for one project (UX-SKILL-38) always, the
+//! pointer to remembered facts (UX-MEM-8) always, and last the team part:
+//! the Everywhere rules of each team this person is on and keeps on here
+//! (UX-RULE-SHARE-3).
 //!
 //! Every writer of a tool file and every plan or signature over one takes a
 //! [`ToolFileLines`]. Its lines are private and only built here from the
@@ -79,6 +80,7 @@ impl ToolFileLines {
             skill_grow::tool_rules(general)
         };
         lines.extend(space_part.map(skill_grow::space_part_entry));
+        lines.push(skill_grow::memory_pointer_entry());
         lines.extend(team_part.map(skill_grow::team_part_entry));
         Self(lines)
     }
@@ -91,14 +93,17 @@ impl ToolFileLines {
     }
 
     /// The lines a tool file still gets once the page rules have moved:
-    /// only the part of rules for one project and the team part, which are
-    /// no page rules.
+    /// only the part of rules for one project, the pointer to remembered
+    /// facts and the team part, which are no page rules.
     pub(crate) fn after_move(&self) -> Self {
         let (_, part) = skill_grow::split_space_part(&self.0);
+        let pointer =
+            skill_grow::memory_pointer(&self.0).map(|_| skill_grow::memory_pointer_entry());
         let team = skill_grow::team_part(&self.0);
         Self(
             part.map(skill_grow::space_part_entry)
                 .into_iter()
+                .chain(pointer)
                 .chain(team.map(skill_grow::team_part_entry))
                 .collect(),
         )
@@ -216,7 +221,7 @@ mod drift_guard {
     fn ux_skill_38_empty_lines_only_at_checked_sites() {
         const ALLOWED: &[(&str, &str, usize)] = &[
             ("rulesync_routes.rs", "nothing_generated()", 5),
-            ("rulesync_routes.rs", "AUTHORED_ONLY", 5),
+            ("rulesync_routes.rs", "AUTHORED_ONLY", 6),
             ("personal_rules.rs", "AUTHORED_ONLY", 3),
             ("skill_grow.rs", "AUTHORED_ONLY", 1),
             ("web_suggestions.rs", "nothing_generated()", 1),

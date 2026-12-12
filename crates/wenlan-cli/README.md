@@ -747,6 +747,18 @@ Options:
 - `--dry-run`: Preview the changes, or list the installed files while offline.
 - `--confirm <CONFIRM>`: Confirm the plan shown to the person.
 
+#### `wenlan rules undo-bring-in`
+
+Undo the rules moved by Bring in, while that Undo is still available.
+
+```text
+wenlan rules undo-bring-in [OPTIONS] <ID>
+```
+
+Arguments:
+
+- `<ID>`: The Undo id printed after Bring in.
+
 #### `wenlan rules share`
 
 Share your rule lines, skills, commands, subagents, MCP servers and hooks with every managed tool that supports them.
@@ -796,7 +808,7 @@ Options:
 
 #### `wenlan rules use-shared-again`
 
-Use the shared rules again in one tool that keeps its own version. Only that tool's rule file changes; you type yes when asked.
+Use the shared rules again in one tool that keeps its own version. Only that tool's rule file changes; you type y when asked.
 
 ```text
 wenlan rules use-shared-again [OPTIONS] <TOOL>
@@ -1189,6 +1201,19 @@ Arguments:
 
 - `<MEMBER>`: The member's name, or their id from `wenlan team status --format json`.
 
+#### `wenlan team role`
+
+Make a member an admin of the team, or an ordinary member again, after you type yes. An admin accepts offered changes to the team's rules and locks safety or permission rules, from their own computer.
+
+```text
+wenlan team role [OPTIONS] <MEMBER> <ROLE>
+```
+
+Arguments:
+
+- `<MEMBER>`: The member's name, or their id from `wenlan team status --format json`.
+- `<ROLE>`: `admin`, or `member` to take it back. Possible values: `admin` (An admin of the team), `member` (An ordinary member again).
+
 #### `wenlan team new-key`
 
 Give a member a new invite link; the old one stops working.
@@ -1347,7 +1372,7 @@ Options:
 
 ##### `wenlan team rules proposals`
 
-List the changes to the team's Rules waiting for review.
+List the changes to the team's Rules waiting for review: on the team host, or on the computer of the team's owner or an admin.
 
 ```text
 wenlan team rules proposals [OPTIONS] [COMMAND]
@@ -1372,7 +1397,7 @@ Options:
 
 ##### `wenlan team rules offer`
 
-Offer a change to one of a team's Rules pages: the team's owner decides. Or take back your offer while it waits, with --withdraw.
+Offer a change to one of a team's Rules pages: the team's owner or an admin decides. Or take back your offer while it waits, with --withdraw.
 
 ```text
 wenlan team rules offer [OPTIONS] <FILE|--withdraw <ID>>
@@ -1579,6 +1604,34 @@ List the skills Wenlan holds (what an AI tool gets from list_skills).
 wenlan skills list [OPTIONS]
 ```
 
+Options:
+
+- `--json`: Print registry fields and current delivery details as JSON.
+
+#### `wenlan skills undo-share`
+
+Undo a recent share and keep the skill in its original tool only.
+
+```text
+wenlan skills undo-share [OPTIONS] <NAME>
+```
+
+Arguments:
+
+- `<NAME>`: Name shown by `wenlan skills list`.
+
+#### `wenlan skills share`
+
+Share a held skill with every managed AI tool.
+
+```text
+wenlan skills share [OPTIONS] <NAME>
+```
+
+Arguments:
+
+- `<NAME>`: Name shown by `wenlan skills list`.
+
 #### `wenlan skills search`
 
 Search skills.sh (what an AI tool gets from search_skills).
@@ -1710,6 +1763,7 @@ Options:
 - `-l, --limit <LIMIT>`: Max results. Default: `20`.
 - `-t, --type <MEMORY_TYPE>`: Filter by memory type.
 - `--pending`: Only pending captures (not yet confirmed; what the MCP list_pending tool returns).
+- `--held`: Only memories on hold: an AI tool's note disagrees with them, so no AI tool is given them until you decide.
 
 #### `wenlan memories pending`
 
@@ -1765,7 +1819,7 @@ Arguments:
 
 ### `wenlan sources`
 
-Manage folders and files Wenlan should learn from (add, save, read, remove).
+Manage folders and files Wenlan should learn from (add, save, read, remove), and what your AI tools remember (ai-memory).
 
 ```text
 wenlan sources [OPTIONS] <COMMAND>
@@ -1836,6 +1890,62 @@ Options:
 - `--label <LABEL>`: Where it came from, e.g. gmail, notion, drive, slack, github, web.
 - `--file <FILE>`: Read the text from this file instead of stdin.
 - `--create-only`: Refuse if this link is already saved instead of replacing it.
+
+#### `wenlan sources ai-memory`
+
+What your AI tools remember: what Claude Code and Codex keep on this computer, brought into Wenlan (start, stop, undo, follow). Without a command, says what came in.
+
+```text
+wenlan sources ai-memory [OPTIONS] [COMMAND]
+```
+
+##### `wenlan sources ai-memory start`
+
+Turn it on again after you turned it off (or, when it is on, read the tools again). It is on by itself until you turn it off.
+
+```text
+wenlan sources ai-memory start [OPTIONS]
+```
+
+##### `wenlan sources ai-memory stop`
+
+Turn it off: what it brought in and you did not edit is taken back. Asks first.
+
+```text
+wenlan sources ai-memory stop [OPTIONS]
+```
+
+Options:
+
+- `-y, --yes`: Do not ask.
+
+##### `wenlan sources ai-memory undo`
+
+Take back what came in from one tool, and stop following that tool (with nothing in from it, only stop following it); the others are still followed. Asks first.
+
+```text
+wenlan sources ai-memory undo [OPTIONS] <TOOL>
+```
+
+Arguments:
+
+- `<TOOL>` Possible values: `claude-code`, `codex`.
+
+Options:
+
+- `-y, --yes`: Do not ask.
+
+##### `wenlan sources ai-memory follow`
+
+Follow a tool you stopped following again.
+
+```text
+wenlan sources ai-memory follow [OPTIONS] <TOOL>
+```
+
+Arguments:
+
+- `<TOOL>` Possible values: `claude-code`, `codex`.
 
 ### `wenlan follow`
 

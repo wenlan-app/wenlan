@@ -538,6 +538,7 @@ jobs:
               - 'crates/wenlan-server/src/rulesync_checkout.rs'
               - 'crates/wenlan-server/src/rulesync_checkout_skills.rs'
               - 'crates/wenlan-server/src/rulesync_routes/team_skills_test.rs'
+              - 'crates/wenlan-server/src/rulesync_routes/team_skill_share_test.rs'
               - 'scripts/setup-macos-openssl.sh'
               - 'scripts/setup-macos-openssl.test.sh'
               # macOS owns launchd/host-activity behavior and native code.
@@ -745,6 +746,7 @@ jobs:
               - 'crates/wenlan-server/src/rulesync_checkout.rs'
               - 'crates/wenlan-server/src/rulesync_checkout_skills.rs'
               - 'crates/wenlan-server/src/rulesync_routes/team_skills_test.rs'
+              - 'crates/wenlan-server/src/rulesync_routes/team_skill_share_test.rs'
               # Windows owns cfg-bearing CLI/server paths, native ORT/Vulkan,
               # and packaging. Shared Rust stays on Ubuntu; MCP's Unix/non-Unix
               # branches compile in the focused mcp-platform job.
@@ -1364,6 +1366,7 @@ jobs:
           bash scripts/release_preflight_matrix.test.sh
           python3 scripts/release_archive.test.py
           python3 scripts/package-release-artifacts.test.py
+          python3 scripts/stage-validated-sidecars.test.py
           python3 scripts/smoke-release-archive.test.py
           python3 scripts/release-candidate-manifest.test.py
           python3 scripts/validate-release-candidate.test.py

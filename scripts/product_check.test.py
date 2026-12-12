@@ -83,11 +83,18 @@ class PageTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as out:
             write_run(out, "fresh")
             md, data = self.page(out, catches=[
-                {"date": "2026-12-08", "catch": "Two back arrows", "check": None},
+                {"date": "2026-12-08", "catch": "Two back arrows", "check": None, "why": "Web only."},
                 {"date": "2026-12-09", "catch": "3 of 38 skills shared", "check": "every_tool"}])
+            self.assertIn("- No check yet: Two back arrows (2026-12-08). Web only.", md)
             self.assertIn("Your catches with a permanent check: 1 of 2.", md)
-            self.assertIn("- No check yet: Two back arrows (2026-12-08)", md)
             self.assertEqual(data["catches_unchecked"], 1)
+
+    def test_a_catch_that_still_happens_is_named(self):
+        with tempfile.TemporaryDirectory() as out:
+            write_run(out, "fresh", every_tool=pc.NOT_YET)
+            md, _ = self.page(out, catches=[
+                {"date": "2026-12-09", "catch": "3 of 38 skills shared", "check": "every_tool"}])
+            self.assertIn("- Still happens: 3 of 38 skills shared (2026-12-09)", md)
 
     def test_catches_file_names_only_real_checks(self):
         path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "product_check_catches.json")
@@ -95,6 +102,8 @@ class PageTest(unittest.TestCase):
             catches = json.load(f)
         for c in catches:
             self.assertTrue(c["date"] and c["catch"])
+            if not c.get("check"):
+                self.assertTrue(c.get("why"), c["catch"])
             if c.get("check"):
                 self.assertIn(c["check"], pc.JOURNEYS)
 
@@ -105,6 +114,65 @@ class PageTest(unittest.TestCase):
             if not line["checks"]:
                 self.assertTrue(line.get("why"))
         self.assertEqual(sorted(pc.RUN_ORDER), sorted(pc.JOURNEYS))
+
+
+class FakeCards(object):
+    """Stands in for a Setup: skill cards already waiting, plus what the probe's
+    sends leave. `sends`: "one" keeps one card per name (newest), "each" leaves a
+    card per send, "by_text" keeps one card per text, "none" leaves no card."""
+
+    def __init__(self, cards=(), held=(), sends="one"):
+        self.cards, self.held, self.sends, self.sent = list(cards), held, sends, []
+
+    def cli_json(self, *args):
+        if args[:3] == ("tool", "call", "save_skill"):
+            sent = json.loads(args[4])
+            self.sent.append(sent["name"])
+            if self.sends == "one":
+                self.cards = [c for c in self.cards if c[0] != sent["name"]]
+            if self.sends == "by_text":  # a Wenlan that folds the same text into one card
+                self.cards = [c for c in self.cards if c[1] != sent["body"]]
+            if self.sends != "none":
+                self.cards.append((sent["name"], sent["body"]))
+            return {}, ""
+        return {"skills": [{"name": n} for n in self.held]}, ""
+
+    def review_items(self):
+        return [{"kind": "skill_proposal", "id": "%s-%d" % (n, i), "proposal": {
+            "name": n, "files": [{"path": "SKILL.md", "text": "---\nname: %s\n---\n%s" % (n, body)}]}}
+            for i, (n, body) in enumerate(self.cards)]
+
+
+class SkillCardsTest(unittest.TestCase):
+    def test_one_card_each_is_true(self):
+        s = FakeCards([("a", "one")], held=["c"])
+        self.assertEqual(pc.one_card_per_skill(s)[0], pc.TRUE)
+        self.assertEqual(len(s.sent), 3)
+
+    def test_a_resend_that_makes_a_second_card_is_not_yet(self):
+        status, summary, _ = pc.one_card_per_skill(FakeCards(sends="each"))
+        self.assertEqual(status, pc.NOT_YET)
+        self.assertIn("sent again", summary)
+
+    def test_your_own_duplicates_are_named_as_yours(self):
+        status, summary, _ = pc.one_card_per_skill(FakeCards([("a", "one"), ("a", "two")], held=["c", "c"]))
+        self.assertEqual(status, pc.NOT_YET)
+        self.assertIn("1 of your skills have more than one card", summary)
+        self.assertIn("1 of your skills are listed twice", summary)
+
+    def test_no_card_for_the_probe_is_unchecked_even_with_other_cards(self):
+        s = FakeCards([("a", "one"), ("b", "same"), ("b2", "same")], sends="none")
+        self.assertEqual(pc.one_card_per_skill(s)[0], pc.UNCHECKED)
+        self.assertEqual(pc.skill_two_names(s)[0], pc.UNCHECKED)
+
+    def test_same_text_under_two_names(self):
+        self.assertEqual(pc.skill_two_names(FakeCards())[0], pc.NOT_YET)
+        status, summary, _ = pc.skill_two_names(FakeCards([("b", "same"), ("b2", "same")]))
+        self.assertEqual(status, pc.NOT_YET)
+        self.assertEqual(pc.skill_two_names(FakeCards(sends="by_text"))[0], pc.TRUE)
+
+    def test_frontmatter_with_windows_line_endings_is_stripped(self):
+        self.assertEqual(pc.skill_body("---\r\nname: a\r\n---\r\nbody\r\n"), "body")
 
 
 class CopySafetyTest(unittest.TestCase):

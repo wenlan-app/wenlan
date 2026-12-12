@@ -378,8 +378,8 @@ pub async fn look_once(
             }
         }
     }
-    // Following AI tools' memory, when the person turned it on: same model,
-    // same quiet moment, at most once an hour.
+    // Following AI tools' memory, on by itself unless the person turned it
+    // off (UX-MEM-9): same model, same quiet moment, at most once an hour.
     if let Err(error) = crate::ai_memory_import::follow_in_background(
         &db,
         models.group.as_ref(),
@@ -387,7 +387,13 @@ pub async fn look_once(
     )
     .await
     {
-        tracing::warn!("[ai-memory] background pass: {error}");
+        if crate::ai_memory_import::pass_error_level(&error) == tracing::Level::DEBUG {
+            tracing::debug!(
+                "[ai-memory] background pass: {error}; the running one reads the tools"
+            );
+        } else {
+            tracing::warn!("[ai-memory] background pass: {error}");
+        }
     }
     if NIGHT_HOURS.contains(&local_hour) && still_quiet() {
         crate::skill_grow::spawn_nightly_if_idle(shared.clone(), models.group.clone());
@@ -1814,4 +1820,4 @@ async fn group(
 
 #[cfg(test)]
 #[path = "things_intake_test.rs"]
-mod tests;
+pub(crate) mod tests;

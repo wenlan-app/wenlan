@@ -43,6 +43,8 @@ import { DisclosureButton, PinIcon, RailPanelTitle } from "./MemoryDetailPrimiti
 import { MemorySessionSource } from "./sessions/SessionSourceSection";
 import { formatRelativeEntityTime } from "./entity-detail/formatEntityMetadata";
 import { useExampleWikiActive } from "../../lib/exampleWiki/mode";
+import { firstWithHeld, holdReasonText } from "../../lib/heldResults";
+import { HoldReason } from "./HoldReason";
 import "./memoryDetailReading.css";
 
 interface MemoryDetailProps {
@@ -455,11 +457,12 @@ export default function MemoryDetail({
   const locale = i18n.resolvedLanguage ?? i18n.language;
   const formatTimeAgo = (ts: number) => formatRelativeEntityTime(ts, locale) ?? "";
   const formatAbsoluteTime = (ts: number) => new Date(ts * 1000).toLocaleString(locale);
-  const relatedMemories = relatedSearchResults.slice(0, 5);
+  // Held matches come after the page (UX-MEM-7); cut only the normal ones.
+  const relatedMemories = firstWithHeld<(typeof relatedSearchResults)[number]>(relatedSearchResults, 5);
   const revisionEntries = memoryRevisions?.entries ?? [];
   const visibleRevisionEntries = revisionHistoryExpanded ? revisionEntries : revisionEntries.slice(0, 1);
   const visibleVersionChain = versionHistoryExpanded ? versionChain : versionChain.slice(0, 3);
-  const visibleRelatedMemories = relatedMemoriesExpanded ? relatedMemories : relatedMemories.slice(0, 3);
+  const visibleRelatedMemories = relatedMemoriesExpanded ? relatedMemories : firstWithHeld(relatedMemories, 3);
   const hasDaemonRevisionHistory = revisionEntries.length > 0;
   const title = displayTitle(memory.content, memory.title, t("memoryDetail.untitledMemory"));
   const structuredEntries = parseStructuredEntries(memory.structured_fields).filter(([, value]) =>
@@ -569,7 +572,7 @@ export default function MemoryDetail({
       <section className="memory-detail-reading reading-surface" aria-label={t("memoryDetail.readingLabel")}>
         <h2 className="sr-only">{title}</h2>
 
-        {memory.on_hold && <p role="status" className="memory-detail-on-hold">{t("memoryDetail.onHold", { reason: memory.on_hold.replace(/[.。]\s*$/, "") })}</p>}
+        {memory.on_hold && <p role="status" className="memory-detail-on-hold"><HoldReason reason={memory.on_hold} /></p>}
         {memory.memory_type === "recap" ? (
           <div className="memory-detail-body-text"><ContentRenderer content={memory.content} structuredFields={memory.structured_fields} variant="detail" /></div>
         ) : (
@@ -854,6 +857,7 @@ export default function MemoryDetail({
                                 </span>
                               )}
                               <span>{formatTimeAgo(related.last_modified)}</span>
+                              {related.on_hold && <span title={t("memoryDetail.onHold", { reason: holdReasonText(t, related.on_hold) })}>{t("memoryList.onHold")}</span>}
                             </div>
                           </div>
                         </button>

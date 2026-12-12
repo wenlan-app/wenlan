@@ -468,7 +468,7 @@ const NON_SENSITIVE_PATHS: &[&str] = &[
     // Other people's skills: skills.sh results, and SKILL.md folders in
     // Wenlan's own folder and the AI tools' folders. Never library text.
     "/api/skills/registry/search", "/api/skills/registry/preview", "/api/skills/registry/installed", "/api/skills/registry/local",
-    "/api/skills/registry/import", "/api/skills/registry/install", "/api/skills/registry/remove",
+    "/api/skills/registry/import", "/api/skills/registry/share", "/api/skills/registry/share/undo", "/api/skills/registry/share/dismiss", "/api/skills/registry/install", "/api/skills/registry/remove",
     "/api/skills/registry/remove/preview",
     // Taking off a rule the person asked to be saved: a receipt with the
     // rule's id and its page's title, never its text.
@@ -527,8 +527,13 @@ const NON_SENSITIVE_PATHS: &[&str] = &[
     // reads whether it stands (UX-GRAPH-7); counts only.
     "/api/things/old-pass", "/api/things/old-pass/undo",
     // The person brings in what Claude Code and Codex remember on this
-    // computer once, takes it back, or reads whether it stands; counts only.
+    // computer once, takes it back (all of it, or one tool's), follows a
+    // stopped tool again, or reads whether it stands; counts only.
     "/api/import/ai-memory", "/api/import/ai-memory/undo",
+    "/api/import/ai-memory/undo-tool", "/api/import/ai-memory/follow-tool",
+    // A surface asks whether it is the one to tell the person, once, that
+    // following brought something in; counts and tool names only.
+    "/api/import/ai-memory/told",
     "/api/refinery/queue/{id}/reject", "/api/refinery/queue/{id}/accept", "/api/sources/{id}", "/api/sources/{id}/sync", "/api/sources/{id}/unreadable-files",
     "/api/config", "/api/config/routing", "/api/setup/status", "/api/setup/anthropic-key", "/api/on-device-model",
     "/api/on-device-model/download", "/api/outbox/drain", "/api/outbox/status", "/api/chunks/{id}/update", "/api/chunks/time-range", "/api/chunks/delete-bulk",
@@ -644,6 +649,9 @@ const NON_SENSITIVE_PATHS: &[&str] = &[
     // masked emails only. No page text.
     "/api/team/invites", "/api/team/members/{id}/invite",
     "/api/team/members/{id}/approve", "/api/team/members/{id}/compromised",
+    // Making a member an admin of the team, or an ordinary member again:
+    // answers the member's name, Spaces and role. Never a key, no page text.
+    "/api/team/members/{id}/admin",
     // A member's AI tools, by name and date, for the owner and for this
     // person on the teams they joined; removing one. Never a key.
     "/api/team/members/{id}/keys", "/api/team/members/{id}/keys/{key}",
