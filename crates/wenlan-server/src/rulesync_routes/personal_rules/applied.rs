@@ -53,7 +53,6 @@ impl AutoUpdate {
         if let Some(record) = self.record {
             manifest.auto_changes.retain(|old| old.id != record.id);
             manifest.auto_changes.push(record);
-            manifest.auto_changes = rule_auto::trimmed(std::mem::take(&mut manifest.auto_changes));
         }
         if let Some(id) = self.undo {
             if let Some(change) = manifest.auto_changes.iter_mut().find(|old| old.id == id) {
@@ -80,6 +79,7 @@ impl AutoUpdate {
                 }
             }
         }
+        manifest.auto_changes = rule_auto::trimmed(std::mem::take(&mut manifest.auto_changes));
     }
 }
 
@@ -1293,18 +1293,28 @@ async fn retry_waiting(state: &SharedState) -> Result<(), ServerError> {
             rules: change.lines.iter().map(page_rule_of).collect(),
             ..Default::default()
         };
-        apply_by_wenlan(
-            state,
-            AutoRequest {
-                caller: change.caller,
-                target: change.target,
-                op: change.op,
-                lines: change.lines,
-                waiting_id: Some(change.id),
-                snapshot,
-            },
-        )
-        .await?;
+        let generated = tool_lines_within(state, LIBRARY_WAIT).await?;
+        let request = AutoRequest {
+            caller: change.caller,
+            target: change.target,
+            op: change.op,
+            lines: change.lines,
+            waiting_id: Some(change.id),
+            snapshot,
+        };
+        tokio::task::spawn_blocking(move || {
+            let setup = rendering_setup()?;
+            if !wenlan_core::rulesync_personal::enabled() {
+                return Ok(AutoOutcome::Nothing);
+            }
+            let session = RenderSession::new(&setup.binary);
+            setup.apply_by_wenlan_blocking(&generated, request, &|tool, text| {
+                setup.render_member_rule(&session, tool, text)
+            })
+        })
+        .await
+        .map_err(|error| ServerError::Internal(error.to_string()))?
+        .map_err(server_error)?;
     }
     Ok(())
 }
@@ -1374,15 +1384,22 @@ async fn cleanup(state: &SharedState) -> Result<(), ServerError> {
     let generated = cleanup_read(tool_lines_within(state, LIBRARY_WAIT)).await?;
     let outcome = tokio::task::spawn_blocking(move || {
         let setup = rendering_setup()?;
+        if !wenlan_core::rulesync_personal::enabled() {
+            return Ok(None);
+        }
         let session = RenderSession::new(&setup.binary);
-        setup.cleanup_blocking(&generated, snapshot, &evidence, &|tool, text| {
-            setup.render_member_rule(&session, tool, text)
-        })
+        setup
+            .cleanup_blocking(&generated, snapshot, &evidence, &|tool, text| {
+                setup.render_member_rule(&session, tool, text)
+            })
+            .map(Some)
     })
     .await
     .map_err(|error| ServerError::Internal(error.to_string()))?;
     cleanup_waited(outcome.is_err());
-    outcome.map_err(server_error)?;
+    if outcome.map_err(server_error)?.is_none() {
+        return Ok(());
+    }
     record_the_library_yes_after_cleanup(super::pages::page_rules_state()?)
 }
 

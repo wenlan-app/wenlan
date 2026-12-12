@@ -2731,7 +2731,16 @@ pub(super) fn validate_personal_metadata(manifest: &Manifest) -> Result<()> {
         }
     }
     ensure!(
-        manifest.auto_changes.len() <= wenlan_core::rule_auto::KEEP_CHANGES
+        manifest.auto_changes.len() <= 2_000
+            && manifest
+                .auto_changes
+                .iter()
+                .filter(|change| {
+                    !(change.target == wenlan_core::rule_auto::AutoTarget::SpaceLines
+                        && change.state == wenlan_core::rule_auto::AutoState::Applied)
+                })
+                .count()
+                <= wenlan_core::rule_auto::KEEP_CHANGES
             && manifest.auto_undone.len() <= 20_000,
         "Invalid saved rule changes."
     );

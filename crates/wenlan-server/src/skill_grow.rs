@@ -1374,6 +1374,7 @@ async fn general_lines(
     except: Option<&str>,
     preferences: bool,
 ) -> Result<Vec<(String, SkillLine)>, ServerError> {
+    let was_on = wenlan_core::rulesync_personal::enabled();
     let mut seen = HashSet::new();
     let mut out = Vec::new();
     for line in own.lines_in(None) {
@@ -1381,14 +1382,27 @@ async fn general_lines(
             out.push((String::new(), line));
         }
     }
+    let mut space_lines = Vec::new();
     for space in db.list_spaces().await? {
         if Some(space.id.as_str()) == except {
             continue;
         }
         for line in read_personal_rules_for_space(db, own, &space).await?.lines {
-            if line.general && seen.insert(line.text.trim().to_lowercase()) {
-                out.push((space.id.clone(), line));
-            }
+            space_lines.push((space.id.clone(), line));
+        }
+    }
+    let held = held_lines(was_on).await?;
+    for (space, line) in space_lines {
+        if line.general
+            && !held.as_ref().is_some_and(|held| {
+                held.contains(&(
+                    line.source_page_id.clone(),
+                    wenlan_core::skill_grow::normalized(&line.text),
+                ))
+            })
+            && seen.insert(line.text.trim().to_lowercase())
+        {
+            out.push((space, line));
         }
     }
     if preferences {
