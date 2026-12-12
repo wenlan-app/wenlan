@@ -1006,3 +1006,40 @@ fn old_wenlan_review_beside_own_review_shows_no_old_copy_line() {
         Some(super::share::OLD_WENLAN_COPY_REASON)
     );
 }
+
+#[test]
+fn use_in_all_tools_never_spreads_an_old_wenlan_copy() {
+    let f = Fixture::new();
+    for tool in [".gemini", ".cursor"] {
+        fs::create_dir_all(f.setup.home.join(tool)).unwrap();
+    }
+    for (tool, description) in [(".codex", "Distill with Wenlan."), (".claude", "My notes")] {
+        let name = if tool == ".codex" { "distill" } else { "notes" };
+        fs::create_dir_all(f.setup.home.join(format!("{tool}/skills/{name}"))).unwrap();
+        f.write(
+            &format!("{tool}/skills/{name}/SKILL.md"),
+            &format!("---\nname: {name}\ndescription: {description}\n---\nDo it.\n"),
+        );
+    }
+    f.adopt_from_plan();
+    let error = f
+        .setup
+        .share_one_skill("distill", &fixture_skill_renderer)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains(super::share::OLD_WENLAN_COPY_REASON),
+        "{error}"
+    );
+    assert!(f
+        .setup
+        .share_one_skill("notes", &fixture_skill_renderer)
+        .unwrap());
+    for tool in [".claude", ".gemini", ".cursor"] {
+        assert!(
+            !f.setup.home.join(tool).join("skills/distill").exists(),
+            "{tool}"
+        );
+    }
+    assert!(f.setup.home.join(".gemini/skills/notes/SKILL.md").is_file());
+}

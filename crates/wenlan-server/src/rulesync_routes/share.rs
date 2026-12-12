@@ -1141,6 +1141,16 @@ impl Setup {
         {
             return Ok(false);
         }
+        // An old copy from an earlier Wenlan is never a source to spread.
+        if manifest
+            .master
+            .skills
+            .iter()
+            .filter(|skill| skill.name == name)
+            .all(is_old_wenlan_copy)
+        {
+            bail!("{name} stays where it is: {OLD_WENLAN_COPY_REASON}")
+        }
         let root = self.home_files()?;
         let enrolled = self.share_targets(&manifest);
         // The copy to share from is one still on disk: after an Undo that
@@ -1153,7 +1163,7 @@ impl Setup {
             .skills
             .iter()
             .enumerate()
-            .filter(|(_, skill)| skill.name == name)
+            .filter(|(_, skill)| skill.name == name && !is_old_wenlan_copy(skill))
         {
             for (tool, folders) in &skill.locations {
                 for folder in folders {
@@ -1745,7 +1755,7 @@ impl Setup {
             if only.is_some_and(|only| skill.name != only) {
                 continue;
             }
-            if is_wenlan_owned_bundle_copy(skill) || is_wenlan_plugin_copy(skill) {
+            if is_old_wenlan_copy(skill) {
                 continue;
             }
             if only.is_none() && manifest.skill_keep_only.contains(&skill.name) {
