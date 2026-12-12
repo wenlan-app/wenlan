@@ -491,6 +491,17 @@ fn ux_skill_42_a_tool_the_person_left_a_skill_out_of_is_not_expected() {
     auto_share(&f);
     let folder = std::path::Path::new(".claude/skills/cite");
     crate::rulesync_registry::ignore_for_test(&f.setup, folder).unwrap();
+    let mut manifest = f.setup.load().unwrap().unwrap();
+    for skill in manifest
+        .master
+        .skills
+        .iter_mut()
+        .filter(|skill| skill.name == "cite")
+    {
+        skill.shared = true;
+    }
+    manifest.skill_keep_only.insert("cite".into());
+    f.setup.save(&manifest).unwrap();
     fs::remove_dir_all(f.setup.home.join(folder)).unwrap();
     for _ in 0..2 {
         let report = f.sync_with("");
@@ -505,7 +516,11 @@ fn ux_skill_42_a_tool_the_person_left_a_skill_out_of_is_not_expected() {
         .iter()
         .find(|skill| skill.name == "cite")
         .unwrap();
+    assert!(!cite.shared, "{cite:?}");
     assert!(!cite.locations.contains_key("claudecode"), "{cite:?}");
+    let mut manifest = manifest;
+    manifest.skill_keep_only.remove("cite");
+    f.setup.save(&manifest).unwrap();
     assert_eq!(
         reasons(&f)["cite"].as_deref(),
         Some("Not in Claude Code because you skipped a folder there that may be this skill.")
@@ -564,6 +579,19 @@ fn a_skipped_folder_excludes_only_its_tool_as_new_tools_arrive() {
             .map(|delivery| &delivery.delivered),
         receipt
     );
+    assert_eq!(reasons(&f).get("cite").cloned().flatten(), None);
+    auto_share(&f);
+    let present_after_auto_share = f.setup.load().unwrap().unwrap();
+    assert!(present_after_auto_share
+        .master
+        .skills
+        .iter()
+        .any(|skill| skill.name == "cite"
+            && skill
+                .locations
+                .values()
+                .flatten()
+                .any(|folder| folder == present)));
     assert_eq!(reasons(&f).get("cite").cloned().flatten(), None);
     let mut manifest = f.setup.load().unwrap().unwrap();
     manifest

@@ -362,7 +362,7 @@ pub(super) fn auto_share_unreasoned_skills(
             .master
             .skills
             .iter()
-            .filter(|entry| entry.name == name)
+            .filter(|entry| entry.name == name && !entry.locations.is_empty())
             .any(|entry| is_wenlan_owned_bundle_copy(entry) || is_wenlan_plugin_copy(entry))
         {
             auto_share_refusal_reason("wenlan managed bundle")
