@@ -104,6 +104,7 @@ pub(crate) fn register_manual_edit(
 /// until it has `limit` of them or the rows run out. Rescanning from the top
 /// costs O(offset) rows per call, which is cheap at library sizes and keeps
 /// the wire unchanged for every client.
+#[allow(clippy::too_many_arguments)]
 async fn list_visible_browse_pages(
     db: &wenlan_core::db::MemoryDB,
     grant: &wenlan_core::truth_contract::TruthGrant,
@@ -112,6 +113,7 @@ async fn list_visible_browse_pages(
     offset: usize,
     scope: &wenlan_core::read_scope::ReadScope,
     private: bool,
+    knowledge_only: bool,
 ) -> Result<Vec<wenlan_core::pages::Page>, wenlan_core::WenlanError> {
     const MIN_SCAN_BATCH: usize = 100;
     let batch = limit.max(MIN_SCAN_BATCH);
@@ -132,6 +134,10 @@ async fn list_visible_browse_pages(
         let read = rows.len();
         row_offset += read;
         for page in wenlan_core::truth_adapter::filter_pages(db, grant, rows).await? {
+            // The Library's rule: entity shadow pages are not notes.
+            if knowledge_only && page.creation_kind == "entity" {
+                continue;
+            }
             if skipped < offset {
                 skipped += 1;
             } else if window.len() < limit {
@@ -166,6 +172,9 @@ pub async fn handle_list_pages(
         .get("offset")
         .and_then(|o| o.parse().ok())
         .unwrap_or(0);
+    // `knowledge_only=true` leaves out entity shadow pages; the web Atlas
+    // still reads them, so the default keeps them.
+    let knowledge_only = params.get("knowledge_only").is_some_and(|v| v == "true");
 
     let (db, page_root) = {
         let s = state.read().await;
@@ -178,9 +187,18 @@ pub async fn handle_list_pages(
         crate::read_scope::effective_read_scope(&db, space.as_deref(), header_space.as_deref())
             .await?;
     let private = crate::team_actor::can_read_private_memories(&headers);
-    let pages = list_visible_browse_pages(&db, &view.grant, status, limit, offset, &scope, private)
-        .await
-        .map_err(|e| ServerError::SearchFailed(e.to_string()))?;
+    let pages = list_visible_browse_pages(
+        &db,
+        &view.grant,
+        status,
+        limit,
+        offset,
+        &scope,
+        private,
+        knowledge_only,
+    )
+    .await
+    .map_err(|e| ServerError::SearchFailed(e.to_string()))?;
     // Enrich only the final scoped, truth-filtered browse result. Entity shadow
     // pages and drafts are browse records, not Markdown projection claims.
     let page_ids: Vec<String> = pages

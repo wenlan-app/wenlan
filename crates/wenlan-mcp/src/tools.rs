@@ -7028,6 +7028,8 @@ impl WenlanMcpServer {
             ),
             ("limit", limit.to_string()),
             ("offset", params_offset.to_string()),
+            // Entity shadow pages are not notes: leave them out, as the Library does.
+            ("knowledge_only", "true".to_string()),
         ];
         if let Some(space) = space {
             query.push(("space", space));
@@ -14680,12 +14682,14 @@ mod tests {
     /// right write without reading every page first.
     #[tokio::test]
     async fn list_pages_reports_creation_kind_source_count_and_review_lock() {
-        use wiremock::matchers::{method, path};
+        use wiremock::matchers::{method, path, query_param};
         use wiremock::{Mock, MockServer, ResponseTemplate};
 
         let mock = MockServer::start().await;
+        // Entity shadow pages are left out by the daemon, as in the Library.
         Mock::given(method("GET"))
             .and(path("/api/pages"))
+            .and(query_param("knowledge_only", "true"))
             .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
                 "pages": [
                     page_wire_json("page_locked", 2, true),
