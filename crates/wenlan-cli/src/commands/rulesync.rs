@@ -1653,7 +1653,11 @@ fn applied_result_line(line: &AppliedChangeLine) -> String {
         ),
         (AppliedChangeKind::Added, _) => format!("{rules} added from your pages"),
         (AppliedChangeKind::TakenOut, _) => {
-            let were = if line.count == 1 { "that wasn't" } else { "that weren't" };
+            let were = if line.count == 1 {
+                "that wasn't"
+            } else {
+                "that weren't"
+            };
             format!("Wenlan stopped sending {rules} {were} your own words")
         }
     }
