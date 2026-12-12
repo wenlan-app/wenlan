@@ -33,17 +33,18 @@ fn command(repo: &Path, args: &[&str]) -> Result<std::process::Output> {
         .arg("-C")
         .arg(repo)
         .args(args)
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_INDEX_FILE")
+        .env_remove("GIT_COMMON_DIR")
+        .env_remove("GIT_OBJECT_DIRECTORY")
         .env("GIT_TERMINAL_PROMPT", "0")
         .output()?;
     Ok(output)
 }
 
-fn managed_span(
-    source: &str,
-    start: &str,
-    end: &str,
-    start_prefix: &str,
-) -> Result<Option<std::ops::Range<usize>>> {
+fn managed_span(source: &str) -> Result<Option<std::ops::Range<usize>>> {
+    let (start, end, start_prefix) = (START, END, "<!-- WENLAN CHECKOUT RULES");
     let crlf_start = start.replace('\n', "\r\n");
     let crlf_end = end.replace('\n', "\r\n");
     let (start_marker, end_marker) = if source.contains(&crlf_start) {
@@ -276,7 +277,7 @@ pub(super) fn prune_inaccessible(
             continue;
         }
         let current_rules = if name == "CLAUDE.local.md" {
-            match managed_span(current_text, START, END, "<!-- WENLAN CHECKOUT RULES") {
+            match managed_span(current_text) {
                 Ok(Some(span)) => current_text[span].to_owned(),
                 _ => {
                     result.block(Code::CheckoutNeedsReview, format!("The revoked team rules are still in {}/{} because its markers changed; repair that file and sync again.", repo.display(), name));
@@ -312,8 +313,7 @@ pub(super) fn prune_inaccessible(
         };
         let kept = rulesync_layers::remove_inaccessible(&current_rules, &keys)?;
         let next = if name == "CLAUDE.local.md" {
-            let span = managed_span(current_text, START, END, "<!-- WENLAN CHECKOUT RULES")?
-                .context("missing checkout block")?;
+            let span = managed_span(current_text)?.context("missing checkout block")?;
             let mut next = current_text.to_owned();
             next.replace_range(span, &kept);
             next
@@ -411,7 +411,7 @@ fn revoke(
                 }
             };
             if let Some(content) = content {
-                let span = match managed_span(content, START, END, "<!-- WENLAN CHECKOUT RULES") {
+                let span = match managed_span(content) {
                     Ok(span) => span,
                     Err(_) => {
                         result.block(Code::CheckoutNeedsReview, format!("The team rules are still in {}/CLAUDE.local.md because its markers changed; repair or remove the Wenlan block.", repo.display()));
@@ -557,10 +557,9 @@ fn rebase_waiting_local(
                 let newline = if local.contains("\r\n") { "\r\n" } else { "\n" };
                 let (baseline, local) =
                     (baseline.replace("\r\n", "\n"), local.replace("\r\n", "\n"));
-                let (Ok(Some(old_span)), Ok(Some(local_span))) = (
-                    managed_span(&baseline, START, END, "<!-- WENLAN CHECKOUT RULES"),
-                    managed_span(&local, START, END, "<!-- WENLAN CHECKOUT RULES"),
-                ) else {
+                let (Ok(Some(old_span)), Ok(Some(local_span))) =
+                    (managed_span(&baseline), managed_span(&local))
+                else {
                     continue;
                 };
                 let approved = format!("{START}{expected}{END}");
@@ -774,7 +773,7 @@ fn safe_local_write(repo: &Path, path: &str, result: &mut RulesSyncReport) -> Re
     let reason = if tracked(repo, path)? {
         Some("Git tracks that file in this repository; untrack it to get them")
     } else if !excluded(repo, path)? {
-        Some("Git would not ignore that file; fix its ignore rules to get them")
+        Some("Git would not ignore that file; add it to .gitignore or the checkout’s Git exclude file to get them")
     } else {
         None
     };
@@ -837,6 +836,7 @@ fn update_exclude(repo: &Path, claude: bool, codex: bool) -> Result<()> {
 pub(super) fn sync_project_claude(
     repo: &Path,
     rules: &str,
+    prior: &mut Option<String>,
     result: &mut RulesSyncReport,
 ) -> Result<()> {
     let root_check = (|| -> Result<bool> {
@@ -864,39 +864,40 @@ pub(super) fn sync_project_claude(
         Snapshot::Absent => "",
         _ => bail!("CLAUDE.local.md is not a regular file"),
     };
-    let span = match managed_span(
-        content,
-        PROJECT_START,
-        PROJECT_END,
-        "<!-- WENLAN PROJECT RULES",
-    ) {
-        Ok(span)
-            if match &span {
-                Some(range) => {
-                    content.matches("WENLAN PROJECT RULES").count() == 2
-                        && content.find("<!-- WENLAN PROJECT RULES") == Some(range.start)
-                        && content
-                            .find("<!-- END WENLAN PROJECT RULES")
-                            .is_some_and(|end| end > range.start && end < range.end)
-                }
-                None => !content.contains("WENLAN PROJECT RULES"),
-            } =>
+    let mut markers = Vec::new();
+    let mut offset = 0;
+    for line in content.split_inclusive('\n') {
+        let text = line.trim_end_matches(['\r', '\n']);
+        if text.starts_with("<!-- WENLAN PROJECT RULES")
+            || text.starts_with("<!-- END WENLAN PROJECT RULES")
         {
-            span
+            markers.push((offset, offset + line.len(), text));
         }
-        Ok(_) => {
+        offset += line.len();
+    }
+    let span = match markers.as_slice() {
+        [] => None,
+        [(start, _, first), (_, end, last)]
+            if *first == PROJECT_START.trim_end() && *last == PROJECT_END.trim_end() =>
+        {
+            Some(*start..*end)
+        }
+        _ => {
             result.block(Code::CheckoutNeedsReview, format!("Wenlan couldn't update project rules in {}/CLAUDE.local.md because its project markers changed; repair the markers and sync again.", repo.display()));
             return Ok(());
         }
-        Err(error) => {
-            result.block(Code::CheckoutNeedsReview, format!("Wenlan couldn't update project rules in {}/CLAUDE.local.md because its project markers changed; repair the markers and sync again: {error}", repo.display()));
+    };
+    if let Some(range) = &span {
+        let existing = content[range.clone()].replace("\r\n", "\n");
+        if prior.as_deref().map(|text| text.replace("\r\n", "\n")) != Some(existing) {
+            result.block(Code::CheckoutNeedsReview, format!("Your edits to the project rules in {}/CLAUDE.local.md were kept; check the block before syncing again.", repo.display()));
             return Ok(());
         }
-    };
+    }
     if rules.is_empty() && span.is_none() {
+        *prior = None;
         return Ok(());
     }
-    update_exclude(repo, true, false)?;
     if !safe_local_write(repo, "CLAUDE.local.md", result)? {
         return Ok(());
     }
@@ -936,6 +937,7 @@ pub(super) fn sync_project_claude(
     )? {
         result.written.push(repo.join(path).display().to_string());
     }
+    *prior = (!block.is_empty()).then_some(block);
     Ok(())
 }
 
@@ -1088,10 +1090,7 @@ pub(super) fn sync(
             _ => bail!("CLAUDE.local.md is not a regular file"),
         };
         let prior = claude_record.as_deref();
-        let span = content
-            .map(|text| managed_span(text, START, END, "<!-- WENLAN CHECKOUT RULES"))
-            .transpose()
-            .map(Option::flatten);
+        let span = content.map(managed_span).transpose().map(Option::flatten);
         match span {
         Err(_) => result.block(Code::CheckoutNeedsReview, format!("Your edits to the team rules in {}/CLAUDE.local.md were kept; run `wenlan rules shared-edits` to send or discard them.", repo.display())),
         Ok(span) => {

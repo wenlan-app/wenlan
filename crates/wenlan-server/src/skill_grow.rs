@@ -2636,7 +2636,7 @@ async fn sync_rules_files(
         &home,
         &skill_grow::rules_layer_files(None, projected.as_deref().unwrap_or(&general)),
     );
-    let tool_files = if wenlan_core::rulesync_personal::enabled() {
+    let mut tool_files = if wenlan_core::rulesync_personal::enabled() {
         // After the move every line reaches tools from shared rules.
         let team_part = crate::rulesync_layers::team_part_now().await;
         let rules = ToolFileLines::from_parts(projected.is_some(), &general, team_part.as_deref());
@@ -2681,60 +2681,292 @@ async fn sync_rules_files(
         ToolFiles::NotUpdated("tool sync is off on this computer".into())
     };
     if wenlan_core::rulesync_personal::enabled() {
-        match tokio::task::spawn_blocking(wenlan_core::db::derived_space::SpaceFacts::here).await {
-            Ok(facts) => {
-                let mut seen = HashSet::new();
-                for (folder, space) in facts
-                    .folder_mappings()
-                    .into_iter()
-                    .chain(facts.repository_bindings().iter().cloned())
-                {
-                    let identity =
-                        std::fs::canonicalize(&folder).unwrap_or_else(|_| folder.clone());
-                    if !seen.insert(identity) || facts.is_shared(&space) != Some(false) {
-                        continue;
+        if let Ok(setup) = crate::rulesync_routes::Setup::system_read_only() {
+            let isolated_home =
+                wenlan_core::config::isolated_data_root().map(|_| setup.home.clone());
+            let record = setup.data.join("project-checkouts.json");
+            match tokio::task::spawn_blocking(move || {
+                let spaces = setup.home.join(".wenlan/spaces.toml");
+                let mappings: Vec<(PathBuf, String)> = match std::fs::read_to_string(&spaces) {
+                    Ok(text) if text.trim().is_empty() => Vec::new(),
+                    Ok(text) => {
+                        let parsed = text.parse::<toml::Value>().map_err(|e| e.to_string())?;
+                        parsed
+                            .get("mapping")
+                            .and_then(toml::Value::as_array)
+                            .into_iter()
+                            .flatten()
+                            .filter_map(|entry| {
+                                let prefix = entry.get("prefix")?.as_str()?;
+                                let space = entry.get("space")?.as_str()?.to_owned();
+                                let folder = if prefix == "~" {
+                                    setup.home.clone()
+                                } else if let Some(suffix) = prefix.strip_prefix("~/") {
+                                    setup.home.join(suffix)
+                                } else {
+                                    PathBuf::from(prefix)
+                                };
+                                Some((folder, space))
+                            })
+                            .collect()
                     }
-                    let Some(lines) = project_rules(db, page_root, &space).await else {
-                        continue;
-                    };
-                    let body = if lines.is_empty() {
-                        String::new()
-                    } else {
-                        format!(
-                            "# Project rules for {}\n\n{}",
-                            skill_grow::tool_file_text(&space),
-                            lines
-                                .iter()
-                                .map(|line| format!("- {}\n", skill_grow::tool_file_text(line)))
-                                .collect::<String>()
-                        )
-                    };
-                    let outcome = tokio::task::spawn_blocking(move || {
-                        let mut report = crate::rulesync_routes::report("Project rules");
-                        let result = crate::rulesync_checkout_local::sync_project_claude(
-                            &folder,
-                            &body,
-                            &mut report,
-                        );
-                        (folder, report, result)
-                    })
-                    .await;
-                    match outcome {
-                        Ok((folder, report, result)) => {
-                            for line in report.blocked {
-                                tracing::warn!("{line}");
-                            }
-                            if let Err(error) = result {
-                                tracing::warn!("{}: {error:#}", folder.display());
-                            }
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+                    Err(error) => return Err(error.to_string()),
+                };
+                wenlan_core::shared_space::spaces_shared_with_others(
+                    &wenlan_core::shared_space::settings_path(),
+                )
+                .map_err(|e| format!("Sharing settings could not be read: {e}"))?;
+                wenlan_core::repo_wiki::load_bindings_at(&wenlan_core::repo_wiki::store_path())
+                    .map_err(|e| e.to_string())?;
+                Ok::<_, String>((
+                    mappings,
+                    wenlan_core::db::derived_space::SpaceFacts::read(
+                        &wenlan_core::shared_space::settings_path(),
+                        &wenlan_core::repo_wiki::store_path(),
+                        Some(&spaces),
+                        Some(&setup.home),
+                    ),
+                ))
+            })
+            .await
+            {
+                Ok(Ok((_mappings, facts))) if facts.is_shared("").is_none() => {
+                    tool_files = ToolFiles::NotUpdated(
+                        "Sharing settings could not be read; fix the settings and sync again."
+                            .into(),
+                    );
+                }
+                Ok(Ok((mappings, facts))) => {
+                    let mut seen = HashSet::new();
+                    let mut previous: HashSet<PathBuf> = match std::fs::read(&record) {
+                        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|error| {
+                            ServerError::ValidationError(format!(
+                                "Project checkout record could not be read: {error}"
+                            ))
+                        })?,
+                        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                            HashSet::new()
                         }
                         Err(error) => {
-                            tracing::warn!(%error, "[skills] project rules delivery stopped")
+                            return Err(ServerError::ValidationError(format!(
+                                "Project checkout record could not be read: {error}"
+                            )))
+                        }
+                    };
+                    let blocks_path = record.with_file_name("project-checkout-blocks.json");
+                    let mut blocks: HashMap<PathBuf, String> = match std::fs::read(&blocks_path) {
+                        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|error| {
+                            ServerError::ValidationError(format!(
+                                "Project checkout blocks could not be read: {error}"
+                            ))
+                        })?,
+                        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                            HashMap::new()
+                        }
+                        Err(error) => {
+                            return Err(ServerError::ValidationError(format!(
+                                "Project checkout blocks could not be read: {error}"
+                            )))
+                        }
+                    };
+                    for (folder, space) in mappings
+                        .into_iter()
+                        .chain(facts.repository_bindings().iter().cloned())
+                    {
+                        if isolated_home.as_ref().is_some_and(|home| {
+                        !matches!((std::fs::canonicalize(&folder), std::fs::canonicalize(home)), (Ok(folder), Ok(home)) if folder.starts_with(&home))
+                    }) {
+                        continue;
+                    }
+                        let identity =
+                            std::fs::canonicalize(&folder).unwrap_or_else(|_| folder.clone());
+                        if seen.contains(&identity) || facts.is_shared(&space) != Some(false) {
+                            continue;
+                        }
+                        let Some(lines) = project_rules(db, page_root, &space).await else {
+                            if !matches!(db.get_space(&space).await, Ok(None)) {
+                                seen.insert(identity);
+                                let notice = format!("Project rules for {space} could not be read; check the rules and sync again.");
+                                tool_files = match tool_files {
+                                    ToolFiles::NotUpdated(previous) => {
+                                        ToolFiles::NotUpdated(format!("{previous} {notice}"))
+                                    }
+                                    _ => ToolFiles::NotUpdated(notice),
+                                };
+                            }
+                            continue;
+                        };
+                        seen.insert(identity);
+                        let body = if lines.is_empty() {
+                            String::new()
+                        } else {
+                            format!(
+                                "# Project rules for {}\n\n{}",
+                                skill_grow::tool_file_text(&space),
+                                lines
+                                    .iter()
+                                    .map(|line| format!("- {}\n", skill_grow::tool_file_text(line)))
+                                    .collect::<String>()
+                            )
+                        };
+                        let folder_name = folder
+                            .file_name()
+                            .unwrap_or_default()
+                            .to_string_lossy()
+                            .into_owned();
+                        let mut prior = blocks.get(&folder).cloned();
+                        let outcome = tokio::task::spawn_blocking(move || {
+                            let mut report = crate::rulesync_routes::report("Project rules");
+                            let result = crate::rulesync_checkout_local::sync_project_claude(
+                                &folder,
+                                &body,
+                                &mut prior,
+                                &mut report,
+                            );
+                            (folder, prior, report, result)
+                        })
+                        .await;
+                        match outcome {
+                            Ok((folder, prior, report, result)) => {
+                                if report.blocked.is_empty() && result.is_ok() {
+                                    if let Some(block) = prior {
+                                        blocks.insert(folder.clone(), block);
+                                    } else {
+                                        blocks.remove(&folder);
+                                    }
+                                    std::fs::create_dir_all(record.parent().unwrap()).map_err(
+                                        |error| ServerError::ValidationError(error.to_string()),
+                                    )?;
+                                    std::fs::write(
+                                        &blocks_path,
+                                        serde_json::to_vec(&blocks).map_err(|error| {
+                                            ServerError::ValidationError(error.to_string())
+                                        })?,
+                                    )
+                                    .map_err(|error| {
+                                        ServerError::ValidationError(error.to_string())
+                                    })?;
+                                    previous.insert(folder.clone());
+                                    std::fs::create_dir_all(record.parent().unwrap()).map_err(
+                                        |error| ServerError::ValidationError(error.to_string()),
+                                    )?;
+                                    std::fs::write(
+                                        &record,
+                                        serde_json::to_vec(&previous).map_err(|error| {
+                                            ServerError::ValidationError(error.to_string())
+                                        })?,
+                                    )
+                                    .map_err(|error| {
+                                        ServerError::ValidationError(error.to_string())
+                                    })?;
+                                }
+                                if !report.blocked.is_empty() || result.is_err() {
+                                    let notice = if !report.blocked.is_empty() {
+                                        format!(
+                                            "{} Save a project rule again to retry.",
+                                            report
+                                                .blocked
+                                                .join(" ")
+                                                .replace("sync again", "save a project rule again")
+                                        )
+                                    } else {
+                                        format!("Project rules in {} could not be delivered: {:#}. Fix the file error and save a project rule again.", folder.display(), result.as_ref().unwrap_err())
+                                    };
+                                    tool_files = match tool_files {
+                                        ToolFiles::NotUpdated(previous) => {
+                                            ToolFiles::NotUpdated(format!("{previous} {notice}"))
+                                        }
+                                        _ => ToolFiles::NotUpdated(notice),
+                                    };
+                                }
+                                for line in report.blocked {
+                                    tracing::warn!("{line}");
+                                }
+                                if let Err(error) = result {
+                                    tracing::warn!("{}: {error:#}", folder.display());
+                                }
+                            }
+                            Err(error) => {
+                                let notice = format!("Project rules in {folder_name} could not be delivered; check the checkout and sync again.");
+                                tool_files = match tool_files {
+                                    ToolFiles::NotUpdated(previous) => {
+                                        ToolFiles::NotUpdated(format!("{previous} {notice}"))
+                                    }
+                                    _ => ToolFiles::NotUpdated(notice),
+                                };
+                                tracing::warn!(%error, "[skills] project rules delivery stopped")
+                            }
                         }
                     }
+                    for folder in previous.clone() {
+                        let identity =
+                            std::fs::canonicalize(&folder).unwrap_or_else(|_| folder.clone());
+                        if facts.is_shared("").is_none() || seen.contains(&identity) || isolated_home.as_ref().is_some_and(|home| {
+                        !matches!((std::fs::canonicalize(&folder), std::fs::canonicalize(home)), (Ok(folder), Ok(home)) if folder.starts_with(&home))
+                    }) {
+                        continue;
+                    }
+                        let mut report = crate::rulesync_routes::report("Project rules");
+                        let mut prior = blocks.get(&folder).cloned();
+                        let result = crate::rulesync_checkout_local::sync_project_claude(
+                            &folder,
+                            "",
+                            &mut prior,
+                            &mut report,
+                        );
+                        if result.is_ok() && report.blocked.is_empty() {
+                            blocks.remove(&folder);
+                            std::fs::write(
+                                &blocks_path,
+                                serde_json::to_vec(&blocks).map_err(|error| {
+                                    ServerError::ValidationError(error.to_string())
+                                })?,
+                            )
+                            .map_err(|error| ServerError::ValidationError(error.to_string()))?;
+                            previous.remove(&folder);
+                        } else {
+                            let notice = if !report.blocked.is_empty() {
+                                format!(
+                                    "{} Save a project rule again to retry.",
+                                    report
+                                        .blocked
+                                        .join(" ")
+                                        .replace("sync again", "save a project rule again")
+                                )
+                            } else {
+                                format!("Project rules in {} could not be removed: {:#}. Fix the file error and save a project rule again.", folder.display(), result.unwrap_err())
+                            };
+                            tool_files = match tool_files {
+                                ToolFiles::NotUpdated(previous) => {
+                                    ToolFiles::NotUpdated(format!("{previous} {notice}"))
+                                }
+                                _ => ToolFiles::NotUpdated(notice),
+                            };
+                        }
+                    }
+                    if record.exists() {
+                        std::fs::write(
+                            &record,
+                            serde_json::to_vec(&previous)
+                                .map_err(|error| ServerError::ValidationError(error.to_string()))?,
+                        )
+                        .map_err(|error| ServerError::ValidationError(error.to_string()))?;
+                    }
+                }
+                Ok(Err(error)) => {
+                    tool_files = ToolFiles::NotUpdated(format!("Project folders could not be read: {error}. Fix the file and save a project rule again."));
+                }
+                Err(error) => {
+                    tool_files = ToolFiles::NotUpdated(format!(
+                        "Project folders could not be read: {error}. Save a project rule again."
+                    ));
                 }
             }
-            Err(error) => tracing::warn!(%error, "[skills] project folders could not be read"),
+        } else {
+            tool_files = ToolFiles::NotUpdated(
+                "Project checkout setup could not be read; check the setup and sync again.".into(),
+            );
         }
     }
     let spaces = home.join("spaces");
@@ -2943,11 +3175,11 @@ async fn sync_rules_files_naming_tools(
     rule: &str,
     held_before: BTreeSet<String>,
     removed: bool,
-) -> Vec<wenlan_types::RuleToolReached> {
+) -> (Vec<wenlan_types::RuleToolReached>, Option<String>) {
     match sync_rules_files(db, page_root, dirs).await {
         Ok(ToolFiles::Updated | ToolFiles::NeedsAttention) => {
             let rule = rule.trim().to_string();
-            tokio::task::spawn_blocking(move || {
+            let reached = tokio::task::spawn_blocking(move || {
                 tools_reached(
                     &crate::rulesync_routes::delivery_status(),
                     &|path| file_holds(path, &rule),
@@ -2956,12 +3188,18 @@ async fn sync_rules_files_naming_tools(
                 )
             })
             .await
-            .unwrap_or_default()
+            .unwrap_or_default();
+            (reached, None)
         }
-        Ok(ToolFiles::NotUpdated(_)) => Vec::new(),
+        Ok(ToolFiles::NotUpdated(reason)) => (Vec::new(), Some(reason)),
         Err(error) => {
             warn_rules_files_not_updated(&error);
-            Vec::new()
+            (
+                Vec::new(),
+                Some(format!(
+                    "Rules could not be delivered; check the setup and sync again: {error}"
+                )),
+            )
         }
     }
 }

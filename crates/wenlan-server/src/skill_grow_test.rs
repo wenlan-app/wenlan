@@ -8454,18 +8454,29 @@ async fn ux_skill_38_a_spaces_rules_reach_its_own_checkout() {
     let (scratch, _) = scratch_with_own_rule(&["codex"]).await;
     let _env = isolate_page_rule_store(&scratch);
     let _rulesync = EnvGuard::set(&[("WENLAN_RULESYNC", Path::new("1"))]);
-    let outer = scratch.home.join("outer");
+    let outer = scratch.data.join("ai-tools/home/outer");
     let inner = outer.join("nested");
     for repo in [&outer, &inner] {
         std::fs::create_dir_all(repo).unwrap();
         assert!(std::process::Command::new("git")
+            .env_remove("GIT_DIR")
+            .env_remove("GIT_WORK_TREE")
+            .env_remove("GIT_INDEX_FILE")
+            .env_remove("GIT_COMMON_DIR")
+            .env_remove("GIT_OBJECT_DIRECTORY")
+            .env_remove("GIT_TRACE")
+            .env_remove("GIT_TRACE2")
+            .env_remove("GIT_TRACE2_EVENT")
+            .env_remove("GIT_TRACE2_PERF")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
             .args(["init", "--quiet"])
             .current_dir(repo)
             .status()
             .unwrap()
             .success());
     }
-    let mapping = scratch.home.join(".wenlan/spaces.toml");
+    let mapping = scratch.data.join("ai-tools/home/.wenlan/spaces.toml");
     tool_folder_for(&mapping);
     std::fs::write(&mapping, format!(
         "[[mapping]]\nprefix = {:?}\nspace = \"Outer\"\n\n[[mapping]]\nprefix = {:?}\nspace = \"Inner\"\n",
@@ -8479,9 +8490,22 @@ async fn ux_skill_38_a_spaces_rules_reach_its_own_checkout() {
     for repo in [&outer, &inner] {
         std::fs::write(repo.join("CLAUDE.local.md"), mine).unwrap();
     }
-    let global = scratch.home.join(".codex/AGENTS.md");
-    tool_folder_for(&global);
-    std::fs::write(&global, mine).unwrap();
+    {
+        let _isolated = EnvGuard::set(&[]).set_text(&[("WENLAN_DEV_STATE_DIR", "")]);
+        sync_tools(&scratch).await;
+        for repo in [&outer, &inner] {
+            assert_eq!(read(&repo.join("CLAUDE.local.md")), mine);
+            assert!(!read(&repo.join(".git/info/exclude")).contains("CLAUDE.local.md"));
+        }
+    }
+    for repo in [&outer, &inner] {
+        let exclude = repo.join(".git/info/exclude");
+        let before = read(&exclude);
+        sync_tools(&scratch).await;
+        assert_eq!(read(&exclude), before);
+        assert_eq!(read(&repo.join("CLAUDE.local.md")), mine);
+        std::fs::write(repo.join(".gitignore"), "CLAUDE.local.md\n").unwrap();
+    }
     sync_tools(&scratch).await;
     for (repo, own, other) in [
         (&outer, outer_rule, inner_rule),
@@ -8490,20 +8514,30 @@ async fn ux_skill_38_a_spaces_rules_reach_its_own_checkout() {
         let text = read(&repo.join("CLAUDE.local.md"));
         assert!(text.starts_with(mine), "{text}");
         assert!(text.contains(own) && !text.contains(other), "{text}");
-        assert!(read(&repo.join(".git/info/exclude")).contains("CLAUDE.local.md"));
         assert!(std::process::Command::new("git")
+            .env_remove("GIT_DIR")
+            .env_remove("GIT_WORK_TREE")
+            .env_remove("GIT_INDEX_FILE")
+            .env_remove("GIT_COMMON_DIR")
+            .env_remove("GIT_OBJECT_DIRECTORY")
+            .env_remove("GIT_TRACE")
+            .env_remove("GIT_TRACE2")
+            .env_remove("GIT_TRACE2_EVENT")
+            .env_remove("GIT_TRACE2_PERF")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
             .args(["check-ignore", "-q", "CLAUDE.local.md"])
             .current_dir(repo)
             .status()
             .unwrap()
             .success());
     }
-    let text = read(&global);
-    assert!(text.contains(mine), "{text}");
-    assert!(
-        !text.contains(outer_rule) && !text.contains(inner_rule),
-        "{text}"
-    );
+    std::fs::write(&mapping, "").unwrap();
+    sync_tools(&scratch).await;
+    for repo in [&outer, &inner] {
+        let text = read(&repo.join("CLAUDE.local.md"));
+        assert_eq!(text.trim(), mine.trim());
+    }
 }
 
 #[tokio::test]
@@ -8515,15 +8549,26 @@ async fn ux_skill_38_a_removed_rule_leaves_the_checkout() {
     let scratch = Scratch::new(true).await;
     let _env = isolate_page_rule_store(&scratch);
     let _rulesync = EnvGuard::set(&[("WENLAN_RULESYNC", Path::new("1"))]);
-    let repo = scratch.home.join("project");
+    let repo = scratch.data.join("ai-tools/home/project");
     std::fs::create_dir_all(&repo).unwrap();
     assert!(std::process::Command::new("git")
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_INDEX_FILE")
+        .env_remove("GIT_COMMON_DIR")
+        .env_remove("GIT_OBJECT_DIRECTORY")
+        .env_remove("GIT_TRACE")
+        .env_remove("GIT_TRACE2")
+        .env_remove("GIT_TRACE2_EVENT")
+        .env_remove("GIT_TRACE2_PERF")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
         .args(["init", "--quiet"])
         .current_dir(&repo)
         .status()
         .unwrap()
         .success());
-    let mapping = scratch.home.join(".wenlan/spaces.toml");
+    let mapping = scratch.data.join("ai-tools/home/.wenlan/spaces.toml");
     tool_folder_for(&mapping);
     std::fs::write(
         &mapping,
@@ -8551,6 +8596,7 @@ async fn ux_skill_38_a_removed_rule_leaves_the_checkout() {
     let file = repo.join("CLAUDE.local.md");
     let mine = "# My notes\nKeep this line.\n";
     std::fs::write(&file, mine).unwrap();
+    std::fs::write(repo.join(".gitignore"), "CLAUDE.local.md\n").unwrap();
     sync_tools(&scratch).await;
     assert!(read(&file).contains("Keep releases small."));
     person_saves(&scratch, &page, "No rules now.\n").await;
@@ -8572,6 +8618,27 @@ async fn ux_skill_38_a_removed_rule_leaves_the_checkout() {
     person_saves(&scratch, &page, "No rules now.\n").await;
     sync_tools(&scratch).await;
     assert_eq!(read(&file), damaged);
+    std::fs::write(&file, mine).unwrap();
+    assert!(std::process::Command::new("git")
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_INDEX_FILE")
+        .env_remove("GIT_COMMON_DIR")
+        .env_remove("GIT_OBJECT_DIRECTORY")
+        .env_remove("GIT_TRACE")
+        .env_remove("GIT_TRACE2")
+        .env_remove("GIT_TRACE2_EVENT")
+        .env_remove("GIT_TRACE2_PERF")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .args(["add", "-f", "CLAUDE.local.md"])
+        .current_dir(&repo)
+        .status()
+        .unwrap()
+        .success());
+    person_saves(&scratch, &page, "- Keep releases small.\n").await;
+    sync_tools(&scratch).await;
+    assert_eq!(read(&file), mine);
 }
 
 // UX-SKILL-38: project rules never enter global tool files.

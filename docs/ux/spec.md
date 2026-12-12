@@ -1508,6 +1508,7 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   Codex config it did not write alone and explains why. These local files go
   in the repository's Git exclude list, not `.gitignore`. Other tools do not
   yet get a project's rules in each repository.
+  A personal Space's project rules also use `CLAUDE.local.md` (UX-SKILL-38).
   In a checkout, the personal rules come first, then the project sections.
   Each project section says "My own rules win when they disagree with
   these. When two of my team's rules disagree, follow the later one.": a
@@ -3625,12 +3626,16 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   its instructions and `read_space_rules`), and team checkouts (UX-SKILL-9).
   A personal Space's rules also reach its own mapped and bound Git checkouts
   through Claude Code's ignored `CLAUDE.local.md` file.
+  `CLAUDE.local.md` must already be ignored by Git; add it to `.gitignore`
+  or the checkout’s Git exclude file. There is no cap on the number of rules;
+  files over the existing size limit are refused. A mapped checkout nested inside another also receives
+  the outer checkout's block because Claude Code reads parent folders.
   An AI tool's global rules file holds only the rules for every project. A
   file that still holds Wenlan's old "Rules for one project" part loses it at
   the next write; the person's own text stays. (A file the person edited is
   written once its edits are reviewed, as any other change.)
   Tests `ux_skill_38_first_line_of_the_instructions_carries_the_project_rules`,
-  `ux_skill_38_project_rules_stay_out_of_every_global_tool_file` and
+  `ux_skill_38_project_rules_stay_out_of_every_global_tool_file`,
   `ux_skill_38_rulesync_home_file_drops_the_old_project_part`,
   `ux_skill_38_a_spaces_rules_reach_its_own_checkout`, and
   `ux_skill_38_a_removed_rule_leaves_the_checkout`.

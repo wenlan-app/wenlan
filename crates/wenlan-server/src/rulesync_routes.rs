@@ -856,6 +856,7 @@ async fn execute(
             .await?
             .has_candidates();
     let auto_share_after = matches!(operation, Operation::Sync | Operation::Adopt(_));
+    let sync_checkouts = matches!(operation, Operation::Sync) && has_db;
     let result = tokio::task::spawn_blocking(move || {
         let setup = if matches!(operation, Operation::Restore(_)) {
             Setup::system()?
@@ -947,7 +948,23 @@ async fn execute(
     })
     .await
     .map_err(|error| ServerError::Internal(error.to_string()))?;
-    result.map(Json).map_err(personal_rules::server_error)
+    let mut result = result.map_err(personal_rules::server_error)?;
+    drop(page_serial);
+    if sync_checkouts {
+        let (db, page_root) = {
+            let state = state.read().await;
+            (
+                state.db.clone().ok_or(ServerError::DbNotInitialized)?,
+                state.lint_config.page_root().map(|path| path.to_path_buf()),
+            )
+        };
+        if let crate::skill_grow::ToolFiles::NotUpdated(reason) =
+            crate::skill_grow::sync_rules_files_reporting(&db, page_root.as_deref()).await
+        {
+            result.block(Code::CheckoutNeedsReview, reason);
+        }
+    }
+    Ok(Json(result))
 }
 
 /// What a sync does with a tool's copy whose whole folder is gone.
