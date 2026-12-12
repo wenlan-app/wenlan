@@ -703,6 +703,8 @@ async fn handle_store_memory_inner(
     // a first-party local write is never gated. An append is never gated.
     if let Some(target) = req.supersedes.as_deref() {
         crate::note_routes::refuse_ai_change_to_note(&headers, target)?;
+        // Replacing a held memory would decide it: that is the person's.
+        refuse_ai_deciding_hold(&db, &headers, target).await?;
     }
     let mut pending_revision = req.supersedes.is_some() && trust_level != "full";
     // What the person confirmed is theirs: an AI tool's (or a night's) newer
@@ -6002,6 +6004,43 @@ mod dismiss_revision_tests {
             ..Default::default()
         };
         (Arc::new(RwLock::new(server_state)), tmp)
+    }
+
+    /// An AI tool cannot decide a held memory by saving a newer version over it.
+    #[tokio::test]
+    async fn ux_mem_7_an_ai_tool_cannot_replace_a_held_memory() {
+        let (state, _tmp) = build_state_with_db().await;
+        let db = state.read().await.db.clone().unwrap();
+        db.upsert_documents(vec![RawDocument {
+            source: "memory".into(),
+            source_id: "held_target".into(),
+            title: "Release".into(),
+            content: "Releases go out on Fridays.".into(),
+            ..Default::default()
+        }])
+        .await
+        .unwrap();
+        db.hold_memory("held_target", "Codex remembers it differently", 100)
+            .await
+            .unwrap();
+        let response = crate::router::build_router(state)
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/memory/store")
+                    .header("x-agent-name", "codex")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        r#"{"content":"Releases are manual now.","supersedes":"held_target"}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+        let kept = db.get_memory_detail("held_target").await.unwrap().unwrap();
+        assert!(kept.on_hold.is_some());
+        assert_eq!(kept.content, "Releases go out on Fridays.");
     }
 
     #[tokio::test]
