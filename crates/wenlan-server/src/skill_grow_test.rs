@@ -8746,6 +8746,16 @@ async fn ux_skill_38_project_rules_stay_out_of_every_global_tool_file() {
     let edited_owned = format!("{old_owned}My own note.\n");
     std::fs::write(&windsurf, &edited).unwrap();
     std::fs::write(&kiro, &edited_owned).unwrap();
+    let both_projects = read(&files[1]).replace(
+        "<!-- WENLAN:RULES:END -->",
+        &format!("\nProject Studio:\n- {other_rule}\n<!-- WENLAN:RULES:END -->"),
+    );
+    // The person copied Studio's rule into Origin.
+    let copied = both_projects.replace(
+        &format!("- {project_rule}"),
+        &format!("- {project_rule}\n- {other_rule}"),
+    );
+    std::fs::write(&files[1], &copied).unwrap();
     let unrecorded = read(&files[0]);
     let key = canonical_target(&files[0]).to_string_lossy().into_owned();
     records.remove(&key);
@@ -8757,6 +8767,8 @@ async fn ux_skill_38_project_rules_stay_out_of_every_global_tool_file() {
             && read(&kiro) == edited_owned
             && read(&files[0]) == unrecorded
     );
+    assert_eq!(read(&files[1]), copied);
+    std::fs::write(&files[1], both_projects).unwrap();
     records.insert(key, ToolFileRecord::default());
     write_tool_file_records(&dirs, &records);
     std::fs::write(&windsurf, &old_block).unwrap();

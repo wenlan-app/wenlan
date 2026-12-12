@@ -1947,13 +1947,14 @@ fn checked_project_section(
         known.insert(skill_grow::RULES_FILE_MARK.into());
         known.insert(format!("# {}", skill_grow::TOOL_RULES_HEADING));
     }
+    let mut projects = HashMap::new();
     for (space, rules) in layers.values() {
-        known.insert(format!("Project {}:", tool_file_text(space)));
-        known.extend(
-            skill_grow::tool_rules(rules)
-                .iter()
-                .map(|rule| format!("- {rule}")),
-        );
+        let heading = format!("Project {}:", tool_file_text(space));
+        // Two Space names can render identically. Neither can prove ownership.
+        projects
+            .entry(heading)
+            .and_modify(|v| *v = None)
+            .or_insert(Some(rules));
     }
     // The old introduction included the actual folder list. Never accept
     // arbitrary text between its fixed opening and closing sentences.
@@ -1990,7 +1991,26 @@ fn checked_project_section(
             listed.join("; ")
         ));
     }
+    let mut in_projects = false;
+    let mut project_rules = HashSet::new();
     for line in text[part].lines() {
+        if line.starts_with("## ") {
+            in_projects = line == HEADING;
+        }
+        if in_projects {
+            if let Some(Some(rules)) = projects.remove(line) {
+                project_rules = skill_grow::tool_rules(rules).into_iter().collect();
+                continue;
+            }
+            // A bullet here must belong to this group, even if it also
+            // appears among the general rules or another Space's rules.
+            if let Some(rule) = line.strip_prefix("- ") {
+                if !project_rules.remove(rule) {
+                    return Err("unverified_project_rules");
+                }
+                continue;
+            }
+        }
         if line.is_empty() || known.contains(line) {
             continue;
         }
