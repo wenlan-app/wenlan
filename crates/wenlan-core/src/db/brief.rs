@@ -593,24 +593,10 @@ impl MemoryDB {
         }
 
         let now = chrono::Utc::now().timestamp();
-        let space_id = {
-            let existing = {
-                let mut rows = tx
-                    .query(
-                        "SELECT id FROM spaces WHERE name=?1",
-                        libsql::params![request.space.trim()],
-                    )
-                    .await
-                    .map_err(|error| {
-                        WenlanError::VectorDb(format!("brief space lookup: {error}"))
-                    })?;
-                rows.next()
-                    .await
-                    .map_err(|error| WenlanError::VectorDb(format!("brief space row: {error}")))?
-                    .map(|row| row.get::<String>(0).unwrap_or_default())
-            };
-            if let Some(id) = existing {
-                id
+        let (space_id, space_name) = {
+            let existing = space_by_collision_key(&tx, request.space.trim()).await?;
+            if let Some(space) = existing {
+                space
             } else {
                 // A Brief update creates its Space on first use; apply the same
                 // reserved names `create_space` rejects.
@@ -628,7 +614,7 @@ impl MemoryDB {
                 )
                 .await
                 .map_err(|error| WenlanError::VectorDb(format!("brief create space: {error}")))?;
-                id
+                (id, request.space.trim().to_string())
             }
         };
 
@@ -985,7 +971,7 @@ impl MemoryDB {
         }
 
         let receipt = wenlan_types::BriefUpdateReceipt {
-            space: request.space.trim().to_string(),
+            space: space_name.clone(),
             brief_version: final_brief_version,
             applied,
             conflicts,
@@ -993,7 +979,7 @@ impl MemoryDB {
             warnings,
         };
         if !receipt.applied.is_empty() {
-            let snapshot = read_brief(&tx, request.space.trim())
+            let snapshot = read_brief(&tx, &space_name)
                 .await?
                 .ok_or_else(|| WenlanError::VectorDb("brief missing after update".into()))?;
             let session_id = match session {
@@ -1002,7 +988,7 @@ impl MemoryDB {
                         &tx,
                         session,
                         None,
-                        Some(request.space.trim()),
+                        Some(&space_name),
                         now,
                         now,
                     )
@@ -1408,23 +1394,9 @@ impl MemoryDB {
         }
 
         let space_id = {
-            let existing = {
-                let mut rows = tx
-                    .query(
-                        "SELECT id FROM spaces WHERE name=?1",
-                        libsql::params![space_name],
-                    )
-                    .await
-                    .map_err(|error| {
-                        WenlanError::VectorDb(format!("legacy Brief space lookup: {error}"))
-                    })?;
-                rows.next()
-                    .await
-                    .map_err(|error| {
-                        WenlanError::VectorDb(format!("legacy Brief space row: {error}"))
-                    })?
-                    .map(|row| row.get::<String>(0).unwrap_or_default())
-            };
+            let existing = space_by_collision_key(&tx, space_name)
+                .await?
+                .map(|(id, _)| id);
             if let Some(id) = existing {
                 id
             } else {
@@ -1532,4 +1504,32 @@ impl MemoryDB {
             .map_err(|error| WenlanError::VectorDb(format!("legacy Brief commit: {error}")))?;
         Ok(true)
     }
+}
+
+/// The Space a caller-given name means: the exact name first, otherwise the
+/// oldest Space whose name differs only in letter case or Unicode form, so a
+/// handoff to "Wenlan" lands in "wenlan" instead of making a second Space.
+async fn space_by_collision_key(
+    tx: &libsql::Transaction,
+    name: &str,
+) -> Result<Option<(String, String)>, WenlanError> {
+    let mut rows = tx
+        .query(
+            "SELECT id, name FROM spaces ORDER BY name = ?1 DESC, created_at, id",
+            libsql::params![name],
+        )
+        .await
+        .map_err(|error| WenlanError::VectorDb(format!("brief space lookup: {error}")))?;
+    let key = crate::export::knowledge::collision_key(name);
+    while let Some(row) = rows
+        .next()
+        .await
+        .map_err(|error| WenlanError::VectorDb(format!("brief space row: {error}")))?
+    {
+        let existing = row.get::<String>(1).unwrap_or_default();
+        if crate::export::knowledge::collision_key(&existing) == key {
+            return Ok(Some((row.get::<String>(0).unwrap_or_default(), existing)));
+        }
+    }
+    Ok(None)
 }
