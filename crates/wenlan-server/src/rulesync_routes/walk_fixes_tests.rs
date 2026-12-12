@@ -1183,3 +1183,48 @@ fn receipt_excludes_old_copy_tool() {
         crate::rulesync_routes::skill_holders_in(&f.setup.home, &manifest, &["brief".into()]);
     assert_eq!(holders["brief"], ["Claude Code", "Codex"], "{holders:?}");
 }
+
+/// The resolver the marked Agent Skills bundle shipped before its shell
+/// variable was renamed is not a key: the bundle is taken in, still held
+/// after the setup is read again, and the next sync is not blocked.
+#[test]
+fn old_marked_bundle_resolver_is_taken_in_and_syncs_again() {
+    let f = Fixture::new();
+    let folder = ".agents/skills/wenlan";
+    fs::create_dir_all(f.setup.home.join(format!("{folder}/scripts"))).unwrap();
+    f.write(
+        &format!("{folder}/SKILL.md"),
+        "---\nname: wenlan\ndescription: Wenlan skill\n---\nBody.\n",
+    );
+    f.write(&format!("{folder}/.wenlan-managed"), "0123456789abcdef\n");
+    let old = include_str!("../../../wenlan-core/src/old_resolve_space_fixture.sh");
+    f.write(&format!("{folder}/scripts/resolve-space.sh"), old);
+    f.adopt_from_plan();
+    let held = |f: &Fixture| {
+        f.setup
+            .load()
+            .unwrap()
+            .unwrap()
+            .master
+            .skills
+            .iter()
+            .any(|skill| skill.name == "wenlan")
+    };
+    assert!(held(&f));
+    let report = f.sync_with("");
+    assert!(report.blocked.is_empty(), "{report:?}");
+    assert!(held(&f));
+    // The same resolver with a key added is still held back.
+    f.write(
+        &format!("{folder}/scripts/resolve-space.sh"),
+        &format!("{old}\napi-key: secret-token-value\n"),
+    );
+    let report = f.sync_with("");
+    assert!(
+        report
+            .blocked
+            .iter()
+            .any(|line| line.contains("resolve-space.sh")),
+        "{report:?}"
+    );
+}

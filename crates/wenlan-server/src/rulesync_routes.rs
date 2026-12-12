@@ -5051,8 +5051,11 @@ impl Setup {
                     .get(&op.path)
                     .is_some_and(|record| is_rule_or_skill(&record.kind))
             {
+                let has_key = |snap| {
+                    storage::path_snapshot_has_credentials(&manifest.master.skills, &op.path, snap)
+                };
                 ensure!(
-                    !snapshot_has_credentials(&op.seen) && !snapshot_has_credentials(&op.desired),
+                    !has_key(&op.seen) && !has_key(&op.desired),
                     "{}",
                     credential_note(&op.path)
                 );
@@ -8995,10 +8998,11 @@ fn render_personal_skills<'a>(
     let mut staged = BTreeMap::new();
     let mut candidates = Vec::new();
     for (name, files) in sources {
-        if let Some((path, _)) = files
-            .iter()
-            .find(|(_, bytes)| contains_credential_bytes(bytes))
-        {
+        let marker = files.get(Path::new(".wenlan-managed")).map(Vec::as_slice);
+        if let Some((path, _)) = files.iter().find(|(path, bytes)| {
+            contains_credential_bytes(bytes)
+                && !wenlan_core::rulesync_adopt::shipped_bundle_resolver(path, bytes, marker)
+        }) {
             bail!("{}", credential_note(&Path::new(name).join(path)));
         }
         let source = files
