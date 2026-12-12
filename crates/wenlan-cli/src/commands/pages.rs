@@ -484,11 +484,12 @@ async fn print_page(
     quiet: bool,
     page_id: &str,
 ) -> Result<()> {
-    let read = client.read_page(page_id).await?;
+    let mut read = client.read_page(page_id).await?;
     let mut sources = client.get_page_sources(page_id).await?;
     if client.is_space_scoped() {
         // Match the scoped MCP view. Do not print another Space's locators.
         sources.retain(|row| row.memory.is_some());
+        read.page.page.retain_readable_source_refs(&sources);
     }
     if quiet {
         return Ok(());
