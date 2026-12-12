@@ -44,7 +44,7 @@ describe("restored activity summary",()=>{
   const trigger=screen.getByTestId("activity-status");
   await userEvent.click(trigger);
   expect(await screen.findByText("Page updates paused. Your AI model is unavailable.")).toBeVisible();
-  expect(screen.getByText("47 pages waiting to be updated")).toHaveClass("mem-activity-summary-description");
+  expect(screen.getByText("47 pages marked out of date")).toHaveClass("mem-activity-summary-description");
   expect(screen.queryByTestId("activity-asset-count-pages")).toBeNull();
   expect(screen.queryByTestId("activity-asset-bar-pages")).toBeNull();
   const settings=screen.getByRole("button",{name:"Check model settings"});
