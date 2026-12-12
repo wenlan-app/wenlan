@@ -24,7 +24,7 @@ use wenlan_core::rulesync_personal_files::{
     readonly_personal_file, require_ascii_entry_name, require_plain_personal_directory,
     require_plain_personal_file, NON_ASCII_PERSONAL_NAME,
 };
-use wenlan_core::rulesync_settings::personal::is_settings_path;
+use wenlan_core::rulesync_settings::personal::{is_settings_path, journal_keys, JOURNAL_KEY};
 
 pub(crate) fn is_personal_entry(path: &Path) -> bool {
     is_personal_path(path) || is_settings_path(path)
@@ -163,7 +163,40 @@ impl<Content: PartialEq> PartialEq for Snapshot<Content> {
     }
 }
 
+pub(crate) fn has_journal_key(bytes: &[u8]) -> bool {
+    bytes
+        .windows(JOURNAL_KEY.len())
+        .any(|part| part == JOURNAL_KEY.as_bytes())
+}
+
 impl Snapshot {
+    fn masked_settings(&self, path: &Path) -> io::Result<Self> {
+        let mut masked = self.clone();
+        if let Self::File { bytes, .. } = &mut masked {
+            journal_keys(path, bytes, None).map_err(io::Error::other)?;
+        }
+        Ok(masked)
+    }
+
+    pub(crate) fn has_journal_key(&self) -> bool {
+        matches!(self, Self::File { bytes, .. } if has_journal_key(bytes))
+    }
+
+    pub(crate) fn matches_displaced(
+        &self,
+        seen: &Self,
+        settings: Option<&Path>,
+    ) -> io::Result<bool> {
+        // JSON rewrites can normalize escapes in a key. Keep all other
+        // bytes and the file mode in the comparison.
+        match settings {
+            Some(path) if self != seen => {
+                Ok(self.masked_settings(path)? == seen.masked_settings(path)?)
+            }
+            _ => Ok(self == seen),
+        }
+    }
+
     pub(crate) fn file(bytes: Vec<u8>) -> Self {
         Self::File {
             bytes,
@@ -903,6 +936,7 @@ impl FileRoot {
             options.stage_id,
             personal && matches!(desired, Snapshot::File { .. }),
         )?;
+        staged.settings_path = (personal && is_settings_path(path)).then_some(path);
         let result = (|| {
             #[cfg(all(test, not(windows)))]
             if self.refuse_windows_acl_in_test
@@ -991,8 +1025,7 @@ impl FileRoot {
         let Some(parent) = self.open_parent(relative_parent, false)? else {
             return Ok(());
         };
-        #[cfg(not(windows))]
-        let _ = leaf;
+        let settings_path = (self.tool_home && is_settings_path(path)).then_some(path);
         #[cfg(windows)]
         let check_recovery_file = |held_dir: &Dir, held: &Path| {
             if self.tool_home && self.restore_leaf_alias(path, |_| false)?.is_some() {
@@ -1005,7 +1038,10 @@ impl FileRoot {
         if *desired == Snapshot::Absent && *actual == Snapshot::Absent {
             if let Some((saved_dir, saved)) = recovery_location(&parent, options.displaced)? {
                 let entry = read_leaf(&saved_dir, saved, true)?;
-                if matches!(entry, Snapshot::File { .. }) && *seen != entry {
+                if matches!(entry, Snapshot::File { .. })
+                    && !entry.matches_displaced(seen, settings_path)?
+                    && (settings_path.is_none() || !entry.has_journal_key())
+                {
                     check_recovery_file(&saved_dir, saved)?;
                     return keep_changed_deletion(&saved_dir, saved, &parent, leaf, actual);
                 }
@@ -1019,7 +1055,7 @@ impl FileRoot {
         };
         if *desired == Snapshot::Absent || personal && matches!(seen, Snapshot::File { .. }) {
             if let Some((saved_dir, saved)) = recovery_location(&parent, options.displaced)? {
-                check_displaced_entry(&saved_dir, saved, &parent, leaf, seen, read)?;
+                check_displaced_entry(&saved_dir, saved, &parent, leaf, seen, read, settings_path)?;
             }
         }
         let name = stage_name(id)?;
@@ -1034,6 +1070,7 @@ impl FileRoot {
             name,
             preserve: true,
             file_beside_destination: personal && matches!(desired, Snapshot::File { .. }),
+            settings_path,
         };
         stage.remove_incoming_sibling()?;
         let dir = &stage.dir;
@@ -1060,8 +1097,15 @@ impl FileRoot {
             remove_unused_recovery_link(dir, staged, (dir, Path::new(MERGED)))?;
         }
         let entry = read_leaf(dir, staged, true)?;
+        if settings_path.is_some() && entry.has_journal_key() {
+            return Err(io::Error::other(
+                "cannot restore masked settings from a tool stage",
+            ));
+        }
         #[cfg(windows)]
-        if *desired == Snapshot::Absent && matches!(entry, Snapshot::File { .. }) && *seen != entry
+        if *desired == Snapshot::Absent
+            && matches!(entry, Snapshot::File { .. })
+            && !entry.matches_displaced(seen, settings_path)?
         {
             if *actual == Snapshot::Absent {
                 check_recovery_file(dir, staged)?;
@@ -1069,7 +1113,7 @@ impl FileRoot {
             return keep_changed_deletion(dir, staged, &parent, leaf, actual);
         }
         if *desired == Snapshot::Absent {
-            check_displaced_entry(dir, staged, &parent, leaf, seen, read)?;
+            check_displaced_entry(dir, staged, &parent, leaf, seen, read, settings_path)?;
         }
         // Only an incoming link to a different file proves that the
         // original was exchanged into the stage.
@@ -1101,7 +1145,7 @@ impl FileRoot {
             Err(error) => return Err(error),
         };
         if personal && exchanged && *desired != Snapshot::Absent && *seen != Snapshot::Absent {
-            check_displaced_entry(dir, staged, &parent, leaf, seen, read)?;
+            check_displaced_entry(dir, staged, &parent, leaf, seen, read, settings_path)?;
         }
         #[cfg(windows)]
         let restored = personal
@@ -1120,9 +1164,11 @@ impl FileRoot {
             if matches!(entry, Snapshot::File { .. }) {
                 let displaced = recovery_location(&parent, options.displaced)?
                     .ok_or_else(|| io::Error::other("a displaced file requires manual recovery"))?;
-                // Put back only an original the exchange moved into the stage.
+                // Settings can only be put back from the live stage above.
+                // Their saved copy may contain placeholders.
                 #[cfg(windows)]
-                let put_back = exchanged
+                let put_back = settings_path.is_none()
+                    && exchanged
                     && *actual == Snapshot::Absent
                     && matches!(seen, Snapshot::File { .. })
                     && matches!(desired, Snapshot::File { .. });
@@ -1130,7 +1176,7 @@ impl FileRoot {
                 if put_back {
                     check_recovery_file(dir, staged)?;
                 }
-                move_displaced(dir, &displaced)?;
+                move_displaced(&stage, &displaced)?;
                 #[cfg(windows)]
                 if put_back {
                     restore_windows_held(&displaced.0, displaced.1, &parent, leaf)?;
@@ -1465,8 +1511,27 @@ fn same_recovery_volume(source: u64, recovery: u64) -> io::Result<()> {
     }
 }
 
-fn move_displaced(dir: &Dir, displaced: &(Dir, &Path)) -> io::Result<()> {
-    move_displaced_entry(dir, Path::new(STAGED), displaced)
+fn move_displaced(stage: &Stage<'_>, displaced: &(Dir, &Path)) -> io::Result<()> {
+    let held = Path::new(STAGED);
+    if let Some(path) = stage.settings_path {
+        let original = read_leaf(&stage.dir, held, false)?;
+        let masked = original.masked_settings(path)?;
+        if masked != original {
+            // Never move a key-bearing inode into the data directory. Publish
+            // the masked copy atomically, then let stage cleanup drop the original.
+            // Recovery may have stopped between those two steps.
+            if read_single_link_leaf(&displaced.0, displaced.1, false)? != masked {
+                let copy = Stage::new(&displaced.0, None, false)?;
+                copy.write(&masked, None)?;
+                move_displaced_entry(&copy.dir, held, displaced)?;
+            }
+            if !matches_leaf(&stage.dir, held, &original)? {
+                return Err(io::Error::other("settings changed while saving the backup"));
+            }
+            return Ok(());
+        }
+    }
+    move_displaced_entry(&stage.dir, held, displaced)
 }
 
 fn move_displaced_entry(dir: &Dir, leaf: &Path, displaced: &(Dir, &Path)) -> io::Result<()> {
@@ -1491,13 +1556,26 @@ fn check_displaced_entry(
     name: &Path,
     seen: &Snapshot,
     read: ReadLeaf,
+    settings_path: Option<&Path>,
 ) -> io::Result<()> {
     match held_dir.symlink_metadata(held) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
         Err(error) => return Err(error),
         Ok(_) => (),
     }
-    let reason = match matches_leaf_with(held_dir, held, seen, read) {
+    let matches = if settings_path.is_some() {
+        let entry = read(held_dir, held, false)?;
+        if entry.matches_displaced(seen, settings_path)? {
+            return Ok(());
+        }
+        if entry.has_journal_key() {
+            return Err(io::Error::other("the masked settings backup changed"));
+        }
+        Ok(false)
+    } else {
+        matches_leaf_with(held_dir, held, seen, read)
+    };
+    let reason = match matches {
         Ok(true) => return Ok(()),
         Ok(false) => "the displaced entry differs from the approved snapshot".to_owned(),
         Err(error) => error.to_string(),
@@ -1565,6 +1643,7 @@ struct Stage<'a> {
     name: String,
     preserve: bool,
     file_beside_destination: bool,
+    settings_path: Option<&'a Path>,
 }
 
 impl<'a> Stage<'a> {
@@ -1582,6 +1661,7 @@ impl<'a> Stage<'a> {
             name,
             preserve: false,
             file_beside_destination,
+            settings_path: None,
         })
     }
 
@@ -1730,9 +1810,8 @@ fn commit(
     let verify = matches_leaf_with(&stage.dir, held, seen, read);
     if matches!(verify, Ok(true)) {
         if let Some(displaced) = displaced {
-            // Keep the same inode reachable after verification. An editor may
-            // still write through a handle it opened before the exchange.
-            move_displaced(&stage.dir, displaced)?;
+            // Retain the inode for late editor saves unless it holds local keys.
+            move_displaced(stage, displaced)?;
         }
         stage.preserve = false;
         return Ok(ApplyOutcome::Applied);
@@ -1956,9 +2035,8 @@ fn finish_windows_displacement(
     if rollback {
         restore_windows_held(&stage.dir, Path::new(STAGED), stage.parent, name)?;
     }
-    // Keep the held inode even when rollback filled the live name. An
-    // editor can replace that name again before the stage is cleaned.
-    move_displaced(&stage.dir, displaced)?;
+    // Retain the original (masked for local keys) even after rollback.
+    move_displaced(stage, displaced)?;
     stage.preserve = false;
     Ok(())
 }

@@ -10,13 +10,13 @@ use anyhow::{bail, ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use wenlan_core::rulesync_personal::{reject_secret_lines, PERSONAL_TARGETS};
-use wenlan_core::rulesync_settings::personal::{is_settings_path, journal_keys, JOURNAL_KEY};
+use wenlan_core::rulesync_settings::personal::{is_settings_path, journal_keys};
 
 use super::{
     is_rule_or_skill, snapshot_has_credentials, AdoptedSkill, Delivery, Kind, Manifest, Pending,
     PersonalMaster, Setup, UnsupportedRulesyncState,
 };
-use crate::rulesync_apply::{ApplyOutcome, FileRoot, Snapshot};
+use crate::rulesync_apply::{has_journal_key, ApplyOutcome, FileRoot, Snapshot};
 
 pub(super) const MANIFEST: &str = "personal.json";
 const BLOBS: &str = "personal-blobs";
@@ -565,15 +565,9 @@ fn check_saved_rules_and_skills(manifest: &Manifest) -> Result<()> {
     Ok(())
 }
 
-fn has_journal_key(bytes: &[u8]) -> bool {
-    bytes
-        .windows(JOURNAL_KEY.len())
-        .any(|part| part == JOURNAL_KEY.as_bytes())
-}
-
 pub(super) fn check_settings_write(path: &Path, desired: &Snapshot) -> Result<()> {
     ensure!(
-        !matches!(desired, Snapshot::File { bytes, .. } if has_journal_key(bytes)),
+        !desired.has_journal_key(),
         "{} is missing. Put the file back before restoring.",
         path.display()
     );
@@ -615,8 +609,12 @@ fn settings_keys(manifest: &mut Manifest, setup: Option<&Setup>) -> Result<()> {
             if !snapshots.iter().any(|bytes| has_journal_key(bytes)) {
                 continue;
             }
-            let Snapshot::File { bytes, .. } = setup.home_files()?.read(path, false)? else {
-                // An entry-by-entry restore may never need the masked fields.
+            let Ok(home) = setup.home_files() else {
+                continue;
+            };
+            let Ok(Snapshot::File { bytes, .. }) = home.read_personal_file(path, false) else {
+                // Keep inaccessible slots masked. Only a write that needs
+                // them should fail, not loading the rest of the setup.
                 continue;
             };
             Some(bytes)

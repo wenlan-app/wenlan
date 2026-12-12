@@ -4687,8 +4687,8 @@ impl Setup {
         }
         let mut directories = BatchDirectories::default();
         manifest.recovery_issues.clear();
-        for op in pending {
-            let recovery = self.recover_entry(root, &data, manifest, &op, &linked);
+        for mut op in pending {
+            let recovery = self.recover_entry(root, &data, manifest, &mut op, &linked);
             match recovery {
                 Ok(completed) => {
                     manifest.stages.remove(&op.path);
@@ -4790,10 +4790,12 @@ impl Setup {
         &self,
         root: &FileRoot,
         data: &FileRoot,
-        manifest: &Manifest,
-        op: &Pending,
+        manifest: &mut Manifest,
+        op: &mut Pending,
         linked: &BTreeMap<PathBuf, bool>,
     ) -> Result<bool> {
+        use wenlan_core::rulesync_settings::personal::journal_keys;
+
         if let Some(&restored) = op
             .path
             .ancestors()
@@ -4844,6 +4846,30 @@ impl Setup {
         }
         // Recovery may have put the file back at the vacant name.
         let actual = read_path()?;
+        // At load the live name may have been absent or still hard-linked
+        // to the incoming stage. Use the checked file after cleanup for both
+        // the pending comparison and any restore in this same request.
+        if let Snapshot::File { bytes: live, .. } = &actual {
+            let delivery = manifest
+                .delivered
+                .get_mut(&op.path)
+                .filter(|delivery| matches!(delivery.kind, Kind::Settings));
+            if matches!(op.kind, Some(Kind::Settings)) || delivery.is_some() {
+                let mut snapshots = vec![&mut op.seen, &mut op.desired];
+                snapshots.extend(manifest.backup.get_mut(&op.path));
+                if let Some(delivery) = delivery {
+                    snapshots.push(&mut delivery.delivered);
+                    snapshots.extend(delivery.observed.as_mut());
+                }
+                for snapshot in snapshots {
+                    if let Snapshot::File { bytes, .. } = snapshot {
+                        if crate::rulesync_apply::has_journal_key(bytes) {
+                            journal_keys(&op.path, bytes, Some(live))?;
+                        }
+                    }
+                }
+            }
+        }
         ensure!(
             op.desired == actual || op.seen == actual,
             "changed during an interrupted write. Save your edit and compare it with the retained backup before retrying"

@@ -292,11 +292,7 @@ fn toml_span(item: &Item, path: &[Part<'_>]) -> Option<Range<usize>> {
         [] if item.is_table() => table_span(item.as_table()?),
         [] => item.as_value()?.span(),
         [Part::Key(key), rest @ ..] => toml_span(item.as_table_like()?.get(key)?, rest),
-        [Part::Index(index)] if item.is_array_of_tables() => {
-            table_span(item.as_array_of_tables()?.get(*index)?)
-        }
-        [Part::Index(index)] => item.as_array()?.get(*index)?.span(),
-        _ => None,
+        [Part::Index(index), rest @ ..] => toml_span(item.get(*index)?, rest),
     }
 }
 

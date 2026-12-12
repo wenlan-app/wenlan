@@ -1373,6 +1373,17 @@ fn variable_name(name: &str) -> bool {
 /// included), or a run of 20 or more letters in mixed case that does not
 /// split into camelCase words (`camel_name`).
 fn secret_looking(text: &str) -> bool {
+    // Keep the conservative prefix check outside paths. In both a raw
+    // document and a parsed URL, /asia/ can just be a region.
+    static AWS_PREFIX: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)(?:^|://|[^a-z0-9_/-])(?:akia|asia)").expect("AWS key prefix")
+    });
+    AWS_PREFIX.is_match(text) || secret_in_path(text)
+}
+
+fn secret_in_path(text: &str) -> bool {
+    static AWS_KEY: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"\b(?:AKIA|ASIA)[A-Z0-9]{16}\b").expect("AWS access key ID"));
     let lower = text.to_ascii_lowercase();
     let prefix = [
         "ghp_",
@@ -1392,8 +1403,6 @@ fn secret_looking(text: &str) -> bool {
         "xoxp-",
         "xoxr-",
         "xoxs-",
-        "akia",
-        "asia",
         "eyj",
         "glpat-",
         "npm_",
@@ -1406,7 +1415,8 @@ fn secret_looking(text: &str) -> bool {
                 && run.bytes().any(|byte| byte.is_ascii_lowercase())
                 && !camel_name(run))
     };
-    lower.contains("hooks.slack.com/services")
+    AWS_KEY.is_match(text)
+        || lower.contains("hooks.slack.com/services")
         || lower
             .split(|ch: char| !(ch.is_ascii_alphanumeric() || "_-".contains(ch)))
             .any(|word| {
@@ -1680,7 +1690,7 @@ fn exact_reference(tool: &str, value: &str) -> bool {
 fn text_risky(tool: &str, value: &str) -> bool {
     static RISK: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(
-        r"(?i)(?:[a-z][a-z0-9+.-]*://[^/\s?#]*@|[a-z][a-z0-9+.-]*://[^\s]*[?#]|\b(?:sk[-_]|gh[pousr]_|github_pat_|xox[baprs]-|AKIA|eyJ[a-zA-Z0-9_-]+\.)[a-z0-9_./+=-]{6,}|(?:^|\s)-(?:u|H)(?:\s+|=)[^\s]+|(?:^|\s)--(?:key|auth|header|env|client[-_]?secret)(?:\s+|=)[^\s]+|-----BEGIN [A-Z ]*PRIVATE KEY-----|\$\{[^}\n]+:-[^}\n]+|\b(?:api[-_]?key|client[-_]?secret|password|passwd|secret|token)\s*[:=]\s*[^\s]+)",
+        r"(?i)(?:[a-z][a-z0-9+.-]*://[^/\s?#]*@|[a-z][a-z0-9+.-]*://[^\s]*[?#]|\b(?:sk[-_]|gh[pousr]_|github_pat_|xox[baprs]-|eyJ[a-zA-Z0-9_-]+\.)[a-z0-9_./+=-]{6,}|(?:^|[^/])\bAKIA[a-z0-9_./+=-]{6,}|(?:^|\s)-(?:u|H)(?:\s+|=)[^\s]+|(?:^|\s)--(?:key|auth|header|env|client[-_]?secret)(?:\s+|=)[^\s]+|-----BEGIN [A-Z ]*PRIVATE KEY-----|\$\{[^}\n]+:-[^}\n]+|\b(?:api[-_]?key|client[-_]?secret|password|passwd|secret|token)\s*[:=]\s*[^\s]+)",
     ).expect("settings credential indicators")
     });
     if exact_reference(tool, value) {
@@ -2270,7 +2280,7 @@ fn safe_field(tool: &str, name: &str, value: &Value) -> bool {
                             && url.fragment().is_none()
                             && url
                                 .path_segments()
-                                .is_some_and(|mut parts| parts.all(leaf_safe))
+                                .is_some_and(|mut parts| !parts.any(secret_in_path))
                     })
                     && !text_risky(tool, url))
         }),
@@ -2507,7 +2517,7 @@ fn literal_key(tool: &str, value: &Value) -> bool {
                             || url.fragment().is_some()
                             || url
                                 .path_segments()
-                                .is_some_and(|mut parts| parts.any(secret_looking))
+                                .is_some_and(|mut parts| parts.any(secret_in_path))
                     })
                 }),
                 "oauth" => !public_oauth(value),
@@ -3195,6 +3205,8 @@ mod tests {
                     "oauth":{"clientId":"fixture-client","clientSecret":"fixture-literal-marker"}},
                 "sk-proj-abcdefghijklmnopqrstuvwxyz012345":{"command":"server"},
                 "private":{"type":"http","url":"https://api.example.com/sk-proj-abcdefghijklmnop/mcp"},
+                "aws":{"type":"http","url":"https://api.example.com/ASIAABCDEFGHIJKLMNOP/mcp"},
+                "regional":{"type":"http","url":"https://api.example.com/asia/mcp"},
                 "public":{"type":"http","url":"https://api.example.com/v1/mcp"},
                 "reference":{"command":"server","env":{"API_KEY":"${API_KEY}"}}
             }}"#,
@@ -3207,7 +3219,10 @@ mod tests {
         assert_eq!(reasons["literal-env"], Refusal::MayHoldKey);
         assert_eq!(reasons["secret-oauth"], Refusal::MayHoldKey);
         assert_eq!(reasons["private"], Refusal::MayHoldKey);
+        assert_eq!(reasons["aws"], Refusal::MayHoldKey);
         let codex = file(".codex/config.toml");
+        let regional = mcp_entry(&doc, claude.tool, "regional");
+        assert!(project(&claude, &codex, regional, &codex.document(None).unwrap()).is_some());
         let public = mcp_entry(&doc, claude.tool, "public");
         let copied = project(&claude, &codex, public, &codex.document(None).unwrap()).unwrap();
         assert_eq!(copied.value["url"], "https://api.example.com/v1/mcp");

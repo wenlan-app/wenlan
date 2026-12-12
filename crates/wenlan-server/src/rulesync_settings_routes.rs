@@ -347,6 +347,16 @@ mod tests {
         assert_eq!(fs::read(home.join(".claude.json")).unwrap(), bytes);
         drop(_lock);
         fs::remove_file(home.join(".claude.json")).unwrap();
+        #[cfg(unix)]
+        {
+            let target = home.join("linked.json");
+            fs::write(&target, &bytes).unwrap();
+            std::os::unix::fs::symlink(&target, home.join(".claude.json")).unwrap();
+            assert!(setup.settings_remaining("source").unwrap().is_none());
+            assert!(!setup.restore().unwrap().blocked.is_empty());
+            assert_eq!(fs::read(&target).unwrap(), bytes);
+            fs::remove_file(home.join(".claude.json")).unwrap();
+        }
         let refused = setup.restore().unwrap();
         assert_eq!(
             refused.blocked,
@@ -365,6 +375,18 @@ mod tests {
             fs::read_to_string(home.join(".claude.json")).unwrap(),
             r#"{"sessionToken":"rotated","mcpServers":{"local":{"command":"local"}}}"#
         );
+        let mut masked = 0;
+        for batch in fs::read_dir(setup.data.join("personal-displaced")).unwrap() {
+            for file in fs::read_dir(batch.unwrap().path()).unwrap() {
+                let path = file.unwrap().path();
+                if path.extension().is_some_and(|ext| ext == "previous") {
+                    let text = fs::read_to_string(path).unwrap();
+                    assert!(!text.contains("fixture-live-value") && !text.contains("rotated"));
+                    masked += usize::from(text.contains("<wenlan-local-key>"));
+                }
+            }
+        }
+        assert_eq!(masked, 2, "both apply and restore displaced settings");
     }
 
     #[cfg(unix)]
@@ -402,8 +424,8 @@ mod tests {
         fs::create_dir_all(setup.home.join(".codex")).unwrap();
         let claude = setup.home.join(".claude.json");
         let codex = setup.home.join(".codex/config.toml");
-        let original = br#"{"sessionToken":"sk-proj-abcdefghijklmnop","theme":"dark"}"#;
-        let config = b"# local configuration\napi_key = 'fixture-local-key'\n";
+        let original = br#"{"sessionToken":"sk-proj-\u0061bcdefghijklmnop","theme":"dark"}"#;
+        let config = b"# local configuration\napi_key = 'fixture-local-key'\n[[profiles]]\napi_key = 'nested-local-key'\n";
         fs::write(&claude, original).unwrap();
         fs::write(&codex, config).unwrap();
         crash_after_claude_write(temp.path());
@@ -416,13 +438,17 @@ mod tests {
         {
             let bytes = fs::read(path).unwrap();
             let text = String::from_utf8_lossy(&bytes);
-            assert!(!text.contains("sk-proj-abcdefghijklmnop"));
+            assert!(!text.contains("sk-proj-"));
             assert!(!text.contains("fixture-local-key"));
+            assert!(!text.contains("nested-local-key"));
         }
 
         let restored = setup.restore().unwrap();
         assert!(restored.blocked.is_empty(), "{restored:?}");
-        assert_eq!(fs::read(&claude).unwrap(), original);
+        assert_eq!(
+            fs::read_to_string(&claude).unwrap(),
+            r#"{"sessionToken":"sk-proj-abcdefghijklmnop","theme":"dark"}"#
+        );
         assert_eq!(fs::read(&codex).unwrap(), config);
     }
 
