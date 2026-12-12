@@ -50,7 +50,7 @@ LINES = [
     {"id": "layer-who", "text": "Each item shows its layer and who set it.",
      "checks": ["who_set_it"]},
     {"id": "project", "text": "A project's own AGENTS.md applies to that place, for personal and team use.",
-     "checks": [], "why": "no journey yet: needs a repository tied to a Space"},
+     "checks": ["project"]},
     {"id": "team-reach", "text": "Team rules and skills reach every teammate's tools by themselves; a member's own line wins.",
      "checks": [], "why": "no journey yet: copies leave team files out so they can never act on a real team"},
     {"id": "team-lock", "text": "Only admins lock, and only for safety or permissions; members offer, the owner accepts.",
@@ -106,16 +106,16 @@ class Setup(object):
                                % (os.path.relpath(path, self.home), real))
         return path
 
-    def cli_json(self, *args):
+    def cli_json(self, *args, **kw):
         out = subprocess.run([self.cli] + list(args) + ["--format", "json"], env=self.env,
-                             cwd=self.home, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                             cwd=kw.get("cwd", self.home), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                              universal_newlines=True, timeout=300)
         if out.returncode != 0:
             raise RuntimeError("wenlan %s failed: %s" % (" ".join(args), out.stderr.strip()[-300:]))
         return json.loads(out.stdout or "null"), out.stderr
 
-    def cli_text(self, *args):
-        out = subprocess.run([self.cli] + list(args), env=self.env, cwd=self.home,
+    def cli_text(self, *args, **kw):
+        out = subprocess.run([self.cli] + list(args), env=self.env, cwd=kw.get("cwd", self.home),
                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                              universal_newlines=True, timeout=120)
         return out.stdout
@@ -612,11 +612,75 @@ def web_recent_all(s):
     return TRUE, "Recent shows every page just opened.", proof
 
 
+def git(cwd, *args):
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    env.update({"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"})
+    subprocess.run(["git"] + list(args), cwd=cwd, env=env, check=True,
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def project(s):
+    """A project's own rules apply in that project only: its AGENTS.md is read
+    as its rules, and a rule saved for it lands in its folder, not in any
+    tool's rules for everywhere."""
+    stamp = int(time.time())
+    space = "%s-project-%d" % (PROBE, stamp)
+    repo = os.path.join(s.home, space)
+    s.guard(s.home)
+    os.makedirs(s.guard(repo))
+    git(repo, "init", "--quiet")
+    repo_line = "- %s repo rule %d: keep release notes in CHANGES.md." % (PROBE, stamp)
+    with open(s.guard(os.path.join(repo, "AGENTS.md")), "w") as f:
+        f.write("# Project rules\n\n%s\n" % repo_line)
+    with open(s.guard(os.path.join(repo, ".gitignore")), "w") as f:
+        f.write("CLAUDE.local.md\n")
+    spaces = os.path.join(s.home, ".wenlan", "spaces.toml")
+    os.makedirs(s.guard(os.path.dirname(spaces)), exist_ok=True)
+    with open(s.guard(spaces), "a") as f:
+        f.write('\n[[mapping]]\nprefix = %s\nspace = "%s"\n' % (json.dumps(repo), space))
+    rule = "%s project rule %d: run the linter before a commit." % (PROBE, stamp)
+    proof = ["made a repository `%s` with its own AGENTS.md, tied its folder to a Space of the same name" % space]
+    out = s.cli_text("spaces", "add", space, cwd=repo)
+    if "Registered" not in out:
+        raise RuntimeError("wenlan spaces add failed: %s" % " ".join(out.split())[:200])
+    s.cli_json("rules", "add", rule, cwd=repo)
+    s.cli_json("wiki", "bind", "--repo", repo, cwd=repo)
+    proof.append("inside it ran `wenlan spaces add`, `wenlan rules add \"%s\"`, `wenlan wiki bind`" % rule)
+    s.status(sync=True)
+    proof.append("ran `wenlan rules status --sync`")
+    gaps = []
+    read, _ = s.cli_json("tool", "call", "read_space_rules", "space=%s" % space, cwd=repo)
+    repo_rules = (read or {}).get("repo_rules") or ""
+    repo_rules = repo_rules if isinstance(repo_rules, str) else json.dumps(repo_rules)
+    lines = " ".join(json.dumps((read or {}).get("lines") or []).split())
+    if repo_line[2:] not in repo_rules:
+        gaps.append("the project's own AGENTS.md is not read as its rules")
+    if rule not in lines:
+        gaps.append("a rule saved for the project is not among its rules")
+    local = os.path.join(repo, "CLAUDE.local.md")
+    local_text = open(local).read() if os.path.isfile(local) else ""
+    if rule not in local_text:
+        gaps.append("the project's rule did not reach its own folder")
+    leaked = [os.path.relpath(p, s.home) for p in rule_files(s) if rule in open(p, errors="replace").read()]
+    if leaked:
+        gaps.append("the project's rule was put in rules for everywhere (%s)" % ", ".join(leaked))
+    proof.append("read_space_rules: own AGENTS.md %s; CLAUDE.local.md %s; in rules for everywhere: %s"
+                 % ("read" if repo_line[2:] in repo_rules else "not read",
+                    "has the rule" if rule in local_text else "lacks the rule", ", ".join(leaked) or "none"))
+    if not gaps:
+        return PARTLY, ("For your own projects, a project's AGENTS.md is read as its rules and its rule reached "
+                        "only its own folder. Team projects are not tried yet."), proof
+    if len(gaps) == 4:
+        return NOT_YET, "In a project: " + "; ".join(gaps) + ".", proof
+    return PARTLY, "In a project: " + "; ".join(gaps) + ".", proof
+
+
 JOURNEYS = {
     "every_tool": every_tool, "asks": asks, "who_set_it": who_set_it, "keys": keys,
     "add_rule": add_rule, "edit_rule": edit_rule, "add_skill": add_skill, "differ_skill": differ_skill,
     "one_card_per_skill": one_card_per_skill, "skill_two_names": skill_two_names,
     "web_back_once": web_back_once, "web_shown_once": web_shown_once, "web_recent_all": web_recent_all,
+    "project": project,
 }
 # Read-only looks first, then the steps that change the setup.
 def links_outside(home, root):
@@ -678,7 +742,7 @@ def contain(args):
 
 # The skill-card journeys run after asks: the cards they make on purpose are not questions the journeys raised.
 RUN_ORDER = ["every_tool", "keys", "add_rule", "edit_rule", "add_skill", "differ_skill", "asks", "who_set_it",
-             "one_card_per_skill", "skill_two_names", "web_back_once", "web_shown_once", "web_recent_all"]
+             "one_card_per_skill", "skill_two_names", "project", "web_back_once", "web_shown_once", "web_recent_all"]
 
 
 def run(args):
