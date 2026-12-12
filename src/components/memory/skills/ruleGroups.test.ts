@@ -22,8 +22,9 @@ describe("ruleGroups", () => {
   });
 
   it("reads what a lock covers as written, from the one rule under the heading, as `rulesync_team::locked_spans` cuts it", () => {
+    // A comment on the heading line is locked and delivered too: that line shows as written.
     const page = "## Safety <!-- a\nb -->\n- Ask first.\n# Title\n<!-- kept\n## Not a heading\n-->\n```\n## In code\n```\n## Next\n- Other.\n";
-    expect(lockedText(page, "Safety")).toBe("- Ask first.\n# Title\n<!-- kept\n## Not a heading\n-->\n```\n## In code\n```");
+    expect(lockedText(page, "Safety")).toBe("## Safety <!-- a\nb -->\n- Ask first.\n# Title\n<!-- kept\n## Not a heading\n-->\n```\n## In code\n```");
     // A heading with no rule under it is no rule: the one that has text is locked.
     expect(lockedText("## Safety\n# Title only\n## Safety\n- Require approval.\n", "Safety")).toBe("- Require approval.");
     // Two rules under one heading: the team server locks neither.

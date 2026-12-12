@@ -83,7 +83,8 @@ function visibleLines(text: string): VisibleLine[] {
  *  comments and the file's own `#` title are not rules, so they are left out. */
 function splitGroups(text: string): (RuleGroup & { readonly from: number; readonly end: number })[] {
   const lines = visibleLines(text);
-  // `from` is the first line as written after the heading; `end` the line the next heading starts at.
+  // `from` is the first line as written after the heading, or the heading line itself when it is
+  // written with more than its heading (a comment on it); `end` the line the next heading starts at.
   const groups: { heading: string | null; lines: string[]; rules: number; from: number; end: number }[] = [{ heading: null, lines: [], rules: 0, from: 0, end: rawLines(text).length }];
   let fence: string | null = null;
   for (const { text: line, from, to } of lines) {
@@ -98,7 +99,10 @@ function splitGroups(text: string): (RuleGroup & { readonly from: number; readon
     if (marker) { fence = marker; current.lines.push(line); continue; }
     if (/^#\s/.test(line)) continue;
     const heading = /^##\s+(.*)$/.exec(line);
-    if (heading) { current.end = from; groups.push({ heading: heading[1].trim(), lines: [], rules: 0, from: to + 1, end: rawLines(text).length }); continue; }
+    if (heading) {
+      const plain = rawLines(text).slice(from, to + 1).join("\n") === line;
+      current.end = from; groups.push({ heading: heading[1].trim(), lines: [], rules: 0, from: plain ? to + 1 : from, end: rawLines(text).length }); continue;
+    }
     current.lines.push(line);
     // A rule is a list item: "-", "*" or "+" bullets, or numbered "1." / "1)".
     if (/^\s*(?:[-*+]|\d+[.)])\s+\S/.test(line)) current.rules += 1;
@@ -118,7 +122,8 @@ export function originalRuleGroups(text: string): RuleGroup[] {
 /** Everything under `heading` up to the next `##` heading, exactly as
  *  written, `#` lines and comments included: the whole text a lock on that
  *  rule covers and teammates receive, as the team server cuts it
- *  (`rulesync_team::locked_spans`). Undefined when no one rule has that
+ *  (`rulesync_team::locked_spans`). A heading line that carries a comment
+ *  is locked and delivered with it, so that line leads the text. Undefined when no one rule has that
  *  heading: with two of them the team server locks neither. */
 export function lockedText(text: string, heading: string | null): string | undefined {
   const under = heading === null ? [] : splitGroups(text).filter((group) => group.heading === heading && group.body.length > 0);
