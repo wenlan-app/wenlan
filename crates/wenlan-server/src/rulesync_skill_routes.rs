@@ -1539,7 +1539,16 @@ impl SkillState<Vec<u8>> {
             return None;
         }
         let body = skill_md_body(files)?;
-        let same = |other: &SkillFiles| skill_md_body(other) == Some(body);
+        // The same skill: the same SKILL.md text (its name and description in
+        // the header may differ) and the same files beside it.
+        fn rest(files: &SkillFiles) -> Vec<(&PathBuf, &Vec<u8>)> {
+            files
+                .iter()
+                .filter(|(path, _)| path.as_path() != Path::new("SKILL.md"))
+                .collect()
+        }
+        let same =
+            |other: &SkillFiles| skill_md_body(other) == Some(body) && rest(other) == rest(files);
         let (other, message) = if let Some(draft) = self.proposals.iter().find_map(|(id, draft)| {
             let other = match &draft.source {
                 Candidate::Agent { files, .. } => files.clone(),

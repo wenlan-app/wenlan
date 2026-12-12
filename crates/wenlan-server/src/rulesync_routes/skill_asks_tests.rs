@@ -482,6 +482,22 @@ fn ux_skill_50_the_same_skill_under_a_second_name_waits_as_one_card() {
     assert_eq!(cards.len(), 1, "{cards:#?}");
     assert_eq!(cards[0].name, MUSE);
 
+    // The same text with a file beside it is a different skill: its own card.
+    let with_file = SaveSkillRequest {
+        name: "muse-plus".into(),
+        description: "Hand work to a helper.".into(),
+        body: "Hand the work to a helper.\n".into(),
+        files: vec![wenlan_types::rulesync_skill::SavedSkillFile {
+            path: "notes.md".into(),
+            text: "Which helper to pick.\n".into(),
+        }],
+        scope: SavedSkillScope::Shared,
+    };
+    assert!(skills::send_for_test(&f.setup, "codex", &with_file)
+        .unwrap()
+        .is_none());
+    assert_eq!(pending(&f).len(), 2);
+
     // A skill the person already holds is named the same way.
     let held = SaveSkillRequest {
         name: "eli5".into(),
@@ -496,5 +512,5 @@ fn ux_skill_50_the_same_skill_under_a_second_name_waits_as_one_card() {
         message(save(&f, "codex", "simple", "Explain it like I am five.\n"))
             .starts_with("You already have this skill as `eli5`")
     );
-    assert_eq!(pending(&f).len(), 1);
+    assert_eq!(pending(&f).len(), 2);
 }
