@@ -6,7 +6,7 @@ import { processCitations } from "../../../lib/pageCitations";
 import type { MemoryItem, PageCitation } from "../../../lib/tauri";
 import { referenceTargetFromHref, type ReferenceTarget } from "../links/referenceTypes";
 import { getSourceKind } from "../sources/sourcePresentation";
-import { setWritingCompositionActive } from "./writingPresentation";
+import { setReferenceGesture, setWritingCompositionActive } from "./writingPresentation";
 
 export interface ParsedWikiLink {
   from: number;
@@ -268,6 +268,7 @@ export function createWikiLinkEditing(
     beginPointerGesture(anchor: HTMLAnchorElement, pointerType = ""): void {
       if (this.pointerGestureActive) this.endPointerGesture(false);
       this.pointerGestureActive = true;
+      setReferenceGesture(this.view, true);
       this.pointerType = pointerType;
       this.pendingTouchKey = pointerType === "touch" ? anchor.dataset.inlineReferenceKey ?? null : null;
       this.pointerAnchor = anchor;
@@ -289,6 +290,7 @@ export function createWikiLinkEditing(
       this.pointerListenersActive = false;
       const wasActive = this.pointerGestureActive;
       this.pointerGestureActive = false;
+      setReferenceGesture(this.view, false);
       this.pointerType = "";
       this.pointerAnchor = null;
       if (refresh && wasActive) this.view.dispatch({ effects: refreshWikiLinkPresentation.of(null) });

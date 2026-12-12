@@ -2,9 +2,9 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { ensureSyntaxTree, forceParsing, syntaxTree, syntaxTreeAvailable } from "@codemirror/language";
 import { markdown } from "@codemirror/lang-markdown";
-import { EditorState } from "@codemirror/state";
+import { EditorState, StateEffect } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
-import { setWritingCompositionActive } from "./writingPresentation";
+import { setWritingCompositionActive, writingPresentation } from "./writingPresentation";
 import { createWikiLinkEditing, parseMemoryIdReferences, parseResolvedWikiLinks, setResolvedWikiLinkTargets, setEditorReferenceContext, type EditorReferenceContext } from "./wikiLinkEditing";
 import { installCodeMirrorDomPolyfills } from "./editorTestUtils";
 
@@ -259,6 +259,25 @@ describe("wiki link editing", () => {
     expect(onActivate).toHaveBeenCalledWith("page-target", anchor);
     expect(view.state.doc.toString()).toBe(source);
     expect(view.contentDOM.textContent).toContain(source);
+  });
+
+  it("holds a shortened path still while clicking a citation on the same line", () => {
+    const source = "Check `docs/release/notes.md` for the details [1].";
+    const citation = { occurrence: 1, marker: 1, source_kind: "memory" as const, locator: "m", score: 0, status: "unevaluated" as const, scope: "sentence" as const, historical: true };
+    const { view, onReferenceActivate } = make(source, targets, { citations: [citation] });
+    view.dispatch({ effects: StateEffect.appendConfig.of(writingPresentation()) });
+    const anchor = view.contentDOM.querySelector<HTMLAnchorElement>("a.cm-citation-link")!;
+    const path = () => view.contentDOM.querySelector(".cm-writing-file-path");
+    expect(path()).toHaveTextContent("notes.md");
+    anchor.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, button: 0 }));
+    view.focus();
+    view.dispatch({ selection: { anchor: source.indexOf("[1]") } });
+    expect(path()).toHaveTextContent("notes.md");
+    anchor.dispatchEvent(new MouseEvent("pointerup", { bubbles: true, button: 0 }));
+    anchor.click();
+    expect(onReferenceActivate).toHaveBeenCalledOnce();
+    expect(path()).toBeNull();
+    expect(view.state.doc.toString()).toBe(source);
   });
 
   it("preserves a drag selection and removes document pointer listeners when the editor is destroyed", () => {
