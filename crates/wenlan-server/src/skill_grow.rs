@@ -2714,6 +2714,10 @@ async fn sync_rules_files(
                                     mappings_complete = false;
                                     return None;
                                 };
+                                if prefix.trim().is_empty() || space.trim().is_empty() {
+                                    mappings_complete = false;
+                                    return None;
+                                }
                                 let space = space.to_owned();
                                 let folder = if prefix == "~" {
                                     setup.home.clone()
@@ -2733,8 +2737,10 @@ async fn sync_rules_files(
                     &wenlan_core::shared_space::settings_path(),
                 )
                 .map_err(|e| format!("Sharing settings could not be read: {e}"))?;
-                wenlan_core::repo_wiki::load_bindings_at(&wenlan_core::repo_wiki::store_path())
-                    .map_err(|e| e.to_string())?;
+                if mappings_complete {
+                    wenlan_core::repo_wiki::load_bindings_at(&wenlan_core::repo_wiki::store_path())
+                        .map_err(|e| e.to_string())?;
+                }
                 Ok::<_, String>((
                     mappings,
                     mappings_complete,

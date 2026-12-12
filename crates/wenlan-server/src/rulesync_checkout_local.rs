@@ -763,6 +763,9 @@ fn excluded(repo: &Path, path: &str) -> Result<bool> {
     let out = command(repo, &["check-ignore", "-q", path])
         .with_context(|| format!("Could not check Git ignore in {}", repo.display()))?;
     match out.status.code() {
+        Some(0 | 1) if !out.stderr.is_empty() => {
+            bail!("Could not check Git ignore in {}", repo.display())
+        }
         Some(0) => Ok(true),
         Some(1) => Ok(false),
         _ => bail!("Could not check Git ignore in {}", repo.display()),
@@ -3253,6 +3256,11 @@ pub(crate) mod tests {
                 ("GIT_TRACE2", None),
                 ("GIT_TRACE2_EVENT", None),
                 ("GIT_TRACE2_PERF", None),
+                ("GIT_TRACE_SETUP", None),
+                ("GIT_TRACE_PERFORMANCE", None),
+                ("GIT_TRACE_PACKET", None),
+                ("GIT_TRACE_PACK_ACCESS", None),
+                ("GIT_TRACE_CURL", None),
             ],
             || {
                 let f = Fixture::new();
