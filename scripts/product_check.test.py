@@ -232,6 +232,43 @@ class WebTest(unittest.TestCase):
         self.assertEqual(pc.web_back_once(s)[0], pc.UNCHECKED)
 
 
+class JudgeTest(unittest.TestCase):
+    def setup_out(self, tmp, codex_body):
+        out = os.path.join(tmp, "out")
+        os.makedirs(os.path.join(out, "fresh-screens"))
+        open(os.path.join(out, "fresh-screens", "docs.png"), "wb").close()
+        with open(os.path.join(out, "scorecard.md"), "w") as f:
+            f.write("# page\n")
+        bindir = os.path.join(tmp, "bin")
+        os.makedirs(bindir)
+        codex = os.path.join(bindir, "codex")
+        with open(codex, "w") as f:
+            f.write("#!/bin/sh\n" + codex_body)
+        os.chmod(codex, 0o755)
+        return out, bindir
+
+    def judge(self, out, bindir):
+        saved = os.environ.get("PATH")
+        os.environ["PATH"] = bindir + os.pathsep + saved
+        try:
+            pc.main(["judge", "--out", out, "--model", "astra-test"])
+        finally:
+            os.environ["PATH"] = saved
+        return open(os.path.join(out, "scorecard.md")).read()
+
+    def test_notes_are_added_under_the_model_name(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            body = 'while [ "$1" != "--output-last-message" ]; do shift; done; echo "1. docs.png: loud border" > "$2"\n'
+            md = self.judge(*self.setup_out(tmp, body))
+            self.assertIn("## Look and wording (astra-test; notes, not pass or fail)", md)
+            self.assertIn("1. docs.png: loud border", md)
+
+    def test_a_judge_that_fails_says_not_judged(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            md = self.judge(*self.setup_out(tmp, "echo out of quota; exit 1\n"))
+            self.assertIn("Not judged: Codex stopped (out of quota).", md)
+
+
 class CopySafetyTest(unittest.TestCase):
     """A copy of the real setup may hold links to real files: nothing may write there."""
 

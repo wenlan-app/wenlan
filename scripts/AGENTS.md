@@ -68,16 +68,8 @@ part of packaging behavior, not generic local helpers.
   invisible: absent and unreadable are both the empty string unless the `sed`
   status is checked.
 
-- `lock_owner_file_appeared` is the one probe here with FOUR statuses, and the
-  fourth is not decoration: `0` an owner appeared, `1` the lock DIRECTORY went
-  away while waiting, `2` the directory could not be read, `3` the lock is still
-  there and still names nobody. 1 and 3 were one status, and the caller refused
-  on both — while the source comment promised 1 would go round again and let
-  `mkdir` arbitrate. A lock that was released mid-wait is not an unattributable
-  lock; a lock that is still standing with no owner in it is, and recovering
-  THAT is how two commands come to share a lock directory. When a fourth answer
-  exists, spell it; folding it into a neighbour is the same defect as folding
-  "could not measure" into "no".
+- `lock_owner_file_appeared` has FOUR statuses (0 owner appeared, 1 lock gone, 2 unreadable,
+  3 still standing with no owner); never fold one into another. Why: `scripts/REFERENCE.md`.
 
 - `dev-runtime.sh`'s LAST line on stderr is `DEV_RUNTIME_RESULT: <kind>`, with
   `<kind>` one of `ok`, `safety-refusal`, `build-failure`, `staging-failure`,

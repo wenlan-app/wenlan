@@ -1286,6 +1286,8 @@ cmd_nightly() {
   else
     rm -f "$out/check/scripts/product_check_web.cjs"
   fi
+  # Look-and-wording notes by Astra through Codex, when this build's check has them.
+  grep -q -- '--judge)' "$out/check/scripts/product-check.sh" && web+=(--judge)
   say "nightly: product check started ($out)"
   # In a session of its own, so it outlives the watcher's run; launchd ends the
   # run's whole process group when it exits. The child writes `started` only

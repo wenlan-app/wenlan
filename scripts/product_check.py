@@ -795,6 +795,75 @@ def page(args):
     print("\n".join(md))
 
 
+# ---------------------------------------------------------------- the look judge
+
+JUDGE_PROMPT = """You are judging how Wenlan's web screens look and read, the way its maintainer
+would on first sight. The screenshots attached were taken tonight on scratch copies of a
+fresh setup and of his real setup. The code checks already decided pass or fail; you
+only add what a code check cannot see. Look for, and name only what you actually see:
+- borders or contrast louder than the screens around them;
+- a number, cap or count on screen that looks invented ("at most 3", "show 4");
+- internal ids, file paths, jargon, one tool's name in copy meant for any tool, "Untitled";
+- English that wraps or is cut off;
+- clutter: something on a screen the person does not need there;
+- the same thing shown or asked twice.
+Answer in plain English, at most 8 numbered lines, each "<screenshot name>: <what is wrong>".
+If nothing is wrong, answer exactly: Nothing found.
+"""
+
+
+def find_codex():
+    import shutil
+    for c in (shutil.which("codex"), "/opt/homebrew/bin/codex", "/usr/local/bin/codex"):
+        if c and os.path.isfile(c) and os.access(c, os.X_OK):
+            return c
+    return None
+
+
+def judge(args):
+    """Asks a model (Astra through Codex, by default) to look at tonight's screenshots
+    and adds its notes to the page. Never changes a pass or fail; if it can't run,
+    the page says the look was not judged."""
+    shots = sorted(glob.glob(os.path.join(args.out, "*-screens", "*.png")))
+    page_md = os.path.join(args.out, "scorecard.md")
+    codex = find_codex()
+    model = args.model or os.environ.get("PRODUCT_CHECK_JUDGE_MODEL", "")
+    shown = model
+    if not shown:  # name the model Codex will use, from its own settings
+        try:
+            m = re.search(r'^model\s*=\s*"([^"]+)"', open(os.path.expanduser("~/.codex/config.toml")).read(), re.M)
+            shown = m.group(1) if m else ""
+        except OSError:
+            pass
+    head = "## Look and wording (%s; notes, not pass or fail)" % (shown or "Codex's default model")
+    if not shots:
+        body = "Not judged: no screenshots were taken tonight."
+    elif not codex:
+        body = "Not judged: Codex is not installed here."
+    else:
+        answer = os.path.join(args.out, "judge.md")
+        cmd = [codex, "exec", "--sandbox", "read-only", "--skip-git-repo-check", "-C", args.out,
+               "--output-last-message", answer]
+        if model:
+            cmd += ["-m", model]
+        for p in shots:
+            cmd += ["-i", p]
+        cmd.append(JUDGE_PROMPT + "\nScreenshots: " + ", ".join(
+            "%s/%s" % (os.path.basename(os.path.dirname(p)), os.path.basename(p)) for p in shots))
+        try:
+            with open(os.devnull) as nul:
+                run_ = subprocess.run(cmd, stdin=nul, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                      universal_newlines=True, timeout=args.timeout)
+            text = open(answer).read().strip() if os.path.isfile(answer) else ""
+            body = text if run_.returncode == 0 and text else \
+                "Not judged: Codex stopped (%s)." % (run_.stdout.strip().splitlines() or ["no output"])[-1][:200]
+        except (OSError, subprocess.TimeoutExpired) as e:
+            body = "Not judged: %s." % str(e)[:200]
+    with open(page_md, "a") as f:
+        f.write("\n%s\n\n%s\n" % (head, body))
+    print(body)
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = ap.add_subparsers(dest="cmd")
@@ -808,6 +877,10 @@ def main(argv=None):
     p.add_argument("--catches")
     p.add_argument("--expect", help="comma-separated setup names that should have run")
     p.add_argument("--date")
+    j = sub.add_parser("judge")
+    j.add_argument("--out", required=True)
+    j.add_argument("--model", help="default: PRODUCT_CHECK_JUDGE_MODEL, else Codex's own default")
+    j.add_argument("--timeout", type=int, default=1200)
     c = sub.add_parser("contain")
     c.add_argument("--root", required=True, help="the copy made by real-data-copy.sh")
     c.add_argument("--max-mb", type=int, default=500)
@@ -816,6 +889,8 @@ def main(argv=None):
         run(args)
     elif args.cmd == "page":
         page(args)
+    elif args.cmd == "judge":
+        judge(args)
     elif args.cmd == "contain":
         return contain(args)
     else:
