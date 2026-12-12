@@ -14,6 +14,14 @@
   border-bottom: 0;
 }
 
+.spaces-overview .asset-cards {
+  align-items: start;
+}
+
+.spaces-overview .asset-card {
+  min-height: 0;
+}
+
 .spaces-section {
   padding-top: 28px;
 }
