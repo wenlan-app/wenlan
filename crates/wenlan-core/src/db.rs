@@ -1657,7 +1657,7 @@ pub const EMBEDDING_DIM: usize = 768;
 /// `entities` table, skip every `version < N` branch, and quietly operate
 /// against a schema it cannot see. Refusing to open is recoverable; writing is
 /// not.
-pub const SCHEMA_VERSION: u32 = 174;
+pub const SCHEMA_VERSION: u32 = 175;
 
 /// The text a `source = 'memory'` row is embedded from: `[space] ` when the
 /// row has a space, its retrieval cue on its own line when it has one, then
@@ -4757,7 +4757,8 @@ CREATE TABLE IF NOT EXISTS memories (
     version INTEGER DEFAULT 1,
     changelog TEXT DEFAULT '[]',
     held_reason TEXT,
-    held_at INTEGER
+    held_at INTEGER,
+    is_open_question INTEGER NOT NULL DEFAULT 0
 );
 
 -- Durable provenance for the three store-time choices that cannot be
@@ -11295,6 +11296,12 @@ impl MemoryDB {
             }
             if version < 174 {
                 self.migrate_174_memory_holds(version).await?;
+            }
+            if ceiling < 175 {
+                return Ok(());
+            }
+            if version < 175 {
+                self.migrate_175_open_question_marker(version).await?;
             }
         }
 
@@ -18928,6 +18935,77 @@ impl MemoryDB {
             }
         }
         conn.execute_batch("CREATE TABLE IF NOT EXISTS served_points (source_id TEXT NOT NULL, tool TEXT NOT NULL, session TEXT, at INTEGER NOT NULL); CREATE INDEX IF NOT EXISTS served_points_source_tool ON served_points(source_id, tool); CREATE INDEX IF NOT EXISTS served_points_at ON served_points(at); PRAGMA user_version = 174;").await.map_err(|e| WenlanError::VectorDb(e.to_string()))?;
+        Ok(())
+    }
+
+    async fn migrate_175_open_question_marker(
+        &self,
+        prior_version: i64,
+    ) -> Result<(), WenlanError> {
+        self.backup_before_migration(175, prior_version).await?;
+        let conn = self.conn.lock().await;
+        let mut columns = conn
+            .query("SELECT COUNT(*) FROM pragma_table_info('memories') WHERE name = 'is_open_question'", ())
+            .await
+            .map_err(|e| WenlanError::VectorDb(format!("m175 marker column check: {e}")))?;
+        let has_column = columns
+            .next()
+            .await
+            .map_err(|e| WenlanError::VectorDb(format!("m175 marker column row: {e}")))?
+            .and_then(|row| row.get::<i64>(0).ok())
+            .is_some_and(|count| count > 0);
+        if !has_column {
+            conn.execute(
+                "ALTER TABLE memories ADD COLUMN is_open_question INTEGER NOT NULL DEFAULT 0",
+                (),
+            )
+            .await
+            .map_err(|e| WenlanError::VectorDb(format!("m175 add marker column: {e}")))?;
+        }
+        let mut rows = conn
+            .query(
+                "SELECT h.data FROM thing_history h
+                   WHERE h.op = 'thing.dream'
+                     AND NOT EXISTS (SELECT 1 FROM thing_history u
+                                      WHERE u.thing_id = h.thing_id
+                                        AND u.op = 'thing.dream_undo'
+                                        AND json_extract(u.data, '$.seq') = h.seq)
+                   ORDER BY h.seq",
+                (),
+            )
+            .await
+            .map_err(|e| WenlanError::VectorDb(format!("m175 open questions: {e}")))?;
+        let mut history = Vec::new();
+        while let Some(row) = rows
+            .next()
+            .await
+            .map_err(|e| WenlanError::VectorDb(format!("m175 open question row: {e}")))?
+        {
+            let data: String = row
+                .get(0)
+                .map_err(|e| WenlanError::VectorDb(format!("m175 open question data: {e}")))?;
+            history.push(data);
+        }
+        drop(rows);
+        for source_id in
+            thing_dream::effective_open_question_ids(history.iter().map(String::as_str))
+        {
+            conn.execute(
+                "UPDATE memories SET is_open_question = 1
+                   WHERE source = 'memory' AND source_id = ?1 AND COALESCE(pending_revision, 0) = 0
+                     AND COALESCE(supersede_mode, '') <> 'evicted'
+                     AND NOT EXISTS (SELECT 1 FROM memories newer
+                                      WHERE newer.source = 'memory'
+                                        AND newer.supersedes = ?1
+                                        AND COALESCE(newer.pending_revision, 0) = 0)",
+                libsql::params![source_id],
+            )
+            .await
+            .map_err(|e| WenlanError::VectorDb(format!("m175 mark open question: {e}")))?;
+        }
+        conn.execute_batch("PRAGMA user_version = 175;")
+            .await
+            .map_err(|e| WenlanError::VectorDb(format!("m175 open question marker: {e}")))?;
         Ok(())
     }
 
@@ -28338,6 +28416,7 @@ impl MemoryDB {
             // T2: parent fact source_id for a verbatim `source='episode'` row;
             // None for every ordinary memory row.
             episode_of: Option<String>,
+            is_open_question: bool,
         }
 
         let mut authored_bodies: HashMap<String, String> = HashMap::new();
@@ -28355,7 +28434,11 @@ impl MemoryDB {
 
         for doc in &docs {
             let content = redact_pii(&doc.content);
-            let metadata = doc.metadata.clone();
+            let mut metadata = doc.metadata.clone();
+            let is_open_question = doc.source == "memory"
+                && metadata
+                    .remove("_wenlan_is_open_question")
+                    .is_some_and(|value| value == "true");
             if doc.source == "memory"
                 && metadata.get("capture_source").map(String::as_str) == Some("manual")
             {
@@ -28456,6 +28539,7 @@ impl MemoryDB {
                     content_hash: doc.content_hash.clone(),
                     // Ordinary memory rows are never episodes.
                     episode_of: None,
+                    is_open_question,
                 });
             }
         }
@@ -28531,6 +28615,7 @@ impl MemoryDB {
                     // Episodes are a derived retrieval channel, not file provenance.
                     content_hash: None,
                     episode_of: Some(doc.source_id.clone()),
+                    is_open_question: false,
                 });
             }
             // Append after the fact rows so chunk_texts stays index-aligned with
@@ -29048,13 +29133,13 @@ impl MemoryDB {
                     entity_id, enrichment_status, quality, is_recap, supersede_mode,
                     structured_fields, retrieval_cue, source_text,
                     embedding, created_at, importance, episode_of, content_hash, version,
-                    origin_class, authored_content)
+                    origin_class, authored_content, is_open_question)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15,
                     ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23,
                     ?24, ?25, ?26, ?27, ?28,
                     ?29, ?30, ?31,
                     CASE WHEN ?32 IS NULL THEN NULL ELSE vector32(?32) END,
-                    ?33, ?34, ?35, ?36, ?37, ?38, ?39)",
+                    ?33, ?34, ?35, ?36, ?37, ?38, ?39, ?40)",
                     libsql::params![
                         row.id,
                         row.content,
@@ -29094,7 +29179,8 @@ impl MemoryDB {
                         content_hash_val,
                         replacement_version,
                         row.origin_class,
-                        authored_content
+                        authored_content,
+                        if row.is_open_question { 1 } else { 0 }
                     ],
                 )
                 .await
@@ -50335,6 +50421,7 @@ impl MemoryDB {
         let live = not_self_archived("m");
         let not_superseded = distillation_not_superseded("m");
         let reviewed = distillation_row_is_reviewed("m");
+        let eligible = steep_new::page_evidence_eligible("m");
         let mut sql = format!(
             "SELECT m.source_id, m.content, m.entity_id, m.space, m.embedding, p.title, m.source_agent, m.content_hash \
              FROM memories m \
@@ -50345,6 +50432,7 @@ impl MemoryDB {
                AND {live} \
                AND {not_superseded} \
                AND {reviewed} \
+               AND {eligible} \
                AND m.source_id NOT LIKE 'merged_%' \
                AND m.source_id NOT LIKE 'recap_%' \
                AND m.is_recap = 0 \
@@ -50599,6 +50687,7 @@ impl MemoryDB {
         let live = not_self_archived("m");
         let not_superseded = distillation_not_superseded("m");
         let reviewed = distillation_row_is_reviewed("m");
+        let eligible = steep_new::page_evidence_eligible("m");
         let mut sql = format!(
             "SELECT m.id, m.source_id, m.content, m.entity_id, m.space, m.embedding, \
                     p.title, m.source_agent, m.content_hash, \
@@ -50607,6 +50696,7 @@ impl MemoryDB {
                            AND {live} \
                            AND {not_superseded} \
                            AND {reviewed} \
+                           AND {eligible} \
                            AND m.source_id NOT LIKE 'merged_%' \
                            AND m.source_id NOT LIKE 'recap_%' \
                            AND m.is_recap = 0 \
@@ -50674,6 +50764,7 @@ impl MemoryDB {
         let live = not_self_archived("m");
         let not_superseded = distillation_not_superseded("m");
         let reviewed = distillation_row_is_reviewed("m");
+        let eligible = steep_new::page_evidence_eligible("m");
         let mut rows = conn
             .query(
                 &format!(
@@ -50684,6 +50775,7 @@ impl MemoryDB {
                                AND {live} \
                                AND {not_superseded} \
                                AND {reviewed} \
+                               AND {eligible} \
                                AND m.source_id NOT LIKE 'merged_%' \
                                AND m.source_id NOT LIKE 'recap_%' \
                                AND m.is_recap = 0 \
@@ -51799,9 +51891,11 @@ impl MemoryDB {
     ) -> Result<Option<PageGrowthInput>, WenlanError> {
         self.repair_page_growth_eligibility_receipts().await?;
         let conn = self.conn.lock().await;
+        let eligible = steep_new::page_evidence_eligible("m");
         let mut rows = conn
             .query(
-                "SELECT m.source_id, m.content, m.version, m.entity_id, m.space,
+                &format!(
+                    "SELECT m.source_id, m.content, m.version, m.entity_id, m.space,
                         CASE
                             WHEN growth.input_version=m.version
                              AND growth.status <> 'skipped'
@@ -51819,6 +51913,7 @@ impl MemoryDB {
                    ON growth.source_id=m.source_id
                   AND growth.step_name='page_growth'
                  WHERE m.source='memory' AND m.chunk_index=0
+                   AND {eligible}
                    AND COALESCE(m.pending_revision, 0)=0
                    AND NOT EXISTS (
                        SELECT 1 FROM memories superseder
@@ -51843,7 +51938,8 @@ impl MemoryDB {
                           COALESCE(eo.service_class, 2) ASC,
                           COALESCE(growth.updated_at, m.last_modified) ASC,
                           m.source_id ASC
-                 LIMIT 1",
+                 LIMIT 1"
+                ),
                 libsql::params![i64::from(max_attempts), i64::from(require_entity_stage)],
             )
             .await
@@ -54364,6 +54460,19 @@ impl MemoryDB {
         drop(space_rows);
 
         for sid in source_ids {
+            let eligible = steep_new::page_evidence_eligible("m");
+            let mut rows = conn.query(
+                &format!("SELECT 1 FROM memories m WHERE m.source_id = ?1 AND NOT ({eligible}) \
+                    AND NOT EXISTS (SELECT 1 FROM edges e WHERE e.src_kind = 'page' AND e.src_id = ?2 \
+                        AND e.edge_type = 'cites' AND e.dst_kind = 'memory' AND e.dst_id = ?1 AND e.valid_until IS NULL) LIMIT 1"),
+                libsql::params![*sid, page_id],
+            ).await?;
+            if rows.next().await?.is_some() {
+                return Err(libsql::Error::Misuse(
+                    "Open questions cannot support a page. Remove them from the sources or settle them first.".to_string(),
+                ));
+            }
+            drop(rows);
             let source_kind = Self::resolve_one_source_kind(conn, sid).await?;
             // G6 Stage 2 PR 2b: the `page_evidence` insert stops here --
             // `edges` is the sole live producer of `cites` edges now. This
@@ -62988,6 +63097,7 @@ impl MemoryDB {
             /// content in place; where that memory CAME from does not change
             /// because its text did, so the row keeps the class it already had.
             origin_class: Option<String>,
+            is_open_question: i64,
         }
 
         let saved = {
@@ -63000,7 +63110,7 @@ impl MemoryDB {
                             structured_fields, retrieval_cue, source_text,
                             COALESCE(created_at, last_modified),
                             COALESCE(version, 1), COALESCE(changelog, '[]'),
-                            origin_class
+                            origin_class, is_open_question
                      FROM memories
                      WHERE source != 'episode' AND source_id = ?1 AND chunk_index = 0
                      LIMIT 1",
@@ -63047,6 +63157,7 @@ impl MemoryDB {
                 version: row.get::<i64>(18).unwrap_or(1),
                 changelog: row.get::<String>(19).unwrap_or_else(|_| "[]".to_string()),
                 origin_class: row.get::<Option<String>>(20).unwrap_or(None),
+                is_open_question: row.get::<i64>(21).unwrap_or(0),
             }
         };
 
@@ -63122,7 +63233,7 @@ impl MemoryDB {
                     stability, supersedes, pending_revision, word_count,
                     entity_id, enrichment_status, quality, is_recap, supersede_mode,
                     structured_fields, retrieval_cue, source_text,
-                    embedding, created_at, version, changelog, origin_class
+                    embedding, created_at, version, changelog, origin_class, is_open_question
                 ) VALUES (
                     ?1, ?2, ?3, ?4, ?5, ?6, ?7,
                     0, ?8, ?9, ?10, NULL, NULL,
@@ -63130,7 +63241,7 @@ impl MemoryDB {
                     ?16, NULL, 0, ?17,
                     ?18, ?19, ?20, ?21, 'hide',
                     ?22, ?23, ?24,
-                    vector32(?25), ?26, ?27, ?28, ?29
+                    vector32(?25), ?26, ?27, ?28, ?29, ?30
                 )";
 
                 conn.execute(
@@ -63168,7 +63279,8 @@ impl MemoryDB {
                             .origin_class
                             .clone()
                             .map(libsql::Value::from)
-                            .unwrap_or(libsql::Value::Null)
+                            .unwrap_or(libsql::Value::Null),
+                        saved.is_open_question
                     ],
                 )
                 .await

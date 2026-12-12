@@ -8,6 +8,162 @@ use crate::sources::RawDocument;
 use std::collections::HashMap;
 use std::path::PathBuf;
 
+async fn marker(db: &MemoryDB, id: &str) -> bool {
+    let conn = db.conn.lock().await;
+    let mut rows = conn
+        .query(
+            "SELECT COALESCE(MAX(is_open_question), 0) FROM memories WHERE source = 'memory' AND source_id = ?1",
+            libsql::params![id],
+        )
+        .await
+        .unwrap();
+    rows.next().await.unwrap().unwrap().get::<i64>(0).unwrap() != 0
+}
+
+async fn history(db: &MemoryDB, thing: &str, op: &str, data: serde_json::Value) -> i64 {
+    let conn = db.conn.lock().await;
+    conn.execute(
+        "INSERT INTO thing_history (ts, actor, op, thing_id, session_id, data)
+         VALUES (1, 'ai', ?1, ?2, NULL, ?3)",
+        libsql::params![op, thing, data.to_string()],
+    )
+    .await
+    .unwrap();
+    let mut rows = conn
+        .query(
+            "SELECT MAX(seq) FROM thing_history WHERE thing_id = ?1",
+            libsql::params![thing],
+        )
+        .await
+        .unwrap();
+    rows.next().await.unwrap().unwrap().get::<i64>(0).unwrap()
+}
+
+#[tokio::test]
+async fn migration_175_marks_only_effective_open_points_and_open_tidies() {
+    let (db, _dir) = test_db().await;
+    remember(
+        &db,
+        "q_open",
+        "The release date is not chosen.",
+        "fact",
+        None,
+    )
+    .await;
+    remember(
+        &db,
+        "q_settled",
+        "The release date is uncertain.",
+        "fact",
+        None,
+    )
+    .await;
+    remember(
+        &db,
+        "q_answer",
+        "The release date is Friday.",
+        "decision",
+        Some("q_settled"),
+    )
+    .await;
+    remember(&db, "q_tidy_old", "The hosting plan is open.", "fact", None).await;
+    remember(
+        &db,
+        "q_tidy_new",
+        "The hosting plan remains undecided.",
+        "fact",
+        Some("q_tidy_old"),
+    )
+    .await;
+    remember(&db, "q_undone", "The domain choice is open.", "fact", None).await;
+
+    history(
+        &db,
+        "open-thing",
+        "thing.dream",
+        serde_json::json!({"open": ["q_open"]}),
+    )
+    .await;
+    history(
+        &db,
+        "settled-thing",
+        "thing.dream",
+        serde_json::json!({"open": ["q_settled"]}),
+    )
+    .await;
+    history(
+        &db,
+        "settled-thing",
+        "thing.dream",
+        serde_json::json!({"decided": ["q_answer"]}),
+    )
+    .await;
+    history(
+        &db,
+        "tidied-thing",
+        "thing.dream",
+        serde_json::json!({
+            "open": ["q_tidy_old"],
+            "changes": [{"kind": "tidy", "how": "merge", "old": ["q_tidy_old"], "new": "q_tidy_new", "wrote": true}]
+        }),
+    )
+    .await;
+    let undone = history(
+        &db,
+        "undone-thing",
+        "thing.dream",
+        serde_json::json!({"open": ["q_undone"]}),
+    )
+    .await;
+    history(
+        &db,
+        "undone-thing",
+        "thing.dream_undo",
+        serde_json::json!({"seq": undone}),
+    )
+    .await;
+
+    db.migrate_175_open_question_marker(174).await.unwrap();
+    assert!(marker(&db, "q_open").await);
+    assert!(!marker(&db, "q_settled").await);
+    assert!(!marker(&db, "q_answer").await);
+    assert!(marker(&db, "q_tidy_new").await);
+    assert!(!marker(&db, "q_undone").await);
+}
+
+#[tokio::test]
+async fn undoing_settlement_restores_the_older_open_marker_in_transaction() {
+    let (db, _dir) = test_db().await;
+    remember(&db, "q_old", "The release date remains open.", "fact", None).await;
+    remember(
+        &db,
+        "q_new",
+        "The release date is Friday.",
+        "decision",
+        Some("q_old"),
+    )
+    .await;
+    history(
+        &db,
+        "release-thing",
+        "thing.dream",
+        serde_json::json!({"open": ["q_old"]}),
+    )
+    .await;
+    history(
+        &db,
+        "release-thing",
+        "thing.dream",
+        serde_json::json!({"decided": ["q_new"]}),
+    )
+    .await;
+    db.migrate_175_open_question_marker(174).await.unwrap();
+    assert!(!marker(&db, "q_old").await);
+    db.undo_thing_dream("release-thing").await.unwrap();
+    assert!(marker(&db, "q_old").await);
+    assert!(!marker(&db, "q_new").await);
+}
+
 fn found(id: &str, last_at: i64) -> FoundConversation {
     FoundConversation {
         tool: "claude-code".into(),

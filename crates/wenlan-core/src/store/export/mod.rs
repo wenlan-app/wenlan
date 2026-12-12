@@ -139,6 +139,7 @@ pub const FILE_COLUMNS: &[(&str, &[&str])] = &[
             "confirmed",
             "held_reason",
             "held_at",
+            "is_open_question",
             "pinned",
             "supersedes",
             "supersede_mode",

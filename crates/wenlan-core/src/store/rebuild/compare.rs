@@ -321,6 +321,7 @@ async fn memory_decisions(
         put("confirmed", json!(head.confirmed));
         put("held_reason", json!(head.held_reason));
         put("held_at", json!(head.held_at));
+        put("is_open_question", json!(head.is_open_question));
         put("pinned", json!(head.pinned));
         put("pending_revision", json!(head.pending_revision));
         put("supersedes", some(&head.supersedes));

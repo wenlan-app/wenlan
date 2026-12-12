@@ -627,7 +627,9 @@ async fn rewrite_sources(
     // waits as a revision card, and every earlier version stays in its
     // history. Such a note may rest on those pages alone, with no memory.
     let allow_none = allow_none || db.page_has_basis(&page.id).await?;
-    let ids = current_source_ids(db, page).await?;
+    let ids = db
+        .page_evidence_ids(&current_source_ids(db, page).await?)
+        .await?;
     if ids.len() > STEEP_SOURCE_CAP {
         return Ok(Err(needs_you(
             page,

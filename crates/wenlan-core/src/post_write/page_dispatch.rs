@@ -163,6 +163,32 @@ pub async fn page_write_with_citation_snapshot(
     write: PageWrite<'_>,
     snapshots: &[crate::db::CitationSourceSnapshot],
 ) -> Result<WriteResult, WenlanError> {
+    let sources = match &write {
+        PageWrite::Attach {
+            source_memory_ids, ..
+        }
+        | PageWrite::ReplaceSource {
+            source_memory_ids, ..
+        }
+        | PageWrite::DocumentSource {
+            source_memory_ids, ..
+        } => Some(*source_memory_ids),
+        PageWrite::RuleSave {
+            source_memory_ids, ..
+        } => Some(source_memory_ids.as_slice()),
+        PageWrite::Create { req, .. } => Some(req.source_memory_ids.as_slice()),
+        PageWrite::Update { .. }
+        | PageWrite::AgentUpdate { .. }
+        | PageWrite::UserForcedUpdate { .. }
+        | PageWrite::UpdatePreservingSources { .. } => None,
+    };
+    if let Some(sources) = sources {
+        if db.page_evidence_ids(sources).await?.len() != sources.len() {
+            return Err(WenlanError::Validation(
+                "Open questions cannot support a page. Remove them from the sources or settle them first.".into(),
+            ));
+        }
+    }
     match write {
         PageWrite::Attach {
             page_id,

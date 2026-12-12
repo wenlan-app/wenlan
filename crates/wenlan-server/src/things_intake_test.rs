@@ -411,10 +411,14 @@ fn no_teams() -> SpaceFacts {
 struct Keep<'a>(&'a MemoryDB, std::sync::atomic::AtomicUsize);
 
 impl PointWriter for Keep<'_> {
-    fn write(&self, request: StoreMemoryRequest) -> Written<'_> {
+    fn write(&self, request: StoreMemoryRequest, is_open_question: bool) -> Written<'_> {
         Box::pin(async move {
             let n = self.1.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             let id = format!("mem_{n}");
+            let mut metadata = std::collections::HashMap::new();
+            if is_open_question {
+                metadata.insert("_wenlan_is_open_question".into(), "true".into());
+            }
             self.0
                 .upsert_documents(vec![wenlan_core::sources::RawDocument {
                     source: "memory".into(),
@@ -424,6 +428,7 @@ impl PointWriter for Keep<'_> {
                     last_modified: chrono::Utc::now().timestamp(),
                     memory_type: request.memory_type,
                     supersedes: request.supersedes,
+                    metadata,
                     // As the daemon's store does: `Inherit` lands in the
                     // default Space, `Uncategorized` in none.
                     space: self
@@ -1462,11 +1467,11 @@ async fn a_night_reads_each_spaces_conversations_apart() {
 struct FailFirst<'a>(Keep<'a>, std::sync::atomic::AtomicBool);
 
 impl PointWriter for FailFirst<'_> {
-    fn write(&self, request: StoreMemoryRequest) -> Written<'_> {
+    fn write(&self, request: StoreMemoryRequest, is_open_question: bool) -> Written<'_> {
         if !self.1.swap(true, std::sync::atomic::Ordering::SeqCst) {
             return Box::pin(async { Err("the store refused it".to_string()) });
         }
-        self.0.write(request)
+        self.0.write(request, is_open_question)
     }
 }
 
@@ -2125,9 +2130,9 @@ async fn a_sentence_too_long_to_show_whole_is_left_out_and_cannot_be_replaced() 
 struct KeepThenEvict<'a>(Keep<'a>);
 
 impl PointWriter for KeepThenEvict<'_> {
-    fn write(&self, request: StoreMemoryRequest) -> Written<'_> {
+    fn write(&self, request: StoreMemoryRequest, is_open_question: bool) -> Written<'_> {
         Box::pin(async move {
-            let id = self.0.write(request).await?;
+            let id = self.0.write(request, is_open_question).await?;
             self.0
                  .0
                 .forget_memory(&id, "night-tidy", "evicted by tonight's tidy")
@@ -3695,7 +3700,7 @@ async fn only_a_live_copy_in_the_same_kind_and_space_counts_as_already_kept() {
 async fn a_point_the_store_refuses_for_good_does_not_keep_its_conversation_unread() {
     struct Refuse;
     impl PointWriter for Refuse {
-        fn write(&self, _request: StoreMemoryRequest) -> Written<'_> {
+        fn write(&self, _request: StoreMemoryRequest, _is_open_question: bool) -> Written<'_> {
             Box::pin(async {
                 Err("Validation error: Memory content must be at least 10 characters".to_string())
             })
@@ -3810,12 +3815,35 @@ async fn daemon_db() -> (Arc<MemoryDB>, DaemonWriter, tempfile::TempDir) {
 async fn the_daemons_store_decides_what_a_night_has_already_kept() {
     use wenlan_types::WriteSpaceTarget::Uncategorized;
     let (db, writer, _dir) = daemon_db().await;
+    let question = match keep_memory(
+        &db,
+        &writer,
+        daemon_request(
+            "Should the release use a Friday schedule?",
+            "fact",
+            Uncategorized,
+        ),
+        "ses_open",
+        true,
+    )
+    .await
+    {
+        Kept::New(id) => id,
+        _ => panic!("open point written"),
+    };
+    let waiting = wenlan_core::steep_new::new_material(&db, &ReadScope::Global)
+        .await
+        .unwrap();
+    assert!(waiting
+        .iter()
+        .all(|item| !item.source_ids.contains(&question)));
     let friday = "We ship the new release on Friday after QA signs off";
     let first = match keep_memory(
         &db,
         &writer,
         daemon_request(friday, "fact", Uncategorized),
         "ses_1",
+        false,
     )
     .await
     {
@@ -3828,7 +3856,8 @@ async fn the_daemons_store_decides_what_a_night_has_already_kept() {
             &db,
             &writer,
             daemon_request(&friday.to_uppercase(), "fact", Uncategorized),
-            "ses_2"
+            "ses_2",
+            false
         )
         .await,
         Kept::Already(_)
@@ -3840,7 +3869,8 @@ async fn the_daemons_store_decides_what_a_night_has_already_kept() {
             &db,
             &writer,
             daemon_request("We ship the new release on Friday", "fact", Uncategorized),
-            "ses_2"
+            "ses_2",
+            false
         )
         .await,
         Kept::Already(_)
@@ -3858,7 +3888,7 @@ async fn the_daemons_store_decides_what_a_night_has_already_kept() {
     );
     monday.supersedes = Some(first);
     assert!(matches!(
-        keep_memory(&db, &writer, monday, "ses_3").await,
+        keep_memory(&db, &writer, monday, "ses_3", false).await,
         Kept::New(_)
     ));
     assert!(matches!(
@@ -3866,7 +3896,8 @@ async fn the_daemons_store_decides_what_a_night_has_already_kept() {
             &db,
             &writer,
             daemon_request(friday, "fact", Uncategorized),
-            "ses_3"
+            "ses_3",
+            false
         )
         .await,
         Kept::New(_)
@@ -3881,6 +3912,7 @@ async fn the_daemons_store_decides_what_a_night_has_already_kept() {
             Uncategorized,
         ),
         "ses_4",
+        false,
     )
     .await
     {
@@ -3897,7 +3929,8 @@ async fn the_daemons_store_decides_what_a_night_has_already_kept() {
                 "fact",
                 Uncategorized
             ),
-            "ses_4"
+            "ses_4",
+            false
         )
         .await,
         Kept::Already(_)
@@ -3915,7 +3948,8 @@ async fn a_refusal_that_will_not_change_is_dropped_and_a_missing_space_writes_pe
             &db,
             &writer,
             daemon_request("发布延到周五", "fact", Uncategorized),
-            "ses_1"
+            "ses_1",
+            false
         )
         .await,
         Kept::Dropped(_)
@@ -3929,6 +3963,7 @@ async fn a_refusal_that_will_not_change_is_dropped_and_a_missing_space_writes_pe
             Named("ghost".into()),
         ),
         "ses_1",
+        false,
     )
     .await
     {

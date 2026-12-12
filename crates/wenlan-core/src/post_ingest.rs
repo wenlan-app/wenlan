@@ -295,6 +295,7 @@ pub async fn run_page_growth_slice(
     let mut seen = std::collections::HashSet::new();
     locators.retain(|locator| seen.insert(locator.clone()));
     locators.push(input.source_id.clone());
+    locators = db.page_evidence_ids(&locators).await?;
 
     let memories = db.get_memories_by_source_ids(&locators).await?;
     let by_source: std::collections::HashMap<_, _> = memories
@@ -462,7 +463,7 @@ pub async fn run_page_growth_slice(
         }
     }
 
-    let mut source_ids = page.source_memory_ids.clone();
+    let mut source_ids = db.page_evidence_ids(&page.source_memory_ids).await?;
     if !source_ids.contains(&input.source_id) {
         source_ids.push(input.source_id.clone());
     }
@@ -1095,6 +1096,14 @@ pub(crate) async fn grow_page(
     prompts: &PromptRegistry,
     growth_threshold: f64,
 ) -> Result<bool, WenlanError> {
+    if db
+        .page_evidence_ids(&[source_id.to_string()])
+        .await?
+        .is_empty()
+    {
+        log::info!("[grow_page] skipping open question {source_id}");
+        return Ok(false);
+    }
     let llm = match llm {
         Some(l) if l.is_available() => l,
         _ => return Ok(false),
@@ -1154,6 +1163,7 @@ pub(crate) async fn grow_page(
     let mut seen = std::collections::HashSet::new();
     locators.retain(|locator| seen.insert(locator.clone()));
     locators.push(source_id.to_string());
+    locators = db.page_evidence_ids(&locators).await?;
     let mems = db.get_memories_by_source_ids(&locators).await?;
     // Resolve each source's typed kind (spec §5.1): the existing evidence is
     // pre-filtered to 'memory', but the newly-triggering `source_id` may be a
@@ -1249,7 +1259,7 @@ pub(crate) async fn grow_page(
     }
 
     // Update page with new content + add source memory
-    let mut source_ids = page.source_memory_ids.clone();
+    let mut source_ids = db.page_evidence_ids(&page.source_memory_ids).await?;
     if !source_ids.contains(&source_id.to_string()) {
         source_ids.push(source_id.to_string());
     }

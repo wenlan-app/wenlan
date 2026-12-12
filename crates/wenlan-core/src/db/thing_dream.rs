@@ -1090,6 +1090,7 @@ impl MemoryDB {
         )
         .await
         .map_err(db_err("undo tidy write"))?;
+        refresh_open_question_markers(&tx).await?;
         tx.commit().await.map_err(db_err("undo tidy commit"))?;
         Ok(Some(forgotten))
     }
@@ -1603,9 +1604,108 @@ impl MemoryDB {
             self.delete_by_source_id_in_transaction(&tx, "memory", id, false)
                 .await?;
         }
+        refresh_open_question_markers(&tx).await?;
         tx.commit().await.map_err(db_err("undo dream commit"))?;
         Ok(ids)
     }
+}
+
+/// Recompute which live memory rows still stand for open dream points. Undo
+/// may expose an earlier question after removing the night that settled or
+/// tidied it, so this runs inside that same transaction.
+async fn refresh_open_question_markers(tx: &libsql::Transaction) -> Result<(), WenlanError> {
+    let mut rows = tx
+        .query(
+            "SELECT h.data FROM thing_history h
+               WHERE h.op = 'thing.dream'
+                 AND NOT EXISTS (SELECT 1 FROM thing_history u
+                                  WHERE u.thing_id = h.thing_id
+                                    AND u.op = 'thing.dream_undo'
+                                    AND json_extract(u.data, '$.seq') = h.seq)
+             ORDER BY h.seq",
+            (),
+        )
+        .await
+        .map_err(db_err("open question history"))?;
+    let mut history = Vec::new();
+    while let Some(row) = rows
+        .next()
+        .await
+        .map_err(db_err("open question history row"))?
+    {
+        history.push(row.get::<String>(0).unwrap_or_default());
+    }
+    drop(rows);
+    for source_id in effective_open_question_ids(history.iter().map(String::as_str)) {
+        tx.execute(
+            "UPDATE memories SET is_open_question = 1
+               WHERE source = 'memory' AND source_id = ?1 AND COALESCE(pending_revision, 0) = 0
+                 AND COALESCE(supersede_mode, '') <> 'evicted'
+                 AND NOT EXISTS (SELECT 1 FROM memories newer
+                                  WHERE newer.source = 'memory'
+                                    AND newer.supersedes = ?1
+                                    AND COALESCE(newer.pending_revision, 0) = 0)",
+            libsql::params![source_id],
+        )
+        .await
+        .map_err(db_err("restore open question marker"))?;
+    }
+    Ok(())
+}
+
+/// Open points left by active dream history, carrying state through a written
+/// tidy. A decided source wins when a tidy combined both kinds.
+pub(super) fn effective_open_question_ids<'a>(
+    entries: impl IntoIterator<Item = &'a str>,
+) -> HashSet<String> {
+    let mut open = HashSet::new();
+    let mut decided = HashSet::new();
+    for data in entries {
+        let Ok(entry) = serde_json::from_str::<serde_json::Value>(data) else {
+            continue;
+        };
+        decided.extend(
+            entry["decided"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(serde_json::Value::as_str)
+                .map(str::to_owned),
+        );
+        open.extend(
+            entry["open"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(serde_json::Value::as_str)
+                .map(str::to_owned),
+        );
+        for change in entry["changes"].as_array().into_iter().flatten() {
+            if change["kind"] != "tidy" || change["wrote"] != true {
+                continue;
+            }
+            let old: Vec<&str> = change["old"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(serde_json::Value::as_str)
+                .collect();
+            let was_decided = old.iter().any(|id| decided.contains(*id));
+            let was_open = old.iter().any(|id| open.contains(*id));
+            for id in old {
+                open.remove(id);
+            }
+            if let Some(new) = change["new"].as_str() {
+                if was_decided {
+                    decided.insert(new.to_owned());
+                } else if was_open {
+                    open.insert(new.to_owned());
+                }
+            }
+        }
+    }
+    open.retain(|id| !decided.contains(id));
+    open
 }
 
 /// Text compared up to case and spacing.

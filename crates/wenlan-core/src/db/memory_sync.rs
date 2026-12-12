@@ -45,6 +45,9 @@ impl MemoryDB {
             // Typed in the app: kept as the person's own writing.
             metadata.insert("capture_source".to_string(), "manual".to_string());
         }
+        if flag("is_open_question") && source == "memory" {
+            metadata.insert("_wenlan_is_open_question".to_string(), "true".to_string());
+        }
         let title = file
             .title
             .clone()

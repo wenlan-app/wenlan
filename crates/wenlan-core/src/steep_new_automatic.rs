@@ -389,6 +389,7 @@ pub async fn write_one_new_page(
         .filter(|m| !m.item.held && !set_aside.holds(m))
         .collect();
     if open.is_empty() {
+        log::info!("[steep-new-auto] no eligible material available; skipping new page");
         return Ok(None);
     }
     let offered = &open[..open.len().min(GROUP_ITEMS)];

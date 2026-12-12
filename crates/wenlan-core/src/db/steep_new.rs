@@ -31,10 +31,16 @@ pub(crate) struct UnpagedRow {
 const ORGANIZING: &str = "p.status = 'active' AND COALESCE(p.kind, 'concept') <> 'entity' \
                           AND COALESCE(p.creation_kind, 'distilled') <> 'source'";
 
+/// The single rule for whether a memory may support a page.
+pub(super) fn page_evidence_eligible(alias: &str) -> String {
+    format!("COALESCE({alias}.is_open_question, 0) = 0")
+}
+
 fn unpaged_where() -> String {
     let live = super::not_self_archived("m");
     let not_superseded = super::distillation_not_superseded("m");
     let reviewed = super::distillation_row_is_reviewed("m");
+    let eligible = page_evidence_eligible("m");
     let organizing = ORGANIZING;
     format!(
         "m.source = 'memory' \
@@ -42,6 +48,7 @@ fn unpaged_where() -> String {
            AND {live} \
            AND {not_superseded} \
            AND {reviewed} \
+           AND {eligible} \
            AND m.source_id NOT LIKE 'merged_%' \
            AND m.source_id NOT LIKE 'recap_%' \
            AND m.is_recap = 0 \
@@ -99,6 +106,41 @@ async fn read_unpaged_rows(
 }
 
 impl MemoryDB {
+    /// Keep source IDs that are allowed to support a page, preserving order.
+    pub(crate) async fn page_evidence_ids(
+        &self,
+        ids: &[String],
+    ) -> Result<Vec<String>, WenlanError> {
+        let conn = self.conn.lock().await;
+        let mut open = std::collections::HashSet::new();
+        for batch in ids.chunks(400) {
+            let placeholders = vec!["?"; batch.len()].join(",");
+            let sql = format!(
+                "SELECT DISTINCT m.source_id FROM memories m WHERE m.source_id IN ({placeholders}) AND NOT ({})",
+                page_evidence_eligible("m")
+            );
+            let mut rows = conn
+                .query(&sql, libsql::params_from_iter(batch.iter().cloned()))
+                .await
+                .map_err(|e| WenlanError::VectorDb(e.to_string()))?;
+            while let Some(row) = rows
+                .next()
+                .await
+                .map_err(|e| WenlanError::VectorDb(e.to_string()))?
+            {
+                open.insert(
+                    row.get::<String>(0)
+                        .map_err(|e| WenlanError::VectorDb(e.to_string()))?,
+                );
+            }
+        }
+        Ok(ids
+            .iter()
+            .filter(|id| !open.contains(*id))
+            .cloned()
+            .collect())
+    }
+
     /// The memory source ids some note cites. A note citing part of a file or
     /// a chat has taken that item in, even where it skipped a chunk.
     pub(crate) async fn list_paged_memory_sources(&self) -> Result<Vec<String>, WenlanError> {

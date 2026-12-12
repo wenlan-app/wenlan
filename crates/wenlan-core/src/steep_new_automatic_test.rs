@@ -98,6 +98,98 @@ async fn turn(db: &MemoryDB, model: &Arc<Scripted>) -> Option<super::NewPageTurn
 }
 
 #[tokio::test]
+async fn open_questions_do_not_form_or_count_toward_a_page() {
+    let (db, _dir) = test_db().await;
+    let now = chrono::Utc::now().timestamp();
+    row(
+        &db,
+        "oq_1",
+        "Should memory and pages share a design?",
+        "wenlan",
+        now,
+    )
+    .await;
+    row(
+        &db,
+        "oq_2",
+        "How should pages record their status?",
+        "wenlan",
+        now,
+    )
+    .await;
+    let conn = db.test_primary_session().await;
+    conn.execute(
+        "UPDATE memories SET is_open_question = 1 WHERE source_id IN ('oq_1', 'oq_2')",
+        (),
+    )
+    .await
+    .unwrap();
+    drop(conn);
+    let model = Scripted::new("TOPIC: Design status\nITEMS: oq_1, oq_2", BODY);
+    assert!(turn(&db, &model).await.is_none());
+    assert_eq!(model.calls(), 0);
+    let attempted = crate::post_write::page_write(
+        &db,
+        crate::post_write::PageWrite::Attach {
+            page_id: "not_written",
+            source_memory_ids: &["oq_1".into()],
+            link_reason: "test",
+            agent: "wenlan",
+        },
+    )
+    .await;
+    assert!(matches!(
+        attempted,
+        Err(crate::error::WenlanError::Validation(_))
+    ));
+
+    row(&db, "oq_fact", BREAD_1, "wenlan", now).await;
+    assert_eq!(waiting(&db, "oq_").await, vec!["oq_fact"]);
+    assert!(crate::steep_new::claim_new(
+        &db,
+        &ReadScope::Global,
+        &["oq_fact".into(), "oq_1".into()],
+        None
+    )
+    .await
+    .is_err());
+    let conn = db.test_primary_session().await;
+    conn.execute(
+        "UPDATE memories SET content = ?1 WHERE source_id = 'oq_fact'",
+        libsql::params![BREAD_1.repeat(20)],
+    )
+    .await
+    .unwrap();
+    drop(conn);
+    let claim = crate::steep_new::claim_new(
+        &db,
+        &ReadScope::Global,
+        &["oq_fact".into(), "oq_1".into()],
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!(claim.sources.len(), 1);
+    assert_eq!(claim.sources[0].memory_id, "oq_fact");
+    let saved = crate::steep_new::commit_new(
+        &db,
+        &claim.token,
+        "Starter timing",
+        &format!("{} [1].", BREAD_1.trim_end_matches('.')),
+        "wenlan",
+        None,
+    )
+    .await
+    .unwrap();
+    let page = db
+        .get_page(saved.page_id.as_deref().unwrap())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(page.source_memory_ids, vec!["oq_fact"]);
+}
+
+#[tokio::test]
 async fn a_folder_import_becomes_a_cited_note_in_one_turn_of_two_calls() {
     let (db, _dir) = test_db().await;
     let now = chrono::Utc::now().timestamp();

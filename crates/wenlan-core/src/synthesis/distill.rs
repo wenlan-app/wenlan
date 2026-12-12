@@ -649,6 +649,21 @@ async fn distill_one_cluster_with_tuning(
     tuning: &crate::tuning::DistillationConfig,
     knowledge_writer: Option<&crate::export::knowledge::KnowledgeWriter>,
 ) -> Result<Option<String>, WenlanError> {
+    let eligible = db.page_evidence_ids(&cluster.source_ids).await?;
+    if eligible.is_empty() {
+        log::info!("[distill] cluster has no eligible page evidence, skipping");
+        return Ok(None);
+    }
+    let mut filtered = cluster.clone();
+    filtered.contents = cluster
+        .source_ids
+        .iter()
+        .zip(&cluster.contents)
+        .filter(|(id, _)| eligible.contains(id))
+        .map(|(_, content)| content.clone())
+        .collect();
+    filtered.source_ids = eligible;
+    let cluster = &filtered;
     let topic = cluster
         .entity_name
         .as_deref()
@@ -2036,8 +2051,23 @@ pub(crate) async fn refresh_page_with_candidate_sources(
     if let Some(candidate_sources) = candidate_sources {
         source_ids = candidate_sources.to_vec();
     }
+    let had_sources = !source_ids.is_empty();
+    source_ids = db.page_evidence_ids(&source_ids).await?;
     if source_ids.is_empty() && bases.is_empty() {
-        log::warn!("[refresh] page '{}' has no sources, skipping", page.id);
+        log::warn!(
+            "[refresh] page '{}' has no eligible sources, skipping",
+            page.id
+        );
+        // Only open questions were left: record why, so the page waits
+        // until a source is settled instead of being written from them.
+        if had_sources {
+            db.set_page_refresh_blocked_reason_at_fence(
+                page_id,
+                crate::steep::NEEDS_YOU_NO_SOURCES,
+                &page_fence,
+            )
+            .await?;
+        }
         return Ok(RefreshOutcome::default());
     }
 
