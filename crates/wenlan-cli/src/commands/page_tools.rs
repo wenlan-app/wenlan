@@ -675,11 +675,23 @@ pub async fn decide_memories(
             "{} remembers it differently.",
             wenlan_core::skill_registry::printable(tool)
         )?;
+        let had = wenlan_types::memory::shortened(&memory.content);
+        let long = had.is_some()
+            || note.is_some_and(|text| wenlan_types::memory::shortened(text).is_some());
         writeln!(
             output,
             "  Wenlan has: {}",
-            wenlan_core::skill_registry::printable(&memory.content)
+            wenlan_core::skill_registry::printable(
+                had.as_ref()
+                    .map_or(memory.content.as_str(), |(text, _)| text)
+            )
         )?;
+        if let Some((_, omitted)) = &had {
+            writeln!(
+                output,
+                "  … {omitted} more characters. Press a to show all."
+            )?;
+        }
         if let Some(note) = note {
             let preview = wenlan_types::memory::shortened(note);
             writeln!(
@@ -725,7 +737,14 @@ pub async fn decide_memories(
                     wenlan_core::skill_registry::printable(tool)
                 )?;
             }
-            writeln!(output, "2 What Wenlan has   3 Forget it   Enter: later")?;
+            if long {
+                writeln!(
+                    output,
+                    "2 What Wenlan has   3 Forget it   a Show all   Enter: later"
+                )?;
+            } else {
+                writeln!(output, "2 What Wenlan has   3 Forget it   Enter: later")?;
+            }
             output.flush()?;
             let mut choice = String::new();
             if input.read_line(&mut choice)? == 0 {
@@ -744,12 +763,20 @@ pub async fn decide_memories(
                 }
             }
             match choice.trim() {
-                "a" if note.is_some_and(|text| wenlan_types::memory::shortened(text).is_some()) => {
+                "a" if long => {
                     writeln!(
                         output,
-                        "{}",
-                        wenlan_core::skill_registry::printable(note.unwrap())
+                        "  Wenlan has:\n{}",
+                        wenlan_core::skill_registry::printable(&memory.content)
                     )?;
+                    if let Some(note) = note {
+                        writeln!(
+                            output,
+                            "  {} now says:\n{}",
+                            wenlan_core::skill_registry::printable(tool),
+                            wenlan_core::skill_registry::printable(note)
+                        )?;
+                    }
                 }
                 "" => {
                     left += 1;
