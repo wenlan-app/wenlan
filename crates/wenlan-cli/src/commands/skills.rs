@@ -2768,7 +2768,9 @@ mod tests {
             },
         );
         assert!(
-            shown.contains(&format!("\nAdded by Claude Code · you said yes · {day}\n")),
+            shown.contains(&format!(
+                "\nLast change: Added by Claude Code · you said yes · {day}\n"
+            )),
             "{shown}"
         );
     }

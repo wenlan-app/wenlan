@@ -709,7 +709,15 @@ pub(crate) fn personal_rule_show(shown: &wenlan_types::personal_rules::PersonalR
         },
     );
     if let Some(line) = newest.and_then(rule_set_by) {
-        output.push_str(&format!("{line}\n"));
+        // The shared layer holds many groups; its newest line is only the last change.
+        if matches!(
+            shown.layer,
+            wenlan_types::personal_rules::PersonalRuleLayer::Shared
+        ) {
+            output.push_str(&format!("Last change: {line}\n"));
+        } else {
+            output.push_str(&format!("{line}\n"));
+        }
     }
     if shown.text.is_empty() {
         output.push_str("(no rules in this layer)\n");
