@@ -735,12 +735,33 @@ const OWN_RULES_SHOWN: usize = 32 * 1024;
 /// `None` when there is no such file, it is a link or not a plain file, it
 /// cannot be read, its markers are broken, or nothing is left. Only reads.
 pub(super) fn own_rules_text(repo_root: &Path) -> Option<String> {
-    let path = repo_root.join(ROOT_AGENTS);
-    let metadata = fs::symlink_metadata(&path).ok()?;
-    if !metadata.is_file() || metadata.len() > MAX_RULE_FILE {
+    use std::io::Read;
+
+    let root = repo_root.canonicalize().ok()?;
+    let path = root.join(ROOT_AGENTS);
+    if path.canonicalize().ok()?.parent()? != root {
         return None;
     }
-    let text = fs::read_to_string(&path).ok()?;
+    if !fs::symlink_metadata(&path).ok()?.is_file() {
+        return None;
+    }
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW);
+    }
+    let file = options.open(&path).ok()?;
+    if !file.metadata().ok()?.is_file() {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    file.take(MAX_RULE_FILE + 1).read_to_end(&mut bytes).ok()?;
+    if bytes.len() as u64 > MAX_RULE_FILE || bytes.contains(&0) {
+        return None;
+    }
+    let text = String::from_utf8(bytes).ok()?;
     let own = parts(&text).ok()?.hand();
     let own = own.trim();
     if own.is_empty() {
@@ -749,7 +770,15 @@ pub(super) fn own_rules_text(repo_root: &Path) -> Option<String> {
     if own.len() <= OWN_RULES_SHOWN {
         return Some(own.to_owned());
     }
-    let cut = own[..OWN_RULES_SHOWN].rfind('\n').unwrap_or(0);
+    let mut boundary = OWN_RULES_SHOWN;
+    while !own.is_char_boundary(boundary) {
+        boundary -= 1;
+    }
+    let cut = if own.as_bytes()[boundary] == b'\n' {
+        boundary
+    } else {
+        own[..boundary].rfind('\n').unwrap_or(0)
+    };
     Some(format!(
         "{}\n(The rest of this file is in the repository's AGENTS.md.)",
         own[..cut].trim_end()

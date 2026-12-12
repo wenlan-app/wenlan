@@ -603,4 +603,13 @@ fn ux_skill_47_the_repos_own_agents_md_is_read_without_wenlans_part() {
     let cut = own_rules_text(root.path()).unwrap();
     assert!(cut.len() < OWN_RULES_SHOWN + 100, "{}", cut.len());
     assert!(cut.ends_with("is in the repository's AGENTS.md.)"));
+    fs::write(
+        root.path().join(ROOT_AGENTS),
+        format!("First line\n{}", "語".repeat(OWN_RULES_SHOWN)),
+    )
+    .unwrap();
+    assert_eq!(
+        own_rules_text(root.path()).as_deref(),
+        Some("First line\n(The rest of this file is in the repository's AGENTS.md.)")
+    );
 }
