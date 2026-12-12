@@ -3205,9 +3205,9 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   `rules_share_in_session_refuses_a_stale_plan_id`,
   `rulesync_share_never_copies_a_server_url_with_a_key_in_its_path`,
   `rulesync_share_stores_no_password_from_a_permission_rule`,
-  `rulesync_share_backs_up_no_codex_file_with_a_literal_password` and
+  `rulesync_share_backs_up_no_codex_file_with_a_literal_password`,
   `personal_rules_setup_requires_interactive_confirmation` and
-  `ux_cli_8_setup_share_asks_separately_for_keys_and_accepts_no`.
+  `ux_cli_8_setup_share_previews_numbered_rules_and_uses_one_yes`.
 
 - **UX-SKILL-27** `shipped` An MCP server with a literal key in an env,
   header or token field stays in its original tool, including when the person
@@ -3215,8 +3215,9 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   Wenlan translates and checks each reference for the destination tool.
   Each surface shows one line per refused server:
   "<server> keeps its key in <tool>, so it isn't shared. Put the key in an
-  environment variable, refer to it as ${NAME}, and it will be shared
-  everywhere." The name is shown only when safe to display.
+  environment variable and refer to it as ${NAME}; then it's shared to the
+  tools that can read an environment reference." Use "A server" when the
+  name is unsafe to display.
 
   Existing key-copy receipts remain available. Status compares each old copy
   with its source; restore removes it only when it still matches. Interrupted
@@ -4481,7 +4482,6 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   `ux_cli_8_setup_report_counts_and_preview_wrap_without_splitting_words`,
   `ux_cli_8_setup_share_requires_person_tty_and_successful_adoption`,
   `ux_cli_8_setup_share_previews_numbered_rules_and_uses_one_yes`,
-  `ux_cli_8_setup_share_asks_separately_for_keys_and_accepts_no`,
   `ux_cli_8_setup_noninteractive_yes_never_requests_share`,
   `ux_cli_8_adoption_does_not_create_an_empty_rule_file_for_an_installed_tool`,
   `ux_cli_8_empty_rule_target_is_journaled_without_creating_a_file_then_delivered_and_restored`,

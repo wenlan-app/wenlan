@@ -710,7 +710,7 @@ fn key_notice(tool: &str, name: Option<&str>) -> String {
     format!(
         "{} keeps its key in {}, so it isn't shared. {}",
         name.filter(|s| !s.is_empty() && !s.contains(char::is_control))
-            .unwrap_or("An MCP server"),
+            .unwrap_or("A server"),
         tool_name(tool),
         SharingStay::KEY_GUIDANCE,
     )

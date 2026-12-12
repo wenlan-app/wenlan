@@ -4893,10 +4893,12 @@ mod tests {
     #[test]
     fn ux_skill_26_rulesync_share_names_refused_servers_without_exposing_unsafe_names() {
         const SECRET_NAME: &str = "sk-proj-abcdefghijklmnopqrstuvwxyz012345";
+        const KEYED_NAME: &str = "billing-sk-proj-abcdefghijk";
         let f = Fixture::new();
         let codex = format!(
             "[mcp_servers.unique]\ncommand = 'server'\nunexpected = true\n\n\
              [mcp_servers.duplicate]\ncommand = 'server'\nunexpected = true\n\n\
+             [mcp_servers.{KEYED_NAME}]\ncommand = 'server'\nenv = {{ API_TOKEN = '{KEY_SECRET}' }}\n\n\
              [mcp_servers.{SECRET_NAME}]\ncommand = 'server'\n"
         );
         let claude = r#"{"mcpServers":{"duplicate":{"command":"server","unexpected":true}}}"#;
@@ -4930,6 +4932,10 @@ mod tests {
         );
         let shown = serde_json::to_string(&plan).unwrap();
         assert!(!shown.contains(SECRET_NAME), "{shown}");
+        assert!(!shown.contains(KEYED_NAME), "{shown}");
+        let notice = KEY_NOTICE.replacen("keyed", "A server", 1);
+        assert!(plan.stays.iter().any(|stay| stay.reason == notice));
+        assert_eq!(f.setup.status().unwrap().mcp_key_notices, [notice]);
         assert!(!shown.contains("entry "), "{shown}");
     }
 
@@ -5163,7 +5169,7 @@ mod tests {
         (f, before)
     }
 
-    const KEY_NOTICE: &str = "keyed keeps its key in Codex, so it isn't shared. Put the key in an environment variable, refer to it as ${NAME}, and it will be shared everywhere.";
+    const KEY_NOTICE: &str = "keyed keeps its key in Codex, so it isn't shared. Put the key in an environment variable and refer to it as ${NAME}; then it's shared to the tools that can read an environment reference.";
 
     // The old writer inserted a comma before existing whitespace and a
     // newline-indented member just before the close of mcpServers.

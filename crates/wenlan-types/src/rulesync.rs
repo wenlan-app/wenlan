@@ -506,7 +506,7 @@ pub struct SharingStay {
 
 impl SharingStay {
     pub const KEY_GUIDANCE: &'static str =
-        "Put the key in an environment variable, refer to it as ${NAME}, and it will be shared everywhere.";
+        "Put the key in an environment variable and refer to it as ${NAME}; then it's shared to the tools that can read an environment reference.";
 
     pub fn is_key_refusal(&self) -> bool {
         self.reason.ends_with(Self::KEY_GUIDANCE)

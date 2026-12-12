@@ -963,7 +963,10 @@ impl Document {
             .values()
             .flatten()
             .filter_map(move |(entry, _)| {
-                mcp_refusal(tool, entry).map(|refusal| (entry.mcp_name(tool), entry, refusal))
+                let refusal = mcp_refusal(tool, entry)?;
+                // A token prefix can follow a hyphen inside an otherwise plain name.
+                let name = entry.mcp_name(tool).filter(|name| !text_risky(tool, name));
+                Some((name, entry, refusal))
             })
     }
 
