@@ -4537,12 +4537,7 @@ impl WenlanMcpServer {
         let json = serde_json::to_string_pretty(&shown)
             .map_err(|e| McpError::internal_error(e.to_string(), None))?;
 
-        let mut output = format!(
-            "{} results ({:.1}ms)\n{}",
-            resp.results.len(),
-            resp.took_ms,
-            json
-        );
+        let mut output = format!("{} results\n{json}", resp.results.len());
         if shown.len() < all_hits.len() {
             output.push_str(&format!(
                 "\n\nShowing the best {} of {} results so the reply stays readable whole. \
