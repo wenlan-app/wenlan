@@ -451,10 +451,34 @@ struct RestoreOptions {
     rules_and_skills_only: bool,
 }
 
+/// How long a sync asked for now waits on team servers before it goes on
+/// with what was received before.
+const TEAM_CHECK_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+
 async fn sync(
     State(state): State<SharedState>,
     headers: HeaderMap,
 ) -> Result<Json<RulesSyncReport>, ServerError> {
+    // A sync asked for now uses the team's rules as they are now, not as the
+    // last background pass heard them: without this the first sync after a
+    // team change said "up to date" with the old text. A team server that
+    // cannot be reached keeps what was received before, and a slow one does
+    // not hold the sync: past TEAM_CHECK_WAIT the sync goes on with what was
+    // received, and the background pass picks the rest up. Only the rules
+    // are asked for under the wait: giving up never cuts a Space rename
+    // halfway. Only a caller who
+    // may sync makes this computer ask the team server.
+    require_local_rules_access(&headers)?;
+    let db = { state.read().await.db.clone() };
+    if let Some(db) = db.filter(|_| wenlan_core::rulesync_personal::enabled()) {
+        let settings = wenlan_core::shared_space::settings_path();
+        let follow = wenlan_core::shared_space::refresh_team_rules_now(&db, &settings);
+        if tokio::time::timeout(TEAM_CHECK_WAIT, follow).await.is_err() {
+            tracing::info!(
+                "[rules sync] a team server was slow; synced with the team rules received before"
+            );
+        }
+    }
     execute(state, headers, Operation::Sync).await
 }
 

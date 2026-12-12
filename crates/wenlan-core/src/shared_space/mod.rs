@@ -627,7 +627,14 @@ fn remember_team_rule_pull(
 /// Follows every team this Wenlan is on now, as a pass does: a Space the
 /// team just opened to this person is synced from now on.
 pub async fn follow_teams_now(db: &MemoryDB, settings_path: &Path) {
-    follow::follow_teams(db, settings_path).await;
+    follow::follow_teams(db, settings_path, false).await;
+}
+
+/// Receives each team's Rules again, as [`follow_teams_now`] does, and
+/// stops there: it renames and adds no Space, so a caller that stops
+/// waiting leaves nothing half done.
+pub async fn refresh_team_rules_now(db: &MemoryDB, settings_path: &Path) {
+    follow::follow_teams(db, settings_path, true).await;
 }
 
 /// The team servers this person is on, by url.
@@ -2047,7 +2054,7 @@ pub async fn sync_shared_spaces(
     person_name: Option<&str>,
     rules_edit_proposals: &[String],
 ) -> Vec<(String, SharedSyncRun)> {
-    follow::follow_teams(db, settings_path).await;
+    follow::follow_teams(db, settings_path, false).await;
     let shares = match shares_at(settings_path) {
         Ok(shares) => shares,
         Err(error) => {

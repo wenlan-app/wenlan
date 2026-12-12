@@ -19,8 +19,10 @@ use crate::db::MemoryDB;
 use crate::error::WenlanError;
 
 /// Follows every team server this Wenlan already syncs a Space through.
-/// A server that cannot be reached is skipped until the next pass.
-pub(super) async fn follow_teams(db: &MemoryDB, settings_path: &Path) {
+/// A server that cannot be reached is skipped until the next pass. With
+/// `rules_only`, each team's Rules are received again and nothing after:
+/// no Space is renamed or added, so a caller may give up waiting.
+pub(super) async fn follow_teams(db: &MemoryDB, settings_path: &Path, rules_only: bool) {
     let shares = match shares_at(settings_path) {
         Ok(shares) => shares,
         Err(_) => return,
@@ -70,6 +72,9 @@ pub(super) async fn follow_teams(db: &MemoryDB, settings_path: &Path) {
         }
         // The team's Rules this member may read, kept for this computer.
         super::received_rules::refresh(settings_path, &url, &key, &me.member_id).await;
+        if rules_only {
+            continue;
+        }
         if let Err(error) = follow_renames(db, settings_path, &url, &me).await {
             log::warn!("[shared_space] team {url}: a renamed Space not followed: {error}");
         }
