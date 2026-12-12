@@ -306,7 +306,7 @@ function SkillItem({ skill, autoShared, onOpen, waiting, updated, onNote, source
       </button>
       {canShare && <button type="button" className="find-skills-link-button skills-list-use" disabled={use.isPending} aria-label={t("rulesSetup.skillList.useInAllToolsNamed", { name: skill.name })} onClick={() => use.mutate()}>{t(use.isPending ? "rulesSetup.skillList.usingInAllTools" : "rulesSetup.skillList.useInAllTools")}</button>}
       {waiting ? <TileWaiting name={skill.name} item={waiting} /> : updated && <TileUpdate line={updated} onNote={onNote} />}
-      {skill.reason && ((!skill.shared && !notice) || skill.reason.includes("because you skipped a folder there that may be this skill.")) && <p className="find-skills-muted skills-list-reason" role="note">{skill.reason}</p>}
+      {!skill.shared && skill.reason && !notice && <p className="find-skills-muted skills-list-reason" role="note">{skill.reason}</p>}
       {!waiting && !leftOut && skill.store === "personal" && skill.shared === false && where.kind === "tools" && names.length === 1 && !autoShared &&
         <KeepOnlyAction name={skill.name} tool={skill.onlyTool ?? names[0]} alreadyKept={!!skill.onlyToolId} />}
       {stays && <p className="find-skills-note" role="alert">{stays}</p>}

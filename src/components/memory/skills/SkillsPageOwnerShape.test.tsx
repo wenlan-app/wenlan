@@ -126,6 +126,18 @@ describe("UX-SKILL-42: the Skills page", () => {
     expect(within(openSkill("hooks-setup").closest("li") as HTMLElement).getByText(reason)).toBeInTheDocument();
   });
 
+  it("UX-SKILL-42: a skipped personal skill shows the server reason", async () => {
+    const owner = createOwnerRulesFixture();
+    const reason = "Not in Claude Code because you skipped a folder there that may be this skill.";
+    mount(async (command, args, clear) => {
+      const answer = await owner(command, args, clear);
+      if (command !== "rules_setup_held_skills") return answer;
+      const held = answer as { skills: { name: string }[] };
+      return { ...held, skills: held.skills.map((skill) => skill.name === "hooks-setup" ? { ...skill, store: "personal", shared: false, reason } : skill) };
+    });
+    expect(await within((await screen.findByRole("button", { name: "Open hooks-setup" })).closest("li") as HTMLElement).findByText(reason)).toBeVisible();
+  });
+
   it("ux_skill_42_daemon_shared_flag_wins_over_a_non_delivery_tool_filter", async () => {
     const owner = createOwnerRulesFixture();
     mount(async (command, args, clear) => {
