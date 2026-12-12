@@ -16,6 +16,7 @@ import { storeRuleTiles } from "../skills/RulesStoreList";
 import { SkillsList } from "../skills/SkillsList";
 import { SectionListPage, type SectionListPageProps } from "./SectionListPage";
 import { listAllArchivedPagesExplicitBrowse } from "./listAllPages";
+import { WebFrame } from "../../../web/NotConnectedNote";
 import { TeamAccessProvider, teamAccessFor } from "../../../web/teamAccess";
 
 /** Rules the visible tiles hold: each tile's count, a rules page counting as one. */
@@ -991,12 +992,39 @@ describe("rules every tool gets on the Rules page", () => {
     expect(screen.queryByText("No rules yet")).toBeNull();
   });
 
-  it("never says No rules yet beside a failed rules load", async () => {
+  it("never says No rules yet on a failed read and shows only the connection notice for a disconnected tab", async () => {
     active.mockResolvedValue([]);
     mockRules(new Error("offline"));
-    setup({ section: "rules" });
+    const handlers = setup({ section: "rules" });
     expect(await screen.findByText("Couldn't load the rules every tool gets.")).toBeInTheDocument();
     expect(screen.queryByText("No rules yet")).toBeNull();
+    cleanup();
+
+    vi.stubGlobal("__WENLAN_WEB__", true);
+    vi.stubGlobal("fetch", async () => Response.json({ person: false }));
+    try {
+      vi.mocked(invoke).mockImplementation(async (command) => {
+        if (command === "rules_setup_status" || command === "rules_setup_review_list") {
+          throw Object.assign(new Error("only the person using Wenlan on this computer can see the tool setup"), { status: 422 });
+        }
+        if (command === "rules_setup_personal_overview") return overview;
+      });
+      vi.mocked(skillsFromLibraryEnabled).mockResolvedValue(true);
+      vi.mocked(listSpaceRulesSuggestions).mockRejectedValue(Object.assign(new Error("card_needs_the_person"), { status: 422 }));
+      for (const cached of [false, true]) {
+        const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+        if (cached) client.setQueryData(["rules-setup-status"], synced, { updatedAt: 1 });
+        const { unmount } = render(<WebFrame><QueryClientProvider client={client}><SectionListPage section="rules" {...handlers} /></QueryClientProvider></WebFrame>);
+        await waitFor(() => expect(client.getQueryState(["space-rules-suggestions"])?.status).toBe("error"));
+        expect(await screen.findByTestId("web-not-connected")).toHaveTextContent("wenlan open");
+        expect(screen.queryByRole("alert")).toBeNull();
+        expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+        expect(screen.queryByText("No rules yet")).toBeNull();
+        unmount();
+      }
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("UX-SKILL-32: unreadable saved rules show one alert, with no store list or second load error", async () => {

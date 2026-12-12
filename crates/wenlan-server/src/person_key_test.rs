@@ -1217,7 +1217,7 @@ async fn rulesync_router_session_access_matrix() {
                 .await
                 .unwrap();
             let answer: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
-            let refused = refusal(&answer).contains("only the person using the daemon");
+            let refused = refusal(&answer).contains("only the person using");
             assert_eq!(
                 refused,
                 external || key != Some(test_key()),

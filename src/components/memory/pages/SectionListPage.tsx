@@ -460,7 +460,7 @@ export function SectionListPage({
 
       {rulesSetup && <RulesSetupSettings onSkills={section === "skills"} skillSearch={skillSearch} menuSlot={menuSlot} onOpenPageId={onOpenPageId}
         onOpenSkills={onOpenSkills} />}
-      {section === "rules" && <RulesReadState health={rulesRead.health} retry={rulesRead.retry} className="section-list-state"
+      {section === "rules" && !rulesRead.refused && <RulesReadState health={rulesRead.health} retry={rulesRead.retry} className="section-list-state"
         failed={t(rulesRead.hasData ? "rulesSetup.statusStale" : "rulesSetup.statusReadFailed")} />}
       {section === "rules" && rulesRead.loading && rulesRead.health === "ok" && !sections.pending
         && <p className="section-list-state" role="status">{t("rulesSetup.loadingRules")}</p>}

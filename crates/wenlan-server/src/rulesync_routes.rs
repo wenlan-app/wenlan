@@ -225,6 +225,13 @@ fn require_local_person_at(
 // The person marker has already been verified against the local key by the
 // middleware. These three operations also permit a named local AI caller.
 fn require_local_rules_access(headers: &HeaderMap) -> Result<(), ServerError> {
+    check_local_rules_access(
+        headers,
+        "only the person using the daemon on this computer can change the tool setup",
+    )
+}
+
+fn check_local_rules_access(headers: &HeaderMap, refusal: &str) -> Result<(), ServerError> {
     let local = matches!(
         crate::security::bind_scope_from_env(),
         crate::security::BindScope::Unset | crate::security::BindScope::Loopback
@@ -234,9 +241,7 @@ fn require_local_rules_access(headers: &HeaderMap) -> Result<(), ServerError> {
         .and_then(|value| value.to_str().ok())
         .is_some_and(|value| value.trim() == wenlan_types::requests::PERSON_CALLER_VALUE);
     if !local || !authenticated {
-        return Err(ServerError::ValidationError(
-            "only the person using the daemon on this computer can change the tool setup".into(),
-        ));
+        return Err(ServerError::ValidationError(refusal.into()));
     }
     if (headers.contains_key(wenlan_types::SESSION_HEADER) || headers.contains_key("x-agent-name"))
         && !wenlan_core::rulesync_personal::enabled()
@@ -249,7 +254,10 @@ fn require_local_rules_access(headers: &HeaderMap) -> Result<(), ServerError> {
 }
 
 async fn status(headers: HeaderMap) -> Result<Json<RulesSetupStatus>, ServerError> {
-    require_local_rules_access(&headers)?;
+    check_local_rules_access(
+        &headers,
+        "only the person using Wenlan on this computer can see the tool setup",
+    )?;
     let person = crate::memory_routes::caller_is_person(&headers)
         && !headers.contains_key(wenlan_types::SESSION_HEADER)
         && !headers.contains_key("x-agent-name");
