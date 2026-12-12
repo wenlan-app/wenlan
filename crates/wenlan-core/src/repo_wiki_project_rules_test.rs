@@ -586,14 +586,20 @@ fn ux_skill_47_the_repos_own_agents_md_is_read_without_wenlans_part() {
     assert_eq!(own_rules_text(root.path()), None, "no file");
     fs::write(
         root.path().join(ROOT_AGENTS),
-        format!("# Ours\n\n- Run the tests first.\n\n{AGENTS_START}\n- Wenlan's line\n{AGENTS_END}\n"),
+        format!(
+            "# Ours\n\n- Run the tests first.\n\n{AGENTS_START}\n- Wenlan's line\n{AGENTS_END}\n"
+        ),
     )
     .unwrap();
     assert_eq!(
         own_rules_text(root.path()).as_deref(),
         Some("# Ours\n\n- Run the tests first.")
     );
-    fs::write(root.path().join(ROOT_AGENTS), "- line\n".repeat(OWN_RULES_SHOWN)).unwrap();
+    fs::write(
+        root.path().join(ROOT_AGENTS),
+        "- line\n".repeat(OWN_RULES_SHOWN),
+    )
+    .unwrap();
     let cut = own_rules_text(root.path()).unwrap();
     assert!(cut.len() < OWN_RULES_SHOWN + 100, "{}", cut.len());
     assert!(cut.ends_with("is in the repository's AGENTS.md.)"));
