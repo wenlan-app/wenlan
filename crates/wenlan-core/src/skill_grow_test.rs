@@ -217,6 +217,23 @@ fn rules_page_reconciliation_keeps_person_edits_and_tombstones_deletions() {
         None,
         false,
     );
+    let kind_only = initial.body.replace("[rule] Verify", "[decision] Verify");
+    let after_kind_change = reconcile_rules_page(
+        "Research",
+        &[kept.clone(), deleted.clone()],
+        &[kept.clone(), deleted.clone()],
+        &[],
+        Some(&kind_only),
+        true,
+    );
+    assert!(
+        !after_kind_change
+            .lines
+            .iter()
+            .find(|line| line.id == kept.id)
+            .unwrap()
+            .person_edited
+    );
     let edited = initial.body.replace(
         "Verify the rendered result before completion.",
         "Inspect the rendered result before reporting completion.",

@@ -164,9 +164,11 @@ pub async fn skill_line_ai_wrote(
         .iter()
         .map(|sentence| sentence.text.as_str())
         .collect();
-    Ok(sentences_quoted(&line.source_quote, &texts)
-        .into_iter()
-        .any(|index| sentences.sentences[index].author == SentenceAuthor::Ai))
+    let quoted = sentences_quoted(&line.source_quote, &texts);
+    Ok(quoted.is_empty()
+        || quoted
+            .into_iter()
+            .any(|index| !sentence_is_the_persons(sentences.sentences[index].author)))
 }
 
 #[cfg(test)]

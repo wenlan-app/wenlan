@@ -8212,6 +8212,8 @@ async fn seed_memory_for_preferences(
         memory_type: Some(memory_type.into()),
         space: space.map(str::to_string),
         confirmed: Some(confirmed),
+        // The person typed it, so it carries their own words.
+        metadata: [("capture_source".to_string(), "manual".to_string())].into(),
         ..Default::default()
     }])
     .await
@@ -8272,6 +8274,7 @@ async fn ux_chat_5_a_preference_in_no_space_reaches_the_persons_tools_in_every_s
         memory_type: Some("preference".into()),
         confirmed: Some(true),
         supersedes: Some("p_old".into()),
+        metadata: [("capture_source".to_string(), "manual".to_string())].into(),
         ..Default::default()
     }])
     .await

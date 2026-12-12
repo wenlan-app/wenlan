@@ -1303,12 +1303,9 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   (UX-SKILL-10). A line nobody sees before every AI tool reads it (a later
   Space covered by that one yes, or a line new on a night in a Space that
   already said yes) goes only when it passes the evidence bar of UX-SKILL-51:
-  what it quotes is the person's own words (a sentence they wrote, edited or
-  accepted, one citing a memory that keeps their own words, or one on a page
-  that follows only their pages), or it shows up in two or more separate
-  conversations. A sentence nobody can name the writer of no longer counts as
-  theirs. A line quoting only what an AI wrote from its own reading, with
-  less than that, is left out; being on the ask no longer exempts a line, and
+  every quoted sentence must be the person's own words, as defined in
+  UX-SKILL-51. A line whose authorship cannot be verified is left out;
+  being on the ask no longer exempts a line, and
   an old line is judged once by the cleanup of UX-SKILL-52. Accept on the Rules
   page answers for the whole library, like the ticked box above: it records the
   one yes, and so does `wenlan rules review spaces accept-all`.
@@ -4127,8 +4124,9 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   it cites a memory of what they said, sits on a page that follows theirs, or
   turns up in many conversations: it stays on its page as what Wenlan knows.
   A sentence nobody can name the writer of does not count as theirs. A
-  confirmed preference, a line the person wrote, saved or edited passes at
-  once. Qi-Xuan chose "Yes, only my own words", 2026-12-11. Wenlan adds a passing line and takes out one that fails, and records
+  preference matched to the person's own words, or a line the person wrote,
+  saved or edited, passes at once. Confirming an AI-written preference does
+  not make its wording the person's own; it remains a separate proposal. Qi-Xuan chose "Yes, only my own words", 2026-12-11. Wenlan adds a passing line and takes out one that fails, and records
   it as done by Wenlan, never as the person's. One quiet line above the Rules
   list says what happened in plain words: "3 rules added from your pages · Undo"
   or "Wenlan stopped sending 2 rules an AI wrote without your say-so · See them

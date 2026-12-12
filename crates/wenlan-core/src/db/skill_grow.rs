@@ -421,6 +421,57 @@ impl MemoryDB {
         Ok(out)
     }
 
+    /// Whether a memory's text is the person's own words: they typed it, or
+    /// it matches a line they said. A missing tool name is not proof.
+    pub async fn memory_in_own_words(&self, id: &str) -> Result<bool, WenlanError> {
+        let conn = self.conn.lock().await;
+        let mut rows = conn
+            .query(
+                "SELECT content, said_line, authored_content FROM memories
+                  WHERE source = 'memory' AND source_id = ?1 AND chunk_index = 0",
+                [id],
+            )
+            .await
+            .map_err(|e| WenlanError::Generic(format!("own words: {e}")))?;
+        let Some(row) = rows
+            .next()
+            .await
+            .map_err(|e| WenlanError::Generic(format!("own words row: {e}")))?
+        else {
+            return Ok(false);
+        };
+        let text: String = row.get(0).unwrap_or_default();
+        let said: Option<String> = row.get(1).unwrap_or(None);
+        let authored: Option<String> = row.get(2).unwrap_or(None);
+        drop(rows);
+        drop(conn);
+        self.in_own_words(id, &text, said.as_deref(), authored.as_deref())
+            .await
+    }
+
+    async fn in_own_words(
+        &self,
+        id: &str,
+        text: &str,
+        said: Option<&str>,
+        authored: Option<&str>,
+    ) -> Result<bool, WenlanError> {
+        let matches = |words: &str| !text.trim().is_empty() && words.contains(text.trim());
+        if said.is_some_and(matches) || authored.is_some_and(matches) {
+            return Ok(true);
+        }
+        Ok(self
+            .memory_said_anchor(id, &ReadScope::Global)
+            .await?
+            .is_some_and(|anchor| {
+                anchor.line.as_deref().is_some_and(matches)
+                    || anchor.kept.iter().any(|line| {
+                        line.speaker == wenlan_types::conversations::ConversationSpeaker::You
+                            && matches(&line.text)
+                    })
+            }))
+    }
+
     /// The preferences the person said once, kept outside every Space: what
     /// their own AI tools are given in every Space (UX-CHAT-5). Only a
     /// memory the person has confirmed, still current, with no Space at all;
@@ -470,21 +521,10 @@ impl MemoryDB {
         drop(rows);
         drop(conn);
         let mut preferences = Vec::new();
-        for (id, text, agent, said, authored) in out {
-            let own =
-                agent.as_deref().is_none_or(str::is_empty) || said.is_some() || authored.is_some();
-            let anchor = if own {
-                None
-            } else {
-                self.memory_said_anchor(&id, &ReadScope::Global).await?
-            };
-            if own
-                || anchor.is_some_and(|anchor| {
-                    anchor.line.is_some()
-                        || anchor.kept.iter().any(|line| {
-                            line.speaker == wenlan_types::conversations::ConversationSpeaker::You
-                        })
-                })
+        for (id, text, _agent, said, authored) in out {
+            if self
+                .in_own_words(&id, &text, said.as_deref(), authored.as_deref())
+                .await?
             {
                 preferences.push((id, text));
                 if preferences.len() >= limit {

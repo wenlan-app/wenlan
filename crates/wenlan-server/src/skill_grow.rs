@@ -1141,11 +1141,10 @@ async fn read_rules_for_space(
     let mut kept = Vec::with_capacity(response.lines.len());
     let mut reads = wenlan_core::rule_evidence::SentenceReads::default();
     for line in response.lines {
-        if !line.general
-            && !line.source_page_id.is_empty()
-            && matches!(
+        if !line.source_page_id.is_empty()
+            && !matches!(
                 wenlan_core::rule_evidence::skill_line_ai_wrote(db, &mut reads, &line).await,
-                Ok(true)
+                Ok(false)
             )
         {
             continue;
@@ -1350,11 +1349,21 @@ async fn general_lines(
             out.push((String::new(), line));
         }
     }
+    let mut reads = wenlan_core::rule_evidence::SentenceReads::default();
     for space in db.list_spaces().await? {
         if Some(space.id.as_str()) == except {
             continue;
         }
         for line in read_personal_rules_for_space(db, own, &space).await?.lines {
+            if line.general
+                && !line.source_page_id.is_empty()
+                && !matches!(
+                    wenlan_core::rule_evidence::skill_line_ai_wrote(db, &mut reads, &line).await,
+                    Ok(false)
+                )
+            {
+                continue;
+            }
             if line.general && seen.insert(line.text.trim().to_lowercase()) {
                 out.push((space.id.clone(), line));
             }
@@ -1584,9 +1593,10 @@ pub(crate) async fn preference_rule_on_confirm(
     } else {
         None
     };
+    let own_words = db.memory_in_own_words(source_id).await?;
     let generated = ToolFileLines::read(db, page_root).await?;
     Ok(crate::rulesync_routes::personal_rules::preference_change(
-        headers, generated, snapshot, from_tool,
+        headers, generated, snapshot, from_tool, own_words,
     )
     .await?
     .plan_id)

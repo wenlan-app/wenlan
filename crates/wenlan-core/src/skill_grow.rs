@@ -1124,11 +1124,11 @@ pub fn reconcile_rules_page(
             match found {
                 Some((kind, text)) => {
                     let mut retained = old.clone();
-                    if retained.kind != kind || retained.text != text {
-                        retained.kind = kind;
-                        retained.text = text;
+                    if retained.text != text {
                         retained.person_edited = true;
                     }
+                    retained.kind = kind;
+                    retained.text = text;
                     if retained.person_edited && seen.insert(retained.id.clone()) {
                         lines.push(retained);
                     }
