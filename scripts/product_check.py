@@ -820,48 +820,66 @@ def find_codex():
     return None
 
 
+def codex_model():
+    """The model Codex uses by default: the top-level `model` in its config, not a profile's."""
+    home = os.environ.get("CODEX_HOME") or os.path.expanduser("~/.codex")
+    try:
+        text = open(os.path.join(home, "config.toml"), encoding="utf-8", errors="replace").read()
+    except OSError:
+        return ""
+    top = re.split(r"^\s*\[", text, maxsplit=1, flags=re.M)[0]
+    m = re.search(r'^model\s*=\s*"([^"]+)"', top, re.M)
+    return m.group(1) if m else ""
+
+
 def judge(args):
     """Asks a model (Astra through Codex, by default) to look at tonight's screenshots
-    and adds its notes to the page. Never changes a pass or fail; if it can't run,
+    and adds its notes to the page. Never changes a pass or fail; whatever goes wrong,
     the page says the look was not judged."""
-    shots = sorted(glob.glob(os.path.join(args.out, "*-screens", "*.png")))
-    page_md = os.path.join(args.out, "scorecard.md")
-    codex = find_codex()
     model = args.model or os.environ.get("PRODUCT_CHECK_JUDGE_MODEL", "")
-    shown = model
-    if not shown:  # name the model Codex will use, from its own settings
-        try:
-            m = re.search(r'^model\s*=\s*"([^"]+)"', open(os.path.expanduser("~/.codex/config.toml")).read(), re.M)
-            shown = m.group(1) if m else ""
-        except OSError:
-            pass
-    head = "## Look and wording (%s; notes, not pass or fail)" % (shown or "Codex's default model")
-    if not shots:
-        body = "Not judged: no screenshots were taken tonight."
-    elif not codex:
-        body = "Not judged: Codex is not installed here."
-    else:
-        answer = os.path.join(args.out, "judge.md")
-        cmd = [codex, "exec", "--sandbox", "read-only", "--skip-git-repo-check", "-C", args.out,
-               "--output-last-message", answer]
-        if model:
-            cmd += ["-m", model]
-        for p in shots:
-            cmd += ["-i", p]
-        cmd.append(JUDGE_PROMPT + "\nScreenshots: " + ", ".join(
-            "%s/%s" % (os.path.basename(os.path.dirname(p)), os.path.basename(p)) for p in shots))
-        try:
-            with open(os.devnull) as nul:
-                run_ = subprocess.run(cmd, stdin=nul, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                      universal_newlines=True, timeout=args.timeout)
-            text = open(answer).read().strip() if os.path.isfile(answer) else ""
-            body = text if run_.returncode == 0 and text else \
-                "Not judged: Codex stopped (%s)." % (run_.stdout.strip().splitlines() or ["no output"])[-1][:200]
-        except (OSError, subprocess.TimeoutExpired) as e:
-            body = "Not judged: %s." % str(e)[:200]
-    with open(page_md, "a") as f:
+    try:
+        head = "## Look and wording (%s; notes, not pass or fail)" % (model or codex_model() or "Codex's default model")
+        body = judge_body(args, model)
+    except Exception:  # never leave the page without its look section
+        head, body = "## Look and wording", "Not judged: the look check itself failed."
+    with open(os.path.join(args.out, "scorecard.md"), "a") as f:
         f.write("\n%s\n\n%s\n" % (head, body))
     print(body)
+
+
+def judge_body(args, model):
+    import signal
+    shots = sorted(glob.glob(os.path.join(args.out, "*-screens", "*.png")))
+    codex = find_codex()
+    if not shots:
+        return "Not judged: no screenshots were taken tonight."
+    if not codex:
+        return "Not judged: Codex is not installed here."
+    answer = os.path.join(args.out, "judge.md")
+    if os.path.exists(answer):
+        os.remove(answer)  # an earlier answer must never stand in for tonight's
+    cmd = [codex, "exec", "--sandbox", "read-only", "--skip-git-repo-check", "-C", args.out,
+           "--output-last-message", answer]
+    if model:
+        cmd += ["-m", model]
+    for p in shots:
+        cmd += ["-i", p]
+    # `-i` takes every value up to the next flag: `--` ends it, so the prompt stays the prompt.
+    cmd += ["--", JUDGE_PROMPT + "\nScreenshots: " + ", ".join(
+        "%s/%s" % (os.path.basename(os.path.dirname(p)), os.path.basename(p)) for p in shots)]
+    with open(os.devnull) as nul:
+        proc = subprocess.Popen(cmd, stdin=nul, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                start_new_session=True)
+        try:
+            code = proc.wait(timeout=args.timeout)
+        except subprocess.TimeoutExpired:
+            os.killpg(proc.pid, signal.SIGKILL)  # the whole group: a wrapper's child too
+            proc.wait()
+            return "Not judged: it took longer than %d minutes." % (args.timeout // 60)
+    text = open(answer, encoding="utf-8", errors="replace").read().strip() if os.path.isfile(answer) else ""
+    if code != 0 or not text:
+        return "Not judged: Codex stopped without an answer (exit %d)." % code
+    return text
 
 
 def main(argv=None):

@@ -69,7 +69,7 @@ part of packaging behavior, not generic local helpers.
   status is checked.
 
 - `lock_owner_file_appeared` has FOUR statuses (0 owner appeared, 1 lock gone, 2 unreadable,
-  3 still standing with no owner); never fold one into another. Why: `scripts/REFERENCE.md`.
+  3 still standing with no owner); 1 retries and lets `mkdir` decide, never fold one into another. Why: `scripts/REFERENCE.md`.
 
 - `dev-runtime.sh`'s LAST line on stderr is `DEV_RUNTIME_RESULT: <kind>`, with
   `<kind>` one of `ok`, `safety-refusal`, `build-failure`, `staging-failure`,

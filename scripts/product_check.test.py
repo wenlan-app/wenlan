@@ -258,15 +258,24 @@ class JudgeTest(unittest.TestCase):
 
     def test_notes_are_added_under_the_model_name(self):
         with tempfile.TemporaryDirectory() as tmp:
-            body = 'while [ "$1" != "--output-last-message" ]; do shift; done; echo "1. docs.png: loud border" > "$2"\n'
+            # The prompt must come last, right after "--", or Codex reads it as one more image.
+            body = ('ans=""; prev=""; for a in "$@"; do [ "$prev" = "--output-last-message" ] && ans="$a"; '
+                    'last2="$prev"; prev="$a"; done\n'
+                    '[ "$last2" = "--" ] || exit 3\n'
+                    'case "$prev" in "You are judging"*) ;; *) exit 4 ;; esac\n'
+                    'echo "1. docs.png: loud border" > "$ans"\n')
             md = self.judge(*self.setup_out(tmp, body))
             self.assertIn("## Look and wording (astra-test; notes, not pass or fail)", md)
             self.assertIn("1. docs.png: loud border", md)
 
     def test_a_judge_that_fails_says_not_judged(self):
         with tempfile.TemporaryDirectory() as tmp:
-            md = self.judge(*self.setup_out(tmp, "echo out of quota; exit 1\n"))
-            self.assertIn("Not judged: Codex stopped (out of quota).", md)
+            out, bindir = self.setup_out(tmp, "exit 1\n")
+            with open(os.path.join(out, "judge.md"), "w") as f:
+                f.write("yesterday's notes")
+            md = self.judge(out, bindir)
+            self.assertIn("Not judged: Codex stopped without an answer (exit 1).", md)
+            self.assertNotIn("yesterday's notes", md)
 
 
 class CopySafetyTest(unittest.TestCase):
