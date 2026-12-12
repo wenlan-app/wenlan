@@ -15,7 +15,7 @@ vi.mock("./useRulesSetup", () => ({
   refreshRulesSetup: api.refresh,
 }));
 
-import { RulesAppliedLine } from "./RulesAppliedLine";
+import { RulesAppliedLine, showRulesAppliedAgain } from "./RulesAppliedLine";
 
 const added: AppliedChangeLine = { id: "c1", kind: "added", count: 3, at: 1 };
 const out: AppliedChangeLine = { id: "c2", kind: "taken_out", count: 1, at: 2 };
@@ -29,6 +29,7 @@ function renderLine(lines: AppliedChangeLine[]) {
 describe("rules applied line", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    localStorage.clear();
     api.undo.mockResolvedValue({ id: "c1", kind: "added", count: 3 });
     api.refresh.mockResolvedValue(undefined);
   });
@@ -36,12 +37,32 @@ describe("rules applied line", () => {
   it("says what Wenlan did in plain words, with Undo, and shows nothing when nothing happened", () => {
     const { container, unmount } = renderLine([added, out]);
     expect(screen.getByText("3 rules added from your pages")).toBeTruthy();
-    expect(screen.getByText("Wenlan stopped sending 1 rule an AI wrote without your say-so")).toBeTruthy();
+    expect(screen.getByText("Wenlan stopped sending 1 rule that wasn't your own words")).toBeTruthy();
     expect(screen.getAllByRole("button", { name: "Undo" })).toHaveLength(2);
     expect(container.textContent).not.toMatch(/c1|c2|\//u);
     expect(container.querySelector("li, [role='row']")).toBeNull();
     unmount();
     expect(renderLine([]).container.textContent).toBe("");
+  });
+
+  it("everything Wenlan stopped sending is one line, and its Undo undoes each change", async () => {
+    renderLine([{ ...out, count: 8, texts: ["A."] }, { id: "c4", kind: "taken_out", count: 25, at: 3, texts: ["B."] }]);
+    expect(screen.getByText("Wenlan stopped sending 33 rules that weren't your own words")).toBeTruthy();
+    expect(screen.getAllByRole("button", { name: "Undo" })).toHaveLength(1);
+    api.undo.mockResolvedValueOnce({ id: "c2", kind: "taken_out", count: 8 }).mockResolvedValueOnce({ id: "c4", kind: "taken_out", count: 25 });
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    await waitFor(() => expect(api.undo).toHaveBeenCalledTimes(2));
+    expect(api.undo).toHaveBeenNthCalledWith(1, "c2");
+    expect(api.undo).toHaveBeenNthCalledWith(2, "c4");
+  });
+
+  it("is told once: gone on the next visit, back with its Undo from a tile's not-sent tag", async () => {
+    renderLine([out]).unmount();
+    const { container } = renderLine([out]);
+    expect(container.textContent).toBe("");
+    showRulesAppliedAgain();
+    expect(await screen.findByText("Wenlan stopped sending 1 rule that wasn't your own words")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Undo" })).toBeTruthy();
   });
 
   it("See them lists the rules Wenlan stopped sending, and Undo stays", () => {
@@ -99,6 +120,7 @@ describe("rules applied line", () => {
     fireEvent.click(screen.getByRole("button", { name: "Undo" }));
     expect(await screen.findByText("Took 2 rules out of your tools. Wenlan won't add them again. 1 rule stayed because it is yours now.")).toBeTruthy();
     first.unmount();
+    localStorage.clear();
     api.undo.mockResolvedValueOnce({ id: "c1", kind: "added", count: 0, kept: 3 });
     const second = renderLine([added]);
     fireEvent.click(screen.getByRole("button", { name: "Undo" }));

@@ -4175,10 +4175,14 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   once. Wenlan adds a passing line and takes out one that fails, and records
   it as done by Wenlan, never as the person's. One quiet line above the Rules
   list says what happened in plain words: "3 rules added from your pages · Undo"
-  or "Wenlan stopped sending 2 rules an AI wrote without your say-so · See them
+  or "Wenlan stopped sending 2 rules that weren't your own words · See them
   · Undo" (See them lists the rules' own words; the terminal prints them under
-  the line, and `read_personal_rules` lists them too). It is not a row, is
-  not counted in the pill, and goes away after Undo or 7 days. A change that
+  the line, and `read_personal_rules` lists them too). Everything Wenlan
+  stopped sending is one line with one Undo, however many passes took rules
+  out. It is not a row and is not counted in the pill. It is told once: after
+  the page has shown it, it is gone on the next visit; a tile's "not sent to
+  your tools" brings it back with its Undo, and the terminal and
+  `read_personal_rules` keep it until Undo or 7 days. A change that
   still waits for a tool's rule file shows Undo too (UX-SKILL-55). Only the person
   can Undo (the app or `wenlan rules review <id> undo`; an AI tool is
   refused). Undo puts everything back at once and sticks: the words and the
@@ -4231,7 +4235,7 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   while an older move plan or its 24-hour offer is held; the offer is dropped.
   Lines that pass go into shared rules quietly (the tools already had them, so
   no line says so). Lines that fail stay out: one line, "Wenlan stopped sending
-  N rules an AI wrote without your say-so · See them · Undo", covers all of
+  N rules that weren't your own words · See them · Undo", covers all of
   them, and one Undo puts them
   all back. A Space the person accepted one at a time, with no library yes,
   gets the library yes recorded with the cleanup, and the old lines are judged
