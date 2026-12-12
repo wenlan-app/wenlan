@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, fireEvent, within } from "@testing-library/react";
+import { render, screen, fireEvent, within, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { PageCitation } from "../../lib/tauri";
@@ -170,6 +170,45 @@ describe("PageDetail citations", () => {
     expect(within(popover).getByText("Local-first decision")).toBeInTheDocument();
     await user.click(within(popover).getByRole("button", { name: /^Open →$/ }));
     expect(props.onMemoryClick).toHaveBeenCalledWith("mem-1");
+  });
+
+  it.each(["local", "outside"] as const)("opens a %s historical memory without treating it as a file or re-verifying it", async (kind) => {
+    if (kind === "outside") {
+      tauriMocks.getPageSources.mockResolvedValue([
+        { source: SOURCES[0].source, memory: null, reference: { title: "Earlier decision" } },
+      ]);
+    }
+    tauriMocks.getPage.mockResolvedValue({
+      ...BASE_PAGE,
+      source_memory_ids: ["mem-1"],
+      detached_memory_ids: ["mem-2"],
+      citations: [cite(1, 1, { historical: true, status: "unevaluated" }), cite(2, 2, { historical: true, status: "unevaluated" })],
+    });
+    const { props, user } = renderPage();
+    const chip = await screen.findByRole("button", { name: /^Citation 1: Memory/ });
+    expect(chip).toHaveAttribute("data-status", "unevaluated");
+    await user.click(chip);
+    expect(props.onMemoryClick).toHaveBeenCalledWith("mem-1");
+    await user.click(screen.getByRole("button", { name: /^Citation 2: Memory/ }));
+    expect(props.onMemoryClick).toHaveBeenCalledWith("mem-2");
+  });
+
+  it("waits for the pending source list when opening a historical link", async () => {
+    tauriMocks.getPage.mockResolvedValue({
+      ...BASE_PAGE,
+      citations: [cite(1, 1, { historical: true, status: "unevaluated" }), cite(2, 2)],
+    });
+    let release!: () => void;
+    const pending = new Promise<void>((resolve) => { release = resolve; });
+    tauriMocks.getPageSources.mockReturnValue(pending.then(() => [
+      { source: SOURCES[0].source, memory: null, reference: { title: "Earlier decision" } },
+    ]));
+    const { props, user } = renderPage();
+    await user.click(await screen.findByRole("button", { name: /^Citation 1: Memory/ }));
+    expect(props.onMemoryClick).not.toHaveBeenCalled();
+    release();
+    await waitFor(() => expect(props.onMemoryClick).toHaveBeenCalledWith("mem-1"));
+    expect(tauriMocks.getPageSources).toHaveBeenCalledTimes(1);
   });
 
   it("explains a locator missing from page-sources", async () => {

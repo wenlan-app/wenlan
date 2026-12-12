@@ -2276,7 +2276,7 @@ impl WenlanClient {
         page_id: &str,
     ) -> Result<Vec<wenlan_types::PageSourceWithMemory>, String> {
         let path = format!(
-            "/api/pages/{}/sources",
+            "/api/pages/{}/sources?links=true",
             percent_encode_path_segment(page_id)
         );
         self.get_json(&path).await
