@@ -134,11 +134,12 @@ Control, or another agent) makes sure the helper's answer reaches the lead's thr
   held; never dropped.
 - A helper AI tool doing the job (Codex included) runs in its own session under its
   native login; never copy its login files into a temporary home for that session. Every
-  Wenlan process the job starts (scratch daemon, CLI, MCP) runs in a scratch setup: the
-  shared fake-home helper (`IN-USE` marker, removed at the end) or a real-data copy's
-  `scratch.env`, with the other tool-folder variables unset as `scripts/product-check.sh`
-  does, `WENLAN_NO_AUTOSTART=1`, and `wenlan-mcp --origin-url "$WENLAN_HOST"`. It never
-  writes the maintainer's real home or data folders.
+  Wenlan process the job starts (CLI, MCP) talks only to a scratch daemon started with
+  `scripts/real-data-daemon.sh` on a real-data copy or a fresh setup laid out as
+  `scripts/product-check.sh --fresh` builds it: unset the tool-folder variables as that
+  script does, source the `scratch.env` the daemon script writes, and start
+  `wenlan-mcp --origin-url "$WENLAN_HOST"`. It never writes the maintainer's real home
+  or data folders.
 - A helper whose step is refused by a safety check does not retry it or proceed on
   another agent's approval: it reports the step as one question, the lead asks the
   maintainer once, and restarts the helper only with the maintainer's own answer.
