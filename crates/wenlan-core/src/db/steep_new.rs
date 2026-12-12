@@ -258,7 +258,7 @@ impl MemoryDB {
             return Ok(Vec::new());
         }
         let sql = format!(
-            "SELECT DISTINCT {}, m.id FROM json_each(?1) keys JOIN memories m \
+            "SELECT DISTINCT {}, m.id FROM json_each(?1) keys CROSS JOIN memories m \
              ON m.source_id >= keys.value AND m.source_id < keys.value || ';' WHERE {}",
             unpaged_columns(head_chars),
             unpaged_where("?2")
