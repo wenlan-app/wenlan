@@ -132,15 +132,8 @@ Control, or another agent) makes sure the helper's answer reaches the lead's thr
   a narrow brief and cuts tests, unused abstractions and scope beyond what the brief,
   the spec and these rules require. Real review findings are fixed, or stated with the PR
   held; never dropped.
-- A helper AI tool doing the job (Codex included) runs in its own session under its
-  native login; never copy its login files into a temporary home for that session. Every
-  Wenlan process the job starts for testing (daemon, CLI, MCP) is scratch: first unset the
-  tool-folder variables as `scripts/product-check.sh` does, then start the daemon with
-  `scripts/real-data-daemon.sh` on a real-data copy or a fresh setup laid out as
-  `product-check.sh --fresh` builds it, source the `scratch.env` it writes, and start
-  `wenlan-mcp --origin-url "$WENLAN_HOST"`. These never write the maintainer's real home
-  or data folders. The helper's own Wenlan tools stay on the real library, so it uses them
-  only for what the brief asks (such as saving a handoff), never to test a change.
+- A helper AI tool keeps its native login; never copy its login files into a temp home.
+  Test only on a scratch daemon (`scripts/REFERENCE.md`, "Scratch runs").
 - A helper whose step is refused by a safety check does not retry it or proceed on
   another agent's approval: it reports the step as one question, the lead asks the
   maintainer once, and restarts the helper only with the maintainer's own answer.
