@@ -11,8 +11,9 @@ use serde::{Deserialize, Serialize};
 use wenlan_core::rulesync_personal::personal_target;
 use wenlan_core::rulesync_personal::{check_delivery_paths, fingerprint, DeliveryWorktrees};
 use wenlan_core::rulesync_settings::personal::{
-    codex_env_fix, enrolled, equivalent, project, project_update, reviewable, Adoption, Catalog,
-    Document, Entry, Feature, Key, Location, ReceiptLayoutError, RecordedEntry, Refusal,
+    can_create_settings, codex_env_fix, enrolled, equivalent, project, project_update, reviewable,
+    Adoption, Catalog, Document, Entry, Feature, Key, Location, ReceiptLayoutError, RecordedEntry,
+    Refusal,
 };
 use wenlan_types::rulesync::{
     KeptInPlace, PullbackAction, PullbackCard, PullbackDecision, PullbackKind,
@@ -1274,6 +1275,10 @@ impl Setup {
                         proposal(&view, manifest, &mut worktrees, location, state, current)?;
                     result.proposals.push(proposal.card);
                 }
+            }
+            // A managed first write can outlive the enrollment that selected this file.
+            if file.snapshot == Snapshot::Absent && !can_create_settings(&self.home, path) {
+                continue;
             }
             if let (Some(bytes), true) = (&next, in_place) {
                 let clear = location.document(Some(bytes)).is_ok_and(|doc| {

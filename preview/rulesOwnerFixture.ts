@@ -430,19 +430,25 @@ export function createOwnerRulesFixture({ keepWrites = false, skillWait = false 
  *  Acme's Everywhere rules are on, Fixture team's are switched off here, and
  *  Acme's Roadmap project has no copy of its repository on this computer.
  *  `unreachable`: Acme's server did not answer; its rules are two days old. */
-export function teammateReceivedRules({ toolSyncOff = false, unreachable = false, now = Date.now() }: {
-  toolSyncOff?: boolean; unreachable?: boolean; now?: number;
+export function teammateReceivedRules({ toolSyncOff = false, unreachable = false, locked = false, now = Date.now() }: {
+  /** `locked`: Fixture team locked a rule for safety and Acme one for
+   *  permissions (UX-RULE-SHARE-9). */
+  toolSyncOff?: boolean; unreachable?: boolean; locked?: boolean; now?: number;
 } = {}): TeamRulesReceived {
   const daysAgo = (days: number) => new Date(now - days * 86_400_000).toISOString();
+  const lockedWriting = "\n## Never push to main\n\n- Open a pull request; never push to main.\n";
+  const lockedRoadmap = "\n## Release keys\n\n- Only the release job reads the signing key.\n";
   return {
     tool_sync_off: toolSyncOff || undefined,
     teams: [
       { team: "Acme", url: "https://acme.example.test", fetched_at: daysAgo(unreachable ? 2 : 0), reachable: !unreachable, scopes: [
         { place: { kind: "everywhere" }, approved_at: daysAgo(3), markdown: "## Reviews\n\n- Ask for a second review on schema changes.\n- Keep pull requests small.\n" },
-        { place: { kind: "project", space: "Roadmap", repository: "not_here" }, approved_at: daysAgo(1), markdown: "## Roadmap releases\n\n- Tag a release only from main.\n" },
+        { place: { kind: "project", space: "Roadmap", repository: "not_here" }, approved_at: daysAgo(1), markdown: `## Roadmap releases\n\n- Tag a release only from main.\n${locked ? lockedRoadmap : ""}`,
+          ...locked ? { locked: [{ heading: "Release keys", reason: "permissions" as const, at: "2026-12-10T09:00:00Z" }] } : {} },
       ] },
       { team: "Fixture team", url: "https://fixture.example.test", fetched_at: daysAgo(0), reachable: true, everywhere_off: true, scopes: [
-        { place: { kind: "everywhere" }, approved_at: daysAgo(5), markdown: "## Writing\n\n- Say the main point first.\n" },
+        { place: { kind: "everywhere" }, approved_at: daysAgo(5), markdown: `## Writing\n\n- Say the main point first.\n${locked ? lockedWriting : ""}`,
+          ...locked ? { locked: [{ heading: "Never push to main", reason: "safety" as const, by: "Amy", at: "2026-12-11T09:00:00Z" }] } : {} },
       ] },
     ],
   };

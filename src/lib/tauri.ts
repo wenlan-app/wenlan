@@ -1483,7 +1483,9 @@ export interface SkillRemovedLine {
 export interface AppliedChangeLine {
   /** Names this change for Undo. */
   id: string;
-  kind: "added" | "taken_out";
+  kind: "added" | "taken_out" | "changed";
+  /** For `changed`: the AI app or tool that changed the rules, by its own name. */
+  by?: string;
   /** Where the change came from. The weekly kinds are said without a number (UX-SKILL-54). */
   from?: "weekly_preferences" | "weekly_lessons";
   count: number;
@@ -2294,7 +2296,8 @@ export interface TeamRulesReceivedTeam {
   url: string;
   fetched_at?: string | null;
   reachable: boolean;
-  scopes: { place: TeamRulesPlace; markdown: string; approved_at?: string | null }[];
+  /** `locked`: the rule groups the team locked on that page (UX-RULE-SHARE-9). */
+  scopes: { place: TeamRulesPlace; markdown: string; approved_at?: string | null; locked?: TeamRuleLock[] }[];
   refused?: { place: TeamRulesPlace; reason: "key_like" | "too_large" }[];
   /** The person switched this team's Everywhere rules off on this computer. */
   everywhere_off?: boolean;
@@ -2321,7 +2324,13 @@ export interface TeamRulesReceivedSkill {
   approved_at?: string | null;
 }
 /** What `PUT /api/team/rules/everywhere` changed. */
-export interface TeamRulesEverywhereAnswer { team?: string | null; url: string; on: boolean; tool_sync_off?: boolean }
+/** A rule group a team locked, by its `##` heading: why, who and when
+ *  (UX-RULE-SHARE-9). It is written last in the AI tools' files, wins over
+ *  the person's own rules and stays on with the team's rules off. */
+export interface TeamRuleLock { heading: string; reason: "safety" | "permissions"; by?: string | null; at: string }
+
+/** `locked_stay`: how many of the team's Everywhere rules are locked and stay on either way. */
+export interface TeamRulesEverywhereAnswer { team?: string | null; url: string; on: boolean; tool_sync_off?: boolean; locked_stay?: number }
 
 export async function teamRulesReceived(): Promise<TeamRulesReceived> { return invoke("team_rules_received"); }
 /** Keeps one team's Everywhere rules in this computer's AI tools (`on`) or

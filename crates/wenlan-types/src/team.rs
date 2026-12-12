@@ -1599,6 +1599,14 @@ pub struct TeamRulesEverywhereAnswer {
     /// files either way.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub tool_sync_off: bool,
+    /// How many of the team's Everywhere rules are locked: they stay in the
+    /// AI tools' files even with the switch off (UX-RULE-SHARE-9).
+    #[serde(default, skip_serializing_if = "is_no_count")]
+    pub locked_stay: usize,
+}
+
+fn is_no_count(count: &usize) -> bool {
+    *count == 0
 }
 
 /// The team server's plain refusals of an admin's review of offered
@@ -1827,6 +1835,13 @@ pub struct TeamRulesReceivedScope {
     /// When this version was approved.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub approved_at: Option<String>,
+    /// The rule groups on this page the team locked, each by its `##`
+    /// heading, with why, who and when (UX-RULE-SHARE-9). They are written
+    /// last in the AI tools' files, say they win, and stay on when the
+    /// team's Everywhere rules are off here. Only locks whose group stands
+    /// once on `markdown` are listed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub locked: Vec<TeamRuleLock>,
 }
 
 /// Where a team's Rules page applies.

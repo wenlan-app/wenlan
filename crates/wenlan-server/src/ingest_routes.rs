@@ -224,6 +224,8 @@ async fn handle_ingest_text_inner(
 
     let document_id = req.source_id.clone();
 
+    let mut metadata = req.metadata.unwrap_or_default();
+    metadata.remove("_wenlan_is_open_question");
     let doc = RawDocument {
         source: req.source,
         source_id: req.source_id,
@@ -232,7 +234,7 @@ async fn handle_ingest_text_inner(
         content: req.content,
         url: req.url,
         last_modified: chrono::Utc::now().timestamp(),
-        metadata: req.metadata.unwrap_or_default(),
+        metadata,
         memory_type: None,
         source_agent: None,
         space: None,
@@ -474,6 +476,7 @@ async fn handle_ingest_webpage_inner(
     };
 
     let mut metadata = req.metadata.unwrap_or_default();
+    metadata.remove("_wenlan_is_open_question");
     if let Some(domain) = req
         .url
         .split("://")
@@ -552,6 +555,7 @@ async fn handle_ingest_memory_inner(
     let document_id = req.source_id.clone();
 
     let mut metadata = req.metadata.unwrap_or_default();
+    metadata.remove("_wenlan_is_open_question");
     if let Some(tags) = req.tags {
         metadata.insert("tags".to_string(), tags.join(","));
     }
@@ -644,6 +648,39 @@ mod content_length_gate_tests {
             tags: None,
             metadata: None,
         }
+    }
+
+    #[tokio::test]
+    async fn caller_metadata_cannot_mark_an_open_question() {
+        let (state, tmp) = empty_state().await;
+        let marker = HashMap::from([("_wenlan_is_open_question".to_string(), "true".to_string())]);
+        let mut memory = ingest_request("A sufficiently long ordinary memory");
+        memory.metadata = Some(marker.clone());
+        let _ = handle_ingest_memory_inner(State(state.clone()), Json(memory))
+            .await
+            .unwrap();
+        let _ = handle_ingest_text(
+            State(state),
+            Json(IngestTextRequest {
+                source: "memory".into(),
+                source_id: "mem_ingest_text".into(),
+                title: "Ordinary text".into(),
+                content: "Another sufficiently long ordinary memory".into(),
+                url: None,
+                metadata: Some(marker),
+            }),
+        )
+        .await
+        .unwrap();
+        let fixture = libsql::Builder::new_local(tmp.path().join("origin_memory.db"))
+            .build()
+            .await
+            .unwrap();
+        let conn = fixture.connect().unwrap();
+        let mut rows = conn.query("SELECT COUNT(*), COALESCE(SUM(is_open_question), 0) FROM memories WHERE source_id IN ('mem_length_gate', 'mem_ingest_text')", ()).await.unwrap();
+        let row = rows.next().await.unwrap().unwrap();
+        assert_eq!(row.get::<i64>(0).unwrap(), 2);
+        assert_eq!(row.get::<i64>(1).unwrap(), 0);
     }
 
     /// 9 ASCII characters must still be rejected by the minimum-length gate.

@@ -86,6 +86,16 @@ describe("SpacesOverview cards lens", () => {
     expect(within(screen.getByTestId("space-card-lower")).getByTestId("space-card-pages")).not.toHaveTextContent("2 pages");
   });
 
+  it("excludes entity shadow pages from Space counts", async () => {
+    api.listPages.mockResolvedValue([
+      { id: "note", title: "Note", space: "Work", creation_kind: "authored" },
+      { id: "shadow", title: "Entity", space: "Work", creation_kind: "entity" },
+    ]);
+    renderOverview({}, undefined, { lens: "cards" });
+    const card = await screen.findByTestId("space-card-work");
+    await waitFor(() => expect(within(card).getByTestId("space-card-pages")).toHaveTextContent("1 page"));
+  });
+
   it("opens the space detail from a card", async () => {
     const onSelectSpace = vi.fn();
     renderOverview({ onSelectSpace }, undefined, { lens: "cards" });
