@@ -737,6 +737,13 @@ const OWN_RULES_SHOWN: usize = 32 * 1024;
 pub(super) fn own_rules_text(repo_root: &Path) -> Option<String> {
     use std::io::Read;
 
+    if fs::symlink_metadata(repo_root)
+        .ok()?
+        .file_type()
+        .is_symlink()
+    {
+        return None;
+    }
     let root = repo_root.canonicalize().ok()?;
     let path = root.join(ROOT_AGENTS);
     if path.canonicalize().ok()?.parent()? != root {
@@ -763,10 +770,10 @@ pub(super) fn own_rules_text(repo_root: &Path) -> Option<String> {
     }
     let text = String::from_utf8(bytes).ok()?;
     let own = parts(&text).ok()?.hand();
-    let own = own.trim();
-    if own.is_empty() {
+    if own.trim().is_empty() {
         return None;
     }
+    let own = own.trim_end();
     if own.len() <= OWN_RULES_SHOWN {
         return Some(own.to_owned());
     }

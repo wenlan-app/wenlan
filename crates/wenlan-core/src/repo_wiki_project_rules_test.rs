@@ -591,6 +591,13 @@ fn ux_skill_47_the_repos_own_agents_md_is_read_without_wenlans_part() {
         ),
     )
     .unwrap();
+    #[cfg(unix)]
+    {
+        let links = tempfile::tempdir().unwrap();
+        let link = links.path().join("repo");
+        std::os::unix::fs::symlink(root.path(), &link).unwrap();
+        assert_eq!(own_rules_text(&link), None);
+    }
     assert_eq!(
         own_rules_text(root.path()).as_deref(),
         Some("# Ours\n\n- Run the tests first.")
