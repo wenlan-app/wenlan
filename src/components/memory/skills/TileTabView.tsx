@@ -213,8 +213,8 @@ function OwnSkillTabView({ name, onBackToList, onTitle }: { readonly name: strin
       {t(use.isPending ? "rulesSetup.skillList.usingInAllTools" : "rulesSetup.skillList.useInAllTools")}</button>}
     {use.isError && <p className="find-skills-note" role="alert">{t("rulesSetup.skillList.useRefused", { message: refusalText(use.error, t) })}</p>}
     {canKeepOnly && <KeepOnlyAction name={name} tool={skill.onlyTool ?? names[0]} alreadyKept={!!skill.onlyToolId} />}
-    {installed && <InstalledParts key={name} skill={installed} />}
-    {removeKnown && <RemoveSkill key={name} name={name} onRemoved={onBackToList} getPlan={async () => {
+    {installed && <InstalledParts key={`additions:${name}`} skill={installed} />}
+    {removeKnown && <RemoveSkill key={`remove:${name}`} name={name} onRemoved={onBackToList} getPlan={async () => {
       let rows = installedList.data;
       if (personal && !installedList.isSuccess) {
         let result = await installedList.refetch();
