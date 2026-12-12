@@ -2123,12 +2123,17 @@ impl Setup {
                     None => (),
                 },
                 Kind::Skill | Kind::RegistrySkill { .. } => {
-                    if let Some(package) = path.ancestors().find(|ancestor| {
-                        target
-                            .skill_roots()
-                            .any(|root| ancestor.parent() == Some(Path::new(root)))
-                    }) {
-                        skills.entry(target.agent).or_default().insert(package);
+                    // Only an installed entry file counts. Keeping its path relative to
+                    // the skill root counts the same name in both Codex roots once.
+                    if let Some(entry) = target
+                        .skill_roots()
+                        .find_map(|base| path.strip_prefix(base).ok())
+                        .filter(|entry| {
+                            entry.components().count() == 2 && entry.ends_with("SKILL.md")
+                        })
+                        .filter(|_| matches!(root.file_stamp(path), Ok(Some(_))))
+                    {
+                        skills.entry(target.agent).or_default().insert(entry);
                     }
                 }
                 Kind::Settings => {
@@ -11001,6 +11006,48 @@ mod tests {
             assert!(count > 0);
             assert_eq!(row.counts.rules, count);
         }
+    }
+
+    #[test]
+    fn status_counts_only_live_codex_skill_packages_once() {
+        let f = Fixture::new();
+        let first = ".agents/skills/shared/SKILL.md";
+        let second = ".codex/skills/shared/SKILL.md";
+        for path in [first, second] {
+            f.write(path, "---\nname: shared\ndescription: Test.\n---\nBody.\n");
+        }
+        f.write(".codex/skills/shared/asset.txt", "An auxiliary file.");
+        f.write(
+            ".codex/skills/gone/SKILL.md",
+            "---\nname: gone\ndescription: Test.\n---\nBody.\n",
+        );
+        f.adopt_from_plan();
+        let manifest = f.setup.load().unwrap().unwrap();
+        for path in [first, second] {
+            assert!(manifest.delivered.contains_key(Path::new(path)), "{path}");
+        }
+        let count = || {
+            f.setup
+                .status()
+                .unwrap()
+                .tools
+                .iter()
+                .find(|row| row.tool.id == "codex")
+                .unwrap()
+                .counts
+                .skills
+        };
+        assert_eq!(count(), 2, "two distinct skills across both roots");
+        let package = f.setup.home.join(".codex/skills/gone");
+        let parked = f.setup.home.join("parked");
+        fs::rename(&package, &parked).unwrap();
+        assert_eq!(count(), 1, "a stale receipt is not a delivery");
+        fs::remove_file(f.setup.home.join(first)).unwrap();
+        assert_eq!(count(), 1, "the second copy is still installed");
+        fs::remove_file(f.setup.home.join(second)).unwrap();
+        assert_eq!(count(), 0, "an asset alone is not a skill");
+        fs::rename(parked, package).unwrap();
+        assert_eq!(count(), 1, "putting the package back restores the count");
     }
 
     #[derive(serde::Deserialize)]
