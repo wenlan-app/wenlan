@@ -1702,10 +1702,28 @@ fn ux_chat_19_what_needs_the_person_waits_and_says_why() {
     });
     assert!(waits_because(&outcome).contains("beyond this computer"));
 
-    // A hidden character in an added line, even when an old line had one.
-    let outcome = ai_apply(&f, &ai_edit(&f, format!("{before}Hidden\u{200b} line.\n")));
-    assert_eq!(waits_because(&outcome), "it holds hidden characters.");
+    // N lines replaced by N different lines is a take-out, not a rewording.
+    let n = before
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .count();
+    let swapped: String = (0..n).map(|i| format!("Different line {i}.\n")).collect();
+    let outcome = ai_apply(&f, &ai_edit(&f, swapped));
+    assert_eq!(
+        waits_because(&outcome),
+        format!("it would take out {n} of the person's lines.")
+    );
     assert_eq!(shared(&f), before);
+
+    // A hidden character in an added line, also at its edge, even when an old
+    // line the change keeps had one.
+    let old_hidden = format!("{before}Old line.\u{2028}\n");
+    super::apply(&f, &ai_edit(&f, old_hidden.clone())).unwrap();
+    let outcome = ai_apply(&f, &ai_edit(&f, format!("{old_hidden}New line.\u{2029}\n")));
+    assert_eq!(waits_because(&outcome), "it holds hidden characters.");
+    assert_eq!(shared(&f), old_hidden);
+    let before = old_hidden;
+    let plain = format!("{before}Say what you changed.\n");
 
     // A text the person declined waits again next time.
     let plan = ai_edit(&f, plain.clone());
@@ -1722,6 +1740,16 @@ fn ux_chat_19_what_needs_the_person_waits_and_says_why() {
         matches!(outcome, applied::AiPlanOutcome::Applied { .. }),
         "{outcome:?}"
     );
+    // The result line shows what the reworded line was, and the old line is
+    // not one of the change's lines (so Undo never remembers it).
+    let manifest = f.setup.load().unwrap().unwrap();
+    let told = applied::result_lines(&manifest);
+    assert_eq!(
+        told[0].texts,
+        vec![format!("{first} (reworded) (was: {})", first.trim())]
+    );
+    let change = manifest.auto_changes.last().unwrap();
+    assert!(change.lines.iter().all(|line| !line.text.contains("was:")));
 }
 
 /// Undo puts back only the layers the change rewrote, and a later change to

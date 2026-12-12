@@ -1371,7 +1371,7 @@ pub(super) async fn propose(
     );
     // The end is logged in here: when the caller has stopped waiting, the
     // step still finishes (and may still hold a plan for review).
-    tokio::task::spawn_blocking(move || {
+    let result = tokio::task::spawn_blocking(move || {
         let result = rendering_setup()
             .and_then(|setup| {
                 let mut plan = build_plan(
@@ -1382,32 +1382,62 @@ pub(super) async fn propose(
                     None,
                     also,
                 )?;
+                let mut shared = (None, None);
                 if by_ai {
                     let session = RenderSession::new(&setup.binary);
-                    let outcome = setup.apply_ai_plan_blocking(
-                        &plan,
-                        tool.as_deref(),
-                        &generated,
-                        &|name, text| setup.render_member_rule(&session, name, text),
-                    )?;
+                    shared.0 = shared_now(&setup);
+                    let outcome = setup
+                        .apply_ai_plan_blocking(
+                            &plan,
+                            tool.as_deref(),
+                            &generated,
+                            &|name, text| setup.render_member_rule(&session, name, text),
+                        )
+                        .inspect_err(|_| {
+                            // Without its answer to the tool the card would wait unseen.
+                            if let Err(error) = discard_plan(&setup, &plan.id) {
+                                tracing::warn!(%error, "[rules] could not withdraw an unanswered AI change");
+                            }
+                        })?;
                     plan.told = Some(outcome.told());
                     plan.applied = matches!(outcome, applied::AiPlanOutcome::Applied { .. });
+                    shared.1 = shared_now(&setup);
                 }
-                Ok(plan)
+                Ok((plan, shared))
             })
             .map_err(preview_error);
         log_propose_end(
             started,
             &result
                 .as_ref()
-                .map(|plan| plan.changes.len())
+                .map(|(plan, _)| plan.changes.len())
                 .map_err(ToString::to_string),
         );
         result
     })
     .await
-    .map_err(|error| ServerError::Internal(error.to_string()))?
-    .map(Json)
+    .map_err(|error| ServerError::Internal(error.to_string()))?;
+    let (mut plan, (before, after)) = result?;
+    // A change that went on by itself changes no team copy: say which copies
+    // were left as they were (UX-RULE-SHARE-1).
+    if plan.applied {
+        let team = follow_to_team(
+            &state,
+            wenlan_core::shared_space::settings_path(),
+            before,
+            after,
+            false,
+        )
+        .await;
+        if !team.is_empty() {
+            plan.told = Some(format!(
+                "{} {}",
+                plan.told.unwrap_or_default(),
+                team.join(" ")
+            ));
+        }
+    }
+    Ok(Json(plan))
 }
 
 /// One line when a propose ends. A refusal's words are logged only when
@@ -1574,7 +1604,7 @@ pub(crate) const TEAM_NOT_CHECKED: &str = "Wenlan could not check the team's cop
 /// The person's shared rules as they are now; `None` when they cannot be
 /// read at once (another rules step holds the lock), and the answer says
 /// no team copy was changed.
-fn shared_now(setup: &Setup) -> Option<String> {
+pub(super) fn shared_now(setup: &Setup) -> Option<String> {
     let _lock = setup.lock_quick().ok()?;
     setup.load_if_present().ok().map(|manifest| {
         manifest
@@ -1660,10 +1690,13 @@ fn apply_and_settle_answered(
 
 /// The person declined a plan that does not move page rules.
 pub(super) fn decline_and_settle(setup: &Setup, plan_id: &str) -> Result<()> {
-    let held = find_plan(setup, plan_id, true)?;
+    // Read first and remove last: a decline that cannot be remembered must
+    // leave the plan where it was, so the person can answer it again.
+    let held = find_plan(setup, plan_id, false)?;
     if held.response.proposer.is_some() && held.pages.is_none() && held.restore.is_none() {
         setup.remember_declined_ai_plan(&held.response)?;
     }
+    find_plan(setup, plan_id, true)?;
     super::web_suggestions::settle(setup, plan_id, WebSuggestionStatus::Declined);
     Ok(())
 }

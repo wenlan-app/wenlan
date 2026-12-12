@@ -313,14 +313,13 @@ impl PersonalRulePlan {
             .sum()
     }
 
-    /// How many lines the plan leaves fewer, layer by layer: lines taken out
-    /// with nothing in their place. Adding a line or rewording one in place
-    /// leaves none fewer.
+    /// How many lines the plan takes out, layer by layer: lines gone with
+    /// nothing in their place. Adding a line, moving one, or rewording one
+    /// in place (one line out and one in, side by side) takes none out.
     pub fn lines_taken_out(&self) -> usize {
-        let count = |text: &str| text.lines().filter(|line| !line.trim().is_empty()).count();
         self.changes
             .iter()
-            .map(|change| count(&change.before).saturating_sub(count(&change.after)))
+            .map(|change| line_diff(&change.before, &change.after).removed.len())
             .sum()
     }
 
@@ -1528,5 +1527,99 @@ mod shown_lines_tests {
         let parsed: PersonalRuleApplyRequest = serde_json::from_value(request.clone()).unwrap();
         assert!(!parsed.with_also);
         assert_eq!(serde_json::to_value(&parsed).unwrap(), request);
+    }
+}
+
+/// What a text change did to the lines, from a line diff (blank lines are
+/// ignored; lines are kept as written, edges included).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LineDiff {
+    /// Lines put in with nothing taken out beside them.
+    pub added: Vec<String>,
+    /// Lines taken out for good: not reworded, not moved.
+    pub removed: Vec<String>,
+    /// Lines reworded in place: (old, new), where a diff hunk holds exactly
+    /// one removed and one added line.
+    pub replaced: Vec<(String, String)>,
+}
+
+/// Diff two texts by line. A removed line counts as reworded only when it
+/// sits in a hunk with exactly one removed and one added line; a line that
+/// only moved counts as neither added nor removed.
+pub fn line_diff(before: &str, after: &str) -> LineDiff {
+    let lines = |text: &str| -> Vec<String> {
+        text.lines()
+            .filter(|line| !line.trim().is_empty())
+            .map(str::to_owned)
+            .collect()
+    };
+    let (old, new) = (lines(before), lines(after));
+    // Longest common subsequence table, filled from the ends.
+    let mut table = vec![vec![0usize; new.len() + 1]; old.len() + 1];
+    for i in (0..old.len()).rev() {
+        for j in (0..new.len()).rev() {
+            table[i][j] = if old[i] == new[j] {
+                table[i + 1][j + 1] + 1
+            } else {
+                table[i + 1][j].max(table[i][j + 1])
+            };
+        }
+    }
+    let mut diff = LineDiff::default();
+    let (mut gone, mut came): (Vec<String>, Vec<String>) = (Vec::new(), Vec::new());
+    let close = |gone: &mut Vec<String>, came: &mut Vec<String>, diff: &mut LineDiff| {
+        if gone.len() == 1 && came.len() == 1 {
+            diff.replaced.push((gone.remove(0), came.remove(0)));
+        } else {
+            diff.removed.append(gone);
+            diff.added.append(came);
+        }
+    };
+    let (mut i, mut j) = (0, 0);
+    while i < old.len() || j < new.len() {
+        if i < old.len() && j < new.len() && old[i] == new[j] {
+            close(&mut gone, &mut came, &mut diff);
+            i += 1;
+            j += 1;
+        } else if j >= new.len() || (i < old.len() && table[i + 1][j] >= table[i][j + 1]) {
+            gone.push(old[i].clone());
+            i += 1;
+        } else {
+            came.push(new[j].clone());
+            j += 1;
+        }
+    }
+    close(&mut gone, &mut came, &mut diff);
+    // A line that only moved is neither out nor in.
+    let mut kept = std::mem::take(&mut diff.added);
+    diff.removed
+        .retain(|line| match kept.iter().position(|l| l == line) {
+            Some(at) => {
+                kept.remove(at);
+                false
+            }
+            None => true,
+        });
+    // `kept` now holds the added lines whose twin was not matched.
+    diff.added = kept;
+    diff
+}
+
+#[cfg(test)]
+mod line_diff_tests {
+    use super::line_diff;
+
+    #[test]
+    fn one_for_one_is_reworded_and_a_block_swap_is_taken_out() {
+        let d = line_diff("a\nb\nc\n", "a\nB\nc\n");
+        assert_eq!(d.replaced, vec![("b".into(), "B".into())]);
+        assert!(d.removed.is_empty() && d.added.is_empty());
+        let d = line_diff("a\nb\nc\n", "x\ny\nc\n");
+        assert_eq!(d.removed, vec!["a", "b"]);
+        assert_eq!(d.added, vec!["x", "y"]);
+        let d = line_diff("a\nb\nc\n", "c\na\nb\n");
+        assert_eq!(d, Default::default());
+        let d = line_diff("a\n", "a\nnew\n");
+        assert_eq!(d.added, vec!["new"]);
     }
 }

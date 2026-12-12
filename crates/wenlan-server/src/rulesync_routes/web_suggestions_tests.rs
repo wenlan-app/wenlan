@@ -143,7 +143,19 @@ impl Web {
                 },
             )
             .unwrap();
-        assert_eq!(filed.status, WebSuggestionStatus::Accepted);
+        // Setting a text that takes out the setup's own lines waits as a
+        // card; the person answers yes to it here.
+        if filed.status == WebSuggestionStatus::Pending {
+            apply_and_settle(
+                self.setup(),
+                &filed.card_id,
+                None,
+                &crate::skill_grow::tfl(&[]),
+                None,
+                &fixture_rule_renderer,
+            )
+            .unwrap();
+        }
         let now = self.shared();
         assert_eq!(now.text, text);
         now.version

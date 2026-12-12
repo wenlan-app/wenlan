@@ -15,12 +15,13 @@
 //! - Undo is the person's alone, puts the lines back as they were, and is
 //!   remembered, so a later pass does not do the same thing again.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use wenlan_core::rule_auto::{
     self, AutoCaller, AutoChange, AutoLine, AutoOp, AutoState, AutoTarget,
 };
 use wenlan_core::rule_evidence::{Evidence, SentenceReads};
+use wenlan_types::personal_rules::line_diff;
 use wenlan_types::rulesync::{
     AppliedChangeFrom, AppliedChangeKind, AppliedChangeLine, AppliedChangeUndone, AppliedChanges,
 };
@@ -963,41 +964,49 @@ pub(super) fn ai_change_hash(plan: &PersonalRulePlan) -> String {
     hex::encode(digest.finalize())[..16].to_owned()
 }
 
-/// The lines a change put in and the lines it took out, trimmed.
-fn diff_lines(plan: &PersonalRulePlan) -> (Vec<String>, Vec<String>) {
-    let mut added = Vec::new();
-    let mut removed = Vec::new();
+/// The lines a plan put in: new lines and the new side of reworded ones,
+/// as written (edges included, so hidden characters there still show).
+fn put_in_lines(plan: &PersonalRulePlan) -> Vec<String> {
+    let mut put_in = Vec::new();
     for change in &plan.changes {
-        let mut before: Vec<&str> = change.before.lines().collect();
-        for line in change.after.lines().filter(|line| !line.trim().is_empty()) {
-            match before.iter().position(|old| *old == line) {
-                Some(at) => {
-                    before.remove(at);
-                }
-                None => added.push(line.trim().to_owned()),
-            }
-        }
-        removed.extend(
-            before
-                .into_iter()
-                .filter(|line| !line.trim().is_empty())
-                .map(|line| line.trim().to_owned()),
-        );
+        let diff = line_diff(&change.before, &change.after);
+        put_in.extend(diff.added);
+        put_in.extend(diff.replaced.into_iter().map(|(_, new)| new));
     }
-    (added, removed)
+    put_in
 }
 
-/// The lines a change put in (or, when it only took lines out, the lines it
-/// took out), for the result line.
+/// The lines a change put in, for the result line. The lines it reworded
+/// are shown with what they were (`told_texts`), not stored as lines.
 fn changed_lines(plan: &PersonalRulePlan) -> Vec<String> {
-    let (mut added, removed) = diff_lines(plan);
-    if added.is_empty() {
-        added = removed;
+    let mut put_in: Vec<String> = put_in_lines(plan)
+        .into_iter()
+        .map(|line| line.trim().to_owned())
+        .collect();
+    if put_in.is_empty() {
+        put_in.push("Your rules were put in a new order.".into());
     }
-    if added.is_empty() {
-        added.push("Your rules were put in a new order.".into());
+    put_in
+}
+
+/// The result line's texts: each reworded line with what it was.
+fn told_texts(change: &AutoChange) -> Vec<String> {
+    let mut was: BTreeMap<String, String> = BTreeMap::new();
+    if let AutoTarget::AiRules { layers, .. } = &change.target {
+        for layer in layers {
+            for (old, new) in line_diff(&layer.before, &layer.after).replaced {
+                was.insert(new.trim().to_owned(), old.trim().to_owned());
+            }
+        }
     }
-    added
+    change
+        .lines
+        .iter()
+        .map(|line| match was.get(line.text.trim()) {
+            Some(old) => format!("{} (was: {old})", line.text),
+            None => line.text.clone(),
+        })
+        .collect()
 }
 
 fn auto_line_of(text: String) -> AutoLine {
@@ -1069,8 +1078,7 @@ impl Setup {
                 "it would take out {taken_out} of the person's lines."
             )));
         }
-        let (added, _) = diff_lines(plan);
-        if added
+        if put_in_lines(plan)
             .iter()
             .any(|line| line.chars().any(wenlan_core::skill_registry::is_invisible))
         {
@@ -1179,11 +1187,25 @@ impl Setup {
                     text: item.before.clone(),
                 });
             } else {
+                let later_ai = manifest.auto_changes.iter().any(|change| {
+                    change.id != id
+                        && change.state == AutoState::Applied
+                        && matches!(change.target, AutoTarget::AiRules { .. })
+                        && manifest
+                            .auto_changes
+                            .iter()
+                            .any(|this| this.id == id && change.at >= this.at)
+                });
                 ensure!(
                     now == item.before,
-                    "The person changed these rules again after this, so Undo would also lose \
-                     those changes. They can change them back by hand on the Rules page, or put \
-                     back an earlier version with `wenlan rules history restore <version>`."
+                    "These rules changed again after this, so Undo would also lose those \
+                     changes. {} They can change them back by hand on the Rules page, or put \
+                     back an earlier version with `wenlan rules history restore <version>`.",
+                    if later_ai {
+                        "A later change from an AI tool is still on: undo that one first."
+                    } else {
+                        ""
+                    }
                 );
             }
         }
@@ -1271,7 +1293,7 @@ fn line_of(change: &AutoChange) -> AppliedChangeLine {
         count: change.lines.len(),
         at: change.at.max(0) as u64,
         waiting: change.state == AutoState::Waiting,
-        texts: change.lines.iter().map(|line| line.text.clone()).collect(),
+        texts: told_texts(change),
     }
 }
 
