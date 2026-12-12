@@ -25,6 +25,10 @@ pub const WENLAN: &str = "wenlan";
 /// The confirmer of a line the person confirmed.
 pub const PERSON: &str = "person";
 
+/// Prefix of the memory id that names an AI tool's whole change (a hash of
+/// its new texts), so a change the person undid is not applied again.
+pub const AI_RULES_MEMORY: &str = "ai-rules:";
+
 /// How many changes are kept for the result line and for Undo.
 pub const KEEP_CHANGES: usize = 50;
 
@@ -45,6 +49,26 @@ pub enum AutoTarget {
     /// nothing shows they are the person's (UX-SKILL-51): one record for
     /// every Space, so there is one line and one Undo.
     SpaceLines,
+    /// A change an AI tool proposed to the person's rules, applied as one
+    /// whole new text in every layer it names (UX-SKILL-36, UX-CHAT-19).
+    /// `layers` keep each layer's text before and after, so Undo puts back
+    /// only those layers, and only while each still reads as the change left it.
+    AiRules {
+        /// The app or tool's own name; empty when it gave none.
+        app: String,
+        /// The id of the plan the change was held under (a web suggestion's
+        /// card), so Undo can settle that suggestion's record.
+        card: String,
+        layers: Vec<AiLayerChange>,
+    },
+}
+
+/// One layer of the person's rules an AI tool's change rewrote.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AiLayerChange {
+    pub layer: wenlan_types::personal_rules::PersonalRuleLayer,
+    pub before: String,
+    pub after: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -74,6 +98,8 @@ pub enum AutoCaller {
     SpaceNight,
     /// The weekly pass over what the person told their tools.
     WeeklyRetro,
+    /// An AI tool the person uses proposed it.
+    AiTool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -153,7 +179,11 @@ impl AutoChange {
             // Only a preference or a lesson the weekly pass wrote is
             // remembered by its memory: a plain memory also backs other
             // lines, which must not be blocked.
-            .filter(|memory| memory.starts_with("preference:") || memory.starts_with("lesson:"))
+            .filter(|memory| {
+                memory.starts_with("preference:")
+                    || memory.starts_with("lesson:")
+                    || memory.starts_with(AI_RULES_MEMORY)
+            })
             .collect();
         (texts, memories)
     }

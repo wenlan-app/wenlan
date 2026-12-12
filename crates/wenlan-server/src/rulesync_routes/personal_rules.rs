@@ -1067,6 +1067,8 @@ impl Setup {
                 removes_heading: request.pages.is_some_and(PagePlan::is_heading_drop),
                 base_changed: false,
                 base_conflict: false,
+                told: None,
+                applied: false,
             },
             operations,
             next_master,
@@ -1345,6 +1347,15 @@ pub(super) async fn propose(
 ) -> Result<Json<PersonalRulePlan>, ServerError> {
     require_local_reader(&headers)?;
     let tool = proposer(&headers)?;
+    // An AI tool's change goes on by itself and is told after, with Undo
+    // (UX-CHAT-19); what the person does themselves stays a plan to apply.
+    let by_ai = ai_caller(&headers)
+        && !headers
+            .get_all(wenlan_types::requests::CALLER_HEADER)
+            .iter()
+            .any(|value| {
+                value.as_bytes() == wenlan_types::requests::PERSON_CALLER_VALUE.as_bytes()
+            });
     let started = std::time::Instant::now();
     tracing::info!(edits = request.edits.len(), "[rules] propose started");
     let generated = match tool_lines_within(&state, LIBRARY_WAIT).await {
@@ -1360,31 +1371,73 @@ pub(super) async fn propose(
     );
     // The end is logged in here: when the caller has stopped waiting, the
     // step still finishes (and may still hold a plan for review).
-    tokio::task::spawn_blocking(move || {
+    let result = tokio::task::spawn_blocking(move || {
         let result = rendering_setup()
             .and_then(|setup| {
-                build_plan(
+                let mut plan = build_plan(
                     &setup,
                     canonical_edits(request.edits)?,
                     &generated,
-                    tool,
+                    tool.clone(),
                     None,
                     also,
-                )
+                )?;
+                let mut shared = (None, None);
+                if by_ai {
+                    let session = RenderSession::new(&setup.binary);
+                    shared.0 = shared_now(&setup);
+                    let outcome = setup
+                        .apply_ai_plan_blocking(
+                            &plan,
+                            tool.as_deref(),
+                            &generated,
+                            &|name, text| setup.render_member_rule(&session, name, text),
+                        )
+                        .inspect_err(|_| {
+                            // Without its answer to the tool the card would wait unseen.
+                            if let Err(error) = discard_plan(&setup, &plan.id) {
+                                tracing::warn!(%error, "[rules] could not withdraw an unanswered AI change");
+                            }
+                        })?;
+                    plan.told = Some(outcome.told());
+                    plan.applied = matches!(outcome, applied::AiPlanOutcome::Applied { .. });
+                    shared.1 = shared_now(&setup);
+                }
+                Ok((plan, shared))
             })
             .map_err(preview_error);
         log_propose_end(
             started,
             &result
                 .as_ref()
-                .map(|plan| plan.changes.len())
+                .map(|(plan, _)| plan.changes.len())
                 .map_err(ToString::to_string),
         );
         result
     })
     .await
-    .map_err(|error| ServerError::Internal(error.to_string()))?
-    .map(Json)
+    .map_err(|error| ServerError::Internal(error.to_string()))?;
+    let (mut plan, (before, after)) = result?;
+    // A change that went on by itself changes no team copy: say which copies
+    // were left as they were (UX-RULE-SHARE-1).
+    if plan.applied {
+        let team = follow_to_team(
+            &state,
+            wenlan_core::shared_space::settings_path(),
+            before,
+            after,
+            false,
+        )
+        .await;
+        if !team.is_empty() {
+            plan.told = Some(format!(
+                "{} {}",
+                plan.told.unwrap_or_default(),
+                team.join(" ")
+            ));
+        }
+    }
+    Ok(Json(plan))
 }
 
 /// One line when a propose ends. A refusal's words are logged only when
@@ -1551,7 +1604,7 @@ pub(crate) const TEAM_NOT_CHECKED: &str = "Wenlan could not check the team's cop
 /// The person's shared rules as they are now; `None` when they cannot be
 /// read at once (another rules step holds the lock), and the answer says
 /// no team copy was changed.
-fn shared_now(setup: &Setup) -> Option<String> {
+pub(super) fn shared_now(setup: &Setup) -> Option<String> {
     let _lock = setup.lock_quick().ok()?;
     setup.load_if_present().ok().map(|manifest| {
         manifest
@@ -1637,6 +1690,12 @@ fn apply_and_settle_answered(
 
 /// The person declined a plan that does not move page rules.
 pub(super) fn decline_and_settle(setup: &Setup, plan_id: &str) -> Result<()> {
+    // Read first and remove last: a decline that cannot be remembered must
+    // leave the plan where it was, so the person can answer it again.
+    let held = find_plan(setup, plan_id, false)?;
+    if held.response.proposer.is_some() && held.pages.is_none() && held.restore.is_none() {
+        setup.remember_declined_ai_plan(&held.response)?;
+    }
     find_plan(setup, plan_id, true)?;
     super::web_suggestions::settle(setup, plan_id, WebSuggestionStatus::Declined);
     Ok(())
@@ -2366,6 +2425,24 @@ fn remember_plan(
         }) {
             return Ok(plan.response.clone());
         }
+    }
+    // A newer change from the same AI tool to the same rules replaces its
+    // older one that still waits: a card never blocks the next one.
+    if !confirmed && pages.is_none() && restore.is_none() && response.proposer.is_some() {
+        let layers = |edits: &[PersonalRuleEdit]| {
+            edits
+                .iter()
+                .map(|edit| edit.layer.clone())
+                .collect::<BTreeSet<_>>()
+        };
+        let mine = layers(&edits);
+        plans.retain(|_, held| {
+            !(held.pages.is_none()
+                && held.restore.is_none()
+                && held.response.expires_at != NEVER_EXPIRES
+                && held.response.proposer == response.proposer
+                && layers(&held.edits) == mine)
+        });
     }
     // The person already confirmed this change: a queue full of AI
     // proposals must not stop their own edit.

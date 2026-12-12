@@ -715,6 +715,11 @@ fn plan_expiry(unix: i64) -> String {
 }
 
 fn personal_rule_plan(plan: &wenlan_types::personal_rules::PersonalRulePlan) -> String {
+    // A change that already went on has nothing to plan or apply: say what
+    // happened and how to undo it.
+    if let Some(told) = plan.told.as_deref().filter(|_| plan.applied) {
+        return format!("{told}\n");
+    }
     let mut output = format!("Plan {} ({})\n", plan.id, plan_expiry(plan.expires_at));
     output.push_str(&format!(
         "Proposed by: {}\n",
@@ -792,6 +797,9 @@ fn personal_rule_plan(plan: &wenlan_types::personal_rules::PersonalRulePlan) -> 
             "\nKeeps its own version, not changed: {}\n",
             kept_tool_names(&plan.kept_tools)
         ));
+    }
+    if let Some(told) = &plan.told {
+        output.push_str(&format!("\n{told}\n"));
     }
     output
 }
@@ -1660,6 +1668,10 @@ fn applied_result_line(line: &AppliedChangeLine) -> String {
             };
             format!("Wenlan stopped sending {rules} {were} your own words")
         }
+        (AppliedChangeKind::Changed, _) => format!(
+            "{} changed your rules",
+            line.by.as_deref().unwrap_or("An AI tool")
+        ),
     }
 }
 
@@ -1702,6 +1714,7 @@ fn undone_message(undone: &wenlan_types::rulesync::AppliedChangeUndone) -> Strin
         }
         _ if undone.waiting && undone.count == 1 => "Wenlan won't send this rule.\n".to_string(),
         _ if undone.waiting => format!("Wenlan won't send these {} rules.\n", undone.count),
+        AppliedChangeKind::Changed => "Put your rules back as they were.\n".to_string(),
         // Every line stayed: nothing was taken out, so it says nothing was.
         AppliedChangeKind::Added if undone.count == 0 => String::new(),
         AppliedChangeKind::Added => format!(
@@ -4240,6 +4253,7 @@ mod tests {
             id: "abc123".into(),
             kind,
             from: Default::default(),
+            by: None,
             count,
             at: 1,
             waiting,
@@ -4324,6 +4338,7 @@ mod tests {
                 id: "abc123".into(),
                 kind: AppliedChangeKind::Added,
                 from,
+                by: None,
                 count: 7,
                 at: 1,
                 waiting: false,
@@ -4512,6 +4527,8 @@ mod tests {
                 removes_heading: false,
                 base_changed: false,
                 base_conflict: false,
+                told: None,
+                applied: false,
             },
         };
         let skill = |can_update| RulesReviewContent::SkillUpdate {
@@ -4645,6 +4662,8 @@ mod tests {
             removes_heading: false,
             base_changed: false,
             base_conflict: false,
+            told: None,
+            applied: false,
         };
         let review = RulesReviewList {
             items: vec![RulesReviewItem {
@@ -4709,6 +4728,8 @@ mod tests {
                     removes_heading: false,
                     base_changed: false,
                     base_conflict: false,
+                    told: None,
+                    applied: false,
                 },
             },
         };
@@ -4853,6 +4874,24 @@ mod tests {
             }))
             .unwrap();
         assert!(personal_rule_plan(&plan).contains("Not delivered to unmanaged tools: geminicli"));
+    }
+
+    #[test]
+    fn personal_rule_plan_says_what_happened_to_a_change_an_ai_tool_proposed() {
+        let plan = |applied: bool| -> wenlan_types::personal_rules::PersonalRulePlan {
+            serde_json::from_value(serde_json::json!({
+                "id": "plan", "expires_at": 1, "proposer": "codex",
+                "changes": [], "blocked_tools": [], "applied": applied,
+                "told": "Told after."
+            }))
+            .unwrap()
+        };
+        // Went on: only what happened, not a plan to apply.
+        assert_eq!(personal_rule_plan(&plan(true)), "Told after.\n");
+        // Waits: the plan, then why.
+        let waits = personal_rule_plan(&plan(false));
+        assert!(waits.starts_with("Plan plan"), "{waits}");
+        assert!(waits.ends_with("\nTold after.\n"), "{waits}");
     }
 
     #[test]
@@ -5181,6 +5220,8 @@ mod tests {
             removes_heading: false,
             base_changed: false,
             base_conflict: false,
+            told: None,
+            applied: false,
         };
         let shown = personal_rule_plan(&plan);
         assert!(
@@ -5210,6 +5251,8 @@ mod tests {
             removes_heading: false,
             base_changed: false,
             base_conflict: false,
+            told: None,
+            applied: false,
         };
         let shown = personal_rule_plan(&plan);
         assert!(
@@ -5269,6 +5312,8 @@ mod tests {
             removes_heading: false,
             base_changed: false,
             base_conflict: false,
+            told: None,
+            applied: false,
         };
         let shown = personal_rule_plan(&plan);
         assert!(
@@ -5340,6 +5385,8 @@ mod tests {
             removes_heading: true,
             base_changed: false,
             base_conflict: false,
+            told: None,
+            applied: false,
         };
         assert_eq!(plan_choice(&plan), PlanChoice::DropHeading);
         let listed = review_for_a_person(&RulesReviewList {
@@ -5996,6 +6043,8 @@ mod tests {
             removes_heading: false,
             base_changed: false,
             base_conflict: false,
+            told: None,
+            applied: false,
         };
         let item = || RulesReviewItem {
             id: "p1".into(),

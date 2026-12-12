@@ -7,8 +7,9 @@ description: Keep this app's copy of the person's Wenlan rules and skills up to 
 
 Wenlan holds the person's working rules and skills. This app keeps a copy so it
 can follow them. Wenlan's copy is the real one. When the person edits a rule or
-skill here, send the edit to Wenlan as a suggestion. Only the person approves
-or declines it, in the Wenlan app. Never approve anything yourself.
+skill here, send the edit to Wenlan as a suggestion. A plain rules change goes
+on at once and the person can undo it; anything else waits, and only the person
+approves or declines it, in the Wenlan app. Never approve anything yourself.
 
 Two kinds of run:
 
@@ -77,8 +78,9 @@ not what this skill describes, stop and tell the person. Change nothing.
          `base_version` = the state's `version`. Skill: `save_skill` with the
          skill's `name`, `skill_md` = the whole edited `SKILL.md`, and
          `base_version` = the state's `version`. Store the returned
-         `content_hash` in `suggested`. Keep this app's copy. If Wenlan refuses,
-         change nothing and tell the person why.
+         `content_hash` in `suggested`. Keep this app's copy and tell the person
+         the reply's `told` line. If Wenlan refuses, change nothing and tell
+         the person why.
        - Send the edited copy as it is, even when Wenlan's `version` differs
          from the state's. Never copy Wenlan's newer text into it first. When
          the two changes touch different lines, Wenlan puts them together; when

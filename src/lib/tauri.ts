@@ -1482,7 +1482,9 @@ export interface SkillRemovedLine {
 export interface AppliedChangeLine {
   /** Names this change for Undo. */
   id: string;
-  kind: "added" | "taken_out";
+  kind: "added" | "taken_out" | "changed";
+  /** For `changed`: the AI app or tool that changed the rules, by its own name. */
+  by?: string;
   /** Where the change came from. The weekly kinds are said without a number (UX-SKILL-54). */
   from?: "weekly_preferences" | "weekly_lessons";
   count: number;

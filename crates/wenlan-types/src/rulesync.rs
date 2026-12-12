@@ -756,6 +756,8 @@ pub enum AppliedChangeKind {
     Added,
     /// `Wenlan stopped sending N rules that weren't your own words`.
     TakenOut,
+    /// `<app> changed your rules`: an AI tool's change, applied and told after.
+    Changed,
 }
 
 /// Where a change Wenlan made by itself came from, which words its result
@@ -801,6 +803,9 @@ pub struct AppliedChangeLine {
     /// Names this change for Undo.
     pub id: String,
     pub kind: AppliedChangeKind,
+    /// The AI app or tool that made the change, for `Changed` (its own name).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<String>,
     /// What the change came from. A weekly change has no number in its line.
     #[serde(default, skip_serializing_if = "AppliedChangeFrom::is_pages")]
     pub from: AppliedChangeFrom,

@@ -852,8 +852,26 @@ and wait for evidence that people need them.
   `ux_chat_18_the_terminal_names_the_tools_a_rule_reached`.
   原文：Qi-Xuan 2026-12-01（yes to naming each tool on the card）。
 - **UX-CHAT-19** `shipped` When an AI tool on this computer proposes a change
-  to the person's own rules (`propose_personal_rules`) and that AI tool has
-  its own question box, the box asks "Change your rules?" and shows every
+  to the person's own rules (`propose_personal_rules`), a plain change goes on
+  by itself with no question (2026-12-11, see UX-SKILL-36): the reply says
+  "Changed your rules in N tools. The person can undo it on the Rules page or
+  with `wenlan rules review <id> undo`.", the Rules page says "<tool> changed
+  your rules" with Undo, and a newer waiting change from the same tool replaces
+  an older one. Only what needs the person waits, with the reason in the reply
+  (a change that takes out the person's lines with nothing in their place:
+  a line counts as reworded, and goes on, only when it sits in a diff hunk
+  with exactly one line out and one in, so ten lines replaced by ten others
+  wait with "it would take out 10 of the person's lines"; a line with hidden
+  characters, also at a line's edge, a change that would replace newer lines, a text
+  the person undid or declined before, a tool's file that needs review first,
+  a restore, an edit to page rules, a team's copies); a reworded line shows what it was
+  ("was: …") in the result line; the old line is not kept as a line of the change,
+  and Undo puts it back; a team's
+  copies left as they were are told after in the same reply; the CLI prints that same
+  line instead of a plan when the change went on, and after the plan when it
+  waits. The Rules page names the tool as the person knows it ("Claude Code"),
+  and then, when that AI tool has its own
+  question box, the box asks "Change your rules?" and shows every
   line the change removes and adds, in place under its full heading path,
   the line that introduces its list ("Prod:") and every list item it belongs
   to, after the kept line it follows (the only line that reads so) or at the
@@ -873,6 +891,10 @@ and wait for evidence that people need them.
   spot no single kept line names, or a character the box may not show as
   itself (only letters, digits, plain punctuation and common symbols pass).
   Tests `ux_chat_19_a_proposed_change_is_shown_whole_and_applied_on_the_persons_yes`,
+  `ux_chat_19_a_local_proposal_goes_on_by_itself_and_undo_puts_it_back`,
+  `ux_chat_19_what_needs_the_person_waits_and_says_why`,
+  `ux_chat_19_undo_keeps_a_later_edit_to_another_layer_and_refuses_the_same_layer`,
+  `ux_chat_19_a_change_the_daemon_applied_is_not_asked_about_or_shown_as_waiting`,
   `ux_chat_19_declining_a_proposed_change_leaves_it_waiting`,
   `ux_chat_19_without_the_host_box_a_proposed_change_waits_for_wenlan`,
   `ux_chat_19_the_card_button_never_answers_a_proposed_change`,
@@ -889,7 +911,9 @@ and wait for evidence that people need them.
   `ux_chat_19_no_two_results_read_as_the_same_question` and
   `ux_chat_19_what_a_question_cannot_show_is_refused`.
   原文：Qi-Xuan 2026-12-01（"what's the blockers to be fixed"; design review
-  gap 1: OK each rule inside the AI tool）。
+  gap 1: OK each rule inside the AI tool）；Qi-Xuan 2026-12-11（"Isn't that I
+  told you you can change it directly (AI)?"; "unless it truly need human?"）。
+  Test `ux_chat_19_a_local_proposal_goes_on_by_itself_and_undo_puts_it_back`.
 - **UX-CHAT-20** `shipped` When an AI tool on this computer saves a skill for
   the person (`save_skill`) and that AI tool has its own question box, the box
   asks "Add the skill run-tests to Claude Code and Codex?" (or "Change the
@@ -3523,16 +3547,40 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   the text of that version, the card shows the app's text against today's.
   A merged text that is too long or fails a check is refused, and so is a
   suggestion whose rules changed while Wenlan checked it; nothing is filed.
-  Nothing changes until the person approves the card there. The AI never
-  approves, and there is no approve-all. Approved, the change reaches every
-  connected AI tool and the web app's next read shows the new version.
-  Suggestions do not expire. While one waits, the web app keeps its copy and
-  the person's files stay as they are. The web app replaces its edited copy
-  only after the person declined that exact change; a missing answer, an error
-  or time passing never does. A declined change stays declined even after
-  later suggestions to the same rule or skill. The same change is sent once, a second change to
-  the same rule or skill waits until the first is answered, and one app has at
-  most five suggestions waiting. A skill suggestion is `SKILL.md` text only:
+  A plain change to the person's rules goes on by itself, with no card: it
+  reaches every connected AI tool, the Rules page says "<app> changed your
+  rules" with the lines and Undo, `wenlan rules review <id> undo` does the same,
+  and the app's reply says in one line "Changed your rules in N tools. The
+  person can undo it on the Rules page or with `wenlan rules review <id> undo`."
+  The lines are recorded as Wenlan's, never the person's. Undo is the person's
+  alone, puts back each layer of the rules the change rewrote while that
+  layer still reads as the change left it (a later edit to another layer or
+  tool stays; one to the same layer refuses Undo and says to use the Rules page
+  or `wenlan rules history restore`; when the later change is itself an AI
+  tool's, the refusal says to undo that one first), and is remembered, so the
+  same text is not put on again; the app's suggestion then reads as declined.
+  A line counts as reworded, and goes on, only when it sits in a diff hunk with
+  exactly one line out and one in; the result line shows it as "was: …", and
+  the old line is not kept as a line of the change. Team copies left as they
+  were are told after in the reply. These still wait as a card for the person,
+  and the reply says why: a change that takes out lines of the person's with
+  nothing in their place (a one-line text replacing the whole layer, or ten
+  lines replaced by ten different ones), an added line with hidden characters
+  (also at a line's edge), a change that would replace Wenlan's newer lines, a
+  tool's rule file that needs review first, and any change while Wenlan
+  listens beyond this computer. A text that looks like a key or password is
+  refused, as is a text the person declined or undid: on the web it is refused
+  with the reason, never filed as a card. A skill
+  suggestion always waits as a card. The AI never approves a card, and there
+  is no approve-all. Approved, a card reaches every connected AI tool and the
+  web app's next read shows the new version. Cards do not expire. While one
+  waits, the web app keeps its copy and the person's files stay as they are.
+  The web app replaces its edited copy only after the person declined that
+  exact change; a missing answer, an error or time passing never does. A
+  declined change stays declined even after later suggestions to the same
+  rule or skill. The same change is sent once. A waiting card never blocks:
+  a newer suggestion for the same rule or skill from the same app replaces the
+  older card and its record, and no count of waiting cards limits an app. A skill suggestion is `SKILL.md` text only:
   Wenlan refuses other files, scripts, a new command (a shell block, a pipe
   into a shell, code run inline or a program started by its path), a new
   reference to a program file, keys or passwords, hidden text and overlong text before any card appears.
@@ -3574,7 +3622,11 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   `ux_skill_36_executable_references_name_runnable_paths_only`,
   `ux_skill_36_local_save_skill_keeps_its_fields_and_refuses_web_ones`,
   `ux_skill_36_new_shell_commands_count_as_runnable_code`,
-  `ux_skill_36_one_app_waits_on_at_most_five_suggestions`,
+  `ux_skill_36_a_plain_rules_suggestion_goes_on_by_itself_and_undo_puts_it_back`,
+  `ux_skill_36_a_declined_text_stays_refused_while_a_newer_one_waits`,
+  `ux_skill_36_a_key_looking_rules_suggestion_is_not_put_on`,
+  `ux_skill_36_a_hidden_character_or_replaced_newer_lines_still_wait_for_the_person`,
+  `ux_skill_36_a_newer_skill_suggestion_replaces_the_waiting_one`,
   `ux_skill_36_only_the_owners_verified_web_connection_may_suggest`,
   `ux_skill_36_only_the_owners_web_app_lists_and_reads_the_builtin_skill`,
   `ux_skill_36_only_the_owners_whole_library_web_app_reaches_the_suggest_route`,
@@ -3582,14 +3634,15 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   `ux_skill_36_skill_suggestions_refuse_other_connections_and_read_only_stores`,
   `ux_skill_36_the_app_name_comes_only_from_the_verified_header`,
   `ux_skill_36_the_owners_web_app_can_suggest_a_new_or_saved_skill`,
-  `ux_skill_36_the_same_rules_edit_twice_files_one_card_and_another_waits`,
+  `ux_skill_36_the_same_rules_edit_twice_files_one_card_and_a_newer_one_replaces_it`,
   `ux_skill_36_unsafe_or_unowned_skill_suggestions_are_refused_before_any_card`,
   `ux_skill_36_versions_follow_files_and_the_state_follows_the_name`,
   `ux_skill_36_web_rules_suggestion_names_the_app_from_the_request_header`,
   `ux_skill_36_web_suggestion_refusals_and_a_down_daemon_send_nothing_else`,
   `ux_skill_36_web_suggestion_without_a_verified_app_sends_nothing`, and the
   relay tests for a whole-library write grant.
-  原文：待 Qi-Xuan 確認。交辦內容（2026-11-29）：Qi-Xuan 對「完整的 Muse 同步迴圈」回答「yes」：Wenlan → Muse 讀取 → Muse 修改 → Wenlan app 出現建議卡 → 本人核准 → 每個工具都拿到 → Muse 再讀取；建議等待時不覆寫任何東西。設計審查（2026-11-29）加上：建議不過期；只有本人明確拒絕同一份內容時 Muse 才覆寫；卡片名稱來自連線身分；完整差異與會送到幾個工具；只收 SKILL.md；每日排程只讀取，說「sync Wenlan now」才送建議。
+  原文：Qi-Xuan 2026-12-11：「I don't understand, what's the point」；「Isn't that I told you you can change it directly (AI)?」；「unless it truly need human?」（一則 12-09 的規則建議還在等，之後每一則新建議都被拒絕；改為一般變更直接生效、事後告知並可復原，只有真的需要本人時才出卡。）
+  原文（舊）：待 Qi-Xuan 確認。交辦內容（2026-11-29）：Qi-Xuan 對「完整的 Muse 同步迴圈」回答「yes」：Wenlan → Muse 讀取 → Muse 修改 → Wenlan app 出現建議卡 → 本人核准 → 每個工具都拿到 → Muse 再讀取；建議等待時不覆寫任何東西。設計審查（2026-11-29）加上：建議不過期；只有本人明確拒絕同一份內容時 Muse 才覆寫；卡片名稱來自連線身分；完整差異與會送到幾個工具；只收 SKILL.md；每日排程只讀取，說「sync Wenlan now」才送建議。
 - **UX-SKILL-37** `shipped` A tool may keep its own version of its rule
   file. An edit that keeps every shared line stays managed. A change kept in
   one tool that drops or changes shared lines takes that file out of Wenlan's

@@ -147,6 +147,10 @@ pub struct WebSuggestResponse {
     pub base_conflict: bool,
     /// The same suggestion was already waiting; nothing new was created.
     pub duplicate: bool,
+    /// One plain line on what happened: the change went on (status
+    /// `accepted`) and how to undo it, or why it waits for the person.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub told: Option<String>,
 }
 
 /// The rules every tool gets, and each tool's own lines, as they stand now.
@@ -253,6 +257,14 @@ pub struct PersonalRulePlan {
     /// applying replaces the newer lines.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub base_conflict: bool,
+    /// One plain line on what happened to a change an AI tool proposed:
+    /// that it went on and how to undo it, or why it waits for the person.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub told: Option<String>,
+    /// The change an AI tool proposed already went on (see `told`); nothing
+    /// is left waiting under this plan's id.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub applied: bool,
 }
 
 /// A tool a rule change leaves unchanged until the person reviews it.
@@ -268,6 +280,49 @@ pub struct SkippedTool {
 }
 
 impl PersonalRulePlan {
+    /// How many existing lines the plan's new text drops. An edit sends a
+    /// layer's whole text, so a one-line proposal replaces every other line.
+    /// A line reworded in place counts as one dropped.
+    pub fn removed_line_count(&self) -> usize {
+        self.changes
+            .iter()
+            .map(|change| {
+                let mut kept: std::collections::BTreeMap<&str, usize> = Default::default();
+                for line in change
+                    .after
+                    .lines()
+                    .map(str::trim)
+                    .filter(|line| !line.is_empty())
+                {
+                    *kept.entry(line).or_default() += 1;
+                }
+                change
+                    .before
+                    .lines()
+                    .map(str::trim)
+                    .filter(|line| !line.is_empty())
+                    .filter(|line| match kept.get_mut(line) {
+                        Some(count) if *count > 0 => {
+                            *count -= 1;
+                            false
+                        }
+                        _ => true,
+                    })
+                    .count()
+            })
+            .sum()
+    }
+
+    /// How many lines the plan takes out, layer by layer: lines gone with
+    /// nothing in their place. Adding a line, moving one, or rewording one
+    /// in place (one line out and one in, side by side) takes none out.
+    pub fn lines_taken_out(&self) -> usize {
+        self.changes
+            .iter()
+            .map(|change| line_diff(&change.before, &change.after).removed.len())
+            .sum()
+    }
+
     /// The plan "Apply without these" runs, as today's plan shows it: each
     /// tool its "Also does" steps would have reached is skipped, in its
     /// place among the others, with the reason today's plan gives and out of
@@ -1472,5 +1527,147 @@ mod shown_lines_tests {
         let parsed: PersonalRuleApplyRequest = serde_json::from_value(request.clone()).unwrap();
         assert!(!parsed.with_also);
         assert_eq!(serde_json::to_value(&parsed).unwrap(), request);
+    }
+}
+
+/// What a text change did to the lines, from a line diff (blank lines are
+/// ignored; lines are kept as written, edges included).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LineDiff {
+    /// Lines put in with nothing taken out beside them.
+    pub added: Vec<String>,
+    /// Lines taken out for good: not reworded, not moved.
+    pub removed: Vec<String>,
+    /// Lines reworded in place: (old, new), where a diff hunk holds exactly
+    /// one removed and one added line.
+    pub replaced: Vec<(String, String)>,
+}
+
+/// The most lines in each changed middle `line_diff` compares line by line.
+const MAX_DIFF_MIDDLE: usize = 2000;
+
+/// Diff two texts by line. A removed line counts as reworded only when it
+/// sits in a hunk with exactly one removed and one added line; a line that
+/// only moved counts as neither added nor removed.
+pub fn line_diff(before: &str, after: &str) -> LineDiff {
+    let lines = |text: &str| -> Vec<String> {
+        text.lines()
+            .filter(|line| !line.trim().is_empty())
+            .map(str::to_owned)
+            .collect()
+    };
+    let (old, new) = (lines(before), lines(after));
+    // Lines both texts share at the start and end cannot be part of a hunk:
+    // compare only the changed middle.
+    let prefix = old.iter().zip(&new).take_while(|(a, b)| a == b).count();
+    let suffix = old[prefix..]
+        .iter()
+        .rev()
+        .zip(new[prefix..].iter().rev())
+        .take_while(|(a, b)| a == b)
+        .count();
+    let (old, new) = (
+        &old[prefix..old.len() - suffix],
+        &new[prefix..new.len() - suffix],
+    );
+    // A middle this large is not compared line by line: every changed line
+    // counts as removed (and added), so the change waits for the person.
+    if old.len() > MAX_DIFF_MIDDLE && new.len() > MAX_DIFF_MIDDLE
+        || old.len().saturating_mul(new.len()) > MAX_DIFF_MIDDLE * MAX_DIFF_MIDDLE
+    {
+        return LineDiff {
+            added: new.to_vec(),
+            removed: old.to_vec(),
+            replaced: Vec::new(),
+        };
+    }
+    // Longest common subsequence table, filled from the ends.
+    let mut table = vec![vec![0usize; new.len() + 1]; old.len() + 1];
+    for i in (0..old.len()).rev() {
+        for j in (0..new.len()).rev() {
+            table[i][j] = if old[i] == new[j] {
+                table[i + 1][j + 1] + 1
+            } else {
+                table[i + 1][j].max(table[i][j + 1])
+            };
+        }
+    }
+    let mut diff = LineDiff::default();
+    let (mut gone, mut came): (Vec<String>, Vec<String>) = (Vec::new(), Vec::new());
+    let close = |gone: &mut Vec<String>, came: &mut Vec<String>, diff: &mut LineDiff| {
+        if gone.len() == 1 && came.len() == 1 {
+            diff.replaced.push((gone.remove(0), came.remove(0)));
+        } else {
+            diff.removed.append(gone);
+            diff.added.append(came);
+        }
+    };
+    let (mut i, mut j) = (0, 0);
+    while i < old.len() || j < new.len() {
+        if i < old.len() && j < new.len() && old[i] == new[j] {
+            close(&mut gone, &mut came, &mut diff);
+            i += 1;
+            j += 1;
+        } else if j >= new.len() || (i < old.len() && table[i + 1][j] >= table[i][j + 1]) {
+            gone.push(old[i].clone());
+            i += 1;
+        } else {
+            came.push(new[j].clone());
+            j += 1;
+        }
+    }
+    close(&mut gone, &mut came, &mut diff);
+    // A line that only moved is neither out nor in.
+    let mut kept = std::mem::take(&mut diff.added);
+    diff.removed
+        .retain(|line| match kept.iter().position(|l| l == line) {
+            Some(at) => {
+                kept.remove(at);
+                false
+            }
+            None => true,
+        });
+    // `kept` now holds the added lines whose twin was not matched.
+    diff.added = kept;
+    diff
+}
+
+#[cfg(test)]
+mod line_diff_tests {
+    use super::line_diff;
+
+    #[test]
+    fn one_for_one_is_reworded_and_a_block_swap_is_taken_out() {
+        let d = line_diff("a\nb\nc\n", "a\nB\nc\n");
+        assert_eq!(d.replaced, vec![("b".into(), "B".into())]);
+        assert!(d.removed.is_empty() && d.added.is_empty());
+        let d = line_diff("a\nb\nc\n", "x\ny\nc\n");
+        assert_eq!(d.removed, vec!["a", "b"]);
+        assert_eq!(d.added, vec!["x", "y"]);
+        let d = line_diff("a\nb\nc\n", "c\na\nb\n");
+        assert_eq!(d, Default::default());
+        let d = line_diff("a\n", "a\nnew\n");
+        assert_eq!(d.added, vec!["new"]);
+    }
+
+    #[test]
+    fn a_large_shared_prefix_and_suffix_is_skipped_and_a_huge_middle_waits() {
+        let shared = |n: usize| (0..n).map(|i| format!("line {i}\n")).collect::<String>();
+        let (head, tail) = (shared(20_000), shared(20_000).replace("line", "end"));
+        let d = line_diff(&format!("{head}old\n{tail}"), &format!("{head}new\n{tail}"));
+        assert_eq!(d.replaced, vec![("old".into(), "new".into())]);
+        assert!(d.removed.is_empty() && d.added.is_empty());
+
+        let many = |tag: &str| {
+            (0..2500)
+                .map(|i| format!("{tag} {i}\n"))
+                .collect::<String>()
+        };
+        let d = line_diff(
+            &format!("{head}{}", many("a")),
+            &format!("{head}{}", many("b")),
+        );
+        assert_eq!((d.removed.len(), d.added.len()), (2500, 2500));
+        assert!(d.replaced.is_empty());
     }
 }
