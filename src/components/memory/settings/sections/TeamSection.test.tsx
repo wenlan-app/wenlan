@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { open as openExternal } from "@tauri-apps/plugin-shell";
@@ -33,7 +33,10 @@ beforeEach(async () => {
   vi.mocked(teamFirewall).mockResolvedValue(null);
   localStorage.clear();
 });
-afterEach(() => vi.clearAllMocks());
+afterEach(() => {
+  vi.clearAllMocks();
+  vi.unstubAllGlobals();
+});
 
 describe("TeamSection", () => {
   it("offers the three ways into a team, one row each, when this computer is in none", async () => {
@@ -131,6 +134,15 @@ describe("TeamSection", () => {
     expect(screen.getByText("On · 0.0.0.0:7879")).toBeInTheDocument();
     expect(screen.queryByText("Product")).not.toBeInTheDocument();
     expect(screen.queryByText("Amy")).not.toBeInTheDocument();
+  });
+
+  it("opens the hosted team's people from web settings", async () => {
+    vi.stubGlobal("__WENLAN_WEB__", true);
+    vi.mocked(teamStatus).mockResolvedValue({ ...on, team: { id: "t1", name: "Northwind" } });
+    renderSection();
+    await userEvent.click(await screen.findByRole("button", { name: "People in Northwind…" }));
+    const dialog = await screen.findByRole("dialog", { name: "People in Northwind" });
+    expect(within(dialog).getByText(on.members[0].name)).toBeInTheDocument();
   });
 
   it("on a member's computer: the team and who they joined as", async () => {

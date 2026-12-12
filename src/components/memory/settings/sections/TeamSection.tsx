@@ -2,7 +2,8 @@
 // Settings › Team: membership and the server's plumbing only. Which team this
 // computer is on and as whom; starting a team on this computer; on the team's
 // server, that it is on (and turning it off) and the address put in invite
-// links. Spaces and people live in the switch at the top left.
+// links. Spaces and people live in the switch at the top left, with people
+// also reachable here on the web.
 // This is the only screen that says "server" or shows an address.
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -14,7 +15,7 @@ import { isWebBuild } from "../../../../web/runtime";
 import { SettingsGroup } from "../SettingsView";
 import { TEAM_FIREWALL_KEY, TEAM_KEY, prefillTeamUrl, rememberTeamUrl, useTeamFirewall, useTeamStatus } from "../../sharing/team";
 import { SHARES_KEY, teamLabel, teamPausedText, useShares } from "../../sharing/sharing";
-import { teamGroups } from "../../team/TeamPage";
+import { teamGroups, TeamPeopleDialog } from "../../team/TeamPage";
 import { JoinSharedDialog } from "../../sharing/JoinSharedDialog";
 import { StartTeamDialog } from "../../team/StartTeamDialog";
 import { ServerSetupDialog, forgetOwnerKeyDraft } from "../../team/ServerSetupDialog";
@@ -28,6 +29,7 @@ export default function TeamSection() {
   const [address, setAddress] = useState<string | null>(null);
   const [joining, setJoining] = useState(false);
   const [starting, setStarting] = useState(false);
+  const [people, setPeople] = useState(false);
   const [onServer, setOnServer] = useState(false);
   // The owner's link of a server set up from "Run it on a server", once
   // that server answers: the join window opens with it filled in.
@@ -44,7 +46,9 @@ export default function TeamSection() {
   // is read from that server, and this computer hosts nothing.
   const here = status.data?.remote ? undefined : status.data;
   const listening = here?.listening ?? null;
-  const joined = teamGroups(shares.data, status.data).filter((group) => !group.hosted);
+  const groups = teamGroups(shares.data, status.data);
+  const joined = groups.filter((group) => !group.hosted);
+  const hosted = groups.find((group) => group.hosted);
   const hosting = Boolean(listening) || (here?.spaces.length ?? 0) > 0 || (here?.members.length ?? 0) > 0;
   const pausedOf = (shares: readonly SharedStatus[]) => {
     const paused = shares.find((share) => share.last?.paused);
@@ -175,6 +179,11 @@ export default function TeamSection() {
               ? <Button onClick={() => void stop()}>{t("team.start.stop")}</Button>
               : <Button onClick={() => setStarting(true)}>{t("team.start.again")}</Button>}
           />
+          {isWebBuild() && hosted && (
+            <div className="settings-row px-5 py-4">
+              <Button onClick={() => setPeople(true)}>{t("team.scope.people", { team: teamLabel(t, hosted.team) })}</Button>
+            </div>
+          )}
           {wall && !wall.open && (
             <SettingRow
               title={t("team.firewall.blockedTitle")}
@@ -206,6 +215,7 @@ export default function TeamSection() {
       )}
       {joinDialog}
       {startDialog}
+      {people && hosted && <TeamPeopleDialog group={hosted} onClose={() => setPeople(false)} />}
     </>
   );
 }
