@@ -1335,6 +1335,7 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
       space: a?.domain ?? null,
       limit: a?.limit ?? 200,
       confirmed: a?.confirmed ?? null,
+      held: a?.held ?? false,
     }).then((r) =>
       (r.memories ?? []).map((info: any) => ({
         supersedes: null,
@@ -1786,13 +1787,24 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
     }
     return http(
       "DELETE",
-      `/api/memory/delete/${enc(sourceId)}?permanent=true`,
+      `/api/memory/delete/${enc(sourceId)}${a.permanent === false ? "" : "?permanent=true"}`,
       undefined,
       AS_PERSON,
-    );
+    ).then((reply) => {
+      if (a.permanent === false && !(reply?.deleted && reply?.restorable)) {
+        throw new Error("Could not forget this memory.");
+      }
+      return reply;
+    });
   },
+  restore_memory: (a) =>
+    post(`/api/memory/restore/${enc(a.sourceId)}`, {}, AS_PERSON).then((reply) => {
+      if (!reply?.restored) throw new Error("Could not restore this memory.");
+    }),
   update_memory_cmd: (a) =>
-    http("PUT", `/api/memory/${enc(a.sourceId)}/update`, { content: a.content }, AS_PERSON),
+    http("PUT", `/api/memory/${enc(a.sourceId)}/update`, {
+      content: a.content, expected_content: a.expectedContent, confirmed: a.confirmed,
+    }, AS_PERSON),
   get_activity: () => get("/api/activity"),
   list_onboarding_milestones: () =>
     get("/api/onboarding/milestones").then((r) => r.milestones ?? r),

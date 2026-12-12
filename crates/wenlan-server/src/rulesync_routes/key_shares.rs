@@ -1,136 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
-//! MCP servers that may hold a key. Only the person can share them, after a
-//! second yes. Wenlan persists only where a copy went, by name. The preview
-//! holds a short-lived digest in memory. Wenlan reads the live source again
-//! whenever it writes, claims or takes a copy out.
+//! Earlier versions copied some MCP keys. Compare those copies with their
+//! live sources for status, interrupted writes and restore. Settings files
+//! holding secrets still need per-entry writes without whole-file backups.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
-use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use uuid::Uuid;
-use wenlan_core::rulesync_personal::{fingerprint, DeliveryWorktrees};
-use wenlan_core::rulesync_settings::personal::{
-    mcp_refusal, project_key, same_key_server, Catalog, Entry, Feature, Key, Location, Refusal,
-};
+use wenlan_core::rulesync_settings::personal::{same_key_server, Catalog, Entry, Key, Location};
 use wenlan_types::rulesync::{RulesSetupCode as Code, RulesSyncReport};
 
 use super::personal_settings;
 use super::personal_settings::{
-    forget_restore, managed_entry, read, reserved, restore_changes, snapshot_bytes, tool_name,
-    LiveFile, View,
+    forget_restore, read, restore_changes, snapshot_bytes, tool_name, LiveFile,
 };
 use super::{with_bytes, Kind, Manifest, Setup};
 use crate::rulesync_apply::{ApplyOutcome, FileRoot, Snapshot};
-
-const KEY_PREVIEW_LIFETIME: Duration = Duration::from_secs(5 * 60);
-const MAX_KEY_PREVIEWS: usize = 32;
-pub(super) const EXPIRED_KEY_PREVIEW: &str =
-    "The preview for servers that may hold a key expired. Run `wenlan rules share` again.";
-
-pub(super) type KeyDigests = BTreeMap<(PathBuf, Key), String>;
-
-static KEY_PREVIEWS: Mutex<BTreeMap<Uuid, KeyPreview>> = Mutex::new(BTreeMap::new());
-
-/// A person's key approval identifies this particular preview. Only its
-/// random id leaves memory. The plan fingerprint still binds places and names.
-pub(super) struct KeyPreview {
-    home: PathBuf,
-    data: PathBuf,
-    token: String,
-    created: Instant,
-    digests: KeyDigests,
-    eviction: Option<tokio::task::AbortHandle>,
-}
-
-pub(super) fn plan_token(token: &str) -> &str {
-    token.split_once('.').map_or(token, |(plan, _)| plan)
-}
-
-impl KeyPreview {
-    pub(super) fn remember(setup: &Setup, token: String, digests: KeyDigests) -> String {
-        if digests.is_empty() {
-            return token;
-        }
-        let mut previews = KEY_PREVIEWS
-            .lock()
-            .unwrap_or_else(|error| error.into_inner());
-        previews.retain(|_, preview| preview.fresh());
-        if previews.len() >= MAX_KEY_PREVIEWS {
-            if let Some(id) = previews
-                .iter()
-                .min_by_key(|(_, preview)| preview.created)
-                .map(|(id, _)| *id)
-            {
-                previews.remove(&id);
-            }
-        }
-        let id = Uuid::new_v4();
-        let created = Instant::now();
-        let eviction = tokio::runtime::Handle::try_current().ok().map(|runtime| {
-            runtime
-                .spawn(async move {
-                    tokio::time::sleep_until((created + KEY_PREVIEW_LIFETIME).into()).await;
-                    KEY_PREVIEWS
-                        .lock()
-                        .unwrap_or_else(|error| error.into_inner())
-                        .remove(&id);
-                })
-                .abort_handle()
-        });
-        let reference = format!("{token}.{}", id.simple());
-        previews.insert(
-            id,
-            Self {
-                home: setup.home.clone(),
-                data: setup.data.clone(),
-                token,
-                created,
-                digests,
-                eviction,
-            },
-        );
-        reference
-    }
-
-    pub(super) fn take(setup: &Setup, token: &str) -> Option<Self> {
-        let (plan, id) = token.split_once('.')?;
-        let id = Uuid::parse_str(id).ok()?;
-        let mut previews = KEY_PREVIEWS
-            .lock()
-            .unwrap_or_else(|error| error.into_inner());
-        previews.retain(|_, preview| preview.fresh());
-        let preview = previews.get(&id)?;
-        if preview.token != plan || preview.home != setup.home || preview.data != setup.data {
-            return None;
-        }
-        previews.remove(&id)
-    }
-
-    fn fresh(&self) -> bool {
-        self.created.elapsed() < KEY_PREVIEW_LIFETIME
-    }
-
-    fn matches(&self, share: &KeyShare, source: &Entry) -> Result<bool> {
-        let current = fingerprint(source)?;
-        Ok(self
-            .digests
-            .get(&(share.source.clone(), share.source_key.clone()))
-            == Some(&current))
-    }
-}
-
-impl Drop for KeyPreview {
-    fn drop(&mut self) {
-        if let Some(task) = &self.eviction {
-            task.abort();
-        }
-    }
-}
 
 /// Where one shared copy went. An intent is saved before the write and
 /// becomes a receipt once the write is known to have landed.
@@ -146,7 +33,7 @@ pub(super) struct KeyShare {
     pub(super) tool: String,
     pub(super) source: PathBuf,
     pub(super) source_key: Key,
-    /// When it was shared; zero in a plan.
+    /// When it was shared.
     pub(super) at: i64,
 }
 
@@ -327,215 +214,8 @@ fn cleanup_share_temp(root: &FileRoot, share: &KeyShare) -> Result<()> {
     Ok(())
 }
 
-/// The servers that may hold a key and where each would be copied.
-#[derive(Default)]
-pub(super) struct KeyGroup {
-    pub(super) shares: Vec<KeyShare>,
-    pub(super) digests: KeyDigests,
-    /// Display names of the tools that would receive a copy.
-    pub(super) tools: Vec<String>,
-    /// (tool id, item, reason)
-    pub(super) stays: Vec<(&'static str, String, String)>,
-    pub(super) already_there: usize,
-}
-
-impl KeyGroup {
-    pub(super) fn servers(&self) -> Vec<String> {
-        let names: BTreeSet<_> = self.shares.iter().map(server_name).collect();
-        names.into_iter().collect()
-    }
-}
-
 fn server_name(share: &KeyShare) -> String {
     share.key.name.last().cloned().unwrap_or_default()
-}
-
-/// Plan the key group from the files a share preview already read.
-/// `taken` holds the destinations safe additions will use.
-pub(super) fn plan(
-    view: &View,
-    manifest: &Manifest,
-    worktrees: &mut DeliveryWorktrees,
-    taken: &BTreeSet<(PathBuf, Key)>,
-) -> Result<KeyGroup> {
-    let mut group = KeyGroup::default();
-    type Candidate<'a> = (KeyShare, &'static str, &'static str, &'a Entry);
-    let mut wanted = BTreeMap::<(PathBuf, Key), Vec<Candidate>>::new();
-    for (location, file) in &view.files {
-        let Ok(file) = file else {
-            continue;
-        };
-        if !view.enrolled.contains(&location.path) {
-            continue;
-        }
-        for (_, source, refusal) in file.doc.refused_servers(location.tool) {
-            // A copy Wenlan made is not offered back as a new source.
-            if refusal != Refusal::MayHoldKey
-                || manifest
-                    .keys
-                    .shares
-                    .iter()
-                    .any(|share| share.destination == location.path && share.key == source.key)
-            {
-                continue;
-            }
-            let Some(name) = source.key.name.last().cloned() else {
-                continue;
-            };
-            let item = view.mcp_label(location, Some(&name));
-            let mut candidates = BTreeMap::<&str, Vec<_>>::new();
-            for (to, other) in &view.files {
-                if to.tool == location.tool || !view.enrolled.contains(&to.path) {
-                    continue;
-                }
-                let Ok(other) = other else {
-                    continue;
-                };
-                if !other.doc.holds(Feature::Mcp) {
-                    continue;
-                }
-                candidates.entry(to.tool).or_default().push((to, other));
-            }
-            for files in candidates.into_values() {
-                let target = tool_name(files[0].0.tool);
-                let named = files
-                    .iter()
-                    .filter(|(to, other)| {
-                        project_key(location, to, source, &other.doc).is_some_and(|copy| {
-                            other.doc.has(&copy.key)
-                                || managed_entry(manifest, &to.path, &copy.key).is_some()
-                        })
-                    })
-                    .collect::<Vec<_>>();
-                let (to, other) = match named.as_slice() {
-                    [only] => **only,
-                    [] => match files
-                        .iter()
-                        .find(|(_, other)| other.snapshot != Snapshot::Absent)
-                    {
-                        Some(found) => *found,
-                        None => {
-                            group.stays.push((
-                                location.tool,
-                                item.clone(),
-                                format!("{target} has no settings file yet"),
-                            ));
-                            continue;
-                        }
-                    },
-                    _ => {
-                        group.stays.push((
-                            location.tool,
-                            item.clone(),
-                            format!("{target} has competing settings files"),
-                        ));
-                        continue;
-                    }
-                };
-                let Some(copy) = project_key(location, to, source, &other.doc) else {
-                    group.stays.push((
-                        location.tool,
-                        item.clone(),
-                        format!("it uses settings {target} cannot represent"),
-                    ));
-                    continue;
-                };
-                if let Some(existing) = other.doc.entry(&copy.key) {
-                    if same_key_server(location.tool, source, to.tool, existing) {
-                        group.already_there += 1;
-                        continue;
-                    }
-                }
-                let refusal = if other.doc.has(&copy.key)
-                    || managed_entry(manifest, &to.path, &copy.key).is_some()
-                    || taken.contains(&(to.path.clone(), copy.key.clone()))
-                {
-                    Some(format!(
-                        "{target} already has a different server with this name"
-                    ))
-                } else if reserved(manifest, &to.path)
-                    || manifest
-                        .keys
-                        .intents
-                        .iter()
-                        .any(|intent| intent.destination == to.path)
-                    || manifest
-                        .keys
-                        .writes
-                        .iter()
-                        .any(|write| write.destination == to.path)
-                {
-                    Some(format!("{target}'s settings file has an unfinished write"))
-                } else if worktrees.at(&to.path)?.is_some() {
-                    Some(format!("{target}'s settings file is inside a Git worktree"))
-                } else if !snapshot_bytes(&other.snapshot)
-                    .is_some_and(|bytes| to.key_round_trip(bytes, &copy))
-                {
-                    Some(format!(
-                        "{target}'s settings file is laid out in a way Wenlan could not put back exactly"
-                    ))
-                } else {
-                    None
-                };
-                if let Some(reason) = refusal {
-                    group.stays.push((location.tool, item.clone(), reason));
-                    continue;
-                }
-                let share = KeyShare {
-                    destination: to.path.clone(),
-                    temp: PathBuf::new(),
-                    key: copy.key.clone(),
-                    tool: location.tool.to_owned(),
-                    source: location.path.clone(),
-                    source_key: source.key.clone(),
-                    at: 0,
-                };
-                let mut share = share;
-                share.temp = key_share_temp(&share)?;
-                wanted
-                    .entry((to.path.clone(), copy.key))
-                    .or_default()
-                    .push((share, location.tool, to.tool, source));
-            }
-        }
-    }
-    for (_, mut candidates) in wanted {
-        let (first, from, to, source) = candidates.remove(0);
-        if candidates
-            .iter()
-            .all(|(_, other, _, entry)| same_key_server(from, source, other, entry))
-        {
-            let name = tool_name(to).to_owned();
-            if !group.tools.contains(&name) {
-                group.tools.push(name);
-            }
-            let identity = (first.source.clone(), first.source_key.clone());
-            if let std::collections::btree_map::Entry::Vacant(digest) =
-                group.digests.entry(identity)
-            {
-                digest.insert(fingerprint(source)?);
-            }
-            group.shares.push(first);
-            continue;
-        }
-        for (share, from, ..) in std::iter::once((first, from, to, source)).chain(candidates) {
-            let location = view
-                .files
-                .iter()
-                .find(|(location, _)| location.path == share.source)
-                .map(|(location, _)| location)
-                .context("a settings source disappeared")?;
-            group.stays.push((
-                from,
-                view.mcp_label(location, Some(&server_name(&share))),
-                format!(
-                    "another tool has a different MCP server with this name for {}",
-                    tool_name(to)
-                ),
-            ));
-        }
-    }
-    Ok(group)
 }
 
 /// The live source, its location and the destination location of a share.
@@ -544,11 +224,6 @@ struct Live {
     to: Location,
     source: Option<Entry>,
     destination: Result<LiveFile, &'static str>,
-}
-
-enum ShareOutcome {
-    Applied,
-    Stayed(&'static str),
 }
 
 impl Live {
@@ -563,12 +238,9 @@ impl Live {
                 .context("the settings path is no longer recognized")
         };
         let (from, to) = (find(&share.source)?, find(&share.destination)?);
-        let source = read(home, root, &from).ok().and_then(|file| {
-            file.doc
-                .entry(&share.source_key)
-                .filter(|entry| mcp_refusal(from.tool, entry) == Some(Refusal::MayHoldKey))
-                .cloned()
-        });
+        let source = read(home, root, &from)
+            .ok()
+            .and_then(|file| file.doc.entry(&share.source_key).cloned());
         let destination = read(home, root, &to);
         Ok(Self {
             from,
@@ -730,102 +402,6 @@ impl Setup {
                 .join(", ")
         );
         Ok(())
-    }
-
-    /// Copy each consented server into its destination, in place, one entry
-    /// at a time. The intent reaches disk before the write.
-    pub(super) fn apply_key_shares(
-        &self,
-        root: &FileRoot,
-        manifest: &mut Manifest,
-        shares: Vec<KeyShare>,
-        preview: &KeyPreview,
-        result: &mut RulesSyncReport,
-    ) -> Result<()> {
-        let at = chrono::Utc::now().timestamp();
-        for mut share in shares {
-            share.at = at;
-            if share.temp.as_os_str().is_empty() {
-                share.temp = key_share_temp(&share)?;
-            }
-            manifest.keys.intents.push(share.clone());
-            self.save(manifest)?;
-            let outcome = self.write_key_share(root, &share, preview);
-            let display = format!("~/{}", share.destination.display());
-            match outcome {
-                Ok(ShareOutcome::Applied) => {
-                    cleanup_share_temp(root, &share)?;
-                    manifest.keys.intents.retain(|intent| *intent != share);
-                    result.written.push(share.destination.display().to_string());
-                    manifest.keys.shares.push(share);
-                }
-                Ok(ShareOutcome::Stayed(reason)) => {
-                    cleanup_share_temp(root, &share)?;
-                    manifest.keys.intents.retain(|intent| *intent != share);
-                    result.block(
-                        Code::ReviewNeeded,
-                        format!(
-                            "{display}: {} was not shared. {reason}",
-                            server_name(&share)
-                        ),
-                    );
-                }
-                Err(error) => result.block(
-                    Code::ReviewNeeded,
-                    format!("{display}: {} was not shared. {error}", server_name(&share)),
-                ),
-            }
-            self.save(manifest)?;
-        }
-        Ok(())
-    }
-
-    fn write_key_share(
-        &self,
-        root: &FileRoot,
-        share: &KeyShare,
-        preview: &KeyPreview,
-    ) -> Result<ShareOutcome> {
-        anyhow::ensure!(
-            share.temp == key_share_temp(share)?,
-            "the key-share temp does not match its stable intent"
-        );
-        if !preview.fresh() {
-            return Ok(ShareOutcome::Stayed(EXPIRED_KEY_PREVIEW));
-        }
-        let live = Live::read(&self.home, root, share)?;
-        let changed = ShareOutcome::Stayed(
-            "The source server changed after the preview. Run `wenlan rules share` again.",
-        );
-        let Some(source) = live.source.as_ref() else {
-            return Ok(changed);
-        };
-        if !preview.matches(share, source)? {
-            return Ok(changed);
-        }
-        let file = live
-            .destination
-            .as_ref()
-            .map_err(|reason| anyhow::anyhow!("{reason}"))?;
-        let copy = project_key(&live.from, &live.to, source, &file.doc)
-            .filter(|copy| copy.key == share.key && !file.doc.has(&copy.key))
-            .context("the destination changed")?;
-        let bytes = snapshot_bytes(&file.snapshot).context("the settings file is missing")?;
-        anyhow::ensure!(
-            live.to.key_round_trip(bytes, &copy),
-            "the settings file could not be put back exactly after removing it"
-        );
-        let next = live.to.insert_key(bytes, &copy)?;
-        let desired = with_bytes(&file.snapshot, next);
-        if !preview.fresh() {
-            return Ok(ShareOutcome::Stayed(EXPIRED_KEY_PREVIEW));
-        }
-        Ok(
-            match root.apply_key_file(&share.destination, &share.temp, &file.snapshot, &desired)? {
-                ApplyOutcome::Applied => ShareOutcome::Applied,
-                _ => ShareOutcome::Stayed("A file changed while sharing."),
-            },
-        )
     }
 
     /// The files that hold a key, which restore puts back one entry at a
@@ -1122,27 +698,6 @@ fn shares_into(manifest: &Manifest, path: &Path) -> Vec<KeyShare> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn rulesync_key_preview_expires_with_its_token() {
-        let f = super::super::tests::Fixture::new();
-        let key: Key = serde_json::from_value(serde_json::json!({
-            "feature": "Mcp", "name": ["mcp_servers", "fixture"]
-        }))
-        .unwrap();
-        let digests = KeyDigests::from([(
-            (PathBuf::from(".codex/config.toml"), key),
-            "fixture-digest".into(),
-        )]);
-        let expired = KeyPreview::remember(&f.setup, "plan".into(), digests.clone());
-        let fresh = KeyPreview::remember(&f.setup, "plan".into(), digests);
-        let id = Uuid::parse_str(expired.split_once('.').unwrap().1).unwrap();
-        KEY_PREVIEWS.lock().unwrap().get_mut(&id).unwrap().created -= KEY_PREVIEW_LIFETIME;
-
-        assert!(KeyPreview::take(&f.setup, &expired).is_none());
-        assert!(KeyPreview::take(&f.setup, &fresh).is_some());
-        assert!(KeyPreview::take(&f.setup, &fresh).is_none());
-    }
 
     #[test]
     fn key_temp_path_is_deterministic_for_the_same_intent() {

@@ -298,6 +298,7 @@ fn ux_skill_14_read_space_rules_says_where_a_rule_was_saved_from() {
         space_name: "Clinic".into(),
         rules_page_id: None,
         saved_rules_page_ids: Vec::new(),
+        repo_rules: None,
         lines: vec![line],
     });
     assert_eq!(projected.lines[0].source, "saved");

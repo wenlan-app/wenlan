@@ -335,6 +335,11 @@ pub struct SpaceRulesResponse {
     /// which lists those pages under Rules by this and never by title.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub saved_rules_page_ids: Vec<String>,
+    /// For a Space tied to a repository: that repository's own `AGENTS.md`,
+    /// read from the person's copy, without Wenlan's part (UX-SKILL-47). It
+    /// is the project's own layer: read here, never copied anywhere.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repo_rules: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -414,10 +419,6 @@ pub struct ToolRulesDelivery {
     pub delivered_at: Option<i64>,
     /// How many rules used in every Space Wenlan writes into a tool's file.
     pub rule_count: usize,
-    /// How many rules of one Space Wenlan writes into the tool's file, under
-    /// "Rules for one project" (UX-SKILL-38). Not in `rule_count`.
-    #[serde(default)]
-    pub space_rule_count: usize,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

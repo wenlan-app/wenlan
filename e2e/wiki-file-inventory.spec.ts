@@ -69,8 +69,8 @@ test("an existing folder-and-Space draft survives reload, then auto-finalizes an
  await page.getByRole("textbox",{name:"Content",exact:true}).fill("Updated content survives reload and move.");
  await expect.poll(()=>runtime.calls().filter(call=>call.command==="update_page_draft").length).toBe(1);
  await expect.poll(async()=>page.evaluate(async id=>window.__TAURI_INTERNALS__!.invoke("get_page",{id}),draftId)).toMatchObject({id:draftId,status:"draft",version:2,title:"Folder draft after reload",content:"Updated content survives reload and move.",folder_path:"Work",space:"Research"});
- await page.reload();await openDocsFolder(page,"Work");
- await sidebar.getByRole("button",{name:"Open Folder draft after reload",exact:true}).click();
+ // A refresh reopens the screen it showed: the same draft, with its saved content.
+ await page.reload();
  await expect(page.getByRole("textbox",{name:"Title",exact:true})).toHaveValue("Folder draft after reload");
  await expectEditorSource(page.getByRole("textbox",{name:"Content",exact:true}),"Updated content survives reload and move.");
  await openDocsFolder(page,"Work");

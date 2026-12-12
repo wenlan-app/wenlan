@@ -119,6 +119,11 @@ impl SpaceFacts {
             .unwrap_or_default()
     }
 
+    /// Repository folders explicitly bound to Spaces.
+    pub fn repository_bindings(&self) -> &[(PathBuf, String)] {
+        &self.bindings
+    }
+
     /// Whether the person's own setup puts a conversation that ran in `cwd`
     /// in `space`: its repository is tied to the Space, `spaces.toml` maps
     /// its folder to the Space, its repository's folder is named like the

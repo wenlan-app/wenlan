@@ -461,6 +461,10 @@ pub struct QuerySpaceRulesOutput {
     pub space_name: String,
     pub rules_page_id: Option<String>,
     pub lines: Vec<QuerySpaceRuleLine>,
+    /// The repository's own AGENTS.md for a Space tied to one, as its people
+    /// wrote it. Follow it in this project with the lines above.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repo_rules: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -514,6 +518,7 @@ pub fn project_space_rules(response: &SpaceRulesResponse) -> QuerySpaceRulesOutp
                 saved_from: line.saved_from.clone(),
             })
             .collect(),
+        repo_rules: response.repo_rules.clone(),
     }
 }
 
@@ -529,6 +534,7 @@ mod space_rules_tests {
             space_name: "Research".into(),
             rules_page_id: Some("rules-1".into()),
             saved_rules_page_ids: Vec::new(),
+            repo_rules: None,
             lines: vec![SkillLine {
                 id: "rule-1".into(),
                 kind: SkillLineKind::Rule,

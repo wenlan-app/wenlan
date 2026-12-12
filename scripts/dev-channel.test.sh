@@ -628,10 +628,11 @@ check "the product check runs once a night" '[ "$(wc -l <"$root/state/product-ch
 rm -rf "$(dev "$root")/product-check" "$root/state/product-check.log"
 # A build that has the web walk gets it, from the dev channel's own checkout.
 echo "// walk" >"$(dev "$root")/src/scripts/product_check_web.cjs"
+echo "# --judge) " >>"$(dev "$root")/src/scripts/product-check.sh"
 NIGHTLY_HOUR=03 run "$root" nightly >/dev/null 2>&1 || true
 for _ in 1 2 3 4 5 6 7 8 9 10; do [ -s "$root/state/product-check.log" ] && break; /bin/sleep 0.5; done
 check "the product check walks the web screens when the build has the walk" \
-  'grep -q -- "--web-from $(dev "$root")/src" "$root/state/product-check.log"'
+  'grep -q -- "--web-from $(dev "$root")/src --judge" "$root/state/product-check.log"'
 rm -rf "$(dev "$root")/product-check" "$root/state/product-check.log" "$(dev "$root")/src/scripts/product_check_web.cjs"
 touch "$(dev "$root")/product-check.off"
 NIGHTLY_HOUR=03 run "$root" nightly >/dev/null 2>&1 || true

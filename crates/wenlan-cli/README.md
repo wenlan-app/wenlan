@@ -773,7 +773,6 @@ Options:
 - `--details`: Show every item in the preview.
 - `--keep-rule <N[,N]>`: Keep numbered rule lines in their own tools.
 - `--confirm <CONFIRM>`: Confirm the plan shown to the person.
-- `--include-keys`: Also offer the MCP servers that may contain a key. You are still asked to type y or yes; an AI tool cannot share them.
 
 #### `wenlan rules status`
 
@@ -1764,6 +1763,14 @@ Options:
 - `-t, --type <MEMORY_TYPE>`: Filter by memory type.
 - `--pending`: Only pending captures (not yet confirmed; what the MCP list_pending tool returns).
 - `--held`: Only memories on hold: an AI tool's note disagrees with them, so no AI tool is given them until you decide.
+
+#### `wenlan memories decide`
+
+Decide what to keep when AI tools disagree.
+
+```text
+wenlan memories decide [OPTIONS]
+```
 
 #### `wenlan memories pending`
 

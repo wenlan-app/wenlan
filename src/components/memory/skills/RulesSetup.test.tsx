@@ -608,9 +608,10 @@ it.each([
   ["zh-Hans", "3 个工具在用", "2 项等你决定"],
 ])("UX-SKILL-30: the tools line names who uses the rules and its pill counts the rows of the one list in %s", async (locale, line, pill) => {
   await i18n.changeLanguage(locale);
+  const keyNotice = "billing keeps its key in Codex, so it isn't shared. Put the key in an environment variable and refer to it as ${NAME}; then it's shared to the tools that can read an environment reference.";
   const counts = { rules: 1, skills: 0, commands: 0, subagents: 0, mcp: 0 };
   mock.mockImplementation(async (command) => {
-    if (command === "rules_setup_status") return { ...status, in_sync: true, sync_needed: false, review_tools: { ".codex/AGENTS.md": codex }, tools: [
+    if (command === "rules_setup_status") return { ...status, in_sync: true, sync_needed: false, mcp_key_notices: [keyNotice], review_tools: { ".codex/AGENTS.md": codex }, tools: [
       { id: "claude-code", name: "Claude Code", state: "up_to_date", counts },
       { id: "codex", name: "Codex", state: "up_to_date", counts },
       { id: "opencode", name: "OpenCode", state: "not_managed", counts },
@@ -626,6 +627,7 @@ it.each([
   mount(<RulesSetupSettings />);
   expect(await screen.findByText(line)).toBeInTheDocument();
   expect(await screen.findByText(pill)).toBeInTheDocument();
+  expect(screen.getAllByText(keyNotice)).toHaveLength(1);
   // The removed file's card and the linked tool: the pill is the number of rows the
   // person sees, and no second count sits beside it. OpenCode, not managed yet, is
   // no row: Bring in sits in "⋯".

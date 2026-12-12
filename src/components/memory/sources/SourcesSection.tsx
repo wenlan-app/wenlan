@@ -54,6 +54,7 @@ export default function SourcesSection({ onQuickChats }: { onQuickChats?: () => 
   const aiTools = aiFollowed.map((b) => aiToolName(b.tool)).join(t("sourceAccess.aiMemoryListJoin"));
   const aiBroughtIn = aiFollowed.reduce((sum, b) => sum + b.memories, 0);
   const aiOn = aiMemory.data?.import != null;
+  const aiHeld = aiMemory.data?.held ?? 0;
   const aiFound = (aiMemory.data?.found ?? []).length > 0;
   // The person turned it off: it stays off until they press Turn on.
   const aiOff = !aiOn && aiMemory.data?.off === true;
@@ -96,7 +97,7 @@ export default function SourcesSection({ onQuickChats }: { onQuickChats?: () => 
               color: "var(--mem-text-tertiary)",
             }}
           >
-            {aiLine}
+            {aiLine}{aiHeld > 0 && t("sourceAccess.aiMemoryRowHeld", { count: aiHeld })}
           </p>
         </div>
         <div className="flex items-center gap-2 ml-3">

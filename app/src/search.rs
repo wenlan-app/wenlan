@@ -2044,16 +2044,42 @@ pub async fn set_stability_cmd(
 pub async fn delete_memory(
     state: tauri::State<'_, State>,
     source_id: String,
+    permanent: Option<bool>,
 ) -> Result<(), String> {
     let client = daemon_client(&state).await;
-    // The person's delete in the app destroys the memory for good, as the
-    // app's confirmation says; an AI tool's delete only forgets it.
-    let _resp: responses::ForgetMemoryResponse = client
+    // The delete dialog asks for permanent removal. Neither only forgets.
+    let resp: responses::ForgetMemoryResponse = client
         .delete_path_as_person(&format!(
-            "/api/memory/delete/{}?permanent=true",
+            "/api/memory/delete/{}{}",
+            percent_encode_path_segment(&source_id),
+            if permanent.unwrap_or(true) {
+                "?permanent=true"
+            } else {
+                ""
+            }
+        ))
+        .await?;
+    if permanent == Some(false) && !(resp.deleted && resp.restorable) {
+        return Err("Could not forget this memory.".into());
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn restore_memory(
+    state: tauri::State<'_, State>,
+    source_id: String,
+) -> Result<(), String> {
+    let client = daemon_client(&state).await;
+    let resp: responses::RestoreMemoryResponse = client
+        .post_empty_as_person(&format!(
+            "/api/memory/restore/{}",
             percent_encode_path_segment(&source_id)
         ))
         .await?;
+    if !resp.restored {
+        return Err("Could not restore this memory.".into());
+    }
     Ok(())
 }
 
@@ -2086,6 +2112,7 @@ pub async fn list_memories_cmd(
     memory_type: Option<String>,
     confirmed: Option<bool>,
     limit: Option<usize>,
+    held: Option<bool>,
 ) -> Result<Vec<MemoryItem>, String> {
     let client = daemon_client(&state).await;
     let daemon_req = requests::ListMemoriesRequest {
@@ -2093,7 +2120,7 @@ pub async fn list_memories_cmd(
         space: domain,
         limit: limit.unwrap_or(200),
         confirmed,
-        held: false,
+        held: held.unwrap_or(false),
     };
     let resp: responses::ListMemoriesResponse =
         client.post_json("/api/memory/list", &daemon_req).await?;
@@ -4567,7 +4594,6 @@ pub async fn rules_setup_adopt(
         confirmed_plan_id: None,
         token,
         home: Some(rules_setup_home()?),
-        include_keys: false,
     };
     daemon_client(&state)
         .await
