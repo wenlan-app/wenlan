@@ -30379,6 +30379,17 @@ fn changelog_user_edits_never_trimmed() {
 }
 
 #[test]
+fn changelog_keeps_person_requests_only_with_words() {
+    let existing = serde_json::json!([
+        { "edited_by": crate::post_write::PERSON_ASKED, "person_asked": "Use plain English." },
+        { "edited_by": crate::post_write::PERSON_ASKED, "person_asked": " " },
+    ]);
+    let out = append_changelog_entry(&existing.to_string(), make_entry("new"), 2).unwrap();
+    let kept: Vec<serde_json::Value> = serde_json::from_str(&out).unwrap();
+    assert_eq!(kept, vec![existing[0].clone(), make_entry("new")]);
+}
+
+#[test]
 fn changelog_cap_zero_keeps_user_edits() {
     // cap=0: all non-protected should be dropped, protected retained.
     let mut json = "[]".to_string();
