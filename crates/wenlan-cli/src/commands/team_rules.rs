@@ -8,17 +8,18 @@
 //! own terminal, except `offer`: an AI tool may offer too, and the owner
 //! still decides.
 
-use std::io::{self, IsTerminal};
+use std::io::{self, IsTerminal, Write};
 use std::path::PathBuf;
 
 use anyhow::{bail, ensure, Result};
 use clap::Subcommand;
 use wenlan_core::skill_registry::printable;
 use wenlan_types::team::{
-    TeamRulesEverywhereAnswer, TeamRulesHostProposal, TeamRulesOfferAnswer, TeamRulesOfferCode,
-    TeamRulesOfferOutcome, TeamRulesOfferState, TeamRulesOwnOffer, TeamRulesPlace,
-    TeamRulesReceived, TeamRulesReceivedTeam, TeamRulesRefusal, TeamRulesRepository, TeamSkillHeld,
-    TeamSkillOwnOffer, TeamSkillRefusal,
+    team_choice, team_lock, TeamLockReason, TeamRuleLock, TeamRulesEverywhereAnswer,
+    TeamRulesHostProposal, TeamRulesOfferAnswer, TeamRulesOfferCode, TeamRulesOfferOutcome,
+    TeamRulesOfferState, TeamRulesOwnOffer, TeamRulesPlace, TeamRulesReceived,
+    TeamRulesReceivedTeam, TeamRulesRefusal, TeamRulesRepository, TeamSkillHeld, TeamSkillOwnOffer,
+    TeamSkillRefusal,
 };
 
 use crate::client::WenlanClient;
@@ -91,6 +92,36 @@ pub enum TeamRulesCmd {
         #[arg(long, value_name = "ID", conflicts_with = "file")]
         withdraw: Option<String>,
     },
+    /// Lock one `##` rule on a team's Rules, for safety or permissions,
+    /// after you type yes: it stays on for every teammate and wins over
+    /// their own rules. Only the team's owner or an admin.
+    Lock {
+        /// The rule's heading, without `##`.
+        #[arg(value_name = "HEADING")]
+        heading: String,
+        /// A team Space, or `everyone` for the team-wide (Everywhere) rules.
+        #[arg(long, value_name = "NAME")]
+        space: String,
+        /// Why it is locked.
+        #[arg(long, value_enum)]
+        reason: LockReason,
+        /// The team's name or address; needed when you are on more than one team.
+        #[arg(long, value_name = "NAME")]
+        team: Option<String>,
+    },
+    /// Take the lock off a team rule, after you type yes: it stays a team
+    /// rule, and each teammate's own rules win over it again.
+    Unlock {
+        /// The rule's heading, without `##`.
+        #[arg(value_name = "HEADING")]
+        heading: String,
+        /// A team Space, or `everyone` for the team-wide (Everywhere) rules.
+        #[arg(long, value_name = "NAME")]
+        space: String,
+        /// The team's name or address; needed when you are on more than one team.
+        #[arg(long, value_name = "NAME")]
+        team: Option<String>,
+    },
     /// Propose new text for a Rules page this team host keeps.
     Propose {
         /// The Space whose Rules change, or `everyone` for the team-wide Rules.
@@ -99,6 +130,22 @@ pub enum TeamRulesCmd {
         /// A Markdown file with the whole new Rules text.
         file: PathBuf,
     },
+}
+
+/// Why a team rule is locked: `safety` or `permissions`, nothing else.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
+pub enum LockReason {
+    Safety,
+    Permissions,
+}
+
+impl From<LockReason> for TeamLockReason {
+    fn from(reason: LockReason) -> Self {
+        match reason {
+            LockReason::Safety => Self::Safety,
+            LockReason::Permissions => Self::Permissions,
+        }
+    }
 }
 
 /// `on` or `off` for `wenlan team rules everywhere`.
@@ -133,7 +180,12 @@ impl TeamRulesCmd {
     pub fn names_a_space(&self) -> bool {
         matches!(
             self,
-            Self::Propose { .. } | Self::Share { .. } | Self::Unshare { .. } | Self::Offer { .. }
+            Self::Propose { .. }
+                | Self::Share { .. }
+                | Self::Unshare { .. }
+                | Self::Offer { .. }
+                | Self::Lock { .. }
+                | Self::Unlock { .. }
         )
     }
 
@@ -148,6 +200,9 @@ impl TeamRulesCmd {
         if self.open_to_ai_tools() {
             return Ok(());
         }
+        let locks = matches!(self, Self::Lock { .. } | Self::Unlock { .. });
+        // An AI tool is told what the person runs, never to run it itself.
+        ensure!(!(locks && is_ai_caller), "{}", team_lock::ONLY_THE_PERSON);
         ensure!(
             !is_ai_caller,
             "Only you can review the team's Rules. Run this from your own terminal outside an AI session."
@@ -160,6 +215,14 @@ impl TeamRulesCmd {
                 } | Self::Share { .. }
                     | Self::Unshare { .. }
             ) || (io::stdin().is_terminal() && io::stdout().is_terminal()),
+            "{NEEDS_A_TERMINAL}"
+        );
+        // A lock asks on stderr when stdout goes to a file or a pipe
+        // (`--format json | jq`): the person still types the yes.
+        ensure!(
+            !locks
+                || (io::stdin().is_terminal()
+                    && (io::stdout().is_terminal() || io::stderr().is_terminal())),
             "{NEEDS_A_TERMINAL}"
         );
         Ok(())
@@ -178,16 +241,7 @@ pub async fn run(
             if !quiet {
                 match format {
                     ResolvedFormat::Json => print_json(&shared)?,
-                    ResolvedFormat::Table => {
-                        println!("Team: {}", one_line(&shared.team));
-                        for scope in shared.scopes {
-                            println!(
-                                "\n{}\n{}",
-                                one_line(&scope.space),
-                                printable(&scope.markdown)
-                            );
-                        }
-                    }
+                    ResolvedFormat::Table => print!("{}", describe_shared(&shared)),
                 }
             }
             Ok(())
@@ -254,6 +308,23 @@ pub async fn run(
         }
         TeamRulesCmd::Offer { .. } => {
             bail!("Name the page and the file: wenlan team rules offer --space NAME FILE")
+        }
+        TeamRulesCmd::Lock {
+            heading,
+            space,
+            reason,
+            team,
+        } => {
+            let target = LockTarget::new(heading, space, team);
+            change_lock(client, format, quiet, &target, Some(reason.into())).await
+        }
+        TeamRulesCmd::Unlock {
+            heading,
+            space,
+            team,
+        } => {
+            let target = LockTarget::new(heading, space, team);
+            change_lock(client, format, quiet, &target, None).await
         }
         TeamRulesCmd::Propose { space, file } => {
             let markdown = std::fs::read_to_string(file)?;
@@ -620,14 +691,6 @@ const PROPOSE_ON_A_TEAMMATES_COMPUTER: &str = "This computer does not host the t
 
 /// The command that offers the same change again.
 fn offer_command(space: &str, team: Option<&str>, file: &str) -> String {
-    let quoted = |text: &str| {
-        let text = one_line(text);
-        if text.is_empty() || text.contains(char::is_whitespace) {
-            format!("\"{}\"", text.replace('"', "\\\""))
-        } else {
-            text
-        }
-    };
     let mut out = format!("wenlan team rules offer --space {}", quoted(space));
     if let Some(team) = team {
         out.push_str(&format!(" --team {}", quoted(team)));
@@ -635,6 +698,22 @@ fn offer_command(space: &str, team: Option<&str>, file: &str) -> String {
     out.push(' ');
     out.push_str(&quoted(file));
     out
+}
+
+/// A word for a command line, safe to paste into a shell: as is when it
+/// holds only letters, digits and `_ . / : @ % + = , -`; in single quotes
+/// when it has anything a shell expands even inside double quotes
+/// (`$`, a backtick, `\`, `!`) or a single quote; else in double quotes.
+fn quoted(text: &str) -> String {
+    let text = one_line(text);
+    let plain = |c: char| c.is_alphanumeric() || "_./:@%+=,-".contains(c);
+    if !text.is_empty() && text.chars().all(plain) {
+        text
+    } else if text.contains(['$', '`', '\\', '!', '\'']) {
+        format!("'{}'", text.replace('\'', "'\\''"))
+    } else {
+        format!("\"{}\"", text.replace('"', "\\\""))
+    }
 }
 
 /// Prints what happened to an offer, or fails with the refusal and its
@@ -712,6 +791,626 @@ fn describe_offer(answer: &TeamRulesOfferAnswer, again: Option<&str>, json: bool
             TeamRulesOfferCode::TooLarge => format!("The text is larger than one rules page may be, so nothing was sent. Make it shorter, then offer it again: {again}"),
         },
     }
+}
+
+/// The rule a `lock` or `unlock` names, as the person typed it.
+struct LockTarget {
+    heading: String,
+    space: String,
+    team: Option<String>,
+}
+
+impl LockTarget {
+    fn new(heading: String, space: String, team: Option<String>) -> Self {
+        Self {
+            heading: heading.trim().to_string(),
+            space: space.trim().to_string(),
+            team: team.map(|team| team.trim().to_string()),
+        }
+    }
+
+    /// Whether a lock (`locking`) or an unlock would act on this page: it
+    /// has the rule to lock, or it locks the rule to unlock.
+    fn acts_on(&self, locking: bool, markdown: &str, locked: &[TeamRuleLock]) -> bool {
+        if locking {
+            wenlan_core::rulesync_team::rule_groups(markdown)
+                .iter()
+                .any(|group| group.heading.as_deref() == Some(self.heading.as_str()))
+        } else {
+            locked.iter().any(|lock| lock.heading == self.heading)
+        }
+    }
+}
+
+/// The page the person locks on, as this computer last read it: the team
+/// this computer hosts, or a team hosted elsewhere it received.
+#[derive(Debug)]
+struct LockPage {
+    /// The team's name, for the question and the answer.
+    team: String,
+    /// How the Undo line names the team (`--team`, unquoted), when it has to.
+    team_arg: Option<String>,
+    /// What goes to the daemon as `team`: `None` for the hosted team.
+    send_team: Option<String>,
+    /// Whether this computer hosts the team: only there is a lock the
+    /// team's list holds twice repaired.
+    hosted: bool,
+    /// The page's own name (`everyone` or the project), as the team spells
+    /// it: what goes to the daemon and into the Undo line.
+    space: String,
+    markdown: String,
+    head: Option<String>,
+    locked: Vec<TeamRuleLock>,
+    /// Locks the team still keeps that do not hold, as the team host's
+    /// listing or an owner's or admin's received one says: they can still
+    /// be unlocked.
+    inactive: Vec<TeamRuleLock>,
+}
+
+/// Finds the page `target` names: on the team this computer hosts (when it
+/// hosts one and no other team is named), else among the teams it received
+/// rules from. With no team named and several teams, those this person
+/// owns or is an admin of, as this computer last heard, come first; of
+/// those, the one whose page has that rule; more than one is refused,
+/// asking for `--team`. The team server decides who may lock.
+async fn lock_page(client: &WenlanClient, target: &LockTarget, locking: bool) -> Result<LockPage> {
+    let received = client.team_rules_received().await?;
+    if received.hosts_team {
+        let shared = client.team_rules_shared().await?;
+        let ours = match &target.team {
+            None => true,
+            Some(named) => {
+                let elsewhere = received.teams.iter().any(|team| {
+                    team.url.trim_end_matches('/') == named.trim_end_matches('/')
+                        || team
+                            .team
+                            .as_deref()
+                            .is_some_and(|name| name.trim().eq_ignore_ascii_case(named))
+                });
+                !elsewhere && shared.team.trim().eq_ignore_ascii_case(named)
+            }
+        };
+        if ours {
+            ensure!(!shared.locks_unreadable, "{}", team_lock::LOCKS_UNREADABLE);
+            let scope = shared
+                .scopes
+                .iter()
+                .find(|scope| scope.space == target.space)
+                .or_else(|| {
+                    shared
+                        .scopes
+                        .iter()
+                        .find(|scope| scope.space.eq_ignore_ascii_case(&target.space))
+                })
+                .filter(|scope| scope.head.is_some())
+                .ok_or_else(|| anyhow::anyhow!("{}", team_lock::NO_RULES_THERE))?;
+            return Ok(LockPage {
+                team: if shared.team.trim().is_empty() {
+                    "the team".into()
+                } else {
+                    one_line(&shared.team)
+                },
+                team_arg: target.team.clone(),
+                send_team: target.team.clone(),
+                hosted: true,
+                space: scope.space.clone(),
+                markdown: scope.markdown.clone(),
+                head: scope.head.clone(),
+                locked: scope.locked.clone(),
+                inactive: scope.inactive.clone(),
+            });
+        }
+    }
+    // A list that cannot be read leaves the decision to the team server.
+    let memberships = client.team_memberships().await.ok();
+    received_lock_page(&received, memberships.as_deref(), target, locking)
+}
+
+/// [`lock_page`] among the teams this computer received rules from.
+fn received_lock_page(
+    received: &wenlan_types::team::TeamRulesReceived,
+    memberships: Option<&[wenlan_types::team::TeamMembershipInfo]>,
+    target: &LockTarget,
+    locking: bool,
+) -> Result<LockPage> {
+    let on_page = |scope: &wenlan_types::team::TeamRulesReceivedScope| match &scope.place {
+        TeamRulesPlace::Everywhere => target
+            .space
+            .eq_ignore_ascii_case(wenlan_core::rulesync_team::SPACE),
+        TeamRulesPlace::Project { space, .. } => space.eq_ignore_ascii_case(&target.space),
+    };
+    let page_name = |scope: &wenlan_types::team::TeamRulesReceivedScope| match &scope.place {
+        TeamRulesPlace::Everywhere => wenlan_core::rulesync_team::SPACE.to_string(),
+        TeamRulesPlace::Project { space, .. } => space.clone(),
+    };
+    let named = |team: &TeamRulesReceivedTeam, given: &str| {
+        team.url.trim_end_matches('/') == given.trim_end_matches('/')
+            || team
+                .team
+                .as_deref()
+                .is_some_and(|name| name.trim().eq_ignore_ascii_case(given))
+    };
+    let teams: Vec<&TeamRulesReceivedTeam> = match &target.team {
+        Some(given) => received
+            .teams
+            .iter()
+            .filter(|team| named(team, given))
+            .collect(),
+        None => received.teams.iter().collect(),
+    };
+    if teams.is_empty() {
+        bail!(
+            "{}",
+            if target.team.is_some() {
+                team_choice::NO_SUCH_TEAM
+            } else {
+                team_choice::ON_NO_TEAM
+            }
+        );
+    }
+    // Two teams answering to the name the person gave: only `--team URL`
+    // tells them apart.
+    if target.team.is_some() {
+        ensure!(teams.len() == 1, "{}", team_choice::NAME_CLASH);
+    }
+    let several = received.teams.len() > 1;
+    let mut with_page: Vec<_> = teams
+        .iter()
+        .filter_map(|team| {
+            team.scopes
+                .iter()
+                .find(|scope| on_page(scope))
+                .map(|scope| (*team, scope))
+        })
+        .collect();
+    if with_page.len() > 1 {
+        // First the pages a lock or an unlock would act on: the ones with
+        // the rule to lock, or the ones that lock the rule to unlock.
+        with_page.retain(|(_, scope)| {
+            target.acts_on(locking, &scope.markdown, &scope.locked)
+                || target.acts_on(locking, &scope.markdown, &scope.inactive)
+        });
+        if with_page.is_empty() {
+            if locking {
+                bail!("{}", team_lock::NOT_ON_PAGE);
+            }
+            bail!(
+                "\"{}\" is not locked on any of your teams' {} pages, so nothing changed. See the team's rules with: wenlan team rules received",
+                one_line(&target.heading),
+                one_line(&target.space)
+            );
+        }
+    }
+    if with_page.len() > 1 {
+        // Then the teams the person owns or is an admin of, when this
+        // computer knows them; the team server decides who may lock.
+        if let Some(memberships) = memberships {
+            let governs = |url: &str| {
+                memberships
+                    .iter()
+                    .any(|member| member.url == url && (member.owner || member.admin))
+            };
+            if with_page.iter().any(|(team, _)| governs(&team.url)) {
+                with_page.retain(|(team, _)| governs(&team.url));
+            }
+        }
+    }
+    let (team, scope) = match with_page.as_slice() {
+        [one] => *one,
+        [] => bail!("{}", team_lock::NO_RULES_THERE),
+        _ => bail!("{}", team_choice::SEVERAL_TEAMS),
+    };
+    // A plain member of the chosen team, as this computer last heard, is
+    // told before the yes; the team server decides in the end.
+    if let Some(member) = memberships.and_then(|members| {
+        members
+            .iter()
+            .find(|member| member.url.trim_end_matches('/') == team.url.trim_end_matches('/'))
+    }) {
+        ensure!(member.owner || member.admin, "{}", team_lock::NOT_GOVERNOR);
+    }
+    // The Undo line names the team by its address when another team has
+    // the same name.
+    let by_name = team.team.as_deref().map(str::trim).filter(|name| {
+        !name.is_empty()
+            && received
+                .teams
+                .iter()
+                .filter(|other| named(other, name))
+                .count()
+                == 1
+    });
+    Ok(LockPage {
+        team: team_name(team.team.as_deref(), &team.url),
+        team_arg: target
+            .team
+            .clone()
+            .or_else(|| several.then(|| one_line(by_name.unwrap_or(&team.url)))),
+        send_team: Some(target.team.clone().unwrap_or_else(|| team.url.clone())),
+        hosted: false,
+        space: page_name(scope),
+        markdown: scope.markdown.clone(),
+        head: scope.revision.clone(),
+        locked: scope.locked.clone(),
+        inactive: scope.inactive.clone(),
+    })
+}
+
+/// The lock on `heading` the person is shown before the yes, as the team
+/// server compares it: when it was set, or empty for none. Sent with the
+/// change, so a lock another admin set or took off since is not replaced.
+fn lock_seen(page: &LockPage, heading: &str) -> String {
+    copies_seen(page, heading)
+        .first()
+        .map(|lock| lock.at.clone())
+        .unwrap_or_default()
+}
+
+/// Every lock the team's list holds for `heading`, in force or not. More
+/// than one only on the team host, whose listing shows each copy.
+fn copies_seen<'a>(page: &'a LockPage, heading: &str) -> Vec<&'a TeamRuleLock> {
+    page.locked
+        .iter()
+        .chain(&page.inactive)
+        .filter(|lock| lock.heading == heading)
+        .collect()
+}
+
+/// Said of a lock the team host keeps that no longer holds.
+const LOCK_INACTIVE: &str = "Lock inactive. Teammates receive this as an ordinary rule. Fix the headings or close the open code block.";
+
+/// The command that locks (`reason`) or unlocks `heading` again: the Undo
+/// line.
+fn lock_command(
+    heading: &str,
+    space: &str,
+    team: Option<&str>,
+    reason: Option<TeamLockReason>,
+) -> String {
+    // A heading that starts with a dash goes after `--`, so it is not
+    // read as an option.
+    let dash = heading.trim_start().starts_with('-');
+    let mut out = format!(
+        "wenlan team rules {}{} --space {}",
+        if reason.is_some() { "lock" } else { "unlock" },
+        if dash {
+            String::new()
+        } else {
+            format!(" {}", quoted(heading))
+        },
+        quoted(space)
+    );
+    if let Some(reason) = reason {
+        out.push_str(&format!(" --reason {}", reason.as_str()));
+    }
+    if let Some(team) = team {
+        out.push_str(&format!(" --team {}", quoted(team)));
+    }
+    if dash {
+        out.push_str(&format!(" -- {}", quoted(heading)));
+    }
+    out
+}
+
+/// The one line on what a lock does, said before the yes.
+const WHAT_A_LOCK_DOES: &str = "A locked rule stays on for every teammate, even with the team's rules switched off, and wins over their own rules.";
+
+/// The one line on what an unlock does, said before the yes.
+const WHAT_AN_UNLOCK_DOES: &str =
+    "It stays one of the team's rules, and each teammate's own rules win over it again.";
+
+/// What the person reads before the yes, then the question: the team, the
+/// lock that is there now (who set it, when and why, so the yes is never
+/// to a lock they have not seen), and for a lock the whole text it covers.
+fn before_the_yes(
+    page: &LockPage,
+    target: &LockTarget,
+    reason: Option<TeamLockReason>,
+) -> Result<(String, String)> {
+    let rule = one_line(&target.heading);
+    let place = where_on_team(&page.space);
+    let copies = copies_seen(page, &target.heading);
+    // A doubled lock is repaired only on the computer that hosts the team.
+    ensure!(
+        page.hosted || copies.len() < 2,
+        "The team's list of locks holds \"{rule}\" more than once, so nothing changed. Only the computer that hosts {} can repair it; there, run: {}",
+        page.team,
+        lock_command(&target.heading, &page.space, None, None)
+    );
+    let mut shown = format!("Team: {}\n", page.team);
+    let now = |shown: &mut String| {
+        for lock in &copies {
+            if page.inactive.iter().any(|kept| std::ptr::eq(kept, *lock)) {
+                shown.push_str(&format!(
+                    "    \"{rule}\", set for {}{}: {LOCK_INACTIVE}\n",
+                    lock.reason.as_str(),
+                    by_and_on(lock)
+                ));
+            } else {
+                shown.push_str(&lock_lines(std::slice::from_ref(*lock), "    "));
+            }
+        }
+    };
+    let question = match reason {
+        Some(reason) => {
+            // A rule the list holds twice is unlocked first, every copy.
+            ensure!(
+                copies.len() < 2,
+                "The team's list of locks holds \"{rule}\" more than once, so nothing changed. Take every copy off first, then lock again: {}",
+                lock_command(&target.heading, &page.space, page.team_arg.as_deref(), None)
+            );
+            let groups: Vec<_> = wenlan_core::rulesync_team::rule_groups(&page.markdown)
+                .into_iter()
+                .filter(|group| group.heading.as_deref() == Some(target.heading.as_str()))
+                .collect();
+            let group = match groups.as_slice() {
+                [group] => group,
+                [] => bail!("{}", team_lock::NOT_ON_PAGE),
+                _ => bail!("{}", team_lock::REPEATED),
+            };
+            // Everything the lock covers, as the team server cuts it: from
+            // the heading to the next one, lines a tile leaves out included.
+            let as_locked = TeamRuleLock {
+                heading: target.heading.clone(),
+                reason,
+                by: None,
+                at: String::new(),
+            };
+            let text = match wenlan_core::rulesync_team::locked_spans(&page.markdown, &[as_locked])
+                .as_slice()
+            {
+                [span] => page.markdown[span.clone()].to_string(),
+                _ => format!("## {}\n{}", target.heading, group.body),
+            };
+            for line in printable(&text).lines() {
+                shown.push_str(&format!("    {line}\n"));
+            }
+            now(&mut shown);
+            let current = page
+                .locked
+                .iter()
+                .find(|lock| lock.heading == target.heading)
+                .map(|lock| lock.reason);
+            match current.filter(|was| *was != reason) {
+                Some(was) => format!(
+                    "Lock \"{rule}\" for {} {place} for {} instead of {}? {WHAT_A_LOCK_DOES}",
+                    page.team,
+                    reason.as_str(),
+                    was.as_str()
+                ),
+                None => format!(
+                    "Lock \"{rule}\" for {} {place}, for {}? {WHAT_A_LOCK_DOES}",
+                    page.team,
+                    reason.as_str()
+                ),
+            }
+        }
+        None => {
+            now(&mut shown);
+            if copies.len() > 1 {
+                // Every copy is shown; the yes takes all of them off.
+                format!(
+                    "The team's list of locks holds \"{rule}\" {} times. Unlock all of them for {} {place}? {WHAT_AN_UNLOCK_DOES}",
+                    copies.len(),
+                    page.team
+                )
+            } else {
+                format!(
+                    "Unlock \"{rule}\" for {} {place}? {WHAT_AN_UNLOCK_DOES}",
+                    page.team
+                )
+            }
+        }
+    };
+    Ok((shown, question))
+}
+
+/// Locks (`reason`) or unlocks one team rule after the person's typed yes,
+/// then says what changed and the command that undoes it.
+async fn change_lock(
+    client: &WenlanClient,
+    format: ResolvedFormat,
+    quiet: bool,
+    target: &LockTarget,
+    reason: Option<TeamLockReason>,
+) -> Result<()> {
+    let page = lock_page(client, target, reason.is_some()).await?;
+    // The rule and the question go to the person; with `--format json`
+    // they go to stderr, so stdout holds only the answer.
+    let json = format == ResolvedFormat::Json;
+    let mut say: Box<dyn Write> =
+        if (json || !io::stdout().is_terminal()) && io::stderr().is_terminal() {
+            Box::new(io::stderr())
+        } else {
+            Box::new(io::stdout())
+        };
+    let copies = copies_seen(&page, &target.heading);
+    let (shown, question) = before_the_yes(&page, target, reason)?;
+    write!(say, "{shown}")?;
+    if !person_says_yes(&mut io::stdin().lock(), &mut say, &question)? {
+        writeln!(say, "Nothing changed.")?;
+        return Ok(());
+    }
+    let answer = match reason {
+        Some(reason) => {
+            let head = page
+                .head
+                .clone()
+                .ok_or_else(|| anyhow::anyhow!("{}", team_lock::NO_RULES_THERE))?;
+            client
+                .team_rules_lock(&wenlan_types::team::TeamRuleLockRequest {
+                    team: page.send_team.clone(),
+                    space: page.space.clone(),
+                    heading: target.heading.clone(),
+                    reason,
+                    head,
+                    undo: lock_seen(&page, &target.heading),
+                })
+                .await?
+        }
+        None => {
+            client
+                .team_rules_unlock(&wenlan_types::team::TeamRuleUnlockRequest {
+                    team: page.send_team.clone(),
+                    space: page.space.clone(),
+                    heading: target.heading.clone(),
+                    undo: lock_seen(&page, &target.heading),
+                    copies: if copies.len() > 1 {
+                        copies.iter().map(|lock| lock.at.clone()).collect()
+                    } else {
+                        Vec::new()
+                    },
+                })
+                .await?
+        }
+    };
+    if quiet {
+        return Ok(());
+    }
+    match format {
+        ResolvedFormat::Json => print_json(&answer)?,
+        ResolvedFormat::Table => {
+            print!("{}", describe_lock_answer(&answer, &page, target))
+        }
+    }
+    Ok(())
+}
+
+/// What a lock or an unlock did, with the command that undoes it: the
+/// way back to what the team server says was there before (`answer.was`),
+/// never to what this computer last received.
+fn describe_lock_answer(
+    answer: &wenlan_types::team::TeamRuleLockAnswer,
+    page: &LockPage,
+    target: &LockTarget,
+) -> String {
+    let rule = one_line(&target.heading);
+    let place = where_on_team(&page.space);
+    let team = &page.team;
+    let mut out = String::new();
+    match (answer.locked, answer.reason) {
+        (true, Some(reason)) if answer.unchanged => out.push_str(&format!(
+            "\"{rule}\" is already locked for {} for {team} {place}. Nothing changed.\n",
+            reason.as_str()
+        )),
+        (true, Some(reason)) => out.push_str(&format!(
+            "Locked \"{rule}\" for {team} {place}, for {}. Teammates get it at their next sync, last in their AI tools, where it wins over their own rules.\n",
+            reason.as_str()
+        )),
+        (false, _) if answer.unchanged => out.push_str(&format!(
+            "\"{rule}\" is not locked for {team} {place}. Nothing changed.\n"
+        )),
+        (false, _) => out.push_str(&format!(
+            "Unlocked \"{rule}\" for {team} {place}. It stays one of the team's rules; each teammate's own rules win over it again from their next sync.\n"
+        )),
+        (true, None) => out.push_str(&format!("Locked \"{rule}\" for {team} {place}.\n")),
+    }
+    if let Some(note) = &answer.note {
+        out.push_str(&one_line(note));
+        out.push('\n');
+    }
+    // A fresh lock is undone by unlocking; an unlock or a changed reason,
+    // by locking with the reason it had. An unlock whose answer does not
+    // say that reason gets no Undo line rather than a wrong one.
+    // Taking every copy of a doubled lock off is a repair: no one command
+    // puts the copies back, so it has no Undo line either.
+    // A lock that did not hold is not put back by one command either.
+    let repaired = !answer.locked
+        && (copies_seen(page, &target.heading).len() > 1
+            || page
+                .inactive
+                .iter()
+                .any(|lock| lock.heading == target.heading));
+    if !answer.unchanged && !repaired && (answer.locked || answer.was.is_some()) {
+        let undo = lock_command(
+            &target.heading,
+            &page.space,
+            page.team_arg.as_deref(),
+            answer.was,
+        );
+        out.push_str(&format!("To undo: {undo}\n"));
+    }
+    out
+}
+
+/// The team host's Rules, page by page, with each page's locked rules:
+/// why, who and when (UX-RULE-SHARE-8).
+fn describe_shared(shared: &wenlan_types::team::TeamRulesShared) -> String {
+    let mut out = format!("Team: {}\n", one_line(&shared.team));
+    if shared.locks_unreadable {
+        out.push_str(team_lock::LOCKS_UNREADABLE);
+        out.push('\n');
+    }
+    let mut any_locked = false;
+    for scope in &shared.scopes {
+        out.push_str(&format!(
+            "\n{}\n{}\n",
+            one_line(&scope.space),
+            printable(&scope.markdown)
+        ));
+        // A heading with a copy that does not hold is said once, inactive.
+        let holding: Vec<TeamRuleLock> = scope
+            .locked
+            .iter()
+            .filter(|lock| !scope.inactive.iter().any(|off| off.heading == lock.heading))
+            .cloned()
+            .collect();
+        any_locked |= !holding.is_empty();
+        let mut said = std::collections::BTreeSet::new();
+        out.push_str(&lock_lines(&holding, ""));
+        for lock in scope
+            .inactive
+            .iter()
+            .filter(|lock| said.insert(&lock.heading))
+        {
+            out.push_str(&format!(
+                "\"{}\": {LOCK_INACTIVE}\n",
+                one_line(&lock.heading)
+            ));
+        }
+    }
+    if any_locked {
+        out.push_str(&format!(
+            "\nLocked rules stay on for every teammate and win over their own rules. Unlock one with: {}\n",
+            lock_command("HEADING", "NAME", None, None)
+        ));
+    } else if shared.scopes.iter().any(|scope| !scope.inactive.is_empty()) {
+        out.push_str(&format!(
+            "\nUnlock one with: {}\n",
+            lock_command("HEADING", "NAME", None, None)
+        ));
+    }
+    out
+}
+
+/// One line per lock: "Locked for safety by NAME on 2026-12-11: HEADING".
+fn lock_lines(locks: &[TeamRuleLock], indent: &str) -> String {
+    let mut out = String::new();
+    for lock in locks {
+        out.push_str(&format!(
+            "{indent}Locked for {}{}: {}\n",
+            lock.reason.as_str(),
+            by_and_on(lock),
+            one_line(&lock.heading)
+        ));
+    }
+    out
+}
+
+/// Who set a lock and on which day, as far as the team says.
+fn by_and_on(lock: &TeamRuleLock) -> String {
+    let by = lock
+        .by
+        .as_deref()
+        .map(|by| format!(" by {}", one_line(by)))
+        .unwrap_or_default();
+    // A time that does not read as a date is left out.
+    let on = chrono::DateTime::parse_from_rfc3339(&lock.at)
+        .ok()
+        .and_then(|_| lock.at.get(..10))
+        .map(|day| format!(" on {day}"))
+        .unwrap_or_default();
+    format!("{by}{on}")
 }
 
 /// Each team, when its Rules last arrived and whether its server answered
@@ -798,6 +1497,28 @@ fn describe_received(received: &TeamRulesReceived) -> String {
                 team.team.as_deref(),
                 received.tool_sync_off,
             ));
+            // A second copy of a lock that holds is not an inactive lock:
+            // the rule is locked, and the team's list holds it twice.
+            let mut said = std::collections::BTreeSet::new();
+            for lock in scope
+                .inactive
+                .iter()
+                .filter(|lock| said.insert(&lock.heading))
+            {
+                let rule = one_line(&lock.heading);
+                if scope.locked.iter().any(|held| held.heading == lock.heading) {
+                    let space = match &scope.place {
+                        TeamRulesPlace::Everywhere => wenlan_core::rulesync_team::SPACE,
+                        TeamRulesPlace::Project { space, .. } => space,
+                    };
+                    out.push_str(&format!(
+                        "    \"{rule}\": Locked twice: the team's list of locks holds this rule more than once. The team's owner takes every copy off on the computer that hosts the team with: {}\n",
+                        lock_command(&lock.heading, space, None, None)
+                    ));
+                } else {
+                    out.push_str(&format!("    \"{rule}\": {LOCK_INACTIVE}\n"));
+                }
+            }
         }
         for scope in &team.refused {
             let why = match scope.reason {
@@ -1056,24 +1777,7 @@ fn describe_locks(
     team: Option<&str>,
     tool_sync_off: bool,
 ) -> String {
-    let mut out = String::new();
-    for lock in locks {
-        let by = lock
-            .by
-            .as_deref()
-            .map(|by| format!(" by {}", one_line(by)))
-            .unwrap_or_default();
-        let on = lock
-            .at
-            .get(..10)
-            .map(|day| format!(" on {day}"))
-            .unwrap_or_default();
-        out.push_str(&format!(
-            "    Locked for {}{by}{on}: {}\n",
-            lock.reason.as_str(),
-            one_line(&lock.heading)
-        ));
-    }
+    let mut out = lock_lines(locks, "    ");
     if !locks.is_empty() {
         let (space, files, off) = match place {
             TeamRulesPlace::Everywhere => (
@@ -1610,11 +2314,23 @@ mod share_command_tests {
                     {"place": {"kind": "project", "space": "Road map", "repository": "here"},
                      "markdown": "## Keys\n- Ask first.\n",
                      "locked": [{"heading": "Keys", "reason": "permissions",
-                                 "at": "2026-12-10T09:00:00Z"}]}
+                                 "at": "2026-12-10T09:00:00Z"}],
+                     "inactive": [{"heading": "Keys", "reason": "safety",
+                                   "at": "2026-12-10T10:00:00Z"},
+                                  {"heading": "Old", "reason": "safety",
+                                   "at": "2026-12-09T09:00:00Z"}]}
                 ]}]
         }))
         .unwrap();
         let said = describe_received(&received);
+        // A lock the team's list holds twice is locked, not inactive, and
+        // the line says how the owner repairs the list.
+        assert!(
+            said.contains("    \"Keys\": Locked twice: the team's list of locks holds this rule more than once. The team's owner takes every copy off on the computer that hosts the team with: wenlan team rules unlock Keys --space \"Road map\"\n"),
+            "{said}"
+        );
+        assert!(!said.contains("\"Keys\": Lock inactive"), "{said}");
+        assert!(said.contains("    \"Old\": Lock inactive."), "{said}");
         assert!(
             said.contains("    Locked for safety by Amy on 2026-12-11: Never push to main\n"),
             "{said}"
@@ -2136,5 +2852,570 @@ mod share_command_tests {
                 "{waiting}: {said}"
             );
         }
+    }
+
+    /// Splits a command line the way a shell would for the plain words and
+    /// double quotes these sentences use.
+    fn words(line: &str) -> Vec<String> {
+        let mut out = Vec::new();
+        let mut word = String::new();
+        let mut quoted = false;
+        let mut chars = line.chars().peekable();
+        while let Some(c) = chars.next() {
+            match c {
+                '\\' if quoted && chars.peek() == Some(&'"') => word.push(chars.next().unwrap()),
+                '"' => quoted = !quoted,
+                // Outside quotes a backslash keeps the next character.
+                '\\' if !quoted => word.extend(chars.next()),
+                // Single quotes take everything up to the next one as is.
+                '\'' if !quoted => {
+                    for c in chars.by_ref() {
+                        if c == '\'' {
+                            break;
+                        }
+                        word.push(c);
+                    }
+                }
+                c if c.is_whitespace() && !quoted => {
+                    if !word.is_empty() {
+                        out.push(std::mem::take(&mut word));
+                    }
+                }
+                c => word.push(c),
+            }
+        }
+        if !word.is_empty() {
+            out.push(word);
+        }
+        out
+    }
+
+    /// Parses a `wenlan team rules ...` command as the CLI would.
+    fn parses(command: &str) -> TeamRulesCmd {
+        let words = words(command);
+        assert_eq!(&words[..3], ["wenlan", "team", "rules"], "{command}");
+        let mut argv = vec!["rules".to_string()];
+        argv.extend(words[3..].iter().cloned());
+        Cli::try_parse_from(argv)
+            .unwrap_or_else(|error| panic!("{command}: {error}"))
+            .command
+    }
+
+    /// Every `wenlan team rules ...` command a sentence names.
+    fn commands_in(sentence: &str) -> Vec<String> {
+        let mut out = Vec::new();
+        let mut rest = sentence;
+        while let Some(at) = rest.find("wenlan team rules ") {
+            let tail = &rest[at..];
+            let end = tail.find(['(', ')']).unwrap_or(tail.len());
+            out.push(tail[..end].trim().trim_end_matches('.').to_string());
+            rest = &tail[end..];
+        }
+        out
+    }
+
+    /// UX-RULE-SHARE-8: lock and unlock name the rule and its page, take
+    /// only the two reasons, and refuse an AI tool with what the person
+    /// runs (a real command), never with a step the tool should take.
+    #[test]
+    fn ux_rule_share_8_lock_and_unlock_parse_and_refuse_an_ai_tool() {
+        let cli = Cli::try_parse_from([
+            "rules",
+            "lock",
+            "Never push to main",
+            "--space",
+            "everyone",
+            "--reason",
+            "permissions",
+            "--team",
+            "Acme",
+        ])
+        .unwrap();
+        let TeamRulesCmd::Lock {
+            heading,
+            space,
+            reason,
+            team,
+        } = &cli.command
+        else {
+            panic!("lock");
+        };
+        assert_eq!(heading, "Never push to main");
+        assert_eq!(space, "everyone");
+        assert_eq!(TeamLockReason::from(*reason), TeamLockReason::Permissions);
+        assert_eq!(team.as_deref(), Some("Acme"));
+        assert!(cli.command.names_a_space());
+        assert!(!cli.command.open_to_ai_tools());
+        let refused = cli.command.require_person(true).unwrap_err().to_string();
+        assert_eq!(refused, team_lock::ONLY_THE_PERSON);
+        // No other reason, and the page is always named.
+        for argv in [
+            vec![
+                "rules", "lock", "X", "--space", "everyone", "--reason", "style",
+            ],
+            vec!["rules", "lock", "X", "--space", "everyone"],
+            vec!["rules", "lock", "X", "--reason", "safety"],
+            vec!["rules", "unlock", "X"],
+            vec![
+                "rules", "unlock", "X", "--space", "everyone", "--reason", "safety",
+            ],
+        ] {
+            assert!(Cli::try_parse_from(&argv).is_err(), "{argv:?}");
+        }
+        let cli = Cli::try_parse_from(["rules", "unlock", "Keys", "--space", "Road map"]).unwrap();
+        assert!(cli.command.names_a_space());
+        assert_eq!(
+            cli.command.require_person(true).unwrap_err().to_string(),
+            team_lock::ONLY_THE_PERSON
+        );
+        // The sentence an AI tool gets says what the person runs, and that
+        // command is one this CLI takes.
+        assert!(team_lock::ONLY_THE_PERSON.contains("They run: wenlan team rules lock"));
+        let named = commands_in(team_lock::ONLY_THE_PERSON);
+        assert_eq!(named.len(), 2, "{named:?}");
+        assert!(matches!(parses(&named[0]), TeamRulesCmd::Lock { .. }));
+        assert!(matches!(parses(&named[1]), TeamRulesCmd::Unlock { .. }));
+    }
+
+    /// UX-RULE-SHARE-8: each refusal of a lock ends with a next step, and
+    /// every command it names is one this CLI takes.
+    #[test]
+    fn ux_rule_share_8_each_lock_refusal_names_a_real_next_step() {
+        let sentences = [
+            team_lock::ONLY_THE_PERSON,
+            team_lock::NOT_GOVERNOR,
+            team_lock::TOOL_KEY,
+            team_lock::SIGN_IN_AGAIN,
+            team_lock::NO_HEADING,
+            team_lock::HEADING_TOO_LONG,
+            team_lock::LOOKS_LIKE_KEY,
+            team_lock::NO_RULES_THERE,
+            team_lock::NOT_ON_PAGE,
+            team_lock::REPEATED,
+            team_lock::STALE,
+            team_lock::CHANGED_SINCE,
+            team_lock::LOCKS_UNREADABLE,
+            team_lock::TEAM_SERVER_TOO_OLD,
+        ];
+        let mut named = 0;
+        for sentence in sentences {
+            for command in commands_in(sentence) {
+                let command = command.replace("NAME FILE", "everyone rules.md");
+                parses(&command);
+                named += 1;
+            }
+        }
+        assert!(named >= 5, "{named}");
+    }
+
+    fn page(team_arg: Option<&str>) -> LockPage {
+        page_on(team_arg, "everyone")
+    }
+
+    fn page_on(team_arg: Option<&str>, space: &str) -> LockPage {
+        LockPage {
+            team: "Acme".into(),
+            team_arg: team_arg.map(Into::into),
+            send_team: None,
+            hosted: true,
+            space: space.into(),
+            markdown: "## Never push to main\n- Open a pull request.\n".into(),
+            head: Some("abc".into()),
+            locked: Vec::new(),
+            inactive: Vec::new(),
+        }
+    }
+
+    fn lock_answer(value: serde_json::Value) -> wenlan_types::team::TeamRuleLockAnswer {
+        serde_json::from_value(value).unwrap()
+    }
+
+    /// UX-RULE-SHARE-8: a lock says what it does and its Undo (the unlock);
+    /// an unlock's Undo locks again for the reason it had; nothing changed
+    /// has no Undo. Every Undo is a command this CLI takes.
+    #[test]
+    fn ux_rule_share_8_lock_and_unlock_say_their_undo() {
+        let target = LockTarget::new(
+            "Never push to main".into(),
+            "everyone".into(),
+            Some("Acme".into()),
+        );
+        let locked = lock_answer(serde_json::json!({"space": "everyone",
+            "heading": "Never push to main", "locked": true, "reason": "safety",
+            "note": team_lock::OLDER_MEMBERS}));
+        let said = describe_lock_answer(&locked, &page(Some("Acme")), &target);
+        assert!(
+            said.starts_with("Locked \"Never push to main\" for Acme everywhere, for safety."),
+            "{said}"
+        );
+        assert!(said.contains(team_lock::OLDER_MEMBERS), "{said}");
+        let undo = "wenlan team rules unlock \"Never push to main\" --space everyone --team Acme";
+        assert!(said.ends_with(&format!("To undo: {undo}\n")), "{said}");
+        assert!(matches!(parses(undo), TeamRulesCmd::Unlock { .. }));
+
+        // An unlock whose answer does not say why it was locked has no Undo line.
+        let unsaid = lock_answer(serde_json::json!({"space": "everyone",
+            "heading": "Never push to main", "locked": false}));
+        let said = describe_lock_answer(&unsaid, &page(None), &target);
+        assert!(!said.contains("To undo"), "{said}");
+        let unlocked = lock_answer(serde_json::json!({"space": "everyone",
+            "heading": "Never push to main", "locked": false, "was": "safety"}));
+        let said = describe_lock_answer(&unlocked, &page(None), &target);
+        assert!(
+            said.starts_with("Unlocked \"Never push to main\""),
+            "{said}"
+        );
+        let undo = "wenlan team rules lock \"Never push to main\" --space everyone --reason safety";
+        assert!(said.ends_with(&format!("To undo: {undo}\n")), "{said}");
+        assert!(matches!(parses(undo), TeamRulesCmd::Lock { .. }));
+
+        // A new reason is undone by the reason it had.
+        let changed = lock_answer(serde_json::json!({"space": "Road map",
+            "heading": "Keys", "locked": true, "reason": "permissions", "was": "safety"}));
+        // The Undo line names the page as the team spells it, not as typed.
+        let keys = LockTarget::new("Keys".into(), "road MAP".into(), None);
+        let said = describe_lock_answer(&changed, &page_on(None, "Road map"), &keys);
+        assert!(
+            said.contains(
+                "To undo: wenlan team rules lock Keys --space \"Road map\" --reason safety"
+            ),
+            "{said}"
+        );
+
+        // A heading a shell would read as more than a word, or as an
+        // option, is pasted back word for word; a team named with a space
+        // is quoted once.
+        for heading in [
+            "Run `rm -rf` never",
+            "Keep $HOME clean",
+            "Don't push!",
+            r"C:\temp",
+            "Deploy;reboot",
+            "#1 rule",
+            "Tests&lint",
+            "-f is banned",
+            "--force push",
+        ] {
+            let odd = LockTarget::new(heading.into(), "everyone".into(), None);
+            let said = describe_lock_answer(&unlocked, &page(Some("Acme Corp")), &odd);
+            let undo = said.lines().last().unwrap().trim_start_matches("To undo: ");
+            match parses(undo) {
+                TeamRulesCmd::Lock {
+                    heading: got, team, ..
+                } => {
+                    assert_eq!(got, heading, "{undo}");
+                    assert_eq!(team.as_deref(), Some("Acme Corp"), "{undo}");
+                }
+                _ => panic!("{undo}: not a lock"),
+            }
+        }
+        // Only plain words go bare: a shell splits nothing else.
+        assert_eq!(quoted("Deploy;reboot"), "\"Deploy;reboot\"");
+        assert_eq!(quoted("#1"), "\"#1\"");
+        assert_eq!(quoted("No*"), "\"No*\"");
+        assert_eq!(quoted("Don't"), "'Don'\\''t'");
+        assert_eq!(quoted("Roadmap"), "Roadmap");
+        assert_eq!(quoted("发布规则"), "发布规则");
+
+        for unchanged in [
+            serde_json::json!({"space": "everyone", "heading": "Never push to main",
+                "locked": true, "reason": "safety", "unchanged": true}),
+            serde_json::json!({"space": "everyone", "heading": "Never push to main",
+                "locked": false, "unchanged": true}),
+        ] {
+            let said = describe_lock_answer(&lock_answer(unchanged), &page(None), &target);
+            assert!(said.contains("Nothing changed."), "{said}");
+            assert!(!said.contains("To undo"), "{said}");
+        }
+    }
+
+    /// UX-RULE-SHARE-8: before the yes the person reads the lock that is
+    /// there now (who, when, why) and the whole text a lock covers; a lock
+    /// that does not hold is never said to be locked; taking every copy of
+    /// a doubled lock off has no Undo line.
+    #[test]
+    fn ux_rule_share_8_the_yes_names_the_lock_there_now_and_the_whole_text() {
+        let target = LockTarget::new("Never push to main".into(), "everyone".into(), None);
+        let lock = |reason: &str, at: &str| -> TeamRuleLock {
+            serde_json::from_value(serde_json::json!({"heading": "Never push to main",
+                "reason": reason, "by": "Second admin", "at": at}))
+            .unwrap()
+        };
+        let mut page = LockPage {
+            markdown: "## Never push to main\n- Open a pull request.\n<!-- kept note -->\n# Aside\nAlso this.\n## Next\n- Other.\n".into(),
+            locked: vec![lock("permissions", "2026-03-04T05:06:07Z")],
+            ..page(None)
+        };
+        let there =
+            "    Locked for permissions by Second admin on 2026-03-04: Never push to main\n";
+        let (shown, question) = before_the_yes(&page, &target, None).unwrap();
+        assert!(shown.ends_with(there), "{shown}");
+        assert!(
+            question.starts_with("Unlock \"Never push to main\""),
+            "{question}"
+        );
+        // A lock shows every line it covers, up to the next rule's heading.
+        let (shown, question) =
+            before_the_yes(&page, &target, Some(TeamLockReason::Safety)).unwrap();
+        for line in [
+            "    <!-- kept note -->\n",
+            "    # Aside\n",
+            "    Also this.\n",
+            there,
+        ] {
+            assert!(shown.contains(line), "{line}: {shown}");
+        }
+        assert!(!shown.contains("Other."), "{shown}");
+        assert!(
+            question.contains("for safety instead of permissions"),
+            "{question}"
+        );
+
+        // Two copies, one of which does not hold: none is said to be
+        // locked that is not, and the repair has no Undo line.
+        page.inactive = vec![lock("safety", "2026-01-01T00:00:00Z")];
+        let (shown, question) = before_the_yes(&page, &target, None).unwrap();
+        assert!(shown.contains(there), "{shown}");
+        assert!(
+            shown.contains(&format!(
+                "    \"Never push to main\", set for safety by Second admin on 2026-01-01: {LOCK_INACTIVE}\n"
+            )),
+            "{shown}"
+        );
+        assert_eq!(shown.matches("Locked for").count(), 1, "{shown}");
+        assert!(question.contains("Unlock all of them"), "{question}");
+        let repaired = lock_answer(serde_json::json!({"space": "everyone",
+            "heading": "Never push to main", "locked": false, "was": "safety"}));
+        let said = describe_lock_answer(&repaired, &page, &target);
+        assert!(
+            said.starts_with("Unlocked") && !said.contains("To undo"),
+            "{said}"
+        );
+        // Away from the team's host the repair is refused before the yes.
+        page.hosted = false;
+        let refused = before_the_yes(&page, &target, None).unwrap_err();
+        assert!(
+            refused.to_string().ends_with(
+                "can repair it; there, run: wenlan team rules unlock \"Never push to main\" --space everyone"
+            ),
+            "{refused}"
+        );
+        // One lock that does not hold, taken off: no Undo line; a time
+        // that is not a date is not printed.
+        page.hosted = true;
+        page.locked.clear();
+        page.inactive = vec![lock("safety", "<b>not a time</b>")];
+        let said = describe_lock_answer(&repaired, &page, &target);
+        assert!(!said.contains("To undo"), "{said}");
+        let (shown, _) = before_the_yes(&page, &target, None).unwrap();
+        assert!(
+            shown.contains("set for safety by Second admin: Lock inactive"),
+            "{shown}"
+        );
+    }
+
+    /// UX-RULE-SHARE-8: with several teams and none named, a lock goes to
+    /// the team whose page has the rule and an unlock to the one that
+    /// locks it, the person's own teams first; the request and the Undo
+    /// line name the page as the team spells it, and a team by its address
+    /// when another has its name.
+    #[test]
+    fn ux_rule_share_8_lock_picks_the_team_and_page() {
+        let scope = |space: Option<&str>, markdown: &str, locked: &[&str]| {
+            let place = match space {
+                None => serde_json::json!({"kind": "everywhere"}),
+                Some(space) => {
+                    serde_json::json!({"kind": "project", "space": space, "repository": "not_here"})
+                }
+            };
+            serde_json::json!({"place": place, "markdown": markdown, "revision": "r1",
+                "locked": locked.iter().map(|heading| serde_json::json!({
+                    "heading": heading, "reason": "safety", "at": "2026-12-11T09:00:00Z"}))
+                    .collect::<Vec<_>>()})
+        };
+        let team = |name: &str, url: &str, scopes: Vec<serde_json::Value>| serde_json::json!({"team": name, "url": url, "reachable": true, "scopes": scopes});
+        let received = |teams: Vec<serde_json::Value>| -> wenlan_types::team::TeamRulesReceived {
+            serde_json::from_value(serde_json::json!({"teams": teams})).unwrap()
+        };
+        let member = |url: &str, admin: bool| -> wenlan_types::team::TeamMembershipInfo {
+            serde_json::from_value(serde_json::json!({"url": url, "admin": admin})).unwrap()
+        };
+        let rule = "## Never push to main\n- Open a pull request.\n";
+        let both = received(vec![
+            team(
+                "Acme",
+                "https://a.test",
+                vec![scope(None, rule, &[]), scope(Some("Road map"), rule, &[])],
+            ),
+            team(
+                "Beta",
+                "https://b.test",
+                vec![scope(None, rule, &["Never push to main"])],
+            ),
+        ]);
+        let admin_of_a = [
+            member("https://a.test", true),
+            member("https://b.test", false),
+        ];
+        let target = |space: &str| LockTarget::new("Never push to main".into(), space.into(), None);
+
+        // A lock: both pages have the rule; the person's own team is chosen.
+        let page = received_lock_page(&both, Some(&admin_of_a), &target("EVERYONE"), true).unwrap();
+        assert_eq!(page.send_team.as_deref(), Some("https://a.test"));
+        assert_eq!(page.team_arg.as_deref(), Some("Acme"));
+        assert_eq!(page.space, "everyone");
+        // Without the list, both are left: the person names one.
+        let refused = received_lock_page(&both, None, &target("everyone"), true).unwrap_err();
+        assert_eq!(refused.to_string(), team_choice::SEVERAL_TEAMS);
+        // A project page, as the team spells it.
+        let page = received_lock_page(&both, None, &target("road MAP"), true).unwrap();
+        assert_eq!(
+            (page.space.as_str(), page.send_team.as_deref()),
+            ("Road map", Some("https://a.test"))
+        );
+
+        // An unlock goes where the rule is locked; a plain member of that
+        // team is told before the yes, and anyone else is let through.
+        let refused =
+            received_lock_page(&both, Some(&admin_of_a), &target("everyone"), false).unwrap_err();
+        assert_eq!(refused.to_string(), team_lock::NOT_GOVERNOR);
+        let page = received_lock_page(&both, Some(&[]), &target("everyone"), false).unwrap();
+        assert_eq!(page.send_team.as_deref(), Some("https://b.test"));
+        // A rule locked on no page, or on no page at all, says which.
+        let other = LockTarget::new("Keys".into(), "everyone".into(), None);
+        let refused = received_lock_page(&both, None, &other, false)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            refused.starts_with("\"Keys\" is not locked on any of your teams' everyone pages"),
+            "{refused}"
+        );
+        let refused = received_lock_page(&both, None, &other, true).unwrap_err();
+        assert_eq!(refused.to_string(), team_lock::NOT_ON_PAGE);
+
+        // Two teams of one name: the Undo line names the team by address,
+        // and naming it by name is refused.
+        let twins = received(vec![
+            team("Acme", "https://a.test", vec![scope(None, rule, &[])]),
+            team("acme", "https://b.test", vec![scope(None, rule, &[])]),
+        ]);
+        let page =
+            received_lock_page(&twins, Some(&admin_of_a), &target("everyone"), true).unwrap();
+        assert_eq!(page.team_arg.as_deref(), Some("https://a.test"));
+        let named = LockTarget::new(
+            "Never push to main".into(),
+            "everyone".into(),
+            Some("Acme".into()),
+        );
+        let refused = received_lock_page(&twins, None, &named, true).unwrap_err();
+        assert_eq!(refused.to_string(), team_choice::NAME_CLASH);
+    }
+
+    #[test]
+    fn member_cannot_lock_or_unlock_a_selected_received_team() {
+        let received = serde_json::from_value(serde_json::json!({"teams": [{
+            "team": "Acme", "url": "https://a.test", "reachable": true,
+            "scopes": [{"place": {"kind": "everywhere"}, "markdown": "## Tests\n", "revision": "r1"}]
+        }]}))
+        .unwrap();
+        let members = [serde_json::from_value(serde_json::json!({
+            "url": "https://a.test", "owner": false, "admin": false
+        }))
+        .unwrap()];
+        // The team's address is taken with or without its last slash.
+        for team in [
+            None,
+            Some("Acme".to_string()),
+            Some("https://a.test/".to_string()),
+        ] {
+            let target = LockTarget::new("Tests".into(), "everyone".into(), team);
+            for locking in [true, false] {
+                let refused =
+                    received_lock_page(&received, Some(&members), &target, locking).unwrap_err();
+                assert_eq!(refused.to_string(), team_lock::NOT_GOVERNOR);
+                assert!(received_lock_page(&received, None, &target, locking).is_ok());
+                assert!(received_lock_page(&received, Some(&[]), &target, locking).is_ok());
+            }
+        }
+    }
+
+    /// UX-RULE-SHARE-8: the owner's listing names each locked rule, why,
+    /// who and when, and how to unlock; a list that cannot be read says so.
+    #[test]
+    fn ux_rule_share_8_shared_lists_the_locks() {
+        let shared: wenlan_types::team::TeamRulesShared =
+            serde_json::from_value(serde_json::json!({"team": "Acme", "scopes": [
+                {"space": "everyone", "head": "abc",
+                 "markdown": "## Never push to main\n- Open a pull request.\n",
+                 "locked": [{"heading": "Never push to main", "reason": "safety",
+                             "by": "Bo", "at": "2026-12-11T09:00:00Z"}]},
+                {"space": "Roadmap", "head": "def", "markdown": "## Writing\n- Short.\n"}
+            ]}))
+            .unwrap();
+        let said = describe_shared(&shared);
+        assert!(
+            said.contains("Locked for safety by Bo on 2026-12-11: Never push to main\n"),
+            "{said}"
+        );
+        assert!(
+            said.contains("Unlock one with: wenlan team rules unlock HEADING --space NAME"),
+            "{said}"
+        );
+        assert!(!said.contains(team_lock::LOCKS_UNREADABLE), "{said}");
+        // A lock that no longer holds is said to be inactive, not locked.
+        let mut unclear = shared.clone();
+        unclear.scopes[0].inactive = std::mem::take(&mut unclear.scopes[0].locked);
+        let said = describe_shared(&unclear);
+        assert!(
+            said.contains("\"Never push to main\": Lock inactive. Teammates receive this as an ordinary rule. Fix the headings or close the open code block.\n"),
+            "{said}"
+        );
+        assert!(!said.contains("Locked for"), "{said}");
+        assert!(said.contains("Unlock one with"), "{said}");
+        assert!(!said.contains("Locked rules stay on"), "{said}");
+        // A heading held twice, one copy not holding, is said once.
+        unclear.scopes[0].locked = unclear.scopes[0].inactive.clone();
+        let said = describe_shared(&unclear);
+        assert!(!said.contains("Locked"), "{said}");
+        assert_eq!(said.matches("Lock inactive").count(), 1, "{said}");
+        let mut damaged = shared;
+        damaged.locks_unreadable = true;
+        for scope in &mut damaged.scopes {
+            scope.locked.clear();
+        }
+        let said = describe_shared(&damaged);
+        assert!(said.contains(team_lock::LOCKS_UNREADABLE), "{said}");
+        assert!(!said.contains("Unlock one with"), "{said}");
+    }
+
+    /// UX-RULE-SHARE-8: a lock or an unlock sends the lock the person was
+    /// shown (when it was set, or empty for none), so the team server
+    /// refuses it when another admin changed the lock since.
+    #[test]
+    fn ux_rule_share_8_a_change_names_the_lock_the_person_saw() {
+        let locked: Vec<TeamRuleLock> = serde_json::from_value(serde_json::json!([
+            {"heading": "Keys", "reason": "safety", "at": "2026-12-11T09:00:00Z"}
+        ]))
+        .unwrap();
+        let mut seen = page(None);
+        seen.locked = locked.clone();
+        assert_eq!(lock_seen(&seen, "Keys"), "2026-12-11T09:00:00Z");
+        assert_eq!(lock_seen(&seen, "Never push to main"), "");
+        // A lock the host keeps that no longer holds is still the lock
+        // seen, so the owner can take it off; a heading held twice shows
+        // every copy.
+        let mut seen = page(None);
+        seen.inactive = locked.clone();
+        assert_eq!(lock_seen(&seen, "Keys"), "2026-12-11T09:00:00Z");
+        seen.locked = locked;
+        assert_eq!(copies_seen(&seen, "Keys").len(), 2);
+    }
+
+    /// The question before the yes says what a lock does in one line.
+    #[test]
+    fn ux_rule_share_8_the_question_says_what_a_lock_does() {
+        assert!(WHAT_A_LOCK_DOES.contains("stays on for every teammate"));
+        assert!(WHAT_A_LOCK_DOES.contains("wins over their own rules"));
+        assert!(WHAT_AN_UNLOCK_DOES.contains("own rules win over it again"));
     }
 }

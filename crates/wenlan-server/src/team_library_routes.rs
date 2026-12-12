@@ -7,6 +7,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use axum::extract::rejection::JsonRejection;
 use axum::extract::{Path as UrlPath, Query, Request, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::middleware::Next;
@@ -737,11 +738,15 @@ async fn lock_rule(
     Extension(member): Extension<Member>,
     Extension(credential): Extension<team::Credential>,
     headers: HeaderMap,
-    Json(request): Json<wenlan_types::team::TeamRuleLockRequest>,
+    request: Result<Json<wenlan_types::team::TeamRuleLockRequest>, JsonRejection>,
 ) -> MemberResponse {
     if let Some(refused) = not_locking(&state, &member, &credential, &headers) {
         return refused;
     }
+    // A request that does not say what lock was seen changes nothing.
+    let Ok(Json(request)) = request else {
+        return MemberResponse::problem(StatusCode::UNPROCESSABLE_ENTITY, team_lock::INCOMPLETE);
+    };
     let reader = match async { host(&state)?.reader(&state, &member).await }.await {
         Ok(reader) => reader,
         Err(error) => return lock_reader_refusal(error),
@@ -762,11 +767,15 @@ async fn unlock_rule(
     Extension(member): Extension<Member>,
     Extension(credential): Extension<team::Credential>,
     headers: HeaderMap,
-    Json(request): Json<wenlan_types::team::TeamRuleUnlockRequest>,
+    request: Result<Json<wenlan_types::team::TeamRuleUnlockRequest>, JsonRejection>,
 ) -> MemberResponse {
     if let Some(refused) = not_locking(&state, &member, &credential, &headers) {
         return refused;
     }
+    // A request that does not say what lock was seen changes nothing.
+    let Ok(Json(request)) = request else {
+        return MemberResponse::problem(StatusCode::UNPROCESSABLE_ENTITY, team_lock::INCOMPLETE);
+    };
     let reader = match async { host(&state)?.reader(&state, &member).await }.await {
         Ok(reader) => reader,
         Err(error) => return lock_reader_refusal(error),
@@ -829,13 +838,16 @@ pub(crate) fn lock_status(refusal: wenlan_core::rulesync_team::locks::LockRefusa
     match refusal {
         LockRefusal::NotGovernor => StatusCode::FORBIDDEN,
         LockRefusal::NoRulesThere => StatusCode::NOT_FOUND,
-        LockRefusal::Stale | LockRefusal::LocksUnreadable | LockRefusal::Repeated => {
-            StatusCode::CONFLICT
-        }
+        LockRefusal::Stale
+        | LockRefusal::LocksUnreadable
+        | LockRefusal::Repeated
+        | LockRefusal::LockedTwice
+        | LockRefusal::ChangedSince => StatusCode::CONFLICT,
         LockRefusal::NoHeading
         | LockRefusal::HeadingTooLong
         | LockRefusal::LooksLikeKey
-        | LockRefusal::NotOnPage => StatusCode::UNPROCESSABLE_ENTITY,
+        | LockRefusal::NotOnPage
+        | LockRefusal::PageUnclear => StatusCode::UNPROCESSABLE_ENTITY,
     }
 }
 

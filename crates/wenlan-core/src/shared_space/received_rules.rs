@@ -955,11 +955,28 @@ pub fn received_rules_at(
                 .unwrap_or_default()
                 .iter()
                 .filter(|scope| !scope.markdown.trim().is_empty())
-                .map(|scope| TeamRulesReceivedScope {
-                    place: place(&scope.space, scope.repo_id.as_deref()),
-                    markdown: scope.markdown.clone(),
-                    approved_at: scope.approved_at.clone(),
-                    locked: rulesync_team::locks_in_force(&scope.markdown, &scope.locked),
+                .map(|scope| {
+                    let locked = rulesync_team::locks_in_force(&scope.markdown, &scope.locked);
+                    // An owner or admin still sees a lock that does not
+                    // hold, to take it off.
+                    let governs = store
+                        .memberships
+                        .get(url)
+                        .is_some_and(|member| member.owner || member.admin);
+                    let inactive = scope
+                        .locked
+                        .iter()
+                        .filter(|lock| governs && !locked.contains(lock))
+                        .cloned()
+                        .collect();
+                    TeamRulesReceivedScope {
+                        place: place(&scope.space, scope.repo_id.as_deref()),
+                        markdown: scope.markdown.clone(),
+                        approved_at: scope.approved_at.clone(),
+                        revision: Some(scope.revision.clone()).filter(|rev| !rev.is_empty()),
+                        locked,
+                        inactive,
+                    }
                 })
                 .collect(),
             refused: kept
@@ -1051,7 +1068,9 @@ pub fn received_rules_at(
                 place: TeamRulesPlace::Everywhere,
                 markdown: layer.markdown.clone(),
                 approved_at: layer.approved_at.clone(),
+                revision: None,
                 locked: Vec::new(),
+                inactive: Vec::new(),
             }],
             refused: Vec::new(),
             everywhere_off: off.contains(&digest(&url)),

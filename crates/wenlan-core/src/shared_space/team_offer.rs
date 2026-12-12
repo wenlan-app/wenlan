@@ -477,7 +477,23 @@ pub fn lock_place(
         // With no name, the team this computer hosts: another team is
         // always reached by naming it.
         (_, true, None) => Ok(LockPlace::Here),
-        (None, _, Some(_)) => Err(WenlanError::NotFound(team_choice::NO_SUCH_TEAM.into())),
+        (None, _, Some(wanted)) => {
+            let store = read_settings(settings_path)?;
+            if store.memberships.keys().any(|url| {
+                url.trim_end_matches('/') == wanted.trim_end_matches('/')
+                    || store
+                        .teams
+                        .get(url)
+                        .and_then(|info| info.name.as_deref())
+                        .is_some_and(|name| name.trim().eq_ignore_ascii_case(wanted))
+            }) {
+                Err(WenlanError::Validation(
+                    wenlan_types::team::team_lock::NOT_GOVERNOR.into(),
+                ))
+            } else {
+                Err(WenlanError::NotFound(team_choice::NO_SUCH_TEAM.into()))
+            }
+        }
         (None, false, None) => {
             let on_a_team = !read_settings(settings_path)?.memberships.is_empty();
             Err(WenlanError::Validation(
@@ -581,7 +597,16 @@ pub async fn lock_elsewhere(
             answer.team = chosen.name;
             Ok(answer)
         }
-        Ok(ReviewReply::Refused { status, error }) => Err(lock_refused(status, error)),
+        Ok(ReviewReply::Refused { status, error }) => {
+            // The page or the lock is not as this computer last received
+            // it: read the team's Rules again first, so the person's next
+            // look (and their next try) is as the team server has it.
+            if status == 409 {
+                received_rules::refresh(settings_path, &chosen.url, &chosen.key, &chosen.member_id)
+                    .await;
+            }
+            Err(lock_refused(status, error))
+        }
         Err(error) => Err(lock_failed(error)),
     }
 }

@@ -172,3 +172,29 @@ async fn offer_relays_why_the_team_server_did_not_take_it() {
         assert!(!reason.contains("HTTP"));
     }
 }
+
+/// UX-RULE-SHARE-8: the offer tool says a locked rule can be offered a
+/// change too, decided by the owner or an admin; no tool locks or unlocks
+/// a rule.
+#[test]
+fn ux_rule_share_8_the_offer_tool_names_locked_rules_and_no_tool_locks() {
+    let tools = WenlanMcpServer::tool_router().list_all();
+    let offer = tools
+        .iter()
+        .find(|tool| tool.name == "offer_team_rule_change")
+        .expect("offer tool");
+    let description = offer.description.as_deref().unwrap_or_default();
+    assert!(
+        description.contains(
+            "changes nothing until the owner or an admin accepts; that holds for a locked rule too."
+        ),
+        "{description}"
+    );
+    for tool in &tools {
+        assert!(
+            !tool.name.contains("lock"),
+            "no AI tool locks or unlocks a team rule: {}",
+            tool.name
+        );
+    }
+}

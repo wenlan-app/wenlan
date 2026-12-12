@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
-//! `offer_team_rule_change`: the person's AI tool offers the team's owner a
-//! change to one of the team's Rules pages, through this computer's Wenlan
-//! and its member key (UX-RULE-SHARE-5). It is sent as the person's AI tool
-//! and changes nothing until the owner accepts it.
+//! `offer_team_rule_change`: the person's AI tool offers the team's owner or
+//! an admin a change to one of the team's Rules pages, through this
+//! computer's Wenlan and its member key (UX-RULE-SHARE-5). It is sent as the
+//! person's AI tool and changes nothing until the owner or an admin accepts
+//! it. No tool locks or unlocks a rule: only the person does.
 
 use super::{query_success, WenlanMcpServer};
 use crate::client::WenlanError;
