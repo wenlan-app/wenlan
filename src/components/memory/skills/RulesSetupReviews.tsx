@@ -7,7 +7,7 @@ import type { TFunction } from "i18next";
 import {
   applyPersonalRulePlan, applyRulesReview, applyRulesSettings, declinePageRuleMerge, dismissRulesSkillUpdate, previewRulesReview, reviewRulesSkill,
   type PullbackAction, type PullbackCard, type PullbackDecision, type PullbackPreview, type RulesSettingsPlan,
-  type PersonalRulePlan, type PersonalRulesOverview, type RulesReviewItem, type RulesReviewList, type RulesSetupStatus, type RulesSkillProposal, type RulesSkillReviewRequest,
+  type PersonalRulePlan, type PersonalRulesOverview, type RulesReviewItem, type RulesReviewList, type RulesSetupStatus, type RulesSkillProposal, type RulesSkillReviewRequest, type RulesSkillReviewResult,
 } from "../../../lib/tauri";
 import { ConfirmDialog } from "../../ConfirmDialog";
 import { Button } from "../settings/primitives";
@@ -15,7 +15,7 @@ import { dropAnswered, isRulesBusy, refreshRulesSetup } from "./useRulesSetup";
 import { RulesSetupDiff, RulesSetupDiffArea, RulesSetupPathText } from "./RulesSetupDiff";
 import { SkippedToolReasons } from "./SkippedToolReasons";
 import { targetAgentId, targetDisplayName, toolDisplayName } from "./RulesToolsHeader";
-import { humanName, rulesSetupFileLabel, rulesSetupMessage, rulesSetupName, rulesSetupNotice, toolItemKind, toolList } from "./rulesSetupText";
+import { humanName, rulesSetupFileLabel, rulesSetupMessage, rulesSetupName, rulesSetupNotice, skillPathTool, toolItemKind, toolList, toolListsToFit } from "./rulesSetupText";
 import { postTeamFollowNotice, useRulesOverview } from "./RulesStoreList";
 import { isCommit } from "./SkillsNeedYou";
 import "./rulesSetup.css";
@@ -78,22 +78,25 @@ export function RulesSetupReviews({ review, embedded }: { readonly review: Rules
           : proposal.scope;
         const request: RulesSkillReviewRequest = { id: proposal.id, action: "dismiss" };
         let details: React.ReactNode;
+        let writesNothing = false;
         if (action !== "dismiss") {
           const result = await reviewRulesSkill({ id: proposal.id, action: "preview", scope });
           if (result.status !== "review_preview" || result.delivery.blocked.length) throw new Error("Skill review is blocked");
-          // One entry per destination folder: the same line for each tool reads as a repeat.
-          const lines = [...new Set(result.delivery.files.map(({ before, after }) => {
-            const message = rulesSetupMessage(t, !before ? "create_copy" : !after ? "remove_copy" : "replace_copy");
-            return before?.permissions !== after?.permissions
-              ? `${message} · ${[before?.permissions, after?.permissions].filter(Boolean).join(" → ")}` : message;
-          }))];
-          details = <ul className="rules-setup-files">
-            {lines.map((line) => <li key={line}>{line}</li>)}
-            {result.delivery.cleared_overrides?.map((tool) => <li key={tool}>{rulesSetupName(tool)}</li>)}
-          </ul>;
+          // The same plain lines as the Rules page: the tools it reaches and
+          // what it replaces or removes, never a raw file mode (UX-SKILL-16).
+          // Keep in one tool reaches that tool only, so its line says "Updates".
+          const { reaches, lines } = skillConsequences(t, i18n.resolvedLanguage, humanName(proposal.name), result,
+            action === "all_tools" ? "rulesSetup.need.skillReaches" : "rulesSetup.need.updates");
+          const shown = [...reaches.slice(0, 1), ...lines];
+          details = shown.length ? <ul className="rules-setup-files">
+            {shown.map((line) => <li key={line}>{line}</li>)}
+          </ul> : undefined;
+          writesNothing = !result.delivery.files.length && !result.delivery.cleared_overrides?.length;
           Object.assign(request, { action: "accept", scope, token: result.delivery.token });
         }
-        setOtherPreview({ id: item.id, label, details, apply: () => reviewRulesSkill(request) }, false);
+        // Keeping it in the one tool it already lives in, when that writes
+        // nothing, answers in one tap, as on the Rules page.
+        setOtherPreview({ id: item.id, label, details, apply: () => reviewRulesSkill(request) }, action === "tool_only" && writesNothing);
       }
     } catch (error) {
       setFeedback({ failed: true, message: failure(error, "rulesSetup.previewFailed") });
@@ -628,6 +631,40 @@ export const SAVED_SKILL_TOOLS: Readonly<Record<string, string>> = {
   cursor: "cursor", open_code: "opencode", muse_code: "muse-code",
 };
 export const savedToolName = (id: string) => toolDisplayName(SAVED_SKILL_TOOLS[id] ?? id);
+
+export type SkillPreview = Extract<RulesSkillReviewResult, { status: "review_preview" }>;
+export const isSkillPreview = (result: RulesSkillReviewResult | undefined): result is SkillPreview => result?.status === "review_preview";
+
+export function toolsLine(t: TFunction, language: string | undefined, key: "rulesSetup.need.updates" | "rulesSetup.need.skillReaches", names: readonly string[]): string[] {
+  return names.length ? toolListsToFit(t, language, names).map((tools) => t(key, { tools })) : [];
+}
+
+/** What Use in all tools does, in plain lines: the tools it reaches, any
+ *  tool's own version it replaces or copy it removes, and permission changes
+ *  of a copy a tool already has. A new copy's own file modes are never shown:
+ *  they say nothing a person can judge. */
+export function skillConsequences(t: TFunction, language: string | undefined, name: string, preview: SkillPreview,
+  reachKey: "rulesSetup.need.updates" | "rulesSetup.need.skillReaches" = "rulesSetup.need.skillReaches"): { reaches: string[]; lines: string[] } {
+  const named = (paths: readonly (string | undefined)[]) => [...new Set(paths.flatMap((path) => {
+    const tool = path ? skillPathTool(path) : undefined;
+    return tool ? [toolDisplayName(tool)] : [];
+  }))];
+  const { files, cleared_overrides: cleared = [] } = preview.delivery;
+  const reaches = named(files.filter((file) => file.after).map((file) => file.path));
+  const replacedTools = [...new Set([...cleared.map(savedToolName), ...named(files.filter((file) => file.before && file.after).map((file) => file.path))])];
+  const removed = named(files.filter((file) => file.before && !file.after).map((file) => file.path));
+  const permissions = named(files.filter((file) => file.before && file.after && file.before.permissions !== file.after.permissions).map((file) => file.path));
+  const list = (names: readonly string[]) => toolList(language, names);
+  return {
+    reaches: toolsLine(t, language, reachKey, reaches),
+    lines: [
+      ...(replacedTools.length ? [t("rulesSetup.need.skillReplaces", { count: replacedTools.length, tools: list(replacedTools), name })] : []),
+      ...(removed.length ? [t("rulesSetup.need.skillRemoves", { tools: list(removed) })] : []),
+      ...(permissions.length ? [t("rulesSetup.need.skillPermissions", { tools: list(permissions) })] : []),
+    ],
+  };
+}
+
 
 /** A waiting skill's title: a change to a skill Wenlan holds reads as an update of that skill (UX-SKILL-50). */
 export function skillProposalTitle(t: TFunction, proposal: RulesSkillProposal, toolName: (id: string) => string = savedToolName): string {

@@ -139,6 +139,16 @@ impl WenlanClient {
         self.session.as_ref()
     }
 
+    /// The Wenlan web page where waiting skills are answered, on this
+    /// computer: only a loopback daemon has one a person's browser can open.
+    pub fn skills_page_link(&self) -> Option<String> {
+        let base = self.base_url.trim_end_matches('/');
+        let host = base.strip_prefix("http://")?;
+        let host = host.split('/').next()?;
+        let name = host.rsplit_once(':').map_or(host, |(name, _)| name);
+        matches!(name, "127.0.0.1" | "localhost" | "[::1]").then(|| format!("{base}/#/skills"))
+    }
+
     pub fn new(base_url: String) -> Self {
         Self::with_http_client(base_url, Client::new())
     }

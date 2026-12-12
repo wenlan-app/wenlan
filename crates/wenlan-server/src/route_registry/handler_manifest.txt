@@ -437,6 +437,7 @@ main|post|/api/rules/setup/sync|wenlan_server::rulesync_routes::sync
 main|post|/api/rules/personal/show|wenlan_server::rulesync_routes::personal_rules::show
 main|post|/api/rules/personal/propose|wenlan_server::rulesync_routes::personal_rules::propose
 main|post|/api/rules/web/suggest|wenlan_server::rulesync_routes::web_suggestions::suggest
+main|post|/api/rules/web/withdraw|wenlan_server::rulesync_routes::web_suggestions::withdraw
 main|get|/api/rules/personal/overview|wenlan_server::rulesync_routes::personal_rules::overview
 main|get|/api/rules/personal/skills|wenlan_server::rulesync_routes::held_skills::list
 main|post|/api/rules/personal/skills/read|wenlan_server::rulesync_routes::held_skills::read
@@ -467,6 +468,7 @@ main|get|/api/skills/registry/proposals|wenlan_server::rulesync_registry::saved_
 main|post|/api/skills/registry/review|wenlan_server::rulesync_registry::saved_skills::review_skill
 main|get|/api/skills/registry/ai-tool/waiting|wenlan_server::rulesync_registry::saved_skills::ai_tool::waiting
 main|post|/api/skills/registry/ai-tool/answer|wenlan_server::rulesync_registry::saved_skills::ai_tool::answer
+main|post|/api/skills/registry/withdraw|wenlan_server::rulesync_registry::saved_skills::withdraw_skills
 main|post|/api/spaces/{name}/wiki/rules/team|wenlan_server::repo_wiki_routes::handle_project_team_rules
 main|post|/api/spaces/{name}/wiki/shared-rules/proposals|wenlan_server::repo_wiki_routes::handle_shared_rule_proposals
 main|post|/api/spaces/{name}/wiki/shared-rules/propose|wenlan_server::repo_wiki_routes::handle_propose_shared_rules

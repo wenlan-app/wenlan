@@ -8,14 +8,14 @@ import type { TFunction } from "i18next";
 import { useExampleWikiActive } from "../../../lib/exampleWiki/mode";
 import {
   acceptSpaceRules, applyRulesReview, declineSpaceRules, listSpaceRulesSuggestions, reviewRulesSkill, skillsFromLibraryEnabled,
-  type PersonalRulePlan, type PullbackAction, type RulesReviewItem, type RulesReviewList, type RulesSkillReviewResult,
+  type PersonalRulePlan, type PullbackAction, type RulesReviewItem, type RulesReviewList,
   type SpaceRulesSuggestion,
 } from "../../../lib/tauri";
 import { Button } from "../settings/primitives";
 import { FitText } from "./FitText";
 import { HOW_I_WORK_QUERY_KEYS } from "./howIWorkModel";
 import {
-  AlsoDoesLines, PersonalRuleDetails, RulesSetupReviews, planAlsoTools, putsBackFile, planAnswers, planParts, planReachTools, reviewItemTitle, reviewItemTitles, reviewItemTools,
+  AlsoDoesLines, isSkillPreview, skillConsequences, toolsLine, type SkillPreview, PersonalRuleDetails, RulesSetupReviews, planAlsoTools, putsBackFile, planAnswers, planParts, planReachTools, reviewItemTitle, reviewItemTitles, reviewItemTools,
   reviewItemWhy, savedToolName, sharedChangeCount, skillProposalTitle, skillSavedLines, usePlanAnswer, type ReviewNote,
 } from "./RulesSetupReviews";
 import { ReviewToggle, Row } from "./NeedRow";
@@ -25,7 +25,7 @@ import { UpdatesRow, type SkillUpdateItem } from "./SkillsNeedYou";
 import { plainWikiLinks, useRulesOverview } from "./RulesStoreList";
 import { BUSY_RETRY, SKILL_PREVIEW_KEY, dropAnswered, isRulesBusy, isSkillReviewStale, readHealth, refreshRulesSetup, type ReadHealth } from "./useRulesSetup";
 import { targetAgentId, targetDisplayName, toolDisplayName } from "./RulesToolsHeader";
-import { humanName, latinGap, rulesSetupMessage, rulesSetupName, skillPathTool, skillSummary, toolItemKind, toolList, toolListsToFit } from "./rulesSetupText";
+import { humanName, latinGap, rulesSetupMessage, rulesSetupName, skillPathTool, skillSummary, toolItemKind, toolList } from "./rulesSetupText";
 import "./rulesSetup.css";
 import "./findSkills.css";
 
@@ -328,9 +328,6 @@ export function RulesNeedYou({ rows, review, focusTool, onFocused, skillTools, c
 }
 
 /** "Updates Claude Code, Codex and Cursor", with fewer names on a narrow row. */
-function toolsLine(t: TFunction, language: string | undefined, key: "rulesSetup.need.updates" | "rulesSetup.need.skillReaches", names: readonly string[]): string[] {
-  return names.length ? toolListsToFit(t, language, names).map((tools) => t(key, { tools })) : [];
-}
 
 /** A plan an AI tool proposed: the tools it updates, its parts and "Also
  *  does" steps under it, See changes for the exact text, and Apply, which
@@ -463,32 +460,6 @@ function RemovedRow({ rowKey, item, review, onNote, skipped }: {
 export const skillBodyText = (text: string) => text.replace(/\r\n?/gu, "\n").replace(/^\uFEFF?---\n[\s\S]*?\n---\n?/u, "").replace(/^\n+/u, "").trimEnd();
 export function SkillText({ text }: { readonly text: string }) {
   return <pre className="rules-need-skill-text" dir="auto">{skillBodyText(text)}</pre>;
-}
-
-type SkillPreview = Extract<RulesSkillReviewResult, { status: "review_preview" }>;
-const isSkillPreview = (result: RulesSkillReviewResult | undefined): result is SkillPreview => result?.status === "review_preview";
-
-/** What Use in all tools does, in plain lines: the tools it reaches, any
- *  tool's own version it replaces or copy it removes, and permission changes. */
-function skillConsequences(t: TFunction, language: string | undefined, name: string, preview: SkillPreview): { reaches: string[]; lines: string[] } {
-  const named = (paths: readonly (string | undefined)[]) => [...new Set(paths.flatMap((path) => {
-    const tool = path ? skillPathTool(path) : undefined;
-    return tool ? [toolDisplayName(tool)] : [];
-  }))];
-  const { files, cleared_overrides: cleared = [] } = preview.delivery;
-  const reaches = named(files.filter((file) => file.after).map((file) => file.path));
-  const replacedTools = [...new Set([...cleared.map(savedToolName), ...named(files.filter((file) => file.before && file.after).map((file) => file.path))])];
-  const removed = named(files.filter((file) => file.before && !file.after).map((file) => file.path));
-  const permissions = named(files.filter((file) => file.before && file.after && file.before.permissions !== file.after.permissions).map((file) => file.path));
-  const list = (names: readonly string[]) => toolList(language, names);
-  return {
-    reaches: toolsLine(t, language, "rulesSetup.need.skillReaches", reaches),
-    lines: [
-      ...(replacedTools.length ? [t("rulesSetup.need.skillReplaces", { count: replacedTools.length, tools: list(replacedTools), name })] : []),
-      ...(removed.length ? [t("rulesSetup.need.skillRemoves", { tools: list(removed) })] : []),
-      ...(permissions.length ? [t("rulesSetup.need.skillPermissions", { tools: list(permissions) })] : []),
-    ],
-  };
 }
 
 /** Each file an answer writes, one line per tool: create, update or remove

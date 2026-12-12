@@ -62,7 +62,7 @@ wenlan-mcp --origin-url http://127.0.0.1:7879
 
 ## Tools
 
-The local stdio surface is locked at exactly 72 tools. The table below calls
+The local stdio surface is locked at exactly 73 tools. The table below calls
 out the wiki loop, the primary memory loop, and the unique refinement-review
 queue.
 
@@ -91,6 +91,7 @@ queue.
 | `search_skills` | Search skills.sh for a skill that could help; failing skills are never returned, and ones with warnings only with `include_warnings`. Read-only: installing is the person's to do (`wenlan skills install`, or the Wenlan app). Local stdio only. |
 | `read_skill` | With no name, list every skill the person holds (their own, the ones they saved, and registry installs that passed their checks): name, one-line description, where it applies and its files. With a name, return its SKILL.md and file list; with a file too, that one text file (at most 64 KiB, never a file that runs). Read-only. Also offered to the owner's whole-library web connection (`--tool-profile web-write`), never to a team member or a Space-limited connection. |
 | `save_skill` | Propose a skill with a name, description, Markdown body, optional text files and scope across tools or for one tool. The person reviews the proposal with `wenlan skills pending` and `wenlan skills review`. Local stdio only. |
+| `withdraw_skill` | Take back skills this AI tool suggested that still wait for the person, such as an older version sent under another name. Nothing in any AI tool changes. |
 | `write_page` | Create or update a wiki page; sources are optional. Pass `expected_version` from `read_page` on a refresh; a stale version is refused, and a locked page or an unversioned refresh of an edited page goes through a revision card. Pass `basis` (`{page_id, version}` per note read) when the page was written from other notes; the reply lists the page's bases. Pass `code_basis` (`{repo_root, path, line_start, line_end}`) for lines of code the page relies on; Wenlan reads the file when you write and tells you when the lines change. When the person explicitly asked for a change to their own sentences, set `person_asked` to their exact words (with `expected_version`, local stdio only): the change lands, and history lists it as asked by them. |
 | `restore_page_version` | Put an earlier version of a page back, as a new version, when the user asks. Pass the `version`, `expected_version` from `read_page`, and `person_asked` (their exact words) when it changes the person's own sentences. Local stdio only. |
 | `page_basis` | Mark, diff, confirm or remove what one page relies on another page for. `mark` and `confirm` take the basis note's `version` and are refused if it moved on. Changes are local stdio only. |

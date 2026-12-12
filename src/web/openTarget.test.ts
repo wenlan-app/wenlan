@@ -6,7 +6,7 @@ describe("parseOpenTarget", () => {
   it("recognizes supported destinations", () => {
     expect(parseOpenTarget("#/page/a%2Db_1.test")).toEqual({ kind: "page", pageId: "a-b_1.test" });
     expect(parseOpenTarget(`#/page/${"a".repeat(128)}`)).toEqual({ kind: "page", pageId: "a".repeat(128) });
-    for (const kind of ["review", "search", "capture"] as const) {
+    for (const kind of ["review", "search", "capture", "skills"] as const) {
       expect(parseOpenTarget(`#/${kind}`)).toEqual({ kind });
     }
   });
