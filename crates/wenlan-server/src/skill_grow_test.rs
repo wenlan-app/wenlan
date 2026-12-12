@@ -7824,9 +7824,10 @@ async fn ux_hist_1_a_rules_page_with_the_old_nightly_entry_still_serves_its_hist
     );
 }
 
-/// Design v5 F4: after the one yes for the whole library, a Space nobody
-/// looked at gets only lines that trace to the person. A line taken from what
-/// an AI tool wrote waits; the same line on the person's own page goes.
+/// Design v5 F4, narrowed 2026-12-11 ("only my own words"): after the one yes
+/// for the whole library, a Space nobody looked at gets only lines the person
+/// wrote. A line an AI tool wrote waits, even when it cites a memory of what
+/// the person typed; the same line on the person's own page goes.
 #[tokio::test]
 async fn after_the_library_yes_a_line_an_ai_wrote_does_not_reach_every_tool_unseen() {
     let _lock = crate::TEST_DATA_DIR_LOCK
@@ -7944,10 +7945,9 @@ async fn after_the_library_yes_a_line_an_ai_wrote_does_not_reach_every_tool_unse
         .unwrap();
 
     refresh(&scratch, &model).await;
-    assert_eq!(
-        texts(&read_rules_as_codex(&scratch, Some("Later Cited")).await),
-        vec![RULE_TEXT],
-        "a line whose memory keeps the person's own words goes"
+    assert!(
+        texts(&read_rules_as_codex(&scratch, Some("Later Cited")).await).is_empty(),
+        "only the person's own words make a rule: an AI's sentence citing their memory does not"
     );
     assert!(
         texts(&read_rules_as_codex(&scratch, Some("Later AI")).await).is_empty(),

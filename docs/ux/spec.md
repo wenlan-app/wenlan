@@ -71,6 +71,10 @@ intent and spec"); every change is checked against these:
 - Wenlan asks only when it truly cannot decide, which should almost never
   happen.
 - Each item shows its layer and who set it, with nothing to manage.
+- A rule comes only from the person's own words: a line they typed in a
+  tool's rules file, something they told an AI in a conversation, or a team
+  rule they accepted. Sentences Wenlan or an AI writes on pages stay what
+  Wenlan knows and never become rules (Qi-Xuan, 2026-12-11).
 - Team: a member's own line wins for them. Only admins lock a rule, and only
   for safety or permissions (such as never pushing to main). Members offer a
   change and the owner accepts it; that is the one ask that stays.
@@ -4116,15 +4120,15 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   first skill from a new author), 2026-12-09.
   Tests named `ux_skill_50_*`.
 - **UX-SKILL-51** `shipped` Rules from the person's pages reach their AI
-  tools by evidence, and Wenlan tells the person after, with Undo; it does not
-  ask first. A line passes when it quotes the person's own words (every
-  sentence it quotes is theirs: written, edited or accepted; or cites a memory
-  that keeps their words; or sits on a page that follows only their pages), or
-  it shows up in two or more separate conversations (the memories it cites,
-  with the conversations they were seen again in; one chat imported twice is
-  one). A sentence nobody can name the writer of does not count as theirs. A
+  tools only when they are the person's own words, and Wenlan tells the
+  person after, with Undo; it does not ask first. A line passes when every
+  sentence it quotes on its page is theirs: written, edited or accepted by
+  them. A sentence Wenlan or an AI tool wrote never becomes a rule, even when
+  it cites a memory of what they said, sits on a page that follows theirs, or
+  turns up in many conversations: it stays on its page as what Wenlan knows.
+  A sentence nobody can name the writer of does not count as theirs. A
   confirmed preference, a line the person wrote, saved or edited passes at
-  once. Wenlan adds a passing line and takes out one that fails, and records
+  once. Qi-Xuan chose "Yes, only my own words", 2026-12-11. Wenlan adds a passing line and takes out one that fails, and records
   it as done by Wenlan, never as the person's. One quiet line above the Rules
   list says what happened in plain words: "3 rules added from your pages · Undo"
   or "Wenlan stopped sending 2 rules an AI wrote without your say-so · See them
