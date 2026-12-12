@@ -490,6 +490,91 @@ fn read_one(skills: &[HeldSkill], name: &str, file: Option<&str>) -> Result<Held
     })
 }
 
+/// Each skill says who put it in the person's set when that is known: the
+/// one tool a personal skill was found in, a saved one, the source of an
+/// installed one, Wenlan's own; a skill several tools held says nothing.
+#[test]
+fn held_skills_say_who_set_each_one() {
+    use wenlan_types::held_skills::SkillSetBy;
+    let registry_root = tempfile::tempdir().unwrap();
+    install(registry_root.path(), "pdf", &[], Verdict::Pass, Scope::All);
+    let registry = held_ready_skills(registry_root.path()).unwrap();
+    let mut recall = adopted(
+        "recall",
+        false,
+        &["musecode"],
+        &skill_md("recall", "Wenlan"),
+    );
+    recall.files.insert(
+        PathBuf::from(".wenlan-managed"),
+        b"0123456789abcdef".to_vec(),
+    );
+    let personal = vec![
+        recall,
+        adopted("ship", false, &["claudecode"], &skill_md("ship", "Ship")),
+        adopted(
+            "cite",
+            true,
+            &["claudecode", "codexcli"],
+            &skill_md("cite", "Cite"),
+        ),
+    ];
+    let saved = vec![(
+        "notes".into(),
+        HeldSkillScope::Every,
+        files(&[("SKILL.md", &skill_md("notes", "Notes"))]),
+    )];
+    let skills = held_skills(&personal, saved, registry, &BTreeMap::new());
+    let set_by: BTreeMap<&str, Option<SkillSetBy>> = skills
+        .iter()
+        .map(|skill| (skill.summary.name.as_str(), skill.summary.set_by.clone()))
+        .collect();
+    assert_eq!(
+        set_by,
+        BTreeMap::from([
+            ("cite", None),
+            ("notes", Some(SkillSetBy::Saved)),
+            (
+                "pdf",
+                Some(SkillSetBy::Installed {
+                    source: "example/skills".into()
+                })
+            ),
+            ("recall", Some(SkillSetBy::Wenlan)),
+            (
+                "ship",
+                Some(SkillSetBy::PersonInTool {
+                    tool: "claudecode".into()
+                })
+            ),
+        ])
+    );
+    // Found in Claude Code only, but the person removed it from Codex or
+    // left it out there: it may have been added in Codex, so nothing is said.
+    let f = crate::rulesync_routes::tests::Fixture::new();
+    std::fs::create_dir_all(f.setup.home.join(".claude/skills/ship")).unwrap();
+    f.write(".claude/skills/ship/SKILL.md", &skill_md("ship", "Ship"));
+    f.adopt_from_plan();
+    let registry = tempfile::tempdir().unwrap();
+    let ship = || {
+        let (held, _, _) = gather_in(&f.setup, registry.path(), false, false).unwrap();
+        held.into_iter()
+            .find(|skill| skill.summary.name == "ship")
+            .and_then(|skill| skill.summary.set_by)
+    };
+    let before = ship();
+    crate::rulesync_registry::ignore_for_test(&f.setup, Path::new(".agents/skills/ship")).unwrap();
+    assert_eq!(
+        (before, ship()),
+        (
+            Some(SkillSetBy::PersonInTool {
+                tool: "claudecode".into()
+            }),
+            None
+        )
+    );
+}
+
 #[test]
 fn held_skills_lists_all_three_stores_deduped_by_name() {
     let registry_root = tempfile::tempdir().unwrap();
@@ -1243,6 +1328,10 @@ fn ux_skill_42_wenlan_plugin_and_muse_bundle_copy_are_one_shared_skill_row() {
     assert_eq!(summaries.iter().filter(|summary| summary.shared).count(), 1);
 
     let mut no_claude_plugin = summaries.clone();
+    // As on a walk: found only in Muse Code's folder, so it read as set there.
+    no_claude_plugin[0].set_by = Some(wenlan_types::held_skills::SkillSetBy::PersonInTool {
+        tool: "musecode".into(),
+    });
     std::fs::write(
         home.path().join(".claude/settings.json"),
         r#"{"enabledPlugins":{"other@marketplace":true}}"#,
@@ -1256,6 +1345,16 @@ fn ux_skill_42_wenlan_plugin_and_muse_bundle_copy_are_one_shared_skill_row() {
     );
     assert!(!no_claude_plugin[0].shared);
     assert_eq!(
+        (
+            no_claude_plugin[0].reason.as_deref(),
+            no_claude_plugin[0].set_by.as_ref()
+        ),
+        (
+            Some(super::super::share::WENLAN_OWN_SKILL_REASON),
+            Some(&wenlan_types::held_skills::SkillSetBy::Wenlan)
+        )
+    );
+    assert_eq!(
         no_claude_plugin[0]
             .delivered
             .as_deref()
@@ -1264,6 +1363,28 @@ fn ux_skill_42_wenlan_plugin_and_muse_bundle_copy_are_one_shared_skill_row() {
             .map(String::as_str)
             .collect::<Vec<_>>(),
         ["codexcli", "musecode"]
+    );
+    // Known as Wenlan's own only from a saved share refusal (as on a walk):
+    // the tile still says Wenlan set it, not the tool its copy was found in.
+    let f = crate::rulesync_routes::tests::Fixture::new();
+    f.adopt_from_plan();
+    let mut manifest = f.setup.load().unwrap().unwrap();
+    manifest.skill_share_reasons.insert(
+        no_claude_plugin[0].name.clone(),
+        super::super::share::WENLAN_OWN_SKILL_REASON.into(),
+    );
+    let mut saved = vec![HeldSkillSummary {
+        shared: false,
+        reason: None,
+        set_by: Some(wenlan_types::held_skills::SkillSetBy::PersonInTool {
+            tool: "musecode".into(),
+        }),
+        ..no_claude_plugin[0].clone()
+    }];
+    stated_reasons(&f.setup.home, &f.setup.data, &manifest, &mut saved);
+    assert_eq!(
+        saved[0].set_by,
+        Some(wenlan_types::held_skills::SkillSetBy::Wenlan)
     );
 }
 

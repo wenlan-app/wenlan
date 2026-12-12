@@ -14,8 +14,8 @@ import { forgetRecentPlace, recordRecentPlace } from "../../../lib/recentPlaces"
 import { DetailReadingFrame } from "../DetailLayout";
 import { HELD_SKILLS_KEY, INSTALLED_SKILLS_KEY, LOCAL_SKILLS_KEY, refusalText } from "./FindSkillsView";
 import { skillBodyText } from "./RulesNeedYou";
-import { AutoShareNotice, InstalledParts, KeepOnlyAction, localSkillsByName, localSkillTag, SkillTags, skillOrigin, toolNames, useInAllTools, usedNoteText, waitingReview, placed } from "./SkillsList";
-import { offerKey, offerRuleEntries, offersTouching, offerTouchLine, ReceivedStateLines, receivedRuleEntries, receivedUpdated, rulesStoreReadable, storeRuleEntries, teamRuleEntries, useReceivedTeamRules, useRulesOverview, useRulesStoreShown, useTeamRuleShare, rulePreview, sharedWithTeamText } from "./RulesStoreList";
+import { AutoShareNotice, InstalledParts, KeepOnlyAction, localSkillsByName, localSkillTag, SkillTags, skillOrigin, skillSetByText, toolNames, useInAllTools, usedNoteText, waitingReview, placed } from "./SkillsList";
+import { offerKey, offerRuleEntries, offersTouching, offerTouchLine, ReceivedStateLines, receivedRuleEntries, receivedUpdated, rulesStoreReadable, storeRuleEntries, teamRuleEntries, useReceivedTeamRules, useRulesOverview, useRulesStoreShown, useTeamRuleShare, rulePreview, ruleLayerText, ruleSetByText, sharedWithTeamText } from "./RulesStoreList";
 import { useOfferDecision } from "./TeamOfferTab";
 import { ReceivedEverywhereSwitch } from "./ReceivedEverywhereSwitch";
 import { targetDisplayName } from "./RulesToolsHeader";
@@ -28,14 +28,14 @@ import "./findSkills.css";
 import "./rulesSetup.css";
 
 function TileFrame({ title, chips, description, origin, notes, actions, children }: {
-  readonly title: string; readonly chips?: ReactNode; readonly description?: string; readonly origin?: string; readonly notes?: ReactNode;
+  readonly title: string; readonly chips?: ReactNode; readonly description?: string; readonly origin?: string | readonly (string | undefined)[]; readonly notes?: ReactNode;
   readonly actions?: ReactNode; readonly children: ReactNode;
 }) {
   return <div className="page-detail tile-tab"><DetailReadingFrame className="page-detail-document">
     <h1 className="page-detail-title">{title}</h1>
     {chips && <div className="skills-tile-tags tile-tab-chips">{chips}</div>}
     {description && <p className="skills-detail-what">{description}</p>}
-    {origin && <p className="skills-detail-from">{origin}</p>}
+    {(typeof origin === "string" ? [origin] : origin ?? []).filter(Boolean).map((line) => <p key={line} className="skills-detail-from">{line}</p>)}
     {notes}
     {actions && <div className="tile-tab-actions">{actions}</div>}
     {children}
@@ -240,7 +240,7 @@ function OwnSkillTabView({ name, onBackToList, onTitle }: { readonly name: strin
   </> : undefined;
   return (<>
     <TileFrame title={name} chips={<><SkillTags skill={skill} />{team.chip && <span className="skills-tile-tag" data-team>{team.chip}</span>}</>}
-      description={description ?? undefined} origin={skillOrigin(t, skill, installed)} notes={team.notes} actions={actions}>
+      description={description ?? undefined} origin={skillSetByText(t, skill) ?? skillOrigin(t, skill, installed)} notes={team.notes} actions={actions}>
       {used && <p className="find-skills-muted" role="status">{usedNoteText(t, i18n.resolvedLanguage, skill, used ? used.reached : undefined)}</p>}
       {!skill.shared && skill.reason && !autoShared && <p className="find-skills-muted" role="note">{skill.reason}</p>}
       <AutoShareNotice name={name} onlyTool={skill.onlyTool} receipt={autoShared} />
@@ -346,7 +346,7 @@ export function RuleTabView({ tileKey, title, onBackToList, onTitle, onOpenTile 
       : <p key={item.id} className="rules-received-line">{line}</p>;
   })}</> : undefined;
   return <>
-    <TileFrame title={heading} notes={offerLines} origin={sharedWithTeamText(t, i18n.resolvedLanguage, entry)} chips={<>{entry.where !== undefined && <WhereChip where={entry.where} panel />}{entry.tag && !entry.sharedIn && <span className="skills-tile-tag" data-team={entry.teamSpace !== undefined || undefined}>{entry.tag}</span>}</>}
+    <TileFrame title={heading} notes={offerLines} origin={[[ruleLayerText(t, entry), ruleSetByText(t, i18n.resolvedLanguage, entry.origin)].filter(Boolean).join(" · "), sharedWithTeamText(t, i18n.resolvedLanguage, entry)]} chips={<>{entry.where !== undefined && <WhereChip where={entry.where} panel />}{entry.tag && !entry.sharedIn && <span className="skills-tile-tag" data-team={entry.teamSpace !== undefined || undefined}>{entry.tag}</span>}</>}
       actions={actions.length > 0 || notice ? <>
         {actions.map((action) => <button key={action.label} type="button" className="find-skills-link-button" disabled={action.disabled} onClick={action.run}>{action.label}</button>)}
         {notice}

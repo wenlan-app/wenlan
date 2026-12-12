@@ -52,6 +52,7 @@ fn builtin_skill() -> HeldSkillSummary {
         only_tool: None,
         withheld: false,
         left_out: Vec::new(),
+        set_by: Some(wenlan_types::held_skills::SkillSetBy::Wenlan),
     }
 }
 

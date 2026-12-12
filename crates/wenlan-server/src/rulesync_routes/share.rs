@@ -552,16 +552,13 @@ pub(super) fn left_out_reason(tools: &[&str]) -> String {
     )
 }
 
-/// What a tile says for a skill the person removed by hand from some tools.
-pub(super) fn removed_there_reason(tools: &[&str]) -> String {
-    format!("Not in {} because you removed it there.", tool_list(tools))
-}
-
-fn tool_list(tools: &[&str]) -> String {
+/// The tools a "Not in …" sentence names: "Codex", "Codex or Cursor",
+/// "Claude Code, Codex or Cursor".
+pub(super) fn tool_list(tools: &[&str]) -> String {
     match tools {
         [] => "a tool".to_owned(),
         [one] => (*one).to_owned(),
-        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+        [rest @ .., last] => format!("{} or {last}", rest.join(", ")),
     }
 }
 
