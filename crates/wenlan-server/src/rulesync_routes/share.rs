@@ -411,17 +411,16 @@ pub(super) fn auto_share_unreasoned_skills(
     Ok(())
 }
 
-/// Whether Wenlan may share this copy of a skill by itself now: it sits in one
-/// tool or in the shared skills folder, the person did not choose Keep only,
-/// and no refusal is saved for its name.
+/// Whether Wenlan may share this copy of a skill by itself now.
 fn wants_auto_share(
     manifest: &Manifest,
     skill: &wenlan_core::rulesync_adopt::AdoptedSkill,
 ) -> bool {
     !manifest.skill_keep_only.contains(&skill.name)
-        && !manifest.skill_share_reasons.contains_key(&skill.name)
-        // A skill in the shared skills folder is meant for every tool.
-        && (skill.shared || skill.targets.len() == 1)
+        && manifest
+            .skill_share_reasons
+            .get(&skill.name)
+            .is_none_or(|reason| is_left_out_reason(reason))
 }
 
 /// The person did not choose Keep only for the name, and no refusal is saved.
@@ -479,9 +478,22 @@ pub(super) fn clear_stale_skill_share_preferences(setup: &Setup) -> Result<()> {
         .filter(|(name, version)| held.get(*name) != Some(*version))
         .map(|(name, _)| name.clone())
         .collect();
-    manifest
-        .skill_share_reasons
-        .retain(|name, _| held.contains_key(name) && !changed.contains(name));
+    manifest.skill_share_reasons.retain(|name, reason| {
+        held.contains_key(name)
+            && (!changed.contains(name)
+                || is_left_out_reason(reason)
+                || reason.ends_with(" because you chose to leave it out there."))
+    });
+    let mut reason_migrated = false;
+    for reason in manifest.skill_share_reasons.values_mut() {
+        if let Some(tools) = reason
+            .strip_prefix("Not in ")
+            .and_then(|text| text.strip_suffix(" because you chose to leave it out there."))
+        {
+            *reason = left_out_reason(&[tools]);
+            reason_migrated = true;
+        }
+    }
     manifest
         .skill_share_reason_versions
         .retain(|name, _| manifest.skill_share_reasons.contains_key(name));
@@ -497,6 +509,7 @@ pub(super) fn clear_stale_skill_share_preferences(setup: &Setup) -> Result<()> {
         || old_keep_only != manifest.skill_keep_only.len()
         || old_reasons != manifest.skill_share_reasons.len()
         || old_versions != manifest.skill_share_reason_versions.len()
+        || reason_migrated
     {
         setup.save(&manifest)?;
     }
@@ -506,9 +519,14 @@ pub(super) fn clear_stale_skill_share_preferences(setup: &Setup) -> Result<()> {
 /// What a tile says for a skill the person left out of some tools.
 pub(super) fn left_out_reason(tools: &[&str]) -> String {
     format!(
-        "Not in {} because you chose to leave it out there.",
+        "Not in {} because you skipped a folder there that may be this skill.",
         tool_list(tools)
     )
+}
+
+pub(super) fn is_left_out_reason(reason: &str) -> bool {
+    reason.starts_with("Not in ")
+        && reason.ends_with(" because you skipped a folder there that may be this skill.")
 }
 
 /// The tools a "Not in …" sentence names: "Codex", "Codex or Cursor",
@@ -571,7 +589,6 @@ fn drop_left_out_locations(setup: &Setup, manifest: &mut Manifest) -> Result<boo
             keep
         });
         if !tools.is_empty() {
-            skill.shared = false;
             reasons.push((skill.name.clone(), left_out_reason(&tools)));
         }
     }
@@ -1153,18 +1170,22 @@ impl Setup {
             &enrolled,
             render_skills,
             (&mut listing, &mut operations),
-            Some(name),
+            (Some(name), by == ShareBy::Wenlan),
         )?;
         if operations.is_empty() {
             // Every copy of the name counts: the shared folder's copy and a
             // tool's own identical copy may be held as two entries.
+            let ignored = rulesync_registry::ignored_skill_folders(&self.data)?;
             let lacking = enrolled.iter().any(|target| {
-                !manifest
+                let held = manifest
                     .master
                     .skills
                     .iter()
                     .filter(|skill| skill.name == name)
-                    .any(|skill| skill.locations.contains_key(target.id))
+                    .any(|skill| skill.locations.contains_key(target.id));
+                let skipped = by == ShareBy::Wenlan
+                    && ignored.contains(&Path::new(target.skills.destination).join(name));
+                !held && !skipped
             });
             if let Some(stay) = listing.stays.first() {
                 bail!("{name} stays where it is: {}", stay.reason);
@@ -1175,8 +1196,15 @@ impl Setup {
                 !lacking,
                 "{name} stays where it is: your other tools already have their own copy of it, which Wenlan left alone"
             );
-            manifest.skill_share_reasons.remove(name);
-            manifest.skill_share_reason_versions.remove(name);
+            if by == ShareBy::Person
+                || !manifest
+                    .skill_share_reasons
+                    .get(name)
+                    .is_some_and(|reason| is_left_out_reason(reason))
+            {
+                manifest.skill_share_reasons.remove(name);
+                manifest.skill_share_reason_versions.remove(name);
+            }
             if by == ShareBy::Person {
                 manifest.skill_keep_only.remove(name);
             }
@@ -1260,8 +1288,15 @@ impl Setup {
         if by == ShareBy::Person {
             manifest.skill_keep_only.remove(name);
         }
-        manifest.skill_share_reasons.remove(name);
-        manifest.skill_share_reason_versions.remove(name);
+        if by == ShareBy::Person
+            || !manifest
+                .skill_share_reasons
+                .get(name)
+                .is_some_and(|reason| is_left_out_reason(reason))
+        {
+            manifest.skill_share_reasons.remove(name);
+            manifest.skill_share_reason_versions.remove(name);
+        }
         if let Some(reason) = partly {
             manifest
                 .skill_share_reason_versions
@@ -1609,7 +1644,7 @@ impl Setup {
             &enrolled,
             render_skills,
             (&mut listing, &mut operations),
-            None,
+            (None, false),
         )?;
         self.plan_file_shares(root, manifest, &enrolled, &mut listing, &mut operations)?;
         let mut settings = self.plan_setting_shares(root, manifest)?;
@@ -1686,10 +1721,11 @@ impl Setup {
         enrolled: &[&'static PersonalTarget],
         render_skills: &impl Fn(&str, &SkillPackages) -> Result<SkillFiles>,
         (listing, operations): (&mut Listing, &mut Vec<Pending>),
-        // Only the skill of this name, for "Use in all tools" on one skill.
-        only: Option<&str>,
+        // Only one skill for "Use in all tools"; skip ignored folders on auto share.
+        (only, skip_ignored): (Option<&str>, bool),
     ) -> Result<Vec<SkillAddition>> {
         let saved = rulesync_registry::saved_skill_deliveries(&self.data)?;
+        let ignored = rulesync_registry::ignored_skill_folders(&self.data)?;
         let saved_name = |target: &PersonalTarget, name: &str| {
             saved
                 .names
@@ -1766,10 +1802,14 @@ impl Setup {
                 continue;
             }
             for target in missing {
-                wanted
-                    .entry((target.id, Path::new(target.skills.destination).join(name)))
-                    .or_default()
-                    .push((index, source_target, source.clone()));
+                let folder = Path::new(target.skills.destination).join(name);
+                if !skip_ignored || !ignored.contains(&folder) {
+                    wanted.entry((target.id, folder)).or_default().push((
+                        index,
+                        source_target,
+                        source.clone(),
+                    ));
+                }
             }
         }
         let mut rendered = BTreeMap::<(usize, &str), Result<SkillFiles, String>>::new();

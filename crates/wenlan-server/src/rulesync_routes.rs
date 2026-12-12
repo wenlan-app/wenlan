@@ -2500,22 +2500,20 @@ fn unreasoned_unshared_skill_names_in(setup: &Setup) -> Result<(Vec<String>, BTr
         by_name
             .into_iter()
             .filter(|(name, entries)| {
-                // A one-tool skill, or one in the shared skills folder that
-                // the Skills list shows for every tool: the sync promises to
-                // copy both to the tools that still lack them.
+                // A held skill reaches enrolled tools added later unless the
+                // person chose to keep it in its current tools.
                 let lacking = enrolled.iter().any(|target| {
                     !entries
                         .iter()
                         .any(|skill| skill.locations.contains_key(*target))
                 });
-                let one_tool = entries
-                    .iter()
-                    .any(|skill| skill.targets.len() == 1 && !skill.shared)
-                    && (entries.len() == 1 || lacking);
-                (one_tool || entries.iter().any(|skill| skill.shared) && lacking)
+                lacking
                     && !manifest.skill_keep_only.contains(*name)
                     && !kept_for.contains_key(*name)
-                    && !manifest.skill_share_reasons.contains_key(*name)
+                    && manifest
+                        .skill_share_reasons
+                        .get(*name)
+                        .is_none_or(|reason| share::is_left_out_reason(reason))
                     && entries.iter().any(|skill| {
                         skill
                             .targets
