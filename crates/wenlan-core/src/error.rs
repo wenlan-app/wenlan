@@ -55,3 +55,5 @@ impl Serialize for WenlanError {
         serializer.serialize_str(&self.to_string())
     }
 }
+pub const OPEN_QUESTION_EVIDENCE_ERROR: &str =
+    "Open questions cannot support a page. Remove them from the sources or settle them first.";

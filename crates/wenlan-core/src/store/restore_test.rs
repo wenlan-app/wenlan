@@ -107,6 +107,71 @@ async fn a_missing_database_is_built_again_from_the_files() {
 }
 
 #[tokio::test]
+async fn restore_rederives_a_missing_open_question_marker_from_history() {
+    let (source, source_dir) = fixture().await;
+    source
+        .export_fixture_sql(
+            "INSERT INTO memories (id, content, source, source_id, title, chunk_index, \
+             last_modified, chunk_type, is_open_question) \
+             VALUES ('restore-open', 'An open point.', 'memory', ?1, 'Open point', 0, 1, 'text', 1)",
+            "mem_restore_open",
+        )
+        .await;
+    source
+        .export_fixture_sql(
+            "INSERT INTO thing_history (ts, actor, op, thing_id, session_id, data) \
+             VALUES (1, 'ai', 'thing.dream', ?1, NULL, '{\"open\":[\"mem_restore_open\"]}')",
+            "thing_restore_open",
+        )
+        .await;
+    let data_root = tempfile::tempdir().unwrap();
+    let embedder = source
+        .shared_embedder()
+        .expect("the test database has a model");
+    run_once(
+        &source_dir.path().join(DATABASE_FILE),
+        &PagesFolder::default(),
+        data_root.path(),
+        &mirror_root(data_root.path()),
+        embedder,
+        false,
+    )
+    .await
+    .unwrap();
+
+    let files = mirror_root(data_root.path()).join(FILES_DIR);
+    let manifest: crate::store::export::Manifest =
+        serde_json::from_slice(&std::fs::read(files.join(MANIFEST_FILE)).unwrap()).unwrap();
+    let exported = manifest
+        .files
+        .iter()
+        .find(|file| file.file_type == "memory" && file.id == "mem_restore_open")
+        .unwrap();
+    let memory_path = files.join(&exported.path);
+    let memory = std::fs::read_to_string(&memory_path).unwrap();
+    let without_marker = memory.replace("is_open_question: true\n", "");
+    assert_ne!(memory, without_marker, "fixture exports the marker first");
+    std::fs::write(memory_path, without_marker).unwrap();
+
+    let db_dir = data_root.path().join("memorydb");
+    restore_missing_database(data_root.path(), &db_dir, 1_700_000_000)
+        .await
+        .unwrap();
+    let restored = MemoryDB::new_with_embedding_recovery(
+        &db_dir,
+        Arc::new(NoopEmitter),
+        MemoryEmbeddingRecovery::Deferred,
+    )
+    .await
+    .unwrap();
+    assert!(restored
+        .page_evidence_ids(&["mem_restore_open".into()])
+        .await
+        .unwrap()
+        .is_empty());
+}
+
+#[tokio::test]
 async fn with_no_files_the_daemon_starts_empty_as_before() {
     let data_root = tempfile::tempdir().unwrap();
     let db_dir = data_root.path().join("memorydb");

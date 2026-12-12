@@ -81,6 +81,57 @@ async fn mutate(db: &MemoryDB) {
 }
 
 #[tokio::test]
+async fn open_question_chunk_and_inline_update_are_refused() {
+    let (db, _dir) = fixture().await;
+    let (json, _) = checked(&db).await;
+    create(&db, "open-refusal", "Existing page.", None, &[])
+        .await
+        .unwrap();
+    db.conn
+        .lock()
+        .await
+        .execute(
+            "UPDATE memories SET is_open_question=1 WHERE source_id='zotero::paper'",
+            (),
+        )
+        .await
+        .unwrap();
+    assert!(db
+        .page_evidence_ids(&["chunk-1".into()])
+        .await
+        .unwrap()
+        .is_empty());
+    let mut citations: Vec<wenlan_types::pages::PageCitation> =
+        serde_json::from_str(&json).unwrap();
+    citations[0].locator = "chunk-1".into();
+    let result = crate::post_write::page_write(
+        &db,
+        PageWrite::Update {
+            page_id: "open-refusal",
+            req: wenlan_types::requests::UpdatePageRequest {
+                content: format!("{CLAIM} [1]."),
+                source_memory_ids: vec!["chunk-1".into()],
+                expected_version: None,
+                caller_id: None,
+                operation_id: None,
+            },
+            edited_by: "agent_refresh",
+            require_stale: false,
+            expected_source_revision: None,
+            knowledge_path: None,
+            citations: Some((serde_json::to_string(&citations).unwrap(), String::new())),
+            member_scope: None,
+            member_projected_body: false,
+        },
+    )
+    .await;
+    assert!(matches!(result, Err(WenlanError::Validation(_))));
+    let page = db.get_page("open-refusal").await.unwrap().unwrap();
+    assert_eq!(page.content, "Existing page.");
+    assert!(page.source_memory_ids.is_empty());
+}
+
+#[tokio::test]
 async fn citation_snapshot_late_body_and_exact_file_kind_are_supported() {
     let (db, _dir) = fixture().await;
     let (json, snapshots) = checked(&db).await;

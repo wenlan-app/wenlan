@@ -1274,7 +1274,14 @@ pub async fn tidy_thing(
             retrieval_cue: None,
             said: None,
         };
-        let open_question = old[0].working_kind().is_none() && !old.iter().any(|item| item.decided);
+        let old_ids: Vec<String> = old.iter().map(|item| item.id.clone()).collect();
+        let open_question = match db.page_evidence_ids(&old_ids).await {
+            Ok(eligible) => eligible.is_empty(),
+            Err(error) => {
+                tracing::warn!("[things] checking tidy points for {thing_id}: {error}");
+                continue;
+            }
+        };
         let id = match writer.write(request, open_question).await {
             Ok(id) => id,
             Err(error) => {
@@ -1630,7 +1637,14 @@ pub async fn run_old_memory_pass(
                 retrieval_cue: None,
                 said: None,
             };
-            let id = match writer.write(request, false).await {
+            let open_question = match db.page_evidence_ids(std::slice::from_ref(&old.id)).await {
+                Ok(eligible) => eligible.is_empty(),
+                Err(error) => {
+                    tracing::warn!("[things] checking old point: {error}");
+                    continue;
+                }
+            };
+            let id = match writer.write(request, open_question).await {
                 Ok(id) => id,
                 Err(error) => {
                     tracing::warn!("[things] an old memory was not said again: {error}");

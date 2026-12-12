@@ -16,6 +16,15 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
 use std::sync::Arc;
 
+fn page_evidence_write_error(context: &str, error: libsql::Error) -> WenlanError {
+    match error {
+        libsql::Error::Misuse(message) if message == crate::error::OPEN_QUESTION_EVIDENCE_ERROR => {
+            WenlanError::Validation(message)
+        }
+        other => WenlanError::VectorDb(format!("{context}: {other}")),
+    }
+}
+
 #[cfg(test)]
 static ONLINE_BACKUP_TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
@@ -18962,47 +18971,7 @@ impl MemoryDB {
             .await
             .map_err(|e| WenlanError::VectorDb(format!("m175 add marker column: {e}")))?;
         }
-        let mut rows = conn
-            .query(
-                "SELECT h.data FROM thing_history h
-                   WHERE h.op = 'thing.dream'
-                     AND NOT EXISTS (SELECT 1 FROM thing_history u
-                                      WHERE u.thing_id = h.thing_id
-                                        AND u.op = 'thing.dream_undo'
-                                        AND json_extract(u.data, '$.seq') = h.seq)
-                   ORDER BY h.seq",
-                (),
-            )
-            .await
-            .map_err(|e| WenlanError::VectorDb(format!("m175 open questions: {e}")))?;
-        let mut history = Vec::new();
-        while let Some(row) = rows
-            .next()
-            .await
-            .map_err(|e| WenlanError::VectorDb(format!("m175 open question row: {e}")))?
-        {
-            let data: String = row
-                .get(0)
-                .map_err(|e| WenlanError::VectorDb(format!("m175 open question data: {e}")))?;
-            history.push(data);
-        }
-        drop(rows);
-        for source_id in
-            thing_dream::effective_open_question_ids(history.iter().map(String::as_str))
-        {
-            conn.execute(
-                "UPDATE memories SET is_open_question = 1
-                   WHERE source = 'memory' AND source_id = ?1 AND COALESCE(pending_revision, 0) = 0
-                     AND COALESCE(supersede_mode, '') <> 'evicted'
-                     AND NOT EXISTS (SELECT 1 FROM memories newer
-                                      WHERE newer.source = 'memory'
-                                        AND newer.supersedes = ?1
-                                        AND COALESCE(newer.pending_revision, 0) = 0)",
-                libsql::params![source_id],
-            )
-            .await
-            .map_err(|e| WenlanError::VectorDb(format!("m175 mark open question: {e}")))?;
-        }
+        thing_dream::rebuild_open_question_markers_on(&conn).await?;
         conn.execute_batch("PRAGMA user_version = 175;")
             .await
             .map_err(|e| WenlanError::VectorDb(format!("m175 open question marker: {e}")))?;
@@ -24589,6 +24558,14 @@ impl MemoryDB {
             .and_then(|json| serde_json::from_str(&json).ok())
             .unwrap_or_default();
 
+        for citation in citations.iter().filter(|citation| !citation.historical) {
+            if !steep_new::page_evidence_allowed_on(conn, &citation.locator).await? {
+                return Err(libsql::Error::Misuse(
+                    crate::error::OPEN_QUESTION_EVIDENCE_ERROR.to_string(),
+                ));
+            }
+        }
+
         let new_keys: HashSet<(&str, &str)> = citations
             .iter()
             .filter(|citation| !citation.historical)
@@ -28865,6 +28842,7 @@ impl MemoryDB {
             // under the same write transaction as delete + insert. Fresh
             // sources begin at v1; semantic replacements advance old + 1.
             let mut replacement_versions: HashMap<(String, String), i64> = HashMap::new();
+            let mut replacement_open_questions: HashSet<String> = HashSet::new();
             let mut replacement_spaces: HashMap<(String, String), String> = HashMap::new();
             let explicit_replacement_spaces: HashSet<(String, String)> = docs
                 .iter()
@@ -28897,6 +28875,26 @@ impl MemoryDB {
                 let total = row.get::<i64>(1).map_err(|e| {
                     WenlanError::VectorDb(format!("decode replacement row count: {e}"))
                 })?;
+                if source == "memory" {
+                    let mut marker_rows = conn
+                        .query(
+                            "SELECT COALESCE(MAX(is_open_question), 0) FROM memories
+                               WHERE source = 'memory' AND source_id = ?1",
+                            libsql::params![source_id.clone()],
+                        )
+                        .await
+                        .map_err(|e| WenlanError::VectorDb(format!("read open question marker: {e}")))?;
+                    let marked = marker_rows
+                        .next()
+                        .await
+                        .map_err(|e| WenlanError::VectorDb(format!("read open question marker row: {e}")))?
+                        .and_then(|row| row.get::<i64>(0).ok())
+                        .unwrap_or(0)
+                        != 0;
+                    if marked {
+                        replacement_open_questions.insert(source_id.clone());
+                    }
+                }
                 if create_only && total > 0 {
                     return Err(WenlanError::Conflict(format!(
                         "Source already exists: {source}/{source_id}"
@@ -29006,7 +29004,9 @@ impl MemoryDB {
             }
 
             // Insert new memory rows with proper NULL handling for optional fields
-            for (row, embedding) in memory_rows.into_iter().zip(embeddings.iter()) {
+            for (mut row, embedding) in memory_rows.into_iter().zip(embeddings.iter()) {
+                row.is_open_question |=
+                    row.source == "memory" && replacement_open_questions.contains(&row.source_id);
                 let replacement_version = replacement_versions
                     .get(&(row.source.clone(), row.source_id.clone()))
                     .copied()
@@ -35855,6 +35855,17 @@ impl MemoryDB {
         }
 
         Self::mark_pages_depending_on_memory_source(conn, "memory", old_source_id).await?;
+        // Undo can expose a source that still represents an open question.
+        // Such a source must not inherit page evidence from the superseded
+        // memory. The marker is refreshed by the caller before this transfer.
+        let new_source_is_evidence_eligible =
+            steep_new::page_evidence_allowed_on(conn, new_source_id)
+                .await
+                .map_err(|error| {
+                    WenlanError::VectorDb(format!(
+                        "revision Page dependency evidence eligibility: {error}"
+                    ))
+                })?;
 
         // G6 Stage 2 PR 2b: the page_sources/page_evidence insert-under-new-id
         // + delete-old-id rebind stops here -- `edges` is the sole live
@@ -35938,26 +35949,30 @@ impl MemoryDB {
             } else {
                 "evidence"
             };
-            Self::dual_write_edge_with_payload(
-                conn,
-                "cites",
-                "page",
-                page_id,
-                "memory",
-                new_source_id,
-                new_source_id,
-                lineage,
-                &page_space,
-                cross_space_downgrade,
-                None,
-                None,
-                None,
-                Some(&semantic_patch),
-            )
-            .await
-            .map_err(|error| {
-                WenlanError::VectorDb(format!("revision Page dependency reassert edge: {error}"))
-            })?;
+            if new_source_is_evidence_eligible {
+                Self::dual_write_edge_with_payload(
+                    conn,
+                    "cites",
+                    "page",
+                    page_id,
+                    "memory",
+                    new_source_id,
+                    new_source_id,
+                    lineage,
+                    &page_space,
+                    cross_space_downgrade,
+                    None,
+                    None,
+                    None,
+                    Some(&semantic_patch),
+                )
+                .await
+                .map_err(|error| {
+                    WenlanError::VectorDb(format!(
+                        "revision Page dependency reassert edge: {error}"
+                    ))
+                })?;
+            }
         }
 
         for page_id in page_ids {
@@ -35986,7 +36001,11 @@ impl MemoryDB {
             };
             for id in source_ids.iter_mut() {
                 if id == old_source_id {
-                    *id = new_source_id.to_string();
+                    if new_source_is_evidence_eligible {
+                        *id = new_source_id.to_string();
+                    } else {
+                        id.clear();
+                    }
                 }
             }
             let mut rows = conn
@@ -36010,7 +36029,8 @@ impl MemoryDB {
             }
             drop(rows);
             let mut seen = HashSet::new();
-            source_ids.retain(|id| id != old_source_id && seen.insert(id.clone()));
+            source_ids
+                .retain(|id| !id.is_empty() && id != old_source_id && seen.insert(id.clone()));
             let source_ids_json = serde_json::to_string(&source_ids).map_err(|error| {
                 WenlanError::VectorDb(format!("revision Page source JSON: {error}"))
             })?;
@@ -54460,19 +54480,11 @@ impl MemoryDB {
         drop(space_rows);
 
         for sid in source_ids {
-            let eligible = steep_new::page_evidence_eligible("m");
-            let mut rows = conn.query(
-                &format!("SELECT 1 FROM memories m WHERE m.source_id = ?1 AND NOT ({eligible}) \
-                    AND NOT EXISTS (SELECT 1 FROM edges e WHERE e.src_kind = 'page' AND e.src_id = ?2 \
-                        AND e.edge_type = 'cites' AND e.dst_kind = 'memory' AND e.dst_id = ?1 AND e.valid_until IS NULL) LIMIT 1"),
-                libsql::params![*sid, page_id],
-            ).await?;
-            if rows.next().await?.is_some() {
+            if !steep_new::page_evidence_allowed_on(conn, sid).await? {
                 return Err(libsql::Error::Misuse(
-                    "Open questions cannot support a page. Remove them from the sources or settle them first.".to_string(),
+                    crate::error::OPEN_QUESTION_EVIDENCE_ERROR.to_string(),
                 ));
             }
-            drop(rows);
             let source_kind = Self::resolve_one_source_kind(conn, sid).await?;
             // G6 Stage 2 PR 2b: the `page_evidence` insert stops here --
             // `edges` is the sole live producer of `cites` edges now. This
@@ -55004,9 +55016,7 @@ impl MemoryDB {
         .await
         {
             let _ = conn.execute("ROLLBACK", ()).await;
-            return Err(WenlanError::VectorDb(format!(
-                "insert_page page_evidence: {e}"
-            )));
+            return Err(page_evidence_write_error("insert_page page_evidence", e));
         }
 
         // A page's first version is history too — without this row a freshly
@@ -55366,9 +55376,7 @@ impl MemoryDB {
                 None,
             )
             .await
-            .map_err(|e| {
-                WenlanError::VectorDb(format!("replace_source_page evidence insert: {e}"))
-            })?;
+            .map_err(|e| page_evidence_write_error("replace_source_page evidence insert", e))?;
             // Same transaction as the version bump above: a re-enriched source
             // page is a new version like any other, and leaves the same durable
             // row behind.
@@ -56781,9 +56789,10 @@ impl MemoryDB {
         };
         if let Err(e) = captured {
             let _ = conn.execute("ROLLBACK", ()).await;
-            return Err(WenlanError::VectorDb(format!(
-                "update_page_content citations: {e}"
-            )));
+            return Err(page_evidence_write_error(
+                "update_page_content citations",
+                e,
+            ));
         }
         let affected = if let Some(cl) = changelog {
             // Changelog-aware variant: write changelog atomically with content.
@@ -57239,9 +57248,7 @@ impl MemoryDB {
             .await
             {
                 let _ = conn.execute("ROLLBACK", ()).await;
-                return Err(WenlanError::VectorDb(format!(
-                    "update_page evidence insert: {e}"
-                )));
+                return Err(page_evidence_write_error("update_page evidence insert", e));
             }
         }
 
@@ -58555,9 +58562,7 @@ impl MemoryDB {
                 None,
             )
             .await
-            .map_err(|e| {
-                WenlanError::VectorDb(format!("accept_page_merge evidence insert: {e}"))
-            })?;
+            .map_err(|e| page_evidence_write_error("accept_page_merge evidence insert", e))?;
 
             let archived = conn
                 .execute(
@@ -60633,9 +60638,10 @@ impl MemoryDB {
             .await
             {
                 let _ = conn.execute("ROLLBACK", ()).await;
-                return Err(WenlanError::VectorDb(format!(
-                    "link_page_source page_evidence: {e}"
-                )));
+                return Err(page_evidence_write_error(
+                    "link_page_source page_evidence",
+                    e,
+                ));
             }
 
             // G6 Stage 2 PR 2b: recomputed from `edges` -- the frozen
@@ -60858,9 +60864,10 @@ impl MemoryDB {
             )
             .await
             {
-                return Err(WenlanError::VectorDb(format!(
-                    "replace_page_sources evidence insert: {e}"
-                )));
+                return Err(page_evidence_write_error(
+                    "replace_page_sources evidence insert",
+                    e,
+                ));
             }
 
             let after = Self::page_memory_provenance_state(&conn, page_id).await?;
@@ -60968,28 +60975,42 @@ impl MemoryDB {
         &self,
         page_id: &str,
         cap: usize,
-    ) -> Result<usize, WenlanError> {
+    ) -> Result<(usize, bool), WenlanError> {
         let sentinel_limit = cap.saturating_add(1).min(i64::MAX as usize) as i64;
         let conn = self.conn.lock().await;
         let mut rows = conn
             .query(
-                "SELECT COUNT(*) FROM (
-                     SELECT 1 FROM edges
-                     WHERE edge_type = 'cites' AND valid_until IS NULL
-                           AND src_id = ?1
+                &format!(
+                    "SELECT (SELECT COUNT(*) FROM (
+                     SELECT 1 FROM edges e
+                     WHERE e.edge_type = 'cites' AND e.valid_until IS NULL
+                           AND e.src_id = ?1 AND NOT EXISTS (
+                             SELECT 1 FROM memories m WHERE
+                               (m.source_id=e.dst_id OR (m.source,m.source_id) IN
+                                 (SELECT c.source,c.source_id FROM memories c WHERE c.id=e.dst_id))
+                               AND NOT ({}))
                      LIMIT ?2
-                 )",
+                 )), EXISTS (SELECT 1 FROM edges WHERE edge_type='cites'
+                               AND valid_until IS NULL AND src_id=?1)",
+                    steep_new::page_evidence_eligible("m")
+                ),
                 libsql::params![page_id, sentinel_limit],
             )
             .await
             .map_err(|e| WenlanError::VectorDb(format!("count page sources up to cap: {e}")))?;
-        let count = rows
+        let row = rows
             .next()
             .await
             .map_err(|e| WenlanError::VectorDb(format!("count page sources row: {e}")))?
-            .and_then(|row| row.get::<i64>(0).ok())
-            .unwrap_or(0);
-        Ok(count.max(0) as usize)
+            .ok_or_else(|| WenlanError::VectorDb("count page sources missing row".into()))?;
+        let count = row
+            .get::<i64>(0)
+            .map_err(|e| WenlanError::VectorDb(e.to_string()))?;
+        let any = row
+            .get::<i64>(1)
+            .map_err(|e| WenlanError::VectorDb(e.to_string()))?
+            != 0;
+        Ok((count.max(0) as usize, any))
     }
 
     /// Typed evidence read path (P2). Successor to `get_page_sources`.
@@ -61128,7 +61149,7 @@ impl MemoryDB {
             }
             Err(e) => {
                 let _ = conn.execute("ROLLBACK", ()).await;
-                Err(WenlanError::VectorDb(format!("set_page_citations: {e}")))
+                Err(page_evidence_write_error("set_page_citations", e))
             }
         }
     }
@@ -61178,9 +61199,10 @@ impl MemoryDB {
             }
             Err(e) => {
                 let _ = conn.execute("ROLLBACK", ()).await;
-                Err(WenlanError::VectorDb(format!(
-                    "set_page_citations_with_changelog: {e}"
-                )))
+                Err(page_evidence_write_error(
+                    "set_page_citations_with_changelog",
+                    e,
+                ))
             }
         }
     }
@@ -61266,9 +61288,10 @@ impl MemoryDB {
             }
             Err(e) => {
                 let _ = conn.execute("ROLLBACK", ()).await;
-                Err(WenlanError::VectorDb(format!(
-                    "set_page_citations_with_changelog_at_version: {e}"
-                )))
+                Err(page_evidence_write_error(
+                    "set_page_citations_with_changelog_at_version",
+                    e,
+                ))
             }
         }
     }

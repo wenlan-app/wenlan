@@ -122,11 +122,27 @@ async fn migration_175_marks_only_effective_open_points_and_open_tidies() {
         serde_json::json!({"seq": undone}),
     )
     .await;
+    db.conn
+        .lock()
+        .await
+        .execute(
+            "UPDATE memories SET supersede_mode = 'evicted' WHERE source_id = 'q_open'",
+            (),
+        )
+        .await
+        .unwrap();
 
     db.migrate_175_open_question_marker(174).await.unwrap();
     assert!(marker(&db, "q_open").await);
-    assert!(!marker(&db, "q_settled").await);
+    assert!(
+        marker(&db, "q_settled").await,
+        "superseded open points keep their marker"
+    );
     assert!(!marker(&db, "q_answer").await);
+    assert!(
+        marker(&db, "q_tidy_old").await,
+        "tidy keeps old open markers"
+    );
     assert!(marker(&db, "q_tidy_new").await);
     assert!(!marker(&db, "q_undone").await);
 }
@@ -158,7 +174,18 @@ async fn undoing_settlement_restores_the_older_open_marker_in_transaction() {
     )
     .await;
     db.migrate_175_open_question_marker(174).await.unwrap();
-    assert!(!marker(&db, "q_old").await);
+    assert!(marker(&db, "q_old").await);
+    remember(&db, "q_old", "A rewritten open release date.", "fact", None).await;
+    assert!(marker(&db, "q_old").await, "replacement keeps its marker");
+    db.conn
+        .lock()
+        .await
+        .execute(
+            "UPDATE memories SET is_open_question = 0 WHERE source_id = 'q_old'",
+            (),
+        )
+        .await
+        .unwrap();
     db.undo_thing_dream("release-thing").await.unwrap();
     assert!(marker(&db, "q_old").await);
     assert!(!marker(&db, "q_new").await);

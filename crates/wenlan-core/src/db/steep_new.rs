@@ -36,6 +36,20 @@ pub(super) fn page_evidence_eligible(alias: &str) -> String {
     format!("COALESCE({alias}.is_open_question, 0) = 0")
 }
 
+pub(super) async fn page_evidence_allowed_on(
+    conn: &libsql::Connection,
+    locator: &str,
+) -> Result<bool, libsql::Error> {
+    let sql = format!(
+        "SELECT 1 FROM memories m WHERE (m.source_id = ?1 OR (m.source, m.source_id) IN \
+         (SELECT c.source, c.source_id FROM memories c WHERE c.id = ?1)) \
+         AND NOT ({}) LIMIT 1",
+        page_evidence_eligible("m")
+    );
+    let mut rows = conn.query(&sql, libsql::params![locator]).await?;
+    Ok(rows.next().await?.is_none())
+}
+
 fn unpaged_where() -> String {
     let live = super::not_self_archived("m");
     let not_superseded = super::distillation_not_superseded("m");
@@ -107,16 +121,17 @@ async fn read_unpaged_rows(
 
 impl MemoryDB {
     /// Keep source IDs that are allowed to support a page, preserving order.
-    pub(crate) async fn page_evidence_ids(
-        &self,
-        ids: &[String],
-    ) -> Result<Vec<String>, WenlanError> {
+    pub async fn page_evidence_ids(&self, ids: &[String]) -> Result<Vec<String>, WenlanError> {
         let conn = self.conn.lock().await;
         let mut open = std::collections::HashSet::new();
         for batch in ids.chunks(400) {
-            let placeholders = vec!["?"; batch.len()].join(",");
+            let placeholders = vec!["(?)"; batch.len()].join(",");
             let sql = format!(
-                "SELECT DISTINCT m.source_id FROM memories m WHERE m.source_id IN ({placeholders}) AND NOT ({})",
+                "WITH input(locator) AS (VALUES {placeholders}) \
+                 SELECT locator FROM input i WHERE EXISTS (SELECT 1 FROM memories m \
+                 WHERE (m.source_id=i.locator OR (m.source,m.source_id) IN \
+                 (SELECT c.source,c.source_id FROM memories c WHERE c.id=i.locator)) \
+                 AND NOT ({}))",
                 page_evidence_eligible("m")
             );
             let mut rows = conn

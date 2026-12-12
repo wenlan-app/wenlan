@@ -545,15 +545,16 @@ pub async fn list_work(
         let has_basis = db.page_has_basis(&page.id).await?;
         let code_work = is_code_work(reason);
         let ids = current_source_ids(db, page).await?;
+        let eligible_ids = db.page_evidence_ids(&ids).await?;
         let source_count: u32 = db
-            .get_memory_contents_by_ids(&ids)
+            .get_memory_contents_by_ids(&eligible_ids)
             .await?
             .len()
             .try_into()
             .unwrap_or(u32::MAX);
         // A note written from code alone has no sources to lose, and one
         // that relies on other pages can be rebuilt from them.
-        let needs_you = !code_work && !has_basis && source_count == 0;
+        let needs_you = !code_work && source_count == 0 && (!has_basis || !ids.is_empty());
         let human_owned = if reason == STEEP_REASON_BASIS_CHANGED {
             page.review_required
         } else {
@@ -627,9 +628,9 @@ async fn rewrite_sources(
     // waits as a revision card, and every earlier version stays in its
     // history. Such a note may rest on those pages alone, with no memory.
     let allow_none = allow_none || db.page_has_basis(&page.id).await?;
-    let ids = db
-        .page_evidence_ids(&current_source_ids(db, page).await?)
-        .await?;
+    let current_ids = current_source_ids(db, page).await?;
+    let had_sources = !current_ids.is_empty();
+    let ids = db.page_evidence_ids(&current_ids).await?;
     if ids.len() > STEEP_SOURCE_CAP {
         return Ok(Err(needs_you(
             page,
@@ -653,14 +654,14 @@ async fn rewrite_sources(
         }
     }
     let sources = surviving_sources(db, &ids).await?;
-    if sources.is_empty() && !(allow_none && ids.is_empty()) {
+    if sources.is_empty() && (!allow_none || had_sources) {
         // Nothing left to rebuild from. Marked so the automatic run and the
         // list both show it as the user's call, never as an endless update.
         db.set_page_refresh_blocked_reason_at_fence(&page.id, NEEDS_YOU_NO_SOURCES, fence)
             .await?;
         return Ok(Err(needs_you(
             page,
-            "Every source of this page was removed, so there is nothing to rebuild it from. \
+            "No eligible sources remain for this page, so there is nothing to rebuild it from. \
              The user decides: keep it as their own writing, rewrite it, or archive it."
                 .into(),
         )));

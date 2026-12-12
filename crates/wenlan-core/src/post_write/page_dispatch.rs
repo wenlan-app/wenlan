@@ -185,7 +185,7 @@ pub async fn page_write_with_citation_snapshot(
     if let Some(sources) = sources {
         if db.page_evidence_ids(sources).await?.len() != sources.len() {
             return Err(WenlanError::Validation(
-                "Open questions cannot support a page. Remove them from the sources or settle them first.".into(),
+                crate::error::OPEN_QUESTION_EVIDENCE_ERROR.into(),
             ));
         }
     }

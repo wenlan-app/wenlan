@@ -207,6 +207,7 @@ pub async fn rebuild(from: &Path, into: &MemoryDB) -> Result<Rebuilt, WenlanErro
     into.rebuild_foreign_keys(true).await?;
     let mut rebuilt = written?;
     rebuilt.problems.extend(checked?);
+    into.rebuild_open_question_markers_from_history().await?;
     Ok(rebuilt)
 }
 

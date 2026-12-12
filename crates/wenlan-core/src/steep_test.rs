@@ -299,6 +299,47 @@ async fn a_note_with_no_sources_left_needs_the_user() {
 }
 
 #[tokio::test]
+async fn open_and_missing_sources_do_not_count_as_a_basis_only_rewrite() {
+    let (db, _dir) = test_db().await;
+    memory(&db, "mem_open", SRC_A).await;
+    stale_page(&db, "page_t", &["mem_open", "mem_missing"]).await;
+    {
+        let conn = db.test_primary_session().await;
+        conn.execute(
+            "UPDATE memories SET is_open_question = 1 WHERE source_id = 'mem_open'",
+            (),
+        )
+        .await
+        .unwrap();
+    }
+    let now = chrono::Utc::now().to_rfc3339();
+    db.insert_page(
+        "basis_t",
+        "Basis",
+        None,
+        "A confirmed basis.",
+        None,
+        None,
+        &[],
+        &now,
+    )
+    .await
+    .unwrap();
+    db.mark_page_basis("page_t", "basis_t", 1, "test")
+        .await
+        .unwrap();
+
+    let claim = claim(&db, "page_t", &ReadScope::Global, None)
+        .await
+        .unwrap();
+    assert_eq!(claim.plan, STEEP_PLAN_NEEDS_YOU);
+    assert_eq!(
+        page(&db, "page_t").await.refresh_blocked_reason.as_deref(),
+        Some(NEEDS_YOU_NO_SOURCES)
+    );
+}
+
+#[tokio::test]
 async fn a_removed_source_is_rewritten_out_and_never_waved_through() {
     let (db, _dir) = test_db().await;
     two_source_page(&db).await;

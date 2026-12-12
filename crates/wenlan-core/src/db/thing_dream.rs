@@ -1090,7 +1090,6 @@ impl MemoryDB {
         )
         .await
         .map_err(db_err("undo tidy write"))?;
-        refresh_open_question_markers(&tx).await?;
         tx.commit().await.map_err(db_err("undo tidy commit"))?;
         Ok(Some(forgotten))
     }
@@ -1569,13 +1568,22 @@ impl MemoryDB {
     /// same lines.
     pub async fn undo_thing_dream(&self, thing_id: &str) -> Result<Vec<String>, WenlanError> {
         let nights = self.dream_nights(thing_id).await?;
-        let Some((seq, _, night)) = nights
-            .into_iter()
-            .rev()
-            .find(|(_, undone, night)| !undone && night.entry.is_night())
+        let Some(index) = nights
+            .iter()
+            .rposition(|(_, undone, night)| !undone && night.entry.is_night())
         else {
             return Ok(Vec::new());
         };
+        let seq = nights[index].0;
+        let remaining_history = nights
+            .iter()
+            .filter(|(entry_seq, undone, _)| !undone && *entry_seq != seq)
+            .map(|(_, _, night)| serde_json::to_string(&night.entry).unwrap_or_default())
+            .collect::<Vec<_>>();
+        let (_, _, night) = nights
+            .into_iter()
+            .nth(index)
+            .expect("night index came from list");
         let now = chrono::Utc::now().timestamp();
         let conn = self.conn.lock().await;
         let tx = conn
@@ -1600,11 +1608,45 @@ impl MemoryDB {
         ids.extend(night.entry.open);
         ids.extend(night.entry.working);
         ids.extend(tidied);
+        let mut affected = ids.iter().cloned().collect::<HashSet<_>>();
+        for change in &night.entry.changes {
+            match change {
+                NightChange::Tidy { old, new, .. } => {
+                    affected.extend(old.iter().cloned());
+                    affected.insert(new.clone());
+                }
+                NightChange::Replace { old, new } => {
+                    affected.insert(old.clone());
+                    affected.insert(new.clone());
+                }
+                _ => {}
+            }
+        }
+        let supersedes_candidates = affected.iter().cloned().collect::<Vec<_>>();
+        for id in &supersedes_candidates {
+            let mut rows = tx
+                .query(
+                    "SELECT DISTINCT supersedes FROM memories
+                       WHERE source = 'memory' AND source_id = ?1 AND supersedes IS NOT NULL",
+                    libsql::params![id.as_str()],
+                )
+                .await
+                .map_err(db_err("undo open question supersedes"))?;
+            while let Some(row) = rows
+                .next()
+                .await
+                .map_err(db_err("undo open question supersedes row"))?
+            {
+                if let Ok(prior) = row.get::<String>(0) {
+                    affected.insert(prior);
+                }
+            }
+        }
+        refresh_open_question_markers(&tx, &affected, &remaining_history).await?;
         for id in &ids {
             self.delete_by_source_id_in_transaction(&tx, "memory", id, false)
                 .await?;
         }
-        refresh_open_question_markers(&tx).await?;
         tx.commit().await.map_err(db_err("undo dream commit"))?;
         Ok(ids)
     }
@@ -1613,8 +1655,41 @@ impl MemoryDB {
 /// Recompute which live memory rows still stand for open dream points. Undo
 /// may expose an earlier question after removing the night that settled or
 /// tidied it, so this runs inside that same transaction.
-async fn refresh_open_question_markers(tx: &libsql::Transaction) -> Result<(), WenlanError> {
-    let mut rows = tx
+async fn refresh_open_question_markers(
+    tx: &libsql::Transaction,
+    affected: &HashSet<String>,
+    history: &[String],
+) -> Result<(), WenlanError> {
+    let open = effective_open_question_ids(history.iter().map(String::as_str));
+    for source_id in affected {
+        if !open.contains(source_id) {
+            continue;
+        }
+        tx.execute(
+            "UPDATE memories SET is_open_question = 1
+               WHERE source = 'memory' AND source_id = ?1",
+            libsql::params![source_id.as_str()],
+        )
+        .await
+        .map_err(db_err("restore open question marker"))?;
+    }
+    Ok(())
+}
+
+/// Rebuild persisted open-question markers after files restore a database.
+impl MemoryDB {
+    pub(crate) async fn rebuild_open_question_markers_from_history(
+        &self,
+    ) -> Result<(), WenlanError> {
+        let conn = self.conn.lock().await;
+        rebuild_open_question_markers_on(&conn).await
+    }
+}
+
+pub(super) async fn rebuild_open_question_markers_on(
+    conn: &libsql::Connection,
+) -> Result<(), WenlanError> {
+    let mut rows = conn
         .query(
             "SELECT h.data FROM thing_history h
                WHERE h.op = 'thing.dream'
@@ -1626,25 +1701,23 @@ async fn refresh_open_question_markers(tx: &libsql::Transaction) -> Result<(), W
             (),
         )
         .await
-        .map_err(db_err("open question history"))?;
+        .map_err(db_err("restore open question history"))?;
     let mut history = Vec::new();
     while let Some(row) = rows
         .next()
         .await
-        .map_err(db_err("open question history row"))?
+        .map_err(db_err("restore open question history row"))?
     {
-        history.push(row.get::<String>(0).unwrap_or_default());
+        history.push(
+            row.get::<String>(0)
+                .map_err(db_err("restore open question history data"))?,
+        );
     }
     drop(rows);
     for source_id in effective_open_question_ids(history.iter().map(String::as_str)) {
-        tx.execute(
+        conn.execute(
             "UPDATE memories SET is_open_question = 1
-               WHERE source = 'memory' AND source_id = ?1 AND COALESCE(pending_revision, 0) = 0
-                 AND COALESCE(supersede_mode, '') <> 'evicted'
-                 AND NOT EXISTS (SELECT 1 FROM memories newer
-                                  WHERE newer.source = 'memory'
-                                    AND newer.supersedes = ?1
-                                    AND COALESCE(newer.pending_revision, 0) = 0)",
+               WHERE source = 'memory' AND source_id = ?1",
             libsql::params![source_id],
         )
         .await
@@ -1691,10 +1764,9 @@ pub(super) fn effective_open_question_ids<'a>(
                 .filter_map(serde_json::Value::as_str)
                 .collect();
             let was_decided = old.iter().any(|id| decided.contains(*id));
-            let was_open = old.iter().any(|id| open.contains(*id));
-            for id in old {
-                open.remove(id);
-            }
+            let was_open = !old.is_empty()
+                && old.iter().all(|id| open.contains(*id))
+                && old.iter().all(|id| !decided.contains(*id));
             if let Some(new) = change["new"].as_str() {
                 if was_decided {
                     decided.insert(new.to_owned());

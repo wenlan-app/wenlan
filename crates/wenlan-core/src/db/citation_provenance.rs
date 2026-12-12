@@ -940,7 +940,13 @@ impl MemoryDB {
         let result=async{
             let Some((page,saved))=preserved_on(&conn,id).await? else{return Ok(None);};
             if page.incarnation!=fence.incarnation || page.version!=expected_version || page.source_revision!=fence.source_revision {return Ok(Some(false));}
-            let citations=serde_json::to_string(&effective_map(&page.content,&saved.citations,&saved.affected_locators,&saved.historical_locators))?;
+            let mut map=effective_map(&page.content,&saved.citations,&saved.affected_locators,&saved.historical_locators);
+            for citation in &mut map {
+                if !super::steep_new::page_evidence_allowed_on(&conn,&citation.locator).await.map_err(sql)? {
+                    citation.historical=true;
+                }
+            }
+            let citations=serde_json::to_string(&map)?;
             let citations=normalize_on(&conn,&page.content,page.space.as_deref(),Some(&citations),&saved.historical_locators.iter().cloned().collect::<Vec<_>>()).await?.unwrap_or(citations);
             // Deliberately do not stamp current versions onto historical refs.
             let changed=conn.execute("UPDATE pages SET citations=?1 WHERE id=?2 AND version=?3 AND COALESCE(source_revision,0)=?4 AND incarnation=?5 AND citations IS NULL AND status='active'",libsql::params![citations.as_str(),id,page.version,page.source_revision,page.incarnation]).await.map_err(sql)?;

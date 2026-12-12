@@ -1363,7 +1363,7 @@ async fn run_citation_backfill_with_page_limit(
         }
 
         let evidence = db.get_page_evidence(&page_id).await.unwrap_or_default();
-        let evidence_sources: Vec<(String, String)> = evidence
+        let mut evidence_sources: Vec<(String, String)> = evidence
             .iter()
             .filter_map(|e| {
                 e.locator
@@ -1371,6 +1371,14 @@ async fn run_citation_backfill_with_page_limit(
                     .map(|locator| (locator, e.source_kind.clone()))
             })
             .collect();
+        let raw_locators: Vec<String> = evidence_sources
+            .iter()
+            .map(|(locator, _)| locator.clone())
+            .collect();
+        let eligible_locators = db.page_evidence_ids(&raw_locators).await?;
+        let eligible: std::collections::HashSet<&str> =
+            eligible_locators.iter().map(String::as_str).collect();
+        evidence_sources.retain(|(locator, _)| eligible.contains(locator.as_str()));
         let locators: Vec<String> = evidence_sources
             .iter()
             .map(|(locator, _)| locator.clone())
@@ -2810,6 +2818,34 @@ mod tests {
                 .contains(&"p_happy".to_string()),
             "page should no longer be citations-missing"
         );
+    }
+
+    #[tokio::test]
+    async fn automatic_backfill_ignores_open_question_sources() {
+        let (db, _dir) = crate::db::tests::test_db().await;
+        seed_backfill_page(&db, "p_open", false).await;
+        insert_test_memory(&db, "mem_open", "Unsettled draft claim").await;
+        {
+            let conn = db.test_primary_session().await;
+            conn.execute(
+                "UPDATE memories SET is_open_question = 1 WHERE source_id = 'mem_open'",
+                (),
+            )
+            .await
+            .unwrap();
+        }
+        db.link_page_evidence("p_open", "memory", Some("mem_open"), None, "test")
+            .await
+            .unwrap();
+
+        let llm: Arc<dyn LlmProvider> = Arc::new(MockProvider::new("unused"));
+        run_citation_backfill_tick(&db, &llm, &PromptRegistry::default())
+            .await
+            .unwrap();
+
+        let page = db.get_page("p_open").await.unwrap().unwrap();
+        assert_eq!(page.content, BACKFILL_BODY);
+        assert!(page.citations.is_empty());
     }
 
     /// An annotated page's file follows the database, so the page is not

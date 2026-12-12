@@ -1410,15 +1410,15 @@ pub(crate) async fn automatic_refresh_exceeds_source_cap(
     db: &MemoryDB,
     page: &crate::pages::Page,
 ) -> Result<bool, WenlanError> {
-    let joined = db
+    let (count, has_links) = db
         .count_page_sources_up_to(&page.id, AUTOMATIC_PAGE_REFRESH_SOURCE_CAP)
         .await?;
-    let source_count = if joined == 0 {
-        page.source_memory_ids.len()
+    let count = if has_links {
+        count
     } else {
-        joined
+        db.page_evidence_ids(&page.source_memory_ids).await?.len()
     };
-    Ok(source_count > AUTOMATIC_PAGE_REFRESH_SOURCE_CAP)
+    Ok(count > AUTOMATIC_PAGE_REFRESH_SOURCE_CAP)
 }
 
 /// Rebuild a page's prose from its CURRENT sources via the DISTILL_PAGE prompt,
@@ -2053,7 +2053,14 @@ pub(crate) async fn refresh_page_with_candidate_sources(
     }
     let had_sources = !source_ids.is_empty();
     source_ids = db.page_evidence_ids(&source_ids).await?;
-    if source_ids.is_empty() && bases.is_empty() {
+    let sources_resolve = if source_ids.is_empty() {
+        false
+    } else {
+        !db.get_refresh_source_contents_by_ids(&source_ids)
+            .await?
+            .is_empty()
+    };
+    if !sources_resolve && (had_sources || bases.is_empty()) {
         log::warn!(
             "[refresh] page '{}' has no eligible sources, skipping",
             page.id

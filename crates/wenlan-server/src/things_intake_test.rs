@@ -1323,6 +1323,11 @@ async fn ux_graph_7_the_old_memory_pass_hides_copies_and_says_passed_dates_again
             memory_type: Some("fact".into()),
             space: Some(space.into()),
             source_agent: Some("claude-code".into()),
+            metadata: if id == "mem_z" {
+                [("_wenlan_is_open_question".into(), "true".into())].into()
+            } else {
+                Default::default()
+            },
             ..Default::default()
         }])
         .await
@@ -1350,6 +1355,11 @@ async fn ux_graph_7_the_old_memory_pass_hides_copies_and_says_passed_dates_again
     };
     let written = db.get_memory_detail("mem_0").await.unwrap().unwrap();
     assert_eq!(written.content, format!("The demo was planned for {date}."));
+    assert!(db
+        .page_evidence_ids(&["mem_0".into()])
+        .await
+        .unwrap()
+        .is_empty());
     assert!(
         run_old_memory_pass(&db, model.as_ref(), &keep)
             .await
