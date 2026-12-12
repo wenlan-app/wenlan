@@ -34310,12 +34310,13 @@ impl MemoryDB {
                                SELECT 1 FROM edges ps
                                WHERE ps.edge_type = 'cites' AND ps.valid_until IS NULL
                                  AND ps.dst_kind = 'memory' AND ps.src_id = p.id
-                                 AND (
-                                     ps.dst_id = ?2
-                                     OR ps.dst_id IN (
-                                         SELECT m.id FROM memories m
-                                         WHERE m.source = ?1 AND m.source_id = ?2
-                                     )
+                                 -- One IN list: an OR here keeps SQLite off
+                                 -- idx_edges_dst and scans every edge per page.
+                                 AND ps.dst_id IN (
+                                     SELECT ?2
+                                     UNION ALL
+                                     SELECT m.id FROM memories m
+                                     WHERE m.source = ?1 AND m.source_id = ?2
                                  )
                            )
                            OR EXISTS (

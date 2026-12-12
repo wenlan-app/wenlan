@@ -817,6 +817,8 @@ pub async fn decide_memories(
                     break;
                 }
                 "3" => {
+                    writeln!(output, "Forgetting…")?;
+                    output.flush()?;
                     if let Err(error) = client.decide_forget_memory(&item.source_id).await {
                         left += 1;
                         writeln!(output, "{error}")?;
@@ -827,6 +829,8 @@ pub async fn decide_memories(
                     let mut undo = String::new();
                     input.read_line(&mut undo)?;
                     if undo.trim() == "u" {
+                        writeln!(output, "Bringing it back…")?;
+                        output.flush()?;
                         if !client
                             .restore_memory(&item.source_id)
                             .await

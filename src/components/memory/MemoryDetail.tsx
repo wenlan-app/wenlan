@@ -466,7 +466,7 @@ export default function MemoryDetail({
           <section className="memory-detail-reading reading-surface" aria-live="polite">
             <p className="memory-detail-on-hold">{t("memoryDetail.holdForgot")}</p>
             <div className="memory-detail-hold-actions">
-              <button type="button" className="page-editor-action" disabled={restoreMutation.isPending} onClick={() => restoreMutation.mutate()}>{t("memoryDetail.holdUndo")}</button>
+              <button type="button" className="page-editor-action" disabled={restoreMutation.isPending} onClick={() => restoreMutation.mutate()}>{t(restoreMutation.isPending ? "memoryDetail.holdRestoring" : "memoryDetail.holdUndo")}</button>
             </div>
             {restoreMutation.isError && <p role="alert">{t("memoryDetail.holdFailed")}</p>}
           </section>
@@ -515,6 +515,7 @@ export default function MemoryDetail({
   const previewChars = Array.from(newerNote.split("\n").slice(0, 5).join("\n")).slice(0, 400);
   const noteShortened = noteChars.length > 400 || newerNote.split("\n").length > 5;
   const visibleNote = noteShortened && !holdExpanded ? `${previewChars.join("").trimEnd()}…` : newerNote;
+  const forgetting = holdMutation.isPending && holdMutation.variables?.choice === "neither";
   const decidingHold = contentBusy || revisionPending || confirmMutation.isPending || deleteMutation.isPending || holdMutation.isPending;
   function decideHold(choice: "newer" | "current" | "neither") {
     if (memory?.on_hold) {
@@ -651,8 +652,9 @@ export default function MemoryDetail({
             {disagreement && newerNote && !newerIsPreview && noteShortened && <button type="button" className="page-editor-action" onClick={() => setHoldExpanded(!holdExpanded)}>{t(holdExpanded ? "memoryDetail.holdShowLess" : "memoryDetail.holdShowAll")}</button>}
             {disagreement && newerNote && !newerIsPreview && <button type="button" className="page-editor-action" disabled={exampleWiki || decidingHold} onClick={() => decideHold("newer")}>{t("memoryDetail.holdNewer", { tool: disagreement.tool })}</button>}
             <button type="button" className="page-editor-action" disabled={exampleWiki || decidingHold} onClick={() => decideHold("current")}>{t("memoryDetail.holdCurrent")}</button>
-            <button type="button" className="page-editor-action" disabled={exampleWiki || decidingHold} onClick={() => decideHold("neither")}>{t("memoryDetail.holdNeither")}</button>
+            <button type="button" className="page-editor-action" disabled={exampleWiki || decidingHold} onClick={() => decideHold("neither")}>{t(forgetting ? "memoryDetail.holdForgetting" : "memoryDetail.holdNeither")}</button>
           </div>
+          {forgetting && <p role="status">{t("memoryDetail.holdForgetting")}</p>}
         </div>}
         {holdMutation.isError && <p role="alert">{t("memoryDetail.holdFailed")}</p>}
         {memory.memory_type === "recap" ? (
