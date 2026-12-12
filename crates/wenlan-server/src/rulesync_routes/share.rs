@@ -417,7 +417,8 @@ pub(super) fn auto_share_unreasoned_skills(
     Ok(())
 }
 
-/// Whether Wenlan may share this copy of a skill by itself now.
+/// Whether Wenlan may share this skill by itself now: the person did not
+/// choose Keep only for its name, and no refusal is saved for it.
 fn wants_auto_share(
     manifest: &Manifest,
     skill: &wenlan_core::rulesync_adopt::AdoptedSkill,

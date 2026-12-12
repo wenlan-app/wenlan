@@ -664,6 +664,13 @@ fn a_skipped_folder_excludes_only_its_tool_as_new_tools_arrive() {
         .find(|skill| skill.name == "cite")
         .unwrap();
     assert!(!cite.shared, "{cite:?} {:?}", current.skill_share_reasons);
+    // Nothing is left to do: a sync must not pick the left-out skill again
+    // and rewrite the setup.
+    let (picked, _) = crate::rulesync_routes::unreasoned_unshared_skill_names_in(&f.setup).unwrap();
+    assert!(!picked.iter().any(|name| name == "cite"), "{picked:?}");
+    let saves = crate::rulesync_routes::MANIFEST_SAVES.get();
+    auto_share(&f);
+    assert_eq!(crate::rulesync_routes::MANIFEST_SAVES.get(), saves);
     fs::remove_dir_all(f.setup.home.join(".agents/skills/cite")).unwrap();
     f.sync_with("");
     let reason = reasons(&f)["cite"].clone().unwrap();
