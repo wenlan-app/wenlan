@@ -21,15 +21,16 @@ pub(crate) use saved_skills::{
     unfold_same_for_test,
 };
 pub(crate) use saved_skills::{
-    authored_rows, check_skill_format, clear_delivery_state, collect_tool_proposals_beside,
-    discard_web_skill, forget_new_tool_skill, forget_removed_by_hand, has_pending_skill_reviews,
-    ignored_skill_folders, kept_and_held_skill_names, kept_for_tools_only, kept_skill_key_names,
-    kept_skill_names, kept_skill_sources, leave_kept_copies, leave_out_removed_copies,
-    new_tool_skills, pending_skill_reviews, propose_web_skill, register, released_skill_folders,
-    remove_saved_source, removed_by_hand_folders, retained_new_skill_folders,
-    saved_skill_deliveries, settle_new_tool_skill, share_tool_skills, skill_proposal_ids,
-    take_back_kept_copies, ApprovedSkills, ManagedSkill, NewToolSkill, SavedSkillDeliveries,
-    SkillHome, SkillModes, WebSkillBase, WebSkillCheck,
+    accept_skill_review, authored_rows, check_skill_format, clear_delivery_state,
+    collect_tool_proposals_beside, discard_web_skill, forget_new_tool_skill,
+    forget_removed_by_hand, has_pending_skill_reviews, ignored_skill_folders,
+    kept_and_held_skill_names, kept_for_tools_only, kept_skill_key_names, kept_skill_names,
+    kept_skill_sources, leave_kept_copies, leave_out_removed_copies, new_tool_skills,
+    pending_skill_reviews, prepare_skill_review, propose_web_skill, register,
+    released_skill_folders, remove_saved_source, removed_by_hand_folders,
+    retained_new_skill_folders, saved_skill_deliveries, settle_new_tool_skill, share_tool_skills,
+    skill_proposal_ids, take_back_kept_copies, ApprovedSkills, ManagedSkill, NewToolSkill,
+    SavedSkillDeliveries, SkillHome, SkillModes, SkillStore, WebSkillBase, WebSkillCheck,
 };
 pub(crate) use saved_skills::{
     is_sent_edit, may_send_edit, send_tool_edits, sent_edit_lines, undo_sent_edit,

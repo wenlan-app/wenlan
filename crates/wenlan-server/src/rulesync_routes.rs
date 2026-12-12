@@ -2650,7 +2650,7 @@ fn sync_registry_in(
     setup.recover(&root, &mut manifest)?;
     ensure!(manifest.adopted, "finish restoring the local setup first");
     result.message = "Checked installed skills".into();
-    let blocked = setup.pull_back(&root, &mut manifest, &mut result, false)?;
+    let blocked = setup.pull_back(&root, &mut manifest, &mut result, false, None, &render)?;
     let saved = rulesync_registry::saved_skill_deliveries(&setup.data)?;
     setup.sync_registry(&root, &mut manifest, &blocked, &mut result, &saved, render)?;
     drop(_lock);
@@ -6411,11 +6411,84 @@ impl Setup {
                 "\nFound {count} additional command or subagent file(s). Run `wenlan rules adopt` to review and add them."
             ));
         }
-        let mut blocked = self.pull_back(root, manifest, result, accept_overlay_edits)?;
+        let mut replacements = BTreeMap::new();
+        let mut blocked = self.pull_back(
+            root,
+            manifest,
+            result,
+            accept_overlay_edits,
+            Some(&mut replacements),
+            renderers.1,
+        )?;
         // A line just taken in from a tool's file that repeats a shared rule
         // goes in this same pass, before the delivery writes the file.
         self.cleanup_repeated_shared_lines(manifest)?;
         blocked.extend(held_for_notice.iter().cloned());
+        for (folder, (id, unchanged)) in replacements {
+            if path_blocked(&blocked, &folder) {
+                continue;
+            }
+            let mut store = rulesync_registry::SkillStore::open(&self.data)?;
+            // Only a plan with nothing blocked is applied: a folder the
+            // person changed is blocked by the review's own checks.
+            let accepted = match rulesync_registry::prepare_skill_review(
+                self,
+                &mut store,
+                &id,
+                None,
+                |_| Ok(()),
+                renderers.1,
+                None,
+            ) {
+                Ok(prepared) if unchanged && prepared.preview.blocked.is_empty() => {
+                    let token = prepared.preview.token.clone();
+                    rulesync_registry::accept_skill_review(self, store, prepared, Some(&token))
+                        .inspect_err(|error| {
+                            tracing::warn!(%error, "[rules setup] own skill not placed over the team copy");
+                        })
+                        .ok()
+                }
+                Err(error) => {
+                    tracing::warn!(%error, "[rules setup] own skill not placed over the team copy");
+                    None
+                }
+                Ok(prepared) => {
+                    let report = prepared.delivery.report;
+                    let mut reasons = report.blocked.into_iter().zip(report.blocked_codes);
+                    if let Some((reason, notice)) = reasons.find(|(line, notice)| {
+                        notice.code == Code::SkillDestinationExists
+                            && line.starts_with(&format!("{}:", folder.display()))
+                    }) {
+                        block_path(result, &folder, notice.code, reason);
+                        blocked.insert(folder);
+                        continue;
+                    }
+                    None
+                }
+            };
+            *manifest = self
+                .load()?
+                .context("missing tool setup after skill delivery")?;
+            match accepted {
+                Some(wenlan_types::rulesync_skill::SaveSkillResult::Saved {
+                    delivery: Some(delivery),
+                    ..
+                }) => result.written.extend(delivery.written),
+                Some(_) => {}
+                None => {
+                    blocked.insert(folder.clone());
+                    block_path(
+                        result,
+                        &folder,
+                        Code::ReviewNeeded,
+                        format!(
+                            "A saved skill is ready to review for this tool. Run `{}`.",
+                            wenlan_types::rulesync_skill::PENDING_SKILLS_COMMAND
+                        ),
+                    );
+                }
+            }
+        }
         self.deliver_locked(root, manifest, generated, renderers, &blocked, result)
     }
 
@@ -6434,7 +6507,7 @@ impl Setup {
         if self.migrate_legacy_cursor_rule(root, manifest, &mut result, true)? {
             return Ok(());
         }
-        let blocked = self.pull_back(root, manifest, &mut result, true)?;
+        let blocked = self.pull_back(root, manifest, &mut result, true, None, &render_skills)?;
         // As in a sync: a repeat of a shared rule just taken in goes now.
         self.cleanup_repeated_shared_lines(manifest)?;
         if !blocked.is_empty()
@@ -6810,8 +6883,10 @@ impl Setup {
         manifest: &mut Manifest,
         result: &mut RulesSyncReport,
         accept_overlay_edits: bool,
+        mut replacements: Option<&mut BTreeMap<PathBuf, (String, bool)>>,
+        render: &impl Fn(&str, &SkillPackages) -> Result<SkillFiles>,
     ) -> Result<BTreeSet<PathBuf>> {
-        let skills = self.managed_skills(manifest);
+        let skills = self.managed_skills(manifest, &BTreeSet::new());
         let mut unmanaged = manifest.unmanaged_skills.clone();
         // A team's skill is the team's: never offered as the person's own.
         unmanaged.extend(
@@ -6831,7 +6906,7 @@ impl Setup {
             .filter(|target| manifest.master.enrolls_target(target.id))
             .map(|target| target.tool)
             .collect();
-        let skills = rulesync_registry::collect_tool_proposals_beside(
+        let mut skills = rulesync_registry::collect_tool_proposals_beside(
             &self.home,
             &self.data,
             &skills,
@@ -6847,7 +6922,52 @@ impl Setup {
             mut blocked,
             credentials,
         } = inspect(&self.home, &self.data, root, manifest)?;
+        if !skills.deliveries.is_empty() {
+            let unchanged = team_skills::unchanged_team_skill_folders(root, manifest);
+            for (folder, id) in skills.deliveries {
+                if path_blocked(&manifest.unmanaged_skills, &folder) {
+                    continue;
+                }
+                let unchanged = unchanged.contains(&folder);
+                if let Some(replacements) = replacements.as_deref_mut() {
+                    // Preview edited team copies for the reason, never for automatic placement.
+                    if unchanged
+                        || (manifest.active_deliveries().any(|(path, record)| {
+                            path == &folder && matches!(record.kind, Kind::TeamSkill { .. })
+                        }) && matches!(
+                            root.read(&folder, false),
+                            Ok(Snapshot::Directory { .. })
+                        ))
+                    {
+                        skills.blocked.remove(&folder);
+                        replacements.insert(folder, (id, unchanged));
+                    }
+                } else if unchanged {
+                    use rulesync_registry::prepare_skill_review;
+                    let mut store = rulesync_registry::SkillStore::open(&self.data)?;
+                    if !prepare_skill_review(self, &mut store, &id, None, |_| Ok(()), render, None)
+                        .is_ok_and(|prepared| prepared.preview.blocked.is_empty())
+                    {
+                        continue;
+                    }
+                    result.message.push_str(&format!(
+                        "\n{}: Your skill will replace the team's copy in this tool at the next sync.",
+                        folder.display()
+                    ));
+                    skills.covered.insert(folder);
+                }
+            }
+        }
         blocked.extend(skills.blocked);
+        // The person's own skill cannot be queued for this tool: the
+        // team's copy of that name stays there until it can.
+        for folder in skills.unqueued {
+            if manifest.active_deliveries().any(|(path, record)| {
+                path == &folder && matches!(record.kind, Kind::TeamSkill { .. })
+            }) {
+                blocked.entry(folder).or_insert((Code::SkillQueueFull, "The review list is full, so your own skill is not in this tool yet; run `wenlan rules review` first, then sync again.".into()));
+            }
+        }
         let previous_credentials = manifest.credentials.clone();
         manifest.credentials.rules = credentials;
         manifest.credentials.skills.retain(|path, _| {
@@ -7136,7 +7256,12 @@ impl Setup {
         };
         let reviewing = reviewed.is_some();
         let scanner = SkillHome::open(&self.home)?;
-        let adopted = self.managed_skills(manifest);
+        let team_folders = if reviewing {
+            team_skills::unchanged_team_skill_folders(root, manifest)
+        } else {
+            BTreeSet::new()
+        };
+        let adopted = self.managed_skills(manifest, &team_folders);
         let mut active = installed.keys().cloned().collect::<BTreeSet<_>>();
         if let RegistryInputs::Sync(saved) = inputs {
             active.extend(saved.names.values().flatten().cloned());
@@ -7291,7 +7416,7 @@ impl Setup {
                     && root.read(folder, false)? != Snapshot::Absent
                 {
                     if reviewing {
-                        result.block(Code::SkillDestinationExists, format!("{}: This skill folder already exists. Review its local contents first.", folder.display()));
+                        result.block(Code::SkillDestinationExists, format!("{}: This folder already holds another copy of the skill, changed here. To use your saved skill in this tool, move or rename that folder, then run `wenlan rules review` again.", folder.display()));
                     }
                     manifest
                         .registry_skipped
@@ -7732,7 +7857,11 @@ impl Setup {
         Ok(true)
     }
 
-    fn managed_skills(&self, manifest: &Manifest) -> BTreeMap<PathBuf, ManagedSkill> {
+    fn managed_skills(
+        &self,
+        manifest: &Manifest,
+        team_folders: &BTreeSet<PathBuf>,
+    ) -> BTreeMap<PathBuf, ManagedSkill> {
         let mut packages = BTreeMap::new();
         for adopted in &manifest.master.skills {
             for (target, folders) in &adopted.locations {
@@ -7751,7 +7880,8 @@ impl Setup {
             }
         }
         for (path, record) in manifest.active_deliveries() {
-            if matches!(record.kind, Kind::RegistryDirectory { .. }) {
+            if matches!(record.kind, Kind::RegistryDirectory { .. }) || team_folders.contains(path)
+            {
                 if let Some(target) = PERSONAL_TARGETS
                     .iter()
                     .find(|target| target.skill_roots().any(|root| path.starts_with(root)))
@@ -7771,7 +7901,9 @@ impl Setup {
                     if let Snapshot::Directory { mode } = snapshot {
                         skill.directories.insert(relative.to_owned(), *mode);
                     }
-                    if matches!(record.kind, Kind::Skill | Kind::RegistrySkill { .. })
+                    if (matches!(record.kind, Kind::Skill | Kind::RegistrySkill { .. })
+                        || (team_folders.contains(folder)
+                            && matches!(record.kind, Kind::TeamSkill { .. })))
                         && matches!(snapshot, Snapshot::File { .. })
                     {
                         skill.files.insert(relative.to_owned(), snapshot.clone());
@@ -8584,6 +8716,14 @@ fn registry_removals(
                     }
                 }
                 Kind::Skill | Kind::RegistrySkill { .. } => Kind::RegistrySkill {
+                    name: package.name.clone(),
+                },
+                Kind::TeamSkill { .. } if reviewing && record.delivered.is_directory() => {
+                    Kind::RegistryAssetDirectory {
+                        name: package.name.clone(),
+                    }
+                }
+                Kind::TeamSkill { .. } if reviewing => Kind::RegistrySkill {
                     name: package.name.clone(),
                 },
                 _ => continue,

@@ -257,6 +257,130 @@ fn team_skills_reach_each_tool_own_names_win_and_go_when_unshared_or_off() {
     }
 }
 
+/// The person's own skill of a team skill's name replaces each unchanged
+/// copy Wenlan placed, with no review; a copy the person edited stays.
+#[test]
+fn saved_skill_replaces_unchanged_team_deliveries_without_review() {
+    let fixture = Fixture::new();
+    std::fs::create_dir(fixture.setup.home.join(".gemini")).unwrap();
+    fixture.adopt_from_plan();
+    receive(&fixture, vec![skill("ship", SHIP)], Vec::new());
+    fixture.sync_generated(&[]);
+    let folders = placed(&fixture);
+    assert_eq!(folders.len(), 3);
+    let edited = folders
+        .iter()
+        .find(|folder| folder.starts_with(".gemini"))
+        .unwrap()
+        .join("SKILL.md");
+    let edited_text = format!("{}My own step.\n", fixture.text(&edited.to_string_lossy()));
+    std::fs::write(fixture.setup.home.join(&edited), &edited_text).unwrap();
+
+    let own = skill("ship", "My release steps.\n").files.remove(0).text;
+    super::rulesync_registry::keep_for_test(
+        &fixture.setup,
+        "ship",
+        wenlan_types::rulesync_skill::SavedSkillScope::Shared,
+        BTreeMap::from([(PathBuf::from("SKILL.md"), own.as_bytes().to_vec())]),
+    )
+    .unwrap();
+    let saved =
+        super::sync_registry_in(&fixture.setup, super::tests::fixture_skill_renderer, || {
+            Ok(())
+        })
+        .unwrap();
+    assert!(
+        saved.blocked.len() == 1
+            && saved.message.contains(".claude/skills/ship: Your skill will replace the team's copy in this tool at the next sync."),
+        "{saved:?}"
+    );
+    for _ in 0..2 {
+        let synced = fixture.sync_generated(&[]);
+        assert_eq!(synced.blocked.len(), 1, "{synced:?}");
+        assert_eq!(synced.blocked[0], ".gemini/skills/ship: This folder already holds another copy of the skill, changed here. To use your saved skill in this tool, move or rename that folder, then run `wenlan rules review` again.");
+        for folder in &folders {
+            let text = fixture.text(&folder.join("SKILL.md").to_string_lossy());
+            if folder.join("SKILL.md") == edited {
+                assert_eq!(text, edited_text);
+            } else {
+                assert_eq!(text, own);
+            }
+        }
+    }
+    // The edited copy's card offers only answers it takes, and accepting it
+    // names the cause and the step that lets the person's own skill in.
+    let queue = super::review_list::local_queue(&fixture.setup).unwrap();
+    let item = queue
+        .items
+        .iter()
+        .find(|item| {
+            matches!(&item.content, wenlan_types::rulesync::RulesReviewContent::SkillProposal { proposal } if proposal.name == "ship")
+        })
+        .expect("a card for the edited copy");
+    assert_eq!(
+        item.answers,
+        vec![
+            wenlan_types::rulesync::PullbackAction::ToolOnly,
+            wenlan_types::rulesync::PullbackAction::Dismiss
+        ]
+    );
+    let refused = crate::rulesync_registry::review_and_settle(
+        &fixture.setup,
+        wenlan_types::rulesync_skill::SkillReviewRequest {
+            id: item.id.clone(),
+            action: wenlan_types::rulesync_skill::SkillReviewAction::Preview,
+            scope: None,
+            token: None,
+        },
+        |_| Ok(()),
+        super::tests::fixture_skill_renderer,
+    );
+    let said = format!("{refused:?}");
+    assert!(said.contains("move or rename that folder"), "{said}");
+}
+
+/// With the review list full, the person's own skill of a team skill's
+/// name cannot be queued for a tool: the team's copy stays there, and the
+/// sync says the list is full and what to run first.
+#[test]
+fn team_skills_test_full_review_list_keeps_the_team_copy() {
+    let fixture = Fixture::new();
+    fixture.adopt_from_plan();
+    receive(&fixture, vec![skill("ship", SHIP)], Vec::new());
+    fixture.sync_generated(&[]);
+    let folders = placed(&fixture);
+    assert!(!folders.is_empty());
+    let team_text = fixture.text(&folders[0].join("SKILL.md").to_string_lossy());
+
+    // Own skills that sort before "ship" fill the list first.
+    let own = |name: &str| skill(name, "My own steps.\n").files.remove(0).text;
+    let names = (0..80).map(|index| format!("a{index:02}"));
+    for name in names.chain(["ship".to_string()]) {
+        super::rulesync_registry::keep_for_test(
+            &fixture.setup,
+            &name,
+            wenlan_types::rulesync_skill::SavedSkillScope::Shared,
+            BTreeMap::from([(PathBuf::from("SKILL.md"), own(&name).into_bytes())]),
+        )
+        .unwrap();
+    }
+    for _ in 0..2 {
+        let synced = fixture.sync_generated(&[]);
+        for folder in &folders {
+            assert_eq!(
+                fixture.text(&folder.join("SKILL.md").to_string_lossy()),
+                team_text,
+                "{folder:?}"
+            );
+            let line = format!(
+                "{}: The review list is full, so your own skill is not in this tool yet; run `wenlan rules review` first, then sync again.",
+                folder.display()
+            );
+            assert!(synced.blocked.contains(&line), "{synced:?}");
+        }
+    }
+}
+
 /// A path Wenlan placed that became a link, or a tool skills folder that is
 /// a link, holds back only the team skills it touches, says so plainly, and
 /// is never counted as the person's own skill; two teams sharing one name
