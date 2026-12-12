@@ -184,11 +184,16 @@ describe("UX-FIND-1 one search box", () => {
   it("shows conversation text and its title without formatting marks", () => {
     renderResults(activity(), [], { conversationHits: [{
       ...hit, thing_title: null, title: "Notes (section_h2)",
-      line: { speaker: "you", text: "- **Run** `delta` now." },
+      line: { speaker: "you", text: "**Run** `delta` now." },
     }] });
     const row = screen.getByRole("button");
     expect(row.querySelector(".search-result-snippet")).toHaveTextContent(/^Run delta now\.$/);
     expect(within(row).getByText("Notes")).toBeInTheDocument();
+  });
+
+  it("keeps real chat text such as 2*3*4, [2] and a numbered start", () => {
+    renderResults(activity(), [], { conversationHits: [{ ...hit, line: { speaker: "you", text: "1. Compute 2*3*4 from [2]" } }] });
+    expect(screen.getByRole("button").querySelector(".search-result-snippet")).toHaveTextContent("1. Compute 2*3*4 from [2]");
   });
 
   it("shows the source title, Space and a late match in the file", () => {

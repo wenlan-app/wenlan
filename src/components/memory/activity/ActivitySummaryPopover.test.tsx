@@ -62,6 +62,16 @@ describe("restored activity summary",()=>{
   expect(screen.queryByRole("button",{name:"Check model settings"})).toBeNull();
   await userEvent.tab();expect(screen.getByTestId("activity-summary-open")).toHaveFocus();
  });
+ it("says no model is chosen when only the page job is unset and the everyday job is down",async()=>{
+  setup({...response,everyday:{...response.everyday,mode:"pinned_unavailable"},synthesis:{...unconfigured.synthesis},state:"up_to_date"});
+  await userEvent.click(screen.getByTestId("activity-status"));
+  expect(await screen.findByText("Page updates paused. No AI model is chosen.")).toBeVisible();
+ });
+ it("shows the paused lead when the page model is down and the everyday model works",async()=>{
+  setup({...response,everyday:{...response.everyday,mode:"pinned",available:true},synthesis:{...response.synthesis,mode:"pinned_unavailable",available:false}});
+  await userEvent.click(screen.getByTestId("activity-status"));
+  expect(await screen.findByText("Page updates paused. Your AI model is unavailable.")).toBeVisible();
+ });
  it("has no no-model line on demand",async()=>{
   setup({...unconfigured,state:"off"});await userEvent.click(screen.getByTestId("activity-status"));
   await screen.findByTestId("activity-summary-on-demand");

@@ -274,7 +274,7 @@ function SkillDescription({ id, text }: { readonly id: string; readonly text: st
     const element = ref.current;
     if (!element?.parentElement) return;
     // The full text is already a candidate, so only earlier sentence ends can shorten it.
-    const ends = [...text.matchAll(/[.!?](?=\s)|[。！？](?=.)/gu)];
+    const ends = [...text.matchAll(/[.!?](?=\s+(?:[\p{Lu}\p{N}"'“‘(\[]|$)|\s*$)|[。！？](?=.)/gu)];
     if (!ends.length) return;
     const fit = () => {
       if (element.textContent !== text) element.textContent = text;
@@ -296,7 +296,10 @@ function SkillDescription({ id, text }: { readonly id: string; readonly text: st
     observer.observe(element.parentElement);
     return () => observer.disconnect();
   }, [text]);
-  return <span ref={ref} id={id} className="skills-tile-description" title={text}>{text}</span>;
+  return <>
+    <span ref={ref} className="skills-tile-description" title={text} aria-hidden="true">{text}</span>
+    <span id={id} className="sr-only">{text}</span>
+  </>;
 }
 
 function SkillItem({ skill, autoShared, onOpen, waiting, updated, onNote, source, onUsed, teamChip, changedSinceShared, teammateChange }: {

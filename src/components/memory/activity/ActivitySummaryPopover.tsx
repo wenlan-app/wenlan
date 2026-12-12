@@ -5,12 +5,17 @@ import "./activitySummary.css";
 import { useTranslation } from "react-i18next";
 import type { ActivityResponse, RegisteredSource } from "../../../lib/tauri";
 import { relativeTime } from "../../../lib/relativeTime";
-import { assetCount, assetProgress, assetSentence, knownAssets, onDemandPagesWaiting, type KnownActivityAsset, type KnownActivityAssetKind } from "../../../lib/activitySentence";
+import { assetCount, assetProgress, assetSentence, knownAssets, knownState, onDemandPagesWaiting, type KnownActivityAsset, type KnownActivityAssetKind } from "../../../lib/activitySentence";
 
 import { ACTIVITY_SUMMARY_ASSETS } from "./activityPresentation";
-import { noModelUsable } from "./ActivityNow";
 import { AskAiCopyButton, useAskAiCommand } from "../askAi/AskAiHint";
 import { useOrganizeActions } from "../askAi/TurnIntoPages";
+/** Pages are written by the synthesis job alone, so only it decides whether updates are paused. */
+function pagesPaused(activity: ActivityResponse): "none" | "down" | "unset" {
+  if (activity.state === "off" || knownState(activity) === undefined || activity.synthesis.available) return "none";
+  return activity.synthesis.mode === "pinned_unavailable" ? "down" : "unset";
+}
+
 const ASSET_COLOR: Record<KnownActivityAssetKind, string> = {
   memories: "var(--mem-accent-indigo)",
   entities: "var(--mem-accent-sage)",
@@ -64,7 +69,7 @@ interface Props {
 export default function ActivitySummaryPopover({ id, activity, isError, firstActionRef, brokenSources = [], onOpenSource, onReadAgain, onClose, onOpenActivity }: Props) {
   const { t, i18n } = useTranslation();
   const actions = useOrganizeActions();
-  const pauseReason = activity ? noModelUsable(activity) : "none";
+  const pauseReason = activity ? pagesPaused(activity) : "none";
   const onOpenIntelligence = pauseReason !== "none" ? actions?.onOpenIntelligence : undefined;
   const sourceFirst = brokenSources.length > 0 && onOpenSource !== undefined;
   // Like every list that needs the person: three, then how many more.

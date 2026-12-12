@@ -4,6 +4,17 @@ import { useTranslation } from "react-i18next";
 import { highlightTerms } from "../../lib/highlight";
 import { howIWorkPageTitle } from "./skills/howIWorkModel";
 
+/** Chat text is literal: only links, bold markers, inline code and source paths are cleaned. */
+export function chatPreviewText(text: string): string {
+  return text
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+    .replace(/(\*\*|__)(\S(?:[^\n]*?\S)?)\1/g, "$2")
+    .replace(/`([^`]*)`/g, "$1")
+    .replace(/(?<=^|[\s"'(\[（,，。！？；：])[\w.-]+::~?\/[^\s,，。！？；：]+(?<![.!?;:"')\]）])/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 export function previewText(markdown: string): string {
   // Code is literal text: Markdown/citation cleanup must not erase array indices,
   // links, or emphasis that happen to be part of an example.

@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import PageSearchResult, { pageSearchSnippet, previewText } from "./PageSearchResult";
+import PageSearchResult, { pageSearchSnippet, chatPreviewText } from "./PageSearchResult";
 import { useSessionDetail } from "./sessions/SessionCard";
 import { SessionResumeAction } from "./sessions/SessionResumeAction";
 import { highlightTerms } from "../../lib/highlight";
@@ -161,7 +161,7 @@ export function SearchResults({
             onClick={() => setOpenHit(hit)}
             type="button"
           >
-            <span className="search-result-snippet">{highlightTerms(previewText(hit.line.text), query, "search-result-match")}</span>
+            <span className="search-result-snippet">{highlightTerms(chatPreviewText(hit.line.text), query, "search-result-match")}</span>
             <span className="search-result-meta">
               <span>{speakerName(hit.line, hit.tool, t("main.search.you"))}</span>
               {hit.line.speaker === "you" && <span>{agentDisplayName(hit.tool)}</span>}
