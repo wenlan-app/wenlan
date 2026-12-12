@@ -4593,6 +4593,16 @@ impl Setup {
             manifest.rule_origins_tracked = true;
             manifest.imported_rule_paths = adoption.imported_rule_paths;
         }
+        // A folder taken in on purpose is no longer left alone, and an old
+        // key note about it goes too.
+        let taken = |path: &Path| {
+            adoption
+                .skill_locations
+                .keys()
+                .any(|folder| path.starts_with(folder))
+        };
+        manifest.unmanaged_skills.retain(|path| !taken(path));
+        manifest.credentials.skills.retain(|path, _| !taken(path));
         let mut skipped = adoption.skipped.into_keys().collect::<BTreeSet<_>>();
         let skipped_skills = !skipped.is_empty();
         let mut skipped_personal: BTreeMap<_, _> = adoption

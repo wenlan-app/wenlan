@@ -1278,3 +1278,39 @@ fn marker_in_another_folder_does_not_allow_old_resolver() {
         Some(&f.setup.home)
     ));
 }
+
+/// A folder left alone earlier (its resolver looked like a key) is managed
+/// again once the person restores and takes the setup in on purpose.
+#[test]
+fn taking_in_again_clears_an_old_unmanaged_resolver_folder() {
+    let f = Fixture::new();
+    let folder = ".agents/skills/wenlan";
+    let old = include_str!("../../../wenlan-core/src/old_resolve_space_fixture.sh");
+    fs::create_dir_all(f.setup.home.join(format!("{folder}/scripts"))).unwrap();
+    f.write(
+        &format!("{folder}/SKILL.md"),
+        "---\nname: wenlan\ndescription: Wenlan skill\n---\nBody.\n",
+    );
+    f.write(&format!("{folder}/.wenlan-managed"), "0123456789abcdef\n");
+    f.write(
+        &format!("{folder}/scripts/resolve-space.sh"),
+        &format!("{old}\napi-key: secret-token-value\n"),
+    );
+    f.adopt_from_plan();
+    let unmanaged = |f: &Fixture| {
+        f.setup
+            .load()
+            .unwrap()
+            .unwrap()
+            .unmanaged_skills
+            .iter()
+            .any(|path| path.starts_with(folder))
+    };
+    assert!(unmanaged(&f));
+    f.write(&format!("{folder}/scripts/resolve-space.sh"), old);
+    f.setup.restore().unwrap();
+    f.adopt_from_plan();
+    assert!(!unmanaged(&f));
+    let report = f.sync_with("");
+    assert!(report.blocked.is_empty(), "{report:?}");
+}
