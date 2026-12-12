@@ -594,7 +594,7 @@ fn rule_bullets(page: &SkillPageInput) -> Vec<(SkillLine, std::ops::Range<usize>
         if normalized(&text).is_empty()
             || STANDALONE_SECRET.is_match(&text)
             || text.contains(TOOL_RULES_END)
-            || !seen.insert(normalized(&text))
+            || !seen.insert((normalized(&text), kind.as_str()))
         {
             continue;
         }
@@ -1124,12 +1124,14 @@ pub fn reconcile_rules_page(
             match found {
                 Some((kind, text)) => {
                     let mut retained = old.clone();
-                    if retained.kind != kind || retained.text != text {
-                        retained.kind = kind;
-                        retained.text = text;
+                    if retained.text != text {
                         retained.person_edited = true;
                     }
-                    if retained.person_edited && seen.insert(retained.id.clone()) {
+                    let kind_changed = retained.kind != kind;
+                    retained.kind = kind;
+                    retained.text = text;
+                    if (retained.person_edited || kind_changed) && seen.insert(retained.id.clone())
+                    {
                         lines.push(retained);
                     }
                 }
