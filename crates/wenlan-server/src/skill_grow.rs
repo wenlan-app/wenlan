@@ -3211,11 +3211,13 @@ async fn sync_rules_files(
                     }
                 }
                 Ok(Err(error)) => {
-                    tool_files = ToolFiles::NotUpdated(format!("Project folders could not be read: {error}. Fix the file and save a project rule again."));
+                    tool_files = ToolFiles::NotUpdated(format!(
+                        "Project folders could not be read: {error}. Fix the file and run `wenlan rules status --sync`."
+                    ));
                 }
                 Err(error) => {
                     tool_files = ToolFiles::NotUpdated(format!(
-                        "Project folders could not be read: {error}. Save a project rule again."
+                        "Project folders could not be read: {error}. Run `wenlan rules status --sync` to retry."
                     ));
                 }
             }

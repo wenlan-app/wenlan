@@ -5128,7 +5128,16 @@ impl Setup {
                 if let Some(stage) = manifest.stages.get(&path) {
                     let link = links.and_then(|links| links.get(&path));
                     let removal = operation.desired == Snapshot::Absent;
+                    let creating_settings = operation.seen == Snapshot::Absent
+                        && matches!(operation.kind, Some(Kind::PersonalSettings { .. }));
                     let verify = || {
+                        if creating_settings
+                            && !wenlan_core::rulesync_settings::personal::can_create_settings(
+                                &self.home, &path,
+                            )
+                        {
+                            return Ok(false);
+                        }
                         if verify_spelling {
                             let proper_spelling =
                                 matches!(root.restore_leaf_alias(&path, |_| false), Ok(None));
@@ -5150,7 +5159,8 @@ impl Setup {
                     let options = stage.options(
                         &data,
                         operation.allow_link,
-                        (link.is_some() || removal || verify_spelling).then_some(&verify as _),
+                        (link.is_some() || removal || verify_spelling || creating_settings)
+                            .then_some(&verify as _),
                     );
                     root.apply_with(&path, &operation.seen, &operation.desired, options)
                         .with_context(|| format!("write {}", path.display()))?
@@ -12932,6 +12942,8 @@ mod tests {
     fn rulesync_personal_settings_blocks_only_the_conflicting_entry_and_retries() {
         let f = Fixture::new();
         let home = &f.setup.home;
+        let jsonc = Path::new(".config/opencode/opencode.jsonc");
+        f.write(".config/opencode/AGENTS.md", "OpenCode rules.\n");
         let claude = home.join(".claude.json");
         let codex = home.join(".codex/config.toml");
         let cursor = home.join(".cursor/mcp.json");
@@ -12972,6 +12984,8 @@ mod tests {
                 |root, manifest| {
                     // The independent tool wrote the name after the decision was saved.
                     fs::write(&codex, independent)?;
+                    assert!(manifest.personal_settings.contains_key(jsonc));
+                    fs::write(home.join(jsonc.with_extension("json")), "{}")?;
                     f.sync_review(root, manifest)
                 },
             )
@@ -12980,6 +12994,7 @@ mod tests {
             |reason| reason.contains(".codex/config.toml") && reason.contains("unowned entry")
         ));
         assert_eq!(fs::read_to_string(&codex).unwrap(), independent);
+        assert!(!home.join(jsonc).exists());
         assert!(fs::read_to_string(&cursor).unwrap().contains("after"));
 
         let coincident = "[mcp_servers.example]\ncommand = 'after'\nargs = []\n";
@@ -12989,6 +13004,7 @@ mod tests {
             |reason| reason.contains(".codex/config.toml") && reason.contains("unowned entry")
         ));
         assert_eq!(fs::read_to_string(&codex).unwrap(), coincident);
+        fs::remove_file(home.join(jsonc.with_extension("json"))).unwrap();
 
         fs::write(
             &codex,
@@ -12996,6 +13012,7 @@ mod tests {
         )
         .unwrap();
         let retry = f.sync_with("");
+        assert!(home.join(jsonc).is_file());
         assert!(
             retry
                 .written
