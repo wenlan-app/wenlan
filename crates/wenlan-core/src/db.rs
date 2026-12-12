@@ -65516,8 +65516,8 @@ pub const PAGE_CHANGELOG_CAP: usize = 20;
 /// Append a changelog entry to a JSON array string, trimming oldest non-protected
 /// entries to stay within `cap`.
 ///
-/// Protected entries are those whose `edited_by` field equals `"fs_edit"` or
-/// `"manual_edit"`.  Protected entries are never dropped regardless of `cap`.
+/// Protect file and manual edits, plus person-requested edits that carry
+/// the person's words as rule evidence.
 /// If the number of protected entries alone exceeds `cap`, the final array will
 /// be longer than `cap` — protect always wins.
 ///
@@ -65540,11 +65540,14 @@ pub fn append_changelog_entry(
     if entries.len() > cap {
         let mut i = 0;
         while entries.len() > cap && i < entries.len() {
-            let protected = entries[i]
-                .get("edited_by")
-                .and_then(|v| v.as_str())
-                .map(|s| s == "fs_edit" || s == "manual_edit")
-                .unwrap_or(false);
+            let protected = match entries[i].get("edited_by").and_then(|v| v.as_str()) {
+                Some("fs_edit" | "manual_edit") => true,
+                Some(crate::post_write::PERSON_ASKED) => entries[i]
+                    .get("person_asked")
+                    .and_then(|v| v.as_str())
+                    .is_some_and(|words| !words.trim().is_empty()),
+                _ => false,
+            };
             if protected {
                 i += 1;
             } else {

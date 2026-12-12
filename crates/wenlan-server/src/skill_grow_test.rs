@@ -754,7 +754,7 @@ async fn existing_skill_suggestions_are_person_only_positional_and_undo_conflict
         &scratch.pages,
         "Research",
         "Release process",
-        "Use the merge queue because required checks run there.",
+        "Use the merge queue because required checks run there. Never Deploy on Fridays.",
     )
     .await;
     let source = scratch.db.get_page(&source_id).await.unwrap().unwrap();
@@ -779,6 +779,14 @@ async fn existing_skill_suggestions_are_person_only_positional_and_undo_conflict
         saved_from: None,
         saved_by: None,
     };
+    let fragment = SkillLine {
+        text: "Deploy on Fridays".into(),
+        source_quote: "Deploy on Fridays".into(),
+        ..approved_line.clone()
+    };
+    assert!(!source_line_is_eligible(&scratch.db, &space.id, &fragment)
+        .await
+        .unwrap());
     let rules_body = skill_grow::reconcile_rules_page(
         &space.name,
         std::slice::from_ref(&approved_line),
@@ -1543,6 +1551,15 @@ async fn ux_skill_9_a_teammates_page_never_gives_this_person_a_general_rule() {
     let in_space = read(Some("Habits")).await;
     assert_eq!(in_space.lines.len(), 1, "it is still a rule of that Space");
     assert!(!in_space.lines[0].general);
+    let mut reads = wenlan_core::rule_evidence::SentenceReads::default();
+    let evidence = wenlan_core::rule_evidence::skill_line_evidence(
+        &scratch.db,
+        &mut reads,
+        &in_space.lines[0],
+    )
+    .await
+    .unwrap();
+    assert!(!evidence.own_words, "the teammate supplied the wording");
     assert!(
         read(None).await.lines.is_empty(),
         "and never one of this person's general rules"
@@ -5672,6 +5689,18 @@ async fn ux_skill_14_immediate_ai_saves_need_exact_person_words() {
         scratch.db.saved_rules_pages().await.unwrap().is_empty(),
         "a paraphrased AI proposal must not create a saved rule"
     );
+
+    for asked in ["Never deploy on Fridays", "deploy on Fridays only after QA"] {
+        let mut request = save_request("deploy on Fridays", false);
+        request.person_asked = asked.into();
+        let refused = save_rule(&scratch, &caller(Some("codex"), Some("Project")), request)
+            .await
+            .unwrap_err();
+        assert!(
+            refusal_text(refused).contains("included exactly"),
+            "{asked}"
+        );
+    }
 
     // An unnamed or session-only tool cannot bypass the same check.
     let mut session_only = HeaderMap::new();

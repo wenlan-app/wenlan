@@ -30379,6 +30379,17 @@ fn changelog_user_edits_never_trimmed() {
 }
 
 #[test]
+fn changelog_keeps_person_requests_only_with_words() {
+    let existing = serde_json::json!([
+        { "edited_by": crate::post_write::PERSON_ASKED, "person_asked": "Use plain English." },
+        { "edited_by": crate::post_write::PERSON_ASKED, "person_asked": " " },
+    ]);
+    let out = append_changelog_entry(&existing.to_string(), make_entry("new"), 2).unwrap();
+    let kept: Vec<serde_json::Value> = serde_json::from_str(&out).unwrap();
+    assert_eq!(kept, vec![existing[0].clone(), make_entry("new")]);
+}
+
+#[test]
 fn changelog_cap_zero_keeps_user_edits() {
     // cap=0: all non-protected should be dropped, protected retained.
     let mut json = "[]".to_string();
@@ -60666,12 +60677,20 @@ async fn person_preferences_skip_a_confirmed_preference_an_ai_wrote() {
         let conn = db.conn.lock().await;
         conn.execute("UPDATE memories SET said_line = 'I said: Use my words' WHERE source_id = 'person_pref'", ()).await.unwrap();
         conn.execute(
-            "UPDATE memories SET said_line = 'Something unrelated' WHERE source_id = 'ai_pref'",
+            "UPDATE memories SET said_line = 'Never deploy on Fridays' WHERE source_id = 'ai_pref'",
             (),
         )
         .await
         .unwrap();
     }
+    assert!(!db
+        .memory_in_own_words("ai_pref", "deploy on Fridays")
+        .await
+        .unwrap());
+    assert!(db
+        .memory_in_own_words("ai_pref", "Never deploy on Fridays")
+        .await
+        .unwrap());
     let preferences = db.person_preferences(10).await.unwrap();
     assert!(!preferences.iter().any(|(id, _)| id == "ai_pref"));
     assert!(!preferences.iter().any(|(id, _)| id == "unsaid_pref"));

@@ -19,10 +19,9 @@ impl MemoryDB {
     /// with every conversation they showed in. Items that are forgotten,
     /// replaced, hidden or only proposed are left out, and so are items that
     /// live in a Space (that Space's, not the person's). A preference must be
-    /// one a night kept from the person's own words (`source_agent =
-    /// 'wenlan'`), never one an AI saved itself; a tool problem or lesson an
-    /// AI saved counts once nights see it again in the person's
-    /// conversations. `undone` holds the `preference:<id>` and `lesson:<id>`
+    /// one a night kept (`source_agent = 'wenlan'`). Only preferences must
+    /// match the person's words. An AI may have found a lesson or gotcha.
+    /// `undone` holds the `preference:<id>` and `lesson:<id>`
     /// entries the person took back; an item a night tidied out of one of
     /// those into a new memory stays out too.
     pub async fn weekly_retro_memories(
@@ -100,10 +99,18 @@ impl MemoryDB {
                     row.get(2).unwrap_or_default(),
                 ));
         }
-        for memory in &mut out {
-            memory.again = again.remove(&memory.id).unwrap_or_default();
+        drop(rows);
+        drop(conn);
+        let mut matched = Vec::new();
+        for mut memory in out {
+            if memory.kind != RetroKind::Preference
+                || self.memory_in_own_words(&memory.id, &memory.text).await?
+            {
+                memory.again = again.remove(&memory.id).unwrap_or_default();
+                matched.push(memory);
+            }
         }
-        Ok(out)
+        Ok(matched)
     }
 
     /// The memories a night's tidy wrote or kept in place of an item whose
