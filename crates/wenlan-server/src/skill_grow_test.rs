@@ -8498,15 +8498,14 @@ async fn ux_skill_38_a_spaces_rules_reach_its_own_checkout() {
             assert!(!read(&repo.join(".git/info/exclude")).contains("CLAUDE.local.md"));
         }
     }
-    for repo in [&outer, &inner] {
-        let exclude = repo.join(".git/info/exclude");
-        let before = read(&exclude);
-        sync_tools(&scratch).await;
-        assert_eq!(read(&exclude), before);
-        assert_eq!(read(&repo.join("CLAUDE.local.md")), mine);
-        std::fs::write(repo.join(".gitignore"), "CLAUDE.local.md\n").unwrap();
-    }
     sync_tools(&scratch).await;
+    for repo in [&outer, &inner] {
+        let exclude = read(&repo.join(".git/info/exclude"));
+        assert_eq!(
+            exclude.lines().filter(|l| *l == "/CLAUDE.local.md").count(),
+            1
+        );
+    }
     for (repo, own, other) in [
         (&outer, outer_rule, inner_rule),
         (&inner, inner_rule, outer_rule),
@@ -8683,8 +8682,7 @@ async fn ux_skill_38_a_removed_rule_leaves_the_checkout() {
             assert!(reason.contains("Git tracks"), "{reason}");
             assert!(reason.contains(&repo.display().to_string()), "{reason}");
             assert!(
-                reason.contains("save a project rule again")
-                    || reason.contains("Save a project rule again"),
+                reason.contains("Untrack the file and sync again"),
                 "{reason}"
             );
         }

@@ -3131,16 +3131,9 @@ async fn sync_rules_files(
                                 }
                                 if !report.blocked.is_empty() || result.is_err() {
                                     let notice = if !report.blocked.is_empty() {
-                                        format!(
-                                            "Project rules in {}: {} Save a project rule again to retry.",
-                                            folder.display(),
-                                            report
-                                                .blocked
-                                                .join(" ")
-                                                .replace("sync again", "save a project rule again")
-                                        )
+                                        report.blocked.join(" ")
                                     } else {
-                                        format!("Project rules in {} could not be delivered: {:#}. Fix the file error and save a project rule again.", folder.display(), result.as_ref().unwrap_err())
+                                        format!("Project rules in {} could not be delivered: {:#}.", folder.display(), result.as_ref().unwrap_err())
                                     };
                                     tool_files = match tool_files {
                                         ToolFiles::NotUpdated(previous) => {
@@ -3196,15 +3189,9 @@ async fn sync_rules_files(
                             previous.remove(&folder);
                         } else {
                             let notice = if !report.blocked.is_empty() {
-                                format!(
-                                    "{} Save a project rule again to retry.",
-                                    report
-                                        .blocked
-                                        .join(" ")
-                                        .replace("sync again", "save a project rule again")
-                                )
+                                report.blocked.join(" ")
                             } else {
-                                format!("Project rules in {} could not be removed: {:#}. Fix the file error and save a project rule again.", folder.display(), result.unwrap_err())
+                                format!("Project rules in {} could not be removed: {:#}.", folder.display(), result.unwrap_err())
                             };
                             tool_files = match tool_files {
                                 ToolFiles::NotUpdated(previous) => {

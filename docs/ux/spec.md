@@ -3661,8 +3661,9 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   its instructions and `read_space_rules`), and team checkouts (UX-SKILL-9).
   A personal Space's rules also reach its own mapped and bound Git checkouts
   through Claude Code's ignored `CLAUDE.local.md` file.
-  `CLAUDE.local.md` must already be ignored by Git; add it to `.gitignore`
-  or the checkout’s Git exclude file. There is no cap on the number of rules;
+  When Git doesn't ignore `CLAUDE.local.md` yet, Wenlan adds one line for it
+  to the checkout's local Git exclude file (never `.gitignore`); a file Git
+  tracks is refused, and the line names it. There is no cap on the number of rules;
   files over the existing size limit are refused. A mapped checkout nested inside another also receives
   the outer checkout's block because Claude Code reads parent folders.
   An AI tool's global rules file holds only the rules for every project. A
