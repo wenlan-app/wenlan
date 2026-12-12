@@ -846,6 +846,7 @@ pub const CURSOR_RULE_HEADER: &str =
 
 pub fn cursor_rule_body(text: &str) -> Option<&str> {
     text.strip_prefix(CURSOR_RULE_HEADER)
+        .or_else(|| text.strip_prefix(&CURSOR_RULE_HEADER.replace('\n', "\r\n")))
 }
 
 /// One v43.11.0 global output, with a home-relative delivery path.
