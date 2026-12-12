@@ -83,14 +83,15 @@ impl Setup {
                 continue;
             };
             let prefix = format!("{}:", folder.display());
-            if !result
+            let mut lines = result
                 .blocked
                 .iter()
                 .zip(&result.blocked_codes)
-                .any(|(line, notice)| {
-                    notice.code == Code::SkillQueueFull && line.starts_with(&prefix)
-                })
-            {
+                .filter(|(line, _)| line.starts_with(&prefix));
+            // Held with no line of its own: the person's own skill puts
+            // nothing in this tool, so the team's copy stays as well.
+            let unsaid = blocked.contains(folder) && lines.clone().next().is_none();
+            if !unsaid && !lines.any(|(_, notice)| notice.code == Code::SkillQueueFull) {
                 continue;
             }
             let named = |skill: &&ReceivedSkill| skill.skill.name.eq_ignore_ascii_case(name);
@@ -129,7 +130,8 @@ impl Setup {
         let (own, unreadable) =
             self.own_skill_names(root, manifest, saved, &installed, &ours, wanted.keys());
         // The person's own skill is not used in a tool where the team's
-        // copy still waits on the full review list, so it is not said yet.
+        // copy still waits on the full review list or stays for good, so
+        // it is not said.
         let stays = |name: &String| {
             waiting.iter().any(|folder| {
                 folder
@@ -168,7 +170,7 @@ impl Setup {
             }
             match why {
                 Held::YoursUsed => result.message.push_str(&format!(
-                    "\nYour own skill {name} is used, so the team's skill of that name is not in your AI tools."
+                    "\nYou have your own skill named {name}, so the team's skill of that name is not in your AI tools."
                 )),
                 Held::SameName => result.message.push_str(&format!(
                     "\nMore than one team shares a skill named {name}, so none of them is in your AI tools."
@@ -382,6 +384,15 @@ impl Setup {
             }
         }
         Ok(())
+    }
+
+    /// Whether `folder` holds a skill Wenlan placed there for a team.
+    pub(crate) fn holds_team_copy(&self, folder: &Path) -> Result<bool> {
+        Ok(self.load()?.is_some_and(|manifest| {
+            manifest.active_deliveries().any(|(path, record)| {
+                path == folder && matches!(record.kind, Kind::TeamSkill { .. })
+            })
+        }))
     }
 
     /// Whether the team that placed the skill at `folder` no longer sends

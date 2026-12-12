@@ -831,6 +831,24 @@ pub(crate) fn accept_skill_review(
         )));
     }
     let name = approved.proposal.name;
+    // A plan that writes nothing where a team's copy of this name sits would
+    // let the next sync take that copy out with nothing in its place.
+    if let SavedSkillScope::Tool { tool } = approved.scope {
+        let folder = rulesync_personal::PERSONAL_TARGETS
+            .iter()
+            .find(|target| target.tool == tool)
+            .map(|target| Path::new(target.skills.destination).join(&name));
+        if let Some(folder) = folder {
+            if !approved.delivery.plans_under(&folder)
+                && setup.holds_team_copy(&folder).map_err(failed_store)?
+            {
+                return Err(conflict(anyhow::anyhow!(
+                    "Your skill {name} would put nothing in {}, where the team's skill of that name is, so nothing was changed. The team's copy stays there.",
+                    tool.display_name()
+                )));
+            }
+        }
+    }
     // Freeze the previous source across a partial apply, process exit, or
     // skill store save error. Keep the original draft for a fresh review.
     let mut checkpoint = SkillStore::open(&setup.data).map_err(failed_store)?;
@@ -2702,6 +2720,16 @@ pub(crate) fn keep_for_test(
     let mut store = SkillStore::open(&setup.data)?;
     store.state.keep(name, scope, files, SkillModes::default());
     store.save()?;
+    Ok(())
+}
+
+/// Takes a queued delivery back off the review list: nothing is asked for
+/// a tool the skill would put nothing in.
+pub(crate) fn drop_proposal(data: &Path, id: &str) -> Result<()> {
+    let mut store = SkillStore::open(data)?;
+    if store.state.proposals.remove(id).is_some() {
+        store.save()?;
+    }
     Ok(())
 }
 

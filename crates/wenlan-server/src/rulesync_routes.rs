@@ -3583,7 +3583,7 @@ impl SkillReviewDelivery {
     }
 
     /// Whether the plan writes or records anything under `folder`.
-    fn plans_under(&self, folder: &Path) -> bool {
+    pub(crate) fn plans_under(&self, folder: &Path) -> bool {
         self.delivery.as_ref().is_some_and(|delivery| {
             delivery
                 .plan
@@ -6950,6 +6950,22 @@ impl Setup {
                     continue;
                 }
                 let unchanged = unchanged.contains(&folder);
+                // The person's own skill would put nothing in this tool (it
+                // keeps its own rule file): nothing is asked, and the
+                // team's copy stays there, held without a line.
+                if unchanged && {
+                    use rulesync_registry::prepare_skill_review;
+                    let mut store = rulesync_registry::SkillStore::open(&self.data)?;
+                    prepare_skill_review(self, &mut store, &id, None, |_| Ok(()), render, None)
+                        .is_ok_and(|prepared| {
+                            prepared.preview.blocked.is_empty()
+                                && !prepared.delivery.plans_under(&folder)
+                        })
+                } {
+                    rulesync_registry::drop_proposal(&self.data, &id)?;
+                    skills.covered.insert(folder);
+                    continue;
+                }
                 if let Some(replacements) = replacements.as_deref_mut() {
                     // Preview edited team copies for the reason, never for automatic placement.
                     if unchanged

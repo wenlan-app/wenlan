@@ -185,7 +185,9 @@ fn team_skills_reach_each_tool_own_names_win_and_go_when_unshared_or_off() {
             ("review".to_string(), Held::YoursUsed)
         ])
     );
-    assert!(synced.message.contains("Your own skill review is used"));
+    assert!(synced
+        .message
+        .contains("You have your own skill named review"));
     // A second pass writes nothing.
     let again = fixture.sync_generated(&[]);
     assert!(
@@ -343,8 +345,9 @@ fn saved_skill_replaces_unchanged_team_deliveries_without_review() {
 }
 
 /// A tool that keeps its own rule file and has no skill of the person's
-/// gets no plan for the person's own skill: nothing is applied there, the
-/// team's copy stays and the folder keeps its review line.
+/// gets no plan for the person's own skill: nothing is applied or asked
+/// there, the team's copy stays and is not said to be gone, and an accept
+/// of such a plan is refused.
 #[test]
 fn team_skills_test_an_empty_replacement_plan_is_not_applied() {
     let fixture = Fixture::new();
@@ -383,13 +386,48 @@ fn team_skills_test_an_empty_replacement_plan_is_not_applied() {
         team_text,
         "{synced:?}"
     );
+    assert!(synced.blocked.is_empty(), "{synced:?}");
     assert!(
-        synced.blocked_codes.iter().any(|notice| {
-            notice.code == super::Code::ReviewNeeded && notice.tools == ["Codex"]
-        }),
+        !synced.message.contains("your own skill named ship"),
         "{synced:?}"
     );
     assert!(placed(&fixture).contains(kept), "{synced:?}");
+    let manifest = fixture.setup.load().unwrap().unwrap();
+    assert!(manifest.team_skills_held.is_empty());
+    let queue = super::review_list::local_queue(&fixture.setup).unwrap();
+    assert!(queue.items.is_empty(), "{:?}", queue.items);
+
+    // The same delivery, queued and accepted by hand, is refused.
+    let queued = super::rulesync_registry::collect_tool_proposals_beside(
+        &fixture.setup.home,
+        &fixture.setup.data,
+        &BTreeMap::new(),
+        &std::collections::BTreeSet::from([kept.clone()]),
+        &std::collections::BTreeSet::from([wenlan_types::rulesync_skill::SavedSkillTool::Codex]),
+        Some(&BTreeMap::new()),
+    )
+    .unwrap();
+    let mut store = super::rulesync_registry::SkillStore::open(&fixture.setup.data).unwrap();
+    let prepared = super::rulesync_registry::prepare_skill_review(
+        &fixture.setup,
+        &mut store,
+        &queued.deliveries[kept],
+        None,
+        |_| Ok(()),
+        super::tests::fixture_skill_renderer,
+        None,
+    )
+    .unwrap();
+    let token = prepared.preview.token.clone();
+    let refused = super::rulesync_registry::accept_skill_review(
+        &fixture.setup,
+        store,
+        prepared,
+        Some(&token),
+    );
+    let said = format!("{refused:?}");
+    assert!(said.contains("would put nothing in Codex"), "{said}");
+    fixture.sync_generated(&[]);
 
     // Still unchanged and blocked that way, it goes once the team stops
     // sending the skill.
@@ -473,7 +511,7 @@ fn team_skills_test_full_review_list_keeps_the_team_copy() {
                 assert!(synced.blocked.contains(&line), "{synced:?}");
             }
             assert!(
-                !synced.message.contains("Your own skill ship is used"),
+                !synced.message.contains("your own skill named ship"),
                 "{synced:?}"
             );
             let manifest = fixture.setup.load().unwrap().unwrap();
@@ -511,6 +549,25 @@ fn team_skills_test_full_review_list_keeps_the_team_copy() {
         );
         assert_eq!(fixture.text(&edited.to_string_lossy()), edited_text);
         assert!(synced.message.contains("left it as yours"), "{synced:?}");
+        if withdrawn == "second team" {
+            // One of the two withdraws: no copy is in the tools, so the
+            // person's own skill is not said to be used there.
+            receive_from(
+                &fixture,
+                "http://other.test:7879",
+                "team-2",
+                Vec::new(),
+                Vec::new(),
+            );
+            let synced = fixture.sync_generated(&[]);
+            assert!(
+                synced
+                    .message
+                    .contains("You have your own skill named ship")
+                    && !synced.message.contains("is used"),
+                "{synced:?}"
+            );
+        }
     }
 }
 
@@ -603,7 +660,7 @@ fn team_skills_a_linked_path_holds_back_only_its_skill_and_one_name_from_two_tea
             "{synced:?}"
         );
         assert!(
-            !synced.message.contains("Your own skill plan"),
+            !synced.message.contains("your own skill named plan"),
             "{synced:?}"
         );
         assert!(!home.join(".agents/skills/plan").exists(), "{synced:?}");
