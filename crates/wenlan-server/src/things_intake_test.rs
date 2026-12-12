@@ -411,7 +411,7 @@ fn no_teams() -> SpaceFacts {
 struct Keep<'a>(&'a MemoryDB, std::sync::atomic::AtomicUsize);
 
 impl PointWriter for Keep<'_> {
-    fn write(&self, request: StoreMemoryRequest) -> Written<'_> {
+    fn write(&self, request: StoreMemoryRequest, is_open_question: bool) -> Written<'_> {
         Box::pin(async move {
             let n = self.1.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             let id = format!("mem_{n}");
@@ -424,6 +424,13 @@ impl PointWriter for Keep<'_> {
                     last_modified: chrono::Utc::now().timestamp(),
                     memory_type: request.memory_type,
                     supersedes: request.supersedes,
+                    metadata: if is_open_question {
+                        [("_wenlan_is_open_question".to_string(), "true".to_string())]
+                            .into_iter()
+                            .collect()
+                    } else {
+                        Default::default()
+                    },
                     // As the daemon's store does: `Inherit` lands in the
                     // default Space, `Uncategorized` in none.
                     space: self
@@ -1462,11 +1469,11 @@ async fn a_night_reads_each_spaces_conversations_apart() {
 struct FailFirst<'a>(Keep<'a>, std::sync::atomic::AtomicBool);
 
 impl PointWriter for FailFirst<'_> {
-    fn write(&self, request: StoreMemoryRequest) -> Written<'_> {
+    fn write(&self, request: StoreMemoryRequest, is_open_question: bool) -> Written<'_> {
         if !self.1.swap(true, std::sync::atomic::Ordering::SeqCst) {
             return Box::pin(async { Err("the store refused it".to_string()) });
         }
-        self.0.write(request)
+        self.0.write(request, is_open_question)
     }
 }
 
@@ -2125,9 +2132,9 @@ async fn a_sentence_too_long_to_show_whole_is_left_out_and_cannot_be_replaced() 
 struct KeepThenEvict<'a>(Keep<'a>);
 
 impl PointWriter for KeepThenEvict<'_> {
-    fn write(&self, request: StoreMemoryRequest) -> Written<'_> {
+    fn write(&self, request: StoreMemoryRequest, is_open_question: bool) -> Written<'_> {
         Box::pin(async move {
-            let id = self.0.write(request).await?;
+            let id = self.0.write(request, is_open_question).await?;
             self.0
                  .0
                 .forget_memory(&id, "night-tidy", "evicted by tonight's tidy")
@@ -3695,7 +3702,7 @@ async fn only_a_live_copy_in_the_same_kind_and_space_counts_as_already_kept() {
 async fn a_point_the_store_refuses_for_good_does_not_keep_its_conversation_unread() {
     struct Refuse;
     impl PointWriter for Refuse {
-        fn write(&self, _request: StoreMemoryRequest) -> Written<'_> {
+        fn write(&self, _request: StoreMemoryRequest, _is_open_question: bool) -> Written<'_> {
             Box::pin(async {
                 Err("Validation error: Memory content must be at least 10 characters".to_string())
             })
@@ -3816,6 +3823,7 @@ async fn the_daemons_store_decides_what_a_night_has_already_kept() {
         &writer,
         daemon_request(friday, "fact", Uncategorized),
         "ses_1",
+        false,
     )
     .await
     {
@@ -3828,7 +3836,8 @@ async fn the_daemons_store_decides_what_a_night_has_already_kept() {
             &db,
             &writer,
             daemon_request(&friday.to_uppercase(), "fact", Uncategorized),
-            "ses_2"
+            "ses_2",
+            false
         )
         .await,
         Kept::Already(_)
@@ -3840,7 +3849,8 @@ async fn the_daemons_store_decides_what_a_night_has_already_kept() {
             &db,
             &writer,
             daemon_request("We ship the new release on Friday", "fact", Uncategorized),
-            "ses_2"
+            "ses_2",
+            false
         )
         .await,
         Kept::Already(_)
@@ -3858,7 +3868,7 @@ async fn the_daemons_store_decides_what_a_night_has_already_kept() {
     );
     monday.supersedes = Some(first);
     assert!(matches!(
-        keep_memory(&db, &writer, monday, "ses_3").await,
+        keep_memory(&db, &writer, monday, "ses_3", false).await,
         Kept::New(_)
     ));
     assert!(matches!(
@@ -3866,7 +3876,8 @@ async fn the_daemons_store_decides_what_a_night_has_already_kept() {
             &db,
             &writer,
             daemon_request(friday, "fact", Uncategorized),
-            "ses_3"
+            "ses_3",
+            false
         )
         .await,
         Kept::New(_)
@@ -3881,6 +3892,7 @@ async fn the_daemons_store_decides_what_a_night_has_already_kept() {
             Uncategorized,
         ),
         "ses_4",
+        false,
     )
     .await
     {
@@ -3897,11 +3909,168 @@ async fn the_daemons_store_decides_what_a_night_has_already_kept() {
                 "fact",
                 Uncategorized
             ),
-            "ses_4"
+            "ses_4",
+            false
         )
         .await,
         Kept::Already(_)
     ));
+}
+
+/// A real nightly write keeps an unanswered question for recall, but Steep's
+/// automatic new-page input receives only the later settled decision.
+#[tokio::test]
+async fn a_night_question_stays_recallable_but_out_of_automatic_new_page_input() {
+    use wenlan_types::WriteSpaceTarget::Uncategorized;
+    let (db, writer, _dir) = daemon_db().await;
+
+    let question = match keep_memory(
+        &db,
+        &writer,
+        daemon_request(
+            "Will the release ship after QA review?",
+            "fact",
+            Uncategorized,
+        ),
+        "night_1",
+        true,
+    )
+    .await
+    {
+        Kept::New(id) => id,
+        _ => panic!("question write was not new"),
+    };
+    assert!(db.get_memory_detail(&question).await.unwrap().is_some());
+    assert!(db
+        .search_memory(
+            "release ship QA review",
+            10,
+            None,
+            &ReadScope::Global,
+            None,
+            None,
+            None,
+            None
+        )
+        .await
+        .unwrap()
+        .iter()
+        .any(|hit| hit.source_id == question));
+    let follow_up = match keep_memory(
+        &db,
+        &writer,
+        daemon_request(
+            "Will QA approve the release before the weekend?",
+            "fact",
+            Uncategorized,
+        ),
+        "night_1",
+        true,
+    )
+    .await
+    {
+        Kept::New(id) => id,
+        _ => panic!("second question write was not new"),
+    };
+    assert!(db.get_memory_detail(&follow_up).await.unwrap().is_some());
+    assert!(
+        wenlan_core::steep_new::new_material(&db, &ReadScope::Global)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+
+    let decision = match keep_memory(
+        &db,
+        &writer,
+        daemon_request(
+            "The release will ship after QA review on Friday.",
+            "decision",
+            Uncategorized,
+        ),
+        "night_2",
+        false,
+    )
+    .await
+    {
+        Kept::New(id) => id,
+        _ => panic!("decision write was not new"),
+    };
+    let material = wenlan_core::steep_new::new_material(&db, &ReadScope::Global)
+        .await
+        .unwrap();
+    let ids: Vec<_> = material
+        .iter()
+        .flat_map(|item| item.source_ids.iter().map(String::as_str))
+        .collect();
+    assert!(ids.contains(&decision.as_str()));
+    assert!(!ids.contains(&question.as_str()));
+    assert!(!ids.contains(&follow_up.as_str()));
+}
+
+/// Open answers from a real night stay visible on the thing and out of
+/// automatic page input; Undo removes the night and restores its prior status.
+#[tokio::test]
+async fn a_real_night_keeps_two_questions_out_of_pages_and_undoes_them() {
+    let (db, writer, _dir) = daemon_db().await;
+    let (thing, found) = thing_for_links(&db, &["which plan first?", "will QA finish?"]).await;
+    let night = Scripted::new(&[r#"{"points": [
+        {"text": "Which plan should come first?", "settled": false, "from": "C0"},
+        {"text": "Will QA finish before the weekend?", "settled": false, "from": "C0"}
+    ]}"#]);
+    let due = db
+        .things_to_dream(chrono::Utc::now().timestamp(), 10)
+        .await
+        .unwrap();
+    let before = db
+        .get_thing_detail(&thing, &ReadScope::Global)
+        .await
+        .unwrap()
+        .unwrap();
+
+    let (done, written) = dream_with(
+        &db,
+        &due,
+        &found,
+        night.as_ref(),
+        "English",
+        &writer,
+        None,
+        &no_teams(),
+        12345,
+    )
+    .await
+    .unwrap();
+    assert_eq!((done, written), (1, 2));
+    let dream = db.thing_dream(&thing).await.unwrap().unwrap();
+    assert_eq!((dream.decided, dream.open), (0, 2));
+    let material = wenlan_core::steep_new::new_material(&db, &ReadScope::Global)
+        .await
+        .unwrap();
+    assert!(material.is_empty());
+    let steep = Scripted::new(&[]);
+    let llm: Arc<dyn LlmProvider> = steep.clone();
+    assert!(wenlan_core::steep_new::write_one_new_page(
+        &db,
+        &llm,
+        &wenlan_core::prompts::PromptRegistry::default(),
+        None,
+    )
+    .await
+    .unwrap()
+    .is_none());
+    assert!(steep.prompts.lock().unwrap().is_empty());
+    assert!(db.list_pages("active", 100, 0).await.unwrap().is_empty());
+
+    let undone = db.undo_thing_dream(&thing).await.unwrap();
+    assert_eq!(undone.len(), 2);
+    assert!(db.thing_dream(&thing).await.unwrap().is_none());
+    let after = db
+        .get_thing_detail(&thing, &ReadScope::Global)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(after.thing.status_line, before.thing.status_line);
 }
 
 /// Only a refusal that will never change is dropped: too short is. A Space
@@ -3915,7 +4084,8 @@ async fn a_refusal_that_will_not_change_is_dropped_and_a_missing_space_writes_pe
             &db,
             &writer,
             daemon_request("发布延到周五", "fact", Uncategorized),
-            "ses_1"
+            "ses_1",
+            false
         )
         .await,
         Kept::Dropped(_)
@@ -3929,6 +4099,7 @@ async fn a_refusal_that_will_not_change_is_dropped_and_a_missing_space_writes_pe
             Named("ghost".into()),
         ),
         "ses_1",
+        false,
     )
     .await
     {

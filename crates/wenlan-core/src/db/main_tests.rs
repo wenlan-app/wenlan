@@ -60694,3 +60694,36 @@ async fn a_held_point_is_not_given_to_page_writing_or_to_rule_files() {
         .iter()
         .any(|(id, _)| id == "held_pref"));
 }
+
+#[tokio::test]
+async fn legacy_dream_questions_exclude_only_nights_not_undone() {
+    let (db, _dir) = test_db().await;
+    for id in ["legacy_open", "legacy_undone", "legacy_fact"] {
+        db.upsert_documents(vec![make_memory_doc(
+            id,
+            "A distinct point for the night.",
+            "fact",
+            "personal",
+            "claude",
+        )])
+        .await
+        .unwrap();
+    }
+    {
+        let conn = db.test_primary_session().await;
+        conn.execute("INSERT INTO thing_history (seq, ts, actor, op, thing_id, data) VALUES (9001, 1, 'ai', 'thing.dream', 'thing', '{\"open\":[\"legacy_open\"]}'), (9002, 2, 'ai', 'thing.dream', 'thing', '{\"open\":[\"legacy_undone\"]}'), (9003, 3, 'person', 'thing.dream_undo', 'thing', '{\"seq\":9002}'), (9004, 4, 'ai', 'thing.dream', 'thing', 'bad json')", ()).await.unwrap();
+    }
+    let ids = vec![
+        "legacy_open".into(),
+        "legacy_undone".into(),
+        "legacy_fact".into(),
+    ];
+    let texts = db.unpaged_texts(&ids).await.unwrap();
+    assert_eq!(
+        texts.iter().map(|row| row.0.as_str()).collect::<Vec<_>>(),
+        vec!["legacy_fact", "legacy_undone"]
+    );
+    let listed = db.unpaged_memory_rows_of(100, &ids).await.unwrap();
+    assert!(!listed.iter().any(|row| row.source_id == "legacy_open"));
+    assert!(listed.iter().any(|row| row.source_id == "legacy_undone"));
+}
