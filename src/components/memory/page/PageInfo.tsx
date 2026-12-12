@@ -109,6 +109,12 @@ function sortSourceRows(
   });
 }
 
+function replacementTitle(replacement: NonNullable<PageSourceWithMemory["replacement"]>): string {
+  const title = replacement.title.trim();
+  const looksLikeId = /^(?:mem(?:ory)?[_-][a-z0-9_-]+|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/i.test(title);
+  return title === replacement.source_id || looksLikeId ? "" : title;
+}
+
 export default function PageInfo({
   embedded = false,
   sourceCount,
@@ -141,10 +147,23 @@ export default function PageInfo({
   // English keeps the legacy abbreviated relatives ("1d ago"); Chinese gets
   // a real locale so "1d ago" does not leak into the zh UI.
   const relativeLocale = i18n.language?.startsWith("zh") ? i18n.language : undefined;
-  const rows = sortSourceRows(
-    (sources ?? []).filter((s) => s.memory !== null),
-    citations,
-  );
+  // A correction can already be cited in its own right. Keep that row and
+  // its evidence, and show each otherwise uncited replacement only once.
+  const linked = sources ?? [];
+  const unavailable = linked.filter((row) => !row.memory && !row.replacement).length;
+  const shown = new Set(linked.filter((row) => row.memory).map((row) => row.source.memory_source_id));
+  const alsoReplaces = new Map<string, number>();
+  const rows = sortSourceRows(linked, citations).filter((row) => {
+    if (row.memory) return true;
+    const id = row.replacement?.source_id;
+    if (!id?.trim()) return false;
+    if (shown.has(id)) {
+      alsoReplaces.set(id, (alsoReplaces.get(id) ?? 0) + 1);
+      return false;
+    }
+    shown.add(id);
+    return true;
+  });
   const [showAllSources, setShowAllSources] = useState(false);
   const [showAllRevisions, setShowAllRevisions] = useState(false);
   const visibleRows = showAllSources ? rows : rows.slice(0, SOURCES_SHOWN);
@@ -388,30 +407,56 @@ export default function PageInfo({
             </div>
           </div>
         )}
-        {rows.length > 0 && (
+        {(rows.length > 0 || unavailable > 0 || sourcesAction) && (
           <div>
             <h4 className={embedded ? "note-info-section-heading" : "mb-1"} style={embedded ? undefined : groupHeading}>
               {t("pageInfo.sources")}
             </h4>
             <ul className={embedded ? "note-info-source-list" : undefined}>
               {visibleRows.map((row, idx) => {
-                const mem = row.memory!;
                 const locator = row.source.memory_source_id;
+                const rowStyle = {
+                  borderBottom:
+                    embedded || idx === visibleRows.length - 1
+                      ? "none"
+                      : "1px solid color-mix(in srgb, var(--mem-border) 60%, transparent)",
+                  cursor: "pointer",
+                };
+                if (row.memory === null) {
+                  const replacement = row.replacement;
+                  if (!replacement) return null;
+                  const title = replacementTitle(replacement);
+                  const label = title ? t("pageInfo.sourceReplaced", { title }) : t("pageInfo.replacementSource");
+                  return (
+                    <li
+                      key={`replacement-${replacement.source_id}`}
+                      data-testid="page-info-source-row"
+                      className="py-2 px-2 transition-colors duration-150 hover:bg-[var(--mem-hover)]"
+                      style={rowStyle}
+                    >
+                      <button
+                        type="button"
+                        className="page-info-source-button"
+                        title={label}
+                        aria-label={label}
+                        onClick={() => onMemoryClick(replacement.source_id)}
+                      >
+                        <span className="block whitespace-normal wrap-anywhere">{label}</span>
+                      </button>
+                    </li>
+                  );
+                }
+                const mem = row.memory;
+                const replaces = alsoReplaces.get(locator);
+                const rowTitle = mem.title || mem.content?.replace(/\s+/g, " ").trim().slice(0, 60) || t("citation.untitledMemory");
                 // A note-app source shows its file name; a plain memory ID means nothing to a reader.
                 const fileLabel = sourceLocatorLabel(locator);
-                const rowTitle = mem.title || mem.content?.replace(/\s+/g, " ").trim().slice(0, 60) || t("citation.untitledMemory");
                 return (
                   <li
                     key={locator}
                     data-testid="page-info-source-row"
                     className="py-2 px-2 transition-colors duration-150 hover:bg-[var(--mem-hover)]"
-                    style={{
-                      borderBottom:
-                        embedded || idx === visibleRows.length - 1
-                          ? "none"
-                          : "1px solid color-mix(in srgb, var(--mem-border) 60%, transparent)",
-                      cursor: "pointer",
-                    }}
+                    style={rowStyle}
                   >
                     <button type="button" className="page-info-source-button" onClick={() => onMemoryClick(locator)}
                       aria-label={t("knowledgeContext.openMemory", { title: mem.title || t("knowledgeContext.untitled") })}>
@@ -443,7 +488,12 @@ export default function PageInfo({
                         </span>
                       )}
                     </div>
-                    <div className="flex items-center gap-2 mt-0.5">
+                    {replaces && (
+                      <span className="block text-xs text-[var(--mem-text-secondary)]">
+                        {t("pageInfo.alsoReplaces", { count: replaces })}
+                      </span>
+                    )}
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-0.5">
                       {mem.last_modified && (
                         <span
                           style={{
@@ -515,14 +565,11 @@ export default function PageInfo({
                 {t("pageInfo.showAllSources", { count: rows.length })}
               </button>
             )}
-            {sourcesAction}
-          </div>
-        )}
-        {rows.length === 0 && sourcesAction && (
-          <div>
-            <h4 className={embedded ? "note-info-section-heading" : "mb-1"} style={embedded ? undefined : groupHeading}>
-              {t("pageInfo.sources")}
-            </h4>
+            {unavailable > 0 && (
+              <p className="px-2 py-1 text-xs text-[var(--mem-text-secondary)]">
+                {t("pageInfo.unavailableSources", { count: unavailable })}
+              </p>
+            )}
             {sourcesAction}
           </div>
         )}

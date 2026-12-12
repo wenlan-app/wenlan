@@ -838,6 +838,13 @@ fn page_as_text(answer: &Value) -> String {
     let lines: Vec<String> = sources
         .iter()
         .filter_map(|source| {
+            if source.get("memory").is_some_and(Value::is_null) {
+                let next = source
+                    .get("replacement")
+                    .and_then(|r| serde_json::from_value(r.clone()).ok());
+                let label = super::pages::unavailable_source_label(next.as_ref());
+                return Some(label.chars().take(100).collect());
+            }
             let memory = source.get("memory").unwrap_or(&Value::Null);
             let id = source.get("source").unwrap_or(&Value::Null);
             let name = [source, memory, id]
@@ -1058,6 +1065,21 @@ mod tests {
         assert_eq!(
             text,
             "# Install notes\n\nOne line.\n\nSources:\n  [1] Release checklist\n"
+        );
+    }
+
+    #[test]
+    fn a_replaced_or_unavailable_source_is_not_printed_as_a_raw_locator() {
+        let text = page_as_text(&json!({
+            "page": {"title":"Policy", "content":"A note."},
+            "sources": [
+                {"source":{"memory_source_id":"mem_old"}, "memory":null,
+                 "replacement":{"source_id":"mem_current", "title":"Policy update"}},
+                {"source":{"memory_source_id":"mem_missing"}, "memory":null},
+            ],
+        }));
+        assert!(
+            text.ends_with("  [1] Source replaced · Policy update\n  [2] (source unavailable)\n")
         );
     }
 

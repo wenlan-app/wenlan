@@ -6978,6 +6978,47 @@ async fn page_grounding_excludes_held_source_and_row_ids() {
 }
 
 #[tokio::test]
+async fn page_grounding_does_not_recover_withdrawn_content_by_chunk_id() {
+    let (db, _dir) = test_db().await;
+    insert_doc_chunk(&db, "first", "doc", 0, "First chunk").await;
+    insert_doc_chunk(&db, "part", "doc", 1, "Previously cited text").await;
+    let ids = ["doc".to_string(), "first".to_string(), "part".to_string()];
+    for (mode, pending) in [("evicted", 0), ("archive", 0), ("hide", 1)] {
+        db.conn
+            .lock()
+            .await
+            .execute(
+                "UPDATE memories SET supersede_mode=?1, pending_revision=?2 WHERE id='part'",
+                libsql::params![mode, pending],
+            )
+            .await
+            .unwrap();
+        assert!(
+            db.get_memory_contents_by_ids(&ids)
+                .await
+                .unwrap()
+                .is_empty(),
+            "{mode}"
+        );
+        assert!(
+            db.get_refresh_source_contents_by_ids(&ids)
+                .await
+                .unwrap()
+                .is_empty(),
+            "{mode}"
+        );
+        assert!(
+            db.citation_sources(&ids, &ReadScope::Global)
+                .await
+                .unwrap()
+                .iter()
+                .all(Option::is_none),
+            "{mode}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn test_get_memory_contents_by_ids_includes_superseded_archive() {
     let (db, _dir) = test_db().await;
 

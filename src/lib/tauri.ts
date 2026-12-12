@@ -4153,6 +4153,7 @@ export type ConceptSource = PageSource;
 export interface PageSourceWithMemory {
   source: PageSource;
   memory: MemoryItem | null;
+  replacement?: { source_id: string; title: string } | null;
 }
 
 /** @deprecated Use {@link PageSourceWithMemory} instead. Kept for gradual migration. */

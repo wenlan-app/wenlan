@@ -919,10 +919,9 @@ async fn dispatch(cli: Cli) -> anyhow::Result<ExitCode> {
         )?
         .with_session(session.clone())?
         .with_recovery(recovery_enabled)
-    } else if is_export {
-        // Export is a native read: no flag means every Space, `--space X`
-        // scopes the bundle to X, and a strict `WENLAN_SPACE` pin wins
-        // (the resolver refuses `--all-spaces` under a pin).
+    } else if is_export || matches!(&cli.command, Commands::Pages { action: None, .. }) {
+        // Native file reads default to the whole library. A strict pin wins
+        // over any flag, including on the page and source requests for --print.
         let strict_space = std::env::var("WENLAN_SPACE").ok();
         effective_cli_space = resolve_native_read_space(
             strict_space.as_deref(),

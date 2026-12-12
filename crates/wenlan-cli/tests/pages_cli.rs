@@ -6,7 +6,13 @@ mod common;
 
 fn cli() -> Command {
     let mut command = Command::cargo_bin("wenlan").expect("wenlan binary built");
-    command.env("WENLAN_NO_AUTOSTART", "1");
+    // The scripted daemon expects a standalone CLI, without the runner's
+    // session announcement or Space pin.
+    command
+        .env("WENLAN_NO_AUTOSTART", "1")
+        .env_remove("WENLAN_SESSION")
+        .env_remove("CODEX_THREAD_ID")
+        .env_remove("WENLAN_SPACE");
     command
 }
 
@@ -194,6 +200,41 @@ fn pages_print_shows_title_body_and_sources() {
     );
     let served: Vec<String> = requests.try_iter().map(|(line, _)| line).collect();
     assert_eq!(served.len(), 3);
+}
+
+#[test]
+fn pages_print_keeps_the_space_pin_for_matching_and_both_reads() {
+    let (_root, data) = pages_root(&[
+        ("project-atlas.md", ATLAS_MD),
+        (
+            "elsewhere.md",
+            "---\ntitle: Project Atlas private\norigin_id: elsewhere\n---\n",
+        ),
+    ]);
+    let page: serde_json::Value = serde_json::from_str(&atlas_page_json()).unwrap();
+    let scoped = |body: String| format!("AUTH403 x-wenlan-space Project {body}");
+    let (host, _requests) = common::spawn_stub(vec![
+        knowledge_path_route(&data),
+        (
+            "GET /api/pages?limit=200&offset=0",
+            scoped(json!({"pages": [page["page"]]}).to_string()),
+        ),
+        ("GET /api/pages/page_atlas", scoped(atlas_page_json())),
+        (
+            "GET /api/pages/page_atlas/sources",
+            scoped(atlas_sources_json()),
+        ),
+    ]);
+    cli()
+        .env("WENLAN_DATA_DIR", &data)
+        .env("WENLAN_HOST", &host)
+        .env("WENLAN_SPACE", "Project")
+        .args(["pages", "Project Atlas", "--print", "--format", "table"])
+        .assert()
+        .success()
+        .stdout(predicates::str::contains(
+            "The Atlas launch moved to March.",
+        ));
 }
 
 #[test]

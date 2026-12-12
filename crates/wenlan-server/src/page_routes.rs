@@ -607,33 +607,10 @@ pub async fn handle_get_page_sources(
         })
         .await?;
 
-    let source_id_strings: Vec<String> =
-        sources.iter().map(|s| s.memory_source_id.clone()).collect();
-    let page = db.get_page(&id).await?;
-    let source_scope = page
-        .as_ref()
-        .and_then(|page| page.space.clone())
-        .filter(|space| !wenlan_core::read_scope::ReadScope::Uncategorized.matches(Some(space)))
-        .map(wenlan_core::read_scope::ReadScope::Space)
-        .unwrap_or(wenlan_core::read_scope::ReadScope::Uncategorized);
-    let memories = db
-        .citation_source_metadata(&source_id_strings, &source_scope)
-        .await
-        .map_err(|e| ServerError::SearchFailed(e.to_string()))?;
-
-    let result: Vec<wenlan_types::PageSourceWithMemory> = sources
-        .iter()
-        .map(|s| {
-            let memory = memories
-                .iter()
-                .find(|m| m.source_id == s.memory_source_id)
-                .cloned();
-            wenlan_types::PageSourceWithMemory {
-                source: s.clone(),
-                memory,
-            }
-        })
-        .collect();
+    // Browsing existing links follows the reader's grant. A page can retain
+    // earlier sources after a move. Validating a new citation still uses the
+    // page's Space, even on a whole-library connection.
+    let result = db.enrich_page_sources(sources, &scope).await?;
 
     Ok(PageResponse::Local(result))
 }
@@ -4554,6 +4531,89 @@ mod create_page_endpoint_tests {
         let (state, tmp) = build_state_with_db(3).await;
         let db = { state.read().await.db.as_ref().cloned().unwrap() };
         (db, crate::router::build_router(state), tmp)
+    }
+
+    #[tokio::test]
+    async fn linked_sources_follow_the_readers_scope_and_preserve_replaced_locators() {
+        let _lock = crate::TEST_DATA_DIR_LOCK
+            .get_or_init(|| tokio::sync::Mutex::new(()))
+            .lock()
+            .await;
+        let _env = DataDirGuard::new();
+        let (db, app, _tmp) = state_db_app().await;
+        db.create_space("Project", None, false).await.unwrap();
+        let id = seed_distilled_page(
+            &db,
+            "Existing sources",
+            None,
+            REFRESH_BODY,
+            Some("Project"),
+            &["current", "original", "forgotten"],
+        )
+        .await;
+        // An existing cross-Space link, as left by a move or a global refresh.
+        db.link_page_source(&id, "mem-page-floor-a", "steep_attach")
+            .await
+            .unwrap();
+        db.upsert_documents_without_embeddings(vec![wenlan_types::RawDocument {
+            source: "memory".into(),
+            source_id: "newer".into(),
+            space: Some("Project".into()),
+            title: "Correction".into(),
+            content: "This is a later correction, not the original evidence.".into(),
+            supersedes: Some("original".into()),
+            ..Default::default()
+        }])
+        .await
+        .unwrap();
+        // New supersessions normally rebind a page. Older backfilled links
+        // can still point at the original after its correction was stored.
+        db.link_page_source(&id, "original", "backfill")
+            .await
+            .unwrap();
+        db.forget_memory("forgotten", "test", "withdrawn")
+            .await
+            .unwrap();
+        let before = db.get_page(&id).await.unwrap().unwrap();
+        let uri = format!("/api/pages/{id}/sources");
+        for global in [true, false] {
+            let mut req = Request::builder().uri(&uri);
+            if !global {
+                req = req.header("X-Origin-Space", "Project");
+            }
+            let response = app
+                .clone()
+                .oneshot(req.body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            let bytes = axum::body::to_bytes(response.into_body(), 1_048_576)
+                .await
+                .unwrap();
+            let rows: Vec<serde_json::Value> = serde_json::from_slice(&bytes).unwrap();
+            let row = |name: &str| {
+                rows.iter()
+                    .find(|r| r["source"]["memory_source_id"] == name)
+                    .unwrap_or_else(|| panic!("expected original link {name}"))
+            };
+            assert_eq!(row("current")["memory"]["source_id"], "current");
+            let linked = &row("mem-page-floor-a")["memory"];
+            if global {
+                assert_eq!(linked["source_id"], "mem-page-floor-a");
+            } else {
+                assert!(linked.is_null());
+            }
+            assert!(row("original")["memory"].is_null());
+            assert_eq!(
+                row("original")["replacement"],
+                json!({"source_id":"newer","title":"Correction"})
+            );
+            assert!(row("forgotten")["memory"].is_null());
+            assert!(row("forgotten")["replacement"].is_null());
+        }
+        let after = db.get_page(&id).await.unwrap().unwrap();
+        assert_eq!(before.version, after.version);
+        assert_eq!(before.source_memory_ids, after.source_memory_ids);
     }
 
     #[tokio::test]

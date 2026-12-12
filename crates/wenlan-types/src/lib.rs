@@ -202,6 +202,15 @@ pub struct PageSource {
 pub struct PageSourceWithMemory {
     pub source: PageSource,
     pub memory: Option<crate::memory::MemoryItem>,
+    /// A later correction to inspect, never the evidence for the original claim.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replacement: Option<SourceReplacement>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SourceReplacement {
+    pub source_id: String,
+    pub title: String,
 }
 
 /// Crate version.

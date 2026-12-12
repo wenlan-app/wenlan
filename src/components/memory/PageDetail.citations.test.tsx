@@ -172,6 +172,18 @@ describe("PageDetail citations", () => {
     expect(props.onMemoryClick).toHaveBeenCalledWith("mem-1");
   });
 
+  it("opens a readable historical memory without treating it as a file or re-verifying it", async () => {
+    tauriMocks.getPage.mockResolvedValue({
+      ...BASE_PAGE,
+      citations: [cite(1, 1, { historical: true, status: "unevaluated" }), cite(2, 2)],
+    });
+    const { props, user } = renderPage();
+    const chip = await screen.findByRole("button", { name: /^Citation 1: Memory/ });
+    expect(chip).toHaveAttribute("data-status", "unevaluated");
+    await user.click(chip);
+    expect(props.onMemoryClick).toHaveBeenCalledWith("mem-1");
+  });
+
   it("explains a locator missing from page-sources", async () => {
     renderPage();
     const chip = await screen.findByRole("button", { name: /^Citation 2: Memory/ });

@@ -874,7 +874,12 @@ export default function PageDetail({
   const openSourceMemory = (sourceId: string, citation?: PageCitation) => {
     if (canvasSwitchPendingRef.current || titleRenamePendingRef.current) return;
     const requestId = ++historicalSourceRequest.current;
-    if (citation?.historical) {
+    const memory = pageSources?.find((row) => row.source.memory_source_id === sourceId)?.memory;
+    const indexedFile = ["folder", "obsidian", "logseq", "zotero"].includes(memory?.source_agent ?? "");
+    // A retained citation may still resolve to an ordinary memory in the
+    // reader’s library. Only use the historical file resolver for files or
+    // unresolved references. Opening a memory does not recheck the claim.
+    if (citation?.historical && (!memory || indexedFile)) {
       if (!page?.space) { toast.error(t("sourceLifecycle.referenceUnavailable")); return; }
       void resolveSourceReference(page.space, citation.locator).then(reference => {
         if (requestId !== historicalSourceRequest.current) return;
@@ -888,8 +893,7 @@ export default function PageDetail({
       }).catch(() => { if (requestId === historicalSourceRequest.current) toast.error(t("sourceLifecycle.referenceUnavailable")); });
       return;
     }
-    const memory = pageSources?.find((row) => row.source.memory_source_id === sourceId)?.memory;
-    if (memory && ["folder", "obsidian", "logseq", "zotero"].includes(memory.source_agent ?? "")) {
+    if (memory && indexedFile) {
       if (showCanvas) void requestToggleCanvas();
       changeCanvasWorkspaceExpanded(false);
       const file: IndexedFileInfo = {
