@@ -232,6 +232,34 @@ class WebTest(unittest.TestCase):
         self.assertEqual(pc.web_back_once(s)[0], pc.UNCHECKED)
 
 
+class Waiting(object):
+    def __init__(self, items):
+        self.items = items
+
+    def review_items(self):
+        return self.items
+
+
+def proposal(name, agent, files=(("SKILL.md", "Say hi."),)):
+    return {"kind": "skill_proposal", "proposal": {"name": name, "origin": {"kind": "agent", "agent": agent},
+                                                   "files": [{"path": p, "text": t} for p, t in files]}}
+
+
+class NeedYouTest(unittest.TestCase):
+    def test_allowed_causes_only_is_partly(self):
+        items = [proposal("a", "codex"), proposal("b", "claude", [("SKILL.md", "x"), ("run.sh", "echo")]),
+                 {"kind": "tool_edit", "card": {"reason_code": "delete_skill", "reason": "Removed in Codex"}}]
+        self.assertEqual(pc.need_you(Waiting(items))[0], pc.PARTLY)
+
+    def test_a_scope_edit_or_a_second_skill_from_the_same_author_is_not_yet(self):
+        edit = {"kind": "tool_edit", "card": {"reason_code": "scope_edit", "reason": "Kept for this tool."}}
+        self.assertEqual(pc.need_you(Waiting([edit]))[0], pc.NOT_YET)
+        status, summary, _ = pc.need_you(Waiting([proposal("a", "codex"), proposal("b", "codex")]))
+        self.assertEqual(status, pc.NOT_YET)
+        self.assertIn("1 of 2", summary)
+        self.assertEqual(pc.need_you(Waiting([]))[0], pc.TRUE)
+
+
 class JudgeTest(unittest.TestCase):
     def setup_out(self, tmp, codex_body):
         out = os.path.join(tmp, "out")

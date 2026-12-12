@@ -148,6 +148,91 @@ const clean = (e) => String((e && e.message) || e).replace(/pass=[^&\s#"']+/g, "
         out.recent = { error: clean(e) };
       }
     }
+    // Skills and Rules tiles say each thing once: no tile explains how Wenlan
+    // works, and no line on a tile repeats its own tag, logo or set-by line.
+    out.tiles = [];
+    for (const screen of ["Skills", "Rules"]) {
+      try {
+        await nav(page, screen);
+        await page.waitForSelector("main li.skills-list-tile", { timeout: 20000 }).catch(() => {});
+        out.tiles.push(Object.assign({ screen }, await page.evaluate(() => {
+          const explain = [/one of Wenlan's own skills/i, /\bkept in [^.]+ only\b/i, /\bis now in every tool\b/i,
+            /\bWenlan (keeps|sends|puts|will|makes|copies|reads)\b/i];
+          const found = [];
+          const tiles = [...document.querySelectorAll("main li.skills-list-tile")];
+          for (const t of tiles) {
+            const title = ((t.querySelector(".skills-tile-title") || {}).innerText || "").trim();
+            const tags = t.querySelector(".skills-tile-tags");
+            const marks = tags ? [tags.innerText, ...[...tags.querySelectorAll("[title],[aria-label]")]
+              .map((e) => e.getAttribute("aria-label") || e.getAttribute("title"))] : [];
+            const said = [...new Set(marks.map((m) => (m || "").trim()).filter((m) => m.length >= 3))];
+            // Lines on the tile other than its title, description and tags.
+            const extra = [...t.querySelectorAll("p, .skills-tile-state, [role=status], .skills-tile-by")]
+              .map((e) => e.innerText.trim()).filter(Boolean);
+            const desc = ((t.querySelector(".skills-tile-description") || {}).innerText || "").trim();
+            for (const line of [desc, ...extra]) {
+              const hit = explain.find((r) => r.test(line));
+              if (hit) found.push({ tile: title, kind: "explains", text: line.split("\n")[0].slice(0, 120) });
+            }
+            for (const line of extra) {
+              const rep = said.find((m) => line.toLowerCase().includes(m.toLowerCase()));
+              if (rep) found.push({ tile: title, kind: "repeats", text: line.split("\n")[0].slice(0, 120), mark: rep });
+            }
+          }
+          return { count: tiles.length, found };
+        })));
+      } catch (e) {
+        out.tiles.push({ screen, error: clean(e) });
+      }
+    }
+    // A refresh reopens the same screen: Skills, Rules, a doc and a Space.
+    out.refresh = [];
+    const current = (l) => page.evaluate((l) => [...document.querySelectorAll("[aria-current=page]")]
+      .some((e) => e.getAttribute("aria-label") === l || e.innerText.trim().startsWith(l)), l);
+    const reload = async () => {
+      await page.reload();
+      await page.waitForLoadState("networkidle", { timeout: 30000 }).catch(() => {});
+      await page.waitForTimeout(1500);
+    };
+    for (const screen of ["Skills", "Rules"]) {
+      try {
+        await nav(page, screen);
+        await reload();
+        out.refresh.push({ what: screen, same: await current(screen) });
+      } catch (e) {
+        out.refresh.push({ what: screen, error: clean(e) });
+      }
+    }
+    const reopened = async (what, open, heading) => {
+      try {
+        await open();
+        await page.getByRole("heading", { name: heading, exact: true }).first().waitFor({ timeout: 20000 });
+        await reload();
+        const same = await page.getByRole("heading", { name: heading, exact: true }).first()
+          .waitFor({ timeout: 15000 }).then(() => true, () => false);
+        out.refresh.push({ what, same });
+      } catch (e) {
+        out.refresh.push({ what, error: clean(e) });
+      }
+    };
+    if (pages.length) {
+      await reopened("a doc", async () => {
+        await nav(page, "Docs");
+        await page.getByText(pages[0], { exact: true }).first().click({ timeout: 20000 });
+      }, pages[0]);
+    }
+    try {
+      await nav(page, "Spaces");
+      const open = page.locator("main [aria-label^='Open ']").first();
+      const label = await open.getAttribute("aria-label", { timeout: 20000 });
+      const space = label.slice(5);
+      await reopened("a Space", async () => {
+        await nav(page, "Spaces");
+        await page.getByRole("button", { name: label, exact: true }).first().click();
+      }, space);
+    } catch (e) {
+      out.refresh.push({ what: "a Space", error: clean(e) });
+    }
   } catch (e) {
     out.error = clean(e);
   } finally {

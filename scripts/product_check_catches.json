@@ -10,5 +10,8 @@
  {"date": "2026-12-09", "catch": "Only 3 of 38 skills reached every tool", "check": "every_tool"},
  {"date": "2026-12-09", "catch": "The same thing shown twice on one screen (from your 12-09 list)", "check": "web_shown_once"},
  {"date": "2026-12-11", "catch": "The same skill under two names shown as two cards instead of one", "check": "skill_two_names"},
- {"date": "2026-12-11", "catch": "A skill's confirm showed \"Create a copy. · 0700\" instead of the tools it reaches", "check": null, "why": "That confirm opens only after pressing \"Use in all tools\", which is yours to press; the check never presses it."}
+ {"date": "2026-12-11", "catch": "A skill's confirm showed \"Create a copy. · 0700\" instead of the tools it reaches", "check": null, "why": "That confirm opens only after pressing \"Use in all tools\", which is yours to press; the check never presses it."},
+ {"date": "2026-12-12", "catch": "Skills and Rules tiles cluttered again: lines that repeat the tile's own tag or explain how Wenlan works (asked for fewer words before)", "check": "web_tiles_once"},
+ {"date": "2026-12-12", "catch": "\"N need you\" cards that didn't need you (asked 12-02: flow, tell after, Undo)", "check": "need_you"},
+ {"date": "2026-12-12", "catch": "A refresh didn't reopen the same screen on Skills, Rules, a doc or a Space (raised twice)", "check": "web_refresh_same"}
 ]
