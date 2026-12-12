@@ -523,7 +523,7 @@ fn ux_skill_42_a_tool_the_person_left_a_skill_out_of_is_not_expected() {
     f.setup.save(&manifest).unwrap();
     assert_eq!(
         reasons(&f)["cite"].as_deref(),
-        Some("Not in Claude Code because you skipped a folder there that may be this skill.")
+        Some("Not in Claude Code because you chose to leave it out there.")
     );
     // A stale plugin entry can precede the person's still-held source.
     let mut manifest = f.setup.load().unwrap().unwrap();
@@ -571,7 +571,7 @@ fn ux_skill_42_a_tool_the_person_left_a_skill_out_of_is_not_expected() {
     auto_share(&f);
     assert_eq!(
         reasons(&f)["cite"].as_deref(),
-        Some("Not in Claude Code because you skipped a folder there that may be this skill.")
+        Some("Not in Claude Code because you chose to leave it out there.")
     );
 }
 
@@ -654,7 +654,7 @@ fn a_skipped_folder_excludes_only_its_tool_as_new_tools_arrive() {
     }
     assert_eq!(
         reasons(&f)["cite"].as_deref(),
-        Some("Not in Claude Code because you skipped a folder there that may be this skill.")
+        Some("Not in Claude Code because you chose to leave it out there.")
     );
     let current = f.setup.load().unwrap().unwrap();
     let cite = current
@@ -667,27 +667,20 @@ fn a_skipped_folder_excludes_only_its_tool_as_new_tools_arrive() {
     fs::remove_dir_all(f.setup.home.join(".agents/skills/cite")).unwrap();
     f.sync_with("");
     let reason = reasons(&f)["cite"].clone().unwrap();
-    assert!(
-        reason.contains("Not in Codex because you removed it there."),
-        "{reason}"
-    );
-    assert!(
-        reason.contains(
-            "Not in Claude Code because you skipped a folder there that may be this skill."
-        ),
-        "{reason}"
+    assert_eq!(
+        reason,
+        "Not in Codex because you removed it there, and not in Claude Code because you chose to leave it out there."
     );
     let cursor = std::path::Path::new(".cursor/skills/cite");
     crate::rulesync_registry::ignore_for_test(&f.setup, cursor).unwrap();
     fs::remove_dir_all(f.setup.home.join(cursor)).unwrap();
     f.sync_with("");
     let reason = reasons(&f)["cite"].clone().unwrap();
-    assert!(reason.contains("Not in Claude Code and Cursor because you skipped a folder there that may be this skill."), "{reason}");
-    assert_eq!(
-        reason.matches("because you skipped a folder there").count(),
-        1,
+    assert!(
+        reason.contains("not in Claude Code or Cursor because you chose to leave it out there."),
         "{reason}"
     );
+    assert_eq!(reason.matches("leave it out").count(), 1, "{reason}");
 }
 
 #[test]
@@ -713,7 +706,7 @@ fn a_skipped_codex_legacy_folder_blocks_new_copy_and_explains_missing_tool() {
         .all(|skill| !skill.shared));
     assert_eq!(
         reasons(&f)["cite"].as_deref(),
-        Some("Not in Codex because you skipped a folder there that may be this skill.")
+        Some("Not in Codex because you chose to leave it out there.")
     );
 }
 

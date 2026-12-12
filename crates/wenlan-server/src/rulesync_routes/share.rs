@@ -423,10 +423,7 @@ fn wants_auto_share(
     skill: &wenlan_core::rulesync_adopt::AdoptedSkill,
 ) -> bool {
     !manifest.skill_keep_only.contains(&skill.name)
-        && manifest
-            .skill_share_reasons
-            .get(&skill.name)
-            .is_none_or(|reason| is_left_out_reason(reason))
+        && !manifest.skill_share_reasons.contains_key(&skill.name)
 }
 
 /// The person did not choose Keep only for the name, and no refusal is saved.
@@ -484,22 +481,16 @@ pub(super) fn clear_stale_skill_share_preferences(setup: &Setup) -> Result<()> {
         .filter(|(name, version)| held.get(*name) != Some(*version))
         .map(|(name, _)| name.clone())
         .collect();
-    manifest.skill_share_reasons.retain(|name, reason| {
-        held.contains_key(name)
-            && (!changed.contains(name)
-                || is_left_out_reason(reason)
-                || reason.ends_with(" because you chose to leave it out there."))
-    });
-    let mut reason_migrated = false;
-    for reason in manifest.skill_share_reasons.values_mut() {
-        if let Some(tools) = reason
-            .strip_prefix("Not in ")
-            .and_then(|text| text.strip_suffix(" because you chose to leave it out there."))
-        {
-            *reason = left_out_reason(&[tools]);
-            reason_migrated = true;
-        }
-    }
+    manifest
+        .skill_share_reasons
+        .retain(|name, _| held.contains_key(name) && !changed.contains(name));
+    // A left-out sentence saved by an older build: the skip list says it now,
+    // so a saved copy would only block the skill's share.
+    let before_migration = manifest.skill_share_reasons.len();
+    manifest
+        .skill_share_reasons
+        .retain(|_, reason| !old_left_out_reason(reason));
+    let reason_migrated = before_migration != manifest.skill_share_reasons.len();
     manifest
         .skill_share_reason_versions
         .retain(|name, _| manifest.skill_share_reasons.contains_key(name));
@@ -526,14 +517,17 @@ pub(super) fn clear_stale_skill_share_preferences(setup: &Setup) -> Result<()> {
 /// What a tile says for a skill the person left out of some tools.
 pub(super) fn left_out_reason(tools: &[&str]) -> String {
     format!(
-        "Not in {} because you skipped a folder there that may be this skill.",
+        "Not in {} because you chose to leave it out there.",
         tool_list(tools)
     )
 }
 
-pub(super) fn is_left_out_reason(reason: &str) -> bool {
+/// A left-out sentence an older build saved as a share refusal. Only read to
+/// remove it; nothing decides on a reason's words.
+fn old_left_out_reason(reason: &str) -> bool {
     reason.starts_with("Not in ")
-        && reason.ends_with(" because you skipped a folder there that may be this skill.")
+        && (reason.ends_with(" because you skipped a folder there that may be this skill.")
+            || reason.ends_with(" because you chose to leave it out there."))
 }
 
 /// The tools a "Not in …" sentence names: "Codex", "Codex or Cursor",
@@ -570,7 +564,6 @@ fn drop_left_out_locations(setup: &Setup, manifest: &mut Manifest) -> Result<boo
             && !setup.home.join(folder).join("SKILL.md").is_file()
     };
     let mut dropped: Vec<PathBuf> = Vec::new();
-    let mut reasons: Vec<(String, String)> = Vec::new();
     for skill in &mut manifest.master.skills {
         let mut tools = Vec::new();
         for (target, folders) in &mut skill.locations {
@@ -597,7 +590,7 @@ fn drop_left_out_locations(setup: &Setup, manifest: &mut Manifest) -> Result<boo
         });
         if !tools.is_empty() {
             skill.shared = false;
-            reasons.push((skill.name.clone(), left_out_reason(&tools)));
+            tracing::info!(skill = %skill.name, "[skills] {}", left_out_reason(&tools));
         }
     }
     if dropped.is_empty() {
@@ -606,21 +599,6 @@ fn drop_left_out_locations(setup: &Setup, manifest: &mut Manifest) -> Result<boo
     manifest
         .delivered
         .retain(|path, _| !dropped.iter().any(|folder| path.starts_with(folder)));
-    for (name, reason) in reasons {
-        if let Some(skill) = manifest
-            .master
-            .skills
-            .iter()
-            .find(|skill| skill.name == name)
-        {
-            let version = super::held_skills::files_version(&skill.files);
-            manifest
-                .skill_share_reason_versions
-                .insert(name.clone(), version);
-        }
-        tracing::info!(skill = %name, "[skills] {reason}");
-        manifest.skill_share_reasons.insert(name, reason);
-    }
     Ok(true)
 }
 
@@ -640,10 +618,7 @@ pub(super) fn merge_copies_in_every_tool(
     let mut changed = false;
     let mut index = 0;
     while index < manifest.master.skills.len() {
-        let mut left_out = manifest
-            .skill_share_reasons
-            .get(&manifest.master.skills[index].name)
-            .is_some_and(|reason| is_left_out_reason(reason));
+        let mut left_out = false;
         let first = &manifest.master.skills[index];
         // A skill the person kept in one tool stays that tool's, even where
         // a copy of it is in every tool.
@@ -1242,15 +1217,8 @@ impl Setup {
                 !lacking,
                 "{name} stays where it is: your other tools already have their own copy of it, which Wenlan left alone"
             );
-            if by == ShareBy::Person
-                || !manifest
-                    .skill_share_reasons
-                    .get(name)
-                    .is_some_and(|reason| is_left_out_reason(reason))
-            {
-                manifest.skill_share_reasons.remove(name);
-                manifest.skill_share_reason_versions.remove(name);
-            }
+            manifest.skill_share_reasons.remove(name);
+            manifest.skill_share_reason_versions.remove(name);
             if by == ShareBy::Person {
                 manifest.skill_keep_only.remove(name);
             }
@@ -1327,15 +1295,8 @@ impl Setup {
         if by == ShareBy::Person {
             manifest.skill_keep_only.remove(name);
         }
-        if by == ShareBy::Person
-            || !manifest
-                .skill_share_reasons
-                .get(name)
-                .is_some_and(|reason| is_left_out_reason(reason))
-        {
-            manifest.skill_share_reasons.remove(name);
-            manifest.skill_share_reason_versions.remove(name);
-        }
+        manifest.skill_share_reasons.remove(name);
+        manifest.skill_share_reason_versions.remove(name);
         if let Some(reason) = partly {
             manifest
                 .skill_share_reason_versions

@@ -128,7 +128,7 @@ describe("UX-SKILL-42: the Skills page", () => {
 
   it("UX-SKILL-42: a skipped personal skill shows the server reason", async () => {
     const owner = createOwnerRulesFixture();
-    const reason = "Not in Claude Code because you skipped a folder there that may be this skill.";
+    const reason = "Not in Claude Code because you chose to leave it out there.";
     mount(async (command, args, clear) => {
       const answer = await owner(command, args, clear);
       if (command !== "rules_setup_held_skills") return answer;

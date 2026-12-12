@@ -2510,10 +2510,7 @@ fn unreasoned_unshared_skill_names_in(setup: &Setup) -> Result<(Vec<String>, BTr
                 lacking
                     && !manifest.skill_keep_only.contains(*name)
                     && !kept_for.contains_key(*name)
-                    && manifest
-                        .skill_share_reasons
-                        .get(*name)
-                        .is_none_or(|reason| share::is_left_out_reason(reason))
+                    && !manifest.skill_share_reasons.contains_key(*name)
                     && entries.iter().any(|skill| {
                         skill
                             .targets
