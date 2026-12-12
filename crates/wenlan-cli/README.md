@@ -1372,7 +1372,7 @@ Options:
 
 ##### `wenlan team rules proposals`
 
-List the changes to the team's Rules waiting for review.
+List the changes to the team's Rules waiting for review: on the team host, or on the computer of the team's owner or an admin.
 
 ```text
 wenlan team rules proposals [OPTIONS] [COMMAND]
@@ -1397,7 +1397,7 @@ Options:
 
 ##### `wenlan team rules offer`
 
-Offer a change to one of a team's Rules pages: the team's owner decides. Or take back your offer while it waits, with --withdraw.
+Offer a change to one of a team's Rules pages: the team's owner or an admin decides. Or take back your offer while it waits, with --withdraw.
 
 ```text
 wenlan team rules offer [OPTIONS] <FILE|--withdraw <ID>>

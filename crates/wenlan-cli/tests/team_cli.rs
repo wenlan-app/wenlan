@@ -435,7 +435,7 @@ fn ux_rule_share_5_team_rules_offer_goes_as_the_person_or_their_ai_tool() {
     );
     assert!(ok, "{stderr}");
     assert!(
-        stdout.starts_with("Sent. Acme's owner decides; once accepted it reaches your tools with the team's rules.\n"),
+        stdout.starts_with("Sent. Acme's owner or an admin decides; once accepted it reaches your tools with the team's rules.\n"),
         "{stdout}"
     );
     assert!(

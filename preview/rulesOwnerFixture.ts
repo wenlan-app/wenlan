@@ -419,6 +419,8 @@ export function createOwnerRulesFixture({ keepWrites = false, skillWait = false 
       case "team_rules_received": return { teams: [] };
       // No teammate offers a change to rules hosted here.
       case "team_rules_proposals": return [];
+      // On no team hosted elsewhere, so nothing to decide for one.
+      case "team_memberships": return [];
       default: return undefined;
     }
   };

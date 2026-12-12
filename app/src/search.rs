@@ -3881,6 +3881,25 @@ pub async fn team_update_member(
         .await
 }
 
+/// Makes a person an admin of the team, or an ordinary member again.
+#[tauri::command]
+pub async fn team_set_admin(
+    state: tauri::State<'_, State>,
+    id: String,
+    admin: bool,
+) -> Result<team::TeamMember, String> {
+    let client = daemon_client(&state).await;
+    client
+        .put_json_as_person(
+            &format!(
+                "/api/team/members/{}/admin",
+                percent_encode_path_segment(&id)
+            ),
+            &team::TeamAdminRequest { admin },
+        )
+        .await
+}
+
 /// Removes a person: their key stops working at once.
 #[tauri::command]
 pub async fn team_remove_member(
