@@ -671,6 +671,10 @@ fn ux_skill_52_what_is_taken_out_is_one_change_with_one_undo() {
     let f = adopted_fixture();
     let generated: Vec<String> = (0..4).map(|n| format!("Page rule {n}.")).collect();
     f.sync_generated(&generated);
+    assert_eq!(
+        applied::cleanup_delivered(&f.setup).unwrap().unwrap(),
+        generated.iter().cloned().collect::<BTreeSet<_>>()
+    );
     let rules: Vec<_> = generated
         .iter()
         .enumerate()
@@ -787,13 +791,12 @@ async fn ai_page(scratch: &Scratch, n: usize, memories: &[&str]) -> String {
     id
 }
 
-/// UX-SKILL-51/52: a library of 37 page lines. Three pass (the person's own
-/// page, an AI line two separate conversations back up, a preference they
-/// confirmed); the other 34 fail (a page whose writer nobody can name, an AI
-/// line one conversation backs up, the same conversation imported twice, an
-/// AI line with no source) and leave shared as ONE removed-line change.
+/// UX-SKILL-51/52: a library of 37 page lines. Two pass (the person's own
+/// page, a preference they confirmed); the other 35 fail (an AI line however
+/// many conversations back it up, a page whose writer nobody can name, an AI
+/// line with no source) and leave shared as ONE removed-line change.
 #[tokio::test]
-async fn thirty_seven_lines_mixed_evidence_three_pass_rest_one_removed_line() {
+async fn thirty_seven_lines_only_the_persons_own_pass_rest_one_removed_line() {
     let _lock = crate::TEST_DATA_DIR_LOCK
         .get_or_init(|| tokio::sync::Mutex::new(()))
         .lock()
@@ -821,12 +824,13 @@ async fn thirty_seven_lines_mixed_evidence_three_pass_rest_one_removed_line() {
     )
     .await;
     push(0, person, true);
-    // 2. An AI line, backed up by two memories from separate conversations.
+    // An AI line, backed up by two memories from separate conversations, is
+    // still not the person's words.
     memory(&scratch.db, "m_a", Some(("claude-code", "chat-a"))).await;
     memory(&scratch.db, "m_b", Some(("codex", "chat-b"))).await;
     let two = ai_page(&scratch, 1, &["m_a", "m_b"]).await;
-    push(1, two, true);
-    // 3. (the confirmed preference is added below)
+    push(1, two, false);
+    // 2. (the confirmed preference is added below)
 
     // The same conversation, imported twice, is one conversation.
     memory(&scratch.db, "m_dup1", Some(("claude-code", "chat-dup"))).await;
@@ -864,7 +868,7 @@ async fn thirty_seven_lines_mixed_evidence_three_pass_rest_one_removed_line() {
             .unwrap();
         push(n, id, false);
     }
-    // 3. A preference the person confirmed.
+    // 2. A preference the person confirmed.
     rules.push(preference_rule("Keep commits small.", "mem_small", 1));
     want.push(true);
 
@@ -885,10 +889,7 @@ async fn thirty_seven_lines_mixed_evidence_three_pass_rest_one_removed_line() {
         .unwrap();
     let got: Vec<bool> = evidence.iter().map(Evidence::passes).collect();
     assert_eq!(got, want, "{evidence:#?}");
-    assert_eq!(got.iter().filter(|pass| **pass).count(), 3);
-    // The duplicate import is one conversation, not two.
-    assert_eq!(evidence[13].sessions.len(), 1, "{:?}", evidence[13]);
-    assert_eq!(evidence[1].sessions.len(), 2, "{:?}", evidence[1]);
+    assert_eq!(got.iter().filter(|pass| **pass).count(), 2);
 
     let f = adopted_fixture();
     let outcome = f
@@ -903,26 +904,26 @@ async fn thirty_seven_lines_mixed_evidence_three_pass_rest_one_removed_line() {
     assert_eq!(
         outcome,
         CleanupOutcome {
-            moved: 3,
-            taken_out: 34
+            moved: 2,
+            taken_out: 35
         }
     );
     let manifest = manifest(&f);
     assert_eq!(manifest.page_rules, PageRulesState::Merged);
     assert_eq!(manifest.auto_changes.len(), 1, "ONE removed-line change");
-    assert_eq!(manifest.auto_changes[0].lines.len(), 34);
+    assert_eq!(manifest.auto_changes[0].lines.len(), 35);
     assert_eq!(manifest.auto_changes[0].op, AutoOp::Remove);
     assert_eq!(manifest.auto_changes[0].caller, AutoCaller::Cleanup);
-    for n in 2..36 {
+    for n in 1..36 {
         assert!(!manifest.master.shared.contains(&quote_for(n)), "{n}");
     }
-    for kept in [quote_for(0), quote_for(1), "Keep commits small.".into()] {
+    for kept in [quote_for(0), "Keep commits small.".into()] {
         assert!(manifest.master.shared.contains(&kept), "{kept}");
     }
     let shown = applied::result_lines(&manifest);
     assert_eq!(
         (shown[0].kind, shown[0].count),
-        (AppliedChangeKind::TakenOut, 34)
+        (AppliedChangeKind::TakenOut, 35)
     );
 }
 

@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The evidence bar for a rule a page gives (UX-SKILL-51): the line passes
-//! when what it quotes is the person's own words, or when it shows up in two
-//! or more separate conversations. Wenlan applies such a line to the person's
-//! tools by itself and tells them after; a line that fails stays on its page
-//! and does not reach their tools.
+//! The evidence bar for a rule (UX-SKILL-51). A line a page gives passes only
+//! when every sentence it quotes is the person's own words: written, edited or
+//! accepted by them. A sentence Wenlan or an AI wrote stays on its page as
+//! what Wenlan knows and never reaches their tools. The weekly pass
+//! (UX-SKILL-54) uses the same type for what the person typed in two or more
+//! separate conversations.
 //!
 //! A sentence whose writer nobody can name (a page older than per-version
 //! history) does not count as the person's here: it is probably why lines
@@ -18,16 +19,15 @@ use crate::db::MemoryDB;
 use crate::skill_grow::sentences_quoted;
 use crate::WenlanError;
 
-/// How many separate conversations a line must show up in when none of its
-/// words is the person's own.
+/// How many separate conversations something the person typed must show up
+/// in for the weekly pass (UX-SKILL-54). A page line never counts these.
 pub const SESSIONS_NEEDED: usize = 2;
 
 /// What a line rests on.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Evidence {
     /// What the line quotes is the person's own: written, edited or accepted
-    /// by them, kept with a memory that holds their words, or on a page that
-    /// follows only their pages. Also a line they wrote, saved or edited.
+    /// by them. Also a line they wrote, saved or edited.
     pub own_words: bool,
     /// The separate conversations behind the line, as `tool:external id`. One
     /// chat imported twice counts once.
@@ -58,14 +58,6 @@ fn sentence_is_the_persons(author: SentenceAuthor) -> bool {
     author == SentenceAuthor::Person
 }
 
-fn page_is_the_persons(sentences: &PageSentencesResponse) -> bool {
-    !sentences.sentences.is_empty()
-        && sentences
-            .sentences
-            .iter()
-            .all(|sentence| sentence_is_the_persons(sentence.author))
-}
-
 /// Who wrote what, read once per page for one pass.
 #[derive(Default)]
 pub struct SentenceReads {
@@ -84,45 +76,6 @@ impl SentenceReads {
         }
         Ok(&self.pages[page_id])
     }
-}
-
-/// Whether a cited memory keeps something the person said: the line they
-/// typed that a night kept with it, or a line of theirs the AI tool sent with
-/// it when saving.
-async fn memory_keeps_the_persons_words(
-    db: &MemoryDB,
-    memory_id: &str,
-) -> Result<bool, WenlanError> {
-    let Some(anchor) = db
-        .memory_said_anchor(memory_id, &crate::read_scope::ReadScope::Global)
-        .await?
-    else {
-        return Ok(false);
-    };
-    Ok(anchor.line.is_some()
-        || anchor
-            .kept
-            .iter()
-            .any(|line| line.speaker == wenlan_types::conversations::ConversationSpeaker::You))
-}
-
-/// Whether a page follows only pages that are wholly the person's: one step,
-/// with every basis still there.
-async fn follows_only_the_persons_pages(
-    db: &MemoryDB,
-    reads: &mut SentenceReads,
-    page_id: &str,
-) -> Result<bool, WenlanError> {
-    let bases = db.list_page_basis(page_id).await?;
-    if bases.is_empty() || bases.iter().any(|basis| basis.current_version.is_none()) {
-        return Ok(false);
-    }
-    for basis in bases {
-        if !page_is_the_persons(reads.of(db, &basis.basis_page_id).await?) {
-            return Ok(false);
-        }
-    }
-    Ok(true)
 }
 
 /// The evidence behind what `quote` says on page `page_id`. Nothing quoted
@@ -152,43 +105,23 @@ pub async fn line_evidence_with(
     if quoted.is_empty() {
         return Ok(Evidence::default());
     }
-    let mut evidence = Evidence::default();
-    // Per quoted sentence: the memories it cites, and whether it is the
-    // person's own without them.
-    let mut cited: Vec<(bool, Vec<String>)> = Vec::new();
+    // Only the person's own words make a rule (Qi-Xuan, 2026-12-11: "only my
+    // own words"). A sentence an AI wrote stays a page sentence, even when it
+    // cites a memory of theirs or turns up in many conversations.
+    let mut evidence = Evidence {
+        own_words: true,
+        ..Evidence::default()
+    };
     for index in quoted {
         let sentence = &sentences.sentences[index];
-        let memories: Vec<String> = sentence
-            .citations
-            .iter()
-            .filter(|citation| citation.source_kind == "memory")
-            .map(|citation| citation.locator.clone())
-            .collect();
-        evidence.memory_ids.extend(memories.iter().cloned());
-        cited.push((sentence_is_the_persons(sentence.author), memories));
-    }
-    let mut own_words = true;
-    for (persons, memories) in cited {
-        if persons {
-            continue;
-        }
-        let mut traced = false;
-        for memory in &memories {
-            if memory_keeps_the_persons_words(db, memory).await? {
-                traced = true;
-                break;
-            }
-        }
-        if !traced && !follows_only_the_persons_pages(db, reads, page_id).await? {
-            own_words = false;
-            break;
-        }
-    }
-    evidence.own_words = own_words;
-    for memory in evidence.memory_ids.clone() {
-        for (tool, external_id) in db.memory_session_keys(&memory).await? {
-            evidence.sessions.insert(format!("{tool}:{external_id}"));
-        }
+        evidence.memory_ids.extend(
+            sentence
+                .citations
+                .iter()
+                .filter(|citation| citation.source_kind == "memory")
+                .map(|citation| citation.locator.clone()),
+        );
+        evidence.own_words &= sentence_is_the_persons(sentence.author);
     }
     Ok(evidence)
 }
@@ -209,6 +142,33 @@ pub async fn skill_line_evidence(
         return Ok(Evidence::the_persons_own());
     }
     line_evidence_with(db, reads, &line.source_page_id, &line.source_quote).await
+}
+
+/// Whether an AI wrote a sentence a rule line of a page quotes. A line the
+/// person wrote, saved or edited, or a confirmed preference, never is.
+pub async fn skill_line_ai_wrote(
+    db: &MemoryDB,
+    reads: &mut SentenceReads,
+    line: &SkillLine,
+) -> Result<bool, WenlanError> {
+    if line.hand_written
+        || line.saved_from.is_some()
+        || line.person_edited
+        || line.id.starts_with("preference:")
+    {
+        return Ok(false);
+    }
+    let sentences = reads.of(db, &line.source_page_id).await?;
+    let texts: Vec<&str> = sentences
+        .sentences
+        .iter()
+        .map(|sentence| sentence.text.as_str())
+        .collect();
+    let quoted = sentences_quoted(&line.source_quote, &texts);
+    Ok(quoted.is_empty()
+        || quoted
+            .into_iter()
+            .any(|index| !sentence_is_the_persons(sentences.sentences[index].author)))
 }
 
 #[cfg(test)]

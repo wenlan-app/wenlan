@@ -1047,6 +1047,16 @@ async fn hosted_reads_never_return_the_persons_preference_kept_outside_any_space
     }])
     .await
     .unwrap();
+    db.keep_memory_said(
+        "mem_pref",
+        &[wenlan_types::conversations::ConversationLine {
+            speaker: wenlan_types::conversations::ConversationSpeaker::You,
+            text: PREFERENCE.into(),
+            at: None,
+        }],
+    )
+    .await
+    .unwrap();
     // The person's own tool is given it ...
     let (status, own) = request(&app, Method::GET, "/api/skills/rules", Value::Null, false).await;
     assert_eq!(status, StatusCode::OK);

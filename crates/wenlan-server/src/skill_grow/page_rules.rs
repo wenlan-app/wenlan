@@ -17,7 +17,17 @@ pub(crate) async fn all(
     db: &MemoryDB,
     root: Option<&Path>,
 ) -> Result<PageRuleSnapshot, ServerError> {
-    let mut snapshot = snapshot(db, root, None).await?;
+    all_with_delivered(db, root, &BTreeSet::new()).await
+}
+
+/// Only cleanup supplies old deliveries. They must not take a slot from
+/// today's rules or enter a delivery plan.
+pub(crate) async fn all_with_delivered(
+    db: &MemoryDB,
+    root: Option<&Path>,
+    delivered: &BTreeSet<String>,
+) -> Result<PageRuleSnapshot, ServerError> {
+    let (mut snapshot, removed) = read_pages(db, root, None, delivered).await?;
     // Preserve delivery order and the cap. A second page with the same exact
     // sentence contributes provenance without taking another slot.
     let mut rules = HashSet::new();
@@ -25,6 +35,9 @@ pub(crate) async fn all(
         rules.contains(&rule.text)
             || (rules.len() < skill_grow::RULES_MAIN_FILE_MAX && rules.insert(rule.text.clone()))
     });
+    snapshot.rules.extend(removed.rules);
+    snapshot.revisions.extend(removed.revisions);
+    snapshot.excluded.extend(removed.excluded);
     // Confirmed preferences move too, in the order tools get them today,
     // each recording the memory it came from. The memory itself stays.
     for (index, line) in preference_lines(db).await?.iter().enumerate() {
@@ -45,6 +58,17 @@ pub(super) async fn snapshot(
     root: Option<&Path>,
     only_page: Option<&str>,
 ) -> Result<PageRuleSnapshot, ServerError> {
+    let (snapshot, _) = read_pages(db, root, only_page, &BTreeSet::new()).await?;
+    Ok(snapshot)
+}
+
+async fn read_pages(
+    db: &MemoryDB,
+    root: Option<&Path>,
+    only_page: Option<&str>,
+    delivered: &BTreeSet<String>,
+) -> Result<(PageRuleSnapshot, PageRuleSnapshot), ServerError> {
+    let mut removed = PageRuleSnapshot::default();
     let own = OwnRulePages::load(db, root).await?;
     let mut snapshot = PageRuleSnapshot::default();
     let chosen = |id: &str| only_page.is_none_or(|only| only == id);
@@ -57,6 +81,7 @@ pub(super) async fn snapshot(
             add_page(&mut snapshot, &page, &own_page.lines);
         }
     }
+    let mut reads = wenlan_core::rule_evidence::SentenceReads::default();
     for space in db.list_spaces().await? {
         let Some((state, page)) = readable_rules_page(db, &space).await? else {
             continue;
@@ -64,8 +89,26 @@ pub(super) async fn snapshot(
         if !chosen(&page.id) {
             continue;
         }
-        let lines = page_rule_lines(db, root, &space, &state, &page).await?;
-        if lines.iter().any(|line| line.general) {
+        let mut lines = Vec::new();
+        let mut withheld = Vec::new();
+        for line in page_rule_lines(db, root, &space, &state, &page).await? {
+            if matches!(
+                wenlan_core::rule_evidence::skill_line_ai_wrote(db, &mut reads, &line).await,
+                Ok(false)
+            ) {
+                if line.general {
+                    lines.push(line);
+                }
+            } else if !delivered.is_empty()
+                && delivered.contains(&skill_grow::tool_file_text(&line.text))
+            {
+                withheld.push(line);
+            }
+        }
+        if !withheld.is_empty() {
+            add_page(&mut removed, &page, &withheld);
+        }
+        if !lines.is_empty() {
             add_page(&mut snapshot, &page, &lines);
         }
     }
@@ -76,7 +119,7 @@ pub(super) async fn snapshot(
             snapshot.revisions.insert(id.into(), page.version);
         }
     }
-    Ok(snapshot)
+    Ok((snapshot, removed))
 }
 
 pub(super) async fn pending_space_rules(
@@ -87,7 +130,14 @@ pub(super) async fn pending_space_rules(
     let mut lines = eligible_lines(db, &space.id, &rules.lines).await?;
     keep_general_to_own_pages(db, &mut lines).await?;
     let mut snapshot = PageRuleSnapshot::default();
+    let mut reads = wenlan_core::rule_evidence::SentenceReads::default();
     for line in lines.iter().filter(|line| line.general) {
+        if !matches!(
+            wenlan_core::rule_evidence::skill_line_ai_wrote(db, &mut reads, line).await,
+            Ok(false)
+        ) {
+            continue;
+        }
         if let Some(page) = db.get_page(&line.source_page_id).await? {
             add_page(&mut snapshot, &page, std::slice::from_ref(line));
         }
@@ -105,7 +155,7 @@ fn add_page(snapshot: &mut PageRuleSnapshot, page: &wenlan_types::Page, lines: &
                 line,
             }),
     );
-    for (index, rule) in lines.iter().filter(|line| line.general).enumerate() {
+    for (index, rule) in lines.iter().enumerate() {
         let marker = format!("<!-- wenlan-rule:{} -->", rule.id);
         let position = page
             .content

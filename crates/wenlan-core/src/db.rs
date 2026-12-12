@@ -19723,6 +19723,9 @@ fn create_label<'a>(creation_kind: &str, actor: &'a str) -> std::borrow::Cow<'a,
     use std::borrow::Cow;
     match (creation_kind, actor) {
         ("authored", "unknown") => Cow::Borrowed("person_create"),
+        // A note the person put in their pages folder, adopted as a page:
+        // theirs, as every later edit of that file is (`fs_edit`).
+        ("authored", "fs_edit") => Cow::Borrowed("person_create"),
         ("authored", "") => Cow::Borrowed("create"),
         ("authored", shared) if crate::shared_space::shared_writer(shared).is_some() => {
             Cow::Borrowed(shared)

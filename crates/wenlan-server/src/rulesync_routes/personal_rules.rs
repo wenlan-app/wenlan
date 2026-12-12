@@ -1968,7 +1968,10 @@ pub(crate) async fn page_change(
     written: Option<&'static str>,
 ) -> Result<PageRuleOutcome, ServerError> {
     let proposer = Some(PAGES_PROPOSER.into());
-    change_shared_lines(headers, generated, snapshot, remove, proposer, written).await
+    change_shared_lines(
+        headers, generated, snapshot, remove, proposer, written, true,
+    )
+    .await
 }
 
 /// `error` from a step that runs after `written` already happened (a page
@@ -2001,6 +2004,7 @@ pub(crate) async fn preference_change(
     generated: crate::skill_grow::ToolFileLines,
     mut snapshot: PageRuleSnapshot,
     from_tool: Option<String>,
+    own_words: bool,
 ) -> Result<PageRuleOutcome, ServerError> {
     // A saved tool name that could not be shown safely is not kept: the line
     // is still the person's, and an unsafe name would make every later
@@ -2019,6 +2023,7 @@ pub(crate) async fn preference_change(
         BTreeSet::new(),
         proposer,
         Some("The preference was confirmed, but shared rules did not change"),
+        own_words,
     )
     .await
 }
@@ -2030,9 +2035,11 @@ async fn change_shared_lines(
     remove: BTreeSet<String>,
     proposer: Option<String>,
     written: Option<&'static str>,
+    allow_confirm: bool,
 ) -> Result<PageRuleOutcome, ServerError> {
     require_local_reader(headers)?;
     let confirmed = require_local_person(headers).is_ok();
+    let confirmed = confirmed && allow_confirm;
     if snapshot.rules.is_empty() && remove.is_empty() {
         return Ok(PageRuleOutcome::default());
     }

@@ -1034,9 +1034,20 @@ async fn read_personal_rules_for_space(
             rules_page_id = Some(page.id);
         }
     }
-    // The same sentence is told once; the person's own wording comes first.
-    let mut seen = HashSet::new();
-    lines.retain(|line| seen.insert(line.text.trim().to_lowercase()));
+    // Check authorship before delivery.
+    let mut reads = wenlan_core::rule_evidence::SentenceReads::default();
+    let mut eligible = Vec::with_capacity(lines.len());
+    for line in lines {
+        if line.source_page_id.is_empty()
+            || matches!(
+                wenlan_core::rule_evidence::skill_line_ai_wrote(db, &mut reads, &line).await,
+                Ok(false)
+            )
+        {
+            eligible.push(line);
+        }
+    }
+    let lines = eligible;
     Ok(SpaceRulesResponse {
         space_id: space.id.clone(),
         space_name: space.name.clone(),
@@ -1154,6 +1165,7 @@ async fn finish_space_rules(
             lines.retain(|line| line.general || line.kind != wenlan_types::SkillLineKind::Rule);
             let mut seen: HashSet<_> = lines
                 .iter()
+                .filter(|line| !line.general && line.kind == wenlan_types::SkillLineKind::Rule)
                 .map(|line| line.text.trim().to_lowercase())
                 .collect();
             for text in layer
@@ -1184,6 +1196,32 @@ async fn finish_space_rules(
             }
         }
     }
+    // A Space line an AI wrote stays on its page and out of every tool
+    // (UX-SKILL-51): judged here, the one reader tools and rule files use.
+    // A line the person wrote, saved or edited passes as theirs. A failed
+    // read withholds the line.
+    let mut kept = Vec::with_capacity(response.lines.len());
+    let mut reads = wenlan_core::rule_evidence::SentenceReads::default();
+    for line in response.lines {
+        if !line.source_page_id.is_empty()
+            && !matches!(
+                wenlan_core::rule_evidence::skill_line_ai_wrote(db, &mut reads, &line).await,
+                Ok(false)
+            )
+        {
+            continue;
+        }
+        kept.push(line);
+    }
+    let mut seen = HashSet::new();
+    kept.retain(|line| {
+        seen.insert((
+            line.text.trim().to_lowercase(),
+            line.kind.as_str(),
+            line.general,
+        ))
+    });
+    response.lines = kept;
     Ok(response)
 }
 
@@ -1316,18 +1354,15 @@ pub async fn handle_read_rules(
             .await
             .ok()
             .flatten();
-    if let Some(projected) = projected {
+    if let Some(mut projected) = projected {
         response.lines.retain(|line| !line.general);
         let known: HashSet<_> = response
             .lines
             .iter()
-            .map(|line| line.text.trim().to_owned())
+            .map(|line| (line.text.trim(), line.kind.as_str()))
             .collect();
-        response.lines.extend(
-            projected
-                .into_iter()
-                .filter(|line| !known.contains(line.text.trim())),
-        );
+        projected.retain(|line| !known.contains(&(line.text.trim(), line.kind.as_str())));
+        response.lines.extend(projected);
         return Ok(PageResponse::Local(response));
     }
     if by_tool && feature_enabled() && !response.lines.is_empty() {
@@ -1336,14 +1371,14 @@ pub async fn handle_read_rules(
     }
     // General lines from other Spaces apply here too (UX-SKILL-5).
     let general = general_lines(&db, &own, Some(&space.id), by_tool).await?;
-    let known: HashSet<String> = response
+    let known: HashSet<_> = response
         .lines
         .iter()
-        .map(|line| line.text.trim().to_lowercase())
+        .map(|line| (line.text.trim().to_lowercase(), line.kind.as_str()))
         .collect();
     let general: Vec<_> = general
         .into_iter()
-        .filter(|(_, line)| !known.contains(&line.text.trim().to_lowercase()))
+        .filter(|(_, line)| !known.contains(&(line.text.trim().to_lowercase(), line.kind.as_str())))
         .collect();
     if by_tool {
         record_general_reads(&db, &tool, &general).await?;
@@ -1386,7 +1421,7 @@ async fn general_lines(
     let mut seen = HashSet::new();
     let mut out = Vec::new();
     for line in own.lines_in(None) {
-        if seen.insert(line.text.trim().to_lowercase()) {
+        if seen.insert((line.text.trim().to_lowercase(), line.kind.as_str())) {
             out.push((String::new(), line));
         }
     }
@@ -1394,15 +1429,16 @@ async fn general_lines(
         if Some(space.id.as_str()) == except {
             continue;
         }
+        // read_personal_rules_for_space already withheld lines an AI wrote.
         for line in read_personal_rules_for_space(db, own, &space).await?.lines {
-            if line.general && seen.insert(line.text.trim().to_lowercase()) {
+            if line.general && seen.insert((line.text.trim().to_lowercase(), line.kind.as_str())) {
                 out.push((space.id.clone(), line));
             }
         }
     }
     if preferences {
         for line in preference_lines(db).await? {
-            if seen.insert(line.text.trim().to_lowercase()) {
+            if seen.insert((line.text.trim().to_lowercase(), line.kind.as_str())) {
                 out.push((String::new(), line));
             }
         }
@@ -1624,9 +1660,10 @@ pub(crate) async fn preference_rule_on_confirm(
     } else {
         None
     };
+    let own_words = db.memory_in_own_words(source_id, &memory.content).await?;
     let generated = ToolFileLines::read(db, page_root).await?;
     Ok(crate::rulesync_routes::personal_rules::preference_change(
-        headers, generated, snapshot, from_tool,
+        headers, generated, snapshot, from_tool, own_words,
     )
     .await?
     .plan_id)
@@ -2472,7 +2509,7 @@ async fn rules_by_layer(
     let mut general = Vec::new();
     let mut seen = HashSet::new();
     for line in own.lines_in(None) {
-        if seen.insert(line.text.trim().to_lowercase()) {
+        if seen.insert((line.text.trim().to_lowercase(), line.kind.as_str())) {
             general.push(line);
         }
     }
@@ -2488,13 +2525,13 @@ async fn rules_by_layer(
         for line in response.lines {
             if !line.general {
                 layer.push(line);
-            } else if seen.insert(line.text.trim().to_lowercase()) {
+            } else if seen.insert((line.text.trim().to_lowercase(), line.kind.as_str())) {
                 general.push(line);
             }
         }
     }
     for line in preference_lines(db).await? {
-        if seen.insert(line.text.trim().to_lowercase()) {
+        if seen.insert((line.text.trim().to_lowercase(), line.kind.as_str())) {
             general.push(line);
         }
     }
@@ -3368,6 +3405,8 @@ pub(crate) async fn project_rules(
     };
     // Only rules: a decision or a pitfall read as a bare order misleads.
     lines.retain(|line| !line.general && line.kind == wenlan_types::SkillLineKind::Rule);
+    let mut seen = HashSet::new();
+    lines.retain(|line| seen.insert(line.text.trim().to_lowercase()));
     Some(lines.into_iter().map(|line| line.text).collect())
 }
 

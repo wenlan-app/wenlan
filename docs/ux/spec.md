@@ -71,6 +71,10 @@ intent and spec"); every change is checked against these:
 - Wenlan asks only when it truly cannot decide, which should almost never
   happen.
 - Each item shows its layer and who set it, with nothing to manage.
+- A rule comes only from the person's own words: a line they typed in a
+  tool's rules file, something they told an AI in a conversation, or a team
+  rule they accepted. Sentences Wenlan or an AI writes on pages stay what
+  Wenlan knows and never become rules (Qi-Xuan, 2026-12-11).
 - Team: a member's own line wins for them. Only admins lock a rule, and only
   for safety or permissions (such as never pushing to main). Members offer a
   change and the owner accepts it; that is the one ask that stays.
@@ -1311,12 +1315,9 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   (UX-SKILL-10). A line nobody sees before every AI tool reads it (a later
   Space covered by that one yes, or a line new on a night in a Space that
   already said yes) goes only when it passes the evidence bar of UX-SKILL-51:
-  what it quotes is the person's own words (a sentence they wrote, edited or
-  accepted, one citing a memory that keeps their own words, or one on a page
-  that follows only their pages), or it shows up in two or more separate
-  conversations. A sentence nobody can name the writer of no longer counts as
-  theirs. A line quoting only what an AI wrote from its own reading, with
-  less than that, is left out; being on the ask no longer exempts a line, and
+  every quoted sentence must be the person's own words, as defined in
+  UX-SKILL-51. A line whose authorship cannot be verified is left out;
+  being on the ask no longer exempts a line, and
   an old line is judged once by the cleanup of UX-SKILL-52. Accept on the Rules
   page answers for the whole library, like the ticked box above: it records the
   one yes, and so does `wenlan rules review spaces accept-all`.
@@ -1377,7 +1378,7 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   tools" in the same order. A preference that says the same as a page rule
   is kept once, and each one records the memory it came from. Wenlan makes
   the move itself (UX-SKILL-52) and the move never changes or deletes a
-  memory. Rules for one Space stay on their pages. After the move, shared
+  memory. A preference counts only when the person confirmed it and it carries their own words; confirming one an AI wrote proposes a rule they accept instead. Rules for one Space stay on their pages. After the move, shared
   rules are the one place tools follow: each line reaches each tool once,
   and Wenlan no longer adds the preference section on top. A memory can
   still hold the same preference without changing what tools get; the
@@ -2300,8 +2301,9 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   (UX-SKILL-14). After the move, the person's change to an every-Space rule
   on a rules page is recorded in rule history and can be undone there. The
   same holds for a preference the person confirms after the move
-  (UX-CHAT-5): it is added to shared rules at once, with the tool that saved
-  it as proposer and the person as confirmer.
+  (UX-CHAT-5) only when it is their own words, typed or matching what they
+  said: it is added at once, with the tool that saved it as proposer and the
+  person as confirmer. Otherwise confirmation proposes the rule.
   原文：決定 4：「A rule the person writes themselves counts at once. AI tools get it and `wenlan rules` prints it, with no model needed. Rules the AI derives from pages still need the person's accept.」（2026-12-09 05:29Z 起改為：由證據門檻加還原取代，見 UX-SKILL-51。）Qi-Xuan 以輸入「A」回答此題（2026-11-16 22:30Z；題目與決定記錄於 `/mnt/project-files/readme-2026-11/cover-v3/2026-11-16-app-changes-from-cover.md`，決定 4）。存成規則的補充（2026-11-17）：見 UX-SKILL-14；這句補充的英文字句待 Qi-Xuan 確認。連結改名的補充（2026-11-17，審查發現）：Wenlan 自己改連結不算人寫的；英文字句待 Qi-Xuan 確認。
   Tests `rulesync_tagged_overlay_edits_and_insertions_use_history_without_review`,
   `rulesync_untagged_delivery_keeps_the_legacy_scope_review`, and
@@ -2481,8 +2483,10 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   Space changes shared rules and goes in rule history. A tool's save or
   removal waits for the person to confirm its personal-rule plan. A
   confirmed preference (UX-CHAT-5) is part of shared rules after the move in
-  the same way: the person's confirm adds it, and an AI tool's confirm
-  leaves the memory unconfirmed and proposes the rule as a plan instead.
+  the same way only when it is the person's own words, typed or matching
+  what they said: the person's confirm adds it. Otherwise confirmation
+  proposes the rule. An AI tool's confirm leaves the memory unconfirmed
+  and proposes the rule as a plan instead.
   The capture receipt for such a preference, and the refused confirm, say the
   person's yes is still needed and name the terminal step (the person's own
   `wenlan memories confirm <id>` with a typed yes, UX-CHAT-8) as well as the
@@ -4144,15 +4148,16 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   first skill from a new author), 2026-12-09.
   Tests named `ux_skill_50_*`.
 - **UX-SKILL-51** `shipped` Rules from the person's pages reach their AI
-  tools by evidence, and Wenlan tells the person after, with Undo; it does not
-  ask first. A line passes when it quotes the person's own words (every
-  sentence it quotes is theirs: written, edited or accepted; or cites a memory
-  that keeps their words; or sits on a page that follows only their pages), or
-  it shows up in two or more separate conversations (the memories it cites,
-  with the conversations they were seen again in; one chat imported twice is
-  one). A sentence nobody can name the writer of does not count as theirs. A
-  confirmed preference, a line the person wrote, saved or edited passes at
-  once. Wenlan adds a passing line and takes out one that fails, and records
+  tools only when they are the person's own words, and Wenlan tells the
+  person after, with Undo; it does not ask first. A line passes when every
+  sentence it quotes on its page is theirs: written, edited or accepted by
+  them. A sentence Wenlan or an AI tool wrote never becomes a rule, even when
+  it cites a memory of what they said, sits on a page that follows theirs, or
+  turns up in many conversations: it stays on its page as what Wenlan knows.
+  A sentence nobody can name the writer of does not count as theirs. A
+  preference matched to the person's own words, or a line the person wrote,
+  saved or edited, passes at once. Confirming an AI-written preference does
+  not make its wording the person's own; it remains a separate proposal. Qi-Xuan chose "Yes, only my own words", 2026-12-11. Wenlan adds a passing line and takes out one that fails, and records
   it as done by Wenlan, never as the person's. One quiet line above the Rules
   list says what happened in plain words: "3 rules added from your pages · Undo"
   or "Wenlan stopped sending 2 rules that weren't your own words · See them
@@ -4209,7 +4214,7 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   `RulesAppliedLine.test.tsx`, and `RulesPageOwnerShape.test.tsx` (not sent mark,
   Spaces refresh).
   原文：2026-12-09 05:29Z，採用證據門檻加還原，取代「先問再收」。此段英文字句待 Qi-Xuan 確認。
-- **UX-SKILL-52** `planned` Once per library, Wenlan moves the rules of the
+- **UX-SKILL-52** `shipped` Once per library, Wenlan moves the rules of the
   person's pages into shared rules by the evidence bar of UX-SKILL-51, with no
   preview and no ask, while the page rules are still unanswered. It runs even
   while an older move plan or its 24-hour offer is held; the offer is dropped.
@@ -4219,13 +4224,12 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   them, and one Undo puts them
   all back. A Space the person accepted one at a time, with no library yes,
   gets the library yes recorded with the cleanup, and the old lines are judged
-  once, not exempt for having been there. Lines for one Space only are not
-  yet held back by this bar (pending, PR 2b); they keep their own pages. The
-  rule is partly done (the move and the bar), so it stays `planned` until that
-  part ships.
+  once, not exempt for having been there. Space lines that fail the bar stay
+  on their pages and stop reaching tools.
   Tests `nineteen_accepted_spaces_without_library_yes_get_one_cleanup_and_record_the_yes`,
   `cleanup_runs_while_a_move_plan_is_held_and_drops_the_24h_offer` and
-  `ux_skill_52_what_is_taken_out_is_one_change_with_one_undo`.
+  `ux_skill_52_what_is_taken_out_is_one_change_with_one_undo`, and
+  `ux_skill_52_a_space_line_an_ai_wrote_stays_out_of_its_space_rules`.
   原文：2026-12-09 05:29Z，同 UX-SKILL-51。此段英文字句待 Qi-Xuan 確認。
 
 - **UX-SKILL-53** `shipped` One skill that several tools each keep as their
