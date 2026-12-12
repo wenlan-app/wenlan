@@ -1246,7 +1246,7 @@ cmd_previews() {
 # own so it outlives the watcher's run. WENLAN_DEV_NIGHTLY_HOUR (for tests)
 # replaces the clock's hour.
 cmd_nightly() {
-  local hour day out bin embed build sha f tries _
+  local hour day out bin embed build sha f tries _ web
   [[ -f $DEV_ROOT/product-check.off ]] && return 0
   hour="${WENLAN_DEV_NIGHTLY_HOUR:-$(date +%H)}"
   hour=$((10#$hour))
@@ -1278,6 +1278,14 @@ cmd_nightly() {
       return 0
     fi
   done
+  # The web walk is optional: a build from before it existed is still checked.
+  # An older check script would refuse --web-from, so it is passed only with the walk.
+  web=()
+  if git -C "$SRC" show "$sha:scripts/product_check_web.cjs" >"$out/check/scripts/product_check_web.cjs" 2>/dev/null; then
+    web=(--web-from "$SRC")
+  else
+    rm -f "$out/check/scripts/product_check_web.cjs"
+  fi
   say "nightly: product check started ($out)"
   # In a session of its own, so it outlives the watcher's run; launchd ends the
   # run's whole process group when it exits. The child writes `started` only
@@ -1290,13 +1298,15 @@ except OSError:
     pass
 open(sys.argv[1], "w").close()
 os.execv(sys.argv[2], sys.argv[2:])' "$out/started" /bin/bash "$out/check/scripts/product-check.sh" --fresh --your-setup \
-    --bin "$bin" --out "$out" --embed-cache "$embed" --publish --sha "$sha" >"$out/nightly.log" 2>&1 &
+    --bin "$bin" --out "$out" --embed-cache "$embed" --publish --sha "$sha" ${web[@]+"${web[@]}"} >"$out/nightly.log" 2>&1 &
   for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
     [[ -e $out/started ]] && break
     /bin/sleep 0.5
   done
   [[ -e $out/started ]] || say "nightly: the product check did not start; trying again next round"
   # Old nights past two weeks are removed; the Wenlan page keeps the latest.
+  # Copies of a real setup can hold read-only folders: make them writable first.
+  find "$DEV_ROOT/product-check" -mindepth 1 -maxdepth 1 -type d -mtime +14 -exec chmod -R u+w {} + 2>/dev/null || true
   find "$DEV_ROOT/product-check" -mindepth 1 -maxdepth 1 -type d -mtime +14 -exec rm -rf {} + 2>/dev/null || true
 }
 

@@ -96,6 +96,12 @@ class PageTest(unittest.TestCase):
                 {"date": "2026-12-09", "catch": "3 of 38 skills shared", "check": "every_tool"}])
             self.assertIn("- Still happens: 3 of 38 skills shared (2026-12-09)", md)
 
+    def test_a_catch_whose_check_could_not_run_is_named(self):
+        with tempfile.TemporaryDirectory() as out:
+            write_run(out, "fresh", web_back_once=pc.UNCHECKED)
+            md, _ = self.page(out, catches=[{"date": "2026-12-08", "catch": "Two back arrows", "check": "web_back_once"}])
+            self.assertIn("- Not tried tonight: Two back arrows (2026-12-08)", md)
+
     def test_catches_file_names_only_real_checks(self):
         path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "product_check_catches.json")
         with open(path) as f:
@@ -173,6 +179,57 @@ class SkillCardsTest(unittest.TestCase):
 
     def test_frontmatter_with_windows_line_endings_is_stripped(self):
         self.assertEqual(pc.skill_body("---\r\nname: a\r\n---\r\nbody\r\n"), "body")
+
+
+class Seen(object):
+    def __init__(self, seen):
+        self.web_seen = seen
+
+
+class WebTest(unittest.TestCase):
+    ok = {"screens": [{"name": "Rules", "backs": 1, "repeated": []}], "skills": {"held": 0, "walked": 0},
+          "recent": {"found": True, "opened": 6, "shown": 6}}
+
+    def test_one_back_one_label_all_recent_is_true(self):
+        for j in (pc.web_back_once, pc.web_shown_once, pc.web_recent_all):
+            self.assertEqual(j(Seen(self.ok))[0], pc.TRUE)
+
+    def test_two_backs_a_twice_label_and_a_short_recent_are_not_yet(self):
+        seen = {"screens": [{"name": "Skills", "backs": 2, "repeated": ["My additions\nhint"]}],
+                "recent": {"found": True, "opened": 6, "shown": 4}}
+        self.assertEqual(pc.web_back_once(Seen(seen))[0], pc.NOT_YET)
+        status, summary, _ = pc.web_shown_once(Seen(seen))
+        self.assertEqual(status, pc.NOT_YET)
+        self.assertIn('"My additions"', summary)
+        self.assertEqual(pc.web_recent_all(Seen(seen))[0], pc.NOT_YET)
+
+    def test_a_walk_that_could_not_run_is_unchecked(self):
+        for seen in ({"error": "Playwright is not installed here"}, {"screens": [{"name": "Rules", "error": "x"}]}):
+            self.assertEqual(pc.web_back_once(Seen(seen))[0], pc.UNCHECKED)
+            self.assertEqual(pc.web_shown_once(Seen(seen))[0], pc.UNCHECKED)
+            self.assertEqual(pc.web_recent_all(Seen(seen))[0], pc.UNCHECKED)
+        no_recent = {"screens": self.ok["screens"], "recent": {"found": False}}
+        self.assertEqual(pc.web_recent_all(Seen(no_recent))[0], pc.UNCHECKED)
+
+    def test_skills_held_but_none_walked_is_unchecked(self):
+        seen = dict(self.ok, skills={"held": 3, "walked": 0, "failed": ["a"]})
+        self.assertEqual(pc.web_back_once(Seen(seen))[0], pc.UNCHECKED)
+        self.assertEqual(pc.web_recent_all(Seen(dict(self.ok, recent={"error": "x"})))[0], pc.UNCHECKED)
+
+    def test_a_walk_with_screens_it_could_not_open_is_only_partly(self):
+        seen = {"screens": self.ok["screens"] + [{"name": "Docs", "error": "timeout"}],
+                "skills": {"held": 3, "walked": 3, "failed": []}}
+        self.assertEqual(pc.web_back_once(Seen(seen))[0], pc.PARTLY)
+        seen = {"screens": self.ok["screens"], "skills": {"held": 38, "walked": 1, "failed": []}}
+        self.assertEqual(pc.web_shown_once(Seen(seen))[0], pc.PARTLY)
+        seen = {"screens": self.ok["screens"], "skills": {"held": 1, "walked": 1, "failed": []}}
+        self.assertEqual(pc.web_shown_once(Seen(seen))[0], pc.TRUE)
+
+    def test_no_web_build_is_unchecked(self):
+        s = Seen(None)
+        del s.web_seen
+        s.web_from = None
+        self.assertEqual(pc.web_back_once(s)[0], pc.UNCHECKED)
 
 
 class CopySafetyTest(unittest.TestCase):

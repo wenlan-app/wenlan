@@ -1,0 +1,157 @@
+#!/usr/bin/env node
+// SPDX-License-Identifier: Apache-2.0
+// Walks the web screens of a scratch setup the way a person would and prints
+// what a code check can decide, as JSON, for scripts/product_check.py:
+//
+//   PRODUCT_CHECK_URL=<address> node scripts/product_check_web.cjs --pages "<titles>" --shots DIR
+//
+// The address is the scratch daemon's own web build with a one-time pass
+// (product_check.py makes it, for scratch copies only). It only navigates and
+// opens items: it never presses a button that changes anything or answers a card.
+"use strict";
+
+const path = require("path");
+const fs = require("fs");
+
+function arg(name) {
+  const i = process.argv.indexOf(name);
+  return i > 0 ? process.argv[i + 1] : undefined;
+}
+
+let chromium;
+try {
+  // Playwright lives in the checkout's node_modules (the working folder), not
+  // next to this script, which the nightly run copies elsewhere.
+  let found;
+  for (const name of ["@playwright/test", "playwright"]) {
+    try {
+      found = require.resolve(name, { paths: [process.cwd()] });
+      break;
+    } catch (e) {
+      // try the next name
+    }
+  }
+  ({ chromium } = require(found || "playwright"));
+} catch (e) {
+  process.stdout.write(JSON.stringify({ error: "Playwright is not installed here" }) + "\n");
+  process.exit(0);
+}
+
+// Visible controls named "Back" (or "Back to ..."), and visible headings or
+// labels shown more than once in the main area.
+async function look(page) {
+  return page.evaluate(() => {
+    const seen = (e) => !!(e.offsetParent || e.getClientRects().length);
+    const name = (e) => (e.getAttribute("aria-label") || e.getAttribute("title") || e.innerText || "").trim();
+    const backs = [...document.querySelectorAll("button,a,[role=button]")]
+      .filter((e) => seen(e) && /^(go )?back\b/i.test(name(e))).length;
+    const main = document.querySelector("main") || document.body;
+    const labels = [...main.querySelectorAll("h1,h2,h3,h4,label,legend,[role=heading]")]
+      .filter(seen).map((e) => e.innerText.trim()).filter(Boolean);
+    const repeated = [...new Set(labels.filter((t, i) => labels.indexOf(t) !== i))];
+    return { backs, repeated };
+  });
+}
+
+// Opens a sidebar screen and waits until it is really there: its button is the
+// current one, the network is quiet and the main area shows text. Throws if not.
+async function nav(page, label) {
+  const button = page.getByRole("button", { name: label, exact: true }).first();
+  await button.click();
+  await page.waitForFunction(
+    (l) => [...document.querySelectorAll("[aria-current=page]")].some((e) => e.getAttribute("aria-label") === l || e.innerText.trim().startsWith(l)),
+    label, { timeout: 20000 });
+  await page.waitForLoadState("networkidle", { timeout: 20000 }).catch(() => {});
+  await page.waitForFunction(() => ((document.querySelector("main") || document.body).innerText || "").trim().length > 0,
+    null, { timeout: 20000 });
+}
+
+// Errors never carry the one-time pass.
+const clean = (e) => String((e && e.message) || e).replace(/pass=[^&\s#"']+/g, "pass=…").split("\n")[0].slice(0, 200);
+
+(async () => {
+  const url = process.env.PRODUCT_CHECK_URL;
+  const shots = arg("--shots");
+  const pages = (arg("--pages") || "").split("\n").filter(Boolean);
+  if (shots) fs.mkdirSync(shots, { recursive: true });
+  // PRODUCT_CHECK_BROWSER names a Chromium to use when Playwright's own is not installed.
+  const exe = process.env.PRODUCT_CHECK_BROWSER;
+  let browser;
+  try {
+    browser = await chromium.launch(exe ? { executablePath: exe } : {});
+  } catch (e) {
+    process.stdout.write(JSON.stringify({ error: "no browser could start: " + clean(e) }) + "\n");
+    process.exit(0);
+  }
+  const out = { screens: [], skills: null, recent: null };
+  try {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+    await page.goto(url);
+    await page.waitForLoadState("networkidle", { timeout: 30000 }).catch(() => {});
+    const shot = async (n) => shots && page.screenshot({ path: path.join(shots, n + ".png") });
+    for (const screen of ["Home", "Spaces", "Rules", "Skills", "Docs", "Graph"]) {
+      try {
+        await nav(page, screen);
+        await shot(screen.toLowerCase());
+        out.screens.push(Object.assign({ name: screen }, await look(page)));
+      } catch (e) {
+        out.screens.push({ name: screen, error: clean(e) });
+      }
+    }
+    // Every skill's own screen. The sidebar's Skills count says how many there are.
+    try {
+      await nav(page, "Skills");
+      const held = await page.evaluate(() => {
+        const b = [...document.querySelectorAll("nav button, nav a")].find((e) => e.getAttribute("aria-label") === "Skills");
+        const m = b && b.innerText.match(/(\d+)\s*$/);
+        return m ? Number(m[1]) : null;
+      });
+      const tiles = "main button[aria-label^='Open ']";
+      // Wait for the tiles even when the count is missing: a slow list must not look empty.
+      await page.waitForSelector(tiles, { timeout: 20000 }).catch(() => {});
+      const names = await page.$$eval(tiles, (els) => els.map((e) => e.getAttribute("aria-label").slice(5)));
+      out.skills = { held, walked: 0, failed: [] };
+      for (const s of names) {
+        try {
+          await nav(page, "Skills");
+          await page.getByRole("button", { name: "Open " + s, exact: true }).first().click();
+          await page.waitForLoadState("networkidle", { timeout: 20000 }).catch(() => {});
+          // A team skill's tile reads "Open <name>, <team>"; its screen's heading is the name.
+          await page.getByRole("heading", { name: s.split(", ")[0], exact: true }).first().waitFor({ timeout: 20000 });
+          await shot("skill-" + s.replace(/[^a-z0-9-]/gi, "_"));
+          out.screens.push(Object.assign({ name: "skill " + s }, await look(page)));
+          out.skills.walked += 1;
+        } catch (e) {
+          out.skills.failed.push(s);
+          out.screens.push({ name: "skill " + s, error: clean(e) });
+        }
+      }
+    } catch (e) {
+      out.skills = { error: clean(e) };
+    }
+    // Recent keeps every page just opened.
+    if (pages.length) {
+      try {
+        for (const t of pages) {
+          await nav(page, "Docs");
+          await page.getByText(t, { exact: true }).first().click({ timeout: 20000 });
+          await page.getByRole("heading", { name: t, exact: true }).first().waitFor({ timeout: 20000 });
+        }
+        await shot("recent");
+        const listed = await page.evaluate(() => {
+          const g = document.querySelector("[role=group].notes-recent-pages");
+          return g ? g.innerText : null;
+        });
+        out.recent = listed === null ? { found: false } :
+          { found: true, opened: pages.length, shown: pages.filter((t) => listed.includes(t)).length };
+      } catch (e) {
+        out.recent = { error: clean(e) };
+      }
+    }
+  } catch (e) {
+    out.error = clean(e);
+  } finally {
+    await browser.close();
+  }
+  process.stdout.write(JSON.stringify(out) + "\n");
+})();
