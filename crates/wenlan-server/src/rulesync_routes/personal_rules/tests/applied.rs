@@ -1659,6 +1659,7 @@ fn ai_apply(
 fn waits_because(outcome: &applied::AiPlanOutcome) -> &str {
     match outcome {
         applied::AiPlanOutcome::Waits(why) => why,
+        applied::AiPlanOutcome::Declined => "the person undid or declined this same change before.",
         other => panic!("went on: {other:?}"),
     }
 }
@@ -1814,4 +1815,30 @@ fn ux_chat_19_undo_keeps_a_later_edit_to_another_layer_and_refuses_the_same_laye
         *id,
         "a refused Undo leaves the change as it was"
     );
+}
+
+/// A second AI change on the same layer makes Undo of the first say which one
+/// to undo first; a person's own later edit does not get that hint.
+#[test]
+fn ux_chat_19_undo_of_the_first_of_two_ai_changes_on_one_layer_says_undo_the_later_one() {
+    let f = adopted_fixture();
+    let generated = crate::skill_grow::tfl(&[]);
+    let before = shared(&f);
+    let first = ai_apply(&f, &ai_edit(&f, format!("{before}First AI line.\n")));
+    let applied::AiPlanOutcome::Applied { id, .. } = &first else {
+        panic!("not applied: {first:?}");
+    };
+    let now = shared(&f);
+    let second = ai_apply(&f, &ai_edit(&f, format!("{now}Second AI line.\n")));
+    assert!(
+        matches!(second, applied::AiPlanOutcome::Applied { .. }),
+        "{second:?}"
+    );
+    let error = f
+        .setup
+        .undo_applied_blocking(id, &generated, &fixture_rule_renderer)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("undo that one first"), "{error}");
+    assert!(!error.contains("changes.  "), "{error}");
 }

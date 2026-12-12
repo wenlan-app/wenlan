@@ -1073,3 +1073,27 @@ fn ux_skill_36_a_rules_edit_checked_against_text_that_changed_since_is_refused()
     assert_eq!(load(web.setup()).unwrap().0, before);
     assert_eq!(web.shared().text, NEWER);
 }
+
+/// A text the person undid is refused even when the web record no longer
+/// lists it (it was pushed off the declined list): never filed as a card.
+#[test]
+fn ux_skill_36_an_undone_text_the_record_forgot_is_refused_not_filed() {
+    let web = Web::new();
+    let before = web.shared();
+    let block = web.rules_with("Reply in plain words.");
+    let id = {
+        web.rules(&block, &before.version).unwrap();
+        changes_of_setup(&web)[0].id.clone()
+    };
+    undo(&web, &id).unwrap();
+    let back = web.shared();
+    // Forget the web record, as if the text had left the declined list.
+    let records = web.setup().data.join(RECORDS_FILE);
+    fs::remove_file(&records).unwrap();
+    assert_eq!(
+        refusal(web.rules(&block, &back.version)),
+        WebRefusal::DECLINED
+    );
+    assert!(pending_page_plans(web.setup()).unwrap().is_empty());
+    assert_eq!(web.shared().text, back.text);
+}

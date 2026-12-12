@@ -1543,6 +1543,9 @@ pub struct LineDiff {
     pub replaced: Vec<(String, String)>,
 }
 
+/// The most lines in each changed middle `line_diff` compares line by line.
+const MAX_DIFF_MIDDLE: usize = 2000;
+
 /// Diff two texts by line. A removed line counts as reworded only when it
 /// sits in a hunk with exactly one removed and one added line; a line that
 /// only moved counts as neither added nor removed.
@@ -1554,6 +1557,30 @@ pub fn line_diff(before: &str, after: &str) -> LineDiff {
             .collect()
     };
     let (old, new) = (lines(before), lines(after));
+    // Lines both texts share at the start and end cannot be part of a hunk:
+    // compare only the changed middle.
+    let prefix = old.iter().zip(&new).take_while(|(a, b)| a == b).count();
+    let suffix = old[prefix..]
+        .iter()
+        .rev()
+        .zip(new[prefix..].iter().rev())
+        .take_while(|(a, b)| a == b)
+        .count();
+    let (old, new) = (
+        &old[prefix..old.len() - suffix],
+        &new[prefix..new.len() - suffix],
+    );
+    // A middle this large is not compared line by line: every changed line
+    // counts as removed (and added), so the change waits for the person.
+    if old.len() > MAX_DIFF_MIDDLE && new.len() > MAX_DIFF_MIDDLE
+        || old.len().saturating_mul(new.len()) > MAX_DIFF_MIDDLE * MAX_DIFF_MIDDLE
+    {
+        return LineDiff {
+            added: new.to_vec(),
+            removed: old.to_vec(),
+            replaced: Vec::new(),
+        };
+    }
     // Longest common subsequence table, filled from the ends.
     let mut table = vec![vec![0usize; new.len() + 1]; old.len() + 1];
     for i in (0..old.len()).rev() {
@@ -1621,5 +1648,26 @@ mod line_diff_tests {
         assert_eq!(d, Default::default());
         let d = line_diff("a\n", "a\nnew\n");
         assert_eq!(d.added, vec!["new"]);
+    }
+
+    #[test]
+    fn a_large_shared_prefix_and_suffix_is_skipped_and_a_huge_middle_waits() {
+        let shared = |n: usize| (0..n).map(|i| format!("line {i}\n")).collect::<String>();
+        let (head, tail) = (shared(20_000), shared(20_000).replace("line", "end"));
+        let d = line_diff(&format!("{head}old\n{tail}"), &format!("{head}new\n{tail}"));
+        assert_eq!(d.replaced, vec![("old".into(), "new".into())]);
+        assert!(d.removed.is_empty() && d.added.is_empty());
+
+        let many = |tag: &str| {
+            (0..2500)
+                .map(|i| format!("{tag} {i}\n"))
+                .collect::<String>()
+        };
+        let d = line_diff(
+            &format!("{head}{}", many("a")),
+            &format!("{head}{}", many("b")),
+        );
+        assert_eq!((d.removed.len(), d.added.len()), (2500, 2500));
+        assert!(d.replaced.is_empty());
     }
 }
