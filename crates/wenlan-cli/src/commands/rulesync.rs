@@ -905,10 +905,6 @@ pub enum RulesSetupCmd {
         /// Confirm the plan shown to the person.
         #[arg(long, conflicts_with = "dry_run")]
         confirm: Option<String>,
-        /// Also offer the MCP servers that may contain a key. You are still
-        /// asked to type y or yes; an AI tool cannot share them.
-        #[arg(long, conflicts_with_all = ["dry_run", "confirm"])]
-        include_keys: bool,
     },
     /// Status of the personal setup in each tool.
     Status {
@@ -1211,7 +1207,6 @@ async fn run_inner(
                     token: plan.token,
                     confirmed_plan_id: confirmed.clone(),
                     home: Some(expected.home),
-                    include_keys: false,
                 })
                 .await?
         }
@@ -1512,7 +1507,7 @@ async fn run_inner(
         && matches!(format, ResolvedFormat::Table)
     {
         if let Ok(plan) = client.preview_share_as_person(&share_request(&[])?).await {
-            if has_safe_share(&plan) {
+            if has_share(&plan) {
                 println!("{SHARE_NEXT}");
             }
         }
@@ -2381,12 +2376,11 @@ async fn share_with_person(
 ) -> Result<ShareResult> {
     let expected = share_request(keep_rule)?;
     let plan = client.preview_share_as_person(&expected).await?;
-    let include_keys = if let Some(id) = confirmed {
+    if let Some(id) = confirmed {
         ensure!(
             plan.plan_id == id && !id.is_empty(),
             "The setup changed after the preview. Run `wenlan rules share --dry-run` again and show the person the new list."
         );
-        false
     } else {
         // The person must see the plan even with --quiet or --format json.
         let preview = sharing_for_a_person(&plan, details, setup);
@@ -2395,66 +2389,59 @@ async fn share_with_person(
         } else {
             print!("{preview}");
         }
-        if !has_safe_share(&plan) && plan.key_servers.is_empty() {
+        if !has_share(&plan) {
             return Ok(ShareResult::Nothing);
         }
-        let Some(include_keys) =
-            share_confirmation(&plan, &mut io::stdin().lock(), &mut io::stdout())?
-        else {
+        if !share_confirmation(&plan, &mut io::stdin().lock(), &mut io::stdout())? {
             if !setup {
                 println!("Cancelled.");
             }
             return Ok(ShareResult::Cancelled);
-        };
-        if !has_safe_share(&plan) && !include_keys {
-            return Ok(ShareResult::Nothing);
         }
-        include_keys
-    };
-    let report = client
+    }
+    let mut report = client
         .share_rules_as_person(&ShareRequest {
             approval: AdoptRequest {
                 token: plan.token,
                 confirmed_plan_id: confirmed.map(str::to_owned),
                 home: Some(expected.home),
-                include_keys,
             },
             keep_rule: expected.keep_rule,
         })
         .await?;
+    if confirmed.is_none() {
+        // The interactive preview already showed these lines. A --confirm
+        // result stands alone and keeps them.
+        report.message = report
+            .message
+            .lines()
+            .filter(|line| {
+                !plan
+                    .stays
+                    .iter()
+                    .any(|stay| stay.is_key_refusal() && stay.reason == *line)
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+    }
     Ok(ShareResult::Applied(report))
 }
 
-fn has_safe_share(plan: &SharingPlan) -> bool {
+fn has_share(plan: &SharingPlan) -> bool {
     !plan.tools.is_empty() || !plan.rules.is_empty()
 }
 
-/// The key group always needs its own answer, including when it is the only group.
 fn share_confirmation(
     plan: &SharingPlan,
     input: &mut dyn io::BufRead,
     output: &mut dyn io::Write,
-) -> Result<Option<bool>> {
-    let question = if plan.tools.is_empty() && plan.key_servers.is_empty() && !plan.rules.is_empty()
-    {
+) -> Result<bool> {
+    let question = if plan.tools.is_empty() && !plan.rules.is_empty() {
         "Apply these rule choices?"
     } else {
         "Copy these items to the tools above?"
     };
-    if !person_says_yes(input, output, question)? {
-        return Ok(None);
-    }
-    let include_keys = if plan.key_servers.is_empty() {
-        false
-    } else {
-        writeln!(output)?;
-        person_says_yes(
-            input,
-            output,
-            "Also copy the servers that may contain a key?",
-        )?
-    };
-    Ok(Some(include_keys))
+    person_says_yes(input, output, question)
 }
 
 /// Wrap at spaces without cutting words. Refuse an unshowable preview rather
@@ -2546,7 +2533,7 @@ impl StayReason {
 
 fn sharing_for_a_person(plan: &SharingPlan, details: bool, setup: bool) -> String {
     let mut out = String::new();
-    if !has_safe_share(plan) && plan.key_servers.is_empty() {
+    if !has_share(plan) {
         // Setup has said what it did; "Nothing to share" there is noise.
         if !setup {
             out.push_str("Nothing to share.\n");
@@ -2599,34 +2586,15 @@ fn sharing_for_a_person(plan: &SharingPlan, details: bool, setup: bool) -> Strin
     if plan.tools.iter().any(|tool| !tool.hooks.is_empty()) {
         out.push_str("\nHooks run commands on your computer. Only you can copy them, here in your own terminal.\n");
     }
-    if !plan.key_servers.is_empty() {
-        // Names and tools only; no value of these servers is ever shown.
-        let count = plan.key_servers.len();
-        writeln!(
-            &mut out,
-            "\n{} may contain a key. Sharing copies the key into: {}.",
-            if count == 1 {
-                "This server".to_owned()
-            } else {
-                format!("These {count} servers")
-            },
-            plan.key_tools
-                .iter()
-                .map(|tool| one_line(tool))
-                .collect::<Vec<_>>()
-                .join(", ")
-        )
-        .unwrap();
-        for name in &plan.key_servers {
-            writeln!(&mut out, "  ? MCP server {}", one_line(name)).unwrap();
-        }
-        out.push_str("Only you can share them, with a second yes in your own terminal.\n");
+    let (keys, stays): (Vec<_>, Vec<_>) = plan.stays.iter().partition(|stay| stay.is_key_refusal());
+    for stay in keys {
+        writeln!(&mut out, "{}", one_line(&stay.reason)).unwrap();
     }
-    if !plan.stays.is_empty() {
+    if !stays.is_empty() {
         out.push('\n');
         if details {
             let mut seen = BTreeSet::new();
-            for stay in &plan.stays {
+            for stay in &stays {
                 if !stay.item.starts_with("subagent ") {
                     writeln!(
                         &mut out,
@@ -2680,7 +2648,7 @@ fn sharing_for_a_person(plan: &SharingPlan, details: bool, setup: bool) -> Strin
             }
         } else {
             let mut items = BTreeMap::new();
-            for stay in &plan.stays {
+            for stay in &stays {
                 let reason = StayReason::from_reason(&stay.reason);
                 items
                     .entry((&stay.tool, &stay.item))
@@ -2707,10 +2675,10 @@ fn sharing_for_a_person(plan: &SharingPlan, details: bool, setup: bool) -> Strin
             .unwrap();
         }
     }
-    if !details && (has_safe_share(plan) || !plan.stays.is_empty() || !plan.rule_stays.is_empty()) {
+    if !details && (has_share(plan) || !stays.is_empty() || !plan.rule_stays.is_empty()) {
         out.push_str("\nAdd --details to see every item.\n");
     }
-    if has_safe_share(plan) && !plan.plan_id.is_empty() {
+    if has_share(plan) && !plan.plan_id.is_empty() {
         writeln!(
             &mut out,
             "\nPlan id: {}\nFrom an AI tool: wenlan rules share --confirm {}{}",
@@ -3003,7 +2971,6 @@ async fn try_adopt_during_setup(format: ResolvedFormat) -> Result<bool> {
             token: plan.token.clone(),
             confirmed_plan_id: Some(plan.plan_id.clone()).filter(|id| !id.is_empty()),
             home: Some(home),
-            include_keys: false,
         })
         .await?;
     // A committed Bring in whose follow-up sync failed is a success with a
@@ -3971,7 +3938,7 @@ fn status_for_a_person(status: &RulesSetupStatus, on_request: &[ToolRulesDeliver
     } else {
         out.push_str("No background check yet.\n");
     }
-    for note in &status.notes {
+    for note in status.notes.iter().chain(&status.mcp_key_notices) {
         writeln!(out, "{}", one_line(note)).unwrap();
     }
     out.push_str(&applied_for_a_person(&status.applied));
@@ -5449,49 +5416,6 @@ mod tests {
     }
 
     #[test]
-    fn ux_cli_8_setup_share_asks_separately_for_keys_and_accepts_no() {
-        let plan = SharingPlan {
-            tools: vec![SharingTool {
-                tool: "Codex".into(),
-                skills: vec!["example".into()],
-                ..Default::default()
-            }],
-            key_servers: vec!["example server".into()],
-            ..Default::default()
-        };
-        let ask = |answers: &[u8]| {
-            let mut output = Vec::new();
-            let result = share_confirmation(&plan, &mut &answers[..], &mut output).unwrap();
-            (result, String::from_utf8(output).unwrap())
-        };
-        assert_eq!(ask(b"n\n").0, None);
-        assert_eq!(ask(b"").0, None);
-        assert_eq!(ask(b"y\nn\n").0, Some(false));
-        assert_eq!(ask(b"Y\nYeS\n").0, Some(true));
-        assert_eq!(ask(b"y\n").0, Some(false));
-        let (answer, output) = ask(b"y\ny\n");
-        assert_eq!(answer, Some(true));
-        assert_eq!(output.matches("Type y to go on:").count(), 2);
-
-        let keys_only = SharingPlan {
-            tools: Vec::new(),
-            ..plan
-        };
-        let mut output = Vec::new();
-        assert_eq!(
-            share_confirmation(&keys_only, &mut &b"y\n"[..], &mut output).unwrap(),
-            Some(false)
-        );
-        assert_eq!(
-            String::from_utf8(output)
-                .unwrap()
-                .matches("Type y to go on:")
-                .count(),
-            2
-        );
-    }
-
-    #[test]
     fn ux_cli_8_setup_share_previews_numbered_rules_and_uses_one_yes() {
         let plan = SharingPlan {
             plan_id: "rule-plan".into(),
@@ -5574,10 +5498,7 @@ mod tests {
             .all(|line| line.len() < 80));
 
         let mut output = Vec::new();
-        assert_eq!(
-            share_confirmation(&plan, &mut &b"y\n"[..], &mut output).unwrap(),
-            Some(false)
-        );
+        assert!(share_confirmation(&plan, &mut &b"y\ny\n"[..], &mut output).unwrap());
         assert_eq!(
             String::from_utf8(output)
                 .unwrap()
@@ -5636,8 +5557,6 @@ mod tests {
                 SharingStay { tool: "Claude Code".into(), item: "command args".into(), reason: "'$' can introduce argument placeholders. The command stays in its originating tool. Not copied to Codex.".into() },
                 SharingStay { tool: "Codex".into(), item: "MCP server docs".into(), reason: ".claude.json: MCP server docs conflicts with a separate entry.".into() },
             ],
-            key_servers: vec!["billing".into()],
-            key_tools: vec!["Codex".into()],
             ..Default::default()
         };
         let text = sharing_for_a_person(&plan, false, false);
@@ -5653,7 +5572,6 @@ mod tests {
             text.contains("1 has a conflicting item in another tool"),
             "{text}"
         );
-        assert!(text.contains("  ? MCP server billing"), "{text}");
         assert!(text.contains("Add --details to see every item."), "{text}");
         assert!(text.contains("Plan id: plan-id"), "{text}");
         let details = sharing_for_a_person(&plan, true, false);

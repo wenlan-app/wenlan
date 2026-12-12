@@ -1293,6 +1293,7 @@ export interface RulesSetupStatus {
   review_tools: Record<string, RulesSetupTool>;
   last_checked_at?: number;
   tools?: RulesToolStatus[];
+  mcp_key_notices?: string[];
   rule_import_finished?: boolean;
   /** Whole-setup states, such as saved rules that can't be read. */
   notice_codes?: RulesSetupNotice[];

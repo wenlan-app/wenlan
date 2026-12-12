@@ -3,7 +3,6 @@
 //! and MCP servers to the other enrolled tools that support them. The writes use the
 //! same journal, backup and restore path as adding a tool to the setup.
 
-use super::key_shares::{plan_token, KeyDigests, KeyPreview, KeyShare, EXPIRED_KEY_PREVIEW};
 use super::personal_files::{choose_destination, file_bytes};
 use super::personal_settings::{enroll_shares, offered_unmanaged_sources, SettingAddition};
 use super::*;
@@ -11,7 +10,7 @@ use wenlan_core::rulesync_personal::adoption_plan_id;
 use wenlan_core::rulesync_personal_files::{sharing_paths, NO_PERSONAL_DESTINATION};
 use wenlan_types::rulesync::{SharingPlan, SharingStay, SharingTool};
 
-const SHARE_TOKEN_VERSION: &str = "share-5";
+const SHARE_TOKEN_VERSION: &str = "share-6";
 const NOTHING_TO_SHARE: &str = "Nothing to share";
 const WENLAN_OWN_SKILLS: &[&str] = &[
     "wenlan",
@@ -166,9 +165,6 @@ pub(super) struct Share {
     skills: Vec<SkillAddition>,
     settings: Vec<SettingAddition>,
     rules: share_rules::RuleShares,
-    /// Servers that may hold a key; written only with the person's yes.
-    keys: Vec<KeyShare>,
-    key_digests: KeyDigests,
     worktree_writes: BTreeMap<PathBuf, PathBuf>,
     pub(super) plan: SharingPlan,
 }
@@ -176,30 +172,6 @@ pub(super) struct Share {
 impl Share {
     fn is_empty(&self) -> bool {
         self.operations.is_empty() && self.settings.is_empty() && self.rules.lines.is_empty()
-    }
-}
-
-/// The person's answer to the second question, about servers that may
-/// hold a key. An AI caller is never asked.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum KeyAnswer {
-    Yes,
-    No,
-    NotAsked,
-}
-
-impl KeyAnswer {
-    /// Servers that may hold a key travel only on the person's own second
-    /// yes: never on the AI confirm route, never for a request that names
-    /// a session or an agent.
-    pub(super) fn of(ai_caller: bool, request: &AdoptRequest) -> Self {
-        if ai_caller || request.confirmed_plan_id.is_some() {
-            Self::NotAsked
-        } else if request.include_keys {
-            Self::Yes
-        } else {
-            Self::No
-        }
     }
 }
 
@@ -212,20 +184,6 @@ fn hooks_left_message(count: usize) -> String {
     format!(
         "Left {count} {hooks} unmade. Only the person can share {place}, by running `wenlan rules share` in their own terminal."
     )
-}
-
-fn keys_left_message(count: usize, answer: KeyAnswer) -> String {
-    let servers = if count == 1 { "server" } else { "servers" };
-    let place = if count == 1 { "it is" } else { "they are" };
-    let line = format!("Left {count} {servers} that may contain a key where {place}.");
-    if answer == KeyAnswer::NotAsked {
-        let object = if count == 1 { "it" } else { "those" };
-        format!(
-            "{line} Only the person can share {object}, by running `wenlan rules share` in their own terminal."
-        )
-    } else {
-        line
-    }
 }
 
 #[derive(Default)]
@@ -257,7 +215,8 @@ impl Listing {
             item: item.into(),
             reason: reason.into(),
         };
-        if !self.stays.contains(&stay) {
+        // Two servers with redacted names can have identical display text.
+        if stay.is_key_refusal() || !self.stays.contains(&stay) {
             self.stays.push(stay);
         }
     }
@@ -844,12 +803,11 @@ impl Setup {
         &self,
         expected_home: &Path,
         keep_rule: Option<&[usize]>,
-        key_consent: bool,
     ) -> Result<SharingPlan> {
         self.check_adoption_home(expected_home)?;
         let _lock = self.lock_quick()?;
         let session = RenderSession::new(&self.binary);
-        self.build_share_preview(keep_rule, key_consent, |renderer, skills| {
+        self.build_share_preview(keep_rule, |renderer, skills| {
             self.render_skills(&session, renderer, skills)
         })
     }
@@ -859,34 +817,24 @@ impl Setup {
         &self,
         render_skills: impl Fn(&str, &SkillPackages) -> Result<SkillFiles>,
     ) -> Result<SharingPlan> {
-        self.build_share_preview(None, true, render_skills)
+        self.build_share_preview(None, render_skills)
     }
 
     pub(super) fn build_share_preview(
         &self,
         keep_rule: Option<&[usize]>,
-        key_consent: bool,
         render_skills: impl Fn(&str, &SkillPackages) -> Result<SkillFiles>,
     ) -> Result<SharingPlan> {
         let manifest = self.share_manifest()?;
         let root = self.home_files()?;
-        let Share {
-            mut plan,
-            key_digests,
-            ..
-        } = self.plan_share(&root, &manifest, keep_rule, &render_skills)?;
-        if key_consent {
-            plan.token = KeyPreview::remember(self, plan.token, key_digests);
-        }
-        Ok(plan)
+        Ok(self
+            .plan_share(&root, &manifest, keep_rule, &render_skills)?
+            .plan)
     }
 
-    /// `keys` is true only for the person's own second yes; the route
-    /// decides it from the request (see `execute`).
     pub(super) fn share(
         &self,
         request: &ShareRequest,
-        keys: KeyAnswer,
         generated: &crate::skill_grow::ToolFileLines,
         person_confirmed: bool,
     ) -> Result<RulesSyncReport> {
@@ -896,7 +844,7 @@ impl Setup {
         let session = RenderSession::new(&self.binary);
         self.apply_share(
             &request.approval.token,
-            keys,
+            person_confirmed && request.approval.confirmed_plan_id.is_none(),
             request.keep_rule.as_deref(),
             generated,
             person_confirmed,
@@ -915,19 +863,19 @@ impl Setup {
         token: &str,
         render_skills: impl Fn(&str, &SkillPackages) -> Result<SkillFiles>,
     ) -> Result<RulesSyncReport> {
-        self.share_with_keys(token, KeyAnswer::No, render_skills)
+        self.share_as(token, true, render_skills)
     }
 
     #[cfg(test)]
-    pub(super) fn share_with_keys(
+    pub(super) fn share_as(
         &self,
         token: &str,
-        answer: KeyAnswer,
+        allow_hooks: bool,
         render_skills: impl Fn(&str, &SkillPackages) -> Result<SkillFiles>,
     ) -> Result<RulesSyncReport> {
         self.apply_share(
             token,
-            answer,
+            allow_hooks,
             None,
             &crate::skill_grow::tfl(&[]),
             true,
@@ -938,7 +886,7 @@ impl Setup {
     pub(super) fn apply_share(
         &self,
         token: &str,
-        answer: KeyAnswer,
+        allow_hooks: bool,
         keep_rule: Option<&[usize]>,
         generated: &crate::skill_grow::ToolFileLines,
         person_confirmed: bool,
@@ -956,42 +904,41 @@ impl Setup {
         self.claim_key_intents(&root, &mut manifest)?;
         let mut share = self.plan_share(&root, &manifest, keep_rule, &render_skills)?;
         ensure!(
-            share.plan.token == plan_token(token),
+            share.plan.token == token,
             "The setup changed after the preview. Run `wenlan rules share --dry-run` again."
         );
         // Hooks run code. Only the person's own yes in their terminal adds
         // one; the AI confirm route leaves every hook where it is.
-        let held_hooks = if answer == KeyAnswer::NotAsked {
+        let held_hooks = if !allow_hooks {
             let before = share.settings.len();
             share.settings.retain(|addition| !addition.is_hook());
             before - share.settings.len()
         } else {
             0
         };
-        let key_yes = answer == KeyAnswer::Yes && !share.keys.is_empty();
-        let preview = key_yes.then(|| KeyPreview::take(self, token)).flatten();
-        let left = [
-            (!key_yes && !share.plan.key_servers.is_empty())
-                .then(|| keys_left_message(share.plan.key_servers.len(), answer)),
-            (held_hooks > 0).then(|| hooks_left_message(held_hooks)),
-        ]
-        .into_iter()
-        .flatten()
-        .reduce(|first, second| format!("{first}\n{second}"));
-        let empty = share.is_empty() && preview.is_none();
+        let empty = share.is_empty();
         let mut result = report(if empty {
             NOTHING_TO_SHARE
         } else if share.operations.is_empty()
             && share.settings.is_empty()
             && share.rules.moving().next().is_none()
-            && preview.is_none()
         {
             "Kept the selected rule lines in their own tools"
         } else {
             "Shared existing items with the other tools"
         });
-        if key_yes && preview.is_none() {
-            result.block(Code::ReviewNeeded, EXPIRED_KEY_PREVIEW);
+        let mut left: Vec<_> = share
+            .plan
+            .stays
+            .into_iter()
+            .filter(SharingStay::is_key_refusal)
+            .map(|stay| stay.reason)
+            .collect();
+        if held_hooks > 0 {
+            left.push(hooks_left_message(held_hooks));
+        }
+        if !left.is_empty() {
+            result.message = format!("{}.\n{}", result.message, left.join("\n"));
         }
         let delivery_pending = manifest.active_deliveries().any(|(_, delivery)| {
             let Kind::Rule {
@@ -1027,9 +974,6 @@ impl Setup {
             )?;
         }
         if empty {
-            if let Some(left) = left {
-                result.message = format!("{NOTHING_TO_SHARE}.\n{left}");
-            }
             return Ok(result);
         }
         let Share {
@@ -1037,7 +981,6 @@ impl Setup {
             skills,
             mut settings,
             worktree_writes,
-            keys,
             rules,
             ..
         } = share;
@@ -1100,17 +1043,6 @@ impl Setup {
         manifest.worktree_writes.extend(worktree_writes);
         personal_settings::enroll(&mut manifest, adopted);
         let destinations = enroll_shares(&mut manifest, settings);
-        // Files about to hold a key take their safe additions in place too.
-        let at = chrono::Utc::now().timestamp();
-        if preview.is_some() {
-            manifest
-                .keys
-                .intents
-                .extend(keys.iter().cloned().map(|mut share| {
-                    share.at = at;
-                    share
-                }));
-        }
         self.save(&manifest)?;
         if !destinations.is_empty() {
             let mut written = report("");
@@ -1119,14 +1051,6 @@ impl Setup {
             result.kept_in_place.extend(written.kept_in_place);
             result.blocked.extend(written.blocked);
             result.blocked_codes.extend(written.blocked_codes);
-        }
-        if let Some(preview) = preview {
-            manifest.keys.intents.clear();
-            manifest.keys.notes.clear();
-            self.apply_key_shares(&root, &mut manifest, keys, &preview, &mut result)?;
-        }
-        if let Some(left) = left {
-            result.message = format!("{}.\n{left}", result.message);
         }
         Ok(result)
     }
@@ -1692,12 +1616,8 @@ impl Setup {
         )?;
         self.plan_file_shares(root, manifest, &enrolled, &mut listing, &mut operations)?;
         let mut settings = self.plan_setting_shares(root, manifest)?;
-        listing.already_there += settings.already_there + settings.keys.already_there;
-        for (tool, item, reason) in settings
-            .stays
-            .into_iter()
-            .chain(std::mem::take(&mut settings.keys.stays))
-        {
+        listing.already_there += settings.already_there;
+        for (tool, item, reason) in settings.stays {
             listing.stay(tool, item, reason);
         }
         for addition in &settings.additions {
@@ -1731,7 +1651,6 @@ impl Setup {
         listing.stays.sort_unstable_by(|left, right| {
             (&left.tool, &left.item, &left.reason).cmp(&(&right.tool, &right.item, &right.reason))
         });
-        // The key group enters the token by place and name only.
         let token = fingerprint(&(
             SHARE_TOKEN_VERSION,
             &operations,
@@ -1739,7 +1658,6 @@ impl Setup {
             &settings.additions,
             &settings.unmanaged,
             &settings.unmanaged_refusals,
-            &settings.keys.shares,
             &worktree_writes,
             &listing.stays,
             listing.already_there,
@@ -1756,15 +1674,11 @@ impl Setup {
                 tools: listing.tools.into_values().collect(),
                 stays: listing.stays,
                 already_there: listing.already_there,
-                key_servers: settings.keys.servers(),
-                key_tools: settings.keys.tools.clone(),
                 rules: rules.lines.clone(),
                 rule_stays: rules.stays.clone(),
                 rule_notes: rules.notes.clone(),
             },
             rules,
-            keys: settings.keys.shares,
-            key_digests: settings.keys.digests,
         })
     }
 
@@ -2298,7 +2212,7 @@ mod tests {
 
     fn preview_rules(f: &Fixture, keep: &[usize]) -> SharingPlan {
         f.setup
-            .build_share_preview(Some(keep), false, fixture_skill_renderer)
+            .build_share_preview(Some(keep), fixture_skill_renderer)
             .unwrap()
     }
 
@@ -2374,7 +2288,7 @@ mod tests {
     fn apply_rules(f: &Fixture, plan: &SharingPlan, keep: &[usize]) -> Result<RulesSyncReport> {
         f.setup.apply_share(
             &plan.token,
-            KeyAnswer::No,
+            true,
             Some(keep),
             &crate::skill_grow::tfl(&[]),
             true,
@@ -2852,7 +2766,7 @@ mod tests {
         .unwrap();
         let legacy_plan = f
             .setup
-            .build_share_preview(legacy.keep_rule.as_deref(), false, fixture_skill_renderer)
+            .build_share_preview(legacy.keep_rule.as_deref(), fixture_skill_renderer)
             .unwrap();
         assert!(legacy_plan.rules.is_empty());
         assert_eq!(tool(&legacy_plan, "Claude Code").skills, ["codex-only"]);
@@ -4054,7 +3968,7 @@ mod tests {
             .setup
             .apply_share(
                 &plan.token,
-                KeyAnswer::No,
+                true,
                 Some(&[]),
                 &crate::skill_grow::tfl(&[]),
                 true,
@@ -4216,7 +4130,7 @@ mod tests {
             .setup
             .apply_share(
                 &plan.token,
-                KeyAnswer::No,
+                true,
                 Some(&[]),
                 &crate::skill_grow::tfl(&[]),
                 true,
@@ -4306,7 +4220,7 @@ mod tests {
         // The AI confirm route never adds a hook.
         let ai = f
             .setup
-            .share_with_keys(&before.token, KeyAnswer::NotAsked, fixture_skill_renderer)
+            .share_as(&before.token, false, fixture_skill_renderer)
             .unwrap();
         assert!(
             ai.message.contains("Left 2 hook copies unmade")
@@ -4607,16 +4521,11 @@ mod tests {
             confirmed_plan_id: Some(second.plan_id.clone()),
             token: second.token.clone(),
             home: Some(f.setup.home.clone()),
-            include_keys: false,
         };
         super::super::validate_confirmed_share(&request, &second).unwrap();
         let result = f
             .setup
-            .share_with_keys(
-                &request.token,
-                KeyAnswer::of(true, &request),
-                fixture_skill_renderer,
-            )
+            .share_as(&request.token, false, fixture_skill_renderer)
             .unwrap();
         assert!(result.blocked.is_empty(), "{result:?}");
         let contents = f.text(".claude.json");
@@ -4661,16 +4570,11 @@ mod tests {
             confirmed_plan_id: Some(plan.plan_id.clone()),
             token: plan.token.clone(),
             home: Some(f.setup.home.clone()),
-            include_keys: false,
         };
         super::super::validate_confirmed_share(&request, &plan).unwrap();
         let result = f
             .setup
-            .share_with_keys(
-                &request.token,
-                KeyAnswer::of(true, &request),
-                fixture_skill_renderer,
-            )
+            .share_as(&request.token, false, fixture_skill_renderer)
             .unwrap();
         assert!(result.blocked.is_empty(), "{result:?}");
         let manifest = f.setup.load().unwrap().unwrap();
@@ -4825,7 +4729,7 @@ mod tests {
         let adopted = tree(&home);
 
         let plan = f.setup.preview_share_using(fixture_skill_renderer).unwrap();
-        assert_eq!(plan.plan_id, adoption_plan_id(plan_token(&plan.token)));
+        assert_eq!(plan.plan_id, adoption_plan_id(&plan.token));
         let claude = tool(&plan, "Claude Code");
         assert_eq!(claude.skills, ["codex-only"]);
         assert_eq!(claude.mcp_servers, ["safe"]);
@@ -4834,11 +4738,10 @@ mod tests {
         assert_eq!(codex.commands, ["hello"]);
         assert!(codex.skills.is_empty() && codex.mcp_servers.is_empty());
         assert_eq!(plan.tools.len(), 2, "{plan:?}");
-        // The held server may contain a key: the preview names it and the tools it
-        // would reach, never its value.
-        assert_eq!(plan.key_servers, ["held"]);
-        assert_eq!(plan.key_tools, ["Claude Code"]);
-        assert!(plan.stays.is_empty(), "{plan:?}");
+        assert_eq!(plan.stays.len(), 1);
+        assert!(plan.stays[0]
+            .reason
+            .starts_with("held keeps its key in Codex,"));
         let shown = serde_json::to_string(&plan).unwrap();
         assert!(!shown.contains("synthetic-sentinel"));
         assert_eq!(tree(&home), adopted, "a preview writes nothing");
@@ -4886,9 +4789,7 @@ mod tests {
             .unwrap();
         assert!(
             rerun.message.starts_with(NOTHING_TO_SHARE)
-                && rerun
-                    .message
-                    .contains("Left 1 server that may contain a key"),
+                && rerun.message.contains(&plan.stays[0].reason),
             "{rerun:?}"
         );
         assert_eq!(tree(&home), after);
@@ -4992,10 +4893,12 @@ mod tests {
     #[test]
     fn ux_skill_26_rulesync_share_names_refused_servers_without_exposing_unsafe_names() {
         const SECRET_NAME: &str = "sk-proj-abcdefghijklmnopqrstuvwxyz012345";
+        const KEYED_NAME: &str = "billing-sk-proj-abcdefghijk";
         let f = Fixture::new();
         let codex = format!(
             "[mcp_servers.unique]\ncommand = 'server'\nunexpected = true\n\n\
              [mcp_servers.duplicate]\ncommand = 'server'\nunexpected = true\n\n\
+             [mcp_servers.{KEYED_NAME}]\ncommand = 'server'\nenv = {{ API_TOKEN = '{KEY_SECRET}' }}\n\n\
              [mcp_servers.{SECRET_NAME}]\ncommand = 'server'\n"
         );
         let claude = r#"{"mcpServers":{"duplicate":{"command":"server","unexpected":true}}}"#;
@@ -5029,6 +4932,10 @@ mod tests {
         );
         let shown = serde_json::to_string(&plan).unwrap();
         assert!(!shown.contains(SECRET_NAME), "{shown}");
+        assert!(!shown.contains(KEYED_NAME), "{shown}");
+        let notice = KEY_NOTICE.replacen("keyed", "A server", 1);
+        assert!(plan.stays.iter().any(|stay| stay.reason == notice));
+        assert_eq!(f.setup.status().unwrap().mcp_key_notices, [notice]);
         assert!(!shown.contains("entry "), "{shown}");
     }
 
@@ -5241,7 +5148,7 @@ mod tests {
 
     fn keyed_codex() -> String {
         format!(
-            "[mcp_servers.safe]\ncommand = 'safe-server'\n\n\
+            "[mcp_servers.safe]\ncommand = 'safe-server'\nenv_vars = ['API_KEY']\n\n\
              [mcp_servers.keyed]\ncommand = 'keyed-server'\nenv = {{ 'API_TOKEN' = '{KEY_SECRET}' }}\n"
         )
     }
@@ -5262,11 +5169,37 @@ mod tests {
         (f, before)
     }
 
-    fn share_keys(f: &Fixture, answer: KeyAnswer) -> RulesSyncReport {
-        let plan = f.setup.preview_share_using(fixture_skill_renderer).unwrap();
-        f.setup
-            .share_with_keys(&plan.token, answer, fixture_skill_renderer)
-            .unwrap()
+    const KEY_NOTICE: &str = "keyed keeps its key in Codex, so it isn't shared. Put the key in an environment variable and refer to it as ${NAME}; then it's shared to the tools that can read an environment reference.";
+
+    // The old writer inserted a comma before existing whitespace and a
+    // newline-indented member just before the close of mcpServers.
+    fn historical_key(f: &Fixture, interrupted: bool) {
+        let path = ".claude.json";
+        let mut text = f.text(path);
+        let close = text.rfind("} }").unwrap();
+        let end = text[..close].trim_end().len();
+        if !text[..end].ends_with('{') {
+            text.insert(end, ',');
+        }
+        let server =
+            serde_json::json!({"command":"keyed-server","args":[],"env":{"API_TOKEN": KEY_SECRET}});
+        let close = text.rfind("} }").unwrap();
+        text.insert_str(close, &format!("\n    \"keyed\": {server}\n  "));
+        f.write(path, &text);
+        let receipt = serde_json::from_value(serde_json::json!({
+            "destination": path, "tool": "codexcli", "source": ".codex/config.toml",
+            "key": {"feature":"Mcp","name":["mcpServers","keyed"]},
+            "source_key": {"feature":"Mcp","name":["mcp_servers","keyed"]},
+            "at": 1700000000
+        }))
+        .unwrap();
+        let mut manifest = f.setup.load().unwrap().unwrap();
+        if interrupted {
+            manifest.keys.intents.push(receipt);
+        } else {
+            manifest.keys.shares.push(receipt);
+        }
+        f.setup.save(&manifest).unwrap();
     }
 
     fn data_holds_key(f: &Fixture) -> bool {
@@ -5274,7 +5207,7 @@ mod tests {
     }
 
     #[test]
-    fn ux_skill_27_rulesync_share_unmanaged_key_requires_person_and_stores_no_value_or_hash() {
+    fn ux_skill_27_rulesync_share_unmanaged_key_stays_on_confirm_and_stores_no_value_or_hash() {
         use sha2::{Digest, Sha256};
 
         let f = unmanaged_fixture();
@@ -5298,8 +5231,7 @@ mod tests {
         let entry_hash = fingerprint(key_entry).unwrap();
         let secret_hash = format!("{:x}", Sha256::digest(KEY_SECRET.as_bytes()));
         let plan = f.setup.preview_share_using(fixture_skill_renderer).unwrap();
-        assert_eq!(plan.key_servers, ["keyed"]);
-        assert_eq!(plan.key_tools, ["Claude Code", "Gemini CLI"]);
+        assert_eq!(plan.stays[0].reason, KEY_NOTICE);
         assert!(!serde_json::to_string(&plan).unwrap().contains(KEY_SECRET));
 
         // Changing only the key material must not enter even the plan hash.
@@ -5314,22 +5246,23 @@ mod tests {
         );
         write(&f, &[(".codex/config.toml", &keyed_codex())]);
 
-        let request = AdoptRequest {
-            confirmed_plan_id: Some(plan.plan_id.clone()),
-            token: plan.token.clone(),
-            home: Some(f.setup.home.clone()),
-            include_keys: true,
-        };
-        super::super::validate_confirmed_share(&request, &plan).unwrap();
-        let answer = KeyAnswer::of(true, &request);
-        assert_eq!(answer, KeyAnswer::NotAsked);
+        let request: ShareRequest = serde_json::from_value(serde_json::json!({
+            "confirmed_plan_id": plan.plan_id, "token": plan.token, "home": f.setup.home.canonicalize().unwrap(),
+            "include_keys": true
+        }))
+        .unwrap();
+        super::super::validate_confirmed_share(&request.approval, &plan).unwrap();
         let report = f
             .setup
-            .share_with_keys(&request.token, answer, fixture_skill_renderer)
+            .share(&request, &crate::skill_grow::tfl(&[]), false)
             .unwrap();
-        assert!(
-            report.message.contains("Only the person can share"),
-            "{report:?}"
+        assert_eq!(
+            report
+                .message
+                .lines()
+                .filter(|line| *line == KEY_NOTICE)
+                .count(),
+            1
         );
         for path in [".claude.json", ".gemini/settings.json"] {
             let text = fs::read_to_string(f.setup.home.join(path)).unwrap();
@@ -5350,32 +5283,13 @@ mod tests {
                 "key value or hash reached the data folder"
             );
         }
-
-        let report = share_keys(&f, KeyAnswer::Yes);
-        assert!(report.blocked.is_empty(), "{report:?}");
-        for path in [".claude.json", ".gemini/settings.json"] {
-            assert!(fs::read_to_string(f.setup.home.join(path))
-                .unwrap()
-                .contains(KEY_SECRET));
-        }
-        for needle in [
-            KEY_SECRET.as_bytes(),
-            entry_hash.as_bytes(),
-            secret_hash.as_bytes(),
-        ] {
-            assert!(
-                !holds(&f.setup.data, needle),
-                "key value or hash reached the data folder"
-            );
-        }
     }
 
     #[test]
     fn rulesync_share_previews_key_servers_by_name_and_tool_only() {
         let (f, _) = key_fixture();
         let plan = f.setup.preview_share_using(fixture_skill_renderer).unwrap();
-        assert_eq!(plan.key_servers, ["keyed"]);
-        assert_eq!(plan.key_tools, ["Claude Code"]);
+        assert_eq!(plan.stays[0].reason, KEY_NOTICE);
         assert_eq!(tool(&plan, "Claude Code").mcp_servers, ["safe"]);
         let shown = serde_json::to_string(&plan).unwrap();
         assert!(
@@ -5386,85 +5300,9 @@ mod tests {
     }
 
     #[test]
-    fn rulesync_share_refuses_a_keyed_endpoint_changed_after_the_person_preview() {
-        const BEFORE: &str = "https://one.example.invalid/mcp";
-        const AFTER: &str = "https://two.example.invalid/mcp";
-        let f = unmanaged_fixture();
-        let donor = |endpoint: &str| {
-            format!(
-                "[mcp_servers.keyed]\nurl = '{endpoint}'\nhttp_headers = {{ 'Authorization' = 'Bearer {KEY_SECRET}' }}\n"
-            )
-        };
-        let preview = || f.setup.preview_share_using(fixture_skill_renderer).unwrap();
-        let entry_hash = || {
-            let root = FileRoot::open_home(&f.setup.home).unwrap();
-            let manifest = f.setup.load().unwrap().unwrap();
-            let view = personal_settings::View::read(&f.setup.home, &root, &manifest).unwrap();
-            let (location, file) = view
-                .files
-                .iter()
-                .find(|(location, _)| location.path == Path::new(".codex/config.toml"))
-                .unwrap();
-            let (_, entry, _) = file
-                .as_ref()
-                .unwrap()
-                .doc
-                .refused_servers(location.tool)
-                .next()
-                .unwrap();
-            fingerprint(entry).unwrap()
-        };
-
-        f.write(".codex/config.toml", &donor(BEFORE));
-        let original = preview();
-        let first_hash = entry_hash();
-        assert_eq!(original.key_servers, ["keyed"]);
-        f.write(".codex/config.toml", &donor(AFTER));
-        let fresh = preview();
-        let second_hash = entry_hash();
-        assert_eq!(original.plan_id, fresh.plan_id);
-
-        let result = f
-            .setup
-            .share_with_keys(&original.token, KeyAnswer::Yes, fixture_skill_renderer)
-            .unwrap();
-        assert!(result.written.is_empty(), "{result:?}");
-        assert!(
-            result
-                .blocked
-                .iter()
-                .any(|line| line.contains("changed after the preview")),
-            "{result:?}"
-        );
-        assert_eq!(f.text(".claude.json"), EMPTY_CLAUDE);
-        assert_eq!(f.text(".gemini/settings.json"), "{\"mcpServers\":{}}\n");
-        let shown = serde_json::to_string(&[original, fresh]).unwrap();
-        let secret_hash = fingerprint(&KEY_SECRET).unwrap();
-        for needle in [
-            KEY_SECRET,
-            BEFORE,
-            AFTER,
-            &first_hash,
-            &second_hash,
-            &secret_hash,
-        ] {
-            assert!(!shown.contains(needle));
-            assert!(!holds(&f.setup.data, needle.as_bytes()));
-        }
-    }
-
-    #[test]
-    fn ux_skill_27_rulesync_share_copies_a_key_server_on_yes_and_restores_without_storing_it() {
+    fn ux_skill_27_rulesync_sync_keeps_an_old_copy_until_restore() {
         let (f, before) = key_fixture();
-        let claude = f.setup.home.join(".claude.json");
-        let shared = share_keys(&f, KeyAnswer::Yes);
-        assert!(shared.blocked.is_empty(), "{shared:?}");
-        let text = fs::read_to_string(&claude).unwrap();
-        assert!(
-            text.contains("safe-server") && text.contains("keyed-server"),
-            "{text}"
-        );
-        assert!(text.contains(KEY_SECRET));
+        historical_key(&f, false);
         assert!(!data_holds_key(&f), "the key reached the data folder");
 
         let after = tree(&f.setup.home);
@@ -5478,12 +5316,8 @@ mod tests {
         );
         assert_eq!(tree(&f.setup.home), after, "a sync keeps the copy");
         assert!(!data_holds_key(&f));
-        // Nothing is left to share, and the key server is not offered again.
         let again = f.setup.preview_share_using(fixture_skill_renderer).unwrap();
-        assert!(
-            again.key_servers.is_empty() && again.tools.is_empty(),
-            "{again:?}"
-        );
+        assert!(again.stays.is_empty(), "{again:?}");
 
         let restored = f.setup.restore().unwrap();
         assert!(restored.blocked.is_empty(), "{restored:?}");
@@ -5492,17 +5326,20 @@ mod tests {
     }
 
     #[test]
-    fn rulesync_share_leaves_key_servers_on_no_and_shares_the_rest() {
+    fn ux_skill_27_rulesync_share_leaves_literal_keys_on_yes_and_shares_references() {
         let (f, _) = key_fixture();
         let claude = f.setup.home.join(".claude.json");
-        let shared = share_keys(&f, KeyAnswer::No);
+        let plan = f.setup.preview_share_using(fixture_skill_renderer).unwrap();
+        let request: ShareRequest = serde_json::from_value(serde_json::json!({
+            "token": plan.token, "include_keys": true
+        }))
+        .unwrap();
+        let shared = f
+            .setup
+            .share(&request, &crate::skill_grow::tfl(&[]), true)
+            .unwrap();
         assert!(shared.blocked.is_empty(), "{shared:?}");
-        assert!(
-            shared
-                .message
-                .ends_with("Left 1 server that may contain a key where it is."),
-            "{shared:?}"
-        );
+        assert_eq!(shared.message.lines().last(), Some(KEY_NOTICE));
         assert!(
             shared
                 .kept_in_place
@@ -5512,20 +5349,19 @@ mod tests {
         );
         let text = fs::read_to_string(&claude).unwrap();
         assert!(text.contains("safe-server"), "{text}");
+        assert!(text.contains("${API_KEY}"), "{text}");
         assert!(!text.contains("keyed-server") && !text.contains(KEY_SECRET));
         assert_eq!(
             fs::read_to_string(f.setup.home.join(".codex/config.toml")).unwrap(),
             keyed_codex()
         );
-        // The key server is still there to share later.
-        let again = f.setup.preview_share_using(fixture_skill_renderer).unwrap();
-        assert_eq!(again.key_servers, ["keyed"]);
+        assert_eq!(f.setup.status().unwrap().mcp_key_notices, [KEY_NOTICE]);
     }
 
     #[test]
     fn rulesync_status_checks_key_share_receipt_against_live_source_and_destination() {
         let (f, _) = key_fixture();
-        share_keys(&f, KeyAnswer::Yes);
+        historical_key(&f, false);
 
         // The destination still contains the recorded copy, but its live
         // source has changed since the receipt was written.
@@ -5571,51 +5407,16 @@ mod tests {
     }
 
     #[test]
-    fn rulesync_share_refuses_key_servers_for_an_ai_caller() {
-        use axum::http::{HeaderMap, HeaderValue};
-        let request = |confirmed: Option<&str>| AdoptRequest {
-            confirmed_plan_id: confirmed.map(str::to_owned),
-            token: "token".into(),
-            home: None,
-            include_keys: true,
-        };
-        let mut session = HeaderMap::new();
-        session.insert(wenlan_types::SESSION_HEADER, HeaderValue::from_static("s1"));
-        let mut agent = HeaderMap::new();
-        agent.insert("x-agent-name", HeaderValue::from_static("codex"));
-        assert!(super::super::ai_caller(&session) && super::super::ai_caller(&agent));
-        assert!(!super::super::ai_caller(&HeaderMap::new()));
-        assert_eq!(KeyAnswer::of(true, &request(None)), KeyAnswer::NotAsked);
-        assert_eq!(
-            KeyAnswer::of(false, &request(Some("0123456789ab"))),
-            KeyAnswer::NotAsked
-        );
-        assert_eq!(KeyAnswer::of(false, &request(None)), KeyAnswer::Yes);
-
-        let (f, _) = key_fixture();
-        let shared = share_keys(&f, KeyAnswer::NotAsked);
-        assert!(
-            shared.message.contains(
-                "Left 1 server that may contain a key where it is. Only the person can share it, by running `wenlan rules share` in their own terminal."
-            ),
-            "{shared:?}"
-        );
-        let text = fs::read_to_string(f.setup.home.join(".claude.json")).unwrap();
-        assert!(text.contains("safe-server"));
-        assert!(!text.contains("keyed-server") && !text.contains(KEY_SECRET));
-    }
-
-    #[test]
     fn rulesync_restore_keeps_a_key_copy_the_person_changed() {
         let (f, before) = key_fixture();
         let claude = f.setup.home.join(".claude.json");
         let plan = f.setup.preview_share_using(fixture_skill_renderer).unwrap();
         // Share the safe server alone first to know the bytes without the copy.
         f.setup
-            .share_with_keys(&plan.token, KeyAnswer::No, fixture_skill_renderer)
+            .share_using(&plan.token, fixture_skill_renderer)
             .unwrap();
         let without_copy = fs::read(&claude).unwrap();
-        share_keys(&f, KeyAnswer::Yes);
+        historical_key(&f, false);
         let edited = fs::read_to_string(&claude)
             .unwrap()
             .replace("\"keyed-server\"", "\"keyed-server-edited\"");
@@ -5656,11 +5457,7 @@ mod tests {
     #[test]
     fn rulesync_interrupted_key_share_is_claimed_when_the_copy_landed() {
         let (f, before) = key_fixture();
-        share_keys(&f, KeyAnswer::Yes);
-        // A crash after the write and before the receipt was saved.
-        let mut manifest = f.setup.load().unwrap().unwrap();
-        manifest.keys.intents = std::mem::take(&mut manifest.keys.shares);
-        f.setup.save(&manifest).unwrap();
+        historical_key(&f, true);
         assert!(f
             .setup
             .status()
@@ -5677,31 +5474,10 @@ mod tests {
     }
 
     #[test]
-    fn rulesync_key_share_post_rename_error_retains_intent_then_claims_receipt() {
+    fn rulesync_key_share_post_rename_intent_becomes_a_receipt() {
         let (f, _) = key_fixture();
-        let mut root = FileRoot::open_home(&f.setup.home).unwrap();
-        root.inject_key_file_error_after_rename();
-        let mut manifest = f.setup.load().unwrap().unwrap();
-        let share = f
-            .setup
-            .plan_share(&root, &manifest, None, &fixture_skill_renderer)
-            .unwrap();
-        assert_eq!(share.keys.len(), 1);
-
-        let mut result = report("share key fixture");
-        let token = KeyPreview::remember(&f.setup, share.plan.token, share.key_digests);
-        let preview = KeyPreview::take(&f.setup, &token).unwrap();
-        f.setup
-            .apply_key_shares(&root, &mut manifest, share.keys, &preview, &mut result)
-            .unwrap();
-        assert!(
-            result
-                .blocked
-                .iter()
-                .any(|line| line.contains("injected post-rename error")),
-            "{result:?}"
-        );
-
+        historical_key(&f, true);
+        let root = FileRoot::open_home(&f.setup.home).unwrap();
         let mut manifest = f.setup.load().unwrap().unwrap();
         assert_eq!(manifest.keys.intents.len(), 1, "{manifest:?}");
         assert!(manifest.keys.shares.is_empty(), "{manifest:?}");
@@ -5719,17 +5495,7 @@ mod tests {
         let (f, _) = key_fixture();
         let claude = f.setup.home.join(".claude.json");
         let root = FileRoot::open_home(&f.setup.home).unwrap();
-        let mut manifest = f.setup.load().unwrap().unwrap();
-        let keys = f
-            .setup
-            .plan_share(&root, &manifest, None, &fixture_skill_renderer)
-            .unwrap()
-            .keys;
-        assert_eq!(keys.len(), 1);
-        // A crash after the intent was saved and before the write; then the
-        // person added their own server with that name.
-        manifest.keys.intents = keys;
-        f.setup.save(&manifest).unwrap();
+        historical_key(&f, true);
         let own = "{ \"mcpServers\": {\"keyed\":{\"command\":\"my-own\"}} }\n";
         fs::write(&claude, own).unwrap();
 
@@ -5767,7 +5533,11 @@ mod tests {
         );
         let before = tree(&home);
         adopt(&f);
-        let shared = share_keys(&f, KeyAnswer::No);
+        let plan = f.setup.preview_share_using(fixture_skill_renderer).unwrap();
+        let shared = f
+            .setup
+            .share_using(&plan.token, fixture_skill_renderer)
+            .unwrap();
         assert!(shared.blocked.is_empty(), "{shared:?}");
         let text = fs::read_to_string(&claude).unwrap();
         assert!(

@@ -288,6 +288,9 @@ function EnabledRulesSetupSettings({ status, onSkills, menuSlot, onOpenPageId, o
           return menuSlot ? createPortal(more, menuSlot) : more;
         })()}
       </div>
+      {rulesPage && status.mcp_key_notices?.map((notice, index) => (
+        <p className="rules-setup-status" key={index}>{notice}</p>
+      ))}
       {showTools && <div className="rules-setup-tools-detail">
         <RulesToolsHeader delivers setupOnly quiet onSkills={onSkills} reviewCount={pill} onReview={openReview} opensSkills={onlySkills} />
         {lastCheck && <p className="rules-setup-status">{t("rulesSetup.lastCheck", { date: new Intl.DateTimeFormat(i18n.resolvedLanguage, {

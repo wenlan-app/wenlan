@@ -1086,13 +1086,13 @@ fn personal_rule_plan_removes_a_previously_shared_donor_addition() {
     accept_local_rule_additions(&fixture, addition);
     let preview = fixture
         .setup
-        .build_share_preview(Some(&[]), false, fixture_skill_renderer)
+        .build_share_preview(Some(&[]), fixture_skill_renderer)
         .unwrap();
     fixture
         .setup
         .apply_share(
             &preview.token,
-            super::super::share::KeyAnswer::No,
+            true,
             Some(&[]),
             &crate::skill_grow::tfl(&[]),
             true,
@@ -1118,13 +1118,13 @@ fn personal_rule_plan_removes_a_previously_shared_donor_addition() {
 fn share_fixture_rules(fixture: &Fixture) {
     let preview = fixture
         .setup
-        .build_share_preview(Some(&[]), false, fixture_skill_renderer)
+        .build_share_preview(Some(&[]), fixture_skill_renderer)
         .unwrap();
     fixture
         .setup
         .apply_share(
             &preview.token,
-            super::super::share::KeyAnswer::No,
+            true,
             Some(&[]),
             &crate::skill_grow::tfl(&[]),
             true,
@@ -1821,7 +1821,7 @@ fn person_confirmed_rule_share_records_one_change_with_person_confirmer() {
     fixture.adopt_from_plan();
     let plan = fixture
         .setup
-        .build_share_preview(Some(&[]), false, fixture_skill_renderer)
+        .build_share_preview(Some(&[]), fixture_skill_renderer)
         .unwrap();
     assert!(plan.rules.iter().any(|rule| !rule.kept), "{plan:?}");
 
@@ -1829,7 +1829,7 @@ fn person_confirmed_rule_share_records_one_change_with_person_confirmer() {
         .setup
         .apply_share(
             &plan.token,
-            super::super::share::KeyAnswer::No,
+            true,
             Some(&[]),
             &crate::skill_grow::tfl(&[]),
             true,
