@@ -1530,6 +1530,13 @@ async fn orphan_links_bind_only_one_active_same_scope_target() {
         .await
         .unwrap();
     }
+    // A shadow cannot create a duplicate, make a unique link ambiguous,
+    // or turn a missing target into a link the repair writer could bind.
+    for title in ["Unique Topic", "Never Created Topic"] {
+        db.create_entity(title, "concept", Some("work"))
+            .await
+            .unwrap();
+    }
     let snapshot = db.open_isolated_lint_snapshot_for_test().await.unwrap();
 
     let resolutions = resolve_current(
@@ -1539,6 +1546,12 @@ async fn orphan_links_bind_only_one_active_same_scope_target() {
     )
     .await
     .unwrap();
+    assert!(!resolutions.iter().any(|resolution| matches!(
+        resolution,
+        DeterministicResolution::Review(review)
+            if review.check_id == DUPLICATE_TITLES
+                && review.affected_record.durable_id() == "target_unique"
+    )));
     assert!(resolutions.iter().any(|resolution| matches!(
         resolution,
         DeterministicResolution::Exact(exact)

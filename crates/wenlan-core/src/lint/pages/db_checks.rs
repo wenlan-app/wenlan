@@ -31,6 +31,7 @@ struct PageRow {
     title_key: String,
     effective_scope: Option<String>,
     status: String,
+    kind: String,
     creation_kind: String,
     review_status: String,
 }
@@ -202,14 +203,20 @@ fn assess_partitions(rows: &[PageRow]) -> Assessment {
 
 fn assess_duplicates(rows: &[PageRow]) -> Assessment {
     let mut counts = BTreeMap::<(Option<&str>, &str), u64>::new();
-    for row in rows.iter().filter(|row| row.status == "active") {
+    for row in rows
+        .iter()
+        .filter(|row| row.status == "active" && row.kind != "entity")
+    {
         *counts
             .entry((row.effective_scope.as_deref(), &row.title_key))
             .or_default() += 1;
     }
     let mut assessment = Assessment::default();
     let mut affected = 0_u64;
-    for row in rows.iter().filter(|row| row.status == "active") {
+    for row in rows
+        .iter()
+        .filter(|row| row.status == "active" && row.kind != "entity")
+    {
         let duplicate = counts
             .get(&(row.effective_scope.as_deref(), row.title_key.as_str()))
             .copied()
@@ -256,15 +263,15 @@ fn assess_review(rows: &[PageRow]) -> Assessment {
 async fn load_rows(context: &LintContext<'_, '_>) -> Result<Vec<PageRow>, ()> {
     let (sql, params) = match context.scope().filter() {
         ScopeFilter::Global => (
-            "SELECT LOWER(title), space, status, creation_kind, review_status FROM pages ORDER BY id",
+            "SELECT LOWER(title), space, status, COALESCE(kind, 'concept'), creation_kind, review_status FROM pages ORDER BY id",
             libsql::params::Params::None,
         ),
         ScopeFilter::Registered(workspace) => (
-            "SELECT LOWER(title), space, status, creation_kind, review_status FROM pages WHERE space = ?1 ORDER BY id",
+            "SELECT LOWER(title), space, status, COALESCE(kind, 'concept'), creation_kind, review_status FROM pages WHERE space = ?1 ORDER BY id",
             libsql::params::Params::Positional(vec![libsql::Value::Text(workspace.clone())]),
         ),
         ScopeFilter::Uncategorized => (
-            "SELECT LOWER(title), space, status, creation_kind, review_status FROM pages WHERE space = '00000000-0000-4000-8000-000000000001' ORDER BY id",
+            "SELECT LOWER(title), space, status, COALESCE(kind, 'concept'), creation_kind, review_status FROM pages WHERE space = '00000000-0000-4000-8000-000000000001' ORDER BY id",
             libsql::params::Params::None,
         ),
     };
@@ -279,8 +286,9 @@ async fn load_rows(context: &LintContext<'_, '_>) -> Result<Vec<PageRow>, ()> {
             title_key: row.get(0).map_err(|_| ())?,
             effective_scope: row.get(1).map_err(|_| ())?,
             status: row.get(2).map_err(|_| ())?,
-            creation_kind: row.get(3).map_err(|_| ())?,
-            review_status: row.get(4).map_err(|_| ())?,
+            kind: row.get(3).map_err(|_| ())?,
+            creation_kind: row.get(4).map_err(|_| ())?,
+            review_status: row.get(5).map_err(|_| ())?,
         });
     }
     Ok(rows)
