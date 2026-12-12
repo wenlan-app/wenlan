@@ -1073,11 +1073,12 @@ async fn page_rule_lines(
 }
 
 /// The Space lines kept off the tools, read once for a pass over Spaces
-/// (reading them loads the whole tool setup). `None` while sync is off. Read
-/// after the Space lines, as a Space accepted mid-pass records its hold before
-/// its page is published.
-async fn held_lines() -> Result<Option<BTreeSet<(String, String)>>, ServerError> {
-    if wenlan_core::rulesync_personal::enabled() {
+/// (reading them loads the whole tool setup). `None` when sync is off both
+/// before (`was_on`) and after the Space lines were read. Read after the Space
+/// lines, as a Space accepted mid-pass records its hold before its page is
+/// published; a pass that started with sync on still filters if it goes off.
+async fn held_lines(was_on: bool) -> Result<Option<BTreeSet<(String, String)>>, ServerError> {
+    if was_on || wenlan_core::rulesync_personal::enabled() {
         Ok(Some(
             crate::rulesync_routes::personal_rules::applied::held_back_lines().await?,
         ))
@@ -1091,8 +1092,9 @@ async fn read_rules_for_space(
     own: &OwnRulePages,
     space: &wenlan_types::Space,
 ) -> Result<SpaceRulesResponse, ServerError> {
+    let was_on = wenlan_core::rulesync_personal::enabled();
     let response = read_personal_rules_for_space(db, own, space).await?;
-    let held = held_lines().await?;
+    let held = held_lines(was_on).await?;
     finish_space_rules(db, space, response, held.as_ref()).await
 }
 
@@ -1102,6 +1104,7 @@ async fn read_rules_for_spaces(
     own: &OwnRulePages,
     spaces: &[wenlan_types::Space],
 ) -> Result<Vec<SpaceRulesResponse>, ServerError> {
+    let was_on = wenlan_core::rulesync_personal::enabled();
     let mut responses = Vec::with_capacity(spaces.len());
     for space in spaces {
         responses.push(read_personal_rules_for_space(db, own, space).await?);
@@ -1109,7 +1112,7 @@ async fn read_rules_for_spaces(
     if spaces.is_empty() {
         return Ok(responses);
     }
-    let held = held_lines().await?;
+    let held = held_lines(was_on).await?;
     let mut finished = Vec::with_capacity(spaces.len());
     for (space, response) in spaces.iter().zip(responses) {
         finished.push(finish_space_rules(db, space, response, held.as_ref()).await?);
