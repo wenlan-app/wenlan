@@ -1293,6 +1293,7 @@ export interface RulesSetupStatus {
   review_tools: Record<string, RulesSetupTool>;
   last_checked_at?: number;
   tools?: RulesToolStatus[];
+  mcp_key_notices?: string[];
   rule_import_finished?: boolean;
   /** Whole-setup states, such as saved rules that can't be read. */
   notice_codes?: RulesSetupNotice[];
@@ -3789,6 +3790,8 @@ export interface Page {
    */
   refresh_blocked_reason?: string | null;
   selection_impacts?: { reason: "selection_removed" | "disconnected" | "unknown"; titles: string[]; unavailable: boolean }[];
+  /** Readable historical memories on a detail read. Never page inputs. */
+  detached_memory_ids?: string[];
   user_edited?: boolean;
   /** Who wrote the page's last version (`page_history.edited_by`), such as
    *  `shared_person:<member>` for another member of a shared Space. */
@@ -4155,6 +4158,8 @@ export type ConceptSource = PageSource;
 export interface PageSourceWithMemory {
   source: PageSource;
   memory: MemoryItem | null;
+  replacement?: { source_id: string; title: string } | null;
+  reference?: { title: string } | null;
 }
 
 /** @deprecated Use {@link PageSourceWithMemory} instead. Kept for gradual migration. */

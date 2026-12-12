@@ -2105,8 +2105,7 @@ impl PersonalMaster {
 
     /// Authored text, then the generated sections: pointers, then the page
     /// rules under "My rules" (UX-SKILL-31; the older "How I work" heading is
-    /// only ever read, never written), the part of rules for one project, the
-    /// pointer to remembered facts (UX-MEM-8) and the team part.
+    /// only ever read, never written), the pointer to remembered facts (UX-MEM-8) and the team part.
     pub fn base_rule_text(&self, target: &str, generated: &[String], home: &Path) -> String {
         self.with_generated(target, &self.authored_rule_text(target), generated, home)
     }
@@ -2122,7 +2121,7 @@ impl PersonalMaster {
         home: &Path,
     ) -> String {
         let generated_all = generated;
-        let (generated, space_part) = crate::skill_grow::split_space_part(generated);
+        let generated = crate::skill_grow::generated_rule_lines(generated);
         let mut base = with_read_when_needed_pointers(
             authored.to_owned(),
             &self.read_when_needed,
@@ -2137,9 +2136,6 @@ impl PersonalMaster {
                 addition.push('\n');
             }
             base = join_text(&base, &addition);
-        }
-        if let Some(part) = space_part {
-            base = join_text(&base, &format!("\n{part}"));
         }
         // Where remembered facts are (UX-MEM-8): one line, no fact.
         if let Some(pointer) = crate::skill_grow::memory_pointer(generated_all) {
@@ -2841,7 +2837,7 @@ mod tests {
         let overlay = master.authored_overlay("codexcli", &base, &live).unwrap();
         assert_eq!(overlay, "Codex rule.\nAdded by hand.\n");
         // A checkout's own file leaves it to the home file, as the team part.
-        let (lines, _) = crate::skill_grow::split_space_part(&generated);
+        let lines = crate::skill_grow::generated_rule_lines(&generated);
         assert_eq!(lines, vec!["Prefer tests.".to_owned()]);
     }
 
@@ -2861,7 +2857,6 @@ mod tests {
         let generated = [
             crate::skill_grow::team_part_entry(&part),
             "Prefer tests.".to_owned(),
-            crate::skill_grow::space_part_entry("## Rules for one project\n\nProject A:\n- A.\n"),
         ];
         let base = master.base_rule_text("codexcli", &generated, home);
         assert!(
@@ -2870,7 +2865,6 @@ mod tests {
         );
         assert!(base.ends_with(&part), "{base}");
         assert!(base.contains(TEAM_RULES_LAYERING), "{base}");
-        assert!(base.find("## My rules") < base.find("## Rules for one project"));
         assert!(!base.contains("wenlan-team-part"), "{base}");
         assert_eq!(base.matches("Write the test first.").count(), 1, "{base}");
 

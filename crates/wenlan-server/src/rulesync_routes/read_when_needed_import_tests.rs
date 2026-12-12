@@ -300,16 +300,10 @@ fn ux_skill_29_an_imported_rule_edited_outside_wenlan_waits_on_a_card() {
     );
 }
 
-/// Bring in syncs in the same request (UX-SKILL-38). The tool files it
-/// writes carry the brought-in rule's pointer once and the part of rules for
-/// one project once; when that sync fails, the next one catches up with no
-/// card.
+/// Bring in syncs the pointer once; if that sync fails, the next one catches up without a card.
 #[test]
-fn ux_skill_29_bring_in_then_sync_keeps_the_pointer_and_the_space_part() {
-    const RULE: &str = "Run the release checklist before tagging a version.";
-    let generated = [wenlan_core::skill_grow::space_part_entry(&format!(
-        "## Rules for one project\n\nProject Origin:\n- {RULE}\n"
-    ))];
+fn ux_skill_29_bring_in_then_sync_keeps_the_pointer() {
+    let generated: [String; 0] = [];
     for sync_fails in [false, true] {
         let f = pointing_fixture(&lines(&[PR_POINTER]), "", &[PR_PROOF]);
         let plan = preview(&f);
@@ -349,7 +343,6 @@ fn ux_skill_29_bring_in_then_sync_keeps_the_pointer_and_the_space_part() {
             assert_eq!(text.matches(&pointer).count(), 1, "{tool}: {text}");
             assert!(!text.contains(PR_POINTER), "{tool}: {text}");
         }
-        assert_eq!(f.text(CODEX).matches(RULE).count(), 1, "{}", f.text(CODEX));
         assert_eq!(
             f.text(".wenlan/rules/pr-proof.md"),
             read_when_needed_file("Show the test output.\n")

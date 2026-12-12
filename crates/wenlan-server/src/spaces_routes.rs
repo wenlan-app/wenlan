@@ -483,7 +483,9 @@ async fn host_sync(
             crate::rulesync_routes::reopen_edits_after_old_host_refusal(proposal_ids)
                 .map_err(|error| ServerError::Internal(error.to_string()))
         },
-        || crate::skill_grow::sync_rules_files_quietly(db, page_root),
+        || async {
+            crate::skill_grow::sync_rules_files_quietly(db, page_root).await;
+        },
     )
     .await?;
     Ok(Json(counts?))

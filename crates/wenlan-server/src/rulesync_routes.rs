@@ -410,13 +410,8 @@ async fn share_preview(
             wenlan_core::rulesync_personal::SYNC_OFF.into(),
         ));
     }
-    let key_consent = !ai_caller(&headers);
     tokio::task::spawn_blocking(move || {
-        Setup::system_ready()?.preview_share(
-            &request.home,
-            request.keep_rule.as_deref(),
-            key_consent,
-        )
+        Setup::system_ready()?.preview_share(&request.home, request.keep_rule.as_deref())
     })
     .await
     .map_err(|error| ServerError::Internal(error.to_string()))?
@@ -428,7 +423,7 @@ fn validate_confirmed_share(request: &AdoptRequest, plan: &SharingPlan) -> Resul
     ensure!(
         !plan.plan_id.is_empty()
             && request.confirmed_plan_id.as_deref() == Some(plan.plan_id.as_str())
-            && key_shares::plan_token(&request.token) == key_shares::plan_token(&plan.token),
+            && request.token == plan.token,
         "The setup changed after the preview. Run `wenlan rules share --dry-run` again and show the person the new list."
     );
     Ok(())
@@ -856,6 +851,7 @@ async fn execute(
             .await?
             .has_candidates();
     let auto_share_after = matches!(operation, Operation::Sync | Operation::Adopt(_));
+    let sync_checkouts = matches!(operation, Operation::Sync) && has_db;
     let result = tokio::task::spawn_blocking(move || {
         let setup = if matches!(operation, Operation::Restore(_)) {
             Setup::system()?
@@ -896,15 +892,10 @@ async fn execute(
                         .home
                         .as_deref()
                         .context("A confirmed share needs the tool home")?;
-                    let plan = setup.preview_share(home, request.keep_rule.as_deref(), false)?;
+                    let plan = setup.preview_share(home, request.keep_rule.as_deref())?;
                     validate_confirmed_share(approval, &plan)?;
                 }
-                setup.share(
-                    &request,
-                    share::KeyAnswer::of(ai_caller, approval),
-                    &generated,
-                    !ai_caller,
-                )
+                setup.share(&request, &generated, !ai_caller)
             }
             Operation::Restore(options) => setup.restore_with_options(options),
             Operation::Sync => {
@@ -947,7 +938,23 @@ async fn execute(
     })
     .await
     .map_err(|error| ServerError::Internal(error.to_string()))?;
-    result.map(Json).map_err(personal_rules::server_error)
+    let mut result = result.map_err(personal_rules::server_error)?;
+    drop(page_serial);
+    if sync_checkouts {
+        let (db, page_root) = {
+            let state = state.read().await;
+            (
+                state.db.clone().ok_or(ServerError::DbNotInitialized)?,
+                state.lint_config.page_root().map(|path| path.to_path_buf()),
+            )
+        };
+        if let crate::skill_grow::ToolFiles::NotUpdated(reason) =
+            crate::skill_grow::sync_rules_files_reporting(&db, page_root.as_deref()).await
+        {
+            result.block(Code::CheckoutNeedsReview, reason);
+        }
+    }
+    Ok(Json(result))
 }
 
 /// What a sync does with a tool's copy whose whole folder is gone.
@@ -1139,8 +1146,6 @@ pub(crate) struct DeliveryStatus {
     pub path: PathBuf,
     pub at: Option<i64>,
     pub blocked: Option<&'static str>,
-    /// Rules for one project in the file as Wenlan last wrote it.
-    pub space_rules: usize,
 }
 
 pub(crate) fn delivery_status() -> BTreeMap<String, DeliveryStatus> {
@@ -1270,6 +1275,52 @@ impl BroughtInRuleNotes {
     }
 }
 
+/// Old sync wrote this section even without the legacy block markers. Strip
+/// only its project groups, before Bring in can share them as authored rules.
+fn strip_old_project_section(text: &mut String) {
+    use wenlan_core::skill_grow::{lines_outside_code_fences, TOOL_RULES_END, TOOL_RULES_START};
+    let mut marked = false;
+    let mut remove = Vec::new();
+    for (range, line) in lines_outside_code_fences(text) {
+        match line {
+            TOOL_RULES_START => marked = true,
+            TOOL_RULES_END => marked = false,
+            "## Rules for one project" => {
+                let mut lines = text[range.start..].split_inclusive('\n');
+                let mut offset = range.start + lines.next().unwrap().len();
+                let mut end = range.start;
+                let mut group = false;
+                let mut generated = marked;
+                for raw in lines {
+                    offset += raw.len();
+                    let line = raw.trim_end_matches(['\r', '\n']);
+                    if line.is_empty() {
+                        group = false;
+                    } else if line.starts_with(crate::skill_grow::OLD_PROJECT_INTRO) {
+                        generated = true;
+                    } else if generated && line.starts_with("Project ") && line.ends_with(':') {
+                        group = true;
+                    } else if group
+                        && (line.starts_with("- ")
+                            || line.ends_with(crate::skill_grow::OLD_PROJECT_MORE))
+                    {
+                        end = offset;
+                    } else {
+                        break;
+                    }
+                }
+                if end > range.start {
+                    remove.push(range.start..end);
+                }
+            }
+            _ => {}
+        }
+    }
+    for range in remove.into_iter().rev() {
+        text.replace_range(range, "");
+    }
+}
+
 /// Portable lines in a tool's own overlay are shared on Bring in. The
 /// classifier keeps imports, credentials, tool references and Markdown
 /// structures local; an explicit Keep only answer also stays local.
@@ -1307,6 +1358,7 @@ fn apply_brought_in_rule_defaults(
                             safe.push_str(line);
                         }
                     }
+                    strip_old_project_section(&mut safe);
                     imported_shared = Some(safe);
                     continue;
                 }
@@ -2016,7 +2068,9 @@ impl Setup {
                 })
                 .map(|review| scope_card(&manifest, &self.home, review)),
         );
-        let settings = self.personal_setting_proposals(&root, &manifest)?;
+        let view = personal_settings::View::read(&self.home, &root, &manifest)?;
+        status.mcp_key_notices = view.key_notices(&manifest);
+        let settings = self.personal_setting_proposals(&view, &manifest)?;
         status.in_sync &= settings.is_empty();
         // A settings file whose change waits for the person's answer needs
         // that answer, not a sync; any other settings file still counts.
@@ -2071,12 +2125,17 @@ impl Setup {
                     None => (),
                 },
                 Kind::Skill | Kind::RegistrySkill { .. } => {
-                    if let Some(package) = path.ancestors().find(|ancestor| {
-                        target
-                            .skill_roots()
-                            .any(|root| ancestor.parent() == Some(Path::new(root)))
-                    }) {
-                        skills.entry(target.agent).or_default().insert(package);
+                    // Only an installed entry file counts. Keeping its path relative to
+                    // the skill root counts the same name in both Codex roots once.
+                    if let Some(entry) = target
+                        .skill_roots()
+                        .find_map(|base| path.strip_prefix(base).ok())
+                        .filter(|entry| {
+                            entry.components().count() == 2 && entry.ends_with("SKILL.md")
+                        })
+                        .filter(|_| matches!(root.file_stamp(path), Ok(Some(_))))
+                    {
+                        skills.entry(target.agent).or_default().insert(entry);
                     }
                 }
                 Kind::Settings => {
@@ -2242,9 +2301,7 @@ impl Setup {
         root: &FileRoot,
         share: &key_shares::KeyShare,
     ) -> Result<bool> {
-        use wenlan_core::rulesync_settings::personal::{
-            mcp_refusal, same_key_server, Catalog, Refusal,
-        };
+        use wenlan_core::rulesync_settings::personal::{same_key_server, Catalog};
 
         let catalog = Catalog::read(&self.home)?;
         let Some(from) = catalog
@@ -2270,11 +2327,7 @@ impl Setup {
         let Ok(destination_file) = personal_settings::read(&self.home, root, to) else {
             return Ok(false);
         };
-        let Some(source) = source_file
-            .doc
-            .entry(&share.source_key)
-            .filter(|entry| mcp_refusal(from.tool, entry) == Some(Refusal::MayHoldKey))
-        else {
+        let Some(source) = source_file.doc.entry(&share.source_key) else {
             return Ok(false);
         };
         let Some(destination) = destination_file.doc.entry(&share.key) else {
@@ -2297,7 +2350,6 @@ impl Setup {
                         path: self.home.join(path),
                         at: None,
                         blocked: Some("symlink_requires_adoption"),
-                        space_rules: 0,
                     },
                 );
             }
@@ -2324,14 +2376,6 @@ impl Setup {
                     path: self.home.join(path),
                     at,
                     blocked,
-                    space_rules: match &delivery.delivered {
-                        Snapshot::File { bytes, .. } => {
-                            wenlan_core::skill_grow::space_rules_written(&String::from_utf8_lossy(
-                                bytes,
-                            ))
-                        }
-                        _ => 0,
-                    },
                 },
             );
         }
@@ -3877,6 +3921,12 @@ impl Setup {
         } else {
             discover_adoption(&self.home)?
         };
+        // The raw undo baseline and the sharing classifier must both see
+        // authored lines only, before either can save the old project rules.
+        strip_old_project_section(&mut adoption.shared);
+        for overlay in adoption.overlays.values_mut() {
+            strip_old_project_section(overlay);
+        }
         personal_settings::prepare_adoption(&self.home, &mut adoption, manifest)?;
         Ok(adoption)
     }
@@ -4113,9 +4163,8 @@ impl Setup {
     }
 
     /// The adopted files hold the person's own text as previewed. Sync them
-    /// in the same request so they also carry what Wenlan generates (the
-    /// part of rules for one project), not only from the next background
-    /// check. With no library there is nothing to add.
+    /// in the same request so they also carry the current generated rules.
+    /// With no library there is nothing to add.
     fn adopt_then_sync(
         &self,
         has_library: bool,
@@ -4186,8 +4235,11 @@ impl Setup {
         // lines, as it was when kept and as it is now; it is written once,
         // after them.
         if let Some(own) = adoption.overlays.get_mut(tool) {
-            master.overlays.insert(tool.to_owned(), own.clone());
             let written_before = manifest.kept_written_parts.get(tool).map(String::as_str);
+            if written_before.is_none() {
+                strip_old_project_section(own);
+            }
+            master.overlays.insert(tool.to_owned(), own.clone());
             master
                 .settle_written_part(tool, &generated, written_before, &self.home)
                 .map_err(|error| anyhow!("{}: {error}", path.display()))?;
@@ -4245,8 +4297,9 @@ impl Setup {
             None => master.clone(),
         };
         for tool in tools {
-            view.overlays
-                .insert(tool.clone(), master.overlays[&tool].clone());
+            let mut own = master.overlays[&tool].clone();
+            strip_old_project_section(&mut own);
+            view.overlays.insert(tool.clone(), own);
             view.settle_written_part(&tool, generated, None, &self.home)
                 .map_err(|error| {
                     let file = personal_target(&tool)
@@ -7727,8 +7780,9 @@ impl Setup {
                 PullbackAction::Dismiss => PullbackAction::Revert,
                 action => action,
             };
+            let view = personal_settings::View::read(&self.home, &root, &manifest)?;
             let card = self
-                .personal_setting_proposals(&root, &manifest)?
+                .personal_setting_proposals(&view, &manifest)?
                 .into_iter()
                 .find(|card| card.id == request.id)
                 .with_context(|| {
@@ -10963,6 +11017,48 @@ mod tests {
             assert!(count > 0);
             assert_eq!(row.counts.rules, count);
         }
+    }
+
+    #[test]
+    fn status_counts_only_live_codex_skill_packages_once() {
+        let f = Fixture::new();
+        let first = ".agents/skills/shared/SKILL.md";
+        let second = ".codex/skills/shared/SKILL.md";
+        for path in [first, second] {
+            f.write(path, "---\nname: shared\ndescription: Test.\n---\nBody.\n");
+        }
+        f.write(".codex/skills/shared/asset.txt", "An auxiliary file.");
+        f.write(
+            ".codex/skills/gone/SKILL.md",
+            "---\nname: gone\ndescription: Test.\n---\nBody.\n",
+        );
+        f.adopt_from_plan();
+        let manifest = f.setup.load().unwrap().unwrap();
+        for path in [first, second] {
+            assert!(manifest.delivered.contains_key(Path::new(path)), "{path}");
+        }
+        let count = || {
+            f.setup
+                .status()
+                .unwrap()
+                .tools
+                .iter()
+                .find(|row| row.tool.id == "codex")
+                .unwrap()
+                .counts
+                .skills
+        };
+        assert_eq!(count(), 2, "two distinct skills across both roots");
+        let package = f.setup.home.join(".codex/skills/gone");
+        let parked = f.setup.home.join("parked");
+        fs::rename(&package, &parked).unwrap();
+        assert_eq!(count(), 1, "a stale receipt is not a delivery");
+        fs::remove_file(f.setup.home.join(first)).unwrap();
+        assert_eq!(count(), 1, "the second copy is still installed");
+        fs::remove_file(f.setup.home.join(second)).unwrap();
+        assert_eq!(count(), 0, "an asset alone is not a skill");
+        fs::rename(parked, package).unwrap();
+        assert_eq!(count(), 1, "putting the package back restores the count");
     }
 
     #[derive(serde::Deserialize)]
@@ -15952,7 +16048,7 @@ mod tests {
 
         let plan = f.setup.preview_share_using(fixture_skill_renderer).unwrap();
         f.setup
-            .share_with_keys(&plan.token, share::KeyAnswer::No, fixture_skill_renderer)
+            .share_using(&plan.token, fixture_skill_renderer)
             .unwrap();
         f.write(
             ".codex/config.toml",
@@ -20677,7 +20773,6 @@ mod tests {
                     confirmed_plan_id: None,
                     token: String::new(),
                     home: Some(other),
-                    include_keys: false,
                 },
                 &crate::skill_grow::ToolFileLines::nothing_generated(),
             )
@@ -22155,7 +22250,6 @@ mod tests {
             token: plan.token.clone(),
             home: Some(home.clone()),
             confirmed_plan_id: Some(plan.plan_id.clone()),
-            include_keys: false,
         };
         validate_confirmed_adoption(&request, &plan).unwrap();
         let report = f
@@ -22202,7 +22296,6 @@ mod tests {
             token: plan.token.clone(),
             home: Some(home.clone()),
             confirmed_plan_id: None,
-            include_keys: false,
         };
         assert!(validate_confirmed_adoption(&request, &plan).is_err());
         request.confirmed_plan_id = Some("wrong".into());

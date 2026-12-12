@@ -1120,6 +1120,27 @@ impl WenlanClient {
         self.get_json("/api/knowledge/path", true).await
     }
 
+    /// Only the daemon knows which live page files a Space-scoped reader can use.
+    pub async fn page_files_in_scope(&self) -> Result<std::collections::HashMap<String, String>> {
+        let mut files = std::collections::HashMap::new();
+        let mut offset = 0;
+        loop {
+            let inventory: wenlan_types::responses::PageInventoryResponse = self
+                .get_json(&format!("/api/pages?limit=200&offset={offset}"), true)
+                .await?;
+            let count = inventory.pages.len();
+            for entry in inventory.pages {
+                if let Some(path) = entry.storage_path {
+                    files.insert(path, entry.page.id);
+                }
+            }
+            if count < 200 {
+                return Ok(files);
+            }
+            offset += count;
+        }
+    }
+
     /// GET /api/pages/{id} — one page with its live-file metadata.
     pub async fn read_page(&self, id: &str) -> Result<PageReadResponse> {
         self.announce_session().await;
@@ -1948,7 +1969,12 @@ impl WenlanClient {
 
     /// GET /api/pages/{id}/sources — the memories a page was written from.
     pub async fn get_page_sources(&self, id: &str) -> Result<Vec<PageSourceWithMemory>> {
-        self.get_json(&format!("/api/pages/{}/sources", id), true)
+        let links = if self.is_local() && !self.is_space_scoped() {
+            "?links=true"
+        } else {
+            ""
+        };
+        self.get_json(&format!("/api/pages/{id}/sources{links}"), true)
             .await
     }
 

@@ -6744,13 +6744,26 @@ impl WenlanMcpServer {
         Ok(CallToolResult::success(vec![ContentBlock::text(text)]))
     }
 
+    fn page_sources_path(&self, page_id: &str) -> String {
+        let links = if self.transport == TransportMode::Stdio
+            && !self.tool_profile.projects_query_output()
+            && !crate::lock_state::is_locked()
+            && self.agent_identity.team_member().is_none()
+        {
+            "?links=true"
+        } else {
+            ""
+        };
+        format!("/api/pages/{page_id}/sources{links}")
+    }
+
     pub async fn get_page_sources_impl(&self, page_id: &str) -> Result<CallToolResult, McpError> {
         if !is_opaque_page_id(page_id) {
             return Ok(CallToolResult::error(vec![ContentBlock::text(
                 "Invalid page id. Use the page's opaque identifier, not a URL or file path.",
             )]));
         }
-        let path = format!("/api/pages/{}/sources", page_id);
+        let path = self.page_sources_path(page_id);
         // Daemon returns Vec<PageSourceWithMemory> directly (no envelope key).
         let resp: Vec<PageSourceWithMemory> = try_call!(self.client.get(&path), "get_page_sources");
 
@@ -6792,15 +6805,19 @@ impl WenlanMcpServer {
                 try_call!(client.get(&format!("/api/pages/{page_id}")), "read_page");
             return query_success(HostedPageRead::from(page));
         }
-        let page: wenlan_types::responses::PageReadResponse =
+        let mut page: wenlan_types::responses::PageReadResponse =
             try_call!(client.get(&format!("/api/pages/{page_id}")), "read_page");
         // Only the note read itself is listed on the session card; the
         // sources fetch rides on the same client without adding an entry.
-        let sources: Vec<PageSourceWithMemory> = try_call!(
-            client.get(&format!("/api/pages/{page_id}/sources")),
-            "read_page"
-        );
-        let visible = visible_page_sources_for_standard(&sources, crate::lock_state::is_locked());
+        let sources: Vec<PageSourceWithMemory> =
+            try_call!(client.get(&self.page_sources_path(page_id)), "read_page");
+        let locked = crate::lock_state::is_locked();
+        let visible = visible_page_sources_for_standard(&sources, locked);
+        if locked {
+            page.page
+                .page
+                .retain_readable_source_refs(&sources, &page.page.detached_memory_ids);
+        }
         let review_required = page.page.page.review_required;
         let source_count = page.page.page.source_memory_ids.len();
         let mut page_value = serde_json::to_value(&page.page).map_err(|error| {
@@ -15155,16 +15172,30 @@ mod tests {
         use wiremock::{Mock, MockServer, ResponseTemplate};
 
         let mock = MockServer::start().await;
+        let mut page = page_wire_json("page_open", 7, false);
+        page["source_memory_ids"] = serde_json::json!(["mem_hidden", "mem_available"]);
+        page["citations"] = serde_json::json!([
+            {"occurrence":1,"marker":1,"source_kind":"memory","locator":"mem_hidden","status":"verified","score":1.0},
+            {"occurrence":2,"marker":2,"source_kind":"memory","locator":"mem_available","status":"verified","score":1.0},
+            {"occurrence":3,"marker":3,"source_kind":"memory","locator":"mem_detached","status":"unevaluated","score":0.0,"historical":true},
+            {"occurrence":4,"marker":4,"source_kind":"memory","locator":"mem_old_local","status":"unevaluated","score":0.0,"historical":true}
+        ]);
+        page["detached_memory_ids"] = serde_json::json!(["mem_old_local"]);
+        page["changelog"] = serde_json::json!(r#"[{"incoming_source_ids":["mem_hidden"]}]"#);
+        let mut links = page_sources_fixture();
+        for link in &mut links {
+            link.source.page_id = "page_open".into();
+        }
         Mock::given(method("GET"))
             .and(path("/api/pages/page_open"))
             .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
-                "page": page_wire_json("page_open", 7, false)
+                "page": page
             })))
             .mount(&mock)
             .await;
         Mock::given(method("GET"))
             .and(path("/api/pages/page_open/sources"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!([])))
+            .respond_with(ResponseTemplate::new(200).set_body_json(links))
             .mount(&mock)
             .await;
         let server = WenlanMcpServer::new(
@@ -15178,6 +15209,27 @@ mod tests {
         assert_eq!(value["page"]["review_required"], false);
         assert_eq!(value["page"]["version"], 7);
         assert_eq!(value["page"]["source_count"], 2);
+        assert_eq!(value["page"]["citations"][0]["locator"], "mem_hidden");
+
+        let locked = crate::lock_state::with_session_pin(
+            Some("Project".into()),
+            server.read_page_impl("page_open"),
+        )
+        .await
+        .unwrap();
+        let reply = locked.structured_content.unwrap();
+        assert!(!reply.to_string().contains("mem_hidden"));
+        assert!(!reply.to_string().contains("mem_detached"));
+        assert_eq!(
+            reply["page"]["source_memory_ids"],
+            serde_json::json!(["mem_available"])
+        );
+        assert_eq!(reply["page"]["source_count"], 1);
+        assert_eq!(reply["page"]["citations"][0]["marker"], 2);
+        assert_eq!(reply["page"]["citations"][0]["occurrence"], 2);
+        assert_eq!(reply["page"]["citations"][1]["locator"], "mem_old_local");
+        assert_eq!(reply["page"]["citations"][1]["historical"], true);
+        assert_eq!(reply["page"]["citations"][1]["occurrence"], 4);
     }
 
     fn basis_ref_json(page_id: &str, state: &str, from: i64, to: i64) -> serde_json::Value {

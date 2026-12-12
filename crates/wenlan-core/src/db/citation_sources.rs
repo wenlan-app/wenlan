@@ -20,6 +20,8 @@ pub struct CitationSourceSnapshot {
 }
 
 pub struct CitationSource {
+    /// The saved title used for navigation. Never generate one from the body.
+    title: Option<String>,
     pub snapshot: CitationSourceSnapshot,
     pub source_kind: String,
     pub text: String,
@@ -55,28 +57,35 @@ pub(super) async fn read_on(
         ReadScope::Space(space) => ("space", space.as_str()),
         ReadScope::Uncategorized => ("unfiled", ""),
     };
+    // Observe the actual source read, including reads that do not load page prose.
+    #[cfg(any(test, feature = "test-query-observer"))]
+    super::citation_provenance::record_memory_lookup();
     // The scope is applied in SQL. The count also detects a split document or
     // ambiguous locator without returning any out-of-Space text to the caller.
-    let mut rows = conn
-        .query(
-            "WITH candidates AS (
+    let sql = format!(
+        "WITH candidates AS (
            SELECT DISTINCT source,source_id FROM memories
            WHERE (source_id=?1 OR (id=?1 AND source!='episode'))
              AND source!='episode' AND COALESCE(pending_revision,0)=0
-             AND source_id NOT IN (SELECT supersedes FROM memories WHERE supersedes IS NOT NULL
-                 AND pending_revision=0 AND source='memory' AND supersede_mode='hide')
+             AND NOT EXISTS (SELECT 1 FROM memories newer
+                 WHERE newer.supersedes=memories.source_id AND newer.pending_revision=0
+                   AND newer.source='memory' AND newer.supersede_mode='hide')
          ), all_chunks AS (
            SELECT m.* FROM memories m JOIN candidates c
              ON m.source=c.source AND m.source_id=c.source_id
-           WHERE COALESCE(m.pending_revision,0)=0
          )
          SELECT id,source,source_id,space,COALESCE(version,1),content_hash,
                 chunk_index,content,source_agent,last_modified,
                 (SELECT COUNT(*) FROM all_chunks),title
          FROM all_chunks
-         WHERE ?2='global' OR (?2='space' AND space=?3)
-            OR (?2='unfiled' AND (space IS NULL OR space=?4))
+         WHERE {live} AND (?2='global' OR (?2='space' AND space=?3)
+            OR (?2='unfiled' AND (space IS NULL OR space=?4)))
          ORDER BY source,source_id,chunk_index LIMIT 10001",
+        live = super::page_source_chunk_is_live("all_chunks"),
+    );
+    let mut rows = conn
+        .query(
+            &sql,
             libsql::params![locator, mode, space, UNFILED_SPACE_ID],
         )
         .await
@@ -186,6 +195,7 @@ pub(super) async fn read_on(
     };
     super::citation_provenance::stamp_snapshot_on(conn, &mut snapshot).await?;
     Ok(Some(CitationSource {
+        title: Some(first.title.clone()),
         source_kind: crate::citations::resolve_page_evidence_source_kind(
             &first.source,
             first.source_agent.as_deref(),
@@ -245,39 +255,206 @@ impl MemoryDB {
     ) -> Result<Vec<wenlan_types::MemoryItem>, WenlanError> {
         let conn = self.conn.lock().await;
         let mut items = Vec::new();
-        let columns =
-            Self::memory_item_columns("title", &super::superseder_archives(scope, "memories"));
         for locator in locators {
-            let Some(source) = read_on(&conn, locator, scope).await? else {
-                continue;
-            };
-            let snapshot = source.snapshot;
-            let sql = format!(
-                "SELECT {columns} FROM memories WHERE source=?1 AND source_id=?2
-                AND COALESCE(pending_revision,0)=0 AND (space IS ?3 OR (?3 IS NULL AND space=?4))
-                ORDER BY CASE WHEN id=?5 THEN 0 ELSE 1 END,chunk_index LIMIT 1"
-            );
-            let mut rows = conn
-                .query(
-                    &sql,
-                    libsql::params![
-                        snapshot.source,
-                        snapshot.source_id,
-                        snapshot.space,
-                        UNFILED_SPACE_ID,
-                        locator.as_str()
-                    ],
-                )
-                .await
-                .map_err(error)?;
-            if let Some(row) = rows.next().await.map_err(error)? {
-                let mut item = Self::memory_item_from_row(&row);
-                item.source_id = locator.clone();
+            if let Some(item) = metadata_on(&conn, locator, scope).await? {
                 items.push(item);
             }
         }
         Ok(items)
     }
+
+    /// A detached marker has no active edge. Only let a reader navigate to
+    /// an ordinary memory still visible in their scope. Indexed references
+    /// use their own lifecycle-aware resolver.
+    pub async fn detached_memory_ids(
+        &self,
+        page: &wenlan_types::Page,
+        scope: &ReadScope,
+    ) -> Result<Vec<String>, WenlanError> {
+        let mut detached: std::collections::BTreeSet<_> = page
+            .citations
+            .iter()
+            .filter(|c| c.historical && c.source_kind == "memory")
+            .map(|c| c.locator.as_str())
+            .collect();
+        if detached.is_empty() {
+            return Ok(Vec::new());
+        }
+        for edge in self.get_page_sources_scoped(&page.id, scope).await? {
+            detached.remove(edge.memory_source_id.as_str());
+        }
+        let conn = self.conn.lock().await;
+        let mut readable = Vec::new();
+        for id in detached {
+            if navigable_memory_on(&conn, id, scope).await?.is_some() {
+                readable.push(id.to_owned());
+            }
+        }
+        Ok(readable)
+    }
+
+    /// Preserve every original edge in order. A correction can lead a reader
+    /// to the newer memory, but it cannot retroactively support the page.
+    pub async fn enrich_page_sources(
+        &self,
+        page: &super::PageSourceSet,
+        links: bool,
+    ) -> Result<Vec<wenlan_types::PageSourceWithMemory>, WenlanError> {
+        let conn = self.conn.lock().await;
+        let mut result = Vec::with_capacity(page.sources.len());
+        for source in &page.sources {
+            let id = &source.memory_source_id;
+            let memory = metadata_on(&conn, id, &page.scope).await?;
+            // A link does not turn a memory from elsewhere into evidence.
+            // Indexed documents keep their own lifecycle resolver.
+            let reference = if links && memory.is_none() {
+                navigable_memory_on(&conn, id, &ReadScope::Global)
+                    .await?
+                    .filter(|item| !page.scope.matches(item.snapshot.space.as_deref()))
+                    .and_then(|item| item.title)
+                    .map(|title| wenlan_types::LinkedMemory {
+                        title: navigation_title(title, id),
+                    })
+            } else {
+                None
+            };
+            let replacement = if memory.is_none() && reference.is_none() {
+                let scope = if links {
+                    &ReadScope::Global
+                } else {
+                    &page.scope
+                };
+                replacement_on(&conn, id, scope).await?
+            } else {
+                None
+            };
+            result.push(wenlan_types::PageSourceWithMemory {
+                source: source.clone(),
+                memory,
+                reference,
+                replacement,
+            });
+        }
+        Ok(result)
+    }
+}
+
+// A navigation hint can be absent without preventing access to the
+// rest of the page. Propagate database errors, but never truncate a source.
+async fn navigable_memory_on(
+    conn: &libsql::Connection,
+    locator: &str,
+    scope: &ReadScope,
+) -> Result<Option<CitationSource>, WenlanError> {
+    match read_on(conn, locator, scope).await {
+        Ok(Some(source))
+            if source.snapshot.source == "memory"
+                && source.source_kind == "memory"
+                && source.snapshot.source_id == locator =>
+        {
+            Ok(Some(source))
+        }
+        Ok(_) | Err(WenlanError::Validation(_)) => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+fn navigation_title(title: String, id: &str) -> String {
+    if title.trim() == id
+        || title.contains("::/")
+        || title.contains("::\\")
+        || crate::refinery::looks_like_path(&title)
+    {
+        String::new()
+    } else {
+        title
+    }
+}
+
+async fn metadata_on(
+    conn: &libsql::Connection,
+    locator: &str,
+    scope: &ReadScope,
+) -> Result<Option<wenlan_types::MemoryItem>, WenlanError> {
+    let Some(source) = read_on(conn, locator, scope).await? else {
+        return Ok(None);
+    };
+    let snapshot = source.snapshot;
+    let columns =
+        MemoryDB::memory_item_columns("title", &super::superseder_archives(scope, "memories"));
+    // This is an aggregate, so checking just one chunk (or relying on an
+    // empty WHERE producing no row) would still hand out a partial source.
+    let sql = format!(
+        "SELECT {columns} FROM memories WHERE source=?1 AND source_id=?2
+         AND COALESCE(pending_revision,0)=0 AND (space IS ?3 OR (?3 IS NULL AND space=?4))
+         HAVING COUNT(*)=?5",
+    );
+    let mut rows = conn
+        .query(
+            &sql,
+            libsql::params![
+                snapshot.source,
+                snapshot.source_id,
+                snapshot.space,
+                UNFILED_SPACE_ID,
+                snapshot.chunk_count as i64
+            ],
+        )
+        .await
+        .map_err(error)?;
+    let Some(row) = rows.next().await.map_err(error)? else {
+        return Ok(None);
+    };
+    let mut item = MemoryDB::memory_item_from_row(&row);
+    item.source_id = locator.to_owned();
+    Ok(Some(item))
+}
+
+/// Only a unique, current, direct correction to an accessible original.
+/// Never substitute its text, follow ambiguous branches or surface a
+/// correction through an out-of-scope, held or forgotten original.
+async fn replacement_on(
+    conn: &libsql::Connection,
+    locator: &str,
+    scope: &ReadScope,
+) -> Result<Option<wenlan_types::SourceReplacement>, WenlanError> {
+    #[cfg(any(test, feature = "test-query-observer"))]
+    super::citation_provenance::record_memory_lookup();
+    let mut rows = conn
+        .query(
+            "SELECT DISTINCT newer.source_id, NULLIF(original.space, ?2)
+         FROM memories original JOIN memories newer ON newer.supersedes=original.source_id
+         WHERE original.source_id=?1 AND original.source='memory'
+           AND newer.source='memory' AND newer.pending_revision=0 AND newer.supersede_mode='hide'
+           AND NOT EXISTS (SELECT 1 FROM memories m WHERE m.source_id=?1
+             AND (m.source!='memory' OR m.pending_revision!=0 OR m.held_reason IS NOT NULL
+                  OR m.supersede_mode='evicted'))
+         LIMIT 2",
+            libsql::params![locator, UNFILED_SPACE_ID],
+        )
+        .await
+        .map_err(error)?;
+    let Some(row) = rows.next().await.map_err(error)? else {
+        return Ok(None);
+    };
+    let id: String = row.get(0).map_err(error)?;
+    let space: Option<String> = row.get(1).map_err(error)?;
+    if !scope.matches(space.as_deref()) || rows.next().await.map_err(error)?.is_some() {
+        return Ok(None);
+    }
+    drop(rows);
+    let next = match metadata_on(conn, &id, scope).await {
+        Ok(Some(item)) => item,
+        Ok(None) | Err(WenlanError::Validation(_)) => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    if next.is_archived || next.supersedes.as_deref() != Some(locator) {
+        return Ok(None);
+    }
+    Ok(Some(wenlan_types::SourceReplacement {
+        title: navigation_title(next.title, &id),
+        source_id: id,
+    }))
 }
 
 async fn read_page_on(
@@ -315,6 +492,7 @@ async fn read_page_on(
         ))?)
     );
     Ok(Some(CitationSource {
+        title: None,
         snapshot: CitationSourceSnapshot {
             locator: locator.into(),
             source: "page".into(),

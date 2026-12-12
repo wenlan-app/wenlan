@@ -2747,6 +2747,9 @@ async fn bind_page_link_repair_mints_the_links_edge() {
     )
     .await
     .unwrap();
+    db.create_entity("Unique Link Target", "concept", Some("work"))
+        .await
+        .unwrap();
     let runner = || LintRunner::new(LintClock::fixed(), CancellationToken::new());
     let general = runner()
         .run(

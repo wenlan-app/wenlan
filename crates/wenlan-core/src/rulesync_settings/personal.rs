@@ -782,39 +782,7 @@ impl Location {
         bytes == self.initial.as_bytes()
     }
 
-    /// Add a server that may hold a key, by its name only. The file gains
-    /// that one entry and nothing else changes.
-    pub fn insert_key(&self, bytes: &[u8], entry: &Entry) -> Result<Vec<u8>> {
-        ensure!(
-            entry.key.feature == Mcp && entry.key.member.is_none(),
-            "only a server can be shared this way"
-        );
-        let doc = self.document(Some(bytes))?;
-        ensure!(
-            !doc.has(&entry.key),
-            "a server with this name is already there"
-        );
-        let next = document::edit(
-            self.format,
-            bytes,
-            &doc.path_to(entry)?,
-            entry.value.clone(),
-        )?
-        .bytes;
-        let mut checked = self.document(Some(&next))?;
-        ensure!(
-            checked.entry(&entry.key) == Some(entry),
-            "the native settings entry did not round trip"
-        );
-        checked.entries.remove(&entry.key);
-        ensure!(
-            checked.entries == doc.entries,
-            "adding the server changed other settings"
-        );
-        Ok(next)
-    }
-
-    /// Take out a server `insert_key` added, with the separators it wrote.
+    /// Take out a server added by an earlier version, with its separators.
     /// Every other entry must stay as it was.
     pub fn remove_key(&self, bytes: &[u8], key: &Key) -> Result<Vec<u8>> {
         ensure!(
@@ -833,15 +801,6 @@ impl Location {
             "removing the server changed other settings"
         );
         Ok(next)
-    }
-
-    /// Whether adding `entry` and taking it out again gives back `bytes`
-    /// exactly, so a later restore can leave the file as it was found
-    /// without keeping a copy of it.
-    pub fn key_round_trip(&self, bytes: &[u8], entry: &Entry) -> bool {
-        self.insert_key(bytes, entry)
-            .and_then(|next| self.remove_key(&next, &entry.key))
-            .is_ok_and(|back| back == bytes)
     }
 
     /// A whole-file backup and exchange would also copy unrelated secrets.
@@ -1006,7 +965,10 @@ impl Document {
             .values()
             .flatten()
             .filter_map(move |(entry, _)| {
-                mcp_refusal(tool, entry).map(|refusal| (entry.mcp_name(tool), entry, refusal))
+                let refusal = mcp_refusal(tool, entry)?;
+                // A token prefix can follow a hyphen inside an otherwise plain name.
+                let name = entry.mcp_name(tool).filter(|name| !text_risky(tool, name));
+                Some((name, entry, refusal))
             })
     }
 
@@ -2466,9 +2428,8 @@ fn literal_key(tool: &str, value: &Value) -> bool {
 
 fn literal_field(tool: &str, name: &str, value: &Value) -> bool {
     match name.to_ascii_lowercase().replace(['-', '_'], "").as_str() {
-        "env" | "environment" | "headers" | "httpheaders" | "envhttpheaders" => {
-            !safe_field(tool, name, value)
-        }
+        "env" | "environment" | "headers" | "httpheaders" | "envhttpheaders" | "envvars"
+        | "bearertokenenvvar" => !safe_field(tool, name, value),
         "oauth" => !public_oauth(value),
         _ => credential_key(name),
     }
@@ -2861,30 +2822,23 @@ fn native_mcp(tool: &str, portable: &PortableMcp) -> Option<Value> {
         PortableMcp::Stdio(_, env) if !env.is_empty() => {
             if tool == "codexcli" {
                 let mut names = Vec::new();
-                let mut written = serde_json::Map::new();
                 for (name, setting) in env {
                     match setting {
                         Setting::Variable((None, variable)) if variable == name => {
                             names.push(name);
                         }
-                        Setting::Literal(text) => {
-                            written.insert(name.clone(), json!(text));
-                        }
-                        Setting::Variable(_) => return None,
+                        _ => return None,
                     }
                 }
                 if !names.is_empty() {
                     value["env_vars"] = json!(names);
-                }
-                if !written.is_empty() {
-                    value["env"] = Value::Object(written);
                 }
             } else {
                 let mut map = serde_json::Map::new();
                 for (name, setting) in env {
                     let text = match setting {
                         Setting::Variable(reference) => native_reference(tool, reference)?,
-                        Setting::Literal(text) => text.clone(),
+                        Setting::Literal(_) => return None,
                     };
                     map.insert(name.clone(), Value::String(text));
                 }
@@ -2898,12 +2852,11 @@ fn native_mcp(tool: &str, portable: &PortableMcp) -> Option<Value> {
         }
         PortableMcp::Http(_, headers) if !headers.is_empty() => {
             let mut map = serde_json::Map::new();
-            let mut written = serde_json::Map::new();
             for (header, setting) in headers {
                 if tool != "codexcli" {
                     let text = match setting {
                         Setting::Variable(reference) => native_reference(tool, reference)?,
-                        Setting::Literal(text) => text.clone(),
+                        Setting::Literal(_) => return None,
                     };
                     map.insert(header.clone(), Value::String(text));
                     continue;
@@ -2917,10 +2870,7 @@ fn native_mcp(tool: &str, portable: &PortableMcp) -> Option<Value> {
                     Setting::Variable((None, name)) => {
                         map.insert(header.clone(), json!(name));
                     }
-                    Setting::Literal(text) => {
-                        written.insert(header.clone(), json!(text));
-                    }
-                    Setting::Variable(_) => return None,
+                    _ => return None,
                 }
             }
             if !map.is_empty() {
@@ -2930,9 +2880,6 @@ fn native_mcp(tool: &str, portable: &PortableMcp) -> Option<Value> {
                     "headers"
                 };
                 value[field] = Value::Object(map);
-            }
-            if !written.is_empty() {
-                value["http_headers"] = Value::Object(written);
             }
         }
         _ => {}
@@ -3054,7 +3001,7 @@ pub fn project_update(
 /// Why a server stays in its own tool.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Refusal {
-    /// A value in it may be a key. A person can still choose to copy it.
+    /// A literal credential stays in its source tool.
     MayHoldKey,
     /// Its name, shape or fields cannot be copied at all.
     Unsafe(&'static str),
@@ -3065,47 +3012,27 @@ pub fn mcp_refusal(tool: &str, entry: &Entry) -> Option<Refusal> {
     if entry.key.feature != Mcp || wenlan_own_mcp(tool, &entry.value) || reviewable(tool, entry) {
         return None;
     }
+    if literal_key(tool, &entry.value) {
+        return Some(Refusal::MayHoldKey);
+    }
     // The name is stored and shown, so it must not look like a key.
     if entry.mcp_name(tool).is_none() {
         return Some(Refusal::Unsafe("its name may contain a key"));
     }
-    if mcp_form(tool, &entry.value, true).is_none() {
-        return Some(Refusal::Unsafe(
-            "it uses settings other tools cannot read the same way",
-        ));
-    }
-    Some(Refusal::MayHoldKey)
-}
-
-/// The same server, key included, in `to`'s native shape. The copy must
-/// read back the same there and still count as a server that may hold a
-/// key, so it is never mistaken for a safe entry later.
-pub fn project_key(
-    from: &Location,
-    to: &Location,
-    entry: &Entry,
-    current: &Document,
-) -> Option<Entry> {
-    if from.tool == to.tool || mcp_refusal(from.tool, entry) != Some(Refusal::MayHoldKey) {
-        return None;
-    }
-    let portable = mcp_form(from.tool, &entry.value, true)?;
-    let &Section(_, path, _) = current.sections.iter().find(|section| section.0 == Mcp)?;
-    let mut path = path.to_vec();
-    path.push(entry.key.name.last()?);
-    let value = native_mcp(to.tool, &portable)?;
-    if mcp_form(to.tool, &value, true)? != portable {
-        return None;
-    }
-    let next = to.entry(Mcp, &path, value);
-    (mcp_refusal(to.tool, &next) == Some(Refusal::MayHoldKey)).then_some(next)
+    Some(Refusal::Unsafe(
+        "it uses settings other tools cannot read the same way",
+    ))
 }
 
 /// Whether two servers in two tools are the same server, value for value.
 /// Compared live; nothing about either is stored.
 pub fn same_key_server(from: &str, source: &Entry, to: &str, destination: &Entry) -> bool {
-    source.key.name.last() == destination.key.name.last()
-        && source.key.feature == Mcp
+    // Preserve the original receipt eligibility check independently of
+    // how a new preview describes refused servers.
+    source.mcp_name(from).is_some()
+        && !wenlan_own_mcp(from, &source.value)
+        && !reviewable(from, source)
+        && source.key.name.last() == destination.key.name.last()
         && destination.key.feature == Mcp
         && mcp_form(from, &source.value, true)
             .is_some_and(|server| mcp_form(to, &destination.value, true) == Some(server))
@@ -3334,7 +3261,7 @@ mod tests {
             .map(|(_, entry, reason)| (entry.key.name.last().unwrap().clone(), reason))
             .collect::<BTreeMap<_, _>>();
         assert_eq!(reasons["literal-env"], Refusal::MayHoldKey);
-        assert!(matches!(reasons["secret-oauth"], Refusal::Unsafe(_)));
+        assert_eq!(reasons["secret-oauth"], Refusal::MayHoldKey);
         assert!(matches!(
             reasons["sk-proj-abcdefghijklmnopqrstuvwxyz012345"],
             Refusal::Unsafe(_)
@@ -3343,73 +3270,35 @@ mod tests {
     }
 
     #[test]
-    fn rulesync_personal_settings_copy_a_key_server_and_take_it_out_byte_for_byte() {
-        let claude = file(".claude.json");
-        let source = claude
-            .document(Some(
-                br#"{"mcpServers":{
-                "literal-env":{"command":"server","env":{"API_KEY":"fixture-literal-marker","HOME_DIR":"${HOME_DIR}"}},
-                "literal-header":{"type":"http","url":"https://example.invalid/mcp",
-                    "headers":{"Authorization":"Bearer fixture-literal-marker"}}
-            }}"#,
-            ))
-            .unwrap();
-        let key_server = |name: &str| {
-            source
-                .refused_servers(claude.tool)
-                .find(|(_, entry, _)| entry.key.name.last().map(String::as_str) == Some(name))
-                .unwrap()
-                .1
-        };
-        let stdio = key_server("literal-env");
-        let http = key_server("literal-header");
-        // A trailing comma could have been written by the person or by the
-        // insertion, so that layout is refused rather than guessed.
-        let cases: &[(&str, &[u8], bool)] = &[
-            (".cursor/mcp.json", b"{\n  \"mcpServers\": {\n    \"other\": {\"command\": \"x\"}\n  }\n}\n", true),
-            (".cursor/mcp.json", b"{\n  \"mcpServers\": {}\n}", true),
-            (".cursor/mcp.json", b"{}", true),
-            (".cursor/mcp.json", b"{\n  \"a\": 1\n}\n", true),
-            (".codex/config.toml", b"# fixture\n", true),
-            (".codex/config.toml", b"model = \"x\"\n\n[mcp_servers.other]\ncommand = \"x\"\n", true),
-            (".codex/config.toml", b"[mcp_servers]\nother = { command = \"x\" }\n", true),
-            (".gemini/settings.json", b"{\n  // comment\n  \"mcpServers\": {\n    \"other\": {\"command\": \"x\"},\n  },\n}\n", false),
-        ];
-        for &(path, bytes, restorable) in cases {
-            let to = file(path);
-            let doc = to.document(Some(bytes)).unwrap();
-            for entry in [stdio, http] {
-                let copy = project_key(&claude, &to, entry, &doc)
-                    .unwrap_or_else(|| panic!("{path}: {}", entry.label()));
-                assert!(
-                    same_key_server(claude.tool, entry, to.tool, &copy),
-                    "{path}"
-                );
-                assert!(!reviewable(to.tool, &copy), "{path}");
-                let next = to.insert_key(bytes, &copy).unwrap();
-                assert_eq!(
-                    to.document(Some(&next)).unwrap().entry(&copy.key),
-                    Some(&copy)
-                );
-                assert_eq!(to.key_round_trip(bytes, &copy), restorable, "{path}");
-                if restorable {
-                    assert_eq!(to.remove_key(&next, &copy.key).unwrap(), bytes, "{path}");
-                }
-            }
-        }
-        // Two servers added one after the other come out in reverse order.
+    fn rulesync_personal_settings_remove_historical_key_copies_byte_for_byte() {
         let cursor = file(".cursor/mcp.json");
         let before = b"{\n  \"mcpServers\": {\n    \"other\": {\"command\": \"x\"}\n  }\n}\n";
-        let doc = cursor.document(Some(before)).unwrap();
-        let first = project_key(&claude, &cursor, stdio, &doc).unwrap();
-        let second = project_key(&claude, &cursor, http, &doc).unwrap();
-        let one = cursor.insert_key(before, &first).unwrap();
-        let two = cursor.insert_key(&one, &second).unwrap();
-        let back = cursor.remove_key(&two, &first.key).unwrap();
-        let back = cursor.remove_key(&back, &second.key).unwrap();
-        assert_eq!(back, before);
-        let back = cursor.remove_key(&two, &second.key).unwrap();
-        assert_eq!(cursor.remove_key(&back, &first.key).unwrap(), before);
+        let two = concat!(
+            "{\n  \"mcpServers\": {\n    \"other\": {\"command\": \"x\"},\n  \n",
+            r#"    "stdio": {"command":"server","env":{"API_KEY":"fixture-literal"}},"#,
+            "\n  \n",
+            r#"    "http": {"type":"http","url":"https://example.invalid/mcp","headers":{"Authorization":"Bearer fixture-literal"}}"#,
+            "\n  }\n}\n",
+        ).as_bytes();
+        let doc = cursor.document(Some(two)).unwrap();
+        let keys: Vec<_> = doc
+            .refused_servers(cursor.tool)
+            .map(|(_, entry, _)| &entry.key)
+            .collect();
+        assert_eq!(keys.len(), 2);
+        for (first, second) in [(0, 1), (1, 0)] {
+            let back = cursor.remove_key(two, keys[first]).unwrap();
+            assert_eq!(cursor.remove_key(&back, keys[second]).unwrap(), before);
+        }
+
+        let codex = file(".codex/config.toml");
+        let old = b"model = 'fixture'\n[mcp_servers.keyed]\ncommand = 'server'\nenv = { API_TOKEN = 'fixture-literal' }\n";
+        let doc = codex.document(Some(old)).unwrap();
+        let (_, entry, _) = doc.refused_servers(codex.tool).next().unwrap();
+        assert_eq!(
+            codex.remove_key(old, &entry.key).unwrap(),
+            b"model = 'fixture'\n"
+        );
     }
 
     #[test]
