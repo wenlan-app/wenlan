@@ -408,6 +408,7 @@ describe('listMemoriesRich', () => {
       memoryType: 'fact',
       confirmed: true,
       limit: 50,
+      held: null,
     });
   });
 
@@ -419,6 +420,7 @@ describe('listMemoriesRich', () => {
       memoryType: null,
       confirmed: null,
       limit: null,
+      held: null,
     });
   });
 });
