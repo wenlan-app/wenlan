@@ -211,6 +211,7 @@ where
                         .query(
                             "SELECT id FROM pages
                              WHERE LOWER(title)=LOWER(?1) AND status='active'
+                               AND COALESCE(kind,'concept')!='entity'
                                AND space=COALESCE(?2,'00000000-0000-4000-8000-000000000001')
                              ORDER BY id LIMIT 2",
                             libsql::params![label_key.clone(), scope.space()],

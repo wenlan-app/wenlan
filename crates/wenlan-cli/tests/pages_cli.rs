@@ -1,12 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 use assert_cmd::Command;
+use predicates::prelude::PredicateBooleanExt;
 use serde_json::json;
 
 mod common;
 
 fn cli() -> Command {
     let mut command = Command::cargo_bin("wenlan").expect("wenlan binary built");
-    command.env("WENLAN_NO_AUTOSTART", "1");
+    // The scripted daemon expects a standalone CLI, without the runner's
+    // session announcement or Space pin.
+    command
+        .env("WENLAN_NO_AUTOSTART", "1")
+        .env_remove("WENLAN_SESSION")
+        .env_remove("CODEX_THREAD_ID")
+        .env_remove("WENLAN_SPACE");
     command
 }
 
@@ -178,7 +185,10 @@ fn pages_print_shows_title_body_and_sources() {
     let (host, requests) = common::spawn_stub(vec![
         knowledge_path_route(&data),
         ("GET /api/pages/page_atlas", atlas_page_json()),
-        ("GET /api/pages/page_atlas/sources", atlas_sources_json()),
+        (
+            "GET /api/pages/page_atlas/sources?links=true",
+            atlas_sources_json(),
+        ),
     ]);
 
     let output = cli()
@@ -197,12 +207,57 @@ fn pages_print_shows_title_body_and_sources() {
 }
 
 #[test]
+fn pages_print_keeps_the_space_pin_for_matching_and_both_reads() {
+    let (_root, data) = pages_root(&[
+        ("project-atlas.md", ATLAS_MD),
+        (
+            "elsewhere.md",
+            "---\ntitle: Project Atlas private\norigin_id: elsewhere\n---\n",
+        ),
+    ]);
+    let mut page: serde_json::Value = serde_json::from_str(&atlas_page_json()).unwrap();
+    page["page"]["source_memory_ids"] = json!(["private/path", "mem_0123456789"]);
+    page["page"]["citations"] = json!([
+        {"occurrence":1,"marker":1,"source_kind":"memory","locator":"private/path","status":"verified","score":1.0},
+        {"occurrence":2,"marker":2,"source_kind":"memory","locator":"mem_0123456789","status":"verified","score":1.0}
+    ]);
+    let scoped = |body: String| format!("AUTH403 x-wenlan-space Project {body}");
+    let (host, _requests) = common::spawn_stub(vec![
+        knowledge_path_route(&data),
+        (
+            "GET /api/pages?limit=200&offset=0",
+            scoped(json!({"pages": [page["page"]]}).to_string()),
+        ),
+        ("GET /api/pages/page_atlas", scoped(page.to_string())),
+        (
+            "GET /api/pages/page_atlas/sources",
+            scoped(atlas_sources_json()),
+        ),
+    ]);
+    cli()
+        .env("WENLAN_DATA_DIR", &data)
+        .env("WENLAN_HOST", &host)
+        .env("WENLAN_SPACE", "Project")
+        .args(["pages", "Project Atlas", "--print", "--format", "table"])
+        .assert()
+        .success()
+        .stdout(predicates::str::contains(
+            "The Atlas launch moved to March.",
+        ))
+        .stdout(predicates::str::contains("[2] mem_0123456789"))
+        .stdout(predicates::str::contains("private/path").not());
+}
+
+#[test]
 fn pages_print_json_is_one_object_with_page_and_sources() {
     let (_root, data) = pages_root(&[("project-atlas.md", ATLAS_MD)]);
     let (host, _requests) = common::spawn_stub(vec![
         knowledge_path_route(&data),
         ("GET /api/pages/page_atlas", atlas_page_json()),
-        ("GET /api/pages/page_atlas/sources", atlas_sources_json()),
+        (
+            "GET /api/pages/page_atlas/sources?links=true",
+            atlas_sources_json(),
+        ),
     ]);
 
     let output = cli()

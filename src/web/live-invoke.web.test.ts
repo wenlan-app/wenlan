@@ -14,6 +14,21 @@ describe("production browser adapter", () => {
     expect(fetch).toHaveBeenCalledWith("/api/config", expect.objectContaining({ method: "GET" }));
   });
 
+  it("returns the version array for an encoded memory source ID", async () => {
+    vi.stubGlobal("__WENLAN_WEB__", true);
+    const versions = [{ source_id: "mem/one", title: "Earlier note" }];
+    const fetch = vi.fn(async () => new Response(JSON.stringify({ versions })));
+    vi.stubGlobal("fetch", fetch);
+
+    await expect(
+      liveInvoke("get_version_chain_cmd", { sourceId: "mem/a b" }),
+    ).resolves.toEqual(versions);
+    expect(fetch).toHaveBeenCalledWith(
+      "/api/memory/mem%2Fa%20b/versions",
+      expect.objectContaining({ method: "GET" }),
+    );
+  });
+
   it("stores distinct manual captures with the authored body and returns the chunk count", async () => {
     vi.stubGlobal("__WENLAN_WEB__", true);
     const fetch = vi.fn(async () => new Response(JSON.stringify({ chunks_created: 2 })));

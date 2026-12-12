@@ -3143,8 +3143,8 @@ async fn ux_skill_10_a_note_put_in_a_spaces_folder_gives_rules_for_that_space_on
     let codex = std::fs::read_to_string(&codex_file).unwrap();
     assert!(codex.contains("Answer in plain words"));
     assert!(
-        codex.contains("\nProject Work:\n- Stand-up is at ten\n"),
-        "a Space's rule sits under its own project line: {codex}"
+        !codex.contains("Stand-up is at ten"),
+        "a Space's rule stays out of the global file: {codex}"
     );
     assert!(
         std::fs::read_to_string(scratch.data.join("spaces/Work/AGENTS.md"))
@@ -3909,7 +3909,6 @@ async fn ux_skill_8_delivery_reports_each_tool_from_the_files_as_they_are() {
             "state": "delivered",
             "delivered_at": delivered.delivered_at,
             "rule_count": 1,
-            "space_rule_count": 0,
         })
     );
 
@@ -4399,7 +4398,7 @@ async fn ux_skill_8_a_file_changed_since_it_was_planned_is_left_for_the_next_pas
     let connected = connected_rules_tools(&scratch.db).await.unwrap();
 
     // The person saves between the plan and the write.
-    let plans = plan_tool_rules(&dirs, &connected, &general, None);
+    let plans = plan_tool_rules(&dirs, &connected, &general);
     std::fs::write(&codex, "# Mine\n\nA line saved just now.\n").unwrap();
     apply_tool_rules(&dirs, plans);
     assert_eq!(read(&codex), "# Mine\n\nA line saved just now.\n");
@@ -4414,7 +4413,7 @@ async fn ux_skill_8_a_file_changed_since_it_was_planned_is_left_for_the_next_pas
 
     // The same for a file that appeared where none was, and one that went.
     std::fs::remove_file(&codex).unwrap();
-    let plans = plan_tool_rules(&dirs, &connected, &general, None);
+    let plans = plan_tool_rules(&dirs, &connected, &general);
     std::fs::write(&codex, "Just made.\n").unwrap();
     apply_tool_rules(&dirs, plans);
     assert_eq!(read(&codex), "Just made.\n");
@@ -4426,7 +4425,7 @@ async fn ux_skill_8_a_file_changed_since_it_was_planned_is_left_for_the_next_pas
 
     // Taking the part out is held back the same way.
     turn_off(&scratch, "codex").await;
-    let plans = plan_tool_rules(&dirs, &HashSet::new(), &general, None);
+    let plans = plan_tool_rules(&dirs, &HashSet::new(), &general);
     let edited = format!("{text}\nAdded while Wenlan planned.\n");
     std::fs::write(&codex, &edited).unwrap();
     apply_tool_rules(&dirs, plans);
@@ -5619,8 +5618,8 @@ async fn ux_skill_14_a_saved_rule_counts_at_once_and_names_its_tool() {
     let codex = std::fs::read_to_string(&codex_file).unwrap();
     assert!(codex.contains("- Answer in plain words.\n"), "{codex}");
     assert!(
-        codex.contains("\nProject Project:\n- We release on Tuesdays.\n"),
-        "a Space's rule sits under its own project line: {codex}"
+        !codex.contains("We release on Tuesdays."),
+        "a Space's rule stays out of the global file: {codex}"
     );
     assert_eq!(
         project_rules(&scratch.db, Some(&scratch.pages), "Project").await,
@@ -5980,9 +5979,9 @@ async fn ux_skill_14_remove_takes_it_from_tools_and_files() {
     .await
     .unwrap();
     assert!(!scratch.data.join("AGENTS.md").exists());
-    assert!(std::fs::read_to_string(&codex_file)
-        .unwrap()
-        .contains("- We release on Tuesdays."));
+    assert!(!std::fs::read_to_string(&codex_file)
+        .unwrap_or_default()
+        .contains("We release on Tuesdays."));
     remove_rule(
         &scratch,
         &caller(None, None),
@@ -8482,14 +8481,7 @@ async fn ux_chat_5_the_rules_files_follow_a_preference_being_confirmed_and_forgo
     );
 }
 
-// ── UX-SKILL-38: a Space's rules reach the tools' own rule files ───────
-
-const SPACE_RULE: &str = "Run the release checklist before tagging a version.";
-const SPACE_HEADING: &str = "## Rules for one project";
-
-/// A Space called `space` whose one rule is `SPACE_RULE`, on a page numbered
-/// `number`; the page's id.
-async fn add_space_rule(scratch: &Scratch, space: &str, number: u32) -> String {
+async fn add_space_rule(scratch: &Scratch, space: &str, number: u32, rule: &str) {
     scratch.db.create_space(space, None, false).await.unwrap();
     write_page_in_folder(
         scratch,
@@ -8497,239 +8489,396 @@ async fn add_space_rule(scratch: &Scratch, space: &str, number: u32) -> String {
         Some(space),
         "Rules",
         &format!("{space} rules"),
-        &format!("- {SPACE_RULE}\n"),
+        &format!("- {rule}\n"),
         "publish",
     )
-    .await
-}
-
-/// Codex connected and installed, one rule for every Space, and `Origin`'s own.
-async fn scratch_with_space_rule() -> (Scratch, PathBuf, String) {
-    let (scratch, _) = scratch_with_own_rule(&["codex"]).await;
-    let page = add_space_rule(&scratch, "Origin", 2).await;
-    let codex = scratch.home.join(".codex/AGENTS.md");
-    tool_folder_for(&codex);
-    (scratch, codex, page)
+    .await;
 }
 
 #[tokio::test]
-async fn ux_skill_38_a_space_rule_reaches_codex_home_file_scoped_to_its_repository() {
-    let _lock = crate::TEST_DATA_DIR_LOCK
-        .get_or_init(|| tokio::sync::Mutex::new(()))
-        .lock()
-        .await;
-    let (scratch, codex, _) = scratch_with_space_rule().await;
-    sync_tools(&scratch).await;
-    let text = read(&codex);
-    println!("{text}");
-    let group = format!("\nProject Origin:\n- {SPACE_RULE}\n");
-    assert!(text.contains(&group), "{text}");
-    assert!(text.find(OWN_RULE).unwrap() < text.find(SPACE_HEADING).unwrap());
-    assert!(!text.contains('@') && text.matches("<!--").count() == 2);
-    assert_eq!(text.matches(PART_START).count(), 1);
-}
-
-#[tokio::test]
-async fn ux_skill_38_a_home_with_no_tool_folder_gets_nothing() {
+async fn ux_skill_38_a_spaces_rules_reach_its_own_checkout() {
     let _lock = crate::TEST_DATA_DIR_LOCK
         .get_or_init(|| tokio::sync::Mutex::new(()))
         .lock()
         .await;
     let (scratch, _) = scratch_with_own_rule(&["codex"]).await;
-    add_space_rule(&scratch, "Origin", 2).await;
+    let _env = isolate_page_rule_store(&scratch);
+    let _rulesync = EnvGuard::set(&[("WENLAN_RULESYNC", Path::new("1"))]);
+    let outer = scratch.data.join("ai-tools/home/outer");
+    let inner = outer.join("nested");
+    for repo in [&outer, &inner] {
+        std::fs::create_dir_all(repo).unwrap();
+        assert!(std::process::Command::new("git")
+            .env_remove("GIT_DIR")
+            .env_remove("GIT_WORK_TREE")
+            .env_remove("GIT_INDEX_FILE")
+            .env_remove("GIT_COMMON_DIR")
+            .env_remove("GIT_OBJECT_DIRECTORY")
+            .env_remove("GIT_TRACE")
+            .env_remove("GIT_TRACE2")
+            .env_remove("GIT_TRACE2_EVENT")
+            .env_remove("GIT_TRACE2_PERF")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .args(["init", "--quiet"])
+            .current_dir(repo)
+            .status()
+            .unwrap()
+            .success());
+    }
+    let mapping = scratch.data.join("ai-tools/home/.wenlan/spaces.toml");
+    tool_folder_for(&mapping);
+    std::fs::write(&mapping, format!(
+        "[[mapping]]\nprefix = {:?}\nspace = \"Outer\"\n\n[[mapping]]\nprefix = {:?}\nspace = \"Inner\"\n",
+        outer.to_str().unwrap(), inner.to_str().unwrap()
+    )).unwrap();
+    let outer_rule = "Keep outer releases small.";
+    let inner_rule = "Check inner diagrams.";
+    add_space_rule(&scratch, "Outer", 2, outer_rule).await;
+    add_space_rule(&scratch, "Inner", 3, inner_rule).await;
+    let mine = "# My checkout notes\nKeep this line.\n";
+    for repo in [&outer, &inner] {
+        std::fs::write(repo.join("CLAUDE.local.md"), mine).unwrap();
+    }
+    {
+        let _isolated = EnvGuard::set(&[]).set_text(&[("WENLAN_DEV_STATE_DIR", "")]);
+        sync_tools(&scratch).await;
+        for repo in [&outer, &inner] {
+            assert_eq!(read(&repo.join("CLAUDE.local.md")), mine);
+            assert!(!read(&repo.join(".git/info/exclude")).contains("CLAUDE.local.md"));
+        }
+    }
+    for repo in [&outer, &inner] {
+        let exclude = repo.join(".git/info/exclude");
+        let before = read(&exclude);
+        sync_tools(&scratch).await;
+        assert_eq!(read(&exclude), before);
+        assert_eq!(read(&repo.join("CLAUDE.local.md")), mine);
+        std::fs::write(repo.join(".gitignore"), "CLAUDE.local.md\n").unwrap();
+    }
     sync_tools(&scratch).await;
-    assert!(!scratch.home.join(".codex").exists());
-}
-
-#[tokio::test]
-async fn ux_skill_38_a_team_shared_space_stays_out_of_home_files() {
-    use wenlan_core::shared_space::{self, Scope};
-    let _lock = crate::TEST_DATA_DIR_LOCK
-        .get_or_init(|| tokio::sync::Mutex::new(()))
-        .lock()
-        .await;
-    let (scratch, codex, _) = scratch_with_space_rule().await;
-    let settings = shared_space::settings_path();
-    let scope = Scope::Space("Origin".into());
-    shared_space::join_at(&settings, &scope, &scratch.data.join("origin-team"), "me").unwrap();
-    shared_space::update_share(&settings, &scope, |share| share.hosted = true).unwrap();
-    sync_tools(&scratch).await;
-    let text = read(&codex);
-    assert!(text.contains(OWN_RULE), "{text}");
-    assert!(
-        !text.contains(SPACE_RULE) && !text.contains(SPACE_HEADING),
-        "{text}"
-    );
-
-    // Unreadable sharing settings count as shared.
-    std::fs::write(&settings, "{ not json").unwrap();
-    sync_tools(&scratch).await;
-    assert!(!read(&codex).contains(SPACE_RULE));
-}
-
-#[tokio::test]
-async fn ux_skill_38_mapped_folders_pick_the_project_like_wenlan_does() {
-    let _lock = crate::TEST_DATA_DIR_LOCK
-        .get_or_init(|| tokio::sync::Mutex::new(()))
-        .lock()
-        .await;
-    let (scratch, codex, _) = scratch_with_space_rule().await;
-    scratch.db.create_space("Docs", None, false).await.unwrap();
-    std::fs::create_dir_all(scratch.home.join(".wenlan")).unwrap();
-    std::fs::write(
-        scratch.home.join(".wenlan/spaces.toml"),
-        "[[mapping]]\nprefix = \"~/work\"\nspace = \"Origin\"\n\n\
-         [[mapping]]\nprefix = \"~/work/docs\"\nspace = \"Docs\"\n\n\
-         [[mapping]]\nprefix = \"~/work/other\"\nspace = \"Other\"\n",
+    for (repo, own, other) in [
+        (&outer, outer_rule, inner_rule),
+        (&inner, inner_rule, outer_rule),
+    ] {
+        let text = read(&repo.join("CLAUDE.local.md"));
+        assert!(text.starts_with(mine), "{text}");
+        assert!(text.contains(own) && !text.contains(other), "{text}");
+        assert!(std::process::Command::new("git")
+            .env_remove("GIT_DIR")
+            .env_remove("GIT_WORK_TREE")
+            .env_remove("GIT_INDEX_FILE")
+            .env_remove("GIT_COMMON_DIR")
+            .env_remove("GIT_OBJECT_DIRECTORY")
+            .env_remove("GIT_TRACE")
+            .env_remove("GIT_TRACE2")
+            .env_remove("GIT_TRACE2_EVENT")
+            .env_remove("GIT_TRACE2_PERF")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .args(["check-ignore", "-q", "CLAUDE.local.md"])
+            .current_dir(repo)
+            .status()
+            .unwrap()
+            .success());
+    }
+    let inner_rule = "Check updated inner diagrams.";
+    person_saves(
+        &scratch,
+        "page_00000000-0000-4000-8000-000000000003",
+        &format!("- {inner_rule}\n"),
     )
-    .unwrap();
+    .await;
+    std::fs::write(&mapping, format!(
+        "[[mapping]]\nprefix = {:?}\nspace = \"Inner\"\n\n[[mapping]]\nprefix = 42\nspace = \"Outer\"\n",
+        inner.to_str().unwrap()
+    )).unwrap();
     sync_tools(&scratch).await;
-    let text = read(&codex);
-    // Docs has no rule of its own, yet its folder still picks Docs (so no
-    // group holds there). Other is no Space: Wenlan still takes that longest
-    // folder and goes on to the repository's name, so the file says so
-    // instead of letting Origin hold in it.
-    let listed = format!(
-        "the longest such folder: {} is project Origin; {} is project Docs; {} is no project. \
-         Otherwise, or when that folder is no project,",
-        scratch.home.join("work").display(),
-        scratch.home.join("work/docs").display(),
-        scratch.home.join("work/other").display()
-    );
-    assert!(text.contains(&listed), "{text}");
-    assert!(!text.contains("project Other"), "{text}");
-    assert!(!text.contains("Project Docs:"), "{text}");
+    assert!(read(&outer.join("CLAUDE.local.md")).contains(outer_rule));
+    assert!(read(&inner.join("CLAUDE.local.md")).contains(inner_rule));
+    std::fs::write(&mapping, "[[mapping\n").unwrap();
+    sync_tools(&scratch).await;
+    assert!(read(&outer.join("CLAUDE.local.md")).contains(outer_rule));
+    assert!(read(&inner.join("CLAUDE.local.md")).contains(inner_rule));
+    std::fs::write(&mapping, "").unwrap();
+    sync_tools(&scratch).await;
+    for repo in [&outer, &inner] {
+        let text = read(&repo.join("CLAUDE.local.md"));
+        assert_eq!(text.trim(), mine.trim());
+    }
 }
 
 #[tokio::test]
-async fn ux_skill_38_a_tool_limit_drops_the_space_part_before_every_space_rules() {
+async fn ux_skill_38_a_removed_rule_leaves_the_checkout() {
     let _lock = crate::TEST_DATA_DIR_LOCK
         .get_or_init(|| tokio::sync::Mutex::new(()))
         .lock()
         .await;
-    let (scratch, _) = scratch_with_own_rule(&["windsurf"]).await;
-    let file = scratch
-        .home
-        .join(".codeium/windsurf/memories/global_rules.md");
-    std::fs::create_dir_all(scratch.home.join(".codeium/windsurf")).unwrap();
-    sync_tools(&scratch).await;
-    let part = read(&file).trim_end().chars().count();
-    add_space_rule(&scratch, "Origin", 2).await;
-    sync_tools(&scratch).await;
-    assert!(read(&file).contains(SPACE_RULE), "fits at first");
-
-    // The person's text leaves room for the every-Space rules, not for more.
-    std::fs::write(&file, format!("{}\n", "字".repeat(6_000 - part - 3))).unwrap();
-    sync_tools(&scratch).await;
-    let text = read(&file);
-    assert_eq!(text.chars().count(), 6_000);
-    assert!(
-        text.contains(OWN_RULE) && !text.contains(SPACE_RULE),
-        "{text}"
-    );
-    let tools = delivery(&scratch).await;
-    assert_eq!(state_of(&tools, "windsurf"), RulesDeliveryState::Delivered);
-    assert_eq!(row(&tools, "windsurf").space_rule_count, 0);
-}
-
-#[tokio::test]
-async fn ux_skill_38_removing_the_rule_takes_it_out_of_the_file() {
-    let _lock = crate::TEST_DATA_DIR_LOCK
-        .get_or_init(|| tokio::sync::Mutex::new(()))
-        .lock()
-        .await;
-    let (scratch, codex, page) = scratch_with_space_rule().await;
-    sync_tools(&scratch).await;
-    assert!(read(&codex).contains(SPACE_RULE));
-    person_saves(&scratch, &page, "Nothing here now.\n").await;
-    sync_tools(&scratch).await;
-    let text = read(&codex);
-    assert!(text.contains(OWN_RULE), "{text}");
-    assert!(
-        !text.contains(SPACE_RULE) && !text.contains(SPACE_HEADING),
-        "{text}"
-    );
-}
-
-#[tokio::test]
-async fn ux_skill_38_delivery_counts_space_rules() {
-    let _lock = crate::TEST_DATA_DIR_LOCK
-        .get_or_init(|| tokio::sync::Mutex::new(()))
-        .lock()
-        .await;
-    let (scratch, _, _) = scratch_with_space_rule().await;
-    sync_tools(&scratch).await;
-    let tools = delivery(&scratch).await;
-    let codex = row(&tools, "codex");
-    assert_eq!(codex.state, RulesDeliveryState::Delivered);
-    assert_eq!((codex.rule_count, codex.space_rule_count), (1, 1));
-
-    // Only a Space's rule: still something to deliver, never "no rules".
-    let alone = Scratch::new(true).await;
-    alone.db.register_trusted_agent("codex").await.unwrap();
-    add_space_rule(&alone, "Origin", 2).await;
-    tool_folder_for(&alone.home.join(".codex/AGENTS.md"));
-    sync_tools(&alone).await;
-    let tools = delivery(&alone).await;
-    let codex = row(&tools, "codex");
-    assert_eq!(codex.state, RulesDeliveryState::Delivered);
-    assert_eq!((codex.rule_count, codex.space_rule_count), (0, 1));
-}
-
-/// UX-SKILL-38: every writer of a tool file builds it from
-/// `general_tool_rules` (the page sync, the two-minute rules watch, a
-/// person's Sync, Review and Share), so each one carries the part of rules
-/// for one project, before the move and after it. Real review finding: with
-/// rules in Wenlan the watch rewrote the file without it within minutes.
-#[tokio::test]
-async fn ux_skill_38_every_tool_file_writer_gets_the_space_part() {
-    let _lock = crate::TEST_DATA_DIR_LOCK
-        .get_or_init(|| tokio::sync::Mutex::new(()))
-        .lock()
-        .await;
-    let part_of = |generated: &[String]| {
-        wenlan_core::skill_grow::split_space_part(generated)
-            .1
-            .map(str::to_owned)
-    };
-    // Before the move.
-    let (scratch, _, _) = scratch_with_space_rule().await;
-    let generated = crate::skill_grow::general_tool_rules(&scratch.shared)
-        .await
-        .unwrap();
-    let part = part_of(&generated).expect("the part, before the move");
-    assert!(
-        part.contains(&format!("\nProject Origin:\n- {SPACE_RULE}\n")),
-        "{part}"
-    );
-    assert!(generated.iter().any(|line| line.contains(OWN_RULE)));
-    sync_tools(&scratch).await;
-    let tools = delivery(&scratch).await;
-    assert_eq!(
-        row(&tools, "codex").space_rule_count,
-        part.lines().filter(|line| line.starts_with("- ")).count()
-    );
-    drop(scratch);
-
-    // After the move, with rules living in Wenlan.
     let scratch = Scratch::new(true).await;
     let _env = isolate_page_rule_store(&scratch);
     let _rulesync = EnvGuard::set(&[("WENLAN_RULESYNC", Path::new("1"))]);
-    sync_rules_files_locked(&scratch.db, Some(&scratch.pages), &scratch.skill_dirs()).await;
-    assert!(crate::rulesync_routes::personal_rules::page_rules_merged().unwrap());
-    add_space_rule(&scratch, "Origin", 2).await;
-    let generated = crate::skill_grow::general_tool_rules(&scratch.shared)
+    let repo = scratch.data.join("ai-tools/home/project");
+    std::fs::create_dir_all(&repo).unwrap();
+    assert!(std::process::Command::new("git")
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_INDEX_FILE")
+        .env_remove("GIT_COMMON_DIR")
+        .env_remove("GIT_OBJECT_DIRECTORY")
+        .env_remove("GIT_TRACE")
+        .env_remove("GIT_TRACE2")
+        .env_remove("GIT_TRACE2_EVENT")
+        .env_remove("GIT_TRACE2_PERF")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .args(["init", "--quiet"])
+        .current_dir(&repo)
+        .status()
+        .unwrap()
+        .success());
+    let mapping = scratch.data.join("ai-tools/home/.wenlan/spaces.toml");
+    tool_folder_for(&mapping);
+    std::fs::write(
+        &mapping,
+        format!(
+            "[[mapping]]\nprefix = {:?}\nspace = \"Project\"\n",
+            repo.to_str().unwrap()
+        ),
+    )
+    .unwrap();
+    scratch
+        .db
+        .create_space("Project", None, false)
         .await
         .unwrap();
-    let part = part_of(&generated).expect("the part, after the move");
-    assert!(part.contains(&format!("- {SPACE_RULE}\n")), "{part}");
-    // The part and the pointer to remembered facts (UX-MEM-8), no page rule.
-    assert_eq!(
-        generated.len(),
+    let page = write_page_in_folder(
+        &scratch,
         2,
-        "only the part and the pointer after the move: {generated:?}"
+        Some("Project"),
+        "Rules",
+        "Project rules",
+        "- Keep releases small.\n",
+        "publish",
+    )
+    .await;
+    let file = repo.join("CLAUDE.local.md");
+    let mine = "# My notes\nKeep this line.\n";
+    std::fs::write(&file, mine).unwrap();
+    std::fs::write(repo.join(".gitignore"), "CLAUDE.local.md\n").unwrap();
+    sync_tools(&scratch).await;
+    assert!(read(&file).contains("Keep releases small."));
+    #[cfg(unix)]
+    {
+        let mapping_text = std::fs::read_to_string(&mapping).unwrap();
+        std::fs::remove_file(&mapping).unwrap();
+        let missing =
+            sync_rules_files_in(&scratch.db, Some(&scratch.pages), &scratch.skill_dirs()).await;
+        assert!(
+            matches!(missing, ToolFiles::NotUpdated(ref reason) if reason.contains("could not be read"))
+                && read(&file).contains("Keep releases small.")
+        );
+        std::os::unix::fs::symlink(scratch.data.join("missing-spaces.toml"), &mapping).unwrap();
+        person_saves(&scratch, &page, "No rules now.\n").await;
+        match sync_rules_files_in(&scratch.db, Some(&scratch.pages), &scratch.skill_dirs()).await {
+            ToolFiles::NotUpdated(reason) => {
+                assert!(reason.contains("could not be read"), "{reason}")
+            }
+            _ => panic!("expected a dangling Space mapping to refuse"),
+        }
+        assert!(read(&file).contains("Keep releases small."));
+        std::fs::remove_file(&mapping).unwrap();
+        std::fs::write(&mapping, mapping_text).unwrap();
+    }
+    sync_tools(&scratch).await;
+    let after_removal = read(&file);
+    assert!(after_removal.contains(mine), "{after_removal}");
+    assert!(
+        !after_removal.contains("Keep releases small."),
+        "{after_removal}"
     );
-    assert!(skill_grow::memory_pointer(&generated).is_some());
+    assert!(
+        !after_removal.contains("<!-- WENLAN PROJECT RULES -->"),
+        "{after_removal}"
+    );
+    person_saves(&scratch, &page, "- Keep releases small.\n").await;
+    sync_tools(&scratch).await;
+    let damaged = format!("{mine}\n<!-- WENLAN PROJECT RULES -->\nMy unfinished notes.\n");
+    std::fs::write(&file, &damaged).unwrap();
+    person_saves(&scratch, &page, "No rules now.\n").await;
+    sync_tools(&scratch).await;
+    assert_eq!(read(&file), damaged);
+    std::fs::write(&file, mine).unwrap();
+    assert!(std::process::Command::new("git")
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_INDEX_FILE")
+        .env_remove("GIT_COMMON_DIR")
+        .env_remove("GIT_OBJECT_DIRECTORY")
+        .env_remove("GIT_TRACE")
+        .env_remove("GIT_TRACE2")
+        .env_remove("GIT_TRACE2_EVENT")
+        .env_remove("GIT_TRACE2_PERF")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .args(["add", "-f", "CLAUDE.local.md"])
+        .current_dir(&repo)
+        .status()
+        .unwrap()
+        .success());
+    person_saves(&scratch, &page, "- Keep releases small.\n").await;
+    let outcome =
+        sync_rules_files_in(&scratch.db, Some(&scratch.pages), &scratch.skill_dirs()).await;
+    match outcome {
+        ToolFiles::NotUpdated(reason) => {
+            assert!(reason.contains("Git tracks"), "{reason}");
+            assert!(reason.contains(&repo.display().to_string()), "{reason}");
+            assert!(
+                reason.contains("save a project rule again")
+                    || reason.contains("Save a project rule again"),
+                "{reason}"
+            );
+        }
+        _ => panic!("expected checkout refusal"),
+    }
+    assert_eq!(read(&file), mine);
+}
+
+// UX-SKILL-38: project rules never enter global tool files.
+#[tokio::test]
+async fn ux_skill_38_project_rules_stay_out_of_every_global_tool_file() {
+    let _lock = crate::TEST_DATA_DIR_LOCK
+        .get_or_init(|| tokio::sync::Mutex::new(()))
+        .lock()
+        .await;
+    let (scratch, _) =
+        scratch_with_own_rule(&wenlan_core::skill_locations::GLOBAL_RULES_TOOLS).await;
+    let project_rule = "Run the release checklist before tagging a version.";
+    let other_rule = "Keep the design notes with the prototype.";
+    add_space_rule(&scratch, "Origin", 2, project_rule).await;
+    add_space_rule(&scratch, "Studio", 3, other_rule).await;
+    let files: Vec<PathBuf> = [
+        ".codex/AGENTS.md",
+        ".claude/CLAUDE.md",
+        ".gemini/GEMINI.md",
+        ".gemini/config/GEMINI.md",
+        ".copilot/copilot-instructions.md",
+        ".codeium/windsurf/memories/global_rules.md",
+        ".config/opencode/AGENTS.md",
+    ]
+    .iter()
+    .map(|file| scratch.home.join(file))
+    .chain([zed_file(&scratch)])
+    .collect();
+    let mine = "# My own notes\n\nKeep this text.\n";
+    for file in &files {
+        tool_folder_for(file);
+        std::fs::write(file, format!("{mine}\n{PART_START}\n## Rules for one project\n\nProject Origin:\n- {project_rule}\n<!-- WENLAN:RULES:END -->\n")).unwrap();
+    }
+    let kiro = scratch.home.join(".kiro/steering/wenlan-rules.md");
+    let kiro_mine = scratch.home.join(".kiro/steering/product.md");
+    tool_folder_for(&kiro);
+    std::fs::write(&kiro_mine, mine).unwrap();
+    std::fs::write(&kiro, format!("---\ninclusion: always\n---\n{}\n\n## Rules for one project\n\nProject Origin:\n- {project_rule}\n", skill_grow::RULES_FILE_MARK)).unwrap();
+    let dirs = scratch.skill_dirs();
+    let both_projects = read(&files[1]).replace(
+        "<!-- WENLAN:RULES:END -->",
+        &format!("\nProject Studio:\n- {other_rule}\n<!-- WENLAN:RULES:END -->"),
+    );
+    std::fs::write(&files[1], &both_projects).unwrap();
+    let mut records = ToolFileRecords::new();
+    for file in files.iter().chain([&kiro]) {
+        let text = read(file);
+        records.insert(
+            canonical_target(file).to_string_lossy().into_owned(),
+            ToolFileRecord {
+                block_hash: Some(content_hash(&text[wenlans_part(&text).unwrap()])),
+                ..ToolFileRecord::default()
+            },
+        );
+    }
+    let windsurf = scratch
+        .home
+        .join(".codeium/windsurf/memories/global_rules.md");
+    let old_block = read(&windsurf);
+    let old_owned = read(&kiro);
+    let edited = old_block.replace("Project Origin:", "Project Origin:\n- My own addition.");
+    let edited_owned = format!("{old_owned}My own note.\n");
+    std::fs::write(&windsurf, &edited).unwrap();
+    std::fs::write(&kiro, &edited_owned).unwrap();
+    // The person copied Studio's rule into Origin.
+    let copied = both_projects.replace(
+        &format!("- {project_rule}"),
+        &format!("- {project_rule}\n- {other_rule}"),
+    );
+    std::fs::write(&files[1], &copied).unwrap();
+    let unrecorded = read(&files[0]);
+    let key = canonical_target(&files[0]).to_string_lossy().into_owned();
+    let missing = records.remove(&key).unwrap();
+    write_tool_file_records(&dirs, &records);
+
+    // A later Origin rule cannot prove Wenlan wrote the same line in this block.
+    let later = "Check the release notes before publishing.";
+    write_page_in_folder(
+        &scratch,
+        4,
+        Some("Origin"),
+        "Rules",
+        "Release notes",
+        &format!("- {later}\n"),
+        "publish",
+    )
+    .await;
+    assert!(project_rules(&scratch.db, Some(&scratch.pages), "Origin")
+        .await
+        .unwrap()
+        .iter()
+        .any(|rule| rule == later));
+    let handwritten = old_block.replace("Project Origin:", &format!("Project Origin:\n- {later}"));
+    std::fs::write(&files[2], &handwritten).unwrap();
+    let outcome = sync_rules_files_in(&scratch.db, Some(&scratch.pages), &dirs).await;
+    assert!(
+        matches!(outcome, ToolFiles::NotUpdated(reason) if reason.contains("untouched"))
+            && read(&windsurf) == edited
+            && read(&kiro) == edited_owned
+            && read(&files[0]) == unrecorded
+    );
+    assert_eq!(read(&files[1]), copied);
+    assert_eq!(read(&files[2]), handwritten);
+    std::fs::write(&files[2], &old_block).unwrap();
+    std::fs::write(&files[1], both_projects).unwrap();
+    records.insert(key, missing);
+    write_tool_file_records(&dirs, &records);
+    std::fs::write(&windsurf, &old_block).unwrap();
+    std::fs::write(&kiro, &old_owned).unwrap();
+    sync_tools(&scratch).await;
+    for file in files.iter().chain([&kiro]) {
+        let text = read(file);
+        assert!(!text.contains(project_rule), "{}: {text}", file.display());
+        assert!(!text.contains(other_rule), "{}: {text}", file.display());
+        assert!(
+            !text.contains("## Rules for one project"),
+            "{}: {text}",
+            file.display()
+        );
+        assert!(text.contains(OWN_RULE), "{}: {text}", file.display());
+        if file != &kiro {
+            assert!(text.starts_with(mine), "{}: {text}", file.display());
+        }
+    }
+    assert_eq!(read(&kiro_mine), mine);
+
+    // The personal writer has no targets for these two legacy destinations.
+    write_tool_file_records(&dirs, &records);
+    std::fs::write(&windsurf, old_block).unwrap();
+    std::fs::write(&kiro, old_owned).unwrap();
+    let _env = isolate_page_rule_store(&scratch);
+    let _rulesync = EnvGuard::set(&[("WENLAN_RULESYNC", Path::new("1"))]);
+    sync_tools(&scratch).await;
+    assert!(
+        read(&windsurf).starts_with(mine)
+            && !read(&windsurf).contains(project_rule)
+            && !read(&kiro).contains(project_rule)
+    );
 }
 
 #[test]
@@ -8739,7 +8888,6 @@ fn ux_chat_18_a_rule_change_names_each_tool_its_delivery_reached() {
         path: PathBuf::from(file),
         at,
         blocked,
-        space_rules: 0,
     };
     let status = std::collections::BTreeMap::from([
         (

@@ -124,6 +124,54 @@ async fn citation_snapshot_late_body_and_exact_file_kind_are_supported() {
 }
 
 #[tokio::test]
+async fn replacement_requires_both_endpoints_and_one_current_correction() {
+    let (db, _dir) = super::super::tests::test_db().await;
+    let conn = db.conn.lock().await;
+    conn.execute(
+        "INSERT INTO memories (id,source,source_id,title,content,chunk_index,chunk_type,last_modified,space,supersedes,supersede_mode,pending_revision)
+         VALUES ('a','memory','old','Old','first',0,'text',1,'A',NULL,'hide',0),
+                ('b','memory','new','New','second',0,'text',2,'B','old','hide',0),
+                ('c','memory','proposal','Unapproved','third',0,'text',3,'B','old','hide',1)",
+        (),
+    ).await.unwrap();
+    let global = &ReadScope::Global;
+    assert_eq!(
+        replacement_on(&conn, "old", global)
+            .await
+            .unwrap()
+            .unwrap()
+            .source_id,
+        "new"
+    );
+    for space in ["A", "B"] {
+        assert!(
+            replacement_on(&conn, "old", &ReadScope::Space(space.into()))
+                .await
+                .unwrap()
+                .is_none()
+        );
+    }
+    for change in [
+        "UPDATE memories SET held_reason='conflict' WHERE id='b'",
+        "UPDATE memories SET pending_revision=0 WHERE id='c'",
+        "UPDATE memories SET supersede_mode='evicted' WHERE id='a'",
+        "UPDATE memories SET supersedes='new',pending_revision=0 WHERE id='c'",
+    ] {
+        conn.execute("SAVEPOINT changed", ()).await.unwrap();
+        conn.execute(change, ()).await.unwrap();
+        assert!(
+            replacement_on(&conn, "old", global)
+                .await
+                .unwrap()
+                .is_none(),
+            "{change}"
+        );
+        conn.execute("ROLLBACK TO changed", ()).await.unwrap();
+        conn.execute("RELEASE changed", ()).await.unwrap();
+    }
+}
+
+#[tokio::test]
 async fn citation_snapshot_refuses_wrong_space_and_mixed_chunk_generations() {
     for update in [
         "UPDATE memories SET space='Other' WHERE id='chunk-1'",

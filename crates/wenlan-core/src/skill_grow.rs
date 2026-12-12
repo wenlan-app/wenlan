@@ -1344,119 +1344,6 @@ pub fn tool_rules(lines: &[SkillLine]) -> Vec<String> {
     rules
 }
 
-/// The heading over the rules of one Space, in a tool's own file (UX-SKILL-38).
-pub const SPACE_RULES_HEADING: &str = "Rules for one project";
-/// Most rules one Space adds to a tool's file, and most all Spaces add.
-const SPACE_RULES_MAX: usize = RULES_MAIN_FILE_MAX;
-const SPACE_RULES_TOTAL_MAX: usize = 2 * RULES_MAIN_FILE_MAX;
-
-/// One Space's own rules.
-pub struct ScopedSpaceRules {
-    /// The Space's name: a Git repository folder with this name points at it
-    /// when no mapped folder holds the working folder.
-    pub space: String,
-    pub rules: Vec<SkillLine>,
-}
-
-/// The part of a tool's own file for the rules of one project: how the
-/// project is picked, the way Wenlan itself picks it for a folder
-/// (`wenlan_types::folder_space`: the longest mapped folder first, then the
-/// Git repository's folder name), then one group per Space. `mappings` are
-/// the person's folder mappings in the order defined: a Space name, or
-/// `None` for a folder whose mapping names no registered Space, where Wenlan
-/// goes on to the repository's name. Rules over the caps are left out and counted, so the tool knows
-/// `read_space_rules` has more. `None` when no Space has a rule to give.
-pub fn space_rules_section(
-    spaces: &[ScopedSpaceRules],
-    mappings: &[(std::path::PathBuf, Option<String>)],
-) -> Option<String> {
-    let mut groups = String::new();
-    let mut left = SPACE_RULES_TOTAL_MAX;
-    for scoped in spaces {
-        let all = tool_rule_texts(&scoped.rules, false, usize::MAX).len();
-        if all == 0 {
-            continue;
-        }
-        let rules = tool_rule_texts(&scoped.rules, false, SPACE_RULES_MAX.min(left));
-        left -= rules.len();
-        groups.push_str(&format!("\nProject {}:\n", tool_file_text(&scoped.space)));
-        for rule in &rules {
-            groups.push_str(&format!("- {rule}\n"));
-        }
-        if all > rules.len() {
-            groups.push_str(&format!(
-                "({} more rules of this project are not written here: read_space_rules has them.)\n",
-                all - rules.len()
-            ));
-        }
-    }
-    if groups.is_empty() {
-        return None;
-    }
-    let pick = if mappings.is_empty() {
-        "The project is the one named like the folder of the Git repository your working \
-         folder is in."
-            .to_string()
-    } else {
-        let listed: Vec<String> = mappings
-            .iter()
-            .map(|(folder, space)| match space {
-                Some(space) => format!(
-                    "{} is project {}",
-                    tool_file_text(&folder.to_string_lossy()),
-                    tool_file_text(space)
-                ),
-                None => format!(
-                    "{} is no project",
-                    tool_file_text(&folder.to_string_lossy())
-                ),
-            })
-            .collect();
-        let otherwise = if mappings.iter().any(|(_, space)| space.is_none()) {
-            "Otherwise, or when that folder is no project,"
-        } else {
-            "Otherwise,"
-        };
-        format!(
-            "If your working folder is inside one of these folders, the project is the one of \
-             the longest such folder: {}. {otherwise} the project is the one named like the \
-             folder of the Git repository your working folder is in.",
-            listed.join("; ")
-        )
-    };
-    Some(format!(
-        "## {SPACE_RULES_HEADING}\n\nKept by Wenlan from my own pages. Wenlan rewrites this \
-         part; change the pages, not these lines. Follow at most one group below: the one of \
-         the project your working folder is in. {pick} With no project, or a project with no \
-         group here, follow none of them.\n{groups}"
-    ))
-}
-
-/// How many rules for one project a tool's file holds as written: the "- "
-/// lines under "## Rules for one project" up to the next heading. The
-/// delivery list counts these, so it says what the file has, not what
-/// Wenlan meant to write.
-pub fn space_rules_written(text: &str) -> usize {
-    let heading = format!("## {SPACE_RULES_HEADING}");
-    let Some(start) = text.lines().position(|line| line.trim_end() == heading) else {
-        return 0;
-    };
-    text.lines()
-        .skip(start + 1)
-        .take_while(|line| !line.starts_with("## ") && !line.starts_with("<!--"))
-        .filter(|line| line.starts_with("- "))
-        .count()
-}
-
-/// Marks the one entry among a tool file's generated lines that holds the
-/// part of rules for one project as a whole, not a line of "My rules".
-const SPACE_PART_MARK: &str = "\u{1}wenlan-space-part\u{1}";
-
-/// `section` as an entry of the generated lines a tool file is built from.
-pub fn space_part_entry(section: &str) -> String {
-    format!("{SPACE_PART_MARK}{section}")
-}
-
 /// Marks the one entry among a tool file's generated lines that holds the
 /// team part: the Everywhere rules of the teams this person is on
 /// ([`crate::rulesync_team_part`]), written last in the file.
@@ -1493,23 +1380,15 @@ pub fn team_part(generated: &[String]) -> Option<&str> {
         .find_map(|entry| entry.strip_prefix(TEAM_PART_MARK))
 }
 
-/// The generated lines without the part of rules for one project, the team
-/// part and the pointer to remembered facts, and the part of rules for one
-/// project when there is one.
-pub fn split_space_part(generated: &[String]) -> (Vec<String>, Option<&str>) {
-    let part = generated
-        .iter()
-        .find_map(|entry| entry.strip_prefix(SPACE_PART_MARK));
-    let lines = generated
+/// Generated rule lines without the separately rendered team and memory sections.
+pub fn generated_rule_lines(generated: &[String]) -> Vec<String> {
+    generated
         .iter()
         .filter(|entry| {
-            !entry.starts_with(SPACE_PART_MARK)
-                && !entry.starts_with(TEAM_PART_MARK)
-                && !entry.starts_with(MEMORY_POINTER_MARK)
+            !entry.starts_with(TEAM_PART_MARK) && !entry.starts_with(MEMORY_POINTER_MARK)
         })
         .cloned()
-        .collect();
-    (lines, part)
+        .collect()
 }
 
 const TOOL_RULES_INTRO: &str = "Kept by Wenlan from my own pages. What I ask for in a \
@@ -1534,15 +1413,9 @@ fn told_section(told: &[String]) -> String {
 /// The block for a tool's own file: the rules used in every Space, one per
 /// line, then what the person told their tools. `None` when there are none.
 pub fn tool_rules_block(lines: &[SkillLine]) -> Option<String> {
-    tool_rules_block_with_space(lines, None)
-}
-
-/// [`tool_rules_block`] with the part of rules for one project
-/// ([`space_rules_section`]) after the every-Space rules.
-pub fn tool_rules_block_with_space(lines: &[SkillLine], space: Option<&str>) -> Option<String> {
     let rules = tool_rule_texts(lines, false, RULES_MAIN_FILE_MAX);
     let told = tool_rule_texts(lines, true, PERSON_PREFERENCES_MAX);
-    if rules.is_empty() && told.is_empty() && space.is_none() {
+    if rules.is_empty() && told.is_empty() {
         return None;
     }
     let mut block = format!("{TOOL_RULES_START}\n");
@@ -1554,10 +1427,6 @@ pub fn tool_rules_block_with_space(lines: &[SkillLine], space: Option<&str>) -> 
         for rule in rules {
             block.push_str(&format!("- {rule}\n"));
         }
-    }
-    if let Some(space) = space {
-        block.push('\n');
-        block.push_str(space);
     }
     block.push_str(&told_section(&told));
     block.push('\n');
@@ -1571,18 +1440,9 @@ pub fn tool_rules_block_with_space(lines: &[SkillLine], space: Option<&str>) -> 
 /// file; Wenlan's managed mark is the line right after it. `None` when there
 /// are no rules.
 pub fn tool_rules_owned_file(lines: &[SkillLine], front_matter: Option<&str>) -> Option<String> {
-    tool_rules_owned_file_with_space(lines, front_matter, None)
-}
-
-/// [`tool_rules_owned_file`] with the part of rules for one project.
-pub fn tool_rules_owned_file_with_space(
-    lines: &[SkillLine],
-    front_matter: Option<&str>,
-    space: Option<&str>,
-) -> Option<String> {
     let rules = tool_rule_texts(lines, false, RULES_MAIN_FILE_MAX);
     let told = tool_rule_texts(lines, true, PERSON_PREFERENCES_MAX);
-    if rules.is_empty() && told.is_empty() && space.is_none() {
+    if rules.is_empty() && told.is_empty() {
         return None;
     }
     let mut file = format!(
@@ -1594,10 +1454,6 @@ pub fn tool_rules_owned_file_with_space(
         for rule in rules {
             file.push_str(&format!("- {rule}\n"));
         }
-    }
-    if let Some(space) = space {
-        file.push('\n');
-        file.push_str(space);
     }
     file.push_str(&told_section(&told));
     file.push('\n');

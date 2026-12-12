@@ -43,6 +43,10 @@ async fn missing_target_occurrence_does_not_add_evidence_to_an_actionable_findin
     insert_page(&conn, "page-unbound-source", Some("workspace-a"), "active").await;
     insert_page(&conn, "page-target", Some("workspace-a"), "active").await;
     set_page_title(&conn, "page-target", "unique").await;
+    // The label has an entity, but there is no page target anywhere.
+    db.create_entity("missing", "concept", Some("workspace-a"))
+        .await
+        .unwrap();
     insert_orphan(&conn, "page-missing-source", "missing").await;
     insert_orphan(&conn, "page-unbound-source", "unique").await;
 

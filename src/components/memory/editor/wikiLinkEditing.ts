@@ -6,7 +6,7 @@ import { processCitations } from "../../../lib/pageCitations";
 import type { MemoryItem, PageCitation } from "../../../lib/tauri";
 import { referenceTargetFromHref, type ReferenceTarget } from "../links/referenceTypes";
 import { getSourceKind } from "../sources/sourcePresentation";
-import { setWritingCompositionActive } from "./writingPresentation";
+import { setReferenceGesture, setWritingCompositionActive } from "./writingPresentation";
 
 export interface ParsedWikiLink {
   from: number;
@@ -221,6 +221,14 @@ function overlap(a: { from: number; to: number }, b: { from: number; to: number 
   return a.from < b.to && b.from < a.to;
 }
 
+function sameDestination(a: ReferenceTarget, b: ReferenceTarget): boolean {
+  if (a.kind === "citation" || b.kind === "citation") {
+    return a.kind === "citation" && b.kind === "citation"
+      && a.citation.source_kind === b.citation.source_kind && a.citation.locator === b.citation.locator;
+  }
+  return a.kind === b.kind && a.id === b.id;
+}
+
 export function createWikiLinkEditing(
   targets: ReadonlyMap<string, string>,
   callbacks: WikiLinkCallbacks,
@@ -258,9 +266,9 @@ export function createWikiLinkEditing(
         this.pendingTouchKey = null;
         this.keyboardAnchor = null;
       }
-      if (this.pointerGestureActive && invalidated) this.endPointerGesture(false);
-      if (this.pointerGestureActive) return;
-      if (invalidated || update.viewportChanged || update.state.field(links) !== update.startState.field(links)
+      if (this.pointerGestureActive && update.docChanged) this.endPointerGesture(false);
+      if (this.pointerGestureActive && !invalidated) return;
+      if (invalidated || update.viewportChanged
         || update.selectionSet || update.state.field(wikiPresentationRevision) !== update.startState.field(wikiPresentationRevision)
         || update.state.field(wikiCompositionState) !== update.startState.field(wikiCompositionState)
         || syntaxTree(update.state) !== syntaxTree(update.startState)) this.rebuild();
@@ -268,6 +276,7 @@ export function createWikiLinkEditing(
     beginPointerGesture(anchor: HTMLAnchorElement, pointerType = ""): void {
       if (this.pointerGestureActive) this.endPointerGesture(false);
       this.pointerGestureActive = true;
+      setReferenceGesture(this.view, true);
       this.pointerType = pointerType;
       this.pendingTouchKey = pointerType === "touch" ? anchor.dataset.inlineReferenceKey ?? null : null;
       this.pointerAnchor = anchor;
@@ -289,6 +298,7 @@ export function createWikiLinkEditing(
       this.pointerListenersActive = false;
       const wasActive = this.pointerGestureActive;
       this.pointerGestureActive = false;
+      setReferenceGesture(this.view, false);
       this.pointerType = "";
       this.pointerAnchor = null;
       if (refresh && wasActive) this.view.dispatch({ effects: refreshWikiLinkPresentation.of(null) });
@@ -327,6 +337,7 @@ export function createWikiLinkEditing(
       const tree = ensureSyntaxTree(state, visibleTo, 20);
       if (!tree) {
         this.references = new Map();
+        if (this.pointerGestureActive) return;
         this.decorations = Decoration.none;
         this.atomic = Decoration.none;
         return;
@@ -385,6 +396,16 @@ export function createWikiLinkEditing(
         this.view.visibleRanges.some((visible) => overlap(range, visible))
         && !excluded.some((blocked) => overlap({ from: range.tokenFrom, to: range.tokenTo }, blocked)))
         .filter((range) => !lineHasHtml(this.view.state.doc.lineAt(range.from), excluded));
+      if (this.pointerAnchor) {
+        // Metadata may finish loading mid-click. Keep the layout still, but
+        // never follow a destination that changed while the button was down.
+        const key = this.pointerAnchor.dataset.inlineReferenceKey!;
+        const old = this.references.get(key)?.target;
+        const next = visibleLinks.find((link) => link.key === key);
+        if (old && next && sameDestination(old, next.target)) this.references.set(key, next);
+        else this.references.delete(key);
+        return;
+      }
       this.references = new Map(visibleLinks.map((range) => [range.key, range]));
       const decorations: Array<Range<Decoration>> = [];
       const atomic: Array<Range<Decoration>> = [];
