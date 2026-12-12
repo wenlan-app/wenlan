@@ -4,6 +4,7 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
+    sync::Mutex,
 };
 
 use anyhow::{bail, ensure, Context, Result};
@@ -210,6 +211,9 @@ impl Setup {
     }
 }
 
+type LoadedSetup = ((PathBuf, Vec<u8>), Manifest);
+static LOADED_SETUP: Mutex<Option<LoadedSetup>> = Mutex::new(None);
+
 impl StoredSetup {
     pub(super) fn read(root: &FileRoot) -> Result<Option<Self>> {
         let path = Path::new(MANIFEST);
@@ -240,8 +244,27 @@ impl StoredSetup {
             cache.insert(hash.0.clone(), bytes.clone());
             Ok(bytes)
         })?;
+        let key = serde_json::to_vec(&self.state)
+            .ok()
+            .map(|state| (root.path().to_path_buf(), state));
+        if let Some(manifest) = key.as_ref().and_then(|key| {
+            let cached = LOADED_SETUP
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            cached
+                .as_ref()
+                .filter(|(old, _)| old == key)
+                .map(|(_, manifest)| manifest.clone())
+        }) {
+            return Ok(manifest);
+        }
         filter_key_skills(&mut manifest, &cache)?;
         check_saved_rules_and_skills(&manifest)?;
+        if let Some(key) = key {
+            *LOADED_SETUP
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some((key, manifest.clone()));
+        }
         Ok(manifest)
     }
 }

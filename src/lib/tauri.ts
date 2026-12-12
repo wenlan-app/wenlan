@@ -1293,6 +1293,7 @@ export interface RulesSetupStatus {
   review_tools: Record<string, RulesSetupTool>;
   last_checked_at?: number;
   tools?: RulesToolStatus[];
+  mcp_key_notices?: string[];
   rule_import_finished?: boolean;
   /** Whole-setup states, such as saved rules that can't be read. */
   notice_codes?: RulesSetupNotice[];
@@ -2888,6 +2889,8 @@ export interface AiMemoryFollow {
 }
 
 export interface AiMemoryStatus {
+  /** Memories on hold until the person decides. */
+  held?: number;
   /** Memories each AI tool keeps on this computer. */
   found: { tool: string; memories: number }[];
   /** A model to read them with is set up. */
@@ -3787,6 +3790,8 @@ export interface Page {
    */
   refresh_blocked_reason?: string | null;
   selection_impacts?: { reason: "selection_removed" | "disconnected" | "unknown"; titles: string[]; unavailable: boolean }[];
+  /** Readable historical memories on a detail read. Never page inputs. */
+  detached_memory_ids?: string[];
   user_edited?: boolean;
   /** Who wrote the page's last version (`page_history.edited_by`), such as
    *  `shared_person:<member>` for another member of a shared Space. */
@@ -4153,6 +4158,8 @@ export type ConceptSource = PageSource;
 export interface PageSourceWithMemory {
   source: PageSource;
   memory: MemoryItem | null;
+  replacement?: { source_id: string; title: string } | null;
+  reference?: { title: string } | null;
 }
 
 /** @deprecated Use {@link PageSourceWithMemory} instead. Kept for gradual migration. */
@@ -4900,12 +4907,14 @@ export async function listMemoriesRich(
   memoryType?: string,
   confirmed?: boolean,
   limit?: number,
+  held?: boolean,
 ): Promise<MemoryItem[]> {
   const memories = await invoke<MemoryItem[]>("list_memories_cmd", {
     domain: domain ?? null,
     memoryType: memoryType ?? null,
     confirmed: confirmed ?? null,
     limit: limit ?? null,
+    held: held ?? null,
   });
   return withDomainArray(memories);
 }
@@ -5262,9 +5271,13 @@ export async function confirmMemory(sourceId: string, confirmed: boolean = true)
   return invoke("confirm_memory", { sourceId, confirmed });
 }
 
-/** Permanently deletes the memory — the "forget" half of the curate flow. */
-export async function deleteMemory(sourceId: string): Promise<void> {
-  return invoke("delete_memory", { sourceId });
+/** Delete permanently by default. A held decision can instead forget the memory. */
+export async function deleteMemory(sourceId: string, permanent?: boolean): Promise<void> {
+  return invoke("delete_memory", { sourceId, ...(permanent === undefined ? {} : { permanent }) });
+}
+
+export async function restoreMemory(sourceId: string): Promise<void> {
+  return invoke("restore_memory", { sourceId });
 }
 
 export async function getPendingRevision(sourceId: string): Promise<PendingRevision | null> {

@@ -3,7 +3,7 @@
  {"date": "2026-12-08", "catch": "Recent list cut to 4 items nobody asked for", "check": "web_recent_all"},
  {"date": "2026-12-08", "catch": "An \"at most 3\" limit with no evidence behind it", "check": null, "why": "A screen can't tell whether a number has evidence behind it: the reviewer asks this on every PR."},
  {"date": "2026-12-08", "catch": "Two back arrows on one screen", "check": "web_back_once"},
- {"date": "2026-12-08", "catch": "High-contrast borders louder than the screens around them", "check": null, "why": "A look question: for the AI look check, not a code check."},
+ {"date": "2026-12-08", "catch": "High-contrast borders louder than the screens around them", "check": null, "why": "A look question: Astra notes it nightly under \"Look and wording\", which is not pass or fail."},
  {"date": "2026-12-08", "catch": "Director desk missing open PRs", "check": null, "why": "Not part of Wenlan: the desk is a status page the leads keep."},
  {"date": "2026-12-09", "catch": "A skill's copies in two tools shown as mirror cards instead of one", "check": "differ_skill"},
  {"date": "2026-12-09", "catch": "A removed skill still delivered to the tools", "check": null, "why": "Removing a skill needs your own yes, which the check must never give."},

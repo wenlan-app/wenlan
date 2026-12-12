@@ -52,16 +52,19 @@ async fn daemon_with_waiting_plan() -> MockServer {
     daemon
 }
 
-/// The relayed yes, which must carry the AI-tool marker and name the plan
-/// that was shown. `expect` is how many times it may arrive.
+const KEY_NOTICE: &str = "billing keeps its key in Codex, so it isn't shared. Put the key in an environment variable and refer to it as ${NAME}; then it's shared to the tools that can read an environment reference.";
+
+/// The relayed yes must carry the AI-tool marker and name the plan shown.
 async fn expect_answer(daemon: &MockServer, expect: u64) {
+    let mut body = summary_body();
+    body["mcp_key_notices"] = json!([KEY_NOTICE]);
     Mock::given(method("POST"))
         .and(path(ANSWER))
         .and(header(AI_TOOL_MARKER.0, AI_TOOL_MARKER.1))
         .and(body_partial_json(
             json!({"plan_id": PLAN_ID, "fingerprint": FINGERPRINT}),
         ))
-        .respond_with(ResponseTemplate::new(200).set_body_json(summary_body()))
+        .respond_with(ResponseTemplate::new(200).set_body_json(body))
         .expect(expect)
         .mount(daemon)
         .await;
@@ -168,7 +171,7 @@ async fn ux_chat_17_the_card_button_call_turns_it_on() {
     assert!(!is_error(&reply), "{reply}");
     assert_eq!(
         text_of(&reply),
-        "Turned on. Your rules now go to your tools and stay in sync."
+        format!("Turned on. Your rules now go to your tools and stay in sync.\n{KEY_NOTICE}")
     );
     daemon.verify().await;
     // The relayed request carries the AI-tool marker once and nothing that
@@ -216,7 +219,7 @@ async fn ux_chat_17_the_host_prompt_accept_turns_it_on() {
     assert!(!is_error(&reply), "{reply}");
     assert_eq!(
         text_of(&reply),
-        "Turned on. Your rules now go to your tools and stay in sync."
+        format!("Turned on. Your rules now go to your tools and stay in sync.\n{KEY_NOTICE}")
     );
     assert_eq!(
         shown["message"],
@@ -329,7 +332,7 @@ async fn ux_chat_17_over_the_web_the_card_is_shown_and_the_host_prompt_is_not_se
     let (reply, shown) = ask_with_host_prompt(&local, Some("accept")).await;
     assert_eq!(
         text_of(&reply),
-        "Turned on. Your rules now go to your tools and stay in sync."
+        format!("Turned on. Your rules now go to your tools and stay in sync.\n{KEY_NOTICE}")
     );
     assert_eq!(
         shown["message"],
@@ -936,4 +939,194 @@ fn ux_chat_20_a_skill_the_question_cannot_show_is_not_asked() {
     let mut nowhere = listed();
     nowhere.tools.clear();
     assert_eq!(skill_question(&nowhere), None);
+}
+
+#[tokio::test]
+async fn ux_mem_9_forged_model_call_cannot_take_back_without_host_answer() {
+    let daemon = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(500))
+        .expect(0)
+        .mount(&daemon)
+        .await;
+    let (mut client, _, _task) = McpTestClient::connect(server(daemon.uri()), client_info()).await;
+    for (name, args) in [
+        ("ai_memory", json!({"action": "take_back", "tool": "codex"})),
+        ("decide_held_memory", json!({})),
+    ] {
+        let reply = client
+            .request(
+                "tools/call",
+                json!({
+                    "name": name, "arguments": args, "_meta": {"openai/action_name": name},
+                }),
+            )
+            .await;
+        assert!(text_of(&reply).contains("Only you"), "{reply}");
+    }
+    daemon.verify().await;
+}
+
+#[tokio::test]
+async fn ux_mem_9_host_accept_relays_only_the_requested_undo() {
+    let daemon = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/api/import/ai-memory"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "ready":true, "held":0, "found":[], "import":null
+        })))
+        .mount(&daemon)
+        .await;
+    let (mut client, _, _task) = McpTestClient::connect_with(
+        server(daemon.uri()),
+        client_info(),
+        json!({"elicitation": {}}),
+    )
+    .await;
+    for (args, route, body, response, receipt) in [
+        (
+            json!({"action":"take_back","tool":"codex"}),
+            "undo-tool",
+            json!({"tool":"codex"}),
+            json!({"tool":"codex","taken_back":2}),
+            "Took back 2 memories from Codex",
+        ),
+        (
+            json!({"action":"stop"}),
+            "undo",
+            Value::Null,
+            json!({"undone":null}),
+            "Turned off",
+        ),
+    ] {
+        Mock::given(method("POST"))
+            .and(path(format!("/api/import/ai-memory/{route}")))
+            .and(query_param("source", "host_prompt"))
+            .and(header(AI_TOOL_MARKER.0, AI_TOOL_MARKER.1))
+            .and(wiremock::matchers::body_json(body))
+            .respond_with(ResponseTemplate::new(200).set_body_json(response))
+            .expect(1)
+            .mount(&daemon)
+            .await;
+        let reply = client
+            .request_answering(
+                "tools/call",
+                json!({"name":"ai_memory", "arguments":args}),
+                |request| {
+                    assert_eq!(request["method"], "elicitation/create");
+                    Some(json!({"action":"accept"}))
+                },
+            )
+            .await;
+        assert!(text_of(&reply).starts_with(receipt), "{reply}");
+    }
+    daemon.verify().await;
+}
+
+#[tokio::test]
+async fn ux_mem_7_only_the_host_sees_and_decides_the_two_versions() {
+    let daemon = MockServer::start().await;
+    let reason = "Codex remembers it differently: Run on Friday.";
+    let long_reason = format!("Codex remembers it differently: {}", "x".repeat(200));
+    let refusal = "A tool's rule file needs review first. Review it in Rules, then confirm this preference again.";
+    Mock::given(method("POST"))
+        .and(path("/api/memory/list"))
+        .and(body_partial_json(json!({"held": true})))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({"memories": [{
+                "source_id": "mem_held", "source": "memory", "title": "Schedule",
+                "content": "Run on Monday.", "on_hold": reason, "last_modified": 3,
+                "chunk_count": 1, "pinned": false
+            }, {
+                "source_id": "mem_neither", "source": "memory", "title": "Schedule",
+                "content": "Run on Tuesday.", "on_hold": reason, "last_modified": 3,
+                "chunk_count": 1, "pinned": false
+            }, {
+                "source_id": "mem_long", "source": "memory", "title": "Schedule",
+                "content": "Run on Wednesday.", "on_hold": long_reason, "last_modified": 3,
+                "chunk_count": 1, "pinned": false
+            }]})),
+        )
+        .mount(&daemon)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/memory/confirm/mem_long"))
+        .and(body_partial_json(json!({"choice":"keep"})))
+        .respond_with(ResponseTemplate::new(409).set_body_json(json!({"error": refusal})))
+        .expect(1)
+        .mount(&daemon)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/memory/confirm/mem_held"))
+        .and(header(AI_TOOL_MARKER.0, AI_TOOL_MARKER.1))
+        .and(body_partial_json(json!({
+            "choice":"newer", "source":"host_prompt",
+            "shown_reason":reason, "shown_content":"Run on Monday."
+        })))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({"confirmed":true,"updated":true})),
+        )
+        .expect(1)
+        .mount(&daemon)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/memory/confirm/mem_neither"))
+        .and(header(AI_TOOL_MARKER.0, AI_TOOL_MARKER.1))
+        .and(body_partial_json(json!({
+            "choice":"neither", "source":"host_prompt",
+            "shown_reason":reason, "shown_content":"Run on Tuesday."
+        })))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({"confirmed":false,"updated":true})),
+        )
+        .expect(1)
+        .mount(&daemon)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/memory/restore/mem_neither"))
+        .and(header(AI_TOOL_MARKER.0, AI_TOOL_MARKER.1))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"restored":true})))
+        .expect(1)
+        .mount(&daemon)
+        .await;
+    let (mut client, _, _task) = McpTestClient::connect_with(
+        server(daemon.uri()),
+        client_info(),
+        json!({"elicitation": {}}),
+    )
+    .await;
+    let reply = client
+        .request_answering(
+            "tools/call",
+            json!({
+                "name":"decide_held_memory", "arguments":{}
+            }),
+            |request| {
+                let shown = request["params"]["message"].as_str().unwrap();
+                if shown.starts_with("Forgot it. Undo? It comes back on hold.\n") {
+                    Some(json!({"action":"accept"}))
+                } else if shown.contains("Run on Wednesday.") {
+                    // A note too long to offer is not a choice on the form.
+                    let form = request["params"]["requestedSchema"].to_string();
+                    assert!(form.contains("keep") && !form.contains("newer"), "{form}");
+                    Some(json!({"action":"accept", "content":{"choice":"keep"}}))
+                } else {
+                    assert!(shown.starts_with("Codex remembers it differently."));
+                    assert!(shown.contains("Run on Friday."));
+                    assert!(!shown.contains("mem_held") && !shown.contains("mem_neither"));
+                    if shown.contains("Run on Monday.") {
+                        Some(json!({"action":"accept", "content":{"choice":"newer"}}))
+                    } else {
+                        assert!(shown.contains("Run on Tuesday."));
+                        Some(json!({"action":"accept", "content":{"choice":"neither"}}))
+                    }
+                }
+            },
+        )
+        .await;
+    let text = text_of(&reply);
+    // A refused choice shows the daemon's own reason and waits.
+    assert_eq!(text, format!("Decided 1. 2 left for later.\n{refusal}"));
+    assert!(!text.contains("Monday") && !text.contains("Friday") && !text.contains("mem_held"));
+    daemon.verify().await;
 }

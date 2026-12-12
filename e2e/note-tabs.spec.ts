@@ -180,3 +180,33 @@ test("one click previews in a single tab; double-click or an edit keeps it; Back
  await expect(page.locator(".notes-list-scroll [aria-expanded=\"true\"]")).toHaveCount(expanded);
  expect(errors.pageErrors).toEqual([]);
 });
+test("UX-HOME-8: a refresh reopens the screen, the page and the tabs this browser tab showed",async({page})=>{
+ test.setTimeout(60_000);
+ const {errors}=await start(page);
+ const tabs=page.getByRole("tablist").getByRole("tab");
+ const refresh=async()=>{await page.reload();await expect(page.locator(".wiki-workspace, .notes-rail-nav").first()).toBeVisible();};
+ const sameTabs=async(selected?:string)=>{
+  await expect(tabs).toHaveCount(2);
+  await expect(tabs.nth(0)).toHaveAccessibleName("Fixture architecture");await expect(tabs.nth(1)).toHaveAccessibleName("Why fixtures stay deterministic");
+  if(selected)await expect(page.getByRole("tab",{name:selected,exact:true})).toHaveAttribute("aria-selected","true");
+ };
+ // Another page, in a second tab, then back to the first tab.
+ await openWikiNote(page,"Why fixtures stay deterministic");
+ await refresh();await sameTabs("Why fixtures stay deterministic");
+ await expect(page.locator(".page-detail")).toContainText("Decision: keep review fixtures deterministic.");
+ await page.getByRole("tab",{name:"Fixture architecture",exact:true}).click();
+ await refresh();await sameTabs("Fixture architecture");
+ // Settings comes back, with the tabs beside it.
+ await page.locator(".identity-menu-trigger").click();await page.getByRole("menuitem",{name:"Settings",exact:true}).click();const settingsHeading=page.locator("main h1").first();await expect(settingsHeading).toBeVisible();const settingsTitle=await settingsHeading.textContent();
+ await refresh();await expect(page.locator("main h1").first()).toHaveText(settingsTitle!);
+ // A new page being written: the same draft, not the page read last (the 2026-12-12 report).
+ await page.getByRole("button",{name:"Back",exact:true}).click();await expect(tabs).toHaveCount(2);
+ await page.locator(".note-tabs").getByRole("button",{name:"New page",exact:true}).click();
+ await page.getByRole("textbox",{name:"Title",exact:true}).fill("Written before a refresh");
+ await page.getByRole("textbox",{name:"Content",exact:true}).fill("Still here after it.");
+ await expect.poll(()=>page.evaluate(()=>sessionStorage.getItem("wenlan:current-view:v1"))).toContain("draftId");
+ await refresh();
+ await expect(page.getByRole("textbox",{name:"Title",exact:true})).toHaveValue("Written before a refresh");
+ await expect(tabs).toHaveCount(3);await expect(tabs.nth(2)).toHaveAttribute("aria-selected","true");
+ expect(errors.pageErrors).toEqual([]);
+});

@@ -1,14 +1,4 @@
-//! What Wenlan itself writes into a tool's own rule file, besides the rules
-//! the person keeps in shared rules: the general tool rules until the page
-//! rules move, the part of rules for one project (UX-SKILL-38) always, the
-//! pointer to remembered facts (UX-MEM-8) always, and last the team part:
-//! the Everywhere rules of each team this person is on and keeps on here
-//! (UX-RULE-SHARE-3).
-//!
-//! Every writer of a tool file and every plan or signature over one takes a
-//! [`ToolFileLines`]. Its lines are private and only built here from the
-//! library as it stands, so no caller can hand a writer an empty list and
-//! drop the part of rules for one project by mistake.
+//! Generated global tool-file lines: general rules, the memory pointer, and team rules.
 
 use std::ops::Deref;
 use std::path::Path;
@@ -17,7 +7,7 @@ use wenlan_core::db::MemoryDB;
 use wenlan_core::skill_grow;
 use wenlan_types::SkillLine;
 
-use super::{db_and_page_root, general_lines, space_part_now, OwnRulePages};
+use super::{db_and_page_root, general_lines, OwnRulePages};
 use crate::error::ServerError;
 use crate::state::SharedState;
 
@@ -33,8 +23,7 @@ pub(crate) struct ToolFileLines(Vec<String>);
 impl ToolFileLines {
     /// The lines as the library stands now. Before the move these are the
     /// general rules; after it page rules and confirmed preferences reach
-    /// tools from shared rules, so only the part of rules for one project
-    /// is left.
+    /// tools from shared rules, so only the pointer and team rules remain.
     pub(crate) async fn now(state: &SharedState) -> Result<Self, ServerError> {
         let (db, page_root) = db_and_page_root(state).await?;
         Self::read(&db, page_root.as_deref()).await
@@ -56,30 +45,18 @@ impl ToolFileLines {
                 .map(|(_, line)| line)
                 .collect()
         };
-        let (space_part, _) = space_part_now(db, page_root).await?;
         let team_part = crate::rulesync_layers::team_part_now().await;
-        Ok(Self::from_parts(
-            merged,
-            &general,
-            space_part.as_deref(),
-            team_part.as_deref(),
-        ))
+        Ok(Self::from_parts(merged, &general, team_part.as_deref()))
     }
 
     /// The lines from parts already read: `general` is ignored once the page
     /// rules moved (`merged`).
-    pub(super) fn from_parts(
-        merged: bool,
-        general: &[SkillLine],
-        space_part: Option<&str>,
-        team_part: Option<&str>,
-    ) -> Self {
+    pub(super) fn from_parts(merged: bool, general: &[SkillLine], team_part: Option<&str>) -> Self {
         let mut lines = if merged {
             Vec::new()
         } else {
             skill_grow::tool_rules(general)
         };
-        lines.extend(space_part.map(skill_grow::space_part_entry));
         lines.push(skill_grow::memory_pointer_entry());
         lines.extend(team_part.map(skill_grow::team_part_entry));
         Self(lines)
@@ -93,26 +70,22 @@ impl ToolFileLines {
     }
 
     /// The lines a tool file still gets once the page rules have moved:
-    /// only the part of rules for one project, the pointer to remembered
-    /// facts and the team part, which are no page rules.
+    /// the pointer to remembered facts and the team part.
     pub(crate) fn after_move(&self) -> Self {
-        let (_, part) = skill_grow::split_space_part(&self.0);
         let pointer =
             skill_grow::memory_pointer(&self.0).map(|_| skill_grow::memory_pointer_entry());
         let team = skill_grow::team_part(&self.0);
         Self(
-            part.map(skill_grow::space_part_entry)
+            pointer
                 .into_iter()
-                .chain(pointer)
                 .chain(team.map(skill_grow::team_part_entry))
                 .collect(),
         )
     }
 
-    /// True when no general tool rule is generated: there may still be the
-    /// part of rules for one project.
+    /// True when no general tool rule is generated.
     pub(crate) fn page_lines_empty(&self) -> bool {
-        skill_grow::split_space_part(&self.0).0.is_empty()
+        skill_grow::generated_rule_lines(&self.0).is_empty()
     }
 
     #[cfg(test)]
@@ -135,10 +108,7 @@ impl Deref for ToolFileLines {
     }
 }
 
-/// Second review of UX-SKILL-38: every writer once took a plain list, and
-/// three passed an empty one, which dropped the part of rules for one
-/// project. Writers now take [`ToolFileLines`]; this keeps a plain empty
-/// list from coming back at a call that builds a tool file's text.
+/// Keep the memory pointer and team rules in every applicable writer.
 #[cfg(test)]
 mod drift_guard {
     fn sources(dir: &std::path::Path, out: &mut Vec<(std::path::PathBuf, String)>) {
@@ -175,7 +145,7 @@ mod drift_guard {
     }
 
     #[test]
-    fn ux_skill_38_no_writer_gets_a_plain_empty_list() {
+    fn generated_lines_no_writer_gets_a_plain_empty_list() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
         let mut files = Vec::new();
         sources(&root, &mut files);
@@ -218,7 +188,7 @@ mod drift_guard {
     /// have been checked: a preview or a comparison of the person's own text.
     /// A new use is a new write site to review, then add here.
     #[test]
-    fn ux_skill_38_empty_lines_only_at_checked_sites() {
+    fn generated_lines_empty_only_at_checked_sites() {
         const ALLOWED: &[(&str, &str, usize)] = &[
             ("rulesync_routes.rs", "nothing_generated()", 5),
             ("rulesync_routes.rs", "AUTHORED_ONLY", 6),

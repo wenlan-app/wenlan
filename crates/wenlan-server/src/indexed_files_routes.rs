@@ -157,6 +157,7 @@ pub async fn handle_get_webpage_chunks(
 /// PUT /api/chunks/{id}/update
 pub async fn handle_update_chunk(
     State(state): State<Arc<RwLock<ServerState>>>,
+    headers: HeaderMap,
     Path(id): Path<String>,
     Json(req): Json<wenlan_types::requests::UpdateChunkRequest>,
 ) -> Result<Json<wenlan_types::responses::SuccessResponse>, ServerError> {
@@ -164,6 +165,7 @@ pub async fn handle_update_chunk(
         let s = state.read().await;
         s.db.clone().ok_or(ServerError::DbNotInitialized)?
     };
+    crate::memory_routes::refuse_ai_deciding_hold(&db, &headers, &id).await?;
     db.update_memory(&id, &req.content)
         .await
         .map_err(ServerError::from)?;

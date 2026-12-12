@@ -397,12 +397,32 @@ impl MemoryDB {
     /// writes those memories again nor lets the tool's old note hold the
     /// person's own edit. That the person turned it off is remembered, also
     /// when it had not started yet: it never starts by itself after
-    /// (UX-MEM-9). Returns the record, or `None` when following was not on.
+    /// (UX-MEM-9). Releases every tool disagreement hold. Returns the
+    /// record, or `None` when following was not on.
     pub async fn undo_ai_memory_import(&self) -> Result<Option<AiMemoryImport>, WenlanError> {
         let was = self.ai_memory_following().await?;
         if let Following::On(_) = &was {
             let ledger = self.ai_memory_ledger().await?;
             self.take_back_and_clear(&ledger).await?;
+        }
+        let held = {
+            let conn = self.conn.lock().await;
+            let mut rows = conn
+                .query(
+                    "SELECT DISTINCT source_id FROM memories
+                     WHERE source = 'memory' AND held_reason LIKE '% remembers it differently%'",
+                    (),
+                )
+                .await
+                .map_err(db_err("ai memory holds"))?;
+            let mut ids = Vec::new();
+            while let Some(row) = rows.next().await.map_err(db_err("ai memory holds"))? {
+                ids.push(row.get::<String>(0).map_err(db_err("ai memory holds"))?);
+            }
+            ids
+        };
+        for id in held {
+            self.release_hold(&id).await?;
         }
         if was != Following::Off {
             let off = serde_json::to_string(&TurnedOff {
@@ -471,8 +491,9 @@ impl MemoryDB {
     /// forgotten, except one the person edited since (theirs) or already
     /// forgot (they can still restore it); a point it put on hold is
     /// released unless another tool's note holds it too (the hold then
-    /// names that tool); and that tool is no longer followed, while the
-    /// others still are. Its ledger rows are cleared, so following it again
+    /// names that tool). Holds missing from the ledger are released too.
+    /// That tool is no longer followed, while the others still are.
+    /// Its ledger rows are cleared, so following it again
     /// starts over for it, except the rows of points the person edited,
     /// forgot or removed (see [`Self::rows_the_person_changed`]). Returns
     /// how many points were taken back, or `None` when following is off.
@@ -528,6 +549,29 @@ impl MemoryDB {
                 continue;
             };
             self.rename_hold_reason(id, tool, other).await?;
+        }
+        let held = {
+            let reason = tool.conflict_reason(None);
+            let conn = self.conn.lock().await;
+            let mut rows = conn
+                .query(
+                    "SELECT DISTINCT source_id FROM memories WHERE source = 'memory'
+                     AND substr(held_reason, 1, length(?1)) = ?1",
+                    libsql::params![reason.trim_end_matches('.')],
+                )
+                .await
+                .map_err(db_err("ai memory tool holds"))?;
+            let mut ids = Vec::new();
+            while let Some(row) = rows.next().await.map_err(db_err("ai memory tool holds"))? {
+                ids.push(
+                    row.get::<String>(0)
+                        .map_err(db_err("ai memory tool holds"))?,
+                );
+            }
+            ids
+        };
+        for id in held {
+            self.release_hold(&id).await?;
         }
         Ok(Some(taken))
     }

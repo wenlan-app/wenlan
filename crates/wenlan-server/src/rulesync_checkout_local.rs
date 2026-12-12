@@ -21,6 +21,8 @@ use crate::{
 
 const START: &str = "<!-- WENLAN CHECKOUT RULES -->\n";
 const END: &str = "<!-- END WENLAN CHECKOUT RULES -->\n";
+const PROJECT_START: &str = "<!-- WENLAN PROJECT RULES -->\n";
+const PROJECT_END: &str = "<!-- END WENLAN PROJECT RULES -->\n";
 const CODEX_HEADER: &str =
     "# Written by Wenlan. Team rules for this repository; Wenlan rewrites this file.\n";
 const EXCLUDE_START: &str = "# Wenlan local rule files\n";
@@ -31,24 +33,28 @@ fn command(repo: &Path, args: &[&str]) -> Result<std::process::Output> {
         .arg("-C")
         .arg(repo)
         .args(args)
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_INDEX_FILE")
+        .env_remove("GIT_COMMON_DIR")
+        .env_remove("GIT_OBJECT_DIRECTORY")
         .env("GIT_TERMINAL_PROMPT", "0")
         .output()?;
     Ok(output)
 }
 
 fn managed_span(source: &str) -> Result<Option<std::ops::Range<usize>>> {
-    let crlf_start = START.replace('\n', "\r\n");
-    let crlf_end = END.replace('\n', "\r\n");
+    let (start, end, start_prefix) = (START, END, "<!-- WENLAN CHECKOUT RULES");
+    let crlf_start = start.replace('\n', "\r\n");
+    let crlf_end = end.replace('\n', "\r\n");
     let (start_marker, end_marker) = if source.contains(&crlf_start) {
         (crlf_start.as_str(), crlf_end.as_str())
     } else {
-        (START, END)
+        (start, end)
     };
     let Some(start) = source.find(start_marker) else {
         ensure!(
-            !source.contains("<!-- WENLAN CHECKOUT RULES")
-                && !source.contains(END)
-                && !source.contains(&crlf_end),
+            !source.contains(start_prefix) && !source.contains(end) && !source.contains(&crlf_end),
             "checkout rule markers changed"
         );
         return Ok(None);
@@ -226,7 +232,7 @@ pub(super) fn prune_inaccessible(
         .keys()
         .cloned()
         .collect::<std::collections::BTreeSet<_>>();
-    let root = FileRoot::open(repo)?;
+    let root = checkout_root(repo)?;
     for name in ["CLAUDE.local.md", ".codex/config.toml"] {
         let record = if name == "CLAUDE.local.md" {
             &mut *claude_record
@@ -385,7 +391,7 @@ fn revoke(
     receipts: &mut BTreeMap<PathBuf, ProposalReceipts>,
     result: &mut RulesSyncReport,
 ) -> Result<()> {
-    let root = FileRoot::open(repo)?;
+    let root = checkout_root(repo)?;
     let mut removed = Vec::new();
     let claude_path = Path::new("CLAUDE.local.md");
     let current = match root.read(claude_path, false) {
@@ -741,6 +747,23 @@ fn review(
     )
 }
 
+fn checkout_root(repo: &Path) -> Result<FileRoot> {
+    let mut root = FileRoot::open(repo)?;
+    let out = command(repo, &["rev-parse", "--git-dir"])?;
+    ensure!(out.status.success(), "cannot find Git directory");
+    let value = String::from_utf8(out.stdout)?;
+    let git = repo
+        .join(value.trim_end_matches(['\r', '\n']))
+        .canonicalize()?;
+    let checkout = repo.canonicalize()?;
+    ensure!(
+        !git.starts_with(&checkout) || git.starts_with(checkout.join(".git")),
+        "Git directory is exposed in the working tree"
+    );
+    root.checkout_git_dir = Some(git);
+    Ok(root)
+}
+
 pub(crate) fn git_common_dir(repo: &Path) -> Result<PathBuf> {
     let out = command(repo, &["rev-parse", "--git-common-dir"])?;
     ensure!(out.status.success(), "cannot find Git common directory");
@@ -754,27 +777,40 @@ pub(crate) fn git_common_dir(repo: &Path) -> Result<PathBuf> {
 }
 
 fn excluded(repo: &Path, path: &str) -> Result<bool> {
-    let out = command(repo, &["check-ignore", "-q", path])?;
-    Ok(out.status.success())
+    let out = command(repo, &["check-ignore", "-q", path])
+        .with_context(|| format!("Could not check Git ignore in {}", repo.display()))?;
+    match out.status.code() {
+        Some(0 | 1) if !out.stderr.is_empty() => {
+            bail!("Could not check Git ignore in {}", repo.display())
+        }
+        Some(0) => Ok(true),
+        Some(1) => Ok(false),
+        _ => bail!("Could not check Git ignore in {}", repo.display()),
+    }
 }
 
 fn tracked(repo: &Path, path: &str) -> Result<bool> {
-    let out = command(repo, &["ls-files", "--error-unmatch", "--", path])?;
-    Ok(out.status.success())
+    let out = command(repo, &["ls-files", "--error-unmatch", "--", path])
+        .with_context(|| format!("Could not check Git tracking in {}", repo.display()))?;
+    match out.status.code() {
+        Some(0) => Ok(true),
+        Some(1) => Ok(false),
+        _ => bail!("Could not check Git tracking in {}", repo.display()),
+    }
 }
 
 fn safe_local_write(repo: &Path, path: &str, result: &mut RulesSyncReport) -> Result<bool> {
     let reason = if tracked(repo, path)? {
         Some("Git tracks that file in this repository; untrack it to get them")
     } else if !excluded(repo, path)? {
-        Some("Git would not ignore that file; fix its ignore rules to get them")
+        Some("Git would not ignore that file; add it to .gitignore or the checkout’s Git exclude file to get them")
     } else {
         None
     };
     if let Some(reason) = reason {
         result.block(
             Code::CheckoutNeedsReview,
-            format!("Wenlan didn't put team rules in {path} because {reason}."),
+            format!("Wenlan didn't put rules in {path} because {reason}."),
         );
     }
     Ok(reason.is_none())
@@ -823,6 +859,115 @@ fn update_exclude(repo: &Path, claude: bool, codex: bool) -> Result<()> {
             "Git exclude changed during sync"
         );
     }
+    Ok(())
+}
+
+/// Write project rules in a block separate from the team checkout block.
+pub(super) fn sync_project_claude(
+    repo: &Path,
+    rules: &str,
+    prior: &mut Option<String>,
+    result: &mut RulesSyncReport,
+) -> Result<()> {
+    let root_check = (|| -> Result<bool> {
+        let output = command(repo, &["rev-parse", "--show-toplevel"])?;
+        ensure!(output.status.success(), "not a Git checkout");
+        let root = String::from_utf8(output.stdout)?;
+        Ok(fs::canonicalize(repo)? == fs::canonicalize(root.trim())?)
+    })();
+    match root_check {
+        Ok(true) => (),
+        Ok(false) => {
+            result.block(Code::CheckoutNeedsReview, format!("Wenlan couldn't put project rules in {} because it is not the Git checkout root; select the checkout root and sync again.", repo.display()));
+            return Ok(());
+        }
+        Err(error) => {
+            result.block(Code::CheckoutNeedsReview, format!("Wenlan couldn't put project rules in {} because the Git checkout could not be found; check the folder and sync again: {error}", repo.display()));
+            return Ok(());
+        }
+    }
+    let root = checkout_root(repo)?;
+    let path = Path::new("CLAUDE.local.md");
+    let current = root.read(path, false)?;
+    let content = match &current {
+        Snapshot::File { .. } => text(&current)?,
+        Snapshot::Absent => "",
+        _ => bail!("CLAUDE.local.md is not a regular file"),
+    };
+    let mut markers = Vec::new();
+    let mut offset = 0;
+    for line in content.split_inclusive('\n') {
+        let text = line.trim_end_matches(['\r', '\n']);
+        if text.starts_with("<!-- WENLAN PROJECT RULES")
+            || text.starts_with("<!-- END WENLAN PROJECT RULES")
+        {
+            markers.push((offset, offset + line.len(), text));
+        }
+        offset += line.len();
+    }
+    let span = match markers.as_slice() {
+        [] => None,
+        [(start, _, first), (_, end, last)]
+            if *first == PROJECT_START.trim_end() && *last == PROJECT_END.trim_end() =>
+        {
+            Some(*start..*end)
+        }
+        _ => {
+            result.block(Code::CheckoutNeedsReview, format!("Wenlan couldn't update project rules in {}/CLAUDE.local.md because its project markers changed; repair the markers and sync again.", repo.display()));
+            return Ok(());
+        }
+    };
+    if let Some(range) = &span {
+        let existing = content[range.clone()].replace("\r\n", "\n");
+        if prior.as_deref().map(|text| text.replace("\r\n", "\n")) != Some(existing) {
+            result.block(Code::CheckoutNeedsReview, format!("Your edits to the project rules in {}/CLAUDE.local.md were kept; check the block before syncing again.", repo.display()));
+            return Ok(());
+        }
+    }
+    if rules.is_empty() && span.is_none() {
+        *prior = None;
+        return Ok(());
+    }
+    if !safe_local_write(repo, "CLAUDE.local.md", result)? {
+        return Ok(());
+    }
+    let newline = if content.contains("\r\n") {
+        "\r\n"
+    } else {
+        "\n"
+    };
+    let block = if rules.is_empty() {
+        String::new()
+    } else {
+        let body = rules.replace("\r\n", "\n");
+        let body = if body.ends_with('\n') {
+            body
+        } else {
+            format!("{body}\n")
+        };
+        format!("{PROJECT_START}{body}{PROJECT_END}").replace('\n', newline)
+    };
+    let mut next = content.to_owned();
+    if let Some(span) = span {
+        next.replace_range(span, &block);
+    } else {
+        if !next.is_empty() && !next.ends_with('\n') {
+            next.push_str(newline);
+        }
+        if !next.is_empty() && !next.ends_with(&format!("{newline}{newline}")) {
+            next.push_str(newline);
+        }
+        next.push_str(&block);
+    }
+    if write(
+        &root,
+        path,
+        &current,
+        (!next.is_empty()).then_some(next.as_str()),
+    )? {
+        result.written.push(repo.join(path).display().to_string());
+    }
+    *prior = (!block.is_empty()).then_some(block);
     Ok(())
 }
 
@@ -920,7 +1065,7 @@ pub(super) fn sync(
     person: bool,
     key: &str,
 ) -> Result<()> {
-    let root = FileRoot::open(repo)?;
+    let root = checkout_root(repo)?;
     let expected = local_text(project)?;
     let wanted = !project.is_empty();
     if !wanted {
@@ -1752,6 +1897,31 @@ pub(crate) mod tests {
         let mut f = Fixture::new();
         f.trust();
         f.run();
+        // Inspect the instant a crash would leave a complete staged file behind.
+        let root = checkout_root(&f.repo).unwrap();
+        let path = Path::new("CLAUDE.local.md");
+        let seen = root.read(path, false).unwrap();
+        root.apply_with(
+            path,
+            &seen,
+            &with_bytes(&seen, b"private rule".to_vec()),
+            crate::rulesync_apply::ApplyOptions {
+                allow_symlink: false,
+                displaced: None,
+                stage_id: None,
+                verify_source: Some(&|| {
+                    assert!(fs::read_dir(f.repo.join(".git"))?.flatten().any(|entry| {
+                        entry
+                            .file_name()
+                            .to_string_lossy()
+                            .starts_with(".wenlan-rules-stage-")
+                            && entry.path().join("entry").is_file()
+                    }));
+                    Ok(false)
+                }),
+            },
+        )
+        .unwrap();
         assert!(command(&f.repo, &["add", "-A"]).unwrap().status.success());
         let staged = command(&f.repo, &["diff", "--cached", "--name-only"]).unwrap();
         let staged = String::from_utf8(staged.stdout).unwrap();
@@ -3115,28 +3285,72 @@ pub(crate) mod tests {
 
     #[test]
     fn rulesync_checkout_codex_rebase_checks_trust_and_tracking_first() {
-        for tracked_file in [false, true] {
-            let mut f = Fixture::new();
-            let (_, codex) = edit_both(&mut f);
-            f.run();
-            if tracked_file {
-                assert!(command(&f.repo, &["add", "-f", ".codex/config.toml"])
-                    .unwrap()
-                    .status
-                    .success());
-            } else {
-                fs::remove_file(f.setup.home.join(".codex/config.toml")).unwrap();
-            }
-            f.approve_rules(
-                crate::rulesync_layers::tests::PROJECT,
-                "Use the approved checklist.\nNew approved line.\n",
-            );
-            f.run();
-            assert_eq!(
-                fs::read_to_string(f.repo.join(".codex/config.toml")).unwrap(),
-                codex
-            );
-        }
+        let home = tempfile::tempdir().unwrap();
+        temp_env::with_vars(
+            [
+                ("HOME", Some(home.path().to_str().unwrap())),
+                ("XDG_CONFIG_HOME", None),
+                ("GIT_TRACE_REFS", None),
+                ("GIT_TEMPLATE_DIR", None),
+                ("GIT_CONFIG_COUNT", None),
+                ("GIT_CONFIG_PARAMETERS", None),
+                ("GIT_EXEC_PATH", None),
+                ("GIT_TRACE_FSMONITOR", None),
+                ("GIT_TRACE_SHALLOW", None),
+                ("GIT_CONFIG_GLOBAL", Some("/dev/null")),
+                ("GIT_CONFIG_NOSYSTEM", Some("1")),
+                ("GIT_DIR", None),
+                ("GIT_WORK_TREE", None),
+                ("GIT_INDEX_FILE", None),
+                ("GIT_COMMON_DIR", None),
+                ("GIT_OBJECT_DIRECTORY", None),
+                ("GIT_TRACE", None),
+                ("GIT_TRACE2", None),
+                ("GIT_TRACE2_EVENT", None),
+                ("GIT_TRACE2_PERF", None),
+                ("GIT_TRACE_SETUP", None),
+                ("GIT_TRACE_PERFORMANCE", None),
+                ("GIT_TRACE_PACKET", None),
+                ("GIT_TRACE_PACK_ACCESS", None),
+                ("GIT_TRACE_CURL", None),
+            ],
+            || {
+                let f = Fixture::new();
+                fs::write(f.repo.join(".git/index"), b"broken index").unwrap();
+                let error = tracked(&f.repo, "CLAUDE.local.md").unwrap_err().to_string();
+                assert!(error.contains(&f.repo.display().to_string()), "{error}");
+                let error = excluded(&f.repo, "").unwrap_err().to_string();
+                assert!(error.contains(&f.repo.display().to_string()), "{error}");
+                let mut report = crate::rulesync_routes::report("Project rules");
+                let mut prior = None;
+                assert!(
+                    sync_project_claude(&f.repo, "new rules", &mut prior, &mut report).is_err()
+                );
+                assert!(!f.repo.join("CLAUDE.local.md").exists());
+                for tracked_file in [false, true] {
+                    let mut f = Fixture::new();
+                    let (_, codex) = edit_both(&mut f);
+                    f.run();
+                    if tracked_file {
+                        assert!(command(&f.repo, &["add", "-f", ".codex/config.toml"])
+                            .unwrap()
+                            .status
+                            .success());
+                    } else {
+                        fs::remove_file(f.setup.home.join(".codex/config.toml")).unwrap();
+                    }
+                    f.approve_rules(
+                        crate::rulesync_layers::tests::PROJECT,
+                        "Use the approved checklist.\nNew approved line.\n",
+                    );
+                    f.run();
+                    assert_eq!(
+                        fs::read_to_string(f.repo.join(".codex/config.toml")).unwrap(),
+                        codex
+                    );
+                }
+            },
+        );
     }
 
     #[test]

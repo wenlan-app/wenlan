@@ -128,6 +128,7 @@ Control, or another agent) makes sure the helper's answer reaches the lead's thr
   the lead. If the maintainer types into a finished helper's own window, the helper
   acts on nothing: it copies the message into its report file and replies only that
   the project thread will answer.
+- Astra 6.3 (Codex, on the Mac) plans, judges and reviews bigger work; Codex builds.
 - The lead owns a helper's result (Codex often over-tests and over-engineers): it gives
   a narrow brief and cuts tests, unused abstractions and scope beyond what the brief,
   the spec and these rules require. Real review findings are fixed, or stated with the PR

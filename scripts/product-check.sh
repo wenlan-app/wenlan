@@ -26,6 +26,9 @@
 #   --web-from DIR a checkout whose node_modules holds Playwright: each
 #                  setup's web screens (served by its own daemon from --bin) are
 #                  then walked. Without it, the web_* journeys are unchecked
+#   --judge        after the page: a model (PRODUCT_CHECK_JUDGE_MODEL, else
+#                  Codex's default) adds look-and-wording notes from the
+#                  screenshots. Notes only; they never change a result
 #
 # Every setup this makes is a scratch copy with its own port, data root and
 # fake home, and is removed at the end, but only when its IN-USE file still
@@ -39,7 +42,7 @@
 set -euo pipefail
 
 REPO="$(cd "$(dirname "$0")/.." && pwd -P)"
-FRESH=0; YOURS=0; BIN=""; OUT=""; EMBED=""; PUBLISH=0; SHA=""; WEB_FROM=""
+FRESH=0; YOURS=0; BIN=""; OUT=""; EMBED=""; PUBLISH=0; SHA=""; WEB_FROM=""; JUDGE=0
 while (($#)); do
   case "$1" in
     --fresh) FRESH=1; shift ;;
@@ -50,7 +53,8 @@ while (($#)); do
     --publish) PUBLISH=1; shift ;;
     --sha) SHA="$2"; shift 2 ;;
     --web-from) WEB_FROM="$2"; shift 2 ;;
-    -h|--help) sed -n '4,35p' "$0"; exit 0 ;;
+    --judge) JUDGE=1; shift ;;
+    -h|--help) sed -n '4,38p' "$0"; exit 0 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done
@@ -169,6 +173,10 @@ rmdir "$SCRATCH" 2>/dev/null || true
 python3 "$REPO/scripts/product_check.py" page --out "$OUT" --expect "$EXPECT" \
   --catches "$REPO/scripts/product_check_catches.json" >/dev/null
 log "page: $OUT/scorecard.md"
+# Astra (through Codex) adds look-and-wording notes to the page; never a pass or fail.
+if ((JUDGE)); then
+  python3 "$REPO/scripts/product_check.py" judge --out "$OUT" >>"$LOGF" 2>&1 || log "the look judge did not run"
+fi
 
 if ((PUBLISH)); then
   # The person's own library, through the real daemon: no scratch env here. The page is

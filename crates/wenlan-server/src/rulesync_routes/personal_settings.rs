@@ -16,7 +16,7 @@ use wenlan_core::rulesync_settings::personal::{
 };
 use wenlan_types::rulesync::{
     KeptInPlace, PullbackAction, PullbackCard, PullbackDecision, PullbackKind,
-    RulesSetupCode as Code, RulesSyncReport,
+    RulesSetupCode as Code, RulesSyncReport, SharingStay,
 };
 
 use super::{with_bytes, Kind, Manifest, Pending, Setup};
@@ -351,6 +351,21 @@ impl View {
             })
             .collect();
         Ok(Self { files, enrolled })
+    }
+
+    pub(super) fn key_notices(&self, manifest: &Manifest) -> Vec<String> {
+        let mut notices = Vec::new();
+        for (location, file) in &self.files {
+            let Ok(file) = file else { continue };
+            for (name, entry, refusal) in file.doc.refused_servers(location.tool) {
+                if refusal == Refusal::MayHoldKey
+                    && !manifest.keys.covers(&location.path, &entry.key)
+                {
+                    notices.push(key_notice(location.tool, name));
+                }
+            }
+        }
+        notices
     }
 
     fn additions(&self, source: &Source) -> usize {
@@ -689,8 +704,16 @@ pub(super) struct SettingShares {
     /// (tool id, item, reason)
     pub(super) stays: Vec<(&'static str, String, String)>,
     pub(super) already_there: usize,
-    /// Servers that may hold a key, shared only with the person's second yes.
-    pub(super) keys: super::key_shares::KeyGroup,
+}
+
+fn key_notice(tool: &str, name: Option<&str>) -> String {
+    format!(
+        "{} keeps its key in {}, so it isn't shared. {}",
+        name.filter(|s| !s.is_empty() && !s.contains(char::is_control))
+            .unwrap_or("A server"),
+        tool_name(tool),
+        SharingStay::KEY_GUIDANCE,
+    )
 }
 
 pub(super) fn tool_name(id: &str) -> &'static str {
@@ -877,18 +900,15 @@ impl Setup {
                         },
                     ));
                 }
-                // Servers that may hold a key in a managed tool form the key
-                // group; a copy Wenlan made is not listed again.
                 let reason = match refusal {
-                    Refusal::MayHoldKey if enrolled => continue,
-                    Refusal::MayHoldKey => "it may contain a key and its tool is not managed",
-                    Refusal::Unsafe(reason) => reason,
+                    Refusal::MayHoldKey => key_notice(location.tool, name),
+                    Refusal::Unsafe(reason) => reason.into(),
                 };
                 if manifest.keys.covers(&location.path, &entry.key) {
                     continue;
                 }
                 let item = view.mcp_label(location, name);
-                shares.stays.push((location.tool, item, reason.into()));
+                shares.stays.push((location.tool, item, reason));
             }
             if enrolled {
                 // Hooks on tool use, prompts or permissions can approve or
@@ -1022,8 +1042,6 @@ impl Setup {
                 }
             }
         }
-        let taken = wanted.keys().cloned().collect();
-        shares.keys = super::key_shares::plan(&view, manifest, &mut worktrees, &taken)?;
         for (_, mut candidates) in wanted {
             let first = candidates.remove(0);
             if candidates
@@ -1059,10 +1077,9 @@ impl Setup {
     /// Settings proposals waiting in To review, read without writing.
     pub(super) fn personal_setting_proposals(
         &self,
-        root: &FileRoot,
+        view: &View,
         manifest: &Manifest,
     ) -> Result<Vec<PullbackCard>> {
-        let view = View::read(&self.home, root, manifest)?;
         let mut worktrees = DeliveryWorktrees::new(&self.home)?;
         let mut cards = Vec::new();
         for (location, file) in &view.files {
@@ -1077,7 +1094,7 @@ impl Setup {
                 let current = file.doc.entry(&state.key);
                 if awaits_review(location, file, state, current) {
                     cards.push(
-                        proposal(&view, manifest, &mut worktrees, location, state, current)?.card,
+                        proposal(view, manifest, &mut worktrees, location, state, current)?.card,
                     );
                 }
             }

@@ -232,6 +232,52 @@ class WebTest(unittest.TestCase):
         self.assertEqual(pc.web_back_once(s)[0], pc.UNCHECKED)
 
 
+class JudgeTest(unittest.TestCase):
+    def setup_out(self, tmp, codex_body):
+        out = os.path.join(tmp, "out")
+        os.makedirs(os.path.join(out, "fresh-screens"))
+        open(os.path.join(out, "fresh-screens", "docs.png"), "wb").close()
+        with open(os.path.join(out, "scorecard.md"), "w") as f:
+            f.write("# page\n")
+        bindir = os.path.join(tmp, "bin")
+        os.makedirs(bindir)
+        codex = os.path.join(bindir, "codex")
+        with open(codex, "w") as f:
+            f.write("#!/bin/sh\n" + codex_body)
+        os.chmod(codex, 0o755)
+        return out, bindir
+
+    def judge(self, out, bindir):
+        saved = os.environ.get("PATH")
+        os.environ["PATH"] = bindir + os.pathsep + saved
+        try:
+            pc.main(["judge", "--out", out, "--model", "astra-test"])
+        finally:
+            os.environ["PATH"] = saved
+        return open(os.path.join(out, "scorecard.md")).read()
+
+    def test_notes_are_added_under_the_model_name(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            # The prompt must come last, right after "--", or Codex reads it as one more image.
+            body = ('ans=""; prev=""; for a in "$@"; do [ "$prev" = "--output-last-message" ] && ans="$a"; '
+                    'last2="$prev"; prev="$a"; done\n'
+                    '[ "$last2" = "--" ] || exit 3\n'
+                    'case "$prev" in "You are judging"*) ;; *) exit 4 ;; esac\n'
+                    'echo "1. docs.png: loud border" > "$ans"\n')
+            md = self.judge(*self.setup_out(tmp, body))
+            self.assertIn("## Look and wording (astra-test; notes, not pass or fail)", md)
+            self.assertIn("1. docs.png: loud border", md)
+
+    def test_a_judge_that_fails_says_not_judged(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out, bindir = self.setup_out(tmp, "exit 1\n")
+            with open(os.path.join(out, "judge.md"), "w") as f:
+                f.write("yesterday's notes")
+            md = self.judge(out, bindir)
+            self.assertIn("Not judged: Codex stopped without an answer (exit 1).", md)
+            self.assertNotIn("yesterday's notes", md)
+
+
 class CopySafetyTest(unittest.TestCase):
     """A copy of the real setup may hold links to real files: nothing may write there."""
 

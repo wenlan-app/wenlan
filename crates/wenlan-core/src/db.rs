@@ -176,7 +176,7 @@ pub use page_basis::{
     BASIS_STATE_PENDING, BASIS_STATE_UNAVAILABLE,
 };
 pub use presence_review::ReviewOutcome;
-pub use scoped_pages::MemberPageTarget;
+pub use scoped_pages::{MemberPageTarget, PageSourceSet};
 pub use truth_exposure::{
     CutoverFence, CutoverLease, CutoverPhase, TruthMarkerAudit, TRUTH_CUTOVER_FENCE_KEY,
     TRUTH_CUTOVER_GENERATION_KEY,
@@ -512,6 +512,17 @@ fn distillation_not_superseded(alias: &str) -> String {
 /// the three distillation pool queries did not, which is what this shares.
 fn distillation_row_is_reviewed(alias: &str) -> String {
     format!("COALESCE({alias}.pending_revision, 0) = 0")
+}
+
+// Page citations and recompilation must agree on what can ground a claim.
+// A decision's archive policy doesn't mean the decision itself was withdrawn.
+fn page_source_chunk_is_live(alias: &str) -> String {
+    format!(
+        "{} AND {} AND {}",
+        distillation_row_is_reviewed(alias),
+        not_self_archived(alias),
+        not_held(alias)
+    )
 }
 
 fn capture_memory_source(source: &str) -> &str {
@@ -57754,43 +57765,29 @@ impl MemoryDB {
             .map(|(i, _)| format!("?{}", i + 1))
             .collect::<Vec<_>>()
             .join(",");
-        // Folder documents are the only multi-chunk canonical sources that a
-        // Wiki refresh may expand. Other source kinds retain the historical
-        // chunk-zero projection, even on the refresh path.
-        let sql = if include_all_chunks {
-            // The writer replaces the full set of rows for a folder document
-            // atomically. Validate the visible generation below before using it.
-            format!(
-                "SELECT m.source_id, m.content, m.chunk_index, m.source, m.source_agent, m.space, m.content_hash, m.version \
-             FROM memories AS m \
-             WHERE m.source != 'episode' AND m.held_reason IS NULL AND m.source_id IN ({}) \
-               AND (m.chunk_index = 0 OR EXISTS (\
-                   SELECT 1 FROM memories AS head \
-                   WHERE head.source_id = m.source_id AND head.chunk_index = 0 \
-                     AND head.source = 'memory' AND head.source_agent = 'folder'\
-               ))\
-               AND m.source_id NOT IN (\
-                   SELECT supersedes FROM memories \
-                   WHERE supersedes IS NOT NULL AND pending_revision = 0 \
-                     AND source = 'memory' AND supersede_mode = 'hide' \
-                   GROUP BY supersedes\
-               )\
-             ORDER BY m.source_id ASC, m.chunk_index ASC",
-                placeholders
-            )
+        // Even the exact-id fallback must not recover text from a withdrawn
+        // source. Exclude the whole document if any chunk is unavailable.
+        let eligible = format!(
+            "m.source != 'episode' AND {} AND NOT EXISTS (\
+                 SELECT 1 FROM memories part WHERE part.source=m.source \
+                   AND part.source_id=m.source_id AND NOT ({}))",
+            not_hidden_by_superseder(&ReadScope::Global, "m"),
+            page_source_chunk_is_live("part")
+        );
+        // Only folder documents expand beyond chunk zero on the refresh path.
+        let chunks = if include_all_chunks {
+            "(m.chunk_index = 0 OR EXISTS (\
+                SELECT 1 FROM memories AS head \
+                WHERE head.source_id = m.source_id AND head.chunk_index = 0 \
+                  AND head.source = 'memory' AND head.source_agent = 'folder'\
+            )) ORDER BY m.source_id ASC, m.chunk_index ASC"
         } else {
-            format!(
-                "SELECT source_id, content, chunk_index, source, source_agent, space, content_hash, version \
-             FROM memories WHERE source != 'episode' AND held_reason IS NULL AND source_id IN ({}) AND chunk_index = 0 \
-               AND source_id NOT IN (\
-                   SELECT supersedes FROM memories \
-                   WHERE supersedes IS NOT NULL AND pending_revision = 0 \
-                     AND source = 'memory' AND supersede_mode = 'hide' \
-                   GROUP BY supersedes\
-               )",
-                placeholders
-            )
+            "m.chunk_index = 0"
         };
+        let sql = format!(
+            "SELECT m.source_id, m.content, m.chunk_index, m.source, m.source_agent, m.space, m.content_hash, m.version \
+             FROM memories AS m WHERE m.source_id IN ({placeholders}) AND {eligible} AND {chunks}"
+        );
         let params: Vec<libsql::Value> = source_ids
             .iter()
             .map(|id| libsql::Value::Text(id.clone()))
@@ -57915,14 +57912,7 @@ impl MemoryDB {
                 .collect::<Vec<_>>()
                 .join(",");
             let id_sql = format!(
-                "SELECT id, content FROM memories WHERE source != 'episode' AND held_reason IS NULL AND id IN ({}) \
-                 AND source_id NOT IN (\
-                     SELECT supersedes FROM memories \
-                     WHERE supersedes IS NOT NULL AND pending_revision = 0 \
-                     AND source = 'memory' AND supersede_mode = 'hide' \
-                     GROUP BY supersedes\
-                 )",
-                id_placeholders
+                "SELECT m.id, m.content FROM memories AS m WHERE m.id IN ({id_placeholders}) AND {eligible}"
             );
             let id_params: Vec<libsql::Value> = unresolved
                 .iter()

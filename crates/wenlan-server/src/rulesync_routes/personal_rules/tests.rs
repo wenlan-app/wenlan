@@ -1086,13 +1086,13 @@ fn personal_rule_plan_removes_a_previously_shared_donor_addition() {
     accept_local_rule_additions(&fixture, addition);
     let preview = fixture
         .setup
-        .build_share_preview(Some(&[]), false, fixture_skill_renderer)
+        .build_share_preview(Some(&[]), fixture_skill_renderer)
         .unwrap();
     fixture
         .setup
         .apply_share(
             &preview.token,
-            super::super::share::KeyAnswer::No,
+            true,
             Some(&[]),
             &crate::skill_grow::tfl(&[]),
             true,
@@ -1118,13 +1118,13 @@ fn personal_rule_plan_removes_a_previously_shared_donor_addition() {
 fn share_fixture_rules(fixture: &Fixture) {
     let preview = fixture
         .setup
-        .build_share_preview(Some(&[]), false, fixture_skill_renderer)
+        .build_share_preview(Some(&[]), fixture_skill_renderer)
         .unwrap();
     fixture
         .setup
         .apply_share(
             &preview.token,
-            super::super::share::KeyAnswer::No,
+            true,
             Some(&[]),
             &crate::skill_grow::tfl(&[]),
             true,
@@ -1821,7 +1821,7 @@ fn person_confirmed_rule_share_records_one_change_with_person_confirmer() {
     fixture.adopt_from_plan();
     let plan = fixture
         .setup
-        .build_share_preview(Some(&[]), false, fixture_skill_renderer)
+        .build_share_preview(Some(&[]), fixture_skill_renderer)
         .unwrap();
     assert!(plan.rules.iter().any(|rule| !rule.kept), "{plan:?}");
 
@@ -1829,7 +1829,7 @@ fn person_confirmed_rule_share_records_one_change_with_person_confirmer() {
         .setup
         .apply_share(
             &plan.token,
-            super::super::share::KeyAnswer::No,
+            true,
             Some(&[]),
             &crate::skill_grow::tfl(&[]),
             true,
@@ -5533,178 +5533,6 @@ fn ux_skill_37_spacing_and_headings_do_not_leave_the_shared_rules() {
     }
 }
 
-/// UX-SKILL-38: the part of rules for one project, as the generated entry
-/// the page sync hands the writer.
-fn space_part_for_tests() -> String {
-    wenlan_core::skill_grow::space_part_entry(
-        "## Rules for one project\n\nFollow at most one group below.\n\n\
-         Project Origin:\n- Run the release checklist before tagging a version.\n",
-    )
-}
-
-#[test]
-fn ux_skill_38_rulesync_home_file_keeps_the_space_part_after_the_move() {
-    use super::super::tests::CODEX;
-    let fixture = adopted_fixture();
-    let generated = ["Read the decision log.".to_owned(), space_part_for_tests()];
-    fixture.sync_generated(&generated);
-    let before = std::fs::read_to_string(fixture.setup.home.join(CODEX)).unwrap();
-    assert!(before.contains("- Read the decision log.\n"), "{before}");
-    assert!(before.contains("## Rules for one project"), "{before}");
-    assert!(!before.contains("wenlan-space-part"), "{before}");
-    let snapshot = PageRuleSnapshot {
-        rules: vec![page_rule(&generated[0], "page", 2)],
-        ..Default::default()
-    };
-    let plan = preview_page_move(&fixture, snapshot.clone(), &generated);
-    fixture
-        .setup
-        .apply_plan(
-            &plan.id,
-            None,
-            &crate::skill_grow::tfl(&generated),
-            Some(snapshot),
-            &fixture_rule_renderer,
-        )
-        .unwrap();
-    assert!(fixture.sync_generated(&generated).blocked.is_empty());
-    let manifest = fixture.setup.load().unwrap().unwrap();
-    assert_eq!(manifest.page_rules, PageRulesState::Merged);
-    let after = std::fs::read_to_string(fixture.setup.home.join(CODEX)).unwrap();
-    assert_eq!(
-        after.matches("Read the decision log.").count(),
-        1,
-        "{after}"
-    );
-    assert_eq!(
-        after.matches("## Rules for one project").count(),
-        1,
-        "{after}"
-    );
-    assert!(after.contains("tagging a version."), "{after}");
-    assert!(!manifest.master.shared.contains("tagging a version."));
-}
-
-#[test]
-fn ux_skill_38_an_edit_inside_the_space_part_is_refused_not_lost() {
-    use super::super::tests::CODEX;
-    let fixture = adopted_fixture();
-    let generated = [space_part_for_tests()];
-    fixture.sync_generated(&generated);
-    let path = fixture.setup.home.join(CODEX);
-    let edited = std::fs::read_to_string(&path).unwrap().replace(
-        "before tagging a version.",
-        "before tagging a version, twice.",
-    );
-    std::fs::write(&path, &edited).unwrap();
-    let report = fixture.sync_generated(&generated);
-    let kept = std::fs::read_to_string(&path).unwrap();
-    assert!(
-        kept.contains("tagging a version, twice."),
-        "{kept}\n{report:?}"
-    );
-    assert!(!report.proposals.is_empty(), "{report:?}");
-}
-
-/// UX-SKILL-38, second review: after the move, with a Space rule present, a
-/// tool's plan is signed over the same lines the apply reads, so the person
-/// can apply it, and both a plan and the person's own confirm leave the part
-/// of rules for one project in the tool's file. Real review finding: tool
-/// plans were built with no lines and every one was refused as changed.
-#[test]
-fn ux_skill_38_after_the_move_plans_and_confirms_keep_the_space_part() {
-    use super::super::tests::CODEX;
-    const SPACE_RULE: &str = "Run the release checklist before tagging a version.";
-    let fixture = adopted_fixture();
-    let own = "One rule.".to_string();
-    let part = wenlan_core::skill_grow::space_part_entry(&format!(
-        "## Rules for one project\n\nProject Origin:\n- {SPACE_RULE}\n"
-    ));
-    let before = [own.clone(), part.clone()];
-    fixture.sync_generated(&before);
-    let snapshot = PageRuleSnapshot {
-        rules: vec![page_rule(&own, "rule-page", 4)],
-        ..Default::default()
-    };
-    let moved = preview_page_move(&fixture, snapshot.clone(), &before);
-    fixture
-        .setup
-        .apply_plan(
-            &moved.id,
-            None,
-            &crate::skill_grow::tfl(&before),
-            Some(snapshot),
-            &fixture_rule_renderer,
-        )
-        .unwrap();
-    let manifest = fixture.setup.load().unwrap().unwrap();
-    assert_eq!(manifest.page_rules, PageRulesState::Merged);
-    let codex = || std::fs::read_to_string(fixture.setup.home.join(CODEX)).unwrap();
-    assert_eq!(codex().matches(SPACE_RULE).count(), 1, "{}", codex());
-
-    // What the routes read after the move: only the part.
-    let after = crate::skill_grow::tfl(&[part]);
-    // The second review's failure was a plan made with other generated lines
-    // refused when applied with the part. A plan is about the person's text,
-    // so it now applies and the tool file keeps the part.
-    let earlier = propose_with_lines(
-        &fixture,
-        vec![PersonalRuleEdit {
-            layer: PersonalRuleLayer::Shared,
-            text: pages::with_shared_line(&manifest.master.shared, "Write the test first."),
-            remove: false,
-        }],
-        &crate::skill_grow::ToolFileLines::nothing_generated(),
-        Some("claude-code".into()),
-        None,
-    );
-    fixture
-        .setup
-        .apply_rule_plan(&earlier.id, &after, &fixture_rule_renderer)
-        .expect("a plan made before the generated lines changed");
-    let text = codex();
-    assert!(text.contains("Write the test first."), "{text}");
-    assert_eq!(text.matches(SPACE_RULE).count(), 1, "{text}");
-    let manifest = fixture.setup.load().unwrap().unwrap();
-    let text = pages::with_shared_line(&manifest.master.shared, "Use pnpm, not npm.");
-    let plan = propose_with_lines(
-        &fixture,
-        vec![PersonalRuleEdit {
-            layer: PersonalRuleLayer::Shared,
-            text,
-            remove: false,
-        }],
-        &after,
-        Some("claude-code".into()),
-        None,
-    );
-    fixture
-        .setup
-        .apply_rule_plan(&plan.id, &after, &fixture_rule_renderer)
-        .expect("a tool's plan made and applied after the move");
-    let text = codex();
-    assert!(text.contains("Use pnpm, not npm."), "{text}");
-    assert_eq!(text.matches(SPACE_RULE).count(), 1, "{text}");
-
-    let confirmed = fixture.setup.change_page_rules(
-        &after,
-        PageChange {
-            snapshot: PageRuleSnapshot {
-                rules: vec![preference_rule("Keep commits small.", "mem_small", 1)],
-                ..Default::default()
-            },
-            remove: BTreeSet::new(),
-            confirmed: true,
-            proposer: None,
-        },
-        &fixture_rule_renderer,
-    );
-    assert!(confirmed.unwrap().plan_id.is_none());
-    let text = codex();
-    assert!(text.contains("Keep commits small."), "{text}");
-    assert_eq!(text.matches(SPACE_RULE).count(), 1, "{text}");
-}
-
 /// A fixture whose page rules were already moved into Space pages.
 fn page_rules_moved_fixture() -> Fixture {
     let fixture = adopted_fixture();
@@ -6854,4 +6682,46 @@ fn ux_skill_56_bring_in_preserves_canonical_line_order_and_repeats() {
         "{}",
         adoption.shared
     );
+}
+
+/// UX-SKILL-38: after the move, a rulesync home file that still holds
+/// Wenlan's old part for one project loses it at the next sync, and the
+/// person's own text stays.
+#[test]
+fn ux_skill_38_rulesync_home_file_drops_the_old_project_part() {
+    use super::super::tests::CODEX;
+    const PROJECT_RULE: &str = "Run the release checklist before tagging a version.";
+    let fixture = adopted_fixture();
+    let old_part = format!(
+        "## Rules for one project\n\nKept by Wenlan from my own pages. Wenlan rewrites this \
+         part; change the pages, not these lines. Follow at most one group below: the one of \
+         the project your working folder is in.\n\nProject Origin:\n- {PROJECT_RULE}\n"
+    );
+    let copied = format!("Keep this.\n\n{old_part}\n## Notes\nKeep this too.\n");
+    let fresh = Fixture::with_tool_files(&[(CODEX, &copied)]);
+    fresh.adopt_from_plan();
+    let master = fresh.setup.load().unwrap().unwrap().master;
+    let own = master.authored_rule_text("codexcli");
+    assert!(
+        own.contains("Keep this.") && own.contains("Keep this too.") && !own.contains(PROJECT_RULE),
+        "{own}"
+    );
+
+    // The old part reached the file as a generated section after the
+    // person's text, as Wenlan wrote it before.
+    fixture.sync_generated(&[wenlan_core::skill_grow::team_part_entry(&old_part)]);
+    let path = fixture.setup.home.join(CODEX);
+    let before = std::fs::read_to_string(&path).unwrap();
+    assert!(before.contains(PROJECT_RULE), "{before}");
+    let report = fixture.sync_generated(&[]);
+    assert!(report.blocked.is_empty(), "{report:?}");
+    let after = std::fs::read_to_string(&path).unwrap();
+    assert!(!after.contains(PROJECT_RULE), "{after}");
+    assert!(!after.contains("## Rules for one project"), "{after}");
+    let own = before
+        .split("## Rules for one project")
+        .next()
+        .unwrap()
+        .trim_end();
+    assert!(after.starts_with(own), "{after}");
 }

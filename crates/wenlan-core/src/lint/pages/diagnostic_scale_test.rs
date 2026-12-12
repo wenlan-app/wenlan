@@ -74,6 +74,7 @@ async fn generate_fixture(root: &Path) {
                title TEXT NOT NULL,
                version INTEGER NOT NULL,
                status TEXT NOT NULL,
+               kind TEXT NOT NULL DEFAULT 'concept',
                creation_kind TEXT NOT NULL,
                review_status TEXT NOT NULL,
                workspace TEXT,

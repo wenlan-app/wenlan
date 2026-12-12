@@ -874,6 +874,9 @@ pub struct AiToolAnswerReply {
     /// changes the team's Rules; the person shares the rule again in Wenlan.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub team_copy_left: bool,
+    /// Servers that stay local when the person turns on sync.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mcp_key_notices: Vec<String>,
 }
 
 /// Where the person said yes inside their AI tool.

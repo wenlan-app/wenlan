@@ -75,6 +75,9 @@ pub struct AiMemoryImportSummary {
 /// following, if it is on. Counts only; no memory text.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AiMemoryImportStatus {
+    /// Current memories waiting for the person to decide.
+    #[serde(default)]
+    pub held: usize,
     pub found: Vec<AiMemoryToolCount>,
     /// A model to read the memories with is set up.
     pub ready: bool,

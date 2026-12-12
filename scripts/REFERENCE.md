@@ -61,3 +61,16 @@ For a helper or agent job (Codex included), linked from the root `AGENTS.md`.
   real home or data folders.
 - The helper's own Wenlan tools stay on the real library, so it uses them only for what
   the brief asks (such as saving a handoff), never to test a change.
+
+## Lock owner probe: four statuses
+
+`lock_owner_file_appeared` is the one probe here with FOUR statuses, and the
+  fourth is not decoration: `0` an owner appeared, `1` the lock DIRECTORY went
+  away while waiting, `2` the directory could not be read, `3` the lock is still
+  there and still names nobody. 1 and 3 were one status, and the caller refused
+  on both — while the source comment promised 1 would go round again and let
+  `mkdir` arbitrate. A lock that was released mid-wait is not an unattributable
+  lock; a lock that is still standing with no owner in it is, and recovering
+  THAT is how two commands come to share a lock directory. When a fourth answer
+  exists, spell it; folding it into a neighbour is the same defect as folding
+  "could not measure" into "no".

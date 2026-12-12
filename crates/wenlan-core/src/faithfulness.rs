@@ -21,10 +21,11 @@ const STOPWORDS: &[&str] = &[
 /// markers to sentences) needs indices aligned with the raw scan.
 /// `split_sentences` drops them at its own layer instead.
 pub fn sentence_spans(body: &str) -> Vec<(usize, usize)> {
-    let re = regex::Regex::new(r"(?m)[.!?]+\s+").expect("static regex");
+    static SENTENCE_END: std::sync::LazyLock<regex::Regex> =
+        std::sync::LazyLock::new(|| regex::Regex::new(r"(?m)[.!?]+\s+").expect("static regex"));
     let mut spans = Vec::new();
     let mut prev = 0;
-    for m in re.find_iter(body) {
+    for m in SENTENCE_END.find_iter(body) {
         spans.push((prev, m.start()));
         prev = m.end();
     }
