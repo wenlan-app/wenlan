@@ -1868,6 +1868,15 @@ where
     Ok(overlays)
 }
 
+/// The text without lines that are only an old generator's header comment.
+fn without_generated_header_lines(text: &str) -> String {
+    text.split_inclusive('\n')
+        .filter(|line| {
+            !rulesync_adopt::generated_header(line).is_some_and(|(rest, _)| rest.trim().is_empty())
+        })
+        .collect()
+}
+
 /// A personal rule whose full text is delivered to one file and named from
 /// each tool's always-loaded rule file by a one-line pointer.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -2224,7 +2233,11 @@ impl PersonalMaster {
         live: &str,
     ) -> Result<String> {
         let live = rulesync_adopt::generated_header(live).map_or(live, |(body, _)| body);
+        // Files delivered before a stored header was dropped still carry it
+        // as a line inside the text: compare and bring in without it.
+        let live = &without_generated_header_lines(live);
         let authored_base = self.authored_rule_text(target);
+        let delivered_base = without_generated_header_lines(delivered_base);
         let generated = delivered_base.strip_prefix(&authored_base).unwrap_or("");
         let (live, generated) = match crate::rulesync_team_part::part_of_generated(generated) {
             Some(part) => {
@@ -2694,6 +2707,25 @@ mod tests {
                 .unwrap(),
             ""
         );
+    }
+
+    #[test]
+    fn rulesync_authored_overlay_matches_a_base_delivered_with_the_header() {
+        let header = "<!-- Generated from ~/.agents/AGENTS.md. Edit the canonical source and reinstall this payload. -->\n";
+        let mut master: PersonalMaster = serde_json::from_str(
+            r#"{"shared":"","overlays":{},"codex_sync_replaced":false,"skills":[],"overrides":{}}"#,
+        )
+        .unwrap();
+        master.shared = "Shared rule.\n".into();
+        master.overlays.insert("cursor".into(), "Cursor rule.\n".into());
+        let authored = master.authored_rule_text("cursor");
+        let old = authored.replacen("Cursor rule.\n", &format!("{header}Cursor rule.\n"), 1);
+        assert_ne!(old, authored, "{authored}");
+        let delivered = format!("{old}\nGenerated pointer.\n");
+        let live = format!("{delivered}Own new line.\n");
+        let overlay = master.authored_overlay("cursor", &delivered, &live).unwrap();
+        assert!(overlay.contains("Own new line."), "{overlay}");
+        assert!(!overlay.contains("Generated"), "{overlay}");
     }
 
     #[test]
