@@ -1866,6 +1866,148 @@ async fn connected_rules_tools(db: &MemoryDB) -> Result<HashSet<&'static str>, S
         .collect())
 }
 
+pub(crate) const OLD_PROJECT_INTRO: &str =
+    "Kept by Wenlan from my own pages. Wenlan rewrites this \
+    part; change the pages, not these lines. Follow at most one group below: the one of \
+    the project your working folder is in.";
+pub(crate) const OLD_PROJECT_MORE: &str =
+    " more rules of this project are not written here: read_space_rules has them.)";
+
+/// Legacy receipts prove the destination, not its bytes. Before replacing a
+/// marked block or an owned file, account for every line that would be lost.
+fn checked_project_section(
+    text: &str,
+    recorded: bool,
+    general: &[SkillLine],
+    layers: &HashMap<String, (String, Vec<SkillLine>)>,
+) -> Result<Option<std::ops::Range<usize>>, &'static str> {
+    use wenlan_core::skill_grow::{tool_file_text, TOOL_RULES_END, TOOL_RULES_START};
+    const HEADING: &str = "## Rules for one project";
+    if !text.contains(HEADING) {
+        return Ok(None);
+    }
+    let owned = skill_grow::is_wenlan_rules_text(text);
+    let part = if owned {
+        0..text.len()
+    } else if skill_grow::holds_tool_rules_block(text) {
+        let lines = skill_grow::lines_outside_code_fences(text);
+        let marker = |mark: &str| {
+            lines
+                .iter()
+                .find(|(_, line)| line.trim().trim_start_matches('\u{feff}') == mark)
+                .map(|(range, _)| range)
+                .ok_or("unverified_project_rules")
+        };
+        marker(TOOL_RULES_START)?.end..marker(TOOL_RULES_END)?.start
+    } else {
+        return Ok(None);
+    };
+    let mut offset = part.start;
+    let mut start = None;
+    let mut end = part.end;
+    for raw in text[part.clone()].split_inclusive('\n') {
+        let line = raw.trim_end_matches(['\r', '\n']);
+        if line.trim() == HEADING {
+            if start.replace(offset).is_some() {
+                return Err("unverified_project_rules");
+            }
+        } else if start.is_some() && line.starts_with("## ") && end == part.end {
+            end = offset;
+        }
+        offset += raw.len();
+    }
+    let Some(start) = start else {
+        return Ok(None);
+    };
+    if !recorded {
+        return Err("missing_project_rules_record");
+    }
+
+    let front = wenlan_core::skill_locations::KIRO_ALWAYS_FRONT_MATTER;
+    let template = if owned {
+        skill_grow::tool_rules_owned_file(general, Some(front))
+    } else {
+        skill_grow::tool_rules_block(general)
+    };
+    let mut known: HashSet<String> = template
+        .as_deref()
+        .unwrap_or_default()
+        .lines()
+        .map(str::to_owned)
+        .collect();
+    known.extend(
+        skill_grow::memory_pointer_section()
+            .lines()
+            .map(str::to_owned),
+    );
+    known.insert(HEADING.into());
+    known.insert(OLD_PROJECT_INTRO.into());
+    if owned {
+        known.extend(front.lines().map(str::to_owned));
+        known.insert(skill_grow::RULES_FILE_MARK.into());
+        known.insert(format!("# {}", skill_grow::TOOL_RULES_HEADING));
+    }
+    for (space, rules) in layers.values() {
+        known.insert(format!("Project {}:", tool_file_text(space)));
+        known.extend(
+            skill_grow::tool_rules(rules)
+                .iter()
+                .map(|rule| format!("- {rule}")),
+        );
+    }
+    // The old introduction included the actual folder list. Never accept
+    // arbitrary text between its fixed opening and closing sentences.
+    let fallback = "project is the one named like the folder of the Git repository your working \
+                    folder is in.";
+    let tail = "With no project, or a project with no group here, follow none of them.";
+    known.insert(format!("{OLD_PROJECT_INTRO} The {fallback} {tail}"));
+    if text.contains("If your working folder is inside one of these folders,") {
+        let mut first = Vec::new();
+        for (folder, space) in wenlan_core::db::derived_space::SpaceFacts::here().folder_mappings()
+        {
+            if !first.iter().any(|(path, _)| path == &folder) {
+                let registered = layers.values().any(|(name, _)| name == &space);
+                first.push((folder, registered.then_some(space)));
+            }
+        }
+        let mut listed = Vec::new();
+        let mut otherwise = "Otherwise,";
+        for (folder, space) in &first {
+            let path = tool_file_text(&folder.to_string_lossy());
+            if let Some(space) = space {
+                listed.push(format!("{path} is project {}", tool_file_text(space)));
+            } else if first
+                .iter()
+                .any(|(outer, name)| name.is_some() && folder.starts_with(outer))
+            {
+                listed.push(format!("{path} is no project"));
+                otherwise = "Otherwise, or when that folder is no project,";
+            }
+        }
+        known.insert(format!(
+            "{OLD_PROJECT_INTRO} If your working folder is inside one of these folders, the project \
+             is the one of the longest such folder: {}. {otherwise} the {fallback} {tail}",
+            listed.join("; ")
+        ));
+    }
+    for line in text[part].lines() {
+        if line.is_empty() || known.contains(line) {
+            continue;
+        }
+        if let Some(count) = line
+            .strip_prefix('(')
+            .and_then(|rest| rest.strip_suffix(OLD_PROJECT_MORE))
+            .and_then(|number| number.parse::<usize>().ok())
+        {
+            if count > 0 && line == format!("({count}{OLD_PROJECT_MORE}") {
+                continue;
+            }
+        }
+        return Err("unverified_project_rules");
+    }
+    Ok(Some(start..end))
+}
+
 /// Decide, without writing anything, what each tool's always-read file should
 /// hold. A file reached through a link is planned where the link points, and
 /// tools that share one file share one plan, under the smallest limit any of
@@ -1877,6 +2019,7 @@ fn plan_tool_rules(
     dirs: &SkillDirs,
     connected: &HashSet<&'static str>,
     general: &[SkillLine],
+    layers: &HashMap<String, (String, Vec<SkillLine>)>,
 ) -> Vec<ToolRulesPlan> {
     let roots = dirs.rules_roots();
     let records = read_tool_file_records(dirs);
@@ -1954,6 +2097,14 @@ fn plan_tool_rules(
                 plan_owned_file(target, file.filter(|_| wanted))
             }
         };
+        if let Some(current) = file.seen.as_deref() {
+            if let Err(reason) = checked_project_section(current, record.is_some(), general, layers)
+            {
+                file.outcome = ToolRulesOutcome::Blocked(reason);
+                file.change = None;
+                file.covered_by = None;
+            }
+        }
         if file.outcome == ToolRulesOutcome::NoFile {
             let fallback = location.falls_back_to.and_then(|tool| {
                 files
@@ -2243,26 +2394,83 @@ fn apply_tool_rules(dirs: &SkillDirs, plans: Vec<ToolRulesPlan>) {
 /// person's file, or a file of Wenlan's own where the tool reads a folder.
 /// [`plan_tool_rules`] decides; [`apply_tool_rules`] only writes what it
 /// decided. The file work runs off the async runtime.
-async fn sync_tool_rules(db: &MemoryDB, dirs: &SkillDirs, general: &[SkillLine]) {
+async fn sync_tool_rules(
+    db: &MemoryDB,
+    dirs: &SkillDirs,
+    general: &[SkillLine],
+    layers: &HashMap<String, (String, Vec<SkillLine>)>,
+    cleanup_only: bool,
+) -> Result<(), String> {
     if !dirs.tool_files {
-        return;
+        return Ok(());
     }
-    let connected = match connected_rules_tools(db).await {
-        Ok(connected) => connected,
-        Err(error) => {
-            tracing::warn!(%error, "[skills] connected tools not read; tool rules left as they are");
-            return;
-        }
+    let connected = if cleanup_only {
+        HashSet::new()
+    } else {
+        connected_rules_tools(db).await.map_err(|e| e.to_string())?
     };
-    let (dirs, general) = (dirs.clone(), general.to_vec());
-    let done = tokio::task::spawn_blocking(move || {
-        let plans = plan_tool_rules(&dirs, &connected, &general);
-        apply_tool_rules(&dirs, plans);
+    let (dirs, general, layers) = (dirs.clone(), general.to_vec(), layers.clone());
+    tokio::task::spawn_blocking(move || {
+        let mut held = Vec::new();
+        if cleanup_only {
+            // Personal sync disables rules_location. Visit the actual old
+            // destinations, without enrolling tools or adding new rules.
+            for path in read_tool_file_records(&dirs).keys() {
+                let target = Path::new(path);
+                if !target.is_absolute() || canonical_target(target) != target {
+                    held.push(path.clone());
+                    continue;
+                }
+                let current = match read_tool_file(target) {
+                    ToolFileNow::Missing => continue,
+                    ToolFileNow::Text(text) => text,
+                    ToolFileNow::Blocked(_) => {
+                        held.push(path.clone());
+                        continue;
+                    }
+                };
+                let range = match checked_project_section(&current, true, &general, &layers) {
+                    Ok(None) => continue,
+                    Ok(Some(range)) if !is_read_only(target) => range,
+                    _ => {
+                        held.push(path.clone());
+                        continue;
+                    }
+                };
+                let mut updated = current.clone();
+                updated.replace_range(range, "");
+                if !matches!(
+                    apply_tool_file_change(target, Some(&current), &ToolFileChange::Write(updated)),
+                    Ok(ToolFileApplied::Done { .. })
+                ) {
+                    held.push(path.clone());
+                }
+            }
+        } else {
+            let plans = plan_tool_rules(&dirs, &connected, &general, &layers);
+            for plan in &plans {
+                if matches!(
+                    plan.outcome,
+                    ToolRulesOutcome::Blocked(
+                        "missing_project_rules_record" | "unverified_project_rules"
+                    )
+                ) {
+                    held.push(plan.target.display().to_string());
+                }
+            }
+            apply_tool_rules(&dirs, plans);
+        }
+        if held.is_empty() {
+            Ok(())
+        } else {
+            Err(format!(
+                "Wenlan could not verify or update the old project rules in {}. They were left untouched. Check the files and delivery record, then sync again.",
+                held.join(", ")
+            ))
+        }
     })
-    .await;
-    if let Err(error) = done {
-        tracing::warn!(%error, "[skills] tool rules sync did not finish");
-    }
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 /// The rules used in every Space, and each Space folder's own with the
@@ -2428,7 +2636,7 @@ async fn rules_delivery(
     page_root: Option<&Path>,
     dirs: &SkillDirs,
 ) -> Result<RulesDeliveryResponse, ServerError> {
-    let (general, _) = rules_by_layer(db, page_root).await?;
+    let (general, layers) = rules_by_layer(db, page_root).await?;
     let rule_count = skill_grow::tool_rules(&general).len();
     let agents = db.list_agents().await?;
     if wenlan_core::rulesync_personal::enabled() {
@@ -2471,7 +2679,7 @@ async fn rules_delivery(
             // A run that may not write the tools' files does not read them either.
             let (plans, records) = if dirs.tool_files {
                 (
-                    plan_tool_rules(&dirs, &connected, &general),
+                    plan_tool_rules(&dirs, &connected, &general, &layers),
                     read_tool_file_records(&dirs),
                 )
             } else {
@@ -2636,7 +2844,10 @@ async fn sync_rules_files(
         &home,
         &skill_grow::rules_layer_files(None, projected.as_deref().unwrap_or(&general)),
     );
-    let mut tool_files = if wenlan_core::rulesync_personal::enabled() {
+    let personal = wenlan_core::rulesync_personal::enabled();
+    let cleanup =
+        sync_tool_rules(db, dirs, &general, &layers, personal || projected.is_some()).await;
+    let mut tool_files = if personal {
         // After the move every line reaches tools from shared rules.
         let team_part = crate::rulesync_layers::team_part_now().await;
         let rules = ToolFileLines::from_parts(projected.is_some(), &general, team_part.as_deref());
@@ -2675,16 +2886,14 @@ async fn sync_rules_files(
             }
         }
     } else {
-        if projected.is_none() {
-            sync_tool_rules(db, dirs, &general).await;
-        }
         ToolFiles::NotUpdated("tool sync is off on this computer".into())
     };
-    if wenlan_core::rulesync_personal::enabled() {
+    if personal {
         if let Ok(setup) = crate::rulesync_routes::Setup::system_read_only() {
             let isolated_home =
                 wenlan_core::config::isolated_data_root().map(|_| setup.home.clone());
             let record = setup.data.join("project-checkouts.json");
+            let mapping_record = record.clone();
             match tokio::task::spawn_blocking(move || {
                 let spaces = setup.home.join(".wenlan/spaces.toml");
                 let mut mappings_complete = true;
@@ -2732,8 +2941,41 @@ async fn sync_rules_files(
                     }
                     Err(error)
                         if error.kind() == std::io::ErrorKind::NotFound
-                            && std::fs::symlink_metadata(&spaces).is_err() =>
+                            && matches!(std::fs::symlink_metadata(&spaces), Err(ref e) if e.kind() == std::io::ErrorKind::NotFound) =>
                     {
+                        // A missing mapping is safe only before any checkout delivery.
+                        // Otherwise it may be a temporary loss, not an unmapping.
+                        for path in [
+                            mapping_record.clone(),
+                            mapping_record.with_file_name("project-checkout-blocks.json"),
+                        ] {
+                            match std::fs::read(&path) {
+                                Ok(bytes) => {
+                                    let value: serde_json::Value = serde_json::from_slice(&bytes)
+                                        .map_err(|error| format!(
+                                            "Project checkout record could not be read: {error}"
+                                        ))?;
+                                    let empty = value
+                                        .as_array()
+                                        .map(|v| v.is_empty())
+                                        .or_else(|| value.as_object().map(|v| v.is_empty()))
+                                        .ok_or_else(|| {
+                                            "Project checkout record could not be read".to_string()
+                                        })?;
+                                    if !empty {
+                                        return Err(
+                                            "Space mappings could not be read; restore them and sync again.".into(),
+                                        );
+                                    }
+                                }
+                                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                                Err(error) => {
+                                    return Err(format!(
+                                        "Project checkout record could not be read: {error}"
+                                    ));
+                                }
+                            }
+                        }
                         Vec::new()
                     }
                     Err(error) => return Err(error.to_string()),
@@ -3024,6 +3266,12 @@ async fn sync_rules_files(
             // Only an empty folder goes; anything else in it stays.
             let _ = std::fs::remove_dir(&folder);
         }
+    }
+    if let Err(reason) = cleanup {
+        tool_files = match tool_files {
+            ToolFiles::NotUpdated(other) => ToolFiles::NotUpdated(format!("{reason} {other}")),
+            _ => ToolFiles::NotUpdated(reason),
+        };
     }
     Ok(tool_files)
 }

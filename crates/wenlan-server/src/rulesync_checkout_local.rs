@@ -232,7 +232,7 @@ pub(super) fn prune_inaccessible(
         .keys()
         .cloned()
         .collect::<std::collections::BTreeSet<_>>();
-    let root = FileRoot::open(repo)?;
+    let root = checkout_root(repo)?;
     for name in ["CLAUDE.local.md", ".codex/config.toml"] {
         let record = if name == "CLAUDE.local.md" {
             &mut *claude_record
@@ -391,7 +391,7 @@ fn revoke(
     receipts: &mut BTreeMap<PathBuf, ProposalReceipts>,
     result: &mut RulesSyncReport,
 ) -> Result<()> {
-    let root = FileRoot::open(repo)?;
+    let root = checkout_root(repo)?;
     let mut removed = Vec::new();
     let claude_path = Path::new("CLAUDE.local.md");
     let current = match root.read(claude_path, false) {
@@ -747,6 +747,23 @@ fn review(
     )
 }
 
+fn checkout_root(repo: &Path) -> Result<FileRoot> {
+    let mut root = FileRoot::open(repo)?;
+    let out = command(repo, &["rev-parse", "--git-dir"])?;
+    ensure!(out.status.success(), "cannot find Git directory");
+    let value = String::from_utf8(out.stdout)?;
+    let git = repo
+        .join(value.trim_end_matches(['\r', '\n']))
+        .canonicalize()?;
+    let checkout = repo.canonicalize()?;
+    ensure!(
+        !git.starts_with(&checkout) || git.starts_with(checkout.join(".git")),
+        "Git directory is exposed in the working tree"
+    );
+    root.checkout_git_dir = Some(git);
+    Ok(root)
+}
+
 pub(crate) fn git_common_dir(repo: &Path) -> Result<PathBuf> {
     let out = command(repo, &["rev-parse", "--git-common-dir"])?;
     ensure!(out.status.success(), "cannot find Git common directory");
@@ -869,7 +886,7 @@ pub(super) fn sync_project_claude(
             return Ok(());
         }
     }
-    let root = FileRoot::open(repo)?;
+    let root = checkout_root(repo)?;
     let path = Path::new("CLAUDE.local.md");
     let current = root.read(path, false)?;
     let content = match &current {
@@ -1048,7 +1065,7 @@ pub(super) fn sync(
     person: bool,
     key: &str,
 ) -> Result<()> {
-    let root = FileRoot::open(repo)?;
+    let root = checkout_root(repo)?;
     let expected = local_text(project)?;
     let wanted = !project.is_empty();
     if !wanted {
@@ -1880,6 +1897,31 @@ pub(crate) mod tests {
         let mut f = Fixture::new();
         f.trust();
         f.run();
+        // Inspect the instant a crash would leave a complete staged file behind.
+        let root = checkout_root(&f.repo).unwrap();
+        let path = Path::new("CLAUDE.local.md");
+        let seen = root.read(path, false).unwrap();
+        root.apply_with(
+            path,
+            &seen,
+            &with_bytes(&seen, b"private rule".to_vec()),
+            crate::rulesync_apply::ApplyOptions {
+                allow_symlink: false,
+                displaced: None,
+                stage_id: None,
+                verify_source: Some(&|| {
+                    assert!(fs::read_dir(f.repo.join(".git"))?.flatten().any(|entry| {
+                        entry
+                            .file_name()
+                            .to_string_lossy()
+                            .starts_with(".wenlan-rules-stage-")
+                            && entry.path().join("entry").is_file()
+                    }));
+                    Ok(false)
+                }),
+            },
+        )
+        .unwrap();
         assert!(command(&f.repo, &["add", "-A"]).unwrap().status.success());
         let staged = command(&f.repo, &["diff", "--cached", "--name-only"]).unwrap();
         let staged = String::from_utf8(staged.stdout).unwrap();

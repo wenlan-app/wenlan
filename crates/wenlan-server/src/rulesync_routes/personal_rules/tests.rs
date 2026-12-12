@@ -6697,6 +6697,16 @@ fn ux_skill_38_rulesync_home_file_drops_the_old_project_part() {
          part; change the pages, not these lines. Follow at most one group below: the one of \
          the project your working folder is in.\n\nProject Origin:\n- {PROJECT_RULE}\n"
     );
+    let copied = format!("Keep this.\n\n{old_part}\n## Notes\nKeep this too.\n");
+    let fresh = Fixture::with_tool_files(&[(CODEX, &copied)]);
+    fresh.adopt_from_plan();
+    let master = fresh.setup.load().unwrap().unwrap().master;
+    let own = master.authored_rule_text("codexcli");
+    assert!(
+        own.contains("Keep this.") && own.contains("Keep this too.") && !own.contains(PROJECT_RULE),
+        "{own}"
+    );
+
     // The old part reached the file as a generated section after the
     // person's text, as Wenlan wrote it before.
     fixture.sync_generated(&[wenlan_core::skill_grow::team_part_entry(&old_part)]);
