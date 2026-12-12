@@ -681,12 +681,21 @@ pub async fn decide_memories(
             wenlan_core::skill_registry::printable(&memory.content)
         )?;
         if let Some(note) = note {
+            let preview = wenlan_types::memory::shortened(note);
             writeln!(
                 output,
                 "  {} now says: {}",
                 wenlan_core::skill_registry::printable(tool),
-                wenlan_core::skill_registry::printable(note)
+                wenlan_core::skill_registry::printable(
+                    preview.as_ref().map_or(note, |(text, _)| text)
+                )
             )?;
+            if let Some((_, omitted)) = preview {
+                writeln!(
+                    output,
+                    "  … {omitted} more characters. Press a to show all."
+                )?;
+            }
         } else {
             let tool = wenlan_core::skill_registry::printable(tool);
             if reason.contains("remembers it differently: ") {
@@ -735,6 +744,13 @@ pub async fn decide_memories(
                 }
             }
             match choice.trim() {
+                "a" if note.is_some_and(|text| wenlan_types::memory::shortened(text).is_some()) => {
+                    writeln!(
+                        output,
+                        "{}",
+                        wenlan_core::skill_registry::printable(note.unwrap())
+                    )?;
+                }
                 "" => {
                     left += 1;
                     break;

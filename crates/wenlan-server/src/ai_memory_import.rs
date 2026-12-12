@@ -767,8 +767,11 @@ async fn decide_and_write(
                     counts.conflicts += 1;
                     let candidate = &k.candidates[with];
                     let held = if candidate.kind == CandidateKind::Point {
-                        let note: String = k.fresh.memory.text.chars().take(200).collect();
-                        let reason = k.fresh.memory.tool.conflict_reason(Some(&note));
+                        let reason = k
+                            .fresh
+                            .memory
+                            .tool
+                            .conflict_reason(Some(&k.fresh.memory.text));
                         match db
                             .hold_ai_memory_conflict(
                                 &k.fresh.key,
