@@ -835,9 +835,8 @@ pub async fn dream_with(
         // A conversation one of whose points could not be kept is not marked
         // read, so the next night reads it again instead of losing the point.
         let mut not_kept = std::collections::HashSet::new();
-        // The points this group kept, and the memories they wrote or replaced:
-        // a note citing one of those already follows it, so only the notes
-        // that cite none are checked for a contradiction below.
+        // Only decided points can contradict a note. A note citing any point
+        // this group wrote or replaced already follows it, so it is skipped.
         let mut kept_points: Vec<crate::things_read_pages::NewPoint> = Vec::new();
         let mut following = std::collections::HashSet::new();
         for point in dream.points {
@@ -923,12 +922,14 @@ pub async fn dream_with(
                 .map
                 .map(|n| map.unkept[n].id.clone())
                 .or_else(|| replaces.and_then(|p| map.by_memory.get(&prior[p].id).cloned()));
-            kept_points.push(crate::things_read_pages::NewPoint {
-                memory_id: id.clone(),
-                text: point.text.clone(),
-                space: point_space.clone(),
-                session_id: from.session_id.clone(),
-            });
+            if point.decided {
+                kept_points.push(crate::things_read_pages::NewPoint {
+                    memory_id: id.clone(),
+                    text: point.text.clone(),
+                    space: point_space.clone(),
+                    session_id: from.session_id.clone(),
+                });
+            }
             following.insert(id.clone());
             if let Some(p) = replaces {
                 following.insert(prior[p].id.clone());

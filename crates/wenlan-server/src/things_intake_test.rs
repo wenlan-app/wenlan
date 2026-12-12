@@ -1668,6 +1668,59 @@ const SHIPS_ON_TUESDAY: &str =
     r#"{"contradicted": [{"sentence": 0, "point": 0, "text": "The release ships on Wednesday."}]}"#;
 
 #[tokio::test]
+async fn a_night_checks_read_notes_only_against_decided_points() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = MemoryDB::new(dir.path(), Arc::new(NoopEmitter))
+        .await
+        .unwrap();
+    let (found, due) = one_thing_two_conversations(&db, "team", "team").await;
+    let note = ai_note(&db, "team", "Release", "The release ships on Tuesday.").await;
+    conversation_read(
+        &db,
+        &due,
+        0,
+        wenlan_types::SessionReadKind::RecallPage,
+        &note,
+    )
+    .await;
+    let before = db.get_page(&note).await.unwrap().unwrap();
+    let night = Scripted::with_read_page_answers(
+        &[
+            r#"{"points": [{"text": "The team reviews on Monday.", "settled": true, "from": "C0"}, {"text": "Does the release ship on Wednesday?", "settled": false, "from": "C0"}]}"#,
+            r#"{"conclusion": []}"#,
+        ],
+        &[
+            r#"{"contradicted": [{"sentence": 0, "point": 1, "text": "The release ships on Wednesday."}]}"#,
+        ],
+    );
+    dream_with(
+        &db,
+        &due,
+        &found,
+        night.as_ref(),
+        "English",
+        &Keep(&db, Default::default()),
+        None,
+        &no_teams(),
+        12345,
+    )
+    .await
+    .unwrap();
+
+    let asked = night.read_page_prompts.lock().unwrap().clone();
+    assert_eq!(asked.len(), 1);
+    assert!(asked[0].contains("The team reviews on Monday."));
+    assert!(!asked[0].contains("Does the release ship on Wednesday?"));
+    assert!(db
+        .has_memory_content("Does the release ship on Wednesday?")
+        .await
+        .unwrap());
+    let after = db.get_page(&note).await.unwrap().unwrap();
+    assert_eq!(after.content, before.content);
+    assert_eq!(after.version, before.version);
+}
+
+#[tokio::test]
 async fn a_night_changes_the_ai_sentence_a_new_point_contradicts_on_a_note_a_recall_returned() {
     let dir = tempfile::tempdir().unwrap();
     let db = MemoryDB::new(dir.path(), Arc::new(NoopEmitter))
