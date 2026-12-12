@@ -594,7 +594,7 @@ fn rule_bullets(page: &SkillPageInput) -> Vec<(SkillLine, std::ops::Range<usize>
         if normalized(&text).is_empty()
             || STANDALONE_SECRET.is_match(&text)
             || text.contains(TOOL_RULES_END)
-            || !seen.insert(normalized(&text))
+            || !seen.insert((normalized(&text), kind.as_str()))
         {
             continue;
         }

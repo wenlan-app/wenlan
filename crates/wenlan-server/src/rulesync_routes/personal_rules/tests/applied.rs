@@ -670,7 +670,12 @@ fn cleanup_runs_while_a_move_plan_is_held_and_drops_the_24h_offer() {
 fn ux_skill_52_what_is_taken_out_is_one_change_with_one_undo() {
     let f = adopted_fixture();
     let generated: Vec<String> = (0..4).map(|n| format!("Page rule {n}.")).collect();
-    f.sync_generated(&generated);
+    let mut delivered = generated[..3].to_vec();
+    delivered.push(wenlan_core::skill_grow::space_part_entry(&format!(
+        "## Rules for one project\n\nProject Origin:\n- {}\n",
+        generated[3]
+    )));
+    f.sync_generated(&delivered);
     assert_eq!(
         applied::cleanup_delivered(&f.setup).unwrap().unwrap(),
         generated.iter().cloned().collect::<BTreeSet<_>>()
@@ -684,7 +689,7 @@ fn ux_skill_52_what_is_taken_out_is_one_change_with_one_undo() {
         rules: rules.clone(),
         ..Default::default()
     };
-    let tool_lines = crate::skill_grow::ToolFileLines::from_lines(generated.clone());
+    let tool_lines = crate::skill_grow::ToolFileLines::from_lines(generated[..3].to_vec());
     let evidence: Vec<_> = rules.iter().map(|_| Evidence::default()).collect();
     let outcome = f
         .setup

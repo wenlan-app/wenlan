@@ -96,9 +96,10 @@ async fn read_pages(
                 wenlan_core::rule_evidence::skill_line_ai_wrote(db, &mut reads, &line).await,
                 Ok(false)
             ) {
-                lines.push(line);
-            } else if line.general
-                && !delivered.is_empty()
+                if line.general {
+                    lines.push(line);
+                }
+            } else if !delivered.is_empty()
                 && delivered.contains(&skill_grow::tool_file_text(&line.text))
             {
                 withheld.push(line);
@@ -107,7 +108,7 @@ async fn read_pages(
         if !withheld.is_empty() {
             add_page(&mut removed, &page, &withheld);
         }
-        if lines.iter().any(|line| line.general) {
+        if !lines.is_empty() {
             add_page(&mut snapshot, &page, &lines);
         }
     }
@@ -154,7 +155,7 @@ fn add_page(snapshot: &mut PageRuleSnapshot, page: &wenlan_types::Page, lines: &
                 line,
             }),
     );
-    for (index, rule) in lines.iter().filter(|line| line.general).enumerate() {
+    for (index, rule) in lines.iter().enumerate() {
         let marker = format!("<!-- wenlan-rule:{} -->", rule.id);
         let position = page
             .content

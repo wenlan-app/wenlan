@@ -1327,10 +1327,9 @@ fn cleanup_waited(waited: bool) {
         .unwrap_or_else(|error| error.into_inner()) = waited.then(std::time::Instant::now);
 }
 
-/// Only the generated page section of an applied rule file counts. The
-/// same words in authored text or a project section are not a delivery.
+/// Count only generated page and project rules that reached a tool file.
 pub(super) fn cleanup_delivered(setup: &Setup) -> Result<Option<BTreeSet<String>>> {
-    use wenlan_core::skill_grow::{HOW_I_WORK_HEADING, TOOL_RULES_HEADING};
+    use wenlan_core::skill_grow::{HOW_I_WORK_HEADING, SPACE_RULES_HEADING, TOOL_RULES_HEADING};
 
     let Some(manifest) = setup.load_if_present()?.filter(|manifest| {
         manifest.adopted
@@ -1366,22 +1365,20 @@ pub(super) fn cleanup_delivered(setup: &Setup) -> Result<Option<BTreeSet<String>
         let (Some(generated), Ok(file)) = (generated, text(&receipt.delivered)) else {
             continue;
         };
-        let mut lines = generated.lines();
-        if !lines.any(|line| {
-            matches!(
-                line.strip_prefix("## "),
-                Some(TOOL_RULES_HEADING | HOW_I_WORK_HEADING)
-            )
-        }) {
-            continue;
-        }
         let sent: BTreeSet<_> = file.lines().collect();
-        delivered.extend(
-            lines
-                .take_while(|line| !line.starts_with('#'))
-                .filter(|line| sent.contains(line))
-                .filter_map(|line| line.strip_prefix("- ").map(str::to_owned)),
-        );
+        let mut in_rules = false;
+        for line in generated.lines() {
+            if line.starts_with('#') {
+                in_rules = matches!(
+                    line.strip_prefix("## "),
+                    Some(TOOL_RULES_HEADING | HOW_I_WORK_HEADING | SPACE_RULES_HEADING)
+                );
+            } else if in_rules && sent.contains(line) {
+                if let Some(rule) = line.strip_prefix("- ") {
+                    delivered.insert(rule.to_owned());
+                }
+            }
+        }
     }
     Ok(Some(delivered))
 }

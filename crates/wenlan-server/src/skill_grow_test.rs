@@ -1753,14 +1753,19 @@ async fn a_large_library_lists_every_hand_written_rule_once() {
         assert!(tagged > 0);
         assert_eq!(kept, tagged, "a tagged sentence keeps its kind");
     }
-    // A decision on one page must not hide the same sentence kept as a rule on another.
+    // A decision must not hide a rule on the same page or another page.
     for (number, title, body) in [
+        (
+            997,
+            "Repeated on one page",
+            "- [decision] Keep the same wording.\n- [rule] Keep the same wording.\n",
+        ),
         (
             998,
             "Repeated kind a",
-            "- [decision] Keep the same wording.\n",
+            "- [decision] Keep the other wording.\n",
         ),
-        (999, "Repeated kind b", "- [rule] Keep the same wording.\n"),
+        (999, "Repeated kind b", "- [rule] Keep the other wording.\n"),
     ] {
         write_page_in_folder(
             &scratch,
@@ -1776,13 +1781,11 @@ async fn a_large_library_lists_every_hand_written_rule_once() {
     refresh_without_model(&scratch.shared, scratch.skill_dirs())
         .await
         .unwrap();
-    assert!(
-        project_rules(&scratch.db, Some(&scratch.pages), library::SPACE)
-            .await
-            .unwrap()
-            .iter()
-            .any(|line| line == "Keep the same wording.")
-    );
+    let rules = project_rules(&scratch.db, Some(&scratch.pages), library::SPACE)
+        .await
+        .unwrap();
+    assert!(rules.iter().any(|line| line == "Keep the same wording."));
+    assert!(rules.iter().any(|line| line == "Keep the other wording."));
 }
 
 fn approve_project_master(scratch: &Scratch, space: &str, versions: &[&str]) {

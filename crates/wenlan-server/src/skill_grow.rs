@@ -1295,18 +1295,15 @@ pub async fn handle_read_rules(
     }
     let space = resolved_space(&db, &headers, query.space.as_deref()).await?;
     let mut response = read_rules_for_space(&db, &own, &space).await?;
-    if let Some(projected) = projected {
+    if let Some(mut projected) = projected {
         response.lines.retain(|line| !line.general);
         let known: HashSet<_> = response
             .lines
             .iter()
-            .map(|line| line.text.trim().to_owned())
+            .map(|line| (line.text.trim(), line.kind.as_str()))
             .collect();
-        response.lines.extend(
-            projected
-                .into_iter()
-                .filter(|line| !known.contains(line.text.trim())),
-        );
+        projected.retain(|line| !known.contains(&(line.text.trim(), line.kind.as_str())));
+        response.lines.extend(projected);
         return Ok(PageResponse::Local(response));
     }
     if by_tool && feature_enabled() && !response.lines.is_empty() {
@@ -1315,14 +1312,14 @@ pub async fn handle_read_rules(
     }
     // General lines from other Spaces apply here too (UX-SKILL-5).
     let general = general_lines(&db, &own, Some(&space.id), by_tool).await?;
-    let known: HashSet<String> = response
+    let known: HashSet<_> = response
         .lines
         .iter()
-        .map(|line| line.text.trim().to_lowercase())
+        .map(|line| (line.text.trim().to_lowercase(), line.kind.as_str()))
         .collect();
     let general: Vec<_> = general
         .into_iter()
-        .filter(|(_, line)| !known.contains(&line.text.trim().to_lowercase()))
+        .filter(|(_, line)| !known.contains(&(line.text.trim().to_lowercase(), line.kind.as_str())))
         .collect();
     if by_tool {
         record_general_reads(&db, &tool, &general).await?;
