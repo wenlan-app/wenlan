@@ -58,7 +58,7 @@ async fn resolve_space(
 
     if let Some(name) = selected {
         return db
-            .registered_space_or_none(Some(name))
+            .brief_space_name(name)
             .await?
             .map(Some)
             .ok_or_else(|| ServerError::ValidationError(format!("unknown Space: {name}")));

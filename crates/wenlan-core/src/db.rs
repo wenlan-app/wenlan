@@ -25880,6 +25880,26 @@ impl MemoryDB {
             .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
             .await
             .map_err(|e| WenlanError::VectorDb(format!("create_space begin: {e}")))?;
+        let mut rows = tx
+            .query("SELECT name FROM spaces", ())
+            .await
+            .map_err(|e| WenlanError::VectorDb(format!("create_space lookup: {e}")))?;
+        let key = crate::export::knowledge::collision_key(name);
+        while let Some(row) = rows
+            .next()
+            .await
+            .map_err(|e| WenlanError::VectorDb(format!("create_space row: {e}")))?
+        {
+            let existing = row
+                .get::<String>(0)
+                .map_err(|e| WenlanError::VectorDb(format!("create_space name: {e}")))?;
+            if crate::export::knowledge::collision_key(&existing) == key {
+                return Err(WenlanError::Conflict(format!(
+                    "A Space named \"{existing}\" already exists."
+                )));
+            }
+        }
+        drop(rows);
         let id = uuid::Uuid::new_v4().to_string();
         let now = chrono::Utc::now().timestamp() as f64;
         // New spaces go to the end
@@ -25970,6 +25990,27 @@ impl MemoryDB {
             .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
             .await
             .map_err(|e| WenlanError::VectorDb(format!("update_space begin: {}", e)))?;
+
+        let mut rows = tx
+            .query("SELECT name FROM spaces WHERE name != ?1", [name])
+            .await
+            .map_err(|e| WenlanError::VectorDb(format!("update_space lookup: {e}")))?;
+        let key = crate::export::knowledge::collision_key(new_name);
+        while let Some(row) = rows
+            .next()
+            .await
+            .map_err(|e| WenlanError::VectorDb(format!("update_space row: {e}")))?
+        {
+            let existing = row
+                .get::<String>(0)
+                .map_err(|e| WenlanError::VectorDb(format!("update_space name: {e}")))?;
+            if crate::export::knowledge::collision_key(&existing) == key {
+                return Err(WenlanError::Conflict(format!(
+                    "A Space named \"{existing}\" already exists."
+                )));
+            }
+        }
+        drop(rows);
 
         let updated_spaces = tx
             .execute(
