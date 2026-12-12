@@ -1327,9 +1327,9 @@ fn cleanup_waited(waited: bool) {
         .unwrap_or_else(|error| error.into_inner()) = waited.then(std::time::Instant::now);
 }
 
-/// Count only generated page and project rules that reached a tool file.
+/// Count only generated page rules that reached a tool file.
 pub(super) fn cleanup_delivered(setup: &Setup) -> Result<Option<BTreeSet<String>>> {
-    use wenlan_core::skill_grow::{HOW_I_WORK_HEADING, SPACE_RULES_HEADING, TOOL_RULES_HEADING};
+    use wenlan_core::skill_grow::{HOW_I_WORK_HEADING, TOOL_RULES_HEADING};
 
     let Some(manifest) = setup.load_if_present()?.filter(|manifest| {
         manifest.adopted
@@ -1371,7 +1371,7 @@ pub(super) fn cleanup_delivered(setup: &Setup) -> Result<Option<BTreeSet<String>
             if line.starts_with('#') {
                 in_rules = matches!(
                     line.strip_prefix("## "),
-                    Some(TOOL_RULES_HEADING | HOW_I_WORK_HEADING | SPACE_RULES_HEADING)
+                    Some(TOOL_RULES_HEADING | HOW_I_WORK_HEADING)
                 );
             } else if in_rules && sent.contains(line) {
                 if let Some(rule) = line.strip_prefix("- ") {
