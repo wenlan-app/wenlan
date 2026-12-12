@@ -470,6 +470,23 @@ pub async fn handle_store_memory(
     crate::space_header::SpaceHeader(header_space): crate::space_header::SpaceHeader,
     Json(req): Json<StoreMemoryRequest>,
 ) -> Result<Json<StoreMemoryResponse>, ServerError> {
+    handle_store_memory_with_marker(
+        State(state),
+        headers,
+        crate::space_header::SpaceHeader(header_space),
+        Json(req),
+        false,
+    )
+    .await
+}
+
+pub(crate) async fn handle_store_memory_with_marker(
+    State(state): State<Arc<RwLock<ServerState>>>,
+    headers: HeaderMap,
+    crate::space_header::SpaceHeader(header_space): crate::space_header::SpaceHeader,
+    Json(req): Json<StoreMemoryRequest>,
+    is_open_question: bool,
+) -> Result<Json<StoreMemoryResponse>, ServerError> {
     let telemetry = { state.read().await.telemetry.clone() };
     let mut slow = crate::slow_save::SlowSaveLog::start("saving a memory");
     let result = handle_store_memory_inner(
@@ -477,6 +494,7 @@ pub async fn handle_store_memory(
         headers,
         crate::space_header::SpaceHeader(header_space),
         Json(req),
+        is_open_question,
     )
     .await;
     slow.finish(&result);
@@ -493,6 +511,7 @@ async fn handle_store_memory_inner(
     headers: HeaderMap,
     crate::space_header::SpaceHeader(header_space): crate::space_header::SpaceHeader,
     Json(req): Json<StoreMemoryRequest>,
+    is_open_question: bool,
 ) -> Result<Json<StoreMemoryResponse>, ServerError> {
     let db = {
         let state = state.read().await;
@@ -785,6 +804,12 @@ async fn handle_store_memory_inner(
     }
 
     let final_domain = resolved_write_space.space_name.clone();
+    let mut metadata = HashMap::new();
+    if is_open_question {
+        // This key is set only by the daemon's nightly intake writer, never
+        // read from a wire request, and the core consumes it before chunking.
+        metadata.insert("_wenlan_is_open_question".into(), "true".into());
+    }
     let doc = RawDocument {
         source: "memory".to_string(),
         source_id: source_id.clone(),
@@ -793,7 +818,7 @@ async fn handle_store_memory_inner(
         content: req.content.clone(),
         url: None,
         last_modified: chrono::Utc::now().timestamp(),
-        metadata: HashMap::new(),
+        metadata,
         memory_type: Some(memory_type_str.clone()),
         space: final_domain.clone(),
         source_agent: persisted_source_agent,
@@ -1784,7 +1809,7 @@ pub(crate) async fn refuse_ai_deciding_hold(
             status: axum::http::StatusCode::FORBIDDEN,
             body: serde_json::json!({
                 "code": "confirm_needs_person",
-                "error": "Only you can decide a held memory. Ask to decide here, or run `wenlan memories decide` in your own terminal.",
+                "error": format!("confirm_needs_person: {}", wenlan_core::db::HELD_NEEDS_PERSON),
             }),
         });
     }
@@ -1894,9 +1919,8 @@ pub(crate) async fn confirm_memory(
         let s = state.read().await;
         s.db.clone().ok_or(ServerError::DbNotInitialized)?
     };
-    if confirmed {
-        refuse_ai_deciding_hold(&db, &headers, &source_id).await?;
-    }
+    // Unconfirming a held memory decides it as much as confirming does.
+    refuse_ai_deciding_hold(&db, &headers, &source_id).await?;
     let preference = crate::skill_grow::is_person_preference(&db, &source_id).await;
     let moved = preference && crate::rulesync_routes::personal_rules::page_rules_merged()?;
     if moved && confirmed && !caller_is_person(&headers) {
@@ -2057,7 +2081,17 @@ pub async fn handle_delete_memory(
         let outcome = db
             .forget_memory_by_caller(&source_id, &agent, &detail, is_person)
             .await
-            .map_err(ServerError::from)?;
+            .map_err(|e| match e {
+                wenlan_core::error::WenlanError::Conflict(ref message)
+                    if message == wenlan_core::db::HELD_NEEDS_PERSON =>
+                {
+                    ServerError::Structured {
+                        status: axum::http::StatusCode::FORBIDDEN,
+                        body: serde_json::json!({"code": "confirm_needs_person", "error": format!("confirm_needs_person: {}", wenlan_core::db::HELD_NEEDS_PERSON)}),
+                    }
+                }
+                other => ServerError::from(other),
+            })?;
         let found = outcome != wenlan_core::db::ForgetOutcome::NotFound;
         if preference {
             crate::skill_grow::rules_may_have_changed(&state).await;
@@ -3003,6 +3037,7 @@ mod update_memory_endpoint_tests {
 /// PUT /api/memory/{id}/stability
 pub async fn handle_set_stability(
     State(state): State<Arc<RwLock<ServerState>>>,
+    headers: HeaderMap,
     Path(id): Path<String>,
     Json(req): Json<wenlan_types::requests::SetStabilityRequest>,
 ) -> Result<Json<wenlan_types::responses::SuccessResponse>, ServerError> {
@@ -3011,10 +3046,11 @@ pub async fn handle_set_stability(
         s.db.clone().ok_or(ServerError::DbNotInitialized)?
     };
     let updated = db
-        .set_stability(&id, &req.stability)
+        .set_stability_by_caller(&id, &req.stability, caller_is_person(&headers))
         .await
         .map_err(ServerError::from)?;
     if !updated {
+        refuse_ai_deciding_hold(&db, &headers, &id).await?;
         return Err(ServerError::NotFound(format!("memory {}", id)));
     }
     Ok(Json(wenlan_types::responses::SuccessResponse { ok: true }))
@@ -6031,7 +6067,9 @@ mod dismiss_revision_tests {
         db.hold_memory("held_target", "Codex remembers it differently", 100)
             .await
             .unwrap();
-        let response = crate::router::build_router(state)
+        let app = crate::router::build_router(state);
+        let response = app
+            .clone()
             .oneshot(
                 Request::builder()
                     .method("POST")
@@ -6049,6 +6087,26 @@ mod dismiss_revision_tests {
         let kept = db.get_memory_detail("held_target").await.unwrap().unwrap();
         assert!(kept.on_hold.is_some());
         assert_eq!(kept.content, "Releases go out on Fridays.");
+        let response = app
+            .oneshot(
+                Request::builder()
+                    .method("PUT")
+                    .uri("/api/memory/held_target/stability")
+                    .header("x-agent-name", "codex")
+                    .header("content-type", "application/json")
+                    .body(Body::from(r#"{"stability":"confirmed"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+        assert!(db
+            .get_memory_detail("held_target")
+            .await
+            .unwrap()
+            .unwrap()
+            .on_hold
+            .is_some());
     }
 
     #[tokio::test]

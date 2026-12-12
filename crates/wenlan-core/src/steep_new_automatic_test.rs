@@ -80,6 +80,30 @@ async fn row(db: &MemoryDB, id: &str, content: &str, agent: &str, at: i64) {
     .unwrap();
 }
 
+async fn question_row(db: &MemoryDB, id: &str, content: &str, at: i64) {
+    let conn = db.test_primary_session().await;
+    conn.execute(
+        "INSERT INTO memories (id, source_id, title, content, chunk_index, chunk_type, memory_type, space, source_agent, created_at, last_modified, confirmed, stability, source, is_open_question) \
+         VALUES (?1, ?1, ?1, ?2, 0, 'text', 'fact', 'test', 'claude-code', ?3, ?3, 1, 'confirmed', 'memory', 1)",
+        libsql::params![id, content, at],
+    )
+    .await
+    .unwrap();
+}
+
+async fn page_count(db: &MemoryDB) -> i64 {
+    let conn = db.test_primary_session().await;
+    conn.query("SELECT COUNT(*) FROM pages", ())
+        .await
+        .unwrap()
+        .next()
+        .await
+        .unwrap()
+        .unwrap()
+        .get(0)
+        .unwrap()
+}
+
 async fn waiting(db: &MemoryDB, prefix: &str) -> Vec<String> {
     crate::steep_new::new_material(db, &ReadScope::Global)
         .await
@@ -125,6 +149,64 @@ async fn a_folder_import_becomes_a_cited_note_in_one_turn_of_two_calls() {
     assert_eq!(page.title, "Sourdough timing");
     assert_eq!(page.citations.len(), 2);
     assert_eq!(waiting(&db, "fa_").await, vec!["fa_other".to_string()]);
+}
+
+#[tokio::test]
+async fn two_open_questions_do_not_call_the_model_or_create_pages() {
+    let (db, _dir) = test_db().await;
+    let now = chrono::Utc::now().timestamp();
+    question_row(&db, "oq_1", "What makes a sourdough starter rise?", now).await;
+    question_row(&db, "oq_2", "How long should dough ferment?", now - 60).await;
+    let model = Scripted::new("TOPIC: Sourdough\nITEMS: oq_1, oq_2", BODY);
+
+    assert!(turn(&db, &model).await.is_none());
+    assert_eq!(model.calls(), 0);
+    assert_eq!(page_count(&db).await, 0);
+}
+
+#[tokio::test]
+async fn a_short_fact_and_open_questions_are_not_enough_to_write_a_page() {
+    let (db, _dir) = test_db().await;
+    let now = chrono::Utc::now().timestamp();
+    row(&db, "sq_fact", "A short fact.", "claude-code", now).await;
+    question_row(&db, "sq_q1", "Why does this happen?", now - 60).await;
+    question_row(&db, "sq_q2", "When does it happen?", now - 120).await;
+    let model = Scripted::new(
+        "TOPIC: A short fact\nITEMS: sq_fact, sq_q1, sq_q2",
+        "A short fact is true [1].",
+    );
+
+    assert!(turn(&db, &model).await.is_some());
+    assert_eq!(model.calls(), 1, "the short fact is grouped, not written");
+    assert_eq!(page_count(&db).await, 0);
+}
+
+#[tokio::test]
+async fn questions_are_not_cited_when_a_long_fact_can_write_a_page() {
+    let (db, _dir) = test_db().await;
+    let now = chrono::Utc::now().timestamp();
+    let fact = "A sourdough starter peaks four to six hours after feeding, when its yeast and bacteria have produced enough gas to expand the mixture. ".repeat(8);
+    row(&db, "lq_fact", &fact, "claude-code", now).await;
+    question_row(&db, "lq_q1", "Why does the starter peak?", now - 60).await;
+    question_row(
+        &db,
+        "lq_q2",
+        "Does room temperature change the timing?",
+        now - 120,
+    )
+    .await;
+    let model = Scripted::new(
+        "TOPIC: Starter timing\nITEMS: lq_fact",
+        "A sourdough starter peaks four to six hours after feeding [1].",
+    );
+
+    let done = turn(&db, &model).await.expect("fact is eligible");
+    let NewPageOutcome::Written { page_id } = done.outcome else {
+        panic!("expected a written note: {done:?}");
+    };
+    let page = db.get_page(&page_id).await.unwrap().unwrap();
+    assert_eq!(page.citations.len(), 1);
+    assert_eq!(page.source_memory_ids, vec!["lq_fact"]);
 }
 
 #[tokio::test]

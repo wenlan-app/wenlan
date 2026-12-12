@@ -388,6 +388,7 @@ fn map_snapshot<From, To>(
     map: &mut impl FnMut(&From) -> Result<To>,
 ) -> Result<Snapshot<To>> {
     Ok(match snapshot {
+        Snapshot::SettingsDigest { .. } => bail!("unexpected settings receipt in a skill"),
         Snapshot::Absent => Snapshot::Absent,
         Snapshot::Directory { mode } => Snapshot::Directory { mode: *mode },
         Snapshot::File { bytes, mode } => Snapshot::File {
@@ -1040,7 +1041,9 @@ fn finish_partial_recovery(home: &FileRoot, root: &FileRoot, copy: &SetAside) ->
                         continue;
                     }
                 }
-                Snapshot::File { .. } | Snapshot::Symlink { .. } => continue,
+                Snapshot::File { .. }
+                | Snapshot::Symlink { .. }
+                | Snapshot::SettingsDigest { .. } => continue,
             }
             let incoming = candidate.with_extension("incoming");
             if !matches!(root.read(&incoming, true)?, Snapshot::Absent) {

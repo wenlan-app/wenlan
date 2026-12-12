@@ -76,6 +76,9 @@ impl RulesWatch {
                 let Some(generated) = generated.as_ref() else {
                     return Ok(());
                 };
+                if !enabled() {
+                    return Ok(());
+                }
                 let session = RenderSession::new(&setup.binary);
                 setup.watch_delivery(
                     root,
@@ -91,8 +94,11 @@ impl RulesWatch {
                     // A plain list line a tool added to its own rules file
                     // goes to every tool without a question (UX-SKILL-10).
                     if let (Some(generated), Ok(setup)) = (&generated, Setup::system_ready()) {
-                        if let Err(error) = setup.share_added_rule_lines(generated) {
-                            tracing::debug!(%error, "Added rule lines stay questions");
+                        // Sync may have gone off while the renderer got ready.
+                        if enabled() {
+                            if let Err(error) = setup.share_added_rule_lines(generated) {
+                                tracing::debug!(%error, "Added rule lines stay questions");
+                            }
                         }
                     }
                 }

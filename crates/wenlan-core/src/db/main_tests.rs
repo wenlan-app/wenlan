@@ -9532,7 +9532,7 @@ async fn test_delete_by_time_range() {
 
     db.upsert_documents(vec![doc1, doc2, doc3]).await.unwrap();
 
-    let deleted = db.delete_by_time_range(1500, 2500).await.unwrap();
+    let deleted = db.delete_by_time_range(1500, 2500, true).await.unwrap().0;
     assert!(
         deleted >= 1,
         "should delete at least the doc at timestamp 2000"
@@ -9597,7 +9597,7 @@ async fn delete_by_time_range_uses_canonical_dependency_cleanup() {
         .await
         .unwrap();
 
-    assert!(db.delete_by_time_range(1_500, 2_500).await.unwrap() >= 1);
+    assert!(db.delete_by_time_range(1_500, 2_500, true).await.unwrap().0 >= 1);
 
     assert!(db
         .get_enrichment_steps("mem_time_dependency_cleanup")
@@ -9645,7 +9645,7 @@ async fn delete_by_time_range_invalidates_all_page_locator_forms_once() {
     )
     .await;
 
-    db.delete_by_time_range(1_500, 2_500).await.unwrap();
+    db.delete_by_time_range(1_500, 2_500, true).await.unwrap();
 
     assert!(db
         .get_memories_by_source_id("memory", "time-range-page-source")
@@ -60775,4 +60775,56 @@ async fn a_held_point_is_not_given_to_page_writing_or_to_rule_files() {
         .unwrap()
         .iter()
         .any(|(id, _)| id == "held_pref"));
+}
+
+#[tokio::test]
+async fn legacy_dream_questions_exclude_only_nights_not_undone() {
+    let (db, _dir) = test_db().await;
+    for id in [
+        "legacy_open",
+        "legacy_open_2",
+        "legacy_undone",
+        "legacy_future_undo",
+        "legacy_fact",
+    ] {
+        db.upsert_documents(vec![make_memory_doc(
+            id,
+            "A distinct point for the night.",
+            "fact",
+            "personal",
+            "claude",
+        )])
+        .await
+        .unwrap();
+    }
+    {
+        let conn = db.test_primary_session().await;
+        conn.execute("INSERT INTO thing_history (seq, ts, actor, op, thing_id, data) VALUES (9001, 1, 'ai', 'thing.dream', 'thing', '{\"open\":[\"legacy_open\",17,null,\"legacy_open_2\"]}'), (9002, 2, 'ai', 'thing.dream', 'thing', '{\"open\":[\"legacy_undone\"]}'), (9003, 3, 'person', 'thing.dream_undo', 'thing', '{\"seq\":9002}'), (9004, 4, 'ai', 'thing.dream', 'thing', 'bad json'), (9005, 5, 'person', 'thing.dream_undo', 'thing', '{\"seq\":9006}'), (9006, 6, 'ai', 'thing.dream', 'thing', '{\"open\":[\"legacy_future_undo\"]}'), (9007, 7, 'ai', 'thing.dream', 'thing', CAST(x'80' AS BLOB)), (9009, 9, 'ai', 'thing.dream', 'thing', CAST(x'80' AS TEXT))", ()).await.unwrap();
+    }
+    let ids = vec![
+        "legacy_open".into(),
+        "legacy_open_2".into(),
+        "legacy_undone".into(),
+        "legacy_future_undo".into(),
+        "legacy_fact".into(),
+    ];
+    let texts = db.unpaged_texts(&ids).await.unwrap();
+    assert_eq!(
+        texts.iter().map(|row| row.0.as_str()).collect::<Vec<_>>(),
+        vec!["legacy_fact", "legacy_undone"]
+    );
+    // The legacy exclusion is read once for each call, so a newly recorded
+    // night is visible to the next selection without becoming a stale cache.
+    {
+        let conn = db.test_primary_session().await;
+        conn.execute("INSERT INTO thing_history (seq, ts, actor, op, thing_id, data) VALUES (9008, 8, 'ai', 'thing.dream', 'thing', '{\"open\":[\"legacy_fact\"]}')", ()).await.unwrap();
+    }
+    let listed = db.unpaged_memory_rows_of(100, &ids).await.unwrap();
+    assert!(!listed.iter().any(|row| row.source_id == "legacy_open"));
+    assert!(!listed.iter().any(|row| row.source_id == "legacy_open_2"));
+    assert!(listed.iter().any(|row| row.source_id == "legacy_undone"));
+    assert!(!listed
+        .iter()
+        .any(|row| row.source_id == "legacy_future_undo"));
+    assert!(!listed.iter().any(|row| row.source_id == "legacy_fact"));
 }

@@ -1831,6 +1831,7 @@ pub fn adoption_plan(adoption: &Adoption) -> Result<AdoptionPlan> {
 #[serde(bound(deserialize = "Content: Deserialize<'de>"))]
 pub struct PersonalMaster<Content = Vec<u8>> {
     pub shared: String,
+    #[serde(deserialize_with = "deserialize_overlays")]
     pub overlays: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub read_when_needed: BTreeMap<String, ReadWhenNeeded>,
@@ -1850,6 +1851,30 @@ pub struct PersonalMaster<Content = Vec<u8>> {
     pub codex_sync_replaced: bool,
     pub skills: Vec<AdoptedSkill<Content>>,
     pub overrides: BTreeMap<String, LocalText>,
+}
+
+fn deserialize_overlays<'de, D>(
+    deserializer: D,
+) -> std::result::Result<BTreeMap<String, String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let mut overlays = BTreeMap::<String, String>::deserialize(deserializer)?;
+    for text in overlays.values_mut() {
+        if let Some((body, _)) = rulesync_adopt::generated_header(text) {
+            *text = body.trim_start_matches(['\r', '\n']).to_owned();
+        }
+    }
+    Ok(overlays)
+}
+
+/// The text without lines that are only an old generator's header comment.
+fn without_generated_header_lines(text: &str) -> String {
+    text.split_inclusive('\n')
+        .filter(|line| {
+            !rulesync_adopt::generated_header(line).is_some_and(|(rest, _)| rest.trim().is_empty())
+        })
+        .collect()
 }
 
 /// A personal rule whose full text is delivered to one file and named from
@@ -2203,7 +2228,12 @@ impl PersonalMaster {
         delivered_base: &str,
         live: &str,
     ) -> Result<String> {
-        let authored_base = self.authored_rule_text(target);
+        let live = rulesync_adopt::generated_header(live).map_or(live, |(body, _)| body);
+        // Files delivered before a stored header was dropped still carry it
+        // as a line inside the text: compare and bring in without it.
+        let live = &without_generated_header_lines(live);
+        let authored_base = without_generated_header_lines(&self.authored_rule_text(target));
+        let delivered_base = without_generated_header_lines(delivered_base);
         let generated = delivered_base.strip_prefix(&authored_base).unwrap_or("");
         let (live, generated) = match crate::rulesync_team_part::part_of_generated(generated) {
             Some(part) => {
@@ -2372,7 +2402,7 @@ pub fn describe_change(path: &str, before: &str, after: &str) -> (usize, usize, 
     let Ok(changes) = line_changes(before, after) else {
         return (0, 0, "Too many changed lines for a safe preview.\n".into());
     };
-    describe_line_changes(path, changes)
+    describe_line_changes(path, changes, before, after)
 }
 
 /// A command or subagent is approved as one file. Show a whole-file
@@ -2398,14 +2428,23 @@ pub fn describe_personal_file_change(path: &str, before: &str, after: &str) -> S
             added: after.split_inclusive('\n').map(str::to_owned).collect(),
         }]
     });
-    describe_line_changes(path, changes).2
+    describe_line_changes(path, changes, before, after).2
 }
 
-fn describe_line_changes(path: &str, changes: Vec<LineChange>) -> (usize, usize, String) {
+fn describe_line_changes(
+    path: &str,
+    changes: Vec<LineChange>,
+    before: &str,
+    after: &str,
+) -> (usize, usize, String) {
     if changes.is_empty() {
         return (0, 0, String::new());
     }
     let mut diff = format!("--- {path}\n+++ {path}\n");
+    // Scan each whole side so a changed line inside a private key stays hidden
+    // even when the block delimiters are outside the hunk.
+    let old_keys = credentials::credential_line_numbers(before);
+    let new_keys = credentials::credential_line_numbers(after);
     let (mut added, mut removed) = (0, 0);
     for change in changes {
         let old_line = change.start + usize::from(!change.removed.is_empty());
@@ -2415,12 +2454,25 @@ fn describe_line_changes(path: &str, changes: Vec<LineChange>) -> (usize, usize,
             change.removed.len(),
             change.added.len()
         ));
+        let new_start = change.start + added - removed;
         removed += change.removed.len();
         added += change.added.len();
-        for (prefix, lines) in [('-', change.removed), ('+', change.added)] {
-            for line in lines {
+        for (prefix, lines, start, keys) in [
+            ('-', change.removed, change.start, &old_keys),
+            ('+', change.added, new_start, &new_keys),
+        ] {
+            for (offset, line) in lines.into_iter().enumerate() {
                 diff.push(prefix);
-                diff.push_str(&line);
+                if keys.binary_search(&(start + offset + 1)).is_ok()
+                    || crate::rulesync_settings::personal::url_has_key(&line)
+                {
+                    diff.push_str("[redacted]");
+                    if line.ends_with('\n') {
+                        diff.push('\n');
+                    }
+                } else {
+                    diff.push_str(&line);
+                }
                 if !line.ends_with('\n') {
                     diff.push_str("\n\\ No newline at end of file\n");
                 }
@@ -2658,6 +2710,53 @@ pub mod sharing;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rulesync_authored_overlay_ignores_generated_header() {
+        let mut master: PersonalMaster = serde_json::from_str(
+            r#"{"shared":"","overlays":{},"codex_sync_replaced":false,"skills":[],"overrides":{}}"#,
+        )
+        .unwrap();
+        master.shared = "Shared rule.\n".into();
+        let live = "<!-- Generated from ~/.agents/AGENTS.md. Edit the canonical source and reinstall this payload. -->\nShared rule.\n";
+        assert_eq!(
+            master
+                .authored_overlay("cursor", &master.shared, live)
+                .unwrap(),
+            ""
+        );
+    }
+
+    #[test]
+    fn rulesync_authored_overlay_matches_a_base_delivered_with_the_header() {
+        let header = "<!-- Generated from ~/.agents/AGENTS.md. Edit the canonical source and reinstall this payload. -->\n";
+        let mut master: PersonalMaster = serde_json::from_str(
+            r#"{"shared":"","overlays":{},"codex_sync_replaced":false,"skills":[],"overrides":{}}"#,
+        )
+        .unwrap();
+        master.shared = "Shared rule.\n".into();
+        master
+            .overlays
+            .insert("cursor".into(), "Cursor rule.\n".into());
+        let authored = master.authored_rule_text("cursor");
+        let old = authored.replacen("Cursor rule.\n", &format!("{header}Cursor rule.\n"), 1);
+        assert_ne!(old, authored, "{authored}");
+        let delivered = format!("{old}\nGenerated pointer.\n");
+        let live = format!("{delivered}Own new line.\n");
+        let overlay = master
+            .authored_overlay("cursor", &delivered, &live)
+            .unwrap();
+        assert!(overlay.contains("Own new line."), "{overlay}");
+        assert!(!overlay.contains("Generated"), "{overlay}");
+    }
+
+    #[test]
+    fn rulesync_deserialize_overlays_strips_generated_header() {
+        let json = r#"{"shared":"","overlays":{"cursor":"<!-- Generated from ~/.agents/AGENTS.md. Edit the canonical source and reinstall this payload. -->\n\n","other":"Cursor rule.\n"},"codex_sync_replaced":false,"skills":[],"overrides":{}}"#;
+        let master: PersonalMaster = serde_json::from_str(json).unwrap();
+        assert_eq!(master.overlays["cursor"], "");
+        assert_eq!(master.overlays["other"], "Cursor rule.\n");
+    }
 
     /// Refusals name a tool by its agent id from wenlan-types; it must be
     /// the id `wenlan rules use-shared-again` accepts.

@@ -79,7 +79,7 @@ mod page_restore;
 mod page_space_move;
 mod removal;
 mod retry_fixed_checks;
-pub use removal::{ForgetOutcome, PageRemovalAudit};
+pub use removal::{ForgetOutcome, PageRemovalAudit, HELD_NEEDS_PERSON};
 pub(crate) mod rebuild_writes;
 pub use page_restore::{restore_refusal_message, RestorePageError};
 pub use page_space_move::{set_page_space_refusal_message, SetPageSpaceError};
@@ -1668,7 +1668,7 @@ pub const EMBEDDING_DIM: usize = 768;
 /// `entities` table, skip every `version < N` branch, and quietly operate
 /// against a schema it cannot see. Refusing to open is recoverable; writing is
 /// not.
-pub const SCHEMA_VERSION: u32 = 174;
+pub const SCHEMA_VERSION: u32 = 175;
 
 /// The text a `source = 'memory'` row is embedded from: `[space] ` when the
 /// row has a space, its retrieval cue on its own line when it has one, then
@@ -4768,7 +4768,8 @@ CREATE TABLE IF NOT EXISTS memories (
     version INTEGER DEFAULT 1,
     changelog TEXT DEFAULT '[]',
     held_reason TEXT,
-    held_at INTEGER
+    held_at INTEGER,
+    is_open_question INTEGER NOT NULL DEFAULT 0
 );
 
 -- Durable provenance for the three store-time choices that cannot be
@@ -11306,6 +11307,12 @@ impl MemoryDB {
             }
             if version < 174 {
                 self.migrate_174_memory_holds(version).await?;
+            }
+            if ceiling < 175 {
+                return Ok(());
+            }
+            if version < 175 {
+                self.migrate_175_open_question_marker(version).await?;
             }
         }
 
@@ -18942,6 +18949,36 @@ impl MemoryDB {
         Ok(())
     }
 
+    async fn migrate_175_open_question_marker(
+        &self,
+        prior_version: i64,
+    ) -> Result<(), WenlanError> {
+        self.backup_before_migration(175, prior_version).await?;
+        let conn = self.conn.lock().await;
+        let mut columns = conn
+            .query("SELECT COUNT(*) FROM pragma_table_info('memories') WHERE name = 'is_open_question'", ())
+            .await
+            .map_err(|e| WenlanError::VectorDb(format!("m175 marker column check: {e}")))?;
+        let has_column = columns
+            .next()
+            .await
+            .map_err(|e| WenlanError::VectorDb(format!("m175 marker column row: {e}")))?
+            .and_then(|row| row.get::<i64>(0).ok())
+            .is_some_and(|count| count > 0);
+        if !has_column {
+            conn.execute(
+                "ALTER TABLE memories ADD COLUMN is_open_question INTEGER NOT NULL DEFAULT 0",
+                (),
+            )
+            .await
+            .map_err(|e| WenlanError::VectorDb(format!("m175 add marker column: {e}")))?;
+        }
+        conn.execute_batch("PRAGMA user_version = 175;")
+            .await
+            .map_err(|e| WenlanError::VectorDb(format!("m175 open question marker: {e}")))?;
+        Ok(())
+    }
+
     async fn migrate_135_source_annotations(&self) -> Result<(), WenlanError> {
         let conn = self.conn.lock().await;
         conn.execute_batch(
@@ -25894,6 +25931,26 @@ impl MemoryDB {
             .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
             .await
             .map_err(|e| WenlanError::VectorDb(format!("create_space begin: {e}")))?;
+        let mut rows = tx
+            .query("SELECT name FROM spaces", ())
+            .await
+            .map_err(|e| WenlanError::VectorDb(format!("create_space lookup: {e}")))?;
+        let key = crate::export::knowledge::collision_key(name);
+        while let Some(row) = rows
+            .next()
+            .await
+            .map_err(|e| WenlanError::VectorDb(format!("create_space row: {e}")))?
+        {
+            let existing = row
+                .get::<String>(0)
+                .map_err(|e| WenlanError::VectorDb(format!("create_space name: {e}")))?;
+            if crate::export::knowledge::collision_key(&existing) == key {
+                return Err(WenlanError::Conflict(format!(
+                    "A Space named \"{existing}\" already exists."
+                )));
+            }
+        }
+        drop(rows);
         let id = uuid::Uuid::new_v4().to_string();
         let now = chrono::Utc::now().timestamp() as f64;
         // New spaces go to the end
@@ -25984,6 +26041,27 @@ impl MemoryDB {
             .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
             .await
             .map_err(|e| WenlanError::VectorDb(format!("update_space begin: {}", e)))?;
+
+        let mut rows = tx
+            .query("SELECT name FROM spaces WHERE name != ?1", [name])
+            .await
+            .map_err(|e| WenlanError::VectorDb(format!("update_space lookup: {e}")))?;
+        let key = crate::export::knowledge::collision_key(new_name);
+        while let Some(row) = rows
+            .next()
+            .await
+            .map_err(|e| WenlanError::VectorDb(format!("update_space row: {e}")))?
+        {
+            let existing = row
+                .get::<String>(0)
+                .map_err(|e| WenlanError::VectorDb(format!("update_space name: {e}")))?;
+            if crate::export::knowledge::collision_key(&existing) == key {
+                return Err(WenlanError::Conflict(format!(
+                    "A Space named \"{existing}\" already exists."
+                )));
+            }
+        }
+        drop(rows);
 
         let updated_spaces = tx
             .execute(
@@ -28352,6 +28430,7 @@ impl MemoryDB {
             // T2: parent fact source_id for a verbatim `source='episode'` row;
             // None for every ordinary memory row.
             episode_of: Option<String>,
+            is_open_question: bool,
         }
 
         let mut authored_bodies: HashMap<String, String> = HashMap::new();
@@ -28369,7 +28448,10 @@ impl MemoryDB {
 
         for doc in &docs {
             let content = redact_pii(&doc.content);
-            let metadata = doc.metadata.clone();
+            let mut metadata = doc.metadata.clone();
+            let marker = metadata.remove("_wenlan_is_open_question");
+            let is_open_question =
+                doc.source == "memory" && marker.is_some_and(|value| value == "true");
             if doc.source == "memory"
                 && metadata.get("capture_source").map(String::as_str) == Some("manual")
             {
@@ -28470,6 +28552,7 @@ impl MemoryDB {
                     content_hash: doc.content_hash.clone(),
                     // Ordinary memory rows are never episodes.
                     episode_of: None,
+                    is_open_question,
                 });
             }
         }
@@ -28545,6 +28628,7 @@ impl MemoryDB {
                     // Episodes are a derived retrieval channel, not file provenance.
                     content_hash: None,
                     episode_of: Some(doc.source_id.clone()),
+                    is_open_question: false,
                 });
             }
             // Append after the fact rows so chunk_texts stays index-aligned with
@@ -28794,6 +28878,7 @@ impl MemoryDB {
             // under the same write transaction as delete + insert. Fresh
             // sources begin at v1; semantic replacements advance old + 1.
             let mut replacement_versions: HashMap<(String, String), i64> = HashMap::new();
+            let mut replacement_open_questions: HashSet<String> = HashSet::new();
             let mut replacement_spaces: HashMap<(String, String), String> = HashMap::new();
             let explicit_replacement_spaces: HashSet<(String, String)> = docs
                 .iter()
@@ -28826,6 +28911,26 @@ impl MemoryDB {
                 let total = row.get::<i64>(1).map_err(|e| {
                     WenlanError::VectorDb(format!("decode replacement row count: {e}"))
                 })?;
+                if source == "memory" {
+                    let mut marker_rows = conn
+                        .query(
+                            "SELECT COALESCE(MAX(is_open_question), 0) FROM memories
+                               WHERE source = 'memory' AND source_id = ?1",
+                            libsql::params![source_id.clone()],
+                        )
+                        .await
+                        .map_err(|e| WenlanError::VectorDb(format!("read open question marker: {e}")))?;
+                    let marked = marker_rows
+                        .next()
+                        .await
+                        .map_err(|e| WenlanError::VectorDb(format!("read open question marker row: {e}")))?
+                        .and_then(|row| row.get::<i64>(0).ok())
+                        .unwrap_or(0)
+                        != 0;
+                    if marked {
+                        replacement_open_questions.insert(source_id.clone());
+                    }
+                }
                 if create_only && total > 0 {
                     return Err(WenlanError::Conflict(format!(
                         "Source already exists: {source}/{source_id}"
@@ -28934,8 +29039,17 @@ impl MemoryDB {
                 }
             }
 
+            // All chunks of a source carry the same marker, including when a
+            // batch contains more than one document for the same source.
+            replacement_open_questions.extend(
+                memory_rows.iter().filter(|row| row.source == "memory" && row.is_open_question)
+                    .map(|row| row.source_id.clone()),
+            );
+
             // Insert new memory rows with proper NULL handling for optional fields
-            for (row, embedding) in memory_rows.into_iter().zip(embeddings.iter()) {
+            for (mut row, embedding) in memory_rows.into_iter().zip(embeddings.iter()) {
+                row.is_open_question |=
+                    row.source == "memory" && replacement_open_questions.contains(&row.source_id);
                 let replacement_version = replacement_versions
                     .get(&(row.source.clone(), row.source_id.clone()))
                     .copied()
@@ -29062,13 +29176,13 @@ impl MemoryDB {
                     entity_id, enrichment_status, quality, is_recap, supersede_mode,
                     structured_fields, retrieval_cue, source_text,
                     embedding, created_at, importance, episode_of, content_hash, version,
-                    origin_class, authored_content)
+                    origin_class, authored_content, is_open_question)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15,
                     ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23,
                     ?24, ?25, ?26, ?27, ?28,
                     ?29, ?30, ?31,
                     CASE WHEN ?32 IS NULL THEN NULL ELSE vector32(?32) END,
-                    ?33, ?34, ?35, ?36, ?37, ?38, ?39)",
+                    ?33, ?34, ?35, ?36, ?37, ?38, ?39, ?40)",
                     libsql::params![
                         row.id,
                         row.content,
@@ -29108,7 +29222,8 @@ impl MemoryDB {
                         content_hash_val,
                         replacement_version,
                         row.origin_class,
-                        authored_content
+                        authored_content,
+                        if row.is_open_question { 1 } else { 0 }
                     ],
                 )
                 .await
@@ -33715,10 +33830,41 @@ impl MemoryDB {
         source: &str,
         source_id: &str,
     ) -> Result<(), WenlanError> {
+        self.delete_by_source_id_by_caller(source, source_id, true)
+            .await
+            .map(|_| ())
+    }
+
+    /// Like `delete_by_source_id`; for an AI caller a held source is left
+    /// untouched, checked inside the delete transaction. `Ok(true)` = kept on hold.
+    pub async fn delete_by_source_id_by_caller(
+        &self,
+        source: &str,
+        source_id: &str,
+        person: bool,
+    ) -> Result<bool, WenlanError> {
         let conn = self.conn.lock().await;
         conn.execute("BEGIN", ())
             .await
             .map_err(|e| WenlanError::VectorDb(format!("delete_by_source_id BEGIN: {e}")))?;
+        if !person {
+            let held = async {
+                let mut rows = conn.query("SELECT EXISTS(SELECT 1 FROM memories WHERE source_id = ?1 AND held_reason IS NOT NULL)", libsql::params![source_id]).await.map_err(|e| WenlanError::VectorDb(e.to_string()))?;
+                let row = rows.next().await.map_err(|e| WenlanError::VectorDb(e.to_string()))?.ok_or_else(|| WenlanError::VectorDb("hold query returned no row".into()))?;
+                Ok::<bool, WenlanError>(row.get::<i64>(0).map_err(|e| WenlanError::VectorDb(e.to_string()))? != 0)
+            }.await;
+            match held {
+                Ok(true) => {
+                    let _ = conn.execute("ROLLBACK", ()).await;
+                    return Ok(true);
+                }
+                Ok(false) => {}
+                Err(error) => {
+                    let _ = conn.execute("ROLLBACK", ()).await;
+                    return Err(error);
+                }
+            }
+        }
         let result = self
             .delete_by_source_id_in_transaction(&conn, source, source_id, false)
             .await;
@@ -33732,7 +33878,7 @@ impl MemoryDB {
                 "delete_by_source_id COMMIT: {error}"
             )));
         }
-        Ok(())
+        Ok(false)
     }
 
     /// Canonical source cleanup inside an already-open transaction. Keeping
@@ -35548,16 +35694,22 @@ impl MemoryDB {
     }
 
     /// Delete memories within a time range. Returns the number deleted.
-    pub async fn delete_by_time_range(&self, start: i64, end: i64) -> Result<usize, WenlanError> {
+    pub async fn delete_by_time_range(
+        &self,
+        start: i64,
+        end: i64,
+        person: bool,
+    ) -> Result<(usize, usize), WenlanError> {
         let conn = self.conn.lock().await;
         conn.execute("BEGIN", ())
             .await
             .map_err(|e| WenlanError::VectorDb(format!("delete_time_range begin: {e}")))?;
-        let result: Result<usize, WenlanError> = async {
+        let result: Result<(usize, usize), WenlanError> = async {
             let mut rows = conn
                 .query(
-                    "SELECT source, source_id, COUNT(*)
-                     FROM memories
+                    "SELECT source, source_id, COUNT(*),
+                            EXISTS(SELECT 1 FROM memories held WHERE held.source_id = m.source_id AND held.held_reason IS NOT NULL)
+                     FROM memories m
                      WHERE last_modified >= ?1 AND last_modified <= ?2
                      GROUP BY source, source_id",
                     libsql::params![start, end],
@@ -35568,6 +35720,7 @@ impl MemoryDB {
                 })?;
             let mut deleted_sources = Vec::new();
             let mut deleted_rows = 0usize;
+            let mut kept_on_hold = HashSet::new();
             while let Some(row) = rows.next().await.map_err(|e| {
                 WenlanError::VectorDb(format!("delete_time_range source inventory row: {e}"))
             })? {
@@ -35577,6 +35730,15 @@ impl MemoryDB {
                 let source_id = row.get::<String>(1).map_err(|e| {
                     WenlanError::VectorDb(format!("delete_time_range source inventory id: {e}"))
                 })?;
+                if !person
+                    && row
+                        .get::<i64>(3)
+                        .map_err(|e| WenlanError::VectorDb(e.to_string()))?
+                        != 0
+                {
+                    kept_on_hold.insert(source_id);
+                    continue;
+                }
                 deleted_rows =
                     deleted_rows.saturating_add(row.get::<i64>(2).unwrap_or(0).max(0) as usize);
                 deleted_sources.push((source, source_id));
@@ -35587,7 +35749,7 @@ impl MemoryDB {
                 self.delete_by_source_id_in_transaction(&conn, source, source_id, true)
                     .await?;
             }
-            Ok(deleted_rows)
+            Ok((deleted_rows, kept_on_hold.len()))
         }
         .await;
         let deleted = match result {
@@ -47435,6 +47597,17 @@ impl MemoryDB {
         source_id: &str,
         stability: &str,
     ) -> Result<bool, WenlanError> {
+        self.set_stability_by_caller(source_id, stability, true)
+            .await
+    }
+
+    /// Like `set_stability`; for an AI caller a held memory is not updated.
+    pub async fn set_stability_by_caller(
+        &self,
+        source_id: &str,
+        stability: &str,
+        person: bool,
+    ) -> Result<bool, WenlanError> {
         if !matches!(stability, "new" | "learned" | "confirmed") {
             return Err(WenlanError::VectorDb(format!(
                 "invalid stability: {}",
@@ -47450,13 +47623,13 @@ impl MemoryDB {
         let confirmed_int: i64 = if stability == "confirmed" { 1 } else { 0 };
         let rows_affected = if stability == "confirmed" {
             conn.execute(
-                "UPDATE memories SET stability = ?1, confirmed = ?2, confidence = 1.0 WHERE source_id = ?3 AND source = 'memory'",
-                libsql::params![stability.to_string(), confirmed_int, source_id.to_string()],
+                "UPDATE memories SET stability = ?1, confirmed = ?2, confidence = 1.0 WHERE source_id = ?3 AND source = 'memory' AND (?4 OR held_reason IS NULL)",
+                libsql::params![stability.to_string(), confirmed_int, source_id.to_string(), i64::from(person)],
             ).await.map_err(|e| WenlanError::VectorDb(format!("set_stability: {}", e)))?
         } else {
             conn.execute(
-                "UPDATE memories SET stability = ?1, confirmed = ?2 WHERE source_id = ?3 AND source = 'memory'",
-                libsql::params![stability.to_string(), confirmed_int, source_id.to_string()],
+                "UPDATE memories SET stability = ?1, confirmed = ?2 WHERE source_id = ?3 AND source = 'memory' AND (?4 OR held_reason IS NULL)",
+                libsql::params![stability.to_string(), confirmed_int, source_id.to_string(), i64::from(person)],
             ).await.map_err(|e| WenlanError::VectorDb(format!("set_stability: {}", e)))?
         };
         Ok(rows_affected > 0)
@@ -62981,6 +63154,7 @@ impl MemoryDB {
             /// content in place; where that memory CAME from does not change
             /// because its text did, so the row keeps the class it already had.
             origin_class: Option<String>,
+            is_open_question: i64,
         }
 
         let saved = {
@@ -62993,7 +63167,7 @@ impl MemoryDB {
                             structured_fields, retrieval_cue, source_text,
                             COALESCE(created_at, last_modified),
                             COALESCE(version, 1), COALESCE(changelog, '[]'),
-                            origin_class
+                            origin_class, is_open_question
                      FROM memories
                      WHERE source != 'episode' AND source_id = ?1 AND chunk_index = 0
                      LIMIT 1",
@@ -63040,6 +63214,7 @@ impl MemoryDB {
                 version: row.get::<i64>(18).unwrap_or(1),
                 changelog: row.get::<String>(19).unwrap_or_else(|_| "[]".to_string()),
                 origin_class: row.get::<Option<String>>(20).unwrap_or(None),
+                is_open_question: row.get::<i64>(21).unwrap_or(0),
             }
         };
 
@@ -63115,7 +63290,7 @@ impl MemoryDB {
                     stability, supersedes, pending_revision, word_count,
                     entity_id, enrichment_status, quality, is_recap, supersede_mode,
                     structured_fields, retrieval_cue, source_text,
-                    embedding, created_at, version, changelog, origin_class
+                    embedding, created_at, version, changelog, origin_class, is_open_question
                 ) VALUES (
                     ?1, ?2, ?3, ?4, ?5, ?6, ?7,
                     0, ?8, ?9, ?10, NULL, NULL,
@@ -63123,7 +63298,7 @@ impl MemoryDB {
                     ?16, NULL, 0, ?17,
                     ?18, ?19, ?20, ?21, 'hide',
                     ?22, ?23, ?24,
-                    vector32(?25), ?26, ?27, ?28, ?29
+                    vector32(?25), ?26, ?27, ?28, ?29, ?30
                 )";
 
                 conn.execute(
@@ -63161,7 +63336,8 @@ impl MemoryDB {
                             .origin_class
                             .clone()
                             .map(libsql::Value::from)
-                            .unwrap_or(libsql::Value::Null)
+                            .unwrap_or(libsql::Value::Null),
+                        saved.is_open_question
                     ],
                 )
                 .await

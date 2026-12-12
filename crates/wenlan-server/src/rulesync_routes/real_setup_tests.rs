@@ -465,6 +465,106 @@ fn real_setup_a_damaged_team_part_is_refused_and_left_alone() {
     assert_eq!(fixture.text(&path), delivered);
 }
 
+/// UX-RULE-SHARE-9: a rule the team locked is taken out of the team's own
+/// section and written in a section of its own, after it, in every tool's
+/// file, once. It arrives quietly over a part delivered before (no review
+/// ask), stays with the team's Everywhere rules off, a hand edit refuses
+/// the file until it is put back, and Restore gives back the home of
+/// before.
+#[test]
+fn real_setup_locked_team_rules_come_last_and_stay_on() {
+    let locked_heading = "## Team rules for Fixture team (locked)";
+    for user in NewUser::ALL {
+        let fixture = Fixture::plain();
+        let home = fixture.setup.home.clone();
+        user.build(&home);
+        let before = shapes::snapshot(&home);
+        discover(&fixture);
+        let adopted = fixture.adopt_from_plan();
+        assert!(adopted.blocked.is_empty(), "{user:?}: {adopted:?}");
+        let settings = fixture
+            .setup
+            .data
+            .join(wenlan_core::shared_space::SETTINGS_FILE);
+        // Delivered before the lock, then the lock arrives: rewritten as
+        // Wenlan's own part, with nothing asked.
+        let unlocked = with_team_page(
+            &settings,
+            &format!("## Tests\n- {TEAM_RULE}\n\n## Never push to main\n- {LOCKED_RULE}\n"),
+            Vec::new(),
+        );
+        assert!(fixture.sync_generated(&unlocked).blocked.is_empty());
+        let generated = with_locked_team_rules(&settings);
+        let synced = fixture.sync_generated(&generated);
+        assert!(synced.blocked.is_empty(), "{user:?}: {synced:?}");
+        assert!(synced.proposals.is_empty(), "{user:?}: {synced:?}");
+        let files = rule_files(&fixture);
+        assert_eq!(files.is_empty(), user == NewUser::Nothing, "{user:?}");
+        for path in &files {
+            let text = fixture.text(path);
+            assert_eq!(text.matches(TEAM_RULE).count(), 1, "{user:?}: {text}");
+            assert_eq!(text.matches(LOCKED_RULE).count(), 1, "{user:?}: {text}");
+            assert_eq!(text.matches(locked_heading).count(), 1, "{text}");
+            let open = text
+                .find("## Team rules for Fixture team\n")
+                .expect("open section");
+            let locked = text.find(locked_heading).unwrap();
+            assert!(
+                open < locked && locked < text.find(LOCKED_RULE).unwrap(),
+                "{text}"
+            );
+            assert!(text.find(TEAM_RULE).unwrap() < locked, "{text}");
+            assert!(
+                text.contains(wenlan_core::rulesync_team_part::TEAM_RULES_LOCKED_WIN),
+                "{text}"
+            );
+            assert!(text.trim_end().ends_with(LOCKED_RULE), "{user:?}: {text}");
+        }
+        assert_own_words_and_clean_overlay(&fixture, user);
+
+        // A hand edit to the locked rules: the file is refused and left as
+        // it is, never offered; put back, it syncs again.
+        for edited in files.iter().take(1) {
+            let delivered = fixture.text(edited);
+            let damaged = delivered.replace(LOCKED_RULE, "Push to main when sure.");
+            fixture.write(edited, &damaged);
+            let synced = fixture.sync_generated(&generated);
+            assert!(
+                synced
+                    .blocked
+                    .iter()
+                    .any(|line| line.contains("locked ones included")),
+                "{user:?}: {synced:?}"
+            );
+            assert!(synced.proposals.is_empty(), "{user:?}: {synced:?}");
+            assert_eq!(fixture.text(edited), damaged);
+            fixture.write(edited, &delivered);
+            assert!(fixture.sync_generated(&generated).blocked.is_empty());
+        }
+
+        // Switched off: the team's other rules go, the locked one stays.
+        wenlan_core::shared_space::set_everywhere(&settings, None, false).unwrap();
+        let part = crate::rulesync_layers::team_part_at(&settings).expect("locked part");
+        assert!(part.starts_with(locked_heading), "{part}");
+        let synced = fixture.sync_generated(&[wenlan_core::skill_grow::team_part_entry(&part)]);
+        assert!(synced.blocked.is_empty(), "{user:?}: {synced:?}");
+        for path in &files {
+            let text = fixture.text(path);
+            assert!(!text.contains(TEAM_RULE), "{user:?}: {text}");
+            assert!(!text.contains("## Team rules for Fixture team\n"), "{text}");
+            assert_eq!(text.matches(LOCKED_RULE).count(), 1, "{user:?}: {text}");
+        }
+        assert_own_words_and_clean_overlay(&fixture, user);
+
+        let restored = fixture.setup.restore().unwrap();
+        assert!(restored.blocked.is_empty(), "{user:?}: {restored:?}");
+        let end = shapes::snapshot(&home);
+        for (path, at) in &before {
+            assert_eq!(end.get(path), Some(at), "{user:?}: {}", path.display());
+        }
+    }
+}
+
 /// A tool that keeps its own version ("Keep for this tool only") with a line
 /// the person added at its end: the team part arriving, changing and going
 /// (switched off) each applies cleanly, and the person's lines stay. The
@@ -672,6 +772,33 @@ fn with_team_rules(settings: &Path) -> Vec<String> {
 
 /// [`with_team_rules`] with `rule` as the team-wide page's one rule.
 fn with_team_rules_saying(settings: &Path, rule: &str) -> Vec<String> {
+    with_team_page(settings, &format!("- {rule}\n"), Vec::new())
+}
+
+const LOCKED_RULE: &str = "Open a pull request; never push to main.";
+
+/// [`with_team_rules`] with a team-wide page of two rule groups, the second
+/// one locked for safety by Amy (UX-RULE-SHARE-9).
+fn with_locked_team_rules(settings: &Path) -> Vec<String> {
+    with_team_page(
+        settings,
+        &format!("## Tests\n- {TEAM_RULE}\n\n## Never push to main\n- {LOCKED_RULE}\n"),
+        vec![wenlan_types::team::TeamRuleLock {
+            heading: "Never push to main".into(),
+            reason: wenlan_types::team::TeamLockReason::Safety,
+            by: Some("Amy".into()),
+            at: "2026-12-11T09:00:00Z".into(),
+        }],
+    )
+}
+
+/// The received team-wide page `everyone`, with `locked` on it, and one
+/// Space's page.
+fn with_team_page(
+    settings: &Path,
+    everyone: &str,
+    locked: Vec<wenlan_types::team::TeamRuleLock>,
+) -> Vec<String> {
     use wenlan_types::team::{TeamInfo, TeamMe, TeamMemberRules, TeamMemberRulesScope, TeamRole};
     const URL: &str = "http://team.test:7879";
     let me = TeamMe {
@@ -711,7 +838,10 @@ fn with_team_rules_saying(settings: &Path, rule: &str) -> Vec<String> {
             team: "Fixture team".into(),
             etag: "b".repeat(64),
             scopes: vec![
-                scope("everyone", None, &format!("- {rule}\n")),
+                TeamMemberRulesScope {
+                    locked,
+                    ..scope("everyone", None, everyone)
+                },
                 scope("Roadmap", Some("space-1"), &format!("- {PROJECT_RULE}\n")),
             ],
             offers: Vec::new(),

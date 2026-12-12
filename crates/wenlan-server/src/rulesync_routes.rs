@@ -1161,11 +1161,13 @@ fn recorded_delivery(
     delivery: &Delivery,
 ) -> (Option<i64>, Option<&'static str>) {
     match home.read(path, true) {
-        Ok(actual) if actual == delivery.delivered => (Some(delivery.at), None),
+        Ok(actual) if delivery.delivered.matches_live(&actual) => (Some(delivery.at), None),
         Ok(Snapshot::Symlink { .. }) => (None, Some("symlink_requires_adoption")),
         Ok(Snapshot::Directory { .. }) => (None, Some("not_a_file")),
         Ok(Snapshot::Absent) => (None, Some("managed_file_missing")),
-        Ok(Snapshot::File { .. }) => (None, Some("local_edit_pending")),
+        Ok(Snapshot::File { .. } | Snapshot::SettingsDigest { .. }) => {
+            (None, Some("local_edit_pending"))
+        }
         Err(error) if error.kind() == std::io::ErrorKind::FileTooLarge => {
             (None, Some("file_too_large"))
         }
@@ -2138,7 +2140,7 @@ impl Setup {
                 }
                 Kind::Settings => {
                     let current = root.read(path, false)?;
-                    if current != delivery.delivered {
+                    if !delivery.delivered.matches_live(&current) {
                         affected.insert(target.tool);
                         why.entry(target.tool).or_insert(Code::SettingsChanged);
                         status.in_sync = false;
@@ -3593,6 +3595,9 @@ impl SkillReviewDelivery {
                         directory: true,
                     }),
                     Snapshot::Absent => None,
+                    Snapshot::SettingsDigest { .. } => {
+                        unreachable!("skill approval has no settings")
+                    }
                     Snapshot::Symlink { .. } => unreachable!("skill approval cannot change links"),
                 };
                 let previous = delivery.plan.moves.get(&op.path);
@@ -4861,6 +4866,12 @@ impl Setup {
         op: &Pending,
         linked: &BTreeMap<PathBuf, bool>,
     ) -> Result<bool> {
+        // Two missing comparisons must not look like a no-op. Leave the
+        // journal and the stage intact until the write can be confirmed.
+        ensure!(
+            op.seen.can_confirm() && op.desired.can_confirm(),
+            "Cannot confirm the interrupted settings write. Compare the file with the retained backup before retrying."
+        );
         if let Some(&restored) = op
             .path
             .ancestors()
@@ -4892,7 +4903,7 @@ impl Setup {
         if op.seen == op.desired && !manifest.stages.contains_key(&op.path) {
             // This operation could not have displaced anything. A newer
             // user edit supersedes the unfinished receipt.
-            return Ok(read_path().is_ok_and(|actual| op.seen == actual));
+            return Ok(read_path().is_ok_and(|actual| op.seen.matches_live(&actual)));
         }
         if let Some(stage) = manifest.stages.get(&op.path) {
             let actual = read_planned_path(
@@ -4912,10 +4923,10 @@ impl Setup {
         // Recovery may have put the file back at the vacant name.
         let actual = read_path()?;
         ensure!(
-            op.desired == actual || op.seen == actual,
+            op.desired.matches_live(&actual) || op.seen.matches_live(&actual),
             "changed during an interrupted write. Save your edit and compare it with the retained backup before retrying"
         );
-        Ok(op.desired == actual)
+        Ok(op.desired.matches_live(&actual))
     }
 
     fn apply_batch(
@@ -5133,7 +5144,16 @@ impl Setup {
                 if let Some(stage) = manifest.stages.get(&path) {
                     let link = links.and_then(|links| links.get(&path));
                     let removal = operation.desired == Snapshot::Absent;
+                    let creating_settings = operation.seen == Snapshot::Absent
+                        && matches!(operation.kind, Some(Kind::PersonalSettings { .. }));
                     let verify = || {
+                        if creating_settings
+                            && !wenlan_core::rulesync_settings::personal::can_create_settings(
+                                &self.home, &path,
+                            )
+                        {
+                            return Ok(false);
+                        }
                         if verify_spelling {
                             let proper_spelling =
                                 matches!(root.restore_leaf_alias(&path, |_| false), Ok(None));
@@ -5155,7 +5175,8 @@ impl Setup {
                     let options = stage.options(
                         &data,
                         operation.allow_link,
-                        (link.is_some() || removal || verify_spelling).then_some(&verify as _),
+                        (link.is_some() || removal || verify_spelling || creating_settings)
+                            .then_some(&verify as _),
                     );
                     root.apply_with(&path, &operation.seen, &operation.desired, options)
                         .with_context(|| format!("write {}", path.display()))?
@@ -5558,7 +5579,7 @@ impl Setup {
                     manifest.delivered.remove(&path);
                     continue;
                 }
-                Ok(current) if restore_rule || *expected == current => current,
+                Ok(current) if restore_rule || expected.matches_live(&current) => current,
                 Err(error) => {
                     block_path(
                         result,
@@ -6414,7 +6435,7 @@ impl Setup {
     fn has_settings_receipt_mismatch(root: &FileRoot, manifest: &Manifest) -> Result<bool> {
         for (path, delivery) in manifest.active_deliveries() {
             if matches!(delivery.kind, Kind::Settings)
-                && root.read(path, false)? != delivery.delivered
+                && !delivery.delivered.matches_live(&root.read(path, false)?)
             {
                 return Ok(true);
             }
@@ -12979,6 +13000,8 @@ mod tests {
     fn rulesync_personal_settings_blocks_only_the_conflicting_entry_and_retries() {
         let f = Fixture::new();
         let home = &f.setup.home;
+        let jsonc = Path::new(".config/opencode/opencode.jsonc");
+        f.write(".config/opencode/AGENTS.md", "OpenCode rules.\n");
         let claude = home.join(".claude.json");
         let codex = home.join(".codex/config.toml");
         let cursor = home.join(".cursor/mcp.json");
@@ -13019,6 +13042,8 @@ mod tests {
                 |root, manifest| {
                     // The independent tool wrote the name after the decision was saved.
                     fs::write(&codex, independent)?;
+                    assert!(manifest.personal_settings.contains_key(jsonc));
+                    fs::write(home.join(jsonc.with_extension("json")), "{}")?;
                     f.sync_review(root, manifest)
                 },
             )
@@ -13027,6 +13052,7 @@ mod tests {
             |reason| reason.contains(".codex/config.toml") && reason.contains("unowned entry")
         ));
         assert_eq!(fs::read_to_string(&codex).unwrap(), independent);
+        assert!(!home.join(jsonc).exists());
         assert!(fs::read_to_string(&cursor).unwrap().contains("after"));
 
         let coincident = "[mcp_servers.example]\ncommand = 'after'\nargs = []\n";
@@ -13036,6 +13062,7 @@ mod tests {
             |reason| reason.contains(".codex/config.toml") && reason.contains("unowned entry")
         ));
         assert_eq!(fs::read_to_string(&codex).unwrap(), coincident);
+        fs::remove_file(home.join(jsonc.with_extension("json"))).unwrap();
 
         fs::write(
             &codex,
@@ -13043,6 +13070,7 @@ mod tests {
         )
         .unwrap();
         let retry = f.sync_with("");
+        assert!(home.join(jsonc).is_file());
         assert!(
             retry
                 .written
@@ -19398,7 +19426,7 @@ mod tests {
                 .setup
                 .apply_settings(
                     &root,
-                    "first-source".into(),
+                    Some("first-source".into()),
                     vec![(config.into(), seen, desired.clone())],
                 )
                 .unwrap();
@@ -19824,6 +19852,7 @@ mod tests {
             layer_name: layer.name,
             revision: layer.revision,
             markdown: markdown.into(),
+            shown: None,
             files: vec![file.into()],
             first_seen: String::new(),
         };
@@ -20332,6 +20361,7 @@ mod tests {
             revision: "b".repeat(64),
             synced_at: String::new(),
             approved_at: None,
+            locked: Vec::new(),
             project: None,
             skills: Vec::new(),
             proposal_decisions: BTreeMap::new(),

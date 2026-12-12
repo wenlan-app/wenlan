@@ -87,6 +87,15 @@ describe("rules applied line", () => {
     expect(screen.getAllByRole("button", { name: "Undo" })).toHaveLength(2);
   });
 
+  it("UX-SKILL-36 names the AI app that changed the rules, and Undo says they are back as they were", async () => {
+    api.undo.mockResolvedValueOnce({ id: "a1", kind: "changed", count: 1 });
+    renderLine([{ id: "a1", kind: "changed", by: "Muse", count: 1, at: 5, texts: ["Reply in plain words."] }]);
+    expect(screen.getByText("Muse changed your rules")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    await waitFor(() => expect(api.undo).toHaveBeenCalledWith("a1"));
+    expect(await screen.findByText("Put your rules back as they were.")).toBeTruthy();
+  });
+
   it("Undo sends the change's id once and says it will not be done again", async () => {
     renderLine([added]);
     fireEvent.click(screen.getByRole("button", { name: "Undo" }));

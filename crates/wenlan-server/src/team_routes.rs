@@ -234,6 +234,18 @@ pub(crate) async fn rename_space(
     let settings = shared_space::settings_path();
     let share = shared_space::share_settings_at(&settings, &Scope::Space(name.to_string()))?;
     let renaming = new_name != name;
+    // Refuse a name another Space already has (any letter case) before the
+    // team server hears of the rename, so the two never disagree.
+    if renaming {
+        if let Some(existing) = db.brief_space_name(new_name).await? {
+            if existing != name {
+                return Err(wenlan_core::WenlanError::Conflict(format!(
+                    "A Space named \"{existing}\" already exists."
+                ))
+                .into());
+            }
+        }
+    }
     if renaming && share.is_some() {
         if shared_space::share_settings_at(&settings, &Scope::Space(new_name.to_string()))?
             .is_some()

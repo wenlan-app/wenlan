@@ -507,6 +507,19 @@ Unlock it first, then accept." Wenlan never unlocks a rule by itself.
 Teammates on an older Wenlan get a locked rule as an ordinary team rule
 until they update.
 
+On a teammate's computer a locked rule is written last: in each AI tool's
+own rule file, after every team's section, in a section headed "Team rules
+for <team> (locked)" that says these rules win over the person's own and
+over every other rule in the file; in a copy of a team Space's repository,
+after every project section (Claude Code and Codex). It stays written when
+the person switches that team's Everywhere rules off, and no switch, Undo or
+hide in Wenlan takes it out. A hand edit to the section in a tool's file
+stops Wenlan writing that file until it is put back; in a repository's
+local files the next sync puts the approved text back. Restore, tool sync
+off and leaving the team take it out like every other team rule. A lock is
+text an AI tool reads, not a gate: to block a push outright, also protect
+the branch on GitHub.
+
 Where the received Rules go on a teammate's computer:
 
 - **Everywhere** (the team-wide Rules): into the person's own rule file of

@@ -1418,6 +1418,7 @@ async fn general_lines(
     except: Option<&str>,
     preferences: bool,
 ) -> Result<Vec<(String, SkillLine)>, ServerError> {
+    let was_on = wenlan_core::rulesync_personal::enabled();
     let mut seen = HashSet::new();
     let mut out = Vec::new();
     for line in own.lines_in(None) {
@@ -1425,15 +1426,28 @@ async fn general_lines(
             out.push((String::new(), line));
         }
     }
+    let mut space_lines = Vec::new();
     for space in db.list_spaces().await? {
         if Some(space.id.as_str()) == except {
             continue;
         }
         // read_personal_rules_for_space already withheld lines an AI wrote.
         for line in read_personal_rules_for_space(db, own, &space).await?.lines {
-            if line.general && seen.insert((line.text.trim().to_lowercase(), line.kind.as_str())) {
-                out.push((space.id.clone(), line));
-            }
+            space_lines.push((space.id.clone(), line));
+        }
+    }
+    let held = held_lines(was_on).await?;
+    for (space, line) in space_lines {
+        if line.general
+            && !held.as_ref().is_some_and(|held| {
+                held.contains(&(
+                    line.source_page_id.clone(),
+                    wenlan_core::skill_grow::normalized(&line.text),
+                ))
+            })
+            && seen.insert((line.text.trim().to_lowercase(), line.kind.as_str()))
+        {
+            out.push((space, line));
         }
     }
     if preferences {
@@ -1626,6 +1640,7 @@ pub(crate) async fn preference_rule_on_confirm(
                         layer_name: layer.name,
                         revision: layer.revision,
                         markdown,
+                        shown: None,
                         files: vec![format!("preference:{preference_id}")],
                         first_seen: chrono::Utc::now().to_rfc3339(),
                     },
@@ -3168,16 +3183,9 @@ async fn sync_rules_files(
                                 }
                                 if !report.blocked.is_empty() || result.is_err() {
                                     let notice = if !report.blocked.is_empty() {
-                                        format!(
-                                            "Project rules in {}: {} Save a project rule again to retry.",
-                                            folder.display(),
-                                            report
-                                                .blocked
-                                                .join(" ")
-                                                .replace("sync again", "save a project rule again")
-                                        )
+                                        report.blocked.join(" ")
                                     } else {
-                                        format!("Project rules in {} could not be delivered: {:#}. Fix the file error and save a project rule again.", folder.display(), result.as_ref().unwrap_err())
+                                        format!("Project rules in {} could not be delivered: {:#}.", folder.display(), result.as_ref().unwrap_err())
                                     };
                                     tool_files = match tool_files {
                                         ToolFiles::NotUpdated(previous) => {
@@ -3233,15 +3241,9 @@ async fn sync_rules_files(
                             previous.remove(&folder);
                         } else {
                             let notice = if !report.blocked.is_empty() {
-                                format!(
-                                    "{} Save a project rule again to retry.",
-                                    report
-                                        .blocked
-                                        .join(" ")
-                                        .replace("sync again", "save a project rule again")
-                                )
+                                report.blocked.join(" ")
                             } else {
-                                format!("Project rules in {} could not be removed: {:#}. Fix the file error and save a project rule again.", folder.display(), result.unwrap_err())
+                                format!("Project rules in {} could not be removed: {:#}.", folder.display(), result.unwrap_err())
                             };
                             tool_files = match tool_files {
                                 ToolFiles::NotUpdated(previous) => {
@@ -3261,11 +3263,13 @@ async fn sync_rules_files(
                     }
                 }
                 Ok(Err(error)) => {
-                    tool_files = ToolFiles::NotUpdated(format!("Project folders could not be read: {error}. Fix the file and save a project rule again."));
+                    tool_files = ToolFiles::NotUpdated(format!(
+                        "Project folders could not be read: {error}. Fix the file and run `wenlan rules status --sync`."
+                    ));
                 }
                 Err(error) => {
                     tool_files = ToolFiles::NotUpdated(format!(
-                        "Project folders could not be read: {error}. Save a project rule again."
+                        "Project folders could not be read: {error}. Run `wenlan rules status --sync` to retry."
                     ));
                 }
             }
