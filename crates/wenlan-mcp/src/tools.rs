@@ -3644,7 +3644,7 @@ fn render_brief_items(
             line.push_str(&format!(" [gate: {gate}]"));
         }
         if item.filled_by_wenlan {
-            line.push_str(" [filled in by Wenlan / Wenlan 補的; not confirmed]");
+            line.push_str(" [filled in by Wenlan, not confirmed]");
         }
         line.push('\n');
         if let Some(details) = item.details.as_deref() {
