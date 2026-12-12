@@ -31,3 +31,6 @@ plugin/
 # Local env files
 .env
 .env.*
+
+# Per-computer Cargo settings (sccache, linker paths) do not exist in the image
+.cargo/local.toml

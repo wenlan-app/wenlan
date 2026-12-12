@@ -392,6 +392,7 @@ jobs:
               - 'Cargo.lock'
               - 'clippy.toml'
               - 'rust-toolchain.toml'
+              - '.cargo/config.toml'
               - '.config/nextest.toml'
               - '.github/workflows/ci.yml'
               - '.github/workflows/main-canary.yml'
@@ -702,6 +703,7 @@ jobs:
               - '.config/nextest.toml'
               - 'crates/**/build.rs'
               - 'rust-toolchain.toml'
+              - '.cargo/config.toml'
               - '.github/workflows/ci.yml'
               - '.github/workflows/release.yml'
             windows:
@@ -1298,8 +1300,10 @@ jobs:
           python3 scripts/ci-timed-command.test.py
           python3 scripts/verify-ort-source-pin.test.py
           python3 scripts/verify-ort-source-pin.py
-      - name: Verify local hook routing contracts
-        run: bash scripts/git-hooks.test.sh
+      - name: Verify local hook routing and low-disk build stop
+        run: |
+          bash scripts/git-hooks.test.sh
+          bash scripts/cargo-low-disk-linker.test.sh
       # Every job needs a line in .github/ci-time-budget.txt, so a check
       # cannot be added without a time limit (AGENTS.md, "CI time budget").
       - name: Verify CI time budget

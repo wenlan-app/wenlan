@@ -76,6 +76,7 @@ SHARED_TEST_HELPERS = {
 
 FULL_INPUTS = {
     "Cargo.toml",
+    ".cargo/config.toml",
     "Cargo.lock",
     "rust-toolchain.toml",
     ".config/nextest.toml",
@@ -827,6 +828,7 @@ def build_platform_plan(
     # suite. See https://nexte.st/docs/configuration/specifying-platforms/.
     shared_platform_inputs = {
         "Cargo.toml",
+        ".cargo/config.toml",
         "Cargo.lock",
         "rust-toolchain.toml",
     }
