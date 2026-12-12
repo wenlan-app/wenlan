@@ -1360,7 +1360,7 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
     get(`/api/memory/unconfirmed${qs({ limit: a?.limit ?? 50 })}`).then((r) => r.memories ?? r),
   get_memory_stats_cmd: () => get("/api/memory/stats").then((r) => r.stats),
   get_memory_revisions: (a) => get(`/api/memory/${enc(a.sourceId)}/revisions`),
-  get_version_chain_cmd: (a) => get(`/api/memory/${enc(a.sourceId)}/versions`),
+  get_version_chain_cmd: (a) => get(`/api/memory/${enc(a.sourceId)}/versions`).then((r) => r.versions),
   // As the person: their own search also finds memories on hold (UX-MEM-7).
   search: (a) =>
     post("/api/search", { query: a.query, limit: a?.limit ?? 20 }, AS_PERSON).then((r) => r.results ?? []),
