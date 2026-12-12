@@ -441,7 +441,7 @@ function PageInventoryPanelBody({ place, currentPageId = null, currentFolderPath
           {folders.data && !folders.data.truncated && (fileTree ? <ul className="notes-inventory-collections">
             {folders.data.folders.filter(folder => folder.parent_path === "" && folderShown(folder.path) && (!treeFilter || treeFilter.folders.has(folder.path))).map(folder => renderFolder(folder, 0))}
           </ul> : <ul className="notes-inventory-collections">{renderFolder({ path: "", parent_path: "", name: t("pages.folders.root") }, 0)}</ul>)}
-          {fileTree && <ul className="notes-page-list notes-inventory-root-pages">{shownPages.filter(page => {
+          {fileTree && (!browsing || inventoryScope !== "all" || treeFilter) && <ul className="notes-page-list notes-inventory-root-pages">{shownPages.filter(page => {
             const path = pageFolderPath(page);
             return folderUnavailable || !path || !folders.data?.folders.some(folder => folder.path === path);
           }).map(renderPage)}</ul>}
