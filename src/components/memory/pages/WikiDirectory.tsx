@@ -90,9 +90,8 @@ export function WikiDirectory({
   }, [creationFolderPath, inventoryMode, onCreationFolderPathChange]);
   const [canCreateFolder, setCanCreateFolder] = useState(false);
   const [noteCount, setNoteCount] = useState<number | null>(null);
-  // The number beside "Pages" is the Docs count, the one the left side shows
-  // on its Docs row: rules and skills pages are counted under Rules and Skills,
-  // and a joined team's pages, which Docs lists, are counted here.
+  // The number beside "Pages" counts Docs, including a joined team's pages
+  // and excluding rules and skills pages.
   const sections = useSectionPages(true);
   const joinedPages = useShownJoinedPageCount();
   const docsCount = noteCount !== null && sections.settled && joinedPages !== null ? sections.bySection.docs.length + joinedPages : null;

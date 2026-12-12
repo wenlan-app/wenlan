@@ -455,7 +455,7 @@ export function pageRules(page: Pick<Page, "id" | "title" | "content" | "space">
 
 /** The one number every count of the Rules page agrees on: the rules every
  *  tool gets, each tool's own, the read-when-needed ones, and each rules
- *  page's own rules, each rule once. The header, the sidebar and the chips
+ *  page's own rules, each rule once. The header and the chips
  *  count rules, never tiles. */
 export function rulesTotal(overview: PersonalRulesOverview | undefined, pages: readonly Pick<Page, "id" | "title" | "content" | "space">[]): number {
   const store = storeRuleKeys(overview);
@@ -975,7 +975,7 @@ export function RulesStoreList({ showStore, spacePages, pages, toolIds = [], wai
   if (received) entries.push(...receivedRuleEntries(received, t));
   // A rules page with no Space is only known to be a page: it carries no where chip.
   const matches = (entry: RuleTile, name: string) => entry.tools === null || entry.tools.includes(name);
-  // Chips count the person's own rules, as the title and the sidebar do (rulesTotal),
+  // Chips count the person's own rules, as the title does (rulesTotal),
   // never tiles: a rules page counts its own rules. A team tile is a copy that no tool here reads, so it adds none.
   const ruleTotal = (list: readonly RuleTile[]) => list.reduce((sum, entry) => sum + (isTeamTile(entry) ? 0 : entry.rules ?? 1), 0);
   // Only in some tools: a tool's own rules, or a read-when-needed item for some tools.

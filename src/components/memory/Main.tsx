@@ -1169,7 +1169,7 @@ export default function Main({
     }
     setSidebarPreferences((current) => ({ ...current, visible: !current.visible }));
   };
-  // The pages the left side already counts tell which section an open page
+  // The pages already loaded for Recent tell which section an open page
   // lights, and which folder a new page beside it lands in.
   const { data: shellPages, isSuccess: shellPagesLoaded } = useQuery({ queryKey: ["pages", "inventory", "passive", "active"], queryFn: listAllActivePages, staleTime: 30_000 });
   // Once, on the first good page list: a page deleted since the refresh leaves no tab behind.

@@ -9,7 +9,6 @@ for (const [platform, userAgent] of [
 ] as const) {
   test(`first launch stays usable before daemon readiness on ${platform}`, async ({ page }, info) => {
     await page.setViewportSize({ width: 1173, height: 672 });
-    await page.route('**/favicon.ico', route => route.fulfill({ status: 204 }));
     const errors = collectBrowserErrors(page);
     const controller = await installTauriMock(page, { locale: 'zh-Hant', rawActions: [] });
     await page.addInitScript(({ userAgent }) => {

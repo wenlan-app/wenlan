@@ -1034,7 +1034,8 @@ and wait for evidence that people need them.
   the same order: Search, Home, Spaces, Rules (規則), Skills (技能), Docs (文件)
   and the graph, with no More menu. The order never changes, nothing is nested
   under a row, and nothing on the left side folds or unfolds. Docs, Skills and
-  Rules each show how many pages they hold; a section with none keeps its row.
+  Rules keep their rows even when empty and never show totals in the sidebar.
+  A sidebar row shows a number or dot only when something waits for the person.
   Clicking one opens its list in the main area. For Docs that is folders as
   cards with their page counts, then the pages in no folder with when each
   last changed, and one New button for a new page or a new folder; a folder
@@ -1057,7 +1058,7 @@ and wait for evidence that people need them.
   With the left side shrunk to icons the same rows stay and Recent is left
   out. There is no Library (檔案) or Wiki layer and no page tree on the left.
   Docs keeps its folder tree beside the page, as in Obsidian: it shows on the
-  Docs list and on a Docs page, and never on Home, Rules or Skills. The number beside the tree's title is the Docs count the left side shows. In the tree, a page whose last update failed carries a small amber dot, and so does a closed folder holding one. Recent pages are also on Home. Archived pages stay out of the
+  Docs list and on a Docs page, and never on Home, Rules or Skills. The number beside the tree's title counts Docs pages. In the tree, a page whose last update failed carries a small amber dot, and so does a closed folder holding one. Recent pages are also on Home. Archived pages stay out of the
   lists, as in Obsidian; search finds them, and an archived page opens read
   only with Restore. Topics have no entry of their own, since few open them:
   a topic opens from a page, the graph or search, and the list of every topic
@@ -1067,6 +1068,7 @@ and wait for evidence that people need them.
   pages cite it, and the list of added files and links opens from Settings.
   When a source can't be reached (moved, or its drive unplugged), Activity says
   so in its own place at the bottom left, not on Home, and opens that source.
+  原文：「do we still need those numbers there from best UI/UX」（2026-12-12 01:11Z，指左欄 Rules／Skills／Docs 的總數）「yes」（2026-12-12 01:11Z，回答：拿掉總數，只有等他處理的事才顯示數字或圓點）
   原文：「以及要把左邊的導覽，只留下重要的，剩下的可以不用特別的 tab」（2026-11-01 22:20）「我确定是、不会特别需要有一个记忆的页面」（2026-11-01 23:35）「活动还是要在的……它就在左下角」（2026-11-01 23:46）「那你说你有什么情况下会特别需要到一个来源的页面，导览页面里面去管理那些东西？感觉机会并不是很大。」（2026-11-02 16:02）「1. 同意」（2026-11-02 16:47）選擇卡「左下角「活动」」（2026-11-02 18:11）「因為現在選項沒有很多，全放出來也還好」（2026-11-02 19:38）「我们会有左边的 navigation pane，然后我们还有这个 wiki 再靠右边一个，所以相当于我们会有两个 navigation，这个到底要怎么解决啊？」（2026-11-09 17:46）「同意」（2026-11-09 17:52，一欄方案）「好」（2026-11-09 17:58，草圖）「三種呈現類型有下拉選單過於複雜？」（2026-11-09 19:09）「2 或著 OB 放在哪」（2026-11-09 19:14，已歸檔不放左欄、靠搜尋找）「新建合成一個按鈕？」（2026-11-09 19:36）「主題在想怎麼收起來，沒人會點開那」（2026-11-09 19:37）選擇卡「拿掉，列表放进图谱」（2026-11-09 19:38）「我想要讓 Wiki 不再是那名字，而是改叫更加兼容的 Library? 因為裡面會放更多 skills 等等的東西，更像是資料夾？」（2026-11-15 12:44）「太學術？我以為有比較自然的叫法」（2026-11-15 12:47，否決書庫／資料庫）「那先這樣吧」（2026-11-15 12:50，Library／檔案／文件；2026-11-16 起由下一條決定取代）決定 1、2：「Docs, Skills, Rules are built-in fixed sidebar sections.」「The Library (檔案) layer is removed. Sidebar first level, in this order: Home, Spaces, Docs, Skills, Rules, Graph」「A person's own folders live under Docs.」Qi-Xuan 各以輸入「A」回答（2026-11-16 22:28Z–22:30Z，Graph 移到最下；記錄於 `/mnt/project-files/readme-2026-11/cover-v3/2026-11-16-app-changes-from-cover.md`）；草圖 C「固定側欄：上半七項不動，下面是釘選和最近」獲選（2026-11-17，草圖 `Fixed.dc.html`：「左側上半永遠是同樣七項，下面是你釘選的頁面和最近開過的幾頁。」）「the navigation order should be Rules Skills Docs」（2026-11-29 17:48Z，取代決定 2 的 Docs, Skills, Rules 順序）「我們以前那種 Obsidian 不好嗎」「We've the design and implementation, just got dropped during migration to docs page」（2026-12-04 01:26Z，Docs 的資料夾樹放回頁面旁邊）
 - **UX-FIND-5** `shipped` When an AI tool's lookup finds pages, the pages
   they link to come along in the same answer, at most two, each as its title
@@ -2479,7 +2481,7 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   In the app, the Skills page itself lists the skills Wenlan holds, and the
   skills the AI tools already have that Wenlan does not hold yet are listed
   there under their tool (UX-SKILL-42), each with Use in all tools; they ask
-  nothing of the person. Find skills is only the search. The sidebar count includes the held
+  nothing of the person. Find skills is only the search. The Skills header counts held
   skills, so the page never reads 0 while the person has skills. A skill that
   cannot be taken in because a file is too large says so in a plain line.
   原文：待 Qi-Xuan 確認。交辦內容（2026-11-17）：技能要在每個入口都能用，不只桌面 app。真實資料檢查（2026-11-29）：技能頁顯示 0，電腦上有 39 個技能，只藏在「新增 › 找技能」裡；收進來後仍顯示 0。
@@ -3019,7 +3021,7 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   returns to the list with its filter, search and place as they were. A tab
   whose rule is no longer there says so in one line, with a way back to
   the list, never a blank tab. A Space or page
-  tile opens its page. ("no panel at all", 2026-12-09, after "I want not just a dropdown when click in...") The header, the sidebar, the chips and each tile count rules,
+  tile opens its page. ("no panel at all", 2026-12-09, after "I want not just a dropdown when click in...") The header, the chips and each tile count rules,
   never tiles, and agree (UX-SKILL-55). A rule is a list item:
   "-", "*" or "+" bullets or numbered lines. Only a group with no text at
   all (an empty General) is left out, so prose with no list item still shows.
@@ -3870,7 +3872,7 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
 - **UX-SKILL-42** `shipped` The Skills page is built like the Rules page.
   Rules, skills and plugins are shared across every tool by default; one is
   tool-specific only when needed and with a stated reason shown on its tile.
-  Its header reads "Skills · 37" (the count the sidebar shows) with New and
+  Its header reads "Skills · 37" with New and
   "⋯" (Bring in, Restore). Under it the same status line: the tools' logos,
   "Used by 8 tools" and a pill "N need you" that counts exactly the rows of
   the one list under it, with no tool rows and no banner. The shared count is
@@ -4471,7 +4473,7 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   原文：「Yes on a schedule, so it improves weekly, updating rules/skills/and all that」「weekly retro yes」（2026-12-09 01:31Z/01:46Z）；「some AI lessons are useful though」「Should be based on evidence not guess」（2026-12-09 05:24Z）。此段英文字句待 Qi-Xuan 確認。
 
 - **UX-SKILL-55** `shipped` The Rules page asks little and reads plainly. Every
-  count on it counts rules, once each: the header "Rules · N", the sidebar, each
+  count on it counts rules, once each: the header "Rules · N", each
   filter chip (the chips after All add up to All) and each tile's "N rules" are
   the same number, from one count of the shared rules, each tool's own rules, the
   read-when-needed rules and each rules page's own rules (a Space's page lists its

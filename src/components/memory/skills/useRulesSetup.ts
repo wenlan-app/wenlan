@@ -70,7 +70,7 @@ export function waitsOnBusy(query: ReadQuery): boolean {
 }
 
 /** quiet: read the status once and share its answer, without the 15 s poll or
- *  the refetch on focus. For places on every screen (the sidebar count), so the
+ *  the refetch on focus. For places on every screen (Recent in the sidebar), so the
  *  status, which takes the rules lock, is polled only while a rules screen is open. */
 type StatusReadOptions = { quiet?: boolean };
 

@@ -91,6 +91,7 @@ fn generate_web_assets() {
             "json" => "application/json",
             "svg" => "image/svg+xml",
             "png" => "image/png",
+            "ico" => "image/x-icon",
             "jpg" | "jpeg" => "image/jpeg",
             "webp" => "image/webp",
             "woff2" => "font/woff2",
