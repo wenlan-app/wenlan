@@ -67,8 +67,9 @@ pub(super) async fn read_on(
            SELECT DISTINCT source,source_id FROM memories
            WHERE (source_id=?1 OR (id=?1 AND source!='episode'))
              AND source!='episode' AND COALESCE(pending_revision,0)=0
-             AND source_id NOT IN (SELECT supersedes FROM memories WHERE supersedes IS NOT NULL
-                 AND pending_revision=0 AND source='memory' AND supersede_mode='hide')
+             AND NOT EXISTS (SELECT 1 FROM memories newer
+                 WHERE newer.supersedes=memories.source_id AND newer.pending_revision=0
+                   AND newer.source='memory' AND newer.supersede_mode='hide')
          ), all_chunks AS (
            SELECT m.* FROM memories m JOIN candidates c
              ON m.source=c.source AND m.source_id=c.source_id

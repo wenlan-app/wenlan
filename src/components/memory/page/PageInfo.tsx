@@ -433,7 +433,7 @@ export default function PageInfo({
                   if (!target) return null;
                   const title = linkedTitle(target);
                   const label = row.reference
-                    ? t("pageInfo.outsideSpace", { title: title || t("citation.untitledMemory") })
+                    ? title ? t("pageInfo.outsideSpace", { title }) : t("pageInfo.linkOutsideSpace")
                     : title ? t("pageInfo.sourceReplaced", { title }) : t("pageInfo.replacementSource");
                   const replaces = alsoReplaces.get(target.source_id);
                   return (

@@ -230,7 +230,10 @@ describe("PageInfo", () => {
     expect(onMemoryClick).toHaveBeenCalledWith("replacement-old-a");
   });
 
-  it("opens a readable cross-Space source without exposing its evidence or id", async () => {
+  it.each([
+    ["A private memory", "Outside this Space · A private memory"],
+    ["mem_private123", "Link outside this Space"],
+  ])("opens an outside source with the label %s without showing its id or evidence", async (title, label) => {
     const originalId = "mem_private123";
     const { user, onMemoryClick } = renderInfo({
       sourceCount: 2,
@@ -238,7 +241,7 @@ describe("PageInfo", () => {
         {
           source: { page_id: "page-1", memory_source_id: originalId, linked_at: 0 },
           memory: null,
-          reference: { title: "A private memory" },
+          reference: { title },
         },
         {
           source: { page_id: "page-1", memory_source_id: "old-source", linked_at: 0 },
@@ -254,7 +257,7 @@ describe("PageInfo", () => {
     const rows = screen.getAllByTestId("page-info-source-row");
     expect(rows).toHaveLength(1);
     const link = within(rows[0]).getByRole("button", {
-      name: "Outside this Space · A private memory",
+      name: label,
     });
     expect(rows[0]).toHaveTextContent("Also replaces 1 earlier source");
     expect(
