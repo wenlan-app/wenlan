@@ -398,14 +398,13 @@ fn manifest_counts_match_the_spec() {
     // decision on one bring it to 479. Undo of what following brought in from one AI
     // tool, and following that tool again (UX-MEM-9; counts only), bring it to 481.
     // The owner making a member an admin, or an ordinary member again, brings it to 482.
-    // Locking and unlocking a team rule add two.
     // Three personal skill share/Undo/dismiss receipts and one Bring in rule Undo
     // bring it to 486. Asking whether this surface is the one to tell the person
     // that following brought something in (UX-MEM-9; a count and tool names)
-    // brings it to 489.
+    // brings it to 487. Locking and unlocking a team rule bring it to 489.
     assert_eq!(
         HTTP_READERS.len(),
-        487,
+        489,
         "registered (method, path, handler) triples"
     );
     // 61 tools with the read-only `list_skills` and `search_skills`; 63
