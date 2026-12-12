@@ -1141,3 +1141,188 @@ fn team_skills_test_the_background_pass_replaces_the_team_copy_and_delivers_the_
         );
     }
 }
+
+/// Runs the calling test again in a process of its own, whose installed
+/// skills are kept in a folder no other test reads (they are found through
+/// `WENLAN_DATA_DIR`, one per process). True in that process, where the
+/// test's body runs; false in the one that started it.
+fn in_own_installed_skills(test: &str) -> bool {
+    const CHILD: &str = "WENLAN_TEST_TEAM_SKILL_INSTALLED_CHILD";
+    if std::env::var_os(CHILD).is_some() {
+        return true;
+    }
+    let temp = tempfile::tempdir().unwrap();
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            &format!("rulesync_routes::team_skills_test::{test}"),
+            "--nocapture",
+        ])
+        .env(CHILD, "1")
+        .env("WENLAN_DATA_DIR", temp.path())
+        .env("WENLAN_NO_AUTOSTART", "1")
+        .env_remove("WENLAN_SESSION")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    false
+}
+
+/// Installs the skill `name` with `body` for every tool, as the person
+/// does from the skills list.
+fn install(name: &str, body: &str) {
+    let source = tempfile::tempdir().unwrap();
+    let folder = source.path().join(name);
+    std::fs::create_dir(&folder).unwrap();
+    std::fs::write(folder.join("SKILL.md"), body).unwrap();
+    wenlan_core::skill_registry::import_local(
+        &wenlan_core::skill_registry::default_wenlan_root(),
+        &folder,
+        1,
+    )
+    .unwrap();
+}
+
+/// A sync whose skills are staged by `render`.
+fn sync_rendering(
+    fixture: &Fixture,
+    render: impl Fn(&str, &super::SkillPackages) -> anyhow::Result<super::SkillFiles>,
+) -> anyhow::Result<super::RulesSyncReport> {
+    let root = fixture.setup.home_files().unwrap();
+    let _lock = fixture.setup.lock().unwrap();
+    let mut manifest = fixture.setup.load().unwrap().unwrap();
+    fixture.setup.sync_locked(
+        &root,
+        &mut manifest,
+        &crate::skill_grow::tfl(&[]),
+        super::tests::fixture_rule_renderer,
+        render,
+    )
+}
+
+/// An installed skill of a team skill's name that cannot be put in a tool
+/// leaves the team's copy there, untouched, and is not called the person's
+/// own skill in that tool; a delivery that stops with an error leaves every
+/// copy.
+#[test]
+fn team_skills_test_an_installed_skill_that_does_not_land_leaves_the_team_copy() {
+    if !in_own_installed_skills(
+        "team_skills_test_an_installed_skill_that_does_not_land_leaves_the_team_copy",
+    ) {
+        return;
+    }
+    let fixture = Fixture::new();
+    fixture.adopt_from_plan();
+    receive(&fixture, vec![skill("ship", SHIP)], Vec::new());
+    fixture.sync_generated(&[]);
+    assert_eq!(placed(&fixture).len(), 2);
+    let team = skill("ship", SHIP).files.remove(0).text;
+
+    let own = skill("ship", "My release steps.\n").files.remove(0).text;
+    install("ship", &own);
+
+    // The delivery stops with an error (what it would write looks like a
+    // key): nothing of the team's is taken out.
+    let (credential, _) = super::tests::RULE_CREDENTIALS[0];
+    let keyed = |renderer: &str, skills: &super::SkillPackages| {
+        let mut files = super::tests::fixture_skill_renderer(renderer, skills)?;
+        for bytes in files.values_mut() {
+            bytes.extend_from_slice(format!("{credential}\n").as_bytes());
+        }
+        Ok(files)
+    };
+    let stopped = sync_rendering(&fixture, keyed);
+    assert!(stopped.is_err(), "{stopped:?}");
+    for tool in [".claude/skills", ".agents/skills"] {
+        assert_eq!(fixture.text(&format!("{tool}/ship/SKILL.md")), team);
+    }
+    assert_eq!(placed(&fixture).len(), 2);
+
+    // Claude Code cannot take the installed skill; Codex can. Pass after
+    // pass the team's copy in Claude Code is not rewritten.
+    let claude_fails = |renderer: &str, skills: &super::SkillPackages| {
+        anyhow::ensure!(renderer != "claudecode", "this tool takes no skills now");
+        super::tests::fixture_skill_renderer(renderer, skills)
+    };
+    for pass in 0..2 {
+        let synced = sync_rendering(&fixture, claude_fails).unwrap();
+        assert_eq!(fixture.text(".claude/skills/ship/SKILL.md"), team);
+        assert_eq!(fixture.text(".agents/skills/ship/SKILL.md"), own);
+        assert_eq!(placed(&fixture), [PathBuf::from(".claude/skills/ship")]);
+        assert!(
+            !synced
+                .written
+                .iter()
+                .any(|path| path.contains(".claude/skills/ship")),
+            "{pass} {synced:?}"
+        );
+        assert!(
+            !synced.message.contains("is not in your AI tools"),
+            "{synced:?}"
+        );
+        assert_eq!(
+            synced.message.contains(
+                "You have your own skill named ship in Codex, so the team's skill of that name is not used there. The team's skill stays in Claude Code."
+            ),
+            pass == 0,
+            "{pass} {synced:?}"
+        );
+        let manifest = fixture.setup.load().unwrap().unwrap();
+        assert!(manifest.team_skills_held.is_empty(), "{manifest:?}");
+    }
+}
+
+/// An installed skill of a team skill's name takes the place of the team's
+/// unchanged copy in each tool, and the team's copy comes back once the
+/// installed skill is removed.
+#[test]
+fn team_skills_test_an_installed_skill_replaces_the_unchanged_team_copy() {
+    if !in_own_installed_skills(
+        "team_skills_test_an_installed_skill_replaces_the_unchanged_team_copy",
+    ) {
+        return;
+    }
+    let fixture = Fixture::new();
+    fixture.adopt_from_plan();
+    receive(&fixture, vec![skill("ship", SHIP)], Vec::new());
+    fixture.sync_generated(&[]);
+    assert_eq!(placed(&fixture).len(), 2);
+    let team = skill("ship", SHIP).files.remove(0).text;
+
+    let own = skill("ship", "My release steps.\n").files.remove(0).text;
+    install("ship", &own);
+    let synced = fixture.sync_generated(&[]);
+    assert!(synced.blocked.is_empty(), "{synced:?}");
+    for tool in [".claude/skills", ".agents/skills"] {
+        assert_eq!(fixture.text(&format!("{tool}/ship/SKILL.md")), own);
+    }
+    assert!(placed(&fixture).is_empty());
+    let said = "You have your own skill named ship, so the team's skill of that name is not in your AI tools.";
+    assert!(synced.message.contains(said), "{synced:?}");
+    let manifest = fixture.setup.load().unwrap().unwrap();
+    assert_eq!(
+        manifest.team_skills_held,
+        BTreeMap::from([("ship".to_owned(), Held::YoursUsed)])
+    );
+    // Said once, and nothing is written again.
+    let again = fixture.sync_generated(&[]);
+    assert!(!again.message.contains(said), "{again:?}");
+    assert!(
+        !again.written.iter().any(|path| path.contains("ship")),
+        "{again:?}"
+    );
+
+    let root = wenlan_core::skill_registry::default_wenlan_root();
+    wenlan_core::skill_registry::remove(&root, "ship", &[]).unwrap();
+    let back = fixture.sync_generated(&[]);
+    assert!(back.blocked.is_empty(), "{back:?}");
+    for tool in [".claude/skills", ".agents/skills"] {
+        assert_eq!(fixture.text(&format!("{tool}/ship/SKILL.md")), team);
+    }
+    assert_eq!(placed(&fixture).len(), 2);
+}

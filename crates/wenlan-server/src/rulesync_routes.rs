@@ -6613,20 +6613,12 @@ impl Setup {
             render_skills,
         )?;
         self.sync_personal_settings(root, manifest, result, None)?;
-        // Before installed skills: a team skill gives way to one the
-        // person installed under the same name, which then goes in its
-        // place. A folder that skill did not reach gets the team's copy.
-        let coming =
-            self.sync_team_skills(root, manifest, blocked, result, &saved, &BTreeSet::new())?;
+        // Installed skills first: one the person installed under a team
+        // skill's name is put over the team's unchanged copy in the same
+        // write, so no tool is left without either. The team's skills then
+        // see the installed one only where it really is.
         self.sync_registry(root, manifest, blocked, result, &saved, render_skills)?;
-        let missed: BTreeSet<PathBuf> = coming
-            .into_iter()
-            .filter(|folder| matches!(root.read(folder, false), Ok(Snapshot::Absent)))
-            .collect();
-        if !missed.is_empty() {
-            self.sync_team_skills(root, manifest, blocked, result, &saved, &missed)?;
-        }
-        Ok(())
+        self.sync_team_skills(root, manifest, blocked, result, &saved)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -7317,11 +7309,9 @@ impl Setup {
         };
         let reviewing = reviewed.is_some();
         let scanner = SkillHome::open(&self.home)?;
-        let team_folders = if reviewing {
-            team_skills::unchanged_team_skill_folders(root, manifest)
-        } else {
-            BTreeSet::new()
-        };
+        // The person's own skill, saved or installed, may be put over the
+        // team's copy of that name while that copy is as Wenlan placed it.
+        let team_folders = team_skills::unchanged_team_skill_folders(root, manifest);
         let adopted = self.managed_skills(manifest, &team_folders);
         let mut active = installed.keys().cloned().collect::<BTreeSet<_>>();
         if let RegistryInputs::Sync(saved) = inputs {
@@ -8765,12 +8755,12 @@ fn registry_removals(
                 Kind::Skill | Kind::RegistrySkill { .. } => Kind::RegistrySkill {
                     name: package.name.clone(),
                 },
-                Kind::TeamSkill { .. } if reviewing && record.delivered.is_directory() => {
+                Kind::TeamSkill { .. } if record.delivered.is_directory() => {
                     Kind::RegistryAssetDirectory {
                         name: package.name.clone(),
                     }
                 }
-                Kind::TeamSkill { .. } if reviewing => Kind::RegistrySkill {
+                Kind::TeamSkill { .. } => Kind::RegistrySkill {
                     name: package.name.clone(),
                 },
                 _ => continue,

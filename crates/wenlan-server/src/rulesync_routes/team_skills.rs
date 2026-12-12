@@ -46,9 +46,9 @@ impl Setup {
     /// Puts each team's Everywhere skills in every enrolled tool's skills
     /// folder, and takes out those Wenlan placed that are no longer wanted.
     ///
-    /// Returns the folders left free for a skill the person installed, which
-    /// the installed skills' delivery writes next. One still empty after
-    /// that is passed back as `no_own`, and gets the team's copy.
+    /// Runs after the installed skills' delivery, which puts a skill the
+    /// person installed over the team's unchanged copy of that name in one
+    /// write. Here an installed skill counts only where it already is.
     pub(super) fn sync_team_skills(
         &self,
         root: &FileRoot,
@@ -56,8 +56,7 @@ impl Setup {
         blocked: &BTreeSet<PathBuf>,
         result: &mut RulesSyncReport,
         saved: &SavedSkillDeliveries,
-        no_own: &BTreeSet<PathBuf>,
-    ) -> Result<BTreeSet<PathBuf>> {
+    ) -> Result<()> {
         let received = match wenlan_core::shared_space::everywhere_skills(&self.team_settings()) {
             Ok(received) => received,
             Err(error) => {
@@ -66,21 +65,11 @@ impl Setup {
                     Code::ReadFailed,
                     format!("The team skills this computer received could not be read: {error}"),
                 );
-                return Ok(BTreeSet::new());
+                return Ok(());
             }
         };
-        let installed = match rulesync_registry::installed_sources() {
-            Ok(installed) => installed,
-            Err(error) => {
-                // Unknown installed names could be covered: add or take out
-                // nothing this time.
-                result.block(
-                    Code::ReadFailed,
-                    format!("The skills installed on this computer could not be read, so the team's skills were left as they are: {error:#}"),
-                );
-                return Ok(BTreeSet::new());
-            }
-        };
+        // Only for the wording of a changed copy, below.
+        let installed = rulesync_registry::installed_sources().unwrap_or_default();
         let ours: BTreeMap<PathBuf, Delivery> = manifest
             .active_deliveries()
             .filter(|(_, record)| matches!(record.kind, Kind::TeamSkill { .. }))
@@ -177,8 +166,8 @@ impl Setup {
                     .map(|name| (name.clone(), Held::FolderUnreadable)),
             );
         }
-        // A skill the person installed is written, after this, to the tools
-        // their skills are delivered to.
+        // A skill the person installed goes to the tools their skills are
+        // delivered to.
         let delivered_to = skill_delivery_targets(manifest);
         let installed_for = |target: &PersonalTarget, name: &String| {
             delivered_to.contains(target.id)
@@ -194,14 +183,11 @@ impl Setup {
         // of that name is not. `sent` is every folder the team's skill is
         // still sent to; `yours_in`, by name, the tools where the person's
         // own is used; `giving_way` the team copies in a tool that holds
-        // the person's own, or gets it in this pass, which go when
-        // unchanged; `coming` the folders an installed skill is written to
-        // next.
+        // the person's own, which go when unchanged.
         let mut sent: BTreeSet<PathBuf> = BTreeSet::new();
         let mut folders: BTreeMap<PathBuf, &ReceivedSkill> = BTreeMap::new();
         let mut yours_in: BTreeMap<&String, BTreeSet<&str>> = BTreeMap::new();
         let mut giving_way: BTreeMap<PathBuf, (&String, &str)> = BTreeMap::new();
-        let mut coming: BTreeSet<PathBuf> = BTreeSet::new();
         // Only for the wording of a changed copy: the folders a skill the
         // person saved or installed under that name would go to.
         let mut yours_waits: BTreeSet<PathBuf> = BTreeSet::new();
@@ -230,22 +216,14 @@ impl Setup {
                 if path_blocked(blocked, &folder) {
                     continue;
                 }
-                let installed_next = !no_own.contains(&folder) && installed_for(target, name);
                 let saved_here = saved
                     .names
                     .get(&target.tool)
                     .is_some_and(|names| names.iter().any(|own| own.eq_ignore_ascii_case(name)));
-                if installed_next || (saved_here && delivered_to.contains(target.id)) {
+                if installed_for(target, name) || (saved_here && delivered_to.contains(target.id)) {
                     yours_waits.insert(folder.clone());
                 }
-                if installed_next {
-                    coming.insert(folder.clone());
-                    if !placed_here {
-                        yours_in.entry(name).or_default().insert(target.id);
-                        continue;
-                    }
-                }
-                if own_here || installed_next {
+                if own_here {
                     giving_way.insert(folder.clone(), (name, target.id));
                 }
                 folders.insert(folder, skill);
@@ -378,8 +356,9 @@ impl Setup {
         // skill was withdrawn, the person left or switched the team's
         // items off, two teams send the name, the tool is no longer set
         // up), or when the person's own skill of that name is in that
-        // tool's folder or is written there in this pass. Otherwise it
-        // stays, whatever is recorded about the person's own skill.
+        // tool's folder. Otherwise it stays, whatever is recorded about
+        // the person's own skill. (A skill the person installed is put
+        // over an unchanged copy by its own delivery, in one write.)
         let mut gone: BTreeMap<PathBuf, Vec<PathBuf>> = BTreeMap::new();
         for path in ours.keys() {
             let folder = team_folder(path, &ours);
@@ -499,7 +478,7 @@ impl Setup {
                 );
             }
         }
-        Ok(coming)
+        Ok(())
     }
 
     /// Whether the team that placed the skill at `folder` no longer sends
