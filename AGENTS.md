@@ -132,13 +132,14 @@ Control, or another agent) makes sure the helper's answer reaches the lead's thr
   a narrow brief and cuts tests, unused abstractions and scope beyond what the brief,
   the spec and these rules require. Real review findings are fixed, or stated with the PR
   held; never dropped.
-- An AI tool used as a helper (Codex included) keeps its own native login; never copy
-  login files into a temporary home. Every Wenlan process and test the job starts (scratch
-  daemon, CLI, MCP) runs with a throwaway `HOME` (the shared fake-home helper, with an
-  `IN-USE` marker, removed at the end), `CODEX_HOME` inside it, `WENLAN_DATA_DIR` inside it
-  or on a real-data copy, `WENLAN_HOST` set to a scratch daemon and `WENLAN_NO_AUTOSTART=1`,
-  so it never writes the maintainer's real home or data folders (a real-data copy only
-  reads them).
+- An AI tool used as a helper (Codex included) runs under its own native login, never
+  inside `scratch.env` or a temporary home: never copy login files into one (so never use
+  `real-data-copy.sh --with-tool-logins`). Every Wenlan process and test the job starts
+  (scratch daemon, CLI, MCP) runs with a throwaway `HOME` (the shared fake-home helper,
+  with an `IN-USE` marker, removed at the end; on a real-data copy, the copy's own home as
+  `scratch.env` sets it), `CODEX_HOME` inside it, `WENLAN_DATA_DIR` inside it or on the
+  copy, `WENLAN_HOST` set to a scratch daemon and `WENLAN_NO_AUTOSTART=1`, so it never
+  writes the maintainer's real home or data folders (a real-data copy only reads them).
 - A helper whose step is refused by a safety check does not retry it or proceed on
   another agent's approval: it reports the step as one question, the lead asks the
   maintainer once, and restarts the helper only with the maintainer's own answer.
