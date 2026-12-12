@@ -8,8 +8,9 @@ import { relativeTime } from "../../../lib/relativeTime";
 import { assetCount, assetProgress, assetSentence, knownAssets, onDemandPagesWaiting, type KnownActivityAsset, type KnownActivityAssetKind } from "../../../lib/activitySentence";
 
 import { ACTIVITY_SUMMARY_ASSETS } from "./activityPresentation";
-import { NoModelLine, noModelUsable } from "./ActivityNow";
+import { noModelUsable } from "./ActivityNow";
 import { AskAiCopyButton, useAskAiCommand } from "../askAi/AskAiHint";
+import { useOrganizeActions } from "../askAi/TurnIntoPages";
 const ASSET_COLOR: Record<KnownActivityAssetKind, string> = {
   memories: "var(--mem-accent-indigo)",
   entities: "var(--mem-accent-sage)",
@@ -56,16 +57,21 @@ interface Props {
   readonly brokenSources?: readonly RegisteredSource[];
   readonly onOpenSource?: (source: RegisteredSource | null) => void;
   readonly onReadAgain: () => void;
+  readonly onClose: () => void;
   readonly onOpenActivity: () => void;
 }
 
-export default function ActivitySummaryPopover({ id, activity, isError, firstActionRef, brokenSources = [], onOpenSource, onReadAgain, onOpenActivity }: Props) {
+export default function ActivitySummaryPopover({ id, activity, isError, firstActionRef, brokenSources = [], onOpenSource, onReadAgain, onClose, onOpenActivity }: Props) {
   const { t, i18n } = useTranslation();
+  const actions = useOrganizeActions();
+  const pauseReason = activity ? noModelUsable(activity) : "none";
+  const onOpenIntelligence = pauseReason !== "none" ? actions?.onOpenIntelligence : undefined;
   const sourceFirst = brokenSources.length > 0 && onOpenSource !== undefined;
   // Like every list that needs the person: three, then how many more.
   const shownSources = brokenSources.slice(0, 3);
   const moreSources = brokenSources.length - shownSources.length;
   const byKind = new Map(activity ? knownAssets(activity).map((asset) => [asset.kind, asset]) : []);
+  const waiting = byKind.get("pages")?.blocked ?? 0;
   return (
     <div id={id} className="mem-popover-surface mem-activity-popover" data-testid="activity-summary" role="dialog" aria-label={t("activityStatus.statusLabel")}>
       <h2 className="mem-activity-summary-title">{t("main.activity")}</h2>
@@ -100,6 +106,21 @@ export default function ActivitySummaryPopover({ id, activity, isError, firstAct
         </div>
       ) : activity === undefined ? (
         <p role="status">{t("activityStatus.nowLoading")}</p>
+      ) : pauseReason !== "none" ? (
+        <div className="mem-activity-summary-source">
+          <p className="mem-activity-summary-name" data-testid="activity-summary-no-model">
+            {t(pauseReason === "down" ? "activityStatus.summary.modelDown" : "activityStatus.summary.noModel")}
+          </p>
+          {onOpenIntelligence && (
+            <button ref={sourceFirst ? undefined : firstActionRef} type="button" className="mem-activity-popover-action"
+              onClick={() => { onOpenIntelligence(); onClose(); }}>
+              {t("activityStatus.summary.checkModelSettings")}
+            </button>
+          )}
+          {waiting > 0 && (
+            <p className="mem-activity-summary-description">{t("activityStatus.assetBlockedNoModel.pages", { count: waiting })}</p>
+          )}
+        </div>
       ) : (
         <>
           {activity.state === "off" && (
@@ -114,9 +135,6 @@ export default function ActivitySummaryPopover({ id, activity, isError, firstAct
               return asset ? <AssetRow key={kind} activity={activity} asset={asset} /> : null;
             })}
           </div>
-          {noModelUsable(activity) !== "none" && (
-            <NoModelLine down={noModelUsable(activity) === "down"} className="mem-activity-summary-description" testId="activity-summary-no-model" />
-          )}
         </>
       )}
       <footer className="mem-activity-summary-footer">
@@ -125,7 +143,7 @@ export default function ActivitySummaryPopover({ id, activity, isError, firstAct
             {activity.last_activity_at === null ? t("activityStatus.neverActive") : t("activityStatus.lastActivity", { time: relativeTime(activity.last_activity_at, t, i18n.language) })}
           </span>
         )}
-        <button ref={isError || sourceFirst ? undefined : firstActionRef} type="button" className="mem-activity-popover-action mem-activity-summary-link" data-testid="activity-summary-open" onClick={onOpenActivity}>
+        <button ref={isError || sourceFirst || onOpenIntelligence ? undefined : firstActionRef} type="button" className="mem-activity-popover-action mem-activity-summary-link" data-testid="activity-summary-open" onClick={onOpenActivity}>
           {t("activityStatus.openActivity")}<ArrowRight size={14} aria-hidden="true" />
         </button>
       </footer>

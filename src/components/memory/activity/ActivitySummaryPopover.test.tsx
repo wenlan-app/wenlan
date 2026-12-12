@@ -4,13 +4,14 @@ import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import ActivityStatus from "./ActivityStatus";
+import { OrganizeActionsContext } from "../askAi/TurnIntoPages";
 import type { ActivityResponse } from "../../../lib/tauri";
 const getActivityMock = vi.hoisted(() => vi.fn());
 vi.mock("../../../lib/tauri", () => ({ getActivity: getActivityMock }));
 const response: ActivityResponse = {
  state: "blocked", last_activity_at: null,
  everyday: {job:"everyday",lane:"none",model:null,mode:"unconfigured",available:false},
- synthesis: {job:"synthesis",lane:"none",model:null,mode:"unconfigured",available:false},
+ synthesis: {job:"synthesis",lane:"on_device",model:"test",mode:"pinned",available:true},
  refinement:{ready_for_review:0,not_ready: 0, found_not_applied: 0,groups:[]},
  assets:[
  {kind:"pages",state:"idle",done:2,total:2,blocked:0,steps:[]},
@@ -18,24 +19,51 @@ const response: ActivityResponse = {
  {kind:"entities",state:"blocked",done:0,total:8,blocked:8,steps:[{name:"detect",state:"blocked",done:0,total:8,failed:0,job:"everyday"},{name:"confirm",state:"idle",done:1,total:3,failed:0,job:null}]},
  ],
 };
-function setup(data: ActivityResponse | Error = response) {
+const unconfigured: ActivityResponse = {...response,synthesis:{...response.everyday,job:"synthesis"}};
+function setup(data: ActivityResponse | Error = response, onOpenIntelligence?: () => void) {
  if (data instanceof Error) getActivityMock.mockRejectedValue(data);
  else getActivityMock.mockResolvedValue(data);
  const client = new QueryClient({defaultOptions:{queries:{retry:false}}});
  const onOpenActivity=vi.fn();
- render(<QueryClientProvider client={client}><ActivityStatus onOpenActivity={onOpenActivity}/><button>Outside</button></QueryClientProvider>);
+ const actions=onOpenIntelligence ? {onOpenIntelligence,onOpenActivity,onConnectTool:vi.fn(),onSelectPage:vi.fn()} : null;
+ render(<QueryClientProvider client={client}>
+  <OrganizeActionsContext.Provider value={actions}><ActivityStatus onOpenActivity={onOpenActivity}/></OrganizeActionsContext.Provider>
+  <button>Outside</button>
+ </QueryClientProvider>);
  return {client,onOpenActivity};
 }
 beforeEach(()=>getActivityMock.mockReset());
 describe("restored activity summary",()=>{
- it("says no model once, with the commands as code, and not when on demand",async()=>{
-  setup({...response,state:"up_to_date"});await userEvent.click(screen.getByTestId("activity-status"));
-  const line=await screen.findByTestId("activity-summary-no-model");
-  expect(line.querySelectorAll("code")).toHaveLength(2);
-  expect(line).not.toHaveTextContent("`");
+ it("leads with the unavailable model, shows only the waiting count and opens model settings",async()=>{
+  const onOpenIntelligence=vi.fn();
+  const {onOpenActivity}=setup({
+   ...response,
+   synthesis:{...response.synthesis,mode:"pinned_unavailable",available:false},
+   assets:[{kind:"pages",state:"blocked",done:315,total:362,blocked:47,steps:[]}],
+  },onOpenIntelligence);
+  const trigger=screen.getByTestId("activity-status");
+  await userEvent.click(trigger);
+  expect(await screen.findByText("Page updates paused. Your AI model is unavailable.")).toBeVisible();
+  expect(screen.getByText("47 pages waiting to be updated")).toHaveClass("mem-activity-summary-description");
+  expect(screen.queryByTestId("activity-asset-count-pages")).toBeNull();
+  expect(screen.queryByTestId("activity-asset-bar-pages")).toBeNull();
+  const settings=screen.getByRole("button",{name:"Check model settings"});
+  await userEvent.tab();expect(settings).toHaveFocus();
+  await userEvent.click(settings);
+  expect(onOpenIntelligence).toHaveBeenCalledOnce();
+  expect(onOpenActivity).not.toHaveBeenCalled();
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(trigger).toHaveFocus();
+ });
+ it("names a missing choice without offering settings outside the main window",async()=>{
+  setup({...unconfigured,state:"up_to_date"});
+  await userEvent.click(screen.getByTestId("activity-status"));
+  expect(await screen.findByText("Page updates paused. No AI model is chosen.")).toBeVisible();
+  expect(screen.queryByRole("button",{name:"Check model settings"})).toBeNull();
+  await userEvent.tab();expect(screen.getByTestId("activity-summary-open")).toHaveFocus();
  });
  it("has no no-model line on demand",async()=>{
-  setup({...response,state:"off"});await userEvent.click(screen.getByTestId("activity-status"));
+  setup({...unconfigured,state:"off"});await userEvent.click(screen.getByTestId("activity-status"));
   await screen.findByTestId("activity-summary-on-demand");
   expect(screen.queryByTestId("activity-summary-no-model")).toBeNull();
  });

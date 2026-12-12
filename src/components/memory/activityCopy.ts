@@ -58,6 +58,9 @@ export const enActivityStatus = {
     pages: "Pages",
   },
   summary: {
+    modelDown: "Page updates paused. Your AI model is unavailable.",
+    noModel: "Page updates paused. No AI model is chosen.",
+    checkModelSettings: "Check model settings",
     pagesCurrent: "All pages are current.",
     memoriesWaiting: "{{count}} awaiting summaries · searchable now",
     entitiesWaiting_one: "{{count}} memory awaiting a scan",
@@ -304,6 +307,9 @@ export const hansActivityStatus = {
     pages: "页面",
   },
   summary: {
+    modelDown: "页面更新已暂停。你的 AI 模型无法使用。",
+    noModel: "页面更新已暂停。尚未选择 AI 模型。",
+    checkModelSettings: "检查模型设置",
     pagesCurrent: "所有页面均已更新。",
     memoriesWaiting: "{{count}} 条待摘要，可直接搜索",
     entitiesWaiting_one: "{{count}} 条记忆待识别主题",
@@ -516,6 +522,9 @@ export const hantActivityStatus = {
     pages: "頁面",
   },
   summary: {
+    modelDown: "頁面更新已暫停。你的 AI 模型無法使用。",
+    noModel: "頁面更新已暫停。尚未選擇 AI 模型。",
+    checkModelSettings: "檢查模型設定",
     pagesCurrent: "所有頁面均已更新。",
     memoriesWaiting: "{{count}} 筆待摘要，可直接搜尋",
     entitiesWaiting_one: "{{count}} 筆記憶待辨識主題",
