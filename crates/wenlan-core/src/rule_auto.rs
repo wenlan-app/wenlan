@@ -276,12 +276,19 @@ pub fn may_reword(line: &AutoLine, origin: Option<&PersonalRuleOrigin>) -> bool 
     line.wenlan_worded && !line.person_made && !origin_is_the_persons(origin)
 }
 
-/// The changes to keep: the newest [`KEEP_CHANGES`].
+/// Keep active holds and the newest other changes, up to [`KEEP_CHANGES`].
 pub fn trimmed(mut changes: Vec<AutoChange>) -> Vec<AutoChange> {
-    if changes.len() > KEEP_CHANGES {
-        let drop = changes.len() - KEEP_CHANGES;
-        changes.drain(..drop);
-    }
+    let mut drop = changes.len().saturating_sub(KEEP_CHANGES);
+    changes.retain(|change| {
+        if drop > 0
+            && !(change.target == AutoTarget::SpaceLines && change.state == AutoState::Applied)
+        {
+            drop -= 1;
+            false
+        } else {
+            true
+        }
+    });
     changes
 }
 
@@ -289,6 +296,34 @@ pub fn trimmed(mut changes: Vec<AutoChange>) -> Vec<AutoChange> {
 mod tests {
     use super::*;
     use wenlan_types::personal_rules::PersonalRuleLayer;
+
+    #[test]
+    fn trimmed_keeps_active_holds_and_evicts_oldest_other_change() {
+        let hold = AutoChange {
+            id: "hold".into(),
+            at: 0,
+            caller: AutoCaller::Cleanup,
+            op: AutoOp::Add,
+            target: AutoTarget::SpaceLines,
+            lines: Vec::new(),
+            state: AutoState::Applied,
+            skipped_tools: Vec::new(),
+        };
+        let mut changes = vec![hold.clone()];
+        changes.extend((0..KEEP_CHANGES).map(|i| AutoChange {
+            id: i.to_string(),
+            target: AutoTarget::Shared,
+            ..hold.clone()
+        }));
+        let kept = trimmed(changes);
+        assert_eq!(kept.len(), KEEP_CHANGES);
+        assert_eq!(kept[0], hold);
+        assert_eq!(kept[1].id, "1");
+        assert_eq!(
+            trimmed(vec![hold; KEEP_CHANGES + 1]).len(),
+            KEEP_CHANGES + 1
+        );
+    }
 
     fn line(text: &str) -> AutoLine {
         AutoLine {

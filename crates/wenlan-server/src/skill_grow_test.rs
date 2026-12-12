@@ -1163,6 +1163,70 @@ async fn ux_skill_1_an_answer_with_the_box_cleared_covers_only_that_space() {
 }
 
 #[tokio::test]
+async fn skill_grow_held_general_line_is_not_borrowed() {
+    let _lock = crate::TEST_DATA_DIR_LOCK
+        .get_or_init(|| tokio::sync::Mutex::new(()))
+        .lock()
+        .await;
+    let scratch = Scratch::new(true).await;
+    let state_dir = scratch._temp.path().join("dev-state");
+    std::fs::create_dir_all(&state_dir).unwrap();
+    let _rulesync = EnvGuard::set(&[
+        ("WENLAN_RULESYNC", Path::new("1")),
+        ("WENLAN_DEV_STATE_DIR", state_dir.as_path()),
+    ]);
+    crate::rulesync_routes::personal_rules::applied::adopt_for_test();
+    let space = scratch
+        .db
+        .create_space("Habits", None, false)
+        .await
+        .unwrap();
+    create_person_page(
+        &scratch.db,
+        &scratch.pages,
+        "Habits",
+        "Habits",
+        GENERAL_QUOTE,
+    )
+    .await;
+    let model = GrowModel {
+        general_in: Some("Habits".into()),
+        ..GrowModel::new()
+    };
+    refresh(&scratch, &model).await;
+    let _ = handle_accept_space_rules(
+        axum::extract::State(scratch.shared.clone()),
+        person_headers(),
+        AxumPath(space.id.clone()),
+        Query(SpaceAnswerScope::default()),
+    )
+    .await
+    .unwrap();
+    let own = OwnRulePages::none();
+    let before = general_lines(&scratch.db, &own, None, false).await.unwrap();
+    let line = &before[0].1;
+    crate::rulesync_routes::personal_rules::applied::hold_back(vec![
+        wenlan_core::rule_auto::AutoLine {
+            text: line.text.clone(),
+            wenlan_worded: false,
+            person_made: false,
+            page_id: Some(line.source_page_id.clone()),
+            line: 0,
+            source_text: String::new(),
+            rule_id: None,
+            memory_ids: vec![],
+            session_ids: vec![],
+        },
+    ])
+    .await
+    .unwrap();
+    assert!(general_lines(&scratch.db, &own, None, false)
+        .await
+        .unwrap()
+        .is_empty());
+}
+
+#[tokio::test]
 async fn ux_skill_5_general_rules_are_read_in_every_space_and_with_no_space() {
     let _lock = crate::TEST_DATA_DIR_LOCK
         .get_or_init(|| tokio::sync::Mutex::new(()))
