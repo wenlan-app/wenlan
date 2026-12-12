@@ -2223,8 +2223,7 @@ impl PersonalMaster {
         delivered_base: &str,
         live: &str,
     ) -> Result<String> {
-        let live = rulesync_adopt::generated_header(live)
-            .map_or(live, |(body, _)| body.trim_start_matches(['\r', '\n']));
+        let live = rulesync_adopt::generated_header(live).map_or(live, |(body, _)| body);
         let authored_base = self.authored_rule_text(target);
         let generated = delivered_base.strip_prefix(&authored_base).unwrap_or("");
         let (live, generated) = match crate::rulesync_team_part::part_of_generated(generated) {
