@@ -497,8 +497,10 @@ team) shows the rule, says what a lock does and asks for a typed yes;
 off the same way. Both refuse without a terminal and refuse an AI tool, and
 each ends with the command that undoes it. `wenlan team rules shared` on the
 host, and `wenlan team rules received` on an admin's computer, list each
-locked rule with why, who and when. On the web Rules page the team rule's
-tab offers Lock… (For safety or For permissions) or Unlock, each with Undo.
+locked rule with why, who and when. Every lock and unlock request names the
+lock the person saw (`undo`: when it was set, or `""` for none) and is
+refused when the lock is no longer like that. A lock whose page no longer
+splits cleanly is listed by the host as inactive (`inactive`), not locked.
 
 The locks are kept in `team-rule-locks.json` beside `team.json`, written
 whole in one step, never in the page, so a lock makes no new version and

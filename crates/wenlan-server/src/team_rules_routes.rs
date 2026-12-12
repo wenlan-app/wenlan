@@ -9,6 +9,7 @@
 use std::collections::BTreeMap;
 use std::path::Path as FilePath;
 
+use axum::extract::rejection::JsonRejection;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::Json;
@@ -356,6 +357,7 @@ pub(super) fn shared_at(
                 head: scope.head,
                 unreadable: scope.unreadable,
                 locked: scope.locked,
+                inactive: scope.inactive,
             })
             .collect(),
     })
@@ -649,6 +651,19 @@ const LOCKED_ON_THIS_COMPUTER_ONLY: &str = "This Wenlan listens beyond this comp
      (WENLAN_BIND_ADDR), so nobody can lock or unlock a team rule through it. The owner or an \
      admin does it from a Wenlan that listens on this computer only.";
 
+/// The request's body, after the person check: one that cannot be read, or
+/// does not say what lock the person saw, changes nothing.
+fn complete<T>(
+    headers: &HeaderMap,
+    request: Result<Json<T>, JsonRejection>,
+) -> Result<T, ServerError> {
+    use wenlan_types::team::team_lock::INCOMPLETE;
+    locker_person(headers)?;
+    request
+        .map(|Json(request)| request)
+        .map_err(|_| coded(StatusCode::UNPROCESSABLE_ENTITY, "incomplete", INCOMPLETE))
+}
+
 /// Where this lock or unlock goes, after the person check.
 async fn lock_place(
     headers: &HeaderMap,
@@ -716,8 +731,9 @@ fn elsewhere_error(error: WenlanError) -> ServerError {
 /// that they own or are an admin of, recorded as theirs. No AI tool may.
 pub(super) async fn lock(
     headers: HeaderMap,
-    Json(request): Json<wenlan_types::team::TeamRuleLockRequest>,
+    request: Result<Json<wenlan_types::team::TeamRuleLockRequest>, JsonRejection>,
 ) -> Result<Json<wenlan_types::team::TeamRuleLockAnswer>, ServerError> {
+    let request = complete(&headers, request)?;
     let (settings, place) = lock_place(&headers, request.team.clone()).await?;
     match place {
         shared_space::LockPlace::Here => tokio::task::spawn_blocking(move || {
@@ -744,8 +760,9 @@ pub(super) async fn lock(
 /// group, in the same places as [`lock`].
 pub(super) async fn unlock(
     headers: HeaderMap,
-    Json(request): Json<wenlan_types::team::TeamRuleUnlockRequest>,
+    request: Result<Json<wenlan_types::team::TeamRuleUnlockRequest>, JsonRejection>,
 ) -> Result<Json<wenlan_types::team::TeamRuleLockAnswer>, ServerError> {
+    let request = complete(&headers, request)?;
     let (settings, place) = lock_place(&headers, request.team.clone()).await?;
     match place {
         shared_space::LockPlace::Here => tokio::task::spawn_blocking(move || {

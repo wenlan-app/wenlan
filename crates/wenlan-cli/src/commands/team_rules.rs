@@ -838,6 +838,9 @@ struct LockPage {
     markdown: String,
     head: Option<String>,
     locked: Vec<TeamRuleLock>,
+    /// Locks the team host still keeps that do not hold (its own listing
+    /// only): they can still be unlocked.
+    inactive: Vec<TeamRuleLock>,
 }
 
 /// Finds the page `target` names: on the team this computer hosts (when it
@@ -889,6 +892,7 @@ async fn lock_page(client: &WenlanClient, target: &LockTarget, locking: bool) ->
                 markdown: scope.markdown.clone(),
                 head: scope.head.clone(),
                 locked: scope.locked.clone(),
+                inactive: scope.inactive.clone(),
             });
         }
     }
@@ -1019,19 +1023,32 @@ fn received_lock_page(
         markdown: scope.markdown.clone(),
         head: scope.revision.clone(),
         locked: scope.locked.clone(),
+        inactive: Vec::new(),
     })
 }
 
 /// The lock on `heading` the person is shown before the yes, as the team
 /// server compares it: when it was set, or empty for none. Sent with the
 /// change, so a lock another admin set or took off since is not replaced.
-fn lock_seen(locked: &[TeamRuleLock], heading: &str) -> String {
-    locked
-        .iter()
-        .find(|lock| lock.heading == heading)
+fn lock_seen(page: &LockPage, heading: &str) -> String {
+    copies_seen(page, heading)
+        .first()
         .map(|lock| lock.at.clone())
         .unwrap_or_default()
 }
+
+/// Every lock the team's list holds for `heading`, in force or not. More
+/// than one only on the team host, whose listing shows each copy.
+fn copies_seen<'a>(page: &'a LockPage, heading: &str) -> Vec<&'a TeamRuleLock> {
+    page.locked
+        .iter()
+        .chain(&page.inactive)
+        .filter(|lock| lock.heading == heading)
+        .collect()
+}
+
+/// Said of a lock the team host keeps that no longer holds.
+const LOCK_INACTIVE: &str = "Lock inactive. Teammates receive this as an ordinary rule. Fix the headings or close the open code block.";
 
 /// The command that locks (`reason`) or unlocks `heading` again: the Undo
 /// line.
@@ -1103,8 +1120,15 @@ async fn change_lock(
         } else {
             Box::new(io::stdout())
         };
+    let copies = copies_seen(&page, &target.heading);
     let question = match reason {
         Some(reason) => {
+            // A rule the list holds twice is unlocked first, every copy.
+            ensure!(
+                copies.len() < 2,
+                "The team's list of locks holds \"{rule}\" more than once, so nothing changed. Take every copy off first, then lock again: {}",
+                lock_command(&target.heading, &page.space, page.team_arg.as_deref(), None)
+            );
             let group = match groups.as_slice() {
                 [group] => group,
                 [] => bail!("{}", team_lock::NOT_ON_PAGE),
@@ -1131,10 +1155,28 @@ async fn change_lock(
         }
         None => {
             writeln!(say, "Team: {}", page.team)?;
-            format!(
-                "Unlock \"{rule}\" for {} {place}? {WHAT_AN_UNLOCK_DOES}",
-                page.team
-            )
+            if page
+                .inactive
+                .iter()
+                .any(|lock| lock.heading == target.heading)
+            {
+                writeln!(say, "{LOCK_INACTIVE}")?;
+            }
+            if copies.len() > 1 {
+                // Every copy is shown; the yes takes all of them off.
+                let shown: Vec<TeamRuleLock> = copies.iter().map(|lock| (*lock).clone()).collect();
+                write!(say, "{}", lock_lines(&shown, "    "))?;
+                format!(
+                    "The team's list of locks holds \"{rule}\" {} times. Unlock all of them for {} {place}? {WHAT_AN_UNLOCK_DOES}",
+                    copies.len(),
+                    page.team
+                )
+            } else {
+                format!(
+                    "Unlock \"{rule}\" for {} {place}? {WHAT_AN_UNLOCK_DOES}",
+                    page.team
+                )
+            }
         }
     };
     if !person_says_yes(&mut io::stdin().lock(), &mut say, &question)? {
@@ -1154,7 +1196,7 @@ async fn change_lock(
                     heading: target.heading.clone(),
                     reason,
                     head,
-                    undo: Some(lock_seen(&page.locked, &target.heading)),
+                    undo: lock_seen(&page, &target.heading),
                 })
                 .await?
         }
@@ -1164,7 +1206,12 @@ async fn change_lock(
                     team: page.send_team.clone(),
                     space: page.space.clone(),
                     heading: target.heading.clone(),
-                    undo: Some(lock_seen(&page.locked, &target.heading)),
+                    undo: lock_seen(&page, &target.heading),
+                    copies: if copies.len() > 1 {
+                        copies.iter().map(|lock| lock.at.clone()).collect()
+                    } else {
+                        Vec::new()
+                    },
                 })
                 .await?
         }
@@ -1244,8 +1291,18 @@ fn describe_shared(shared: &wenlan_types::team::TeamRulesShared) -> String {
             printable(&scope.markdown)
         ));
         out.push_str(&lock_lines(&scope.locked, ""));
+        for lock in &scope.inactive {
+            out.push_str(&format!(
+                "\"{}\": {LOCK_INACTIVE}\n",
+                one_line(&lock.heading)
+            ));
+        }
     }
-    if shared.scopes.iter().any(|scope| !scope.locked.is_empty()) {
+    if shared
+        .scopes
+        .iter()
+        .any(|scope| !scope.locked.is_empty() || !scope.inactive.is_empty())
+    {
         out.push_str(&format!(
             "\nLocked rules stay on for every teammate and win over their own rules. Unlock one with: {}\n",
             lock_command("HEADING", "NAME", None, None)
@@ -1254,7 +1311,7 @@ fn describe_shared(shared: &wenlan_types::team::TeamRulesShared) -> String {
     out
 }
 
-/// One line per lock: "Locked for safety by Amy on 2026-12-11: HEADING".
+/// One line per lock: "Locked for safety by NAME on 2026-12-11: HEADING".
 fn lock_lines(locks: &[TeamRuleLock], indent: &str) -> String {
     let mut out = String::new();
     for lock in locks {
@@ -2851,6 +2908,7 @@ mod share_command_tests {
             markdown: "## Never push to main\n- Open a pull request.\n".into(),
             head: Some("abc".into()),
             locked: Vec::new(),
+            inactive: Vec::new(),
         }
     }
 
@@ -3105,6 +3163,16 @@ mod share_command_tests {
             "{said}"
         );
         assert!(!said.contains(team_lock::LOCKS_UNREADABLE), "{said}");
+        // A lock that no longer holds is said to be inactive, not locked.
+        let mut unclear = shared.clone();
+        unclear.scopes[0].inactive = std::mem::take(&mut unclear.scopes[0].locked);
+        let said = describe_shared(&unclear);
+        assert!(
+            said.contains("\"Never push to main\": Lock inactive. Teammates receive this as an ordinary rule. Fix the headings or close the open code block.\n"),
+            "{said}"
+        );
+        assert!(!said.contains("Locked for"), "{said}");
+        assert!(said.contains("Unlock one with"), "{said}");
         let mut damaged = shared;
         damaged.locks_unreadable = true;
         for scope in &mut damaged.scopes {
@@ -3124,8 +3192,18 @@ mod share_command_tests {
             {"heading": "Keys", "reason": "safety", "at": "2026-12-11T09:00:00Z"}
         ]))
         .unwrap();
-        assert_eq!(lock_seen(&locked, "Keys"), "2026-12-11T09:00:00Z");
-        assert_eq!(lock_seen(&locked, "Never push to main"), "");
+        let mut seen = page(None);
+        seen.locked = locked.clone();
+        assert_eq!(lock_seen(&seen, "Keys"), "2026-12-11T09:00:00Z");
+        assert_eq!(lock_seen(&seen, "Never push to main"), "");
+        // A lock the host keeps that no longer holds is still the lock
+        // seen, so the owner can take it off; a heading held twice shows
+        // every copy.
+        let mut seen = page(None);
+        seen.inactive = locked.clone();
+        assert_eq!(lock_seen(&seen, "Keys"), "2026-12-11T09:00:00Z");
+        seen.locked = locked;
+        assert_eq!(copies_seen(&seen, "Keys").len(), 2);
     }
 
     /// The question before the yes says what a lock does in one line.

@@ -2265,8 +2265,11 @@ pub struct HostSharedScope {
     /// first: what a share again may undo ([`replace::replacing`]).
     pub accepted: Vec<replace::AcceptedChange>,
     /// The groups on the approved text that are locked, as members get
-    /// them (UX-RULE-SHARE-8).
+    /// them (UX-RULE-SHARE-8); a heading locked twice is here once per copy.
     pub locked: Vec<wenlan_types::team::TeamRuleLock>,
+    /// Locks kept for this page that do not hold for members, because the
+    /// page no longer splits cleanly ([`locks_in_force`] leaves them out).
+    pub inactive: Vec<wenlan_types::team::TeamRuleLock>,
 }
 
 /// Call only after authenticating the person on the team host's loopback
@@ -2294,13 +2297,20 @@ pub fn host_shared_rules(settings_path: &Path) -> Result<HostSharedRules, Review
         if hosted.is_none() && space != SPACE {
             continue;
         }
-        let (head, unreadable, accepted, locked) = match hosted {
+        let (head, unreadable, accepted, (locked, inactive)) = match hosted {
             Some(hosted) => {
                 let history = hosted.history();
                 let head = approved_head(&history, &hosted.page_id)?.cloned();
+                // Listed as locked only where a member's computer keeps it.
                 let locked = head
                     .as_ref()
-                    .map(|head| locks::for_members(&all_locks, &file, &hosted, &head.page.body))
+                    .map(|head| {
+                        let body = &head.page.body;
+                        let kept = locks::for_members(&all_locks, &file, &hosted, body);
+                        let held = locks_in_force(body, &kept);
+                        kept.into_iter()
+                            .partition(|lock| held.iter().any(|held| held.heading == lock.heading))
+                    })
                     .unwrap_or_default();
                 (
                     head,
@@ -2309,7 +2319,7 @@ pub fn host_shared_rules(settings_path: &Path) -> Result<HostSharedRules, Review
                     locked,
                 )
             }
-            None => (None, false, Vec::new(), Vec::new()),
+            None => (None, false, Vec::new(), (Vec::new(), Vec::new())),
         };
         let entry = HostSharedScope {
             space,
@@ -2321,6 +2331,7 @@ pub fn host_shared_rules(settings_path: &Path) -> Result<HostSharedRules, Review
             unreadable,
             accepted,
             locked,
+            inactive,
         };
         if entry.space == SPACE {
             scopes.insert(0, entry);

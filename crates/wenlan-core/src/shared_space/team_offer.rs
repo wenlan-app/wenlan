@@ -597,7 +597,16 @@ pub async fn lock_elsewhere(
             answer.team = chosen.name;
             Ok(answer)
         }
-        Ok(ReviewReply::Refused { status, error }) => Err(lock_refused(status, error)),
+        Ok(ReviewReply::Refused { status, error }) => {
+            // The page or the lock is not as this computer last received
+            // it: read the team's Rules again first, so the person's next
+            // look (and their next try) is as the team server has it.
+            if status == 409 {
+                received_rules::refresh(settings_path, &chosen.url, &chosen.key, &chosen.member_id)
+                    .await;
+            }
+            Err(lock_refused(status, error))
+        }
         Err(error) => Err(lock_failed(error)),
     }
 }

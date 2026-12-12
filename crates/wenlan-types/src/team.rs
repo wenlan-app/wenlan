@@ -967,9 +967,17 @@ pub struct TeamRulesSharedScope {
     pub replacing: Vec<TeamRuleReplace>,
     /// The rule groups on this page the owner or an admin locked, each by
     /// its `##` heading, with why, who and when (UX-RULE-SHARE-8). Only
-    /// locks whose group stands once on `markdown`; left out when none.
+    /// locks whose group stands once on `markdown` and that hold for
+    /// teammates; left out when none. A heading the list of locks holds
+    /// twice is listed once per copy, and is unlocked on this computer.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub locked: Vec<TeamRuleLock>,
+    /// Locks the team server still keeps on this page that do not hold:
+    /// the page stopped reading the same way as Markdown and as rule
+    /// groups (an underlined heading, an open code block), so teammates
+    /// receive these as ordinary rules. The owner can still unlock one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub inactive: Vec<TeamRuleLock>,
 }
 
 /// What sharing one of the person's own rules again would do to the team's
@@ -1128,10 +1136,9 @@ pub struct TeamRuleLockRequest {
     pub head: String,
     /// The lock the person saw when they asked: when it was set
     /// ([`TeamRuleLock::at`], [`TeamRuleLockAnswer::at`]), or empty for no
-    /// lock. The change is refused if the lock is not like that now. The
-    /// web sends it with every lock, unlock and Undo.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub undo: Option<String>,
+    /// lock. Required: the change is refused if the lock is not like that
+    /// now, so it never replaces or undoes a lock someone else set since.
+    pub undo: String,
 }
 
 /// Body of `POST /api/team/rules/unlock` (and the team server's
@@ -1146,10 +1153,16 @@ pub struct TeamRuleUnlockRequest {
     pub heading: String,
     /// The lock the person saw when they asked: when it was set
     /// ([`TeamRuleLock::at`], [`TeamRuleLockAnswer::at`]), or empty for no
-    /// lock. The change is refused if the lock is not like that now. The
-    /// web sends it with every lock, unlock and Undo.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub undo: Option<String>,
+    /// lock. Required: the change is refused if the lock is not like that
+    /// now, so it never replaces or undoes a lock someone else set since.
+    pub undo: String,
+    /// Only from the person on the computer that hosts the team, for a
+    /// heading the team's list holds more than one lock for
+    /// ([`TeamRulesSharedScope::locked`] lists every copy): when each copy
+    /// they saw was set. Every copy comes off only while the list still
+    /// holds exactly these; `undo` is not compared then.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub copies: Vec<String>,
 }
 
 /// What a lock or an unlock did.
@@ -1709,6 +1722,11 @@ pub mod team_lock {
     /// A lock, an unlock or an Undo, after someone else locked or unlocked
     /// the same rule.
     pub const CHANGED_SINCE: &str = "Someone else locked or unlocked this rule since you last saw it, so nothing changed. See how it is now with: wenlan team rules received (on the computer that hosts the team: wenlan team rules shared)";
+    /// A lock or unlock request that cannot be read, or does not say what
+    /// lock the person saw.
+    pub const INCOMPLETE: &str = "This request to lock or unlock a team rule does not say what lock the person saw, so nothing changed. Update Wenlan on the computer that sent it, then try again.";
+    /// The team server's list holds more than one lock for that heading.
+    pub const LOCKED_TWICE: &str = "The team's list of locks holds this rule more than once, so nothing changed. The team's owner takes every copy off on the computer that hosts the team with: wenlan team rules unlock \"HEADING\" --space NAME";
     /// The team server's list of locks is damaged or cannot be read.
     pub const LOCKS_UNREADABLE: &str = "The team server cannot read its list of locked rules, so nothing changed. The team's owner checks the computer that hosts the team, then tries again.";
     /// An accept (or a take-back) that would take a locked group off the
@@ -1737,6 +1755,8 @@ pub mod team_lock {
             LOCKS_UNREADABLE,
             PAGE_UNCLEAR,
             CHANGED_SINCE,
+            LOCKED_TWICE,
+            INCOMPLETE,
         ]
         .contains(&reason)
     }

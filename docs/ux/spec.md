@@ -2088,28 +2088,26 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   back (the unlock, or the lock with the reason it had); nothing changed
   prints no Undo. `wenlan team rules shared` on the team host lists each
   locked rule as "Locked for safety by Amy on <date>: <heading>" under its
-  page, and how to unlock one. On the web Rules page, the team rule's tab
-  on the host, and a received rule's tab on the computer of the team's
-  owner or an admin, offer "Lock…" or "Unlock". Lock opens one question
-  with the line "A locked rule stays on for every teammate and wins over
-  their own rules." and two choices, For safety and For permissions; Lock
-  stays off until one is chosen, and a refusal shows in the question in the
-  person's language. Unlock asks nothing. Each says what it did in the tab
-  ("Locked “Never push to main” for safety. Teammates get it at their next
-  sync." or "Unlocked …"), with Undo. A locked tile carries "Locked ·
-  safety" or "Locked · permissions"; the host's tab names who locked it,
-  when and why, and offers no Remove until it is unlocked. A tile that
-  holds more than one heading (a one-line rule joined to the next) names
-  each heading in its tab with its own "Lock…" or "Unlock" and its own
-  Locked tag; the tile itself says Locked only when every heading in it is
-  locked. `wenlan team rules lock` and `unlock` send the lock they showed
-  before the yes, so one another admin changed since is refused, not
-  replaced. The team's list
+  page, and how to unlock one. `wenlan team rules lock` and `unlock` always
+  send the lock they showed before the yes (when it was set, or that there
+  was none), and a request without it is refused, so a lock another admin
+  changed since is refused, not replaced; after such a refusal from a team
+  hosted elsewhere, this computer reads the team's rules again before it
+  answers. A heading the team's list of locks holds more than once is
+  refused to a lock and to an ordinary unlock; `unlock` on the computer
+  that hosts the team shows every copy, asks once, and takes all of them
+  off only while the list still holds exactly those. A lock on a page that
+  no longer reads the same way as Markdown and as rule groups does not
+  hold: `wenlan team rules shared` says "Lock inactive. Teammates receive
+  this as an ordinary rule. Fix the headings or close the open code
+  block." in place of Locked, and the owner can still unlock it. The web
+  Rules page's Lock and Unlock come in a later change. The team's list
   of locks that cannot be read is said so, and nothing is locked or unlocked
   until it can. Each refusal (not the owner or an admin, the rules changed
-  since they were read, no rule or a repeated heading, a team server too
-  old) says what to do next. Tests `UX-RULE-SHARE-8` in `team_rules.rs`,
-  `RulesPageOwnerShape.test.tsx` and `team_rule_offer_tool_tests.rs`, with
+  since they were read, no rule or a repeated heading, a rule locked more
+  than once, a team server too
+  old) says what to do next. Tests `UX-RULE-SHARE-8` in `team_rules.rs`
+  and `team_rule_offer_tool_tests.rs`, with
   `team_rule_lock_by_the_owner_on_the_host` and
   `team_rule_lock_from_an_admins_daemon`.
   決定（2026-12-11，維護者）：只有擁有者或協管員能鎖定或解鎖，原因只能是安全或權限，只由本人操作（AI 工具不能鎖定或解鎖，沒有 MCP 工具）；鎖定與解鎖都有 Undo。英文字句待 Qi-Xuan 確認。

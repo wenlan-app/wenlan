@@ -121,6 +121,7 @@ fn replacing_lists_only_rules_the_team_has_with_other_text() {
         unreadable: false,
         accepted: Vec::new(),
         locked: Vec::new(),
+        inactive: Vec::new(),
     };
     let personal = "## Writing\n- Mine.\n\n## Review\n- Same.\n\n## Twice\n- c\n\n## New\n- n\n";
     let listed = replacing(&scope, personal);
