@@ -125,15 +125,12 @@
   height: 22px;
 }
 
-.notes-navigation-glyph > svg[data-navigation-icon="wiki-page"] {
-  width: 20px;
-  height: 20px;
-}
-
-.notes-navigation-glyph > svg[data-navigation-icon="entities"] {
-  width: 24px;
-  height: 24px;
-}
+/* Each drawing fills its viewBox differently. These sizes bring every
+   sidebar icon (Search and Activity included) to about 17px of drawn height. */
+.notes-navigation-glyph > svg[data-space-mark] { width: 25px; height: 25px; }
+.notes-navigation-glyph > svg[data-navigation-icon="rules"] { width: 24px; height: 24px; }
+.notes-navigation-glyph > svg[data-navigation-icon="skills"] { width: 20px; height: 20px; }
+.notes-navigation-glyph > svg[data-navigation-icon="wiki-stack"] { width: 19px; height: 19px; }
 
 .notes-navigation-glyph svg :is(path, circle) {
   stroke-width: 1.5px;
@@ -428,8 +425,10 @@
 .notes-pinned-pages .notes-primary-link,
 .notes-recent-pages .notes-primary-link { min-height: 34px; flex-basis: 34px; }
 .notes-recent-pages { display: flex; flex: 0 0 auto; flex-direction: column; width: 100%; margin-top: 14px; }
-.notes-recent-page { justify-content: space-between; }
-.notes-recent-page-kind { flex: none; color: var(--mem-text-tertiary); font-size: 12px; white-space: nowrap; }
+.notes-recent-page .notes-navigation-glyph { color: var(--mem-text-tertiary); }
+.notes-recent-page[data-active="true"] .notes-navigation-glyph,
+.notes-recent-page:hover .notes-navigation-glyph { color: inherit; }
+.notes-recent-page .notes-pinned-page-title { flex: 1; }
 
 /* Pages the person pinned sit under the destinations, under their own
    small heading (UX-FIND-6). */
