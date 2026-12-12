@@ -143,7 +143,7 @@ describe("WikiWorkspace", () => {
     }
   });
 
-  it("UX-FIND-4: the number beside Pages is the Docs count the left side shows, leaving rules and skills pages out", async () => {
+  it("UX-FIND-4: the number beside Pages counts Docs, leaving rules and skills pages out", async () => {
     const at = "2026-07-16T00:00:00Z";
     const page = (id: string, storage_path: string) => ({ id, title: id, summary: null, content: "", entity_id: null, domain: null, source_memory_ids: [], version: 1, status: "active", created_at: at, last_modified: at, last_compiled: at, storage_path });
     pageLists.active.mockResolvedValueOnce([page("a", "a.md"), page("b", "Work/b.md"), page("git", "Rules/git.md"), page("release", "Skills/release.md")]);
@@ -156,7 +156,7 @@ describe("WikiWorkspace", () => {
     expect(screen.queryByTitle("145 pages")).toBeNull();
   });
 
-  it("UX-FIND-4: a joined team's pages, which Docs lists, are in that number as they are on the left side", async () => {
+  it("UX-FIND-4: the number beside Pages includes a joined team's Docs", async () => {
     joined.count.mockReturnValue(3);
     try {
       render(<WikiWorkspace onBrowse={vi.fn()} onCreatePage={vi.fn()} onOpenDraft={vi.fn()} onOpenPage={vi.fn()}><textarea /></WikiWorkspace>);

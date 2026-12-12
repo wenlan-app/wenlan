@@ -14,7 +14,6 @@ import { invoke } from "@tauri-apps/api/core";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { i18n } from "../../../i18n";
 import { setConfirmPresenter } from "../../../lib/confirmAction";
-import Sidebar from "../Sidebar";
 import { SectionListPage } from "../pages/SectionListPage";
 import { HELD_SKILLS_KEY } from "./FindSkillsView";
 import { RulesReadState } from "./RulesReadState";
@@ -33,20 +32,16 @@ function tileRuleSum(store: HTMLElement): number {
     sum + Number(/^(\d+)/.exec(tile.querySelector(".rules-tile-count")?.textContent ?? "")?.[1] ?? 0), 0);
 }
 
-vi.mock("../IdentityCard", () => ({ default: () => null }));
-
 const mock = vi.mocked(invoke);
 type Fixture = ReturnType<typeof createOwnerRulesFixture>;
 
-function mount(clear = false, fixture: Fixture = createOwnerRulesFixture(), withSidebar = false, section: "rules" | "skills" = "rules") {
+function mount(clear = false, fixture: Fixture = createOwnerRulesFixture(), section: "rules" | "skills" = "rules") {
   mock.mockImplementation(async (command, args) => fixture(command, args as Record<string, unknown> | undefined, clear));
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   // The sidebar always loads the held skills; Rules must not list them from that cache.
   client.setQueryData(HELD_SKILLS_KEY, OWNER_SKILLS);
   const handlers = { onBrowseFolder: vi.fn(), onCreatePage: vi.fn(), onOpenDraft: vi.fn(), onOpenPage: vi.fn(), onOpenPageId: vi.fn(), onOpenRule: vi.fn() };
   render(<QueryClientProvider client={client}>
-    {withSidebar && <Sidebar hidden={false} mode="labels" onEntityClick={() => {}} onNavigateGraph={() => {}} onNavigatePages={() => {}}
-      onNavigateSkills={() => {}} onNavigateRules={() => {}} onNavigateSpaces={() => {}} />}
     <SectionListPage section={section} {...handlers} />
   </QueryClientProvider>);
   return { ...handlers, client };
@@ -563,7 +558,7 @@ describe("UX-SKILL-19, UX-SKILL-25: the Rules page on a real-shape setup", () =>
   });
 
   it("UX-SKILL-19: the Rules tiles preserve shared and tool-only rule totals", async () => {
-    mount(true, createOwnerRulesFixture(), true);
+    mount(true);
     const tiles = await rulesTileSection();
     expect(tiles.querySelectorAll(".skills-list-tiles > .skills-list-tile")).toHaveLength(15);
     expect(within(tiles).getByRole("button", { name: `All · ${tileRuleSum(tiles)}`, pressed: true })).toBeInTheDocument();
@@ -579,17 +574,12 @@ describe("UX-SKILL-19, UX-SKILL-25: the Rules page on a real-shape setup", () =>
     const spacePageCount = pageTiles.filter((tile) => tile.querySelector(".skills-tile-where")?.getAttribute("data-where") === "space").length;
     const pageTileCount = pageTiles.length;
     const tileRuleTotal = tileRuleSum(tiles);
-    const sidebarRules = screen.getByRole("button", { name: /^Rules/ });
-    await waitFor(() => expect(sidebarRules.textContent).toMatch(/\d+$/));
-    const sidebarRuleTotal = Number(/(\d+)$/.exec(sidebarRules.textContent ?? "")![1]);
     expect(spacePageCount).toBe(3);
     expect(pageTileCount).toBe(4);
     // The other page holds one prose rule; the Space pages hold none of their own.
     expect(tileRuleTotal).toBe(55 + 32 + 1);
-    expect(sidebarRuleTotal).toBe(88);
     expect(within(tiles).getByRole("button", { name: "All · 88" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Rules · 88");
-    expect(tileRuleTotal).toBe(sidebarRuleTotal);
   });
 
   it("UX-SKILL-32: with the saved rules unreadable, the Spaces waiting from pages still show as a row", async () => {
@@ -683,7 +673,7 @@ describe("UX-SKILL-25: one tap answers on the Rules and Skills pages", () => {
     let release: () => void = () => {};
     const gate = new Promise<void>((resolve) => { release = resolve; });
     const fixture: Fixture = (command, args, clear) => owner(command, args, clear);
-    mount(false, fixture, false, "skills");
+    mount(false, fixture, "skills");
     mock.mockImplementation(async (command, args) => {
       const request = (args as { request?: { action: string } } | undefined)?.request;
       if (command === "rules_setup_skill_review" && request?.action === "preview") await gate;
@@ -722,7 +712,7 @@ describe("UX-SKILL-25: one tap answers on the Rules and Skills pages", () => {
       if (command === "rules_setup_skill_review" && request?.action === "preview" && request.scope?.kind === "shared") throw new Error("disk full");
       return owner(command, args, clear);
     };
-    mount(false, fixture, false, "skills");
+    mount(false, fixture, "skills");
     const user = userEvent.setup();
     const skill = row(await skillList(), "New skill: Ship");
     expect(await within(skill).findByText("Couldn’t check what Use in all tools changes.")).toBeInTheDocument();
@@ -734,7 +724,7 @@ describe("UX-SKILL-25: one tap answers on the Rules and Skills pages", () => {
   });
 
   it("UX-SKILL-16: Claude Code only that writes files lists them and asks once more before it saves", async () => {
-    mount(false, createOwnerRulesFixture({ keepWrites: true }), false, "skills");
+    mount(false, createOwnerRulesFixture({ keepWrites: true }), "skills");
     const user = userEvent.setup();
     const skill = row(await skillList(), "New skill: Ship");
     await within(skill).findByText("Replaces Cursor’s own version of Ship");
@@ -765,7 +755,7 @@ describe("UX-SKILL-25: one tap answers on the Rules and Skills pages", () => {
       }
       return answer;
     };
-    mount(false, fixture, false, "skills");
+    mount(false, fixture, "skills");
     const skill = row(await skillList(), "New skill: Ship");
     expect(await within(skill).findByText("Use in all tools is off: Wenlan can’t write to Cursor’s skills folder.")).toBeInTheDocument();
     expect(within(skill).queryByText(/Couldn’t check/)).toBeNull();
@@ -783,7 +773,7 @@ describe("UX-SKILL-25: one tap answers on the Rules and Skills pages", () => {
       }
       return answer;
     };
-    mount(false, fixture, false, "skills");
+    mount(false, fixture, "skills");
     const skill = row(await skillList(), "New skill: Ship");
     expect(await within(skill).findByText("Use in all tools is off: Cursor keeps its own, different Ship. Keep this one where it is, or leave it out.")).toBeInTheDocument();
     expect(within(skill).getByRole("button", { name: "Claude Code only" })).toBeEnabled();
@@ -798,7 +788,7 @@ describe("UX-SKILL-25: one tap answers on the Rules and Skills pages", () => {
       }
       return owner(command, args, clear);
     };
-    mount(false, fixture, false, "skills");
+    mount(false, fixture, "skills");
     const user = userEvent.setup();
     const skill = row(await skillList(), "New skill: Ship");
     await within(skill).findByText("Replaces Cursor’s own version of Ship");
@@ -812,7 +802,7 @@ describe("UX-SKILL-25: one tap answers on the Rules and Skills pages", () => {
   });
 
   it("UX-SKILL-16: answering another row checks again what Use in all tools changes", async () => {
-    mount(false, createOwnerRulesFixture(), false, "skills");
+    mount(false, createOwnerRulesFixture(), "skills");
     const user = userEvent.setup();
     const list = await skillList();
     const skill = row(list, "New skill: Ship");
@@ -1128,7 +1118,7 @@ describe("UX-SKILL-19, UX-SKILL-25: loading and answered rows", () => {
       if (command === "rules_setup_skill_review" && request?.action === "accept") saved = true;
       return answer;
     };
-    mount(false, fixture, false, "skills");
+    mount(false, fixture, "skills");
     const user = userEvent.setup();
     const list = await skillList();
     const skill = row(list, "New skill: Ship");

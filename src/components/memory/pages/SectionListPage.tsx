@@ -129,7 +129,7 @@ export function SectionListPage({
   // The rules every tool gets live in the shared store, not in pages, so the
   // Rules page shows them too; otherwise it reads "no rules" while every tool has some.
   // Stored rules stay visible after a restore turns delivery off: the store
-  // still holds them, and the sidebar counts them.
+  // still holds them.
   // Unreadable saved rules already say so above; the store has nothing to list.
   const showStore = section === "rules" && rulesStoreReadable(rulesSetup);
   const overview = useRulesOverview(showStore);
@@ -387,8 +387,7 @@ export function SectionListPage({
   } : undefined;
   // Each name once, as `wenlan skills list` and an AI tool's list count them.
   const skillCount = ownSkills && heldSkills.isSuccess && sections.loaded ? heldRows.length + localLeft.length : null;
-  // Skills · 37: the count the sidebar shows, once it is known.
-  // Rules count the same way as the sidebar and the chips: every rule once (rulesTotal).
+  // The Rules header and chips count each rule once.
   const ruleCount = section === "rules" && sections.settled && (!showStore || overview.data !== undefined)
     ? rulesTotal(showStore ? overviewData : undefined, sections.bySection.rules) : null;
   const headerCount = skillCount || ruleCount;
