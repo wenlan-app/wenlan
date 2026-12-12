@@ -23,6 +23,9 @@
 #                  --sha (the build that was checked; default: this checkout's HEAD),
 #                  which the daily alarm (.github/workflows/product-check.yml)
 #                  looks for
+#   --web-from DIR a checkout whose node_modules holds Playwright: each
+#                  setup's web screens (served by its own daemon from --bin) are
+#                  then walked. Without it, the web_* journeys are unchecked
 #
 # Every setup this makes is a scratch copy with its own port, data root and
 # fake home, and is removed at the end, but only when its IN-USE file still
@@ -36,7 +39,7 @@
 set -euo pipefail
 
 REPO="$(cd "$(dirname "$0")/.." && pwd -P)"
-FRESH=0; YOURS=0; BIN=""; OUT=""; EMBED=""; PUBLISH=0; SHA=""
+FRESH=0; YOURS=0; BIN=""; OUT=""; EMBED=""; PUBLISH=0; SHA=""; WEB_FROM=""
 while (($#)); do
   case "$1" in
     --fresh) FRESH=1; shift ;;
@@ -46,7 +49,8 @@ while (($#)); do
     --embed-cache) EMBED="$2"; shift 2 ;;
     --publish) PUBLISH=1; shift ;;
     --sha) SHA="$2"; shift 2 ;;
-    -h|--help) sed -n '4,30p' "$0"; exit 0 ;;
+    --web-from) WEB_FROM="$2"; shift 2 ;;
+    -h|--help) sed -n '4,35p' "$0"; exit 0 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done
@@ -104,7 +108,11 @@ check_setup() (
     ( source "$dir/scratch.env" && cd "$HOME" && "$BIN/wenlan" setup --basic --yes --format table ) >>"$LOGF" 2>&1 \
       || { log "fresh: wenlan setup failed; see $LOGF"; return 1; }
   fi
-  python3 "$REPO/scripts/product_check.py" run --env "$dir/scratch.env" --setup "$name" --out "$OUT" 2>&1 | tee -a "$LOGF" >&2
+  local web=()
+  # The web walk uses Playwright from a checkout's node_modules, on the setup's
+  # own daemon, which serves the built web screens.
+  [[ -n $WEB_FROM ]] && web=(--web-from "$WEB_FROM")
+  python3 "$REPO/scripts/product_check.py" run --env "$dir/scratch.env" --setup "$name" --out "$OUT" ${web[@]+"${web[@]}"} 2>&1 | tee -a "$LOGF" >&2
 )
 
 if ((FRESH)); then

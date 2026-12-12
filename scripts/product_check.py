@@ -495,10 +495,128 @@ def skill_two_names(s):
     return TRUE, "The same skill under two names is shown as one card.", proof
 
 
+def scratch_browser_url(s):
+    """The setup's own web build, opened the way `wenlan open` opens it for the
+    person: a one-time pass from this scratch daemon, asked for with the copy's
+    own person key. Only for a daemon on this computer whose data is inside the
+    copy, never the real one (port 7878 or data outside the copy)."""
+    import urllib.request
+    host = s.env.get("WENLAN_HOST", "")
+    data = os.path.realpath(s.env.get("WENLAN_DATA_DIR", ""))
+    m = re.match(r"^http://(127\.0\.0\.1|localhost):(\d+)/?$", host)
+    if not m or m.group(2) == "7878":
+        raise RuntimeError("not a scratch daemon on this computer: %s" % host)
+    if not data.startswith(s.root + os.sep):
+        raise RuntimeError("the daemon's data is not inside the copy")
+    key = open(os.path.join(data, "person.key")).read().strip()
+    req = urllib.request.Request(host.rstrip("/") + "/api/person/browser-pass", data=b"{}", method="POST",
+                                 headers={"content-type": "application/json", "x-wenlan-caller": "person",
+                                          "x-wenlan-person-key": key})
+    with urllib.request.urlopen(req, timeout=10) as r:
+        pass_ = json.load(r)["pass"]
+    return "%s/?pass=%s" % (host.rstrip("/"), pass_)
+
+
+def web_walk(s):
+    """Walks the web screens once (scripts/product_check_web.cjs) and keeps what it saw."""
+    if hasattr(s, "web_seen"):
+        return s.web_seen
+    if not getattr(s, "web_from", None):
+        s.web_seen = {"error": "no checkout with Playwright was given (--web-from)"}
+        return s.web_seen
+    stamp = int(time.time())
+    titles = ["%s page %d %d" % (PROBE, i, stamp) for i in range(1, 7)]
+    script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "product_check_web.cjs")
+    try:
+        for t in titles:
+            s.cli_json("tool", "call", "write_page", "--json", json.dumps({"title": t, "content": "A probe page."}))
+        env = dict(s.env, PRODUCT_CHECK_URL=scratch_browser_url(s))  # not on the command line
+        # HOME is the copy's fake home here; Playwright's browsers sit under the real one.
+        if "PLAYWRIGHT_BROWSERS_PATH" not in env:
+            real = os.path.expanduser("~")
+            mac = os.path.join(real, "Library", "Caches", "ms-playwright")
+            env["PLAYWRIGHT_BROWSERS_PATH"] = mac if os.path.isdir(mac) else os.path.join(real, ".cache", "ms-playwright")
+        out = subprocess.run(["node", script, "--pages", "\n".join(titles)]
+                             + (["--shots", s.web_shots] if getattr(s, "web_shots", None) else []),
+                             cwd=s.web_from, env=env,
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=1800)
+        s.web_seen = json.loads(out.stdout.strip().splitlines()[-1]) if out.stdout.strip() else \
+            {"error": "the web walk printed nothing: %s" % out.stderr.strip()[-200:]}
+    except (OSError, ValueError, KeyError, RuntimeError, subprocess.TimeoutExpired) as e:
+        s.web_seen = {"error": "the web walk failed: %s" % str(e)[:200]}
+    return s.web_seen
+
+
+def web_screens(s):
+    """The screens the walk opened, or (None, why, proof) when it can't be judged."""
+    seen = web_walk(s)
+    all_screens = seen.get("screens") or []
+    screens = [x for x in all_screens if "error" not in x]
+    failed = ["could not open %s: %s" % (x["name"], x["error"]) for x in all_screens if "error" in x]
+    if seen.get("error") or not screens:
+        return None, "Web screens not tried: %s." % (seen.get("error") or "no screen opened"), failed
+    proof = ["walked: " + ", ".join(x["name"] for x in screens)] + failed
+    skills = seen.get("skills") or {}
+    if skills.get("error") or (skills.get("held") and not skills.get("walked")):
+        return None, "Web screens only partly tried: no skill's own screen could be opened.", proof
+    held, walked = skills.get("held"), skills.get("walked") or 0
+    if held is None:
+        proof.append("the Skills count was not shown, so it is not known whether every skill was walked")
+    elif walked < held:
+        proof.append("walked %d of %d skills' own screens" % (walked, held))
+    # Some screens not tried: the result can't be "true".
+    s.web_partial = bool(failed) or held is None or walked < held
+    return screens, None, proof
+
+
+def web_result(s, ok_text, proof):
+    if getattr(s, "web_partial", False):
+        return PARTLY, ok_text + " But not every screen could be opened, so this is not the whole app.", proof
+    return TRUE, ok_text, proof
+
+
+def web_back_once(s):
+    screens, why, proof = web_screens(s)
+    if screens is None:
+        return UNCHECKED, why, proof
+    two = [x["name"] for x in screens if x["backs"] > 1]
+    proof += ["  %s: %d back controls" % (x["name"], x["backs"]) for x in screens if x["backs"] > 1]
+    if two:
+        return NOT_YET, "%d screen(s) show more than one way back: %s." % (len(two), ", ".join(two[:5])), proof
+    return web_result(s, "Every screen walked has one way back.", proof)
+
+
+def web_shown_once(s):
+    screens, why, proof = web_screens(s)
+    if screens is None:
+        return UNCHECKED, why, proof
+    twice = [(x["name"], r.splitlines()[0]) for x in screens for r in x.get("repeated") or []]
+    proof += ["  %s: \"%s\" shown twice" % t for t in twice[:8]]
+    if twice:
+        return NOT_YET, "%d label(s) are shown twice on one screen, e.g. \"%s\" on %s." % (
+            len(twice), twice[0][1], twice[0][0]), proof
+    return web_result(s, "No screen walked shows the same heading or label twice.", proof)
+
+
+def web_recent_all(s):
+    seen = web_walk(s)
+    recent = seen.get("recent")
+    if seen.get("error") or not recent or recent.get("error"):
+        return UNCHECKED, "Recent not tried: %s." % (seen.get("error") or (recent or {}).get("error")
+                                                      or "no probe pages were opened"), []
+    if not recent.get("found"):
+        return UNCHECKED, "No Recent list was found in the sidebar after opening pages.", []
+    proof = ["opened %d probe pages; Recent shows %d of them" % (recent["opened"], recent["shown"])]
+    if recent["shown"] < recent["opened"]:
+        return NOT_YET, "Recent shows %d of the %d pages just opened." % (recent["shown"], recent["opened"]), proof
+    return TRUE, "Recent shows every page just opened.", proof
+
+
 JOURNEYS = {
     "every_tool": every_tool, "asks": asks, "who_set_it": who_set_it, "keys": keys,
     "add_rule": add_rule, "edit_rule": edit_rule, "add_skill": add_skill, "differ_skill": differ_skill,
     "one_card_per_skill": one_card_per_skill, "skill_two_names": skill_two_names,
+    "web_back_once": web_back_once, "web_shown_once": web_shown_once, "web_recent_all": web_recent_all,
 }
 # Read-only looks first, then the steps that change the setup.
 def links_outside(home, root):
@@ -560,11 +678,13 @@ def contain(args):
 
 # The skill-card journeys run after asks: the cards they make on purpose are not questions the journeys raised.
 RUN_ORDER = ["every_tool", "keys", "add_rule", "edit_rule", "add_skill", "differ_skill", "asks", "who_set_it",
-             "one_card_per_skill", "skill_two_names"]
+             "one_card_per_skill", "skill_two_names", "web_back_once", "web_shown_once", "web_recent_all"]
 
 
 def run(args):
     s = Setup(args.env)
+    s.web_from = args.web_from
+    s.web_shots = os.path.join(args.out, "%s-screens" % args.setup) if args.web_from else None
     results = {}
     outside = links_outside(s.root, s.root)
     for name in RUN_ORDER:
@@ -661,6 +781,8 @@ def page(args):
             got = [r["journeys"].get(c["check"], {}).get("status") for r in runs]
             if NOT_YET in got or PARTLY in got:
                 md.append("- Still happens: %s (%s)" % (c["catch"], c["date"]))
+            elif not got or all(x in (None, UNCHECKED) for x in got):
+                md.append("- Not tried tonight: %s (%s)" % (c["catch"], c["date"]))
     for c in unmapped:
         md.append("- No check yet: %s (%s)%s" % (c["catch"], c["date"], ". " + c["why"] if c.get("why") else ""))
     md.append("")
@@ -680,6 +802,7 @@ def main(argv=None):
     r.add_argument("--env", required=True)
     r.add_argument("--setup", required=True, help="a name for this setup, e.g. fresh or your-setup")
     r.add_argument("--out", required=True)
+    r.add_argument("--web-from", help="a checkout whose node_modules holds Playwright, for the web_* journeys")
     p = sub.add_parser("page")
     p.add_argument("--out", required=True)
     p.add_argument("--catches")
