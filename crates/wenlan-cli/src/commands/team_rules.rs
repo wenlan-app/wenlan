@@ -832,6 +832,9 @@ struct LockPage {
     team_arg: Option<String>,
     /// What goes to the daemon as `team`: `None` for the hosted team.
     send_team: Option<String>,
+    /// Whether this computer hosts the team: only there is a lock the
+    /// team's list holds twice repaired.
+    hosted: bool,
     /// The page's own name (`everyone` or the project), as the team spells
     /// it: what goes to the daemon and into the Undo line.
     space: String,
@@ -889,6 +892,7 @@ async fn lock_page(client: &WenlanClient, target: &LockTarget, locking: bool) ->
                 },
                 team_arg: target.team.clone(),
                 send_team: target.team.clone(),
+                hosted: true,
                 space: scope.space.clone(),
                 markdown: scope.markdown.clone(),
                 head: scope.head.clone(),
@@ -1023,6 +1027,7 @@ fn received_lock_page(
             .clone()
             .or_else(|| several.then(|| one_line(by_name.unwrap_or(&team.url)))),
         send_team: Some(target.team.clone().unwrap_or_else(|| team.url.clone())),
+        hosted: false,
         space: page_name(scope),
         markdown: scope.markdown.clone(),
         head: scope.revision.clone(),
@@ -1105,6 +1110,13 @@ fn before_the_yes(
     let rule = one_line(&target.heading);
     let place = where_on_team(&page.space);
     let copies = copies_seen(page, &target.heading);
+    // A doubled lock is repaired only on the computer that hosts the team.
+    ensure!(
+        page.hosted || copies.len() < 2,
+        "The team's list of locks holds \"{rule}\" more than once, so nothing changed. Only the computer that hosts {} can repair it; there, run: {}",
+        page.team,
+        lock_command(&target.heading, &page.space, None, None)
+    );
     let mut shown = format!("Team: {}\n", page.team);
     let now = |shown: &mut String| {
         for lock in &copies {
@@ -1302,7 +1314,13 @@ fn describe_lock_answer(
     // say that reason gets no Undo line rather than a wrong one.
     // Taking every copy of a doubled lock off is a repair: no one command
     // puts the copies back, so it has no Undo line either.
-    let repaired = !answer.locked && copies_seen(page, &target.heading).len() > 1;
+    // A lock that did not hold is not put back by one command either.
+    let repaired = !answer.locked
+        && (copies_seen(page, &target.heading).len() > 1
+            || page
+                .inactive
+                .iter()
+                .any(|lock| lock.heading == target.heading));
     if !answer.unchanged && !repaired && (answer.locked || answer.was.is_some()) {
         let undo = lock_command(
             &target.heading,
@@ -1323,27 +1341,42 @@ fn describe_shared(shared: &wenlan_types::team::TeamRulesShared) -> String {
         out.push_str(team_lock::LOCKS_UNREADABLE);
         out.push('\n');
     }
+    let mut any_locked = false;
     for scope in &shared.scopes {
         out.push_str(&format!(
             "\n{}\n{}\n",
             one_line(&scope.space),
             printable(&scope.markdown)
         ));
-        out.push_str(&lock_lines(&scope.locked, ""));
-        for lock in &scope.inactive {
+        // A heading with a copy that does not hold is said once, inactive.
+        let holding: Vec<TeamRuleLock> = scope
+            .locked
+            .iter()
+            .filter(|lock| !scope.inactive.iter().any(|off| off.heading == lock.heading))
+            .cloned()
+            .collect();
+        any_locked |= !holding.is_empty();
+        let mut said = std::collections::BTreeSet::new();
+        out.push_str(&lock_lines(&holding, ""));
+        for lock in scope
+            .inactive
+            .iter()
+            .filter(|lock| said.insert(&lock.heading))
+        {
             out.push_str(&format!(
                 "\"{}\": {LOCK_INACTIVE}\n",
                 one_line(&lock.heading)
             ));
         }
     }
-    if shared
-        .scopes
-        .iter()
-        .any(|scope| !scope.locked.is_empty() || !scope.inactive.is_empty())
-    {
+    if any_locked {
         out.push_str(&format!(
             "\nLocked rules stay on for every teammate and win over their own rules. Unlock one with: {}\n",
+            lock_command("HEADING", "NAME", None, None)
+        ));
+    } else if shared.scopes.iter().any(|scope| !scope.inactive.is_empty()) {
+        out.push_str(&format!(
+            "\nUnlock one with: {}\n",
             lock_command("HEADING", "NAME", None, None)
         ));
     }
@@ -1371,9 +1404,10 @@ fn by_and_on(lock: &TeamRuleLock) -> String {
         .as_deref()
         .map(|by| format!(" by {}", one_line(by)))
         .unwrap_or_default();
-    let on = lock
-        .at
-        .get(..10)
+    // A time that does not read as a date is left out.
+    let on = chrono::DateTime::parse_from_rfc3339(&lock.at)
+        .ok()
+        .and_then(|_| lock.at.get(..10))
         .map(|day| format!(" on {day}"))
         .unwrap_or_default();
     format!("{by}{on}")
@@ -2955,6 +2989,7 @@ mod share_command_tests {
             team: "Acme".into(),
             team_arg: team_arg.map(Into::into),
             send_team: None,
+            hosted: true,
             space: space.into(),
             markdown: "## Never push to main\n- Open a pull request.\n".into(),
             head: Some("abc".into()),
@@ -3128,6 +3163,27 @@ mod share_command_tests {
             said.starts_with("Unlocked") && !said.contains("To undo"),
             "{said}"
         );
+        // Away from the team's host the repair is refused before the yes.
+        page.hosted = false;
+        let refused = before_the_yes(&page, &target, None).unwrap_err();
+        assert!(
+            refused.to_string().ends_with(
+                "can repair it; there, run: wenlan team rules unlock \"Never push to main\" --space everyone"
+            ),
+            "{refused}"
+        );
+        // One lock that does not hold, taken off: no Undo line; a time
+        // that is not a date is not printed.
+        page.hosted = true;
+        page.locked.clear();
+        page.inactive = vec![lock("safety", "<b>not a time</b>")];
+        let said = describe_lock_answer(&repaired, &page, &target);
+        assert!(!said.contains("To undo"), "{said}");
+        let (shown, _) = before_the_yes(&page, &target, None).unwrap();
+        assert!(
+            shown.contains("set for safety by Second admin: Lock inactive"),
+            "{shown}"
+        );
     }
 
     /// UX-RULE-SHARE-8: with several teams and none named, a lock goes to
@@ -3288,6 +3344,12 @@ mod share_command_tests {
         );
         assert!(!said.contains("Locked for"), "{said}");
         assert!(said.contains("Unlock one with"), "{said}");
+        assert!(!said.contains("Locked rules stay on"), "{said}");
+        // A heading held twice, one copy not holding, is said once.
+        unclear.scopes[0].locked = unclear.scopes[0].inactive.clone();
+        let said = describe_shared(&unclear);
+        assert!(!said.contains("Locked"), "{said}");
+        assert_eq!(said.matches("Lock inactive").count(), 1, "{said}");
         let mut damaged = shared;
         damaged.locks_unreadable = true;
         for scope in &mut damaged.scopes {
