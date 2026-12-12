@@ -16,7 +16,10 @@ import zlib
 from pathlib import Path, PurePosixPath
 
 
-MAX_ARCHIVE_BYTES = 512 * 1024 * 1024
+# The release bundle holds four targets' archives; each target gets a quarter.
+# 0.23.3's macOS archives came to 133,519,984 bytes, 0.7 MB under the old
+# 512 MiB / 4 share, so the bundle cap moves up to the total cap.
+MAX_ARCHIVE_BYTES = 768 * 1024 * 1024
 # wenlan-server.exe was 267,249,664 bytes in 0.23.2 (1.2 MB under the old
 # 256 MiB cap) and outgrew it in the 0.23.3 Windows release preflight.
 MAX_ENTRY_BYTES = 384 * 1024 * 1024
