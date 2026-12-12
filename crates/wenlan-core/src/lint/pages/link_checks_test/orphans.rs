@@ -7,10 +7,6 @@ async fn missing_same_scope_target_occurrence_is_inventory_not_a_finding() {
     insert_page(&conn, "page-source", Some("workspace-a"), "active").await;
     insert_page(&conn, "page-other-scope", Some("workspace-b"), "active").await;
     set_page_title(&conn, "page-other-scope", "topic").await;
-    // A same-named entity is not an eligible target for a page link.
-    db.create_entity("topic", "concept", Some("workspace-a"))
-        .await
-        .unwrap();
     insert_orphan(&conn, "page-source", "topic").await;
 
     let result = global_orphan_result(&db).await;
@@ -47,6 +43,10 @@ async fn missing_target_occurrence_does_not_add_evidence_to_an_actionable_findin
     insert_page(&conn, "page-unbound-source", Some("workspace-a"), "active").await;
     insert_page(&conn, "page-target", Some("workspace-a"), "active").await;
     set_page_title(&conn, "page-target", "unique").await;
+    // The label has an entity, but there is no page target anywhere.
+    db.create_entity("missing", "concept", Some("workspace-a"))
+        .await
+        .unwrap();
     insert_orphan(&conn, "page-missing-source", "missing").await;
     insert_orphan(&conn, "page-unbound-source", "unique").await;
 

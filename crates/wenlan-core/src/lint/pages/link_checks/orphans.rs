@@ -6,6 +6,8 @@ use wenlan_types::lint::{
 };
 
 pub(super) async fn load(context: &LintContext<'_, '_>) -> Result<Assessment, ()> {
+    // Report only same-Space candidates, matching the repair planner and
+    // its writer. Interactive wikilinks can also look beyond that boundary.
     let (where_sql, params) = scoped_active_source_filter(context.scope().filter());
     let sql = format!(
         "SELECT pl.source_page_id, pl.label_key, COUNT(target.id) \
