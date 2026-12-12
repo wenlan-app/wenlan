@@ -1137,6 +1137,9 @@ async fn finish_space_rules(
                 ))
             });
         }
+    }
+    // The project and shared layers follow sync as it is now, as before.
+    if wenlan_core::rulesync_personal::enabled() {
         crate::repo_wiki_routes::include_reviewed_project_rules(db, space, &mut response.lines)
             .await?;
         let name = space.name.clone();
