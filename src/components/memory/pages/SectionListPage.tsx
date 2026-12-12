@@ -388,7 +388,8 @@ export function SectionListPage({
   // The Rules header and chips count each rule once.
   const ruleCount = section === "rules" && sections.settled && (!showStore || overview.data !== undefined)
     ? rulesTotal(showStore ? overviewData : undefined, sections.bySection.rules) : null;
-  const title = folderName ?? (ruleCount ? t("sections.titleCount", { title: sectionTitle, count: ruleCount }) : sectionTitle);
+  // The total shows once: on the "All" chip when the store's chips are there, else in the header.
+  const title = folderName ?? (ruleCount && !showStore ? t("sections.titleCount", { title: sectionTitle, count: ruleCount }) : sectionTitle);
   // A joined team's pages live on its server: Docs lists them on its side.
   const joinedSide = useShownJoinedSide();
   const teamDocs = section === "docs" && folder === null && joinedSide !== null;

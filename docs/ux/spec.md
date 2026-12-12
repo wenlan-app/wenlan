@@ -4533,7 +4533,8 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   原文：「Yes on a schedule, so it improves weekly, updating rules/skills/and all that」「weekly retro yes」（2026-12-09 01:31Z/01:46Z）；「some AI lessons are useful though」「Should be based on evidence not guess」（2026-12-09 05:24Z）。此段英文字句待 Qi-Xuan 確認。
 
 - **UX-SKILL-55** `shipped` The Rules page asks little and reads plainly. Every
-  count on it counts rules, once each: the header "Rules · N", each
+  count on it counts rules, once each: the total on the "All · N" chip (the
+  header reads "Rules · N" only when there are no chips), each
   filter chip (the chips after All add up to All) and each tile's "N rules" are
   the same number, from one count of the shared rules, each tool's own rules, the
   read-when-needed rules and each rules page's own rules (a Space's page lists its

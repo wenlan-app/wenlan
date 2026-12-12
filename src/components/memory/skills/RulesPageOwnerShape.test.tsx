@@ -579,7 +579,8 @@ describe("UX-SKILL-19, UX-SKILL-25: the Rules page on a real-shape setup", () =>
     // The other page holds one prose rule; the Space pages hold none of their own.
     expect(tileRuleTotal).toBe(55 + 32 + 1);
     expect(within(tiles).getByRole("button", { name: "All · 88" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Rules · 88");
+    // Once: the chip has the total, so the header does not repeat it.
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(/^Rules$/);
   });
 
   it("UX-SKILL-32: with the saved rules unreadable, the Spaces waiting from pages still show as a row", async () => {
