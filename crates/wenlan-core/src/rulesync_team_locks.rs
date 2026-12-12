@@ -515,10 +515,15 @@ fn change(
         .filter(|stored| same(stored))
         .map(|stored| stored.at.as_str())
         .collect();
+    let mut seen: Vec<&str> = seen_copies.iter().map(String::as_str).collect();
+    copies.sort_unstable();
+    seen.sort_unstable();
+    // The copies the person saw are the ones there now, also when only one
+    // is left.
+    if !seen.is_empty() && copies.len() < 2 && seen != copies {
+        return Err(LockError::Refused(LockRefusal::ChangedSince));
+    }
     if copies.len() > 1 {
-        let mut seen: Vec<&str> = seen_copies.iter().map(String::as_str).collect();
-        copies.sort_unstable();
-        seen.sort_unstable();
         if lock.is_some() || !matches!(actor, Actor::Host) || seen.is_empty() {
             return Err(LockError::Refused(LockRefusal::LockedTwice));
         }

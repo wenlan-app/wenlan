@@ -1906,6 +1906,11 @@ pub struct TeamRulesReceivedScope {
     /// once on `markdown` are listed.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub locked: Vec<TeamRuleLock>,
+    /// Locks the team sent that do not hold on `markdown`, listed only for
+    /// the team's owner or an admin, who can still take them off. Members
+    /// receive those groups as ordinary rules.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub inactive: Vec<TeamRuleLock>,
 }
 
 /// Where a team's Rules page applies.

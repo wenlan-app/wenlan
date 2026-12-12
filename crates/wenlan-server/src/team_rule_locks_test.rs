@@ -623,6 +623,18 @@ async fn team_rule_lock_by_the_owner_on_the_host() {
     let again =
         rulesync_team::locks::host_lock(h.settings(), &seen_unlocked(TeamLockReason::Safety))
             .unwrap();
+    // With one copy left, the copies the person saw must still be all of
+    // them: two seen, one there, is refused.
+    let one_left = again.at.clone().unwrap();
+    let refused = rulesync_team::locks::host_unlock(
+        h.settings(),
+        &TeamRuleUnlockRequest {
+            copies: vec![seen_first.clone(), one_left.clone()],
+            ..unlock(one_left)
+        },
+    )
+    .unwrap_err();
+    assert_eq!(refused.to_string(), team_lock::CHANGED_SINCE);
     // A page Markdown reads differently from the rule groups (an underlined
     // heading) would drop its locks at every member: the lock is refused.
     let unclear = format!("{LOCKED_TEXT}\nReviews\n-------\n- Ask a teammate.\n");

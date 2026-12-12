@@ -2081,6 +2081,9 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   and wins over their own rules.", and asks once for a typed yes; `wenlan
   team rules unlock HEADING --space NAME [--team NAME]` says the rule stays a
   team rule and each teammate's own rules win over it again, and asks once.
+  Before the yes a lock shows every line it will cover, up to the next
+  rule's heading, and both name the lock that is there now: why, who set it
+  and when.
   Both are refused without a terminal, and refused to an AI tool with the
   sentence that names the command the person runs; no MCP tool locks or
   unlocks, and the offer tool says a locked rule can be offered a change
@@ -2096,11 +2099,13 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   answers. A heading the team's list of locks holds more than once is
   refused to a lock and to an ordinary unlock; `unlock` on the computer
   that hosts the team shows every copy, asks once, and takes all of them
-  off only while the list still holds exactly those. A lock on a page that
+  off only while the list still holds exactly those, and prints no Undo. A
+  lock on a page that
   no longer reads the same way as Markdown and as rule groups does not
   hold: `wenlan team rules shared` says "Lock inactive. Teammates receive
   this as an ordinary rule. Fix the headings or close the open code
-  block." in place of Locked, and the owner can still unlock it. The web
+  block." in place of Locked, there and before the yes, and the owner or an
+  admin can still unlock it, from another computer too. The web
   Rules page's Lock and Unlock come in a later change. The team's list
   of locks that cannot be read is said so, and nothing is locked or unlocked
   until it can. Each refusal (not the owner or an admin, the rules changed
