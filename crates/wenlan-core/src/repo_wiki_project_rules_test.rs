@@ -577,3 +577,24 @@ fn ux_skill_7_block_only_claude_md_becomes_the_import() {
         .body(&commit, ROOT_AGENTS)
         .contains(&format!("{PROJECT_HEADING}\n")));
 }
+
+/// UX-SKILL-47: the repository's own AGENTS.md is read without Wenlan's
+/// part, and a long one is cut at a line.
+#[test]
+fn ux_skill_47_the_repos_own_agents_md_is_read_without_wenlans_part() {
+    let root = tempfile::tempdir().unwrap();
+    assert_eq!(own_rules_text(root.path()), None, "no file");
+    fs::write(
+        root.path().join(ROOT_AGENTS),
+        format!("# Ours\n\n- Run the tests first.\n\n{AGENTS_START}\n- Wenlan's line\n{AGENTS_END}\n"),
+    )
+    .unwrap();
+    assert_eq!(
+        own_rules_text(root.path()).as_deref(),
+        Some("# Ours\n\n- Run the tests first.")
+    );
+    fs::write(root.path().join(ROOT_AGENTS), "- line\n".repeat(OWN_RULES_SHOWN)).unwrap();
+    let cut = own_rules_text(root.path()).unwrap();
+    assert!(cut.len() < OWN_RULES_SHOWN + 100, "{}", cut.len());
+    assert!(cut.ends_with("is in the repository's AGENTS.md.)"));
+}

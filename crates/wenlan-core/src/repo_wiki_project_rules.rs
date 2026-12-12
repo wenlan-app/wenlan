@@ -726,6 +726,36 @@ fn parts(text: &str) -> Result<Parts<'_>> {
     }
 }
 
+/// The most of a repository's own `AGENTS.md` given to an AI tool: Codex's
+/// own default for project instruction files (`project_doc_max_bytes`).
+const OWN_RULES_SHOWN: usize = 32 * 1024;
+
+/// The repository's own `AGENTS.md` as its people wrote it: everything
+/// outside Wenlan's marked part, cut at a line past [`OWN_RULES_SHOWN`].
+/// `None` when there is no such file, it is a link or not a plain file, it
+/// cannot be read, its markers are broken, or nothing is left. Only reads.
+pub(super) fn own_rules_text(repo_root: &Path) -> Option<String> {
+    let path = repo_root.join(ROOT_AGENTS);
+    let metadata = fs::symlink_metadata(&path).ok()?;
+    if !metadata.is_file() || metadata.len() > MAX_RULE_FILE {
+        return None;
+    }
+    let text = fs::read_to_string(&path).ok()?;
+    let own = parts(&text).ok()?.hand();
+    let own = own.trim();
+    if own.is_empty() {
+        return None;
+    }
+    if own.len() <= OWN_RULES_SHOWN {
+        return Some(own.to_owned());
+    }
+    let cut = own[..OWN_RULES_SHOWN].rfind('\n').unwrap_or(0);
+    Some(format!(
+        "{}\n(The rest of this file is in the repository's AGENTS.md.)",
+        own[..cut].trim_end()
+    ))
+}
+
 fn marker_positions<'a>(text: &'a str, marker: &'a str) -> impl Iterator<Item = usize> + 'a {
     text.split_inclusive('\n')
         .scan(0, |offset, line| {

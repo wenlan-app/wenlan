@@ -1043,6 +1043,7 @@ async fn read_personal_rules_for_space(
         space_name: space.name.clone(),
         rules_page_id,
         saved_rules_page_ids: Vec::new(),
+        repo_rules: None,
         lines,
     })
 }
@@ -1252,11 +1253,20 @@ pub async fn handle_read_rules(
             space_name: String::new(),
             rules_page_id: None,
             saved_rules_page_ids: saved_pages,
+            repo_rules: None,
             lines: projected.unwrap_or_else(|| general.into_iter().map(|(_, line)| line).collect()),
         }));
     }
     let space = resolved_space(&db, &headers, query.space.as_deref()).await?;
     let mut response = read_rules_for_space(&db, &own, &space).await?;
+    // The repository's own AGENTS.md is this project's own layer: read here,
+    // never copied (UX-SKILL-47).
+    let space_name = space.name.clone();
+    response.repo_rules =
+        tokio::task::spawn_blocking(move || wenlan_core::repo_wiki::repo_own_rules(&space_name))
+            .await
+            .ok()
+            .flatten();
     if let Some(projected) = projected {
         response.lines.retain(|line| !line.general);
         let known: HashSet<_> = response
