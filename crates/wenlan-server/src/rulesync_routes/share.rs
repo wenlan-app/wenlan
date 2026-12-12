@@ -4300,6 +4300,24 @@ mod tests {
     }
 
     #[test]
+    fn rulesync_share_explains_how_to_match_a_renamed_env_var_for_codex() {
+        let f = unmanaged_fixture();
+        write(
+            &f,
+            &[(
+                ".claude.json",
+                r#"{"mcpServers":{"renamed":{"command":"server","env":{"API_KEY":"${OTHER_NAME}"}}}}"#,
+            )],
+        );
+        let plan = f.setup.preview_share_using(fixture_skill_renderer).unwrap();
+        assert_eq!(plan.stays.len(), 1, "{plan:?}");
+        assert_eq!(
+            plan.stays[0].reason,
+            "Codex can pass an environment variable only under its own name. Set API_KEY to the same value as OTHER_NAME in your environment, then use API_KEY=${API_KEY}."
+        );
+    }
+
+    #[test]
     fn ux_skill_26_rulesync_share_adopts_unmanaged_mcp_before_projecting() {
         const SOURCE: &str = "[mcp_servers.context7]\ncommand = 'npx'\nargs = ['-y', '@upstash/context7-mcp']\n\n[mcp_servers.wenlan]\ncommand = 'wenlan-mcp'\nargs = ['--agent-name', 'codex']\n";
         const CLAUDE_PROJECT: &str = "{\"mcpServers\":{},\"projects\":{\"/fixture\":{\"mcpServers\":{\"project-only\":{\"command\":\"project-only-server\"}}}}}\n";

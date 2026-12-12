@@ -11,8 +11,8 @@ use serde::{Deserialize, Serialize};
 use wenlan_core::rulesync_personal::personal_target;
 use wenlan_core::rulesync_personal::{check_delivery_paths, fingerprint, DeliveryWorktrees};
 use wenlan_core::rulesync_settings::personal::{
-    enrolled, equivalent, project, project_update, reviewable, Adoption, Catalog, Document, Entry,
-    Feature, Key, Location, ReceiptLayoutError, RecordedEntry, Refusal,
+    codex_env_fix, enrolled, equivalent, project, project_update, reviewable, Adoption, Catalog,
+    Document, Entry, Feature, Key, Location, ReceiptLayoutError, RecordedEntry, Refusal,
 };
 use wenlan_types::rulesync::{
     KeptInPlace, PullbackAction, PullbackCard, PullbackDecision, PullbackKind,
@@ -989,6 +989,16 @@ impl Setup {
                             }
                         }
                         None => {
+                            if to.tool == "codexcli" && feature == Feature::Mcp {
+                                if let Some(fix) = codex_env_fix(location.tool, current) {
+                                    shares.stays.push((
+                                        location.tool,
+                                        item.clone(),
+                                        format!("Codex can pass an environment variable only under its own name. {fix}"),
+                                    ));
+                                    continue;
+                                }
+                            }
                             unrepresentable.insert(tool_name(to.tool));
                         }
                     }
