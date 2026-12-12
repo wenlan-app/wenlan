@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // What Wenlan did to the person's rules by itself (UX-SKILL-51, UX-SKILL-52):
 // one quiet line above the Rules list with Undo. It is not a row and is never
-// counted with what needs the person. It goes after Undo, or 7 days after the
-// change (the daemon stops listing it).
-import { useState } from "react";
+// counted with what needs the person. Everything Wenlan stopped sending is one
+// line with one Undo. It is told once: a line already shown in this browser
+// is not shown again on the next visit. A tile's "not sent to your tools"
+// brings it back with its Undo; `wenlan rules review` and the AI tools'
+// `read_personal_rules` keep the Undo too, for 7 days.
+import { useEffect, useMemo, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { daemonErrorMessage, undoRulesApplied, type AppliedChangeLine } from "../../../lib/tauri";
@@ -18,21 +21,86 @@ function appliedKey(line: AppliedChangeLine) {
   return line.kind === "added" ? "rulesSetup.need.appliedAdded" as const : "rulesSetup.need.appliedTakenOut" as const;
 }
 
+const SEEN_KEY = "wenlan-rules-applied-seen";
+
+function seenBefore(): ReadonlySet<string> {
+  try {
+    return new Set(JSON.parse(localStorage.getItem(SEEN_KEY) ?? "[]") as string[]);
+  } catch {
+    return new Set();
+  }
+}
+
+function rememberSeen(ids: readonly string[]) {
+  try {
+    const all = new Set([...seenBefore(), ...ids]);
+    localStorage.setItem(SEEN_KEY, JSON.stringify([...all].slice(-200)));
+  } catch {
+    // A browser that keeps nothing shows the line again; nothing is lost.
+  }
+}
+
+const AGAIN_EVENT = "wenlan:rules-applied-again";
+
+/** Show the told-once line again, with its Undo (a tile's "not sent" tag). */
+export function showRulesAppliedAgain() {
+  try {
+    localStorage.removeItem(SEEN_KEY);
+  } catch {
+    // Nothing kept, nothing to clear.
+  }
+  window.dispatchEvent(new Event(AGAIN_EVENT));
+}
+
+/** One line for everything Wenlan stopped sending, with every change's id. */
+type ShownLine = AppliedChangeLine & { readonly ids: readonly string[] };
+
+function oneLinePerKind(lines: readonly AppliedChangeLine[]): ShownLine[] {
+  const takenOut = lines.filter((line) => line.kind === "taken_out" && !line.waiting && (line.from ?? "pages") === "pages");
+  const rest: ShownLine[] = lines.filter((line) => !takenOut.includes(line)).map((line) => ({ ...line, ids: [line.id] }));
+  if (!takenOut.length) return rest;
+  const merged: ShownLine = {
+    ...takenOut[0],
+    id: takenOut.map((line) => line.id).join("+"),
+    ids: takenOut.map((line) => line.id),
+    count: takenOut.reduce((sum, line) => sum + line.count, 0),
+    texts: takenOut.flatMap((line) => line.texts ?? []),
+  };
+  return [merged, ...rest];
+}
+
 export function RulesAppliedLine({ lines, onUndone }: { readonly lines: readonly AppliedChangeLine[]; readonly onUndone?: () => void }) {
   const { t } = useTranslation();
   const client = useQueryClient();
   const [busy, setBusy] = useState<string | null>(null);
   const [seen, setSeen] = useState<ReadonlySet<string>>(new Set());
   const [note, setNote] = useState<{ failed: boolean; message: string } | null>(null);
-  if (!lines.length && !note) return null;
+  // What this browser had already shown when the page opened stays hidden;
+  // what is new shows for this visit and is remembered for the next.
+  const [shownBefore, setShownBefore] = useState(seenBefore);
+  useEffect(() => {
+    const again = () => setShownBefore(new Set());
+    window.addEventListener(AGAIN_EVENT, again);
+    return () => window.removeEventListener(AGAIN_EVENT, again);
+  }, []);
+  const shown = useMemo(() => oneLinePerKind(lines.filter((line) => line.waiting || !shownBefore.has(line.id))), [lines, shownBefore]);
+  useEffect(() => {
+    const fresh = shown.flatMap((line) => line.waiting ? [] : line.ids);
+    if (fresh.length) rememberSeen(fresh);
+  }, [shown]);
+  if (!shown.length && !note) return null;
 
-  async function undo(line: AppliedChangeLine) {
+  async function undo(line: ShownLine) {
     if (busy) return;
     setBusy(line.id);
     setNote(null);
     try {
-      const done = await undoRulesApplied(line.id);
-      const kept = done.kept ?? 0;
+      let done = { count: 0, kept: 0 };
+      for (const id of line.ids) {
+        const one = await undoRulesApplied(id);
+        done = { count: done.count + one.count, kept: done.kept + (one.kept ?? 0) };
+      }
+      const kept = done.kept;
       // Say only what happened: nothing was taken out when every line stayed.
       // A change that still waited wrote nothing: say only that it will not be sent.
       const parts = line.waiting ? [t(line.kind === "added" ? "rulesSetup.need.appliedUndoneWaiting" : "rulesSetup.need.appliedUndoneWaitingTakeOut", { count: done.count })] : [
@@ -52,7 +120,7 @@ export function RulesAppliedLine({ lines, onUndone }: { readonly lines: readonly
   }
 
   return <div className="rules-applied" data-testid="rules-applied">
-    {lines.map((line) => <div key={line.id}>
+    {shown.map((line) => <div key={line.id}>
       <p className="find-skills-muted rules-applied-line">
         <span>{t(appliedKey(line), { count: line.count })}</span>
         {!line.waiting && !!line.texts?.length && <>

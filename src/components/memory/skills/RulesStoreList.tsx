@@ -11,6 +11,7 @@ import { useExampleWikiActive } from "../../../lib/exampleWiki/mode";
 import { useScope } from "../team/scope";
 import { targetAgentId, targetDisplayName, toolDisplayName } from "./RulesToolsHeader";
 import { toolList } from "./rulesSetupText";
+import { showRulesAppliedAgain } from "./RulesAppliedLine";
 import { howIWorkSpaceName, isHowIWorkPage, parseHowIWorkLines } from "./howIWorkModel";
 import { BUSY_RETRY, RULES_OVERVIEW_QUERY_KEY, readHealth } from "./useRulesSetup";
 import { ALL_PLACES, inPlace, reachOf, ToolFilterChips, type WhereFilter } from "./ToolFilterChips";
@@ -1031,8 +1032,11 @@ function FragmentTile({ entry, title, preview, open, openPage, openMenu }: {
         <span className="rules-tile-heading"><span className="skills-tile-title">{title}</span>
           {entry.rules !== undefined && entry.rules > 0 && <span className="rules-tile-count">{t("rulesSetup.store.count", { count: entry.rules })}</span>}</span>
         {preview && <span className="skills-tile-description">{preview}</span>}
-        <span className="skills-tile-tags">{entry.where !== undefined && <WhereChip where={entry.where} />}<RuleTileTag entry={entry} />{entry.notSent && <span className="skills-tile-tag" data-testid="rule-not-sent">{t("rulesSetup.store.notSent")}</span>}{!entry.notSent && !!entry.notSentCount && <span className="skills-tile-tag" data-testid="rule-not-sent-some">{t("rulesSetup.store.notSentSome", { count: entry.notSentCount })}</span>}</span>
+        <span className="skills-tile-tags">{entry.where !== undefined && <WhereChip where={entry.where} />}<RuleTileTag entry={entry} /></span>
       </button>
+      {/* What Wenlan stopped sending: brings back the told-once line with its Undo. */}
+      {(entry.notSent || !!entry.notSentCount) && <button type="button" className="skills-tile-state" data-testid={entry.notSent ? "rule-not-sent" : "rule-not-sent-some"}
+        onClick={showRulesAppliedAgain}>{entry.notSent ? t("rulesSetup.store.notSent") : t("rulesSetup.store.notSentSome", { count: entry.notSentCount })}</button>}
       {(entry.waitingReviewKey || entry.waitingSpaceId) && <button type="button" className="skills-tile-state skills-tile-attention" aria-label={t("rulesSetup.skillList.needsAnswerNamed", { name: title })}
         onClick={() => window.dispatchEvent(new CustomEvent("wenlan:open-review-row", { detail: entry.waitingSpaceId ? "spaces" : entry.waitingReviewKey }))}>{t("rulesSetup.skillList.needsAnswer")}</button>}
     </li>

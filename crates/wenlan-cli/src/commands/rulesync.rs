@@ -1639,7 +1639,7 @@ fn applied_line<'a>(review: &'a RulesReviewList, id: &str) -> Option<&'a Applied
     (line.id == id || found.next().is_none()).then_some(line)
 }
 
-/// `3 rules added from your pages`, `Wenlan stopped sending 2 rules an AI wrote without your say-so`.
+/// `3 rules added from your pages`, `Wenlan stopped sending 2 rules that weren't your own words`.
 fn applied_result_line(line: &AppliedChangeLine) -> String {
     // The weekly pass says what it did in plain words, with no number.
     if let (Some(words), false) = (line.from.weekly_line(), line.waiting) {
@@ -1653,7 +1653,12 @@ fn applied_result_line(line: &AppliedChangeLine) -> String {
         ),
         (AppliedChangeKind::Added, _) => format!("{rules} added from your pages"),
         (AppliedChangeKind::TakenOut, _) => {
-            format!("Wenlan stopped sending {rules} an AI wrote without your say-so")
+            let were = if line.count == 1 {
+                "that wasn't"
+            } else {
+                "that weren't"
+            };
+            format!("Wenlan stopped sending {rules} {were} your own words")
         }
     }
 }
@@ -4249,7 +4254,7 @@ mod tests {
             "{out}"
         );
         assert!(
-            out.contains("Wenlan stopped sending 1 rule an AI wrote without your say-so."),
+            out.contains("Wenlan stopped sending 1 rule that wasn't your own words."),
             "{out}"
         );
         let with_texts = applied_for_a_person(&[AppliedChangeLine {
