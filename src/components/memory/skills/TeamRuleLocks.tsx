@@ -49,7 +49,7 @@ type LockTarget = {
   /** The tile the notice belongs to. */
   readonly from: string;
   readonly heading: string;
-  /** The rule's own text under that heading, as the tile shows it. */
+  /** Everything under that heading the lock covers, `#` lines included. */
   readonly text: string;
   /** `everyone`, or the team Space's name. */
   readonly space: string;
@@ -76,7 +76,7 @@ type LockNotice = { readonly from: string; readonly text: string; readonly refus
  * the tab always says what was done last.
  */
 export function useTeamRuleLocks(showStore: boolean, onAct?: () => void) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const client = useQueryClient();
   const memberships = useTeamMemberships({ enabled: showStore });
   const [asking, setAsking] = useState<LockTarget | null>(null);
@@ -114,7 +114,10 @@ export function useTeamRuleLocks(showStore: boolean, onAct?: () => void) {
     if (!target.head) throw new TeamRulesShareError(t("rulesSetup.store.teamLock.refused.stale", { name: target.heading }), "stale");
     const answer = await teamRulesLock(target.space, target.heading, reason, target.head, target.team, "");
     await reread(target);
-    const text = t(answer.unchanged ? "rulesSetup.store.teamLock.alreadyLocked" : "rulesSetup.store.teamLock.locked", { name: target.heading, reason: lockReasonWords(t, reason) });
+    const said = t(answer.unchanged ? "rulesSetup.store.teamLock.alreadyLocked" : "rulesSetup.store.teamLock.locked", { name: target.heading, reason: lockReasonWords(t, reason) });
+    // The team server's own note (older Wenlan versions receive it as an ordinary rule) is kept.
+    const note = answer.note?.trim();
+    const text = note ? `${said}${sentenceGap(i18n.resolvedLanguage)}${note}` : said;
     post({ from: target.from, text, refused: false, undo: answer.unchanged ? undefined : {
       label: t("rulesSetup.store.teamLock.undoLockNamed", { name: target.heading }),
       run: async () => {
@@ -134,11 +137,12 @@ export function useTeamRuleLocks(showStore: boolean, onAct?: () => void) {
           try { await lock({ ...target, head, copies: undefined }, reason); } catch (error) { await refused(target, error); }
         } } : undefined });
   };
-  const actions = (target: LockTarget, current: TeamRuleLock | undefined): TileAction[] => current
+  /** `undoable` is off for a lock that does not hold or is held twice: no one step puts that back. */
+  const actions = (target: LockTarget, current: TeamRuleLock | undefined, undoable: boolean): TileAction[] => current
     ? [{ label: t("rulesSetup.store.teamLock.unlock"), disabled: busy, run: () => void exclusive(async () => {
       post(null);
       onAct?.();
-      try { await unlock(target, current.reason, current.at); } catch (error) { await refused(target, error); }
+      try { await unlock(target, current.reason, current.at, undoable); } catch (error) { await refused(target, error); }
     }) }]
     : target.head ? [{ label: t("rulesSetup.store.teamLock.lock"), disabled: busy, run: () => { post(null); onAct?.(); setAsking(target); } }] : [];
   /** Lock or Unlock for a team rule's tab: the host's own team rule, or a
@@ -149,7 +153,7 @@ export function useTeamRuleLocks(showStore: boolean, onAct?: () => void) {
       const heading = entry.shareHeading;
       if (heading === undefined || !hosted || hosted.locks_unreadable) return [];
       // A lock that does not hold can still be taken off.
-      return actions({ from: entry.key, heading, text: entry.body, space: entry.teamSpace, teamName: hosted.team.trim(), team: null, head: entry.teamHead, copies: entry.teamLockCopies }, entry.teamLock ?? entry.teamLockInactive);
+      return actions({ from: entry.key, heading, text: entry.lockText ?? entry.body, space: entry.teamSpace, teamName: hosted.team.trim(), team: null, head: entry.teamHead, copies: entry.teamLockCopies }, entry.teamLock ?? entry.teamLockInactive, !!entry.teamLock && !entry.teamLockCopies);
     }
     const received = entry.received;
     const receivedHeading = received?.heading ?? null;
@@ -158,7 +162,7 @@ export function useTeamRuleLocks(showStore: boolean, onAct?: () => void) {
     // Only the team's owner or an admin, as the team server last said; it checks again.
     const governs = (memberships.data ?? []).some((membership) => membership.url === team.url && (membership.owner === true || membership.admin === true));
     if (!governs) return [];
-    return actions({ from: entry.key, heading: receivedHeading, text: entry.body, space: received.space, teamName: team.team?.trim() ?? "", team: team.url, head: received.revision }, received.lock);
+    return actions({ from: entry.key, heading: receivedHeading, text: entry.lockText ?? entry.body, space: received.space, teamName: team.team?.trim() ?? "", team: team.url, head: received.revision }, received.lock ?? received.lockInactive, !!received.lock);
   };
   const noticeView: ReactNode = notice ? <div className="rules-share-notice" data-refused={notice.refused || undefined}>
     <p role={notice.refused ? "alert" : "status"}>{notice.text}</p>

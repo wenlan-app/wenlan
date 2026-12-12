@@ -474,7 +474,7 @@ export const LOCKS_TEAM_STATUS = { ...HOSTED_TEAM_STATUS, team: { id: "fixture",
  *  holds, since the page ends in an open code block. */
 export function hostedLockableRules(): TeamRulesShared {
   return { team: "Fixture team", scopes: [
-    { space: "everyone", head: "head-everyone", markdown: "## Safety\n\nNever force push\n\n## Reviews\n\n- Ask for a second review on schema changes.\n- Keep pull requests small.\n",
+    { space: "everyone", head: "head-everyone", markdown: "## Safety\n\nNever force push\n\n## Reviews\n\n- Ask for a second review on schema changes.\n- Keep pull requests small.\n\n# Also require two reviewers\n",
       locked: [{ heading: "Safety", reason: "safety", by: "Sam", at: "2026-12-11T09:00:00Z" }] },
     { space: "Roadmap", head: "head-roadmap", markdown: "## Roadmap releases\n\n- Tag a release only from main.\n\n## Release keys\n\n- Only the release job reads the signing key.\n",
       locked: [{ heading: "Release keys", reason: "permissions", by: "Bo", at: "2026-12-10T09:00:00Z" }] },

@@ -326,10 +326,11 @@ export function RuleTabView({ tileKey, title, onBackToList, onTitle, onOpenTile 
     // "Last updated" shows here, in the tab, not on the tile.
     // A locked rule says who locked it, why and when, and that it stays on
     // and wins; it has no control to remove it (UX-RULE-SHARE-9).
-    const { team, everywhere, updatedAt, lock } = entry.received;
+    const { team, everywhere, updatedAt, lock, lockInactive } = entry.received;
     const updated = receivedUpdated(t, i18n.resolvedLanguage, updatedAt);
     const lineOf = (of: TeamRuleLock) => lockedLine(t, i18n.resolvedLanguage, team.team?.trim() || t("rulesSetup.store.teamReceived.theTeam"), of, everywhere, !!received?.tool_sync_off);
-    const locked = lock && <p className="rules-received-line">{lineOf(lock)}</p>;
+    const locked = lock ? <p className="rules-received-line">{lineOf(lock)}</p>
+      : lockInactive ? <p className="rules-received-line">{t("rulesSetup.store.teamLock.inactive")}</p> : null;
     // The team's owner or an admin locks or unlocks it from here too.
     const lockActions = locks.actionsFor(entry);
     return <>
@@ -359,7 +360,8 @@ export function RuleTabView({ tileKey, title, onBackToList, onTitle, onOpenTile 
   const teamName = share.team?.team.trim() || t("rulesSetup.store.teamReceived.theTeam");
   // A locked team rule says who locked it, why and what that does (UX-RULE-SHARE-8);
   // a lock that does not hold says that, and what to fix.
-  const lockLine = entry.teamLock ? <p className="rules-received-line">{teamLockLine(t, i18n.resolvedLanguage, teamName, entry.teamLock)}</p>
+  const lockLine = entry.teamLockCopies ? <p className="rules-received-line">{t("rulesSetup.store.teamLock.twice")}</p>
+    : entry.teamLock ? <p className="rules-received-line">{teamLockLine(t, i18n.resolvedLanguage, teamName, entry.teamLock)}</p>
     : entry.teamLockInactive ? <p className="rules-received-line">{t("rulesSetup.store.teamLock.inactive")}</p> : null;
   const locksUnreadable = entry.teamSpace !== undefined && share.team?.locks_unreadable
     ? <p className="rules-received-line">{t("rulesSetup.store.teamLock.listUnreadable")}</p> : null;

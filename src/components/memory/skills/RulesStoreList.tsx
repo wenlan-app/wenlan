@@ -75,7 +75,7 @@ function visibleLines(text: string): string[] {
 /** Every group of rule text, split at its `##` headings as
  *  `rulesync_team` splits it, one with no text under it included. Generated
  *  comments and the file's own `#` title are not rules, so they are left out. */
-function splitGroups(text: string): RuleGroup[] {
+function splitGroups(text: string, whole = false): RuleGroup[] {
   const lines = visibleLines(text);
   const groups: { heading: string | null; lines: string[]; rules: number }[] = [{ heading: null, lines: [], rules: 0 }];
   let fence: string | null = null;
@@ -89,7 +89,8 @@ function splitGroups(text: string): RuleGroup[] {
       continue;
     }
     if (marker) { fence = marker; current.lines.push(line); continue; }
-    if (/^#\s/.test(line)) continue;
+    // `whole` keeps a `#` line: it is part of the section a lock covers.
+    if (/^#\s/.test(line)) { if (whole) current.lines.push(line); continue; }
     const heading = /^##\s+(.*)$/.exec(line);
     if (heading) { groups.push({ heading: heading[1].trim(), lines: [], rules: 0 }); continue; }
     current.lines.push(line);
@@ -106,6 +107,13 @@ function splitGroups(text: string): RuleGroup[] {
  *  neighbour there. */
 export function originalRuleGroups(text: string): RuleGroup[] {
   return splitGroups(text).filter((group) => group.body.length > 0);
+}
+
+/** Everything under `heading` up to the next `##` heading, `#` lines
+ *  included: the whole text a lock on that rule covers, as the team server
+ *  cuts it (`rulesync_team::locked_spans`). */
+export function lockedText(text: string, heading: string | null): string | undefined {
+  return heading === null ? undefined : splitGroups(text, true).find((group) => group.heading === heading)?.body;
 }
 
 /** The groups the person's own rules show as tiles: the groups as written,
@@ -348,12 +356,14 @@ export function receivedRuleEntries(received: TeamRulesReceived, t: TFunction): 
         // project rule with no copy of its repository here says that, and
         // its tab says it is locked.
         const lock = group.heading === null ? undefined : scope.locked?.find((item) => item.heading === group.heading);
+        // A lock that does not hold, as the team's owner or an admin receives it.
+        const lockInactive = group.heading === null || lock ? undefined : scope.inactive?.find((item) => item.heading === group.heading);
         const tags: string[] = [];
         if (scope.place.kind === "project" && scope.place.repository === "not_here") tags.push(t("rulesSetup.store.teamReceived.noRepository"));
         else if (lock) tags.push(lockedTag(t, lock));
         else if (everywhere && team.everywhere_off) tags.push(t("rulesSetup.store.teamReceived.off"));
         entries.push({ key: keys[index], title: group.heading ?? t("rulesSetup.store.general"), body: group.body,
-          where: undefined, tag: chip, moreTags: tags, tools: [], rules: group.rules, received: { team, everywhere, space: everywhere ? TEAM_RULES_EVERYONE : space, heading: group.heading, revision: scope.revision, updatedAt: scope.approved_at ?? team.fetched_at, lock } });
+          where: undefined, tag: chip, moreTags: tags, tools: [], rules: group.rules, received: { team, everywhere, space: everywhere ? TEAM_RULES_EVERYONE : space, heading: group.heading, revision: scope.revision, updatedAt: scope.approved_at ?? team.fetched_at, lock, lockInactive }, lockText: lockedText(scope.markdown, group.heading) });
       }
     }
   }
@@ -542,6 +552,9 @@ export type RuleTile = { key: string;
   /** When each copy was set, for a group the team's list of locks holds
    *  more than once: unlocking here takes every copy off. */
   teamLockCopies?: readonly string[];
+  /** Everything a lock on this team group covers: its text with the `#`
+   *  lines the tile leaves out. */
+  lockText?: string;
   /** That team group is one of the owner's own rules, heading and text:
    *  the owner's text; null when it is not theirs; unset while their own
    *  rules are not read. */
@@ -566,7 +579,9 @@ export type ReceivedTile = { readonly team: TeamRulesReceivedTeam; readonly ever
   /** When the page was approved, or else last received; said in the tab only. */
   readonly updatedAt?: string | null;
   /** The team locked this rule (UX-RULE-SHARE-9). */
-  readonly lock?: TeamRuleLock };
+  readonly lock?: TeamRuleLock;
+  /** A lock on it that does not hold; only the owner or an admin receives it. */
+  readonly lockInactive?: TeamRuleLock };
 
 /** "Locked · safety" or "Locked · permissions": a locked tile's tag. */
 export function lockedTag(t: TFunction, lock: TeamRuleLock): string {
@@ -694,13 +709,15 @@ export function teamRuleEntries(team: TeamRulesShared, own: PersonalRulesOvervie
     const chip = hostedTeamChip(t, team.team, scope.space);
     for (const [index, group] of groups.entries()) {
       // A locked rule says so, and why, like a teammate's tile (UX-RULE-SHARE-8).
-      const copies = group.heading === null ? [] : (scope.locked ?? []).filter((item) => item.heading === group.heading);
-      const teamLock = copies[0];
+      const holding = group.heading === null ? [] : (scope.locked ?? []).filter((item) => item.heading === group.heading);
+      const teamLock = holding[0];
+      // Every copy the team's list holds for it, holding or not.
+      const copies = group.heading === null ? [] : [...holding, ...(scope.inactive ?? []).filter((item) => item.heading === group.heading)];
       // A lock that does not hold is not called Locked: the tab says so, and still unlocks it.
       const teamLockInactive = group.heading === null || teamLock ? undefined : scope.inactive?.find((item) => item.heading === group.heading);
       entries.push({ key: keys[index], title: group.heading ?? t("rulesSetup.store.general"), body: group.body,
         where: undefined, tag: chip, tools: [], rules: group.rules, teamSpace: scope.space, teamHead: scope.head, shareHeading: group.heading ?? undefined,
-        teamLock, teamLockInactive, teamLockCopies: copies.length > 1 ? copies.map((item) => item.at) : undefined, moreTags: teamLock ? [lockedTag(t, teamLock)] : undefined,
+        teamLock, teamLockInactive, teamLockCopies: copies.length > 1 ? copies.map((item) => item.at) : undefined, lockText: lockedText(scope.markdown, group.heading), moreTags: teamLock ? [lockedTag(t, teamLock)] : undefined,
         // Until the person's own rules are read, whether it is theirs is unknown.
         ownRule: own ? mine.find((rule) => rule.heading === group.heading && ruleText(rule.body) === ruleText(group.body))?.body ?? null : undefined });
     }
@@ -968,7 +985,8 @@ export function useTeamRuleShare(showStore: boolean) {
     if (heading === undefined) return [];
     if (entry.teamSpace !== undefined) {
       // A locked rule cannot be taken off the team's rules: it is unlocked first (UX-RULE-SHARE-8).
-      if (entry.ownRule === undefined || entry.teamLock) return [];
+      // One whose lock does not hold is unlocked first too: taking it off would be refused.
+      if (entry.ownRule === undefined || entry.teamLock || entry.teamLockInactive) return [];
       const ownText = entry.ownRule;
       return [{ label: t(ownText !== null ? "rulesSetup.store.teamShare.stop" : "rulesSetup.store.teamShare.remove"),
         disabled: busy, run: () => void stopSharing(entry.key, heading, entry.teamSpace!, entry.teamHead ?? null, ownText) }];
