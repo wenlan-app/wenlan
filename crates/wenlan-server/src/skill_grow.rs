@@ -2755,6 +2755,11 @@ async fn sync_rules_files(
                     );
                 }
                 Ok(Ok((mappings, mappings_complete, facts))) => {
+                    if !mappings_complete {
+                        tool_files = ToolFiles::NotUpdated(
+                            "Some Space mappings in ~/.wenlan/spaces.toml couldn't be read; fix them and sync again.".into(),
+                        );
+                    }
                     let mut seen = HashSet::new();
                     let mut previous: HashSet<PathBuf> = match std::fs::read(&record) {
                         Ok(bytes) => serde_json::from_slice(&bytes).map_err(|error| {
@@ -2787,10 +2792,13 @@ async fn sync_rules_files(
                             )))
                         }
                     };
-                    for (folder, space) in mappings
-                        .into_iter()
-                        .chain(facts.repository_bindings().iter().cloned())
-                    {
+                    for (folder, space) in mappings.into_iter().chain(
+                        facts
+                            .repository_bindings()
+                            .iter()
+                            .filter(|_| mappings_complete)
+                            .cloned(),
+                    ) {
                         if isolated_home.as_ref().is_some_and(|home| {
                         !matches!((std::fs::canonicalize(&folder), std::fs::canonicalize(home)), (Ok(folder), Ok(home)) if folder.starts_with(&home))
                     }) {
@@ -3146,9 +3154,9 @@ pub(crate) async fn sync_rules_files_reporting(
 /// Same, for callers that must not fail because a file could not be written.
 ///
 /// It takes the skills lock itself: never call it while holding that lock.
-pub(crate) async fn sync_rules_files_quietly(db: &MemoryDB, page_root: Option<&Path>) {
+pub(crate) async fn sync_rules_files_quietly(db: &MemoryDB, page_root: Option<&Path>) -> ToolFiles {
     let _serial = SKILLS_MUTATION_LOCK.lock().await;
-    sync_rules_files_locked(db, page_root, &SkillDirs::system()).await;
+    sync_rules_files_locked(db, page_root, &SkillDirs::system()).await
 }
 
 /// Same, with the tool folders given: for a caller that holds its own.

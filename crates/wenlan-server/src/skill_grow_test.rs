@@ -8532,6 +8532,13 @@ async fn ux_skill_38_a_spaces_rules_reach_its_own_checkout() {
             .unwrap()
             .success());
     }
+    let inner_rule = "Check updated inner diagrams.";
+    person_saves(
+        &scratch,
+        "page_00000000-0000-4000-8000-000000000003",
+        &format!("- {inner_rule}\n"),
+    )
+    .await;
     std::fs::write(&mapping, format!(
         "[[mapping]]\nprefix = {:?}\nspace = \"Inner\"\n\n[[mapping]]\nprefix = 42\nspace = \"Outer\"\n",
         inner.to_str().unwrap()

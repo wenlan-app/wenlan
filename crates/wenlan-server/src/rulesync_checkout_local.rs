@@ -3240,38 +3240,57 @@ pub(crate) mod tests {
 
     #[test]
     fn rulesync_checkout_codex_rebase_checks_trust_and_tracking_first() {
-        let f = Fixture::new();
-        fs::write(f.repo.join(".git/index"), b"broken index").unwrap();
-        let error = tracked(&f.repo, "CLAUDE.local.md").unwrap_err().to_string();
-        assert!(error.contains(&f.repo.display().to_string()), "{error}");
-        let error = excluded(&f.repo, "").unwrap_err().to_string();
-        assert!(error.contains(&f.repo.display().to_string()), "{error}");
-        let mut report = crate::rulesync_routes::report("Project rules");
-        let mut prior = None;
-        assert!(sync_project_claude(&f.repo, "new rules", &mut prior, &mut report).is_err());
-        assert!(!f.repo.join("CLAUDE.local.md").exists());
-        for tracked_file in [false, true] {
-            let mut f = Fixture::new();
-            let (_, codex) = edit_both(&mut f);
-            f.run();
-            if tracked_file {
-                assert!(command(&f.repo, &["add", "-f", ".codex/config.toml"])
-                    .unwrap()
-                    .status
-                    .success());
-            } else {
-                fs::remove_file(f.setup.home.join(".codex/config.toml")).unwrap();
-            }
-            f.approve_rules(
-                crate::rulesync_layers::tests::PROJECT,
-                "Use the approved checklist.\nNew approved line.\n",
-            );
-            f.run();
-            assert_eq!(
-                fs::read_to_string(f.repo.join(".codex/config.toml")).unwrap(),
-                codex
-            );
-        }
+        temp_env::with_vars(
+            [
+                ("GIT_CONFIG_GLOBAL", Some("/dev/null")),
+                ("GIT_CONFIG_NOSYSTEM", Some("1")),
+                ("GIT_DIR", None),
+                ("GIT_WORK_TREE", None),
+                ("GIT_INDEX_FILE", None),
+                ("GIT_COMMON_DIR", None),
+                ("GIT_OBJECT_DIRECTORY", None),
+                ("GIT_TRACE", None),
+                ("GIT_TRACE2", None),
+                ("GIT_TRACE2_EVENT", None),
+                ("GIT_TRACE2_PERF", None),
+            ],
+            || {
+                let f = Fixture::new();
+                fs::write(f.repo.join(".git/index"), b"broken index").unwrap();
+                let error = tracked(&f.repo, "CLAUDE.local.md").unwrap_err().to_string();
+                assert!(error.contains(&f.repo.display().to_string()), "{error}");
+                let error = excluded(&f.repo, "").unwrap_err().to_string();
+                assert!(error.contains(&f.repo.display().to_string()), "{error}");
+                let mut report = crate::rulesync_routes::report("Project rules");
+                let mut prior = None;
+                assert!(
+                    sync_project_claude(&f.repo, "new rules", &mut prior, &mut report).is_err()
+                );
+                assert!(!f.repo.join("CLAUDE.local.md").exists());
+                for tracked_file in [false, true] {
+                    let mut f = Fixture::new();
+                    let (_, codex) = edit_both(&mut f);
+                    f.run();
+                    if tracked_file {
+                        assert!(command(&f.repo, &["add", "-f", ".codex/config.toml"])
+                            .unwrap()
+                            .status
+                            .success());
+                    } else {
+                        fs::remove_file(f.setup.home.join(".codex/config.toml")).unwrap();
+                    }
+                    f.approve_rules(
+                        crate::rulesync_layers::tests::PROJECT,
+                        "Use the approved checklist.\nNew approved line.\n",
+                    );
+                    f.run();
+                    assert_eq!(
+                        fs::read_to_string(f.repo.join(".codex/config.toml")).unwrap(),
+                        codex
+                    );
+                }
+            },
+        );
     }
 
     #[test]
