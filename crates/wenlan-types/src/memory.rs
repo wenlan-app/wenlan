@@ -664,8 +664,28 @@ mod tests {
 }
 
 /// What the person runs in their own terminal to settle a memory on hold.
-/// It lists each one with its id and the commands that keep or forget it.
-pub const HELD_LIST_COMMAND: &str = "wenlan memories --held";
+pub const HELD_DECIDE_COMMAND: &str = "wenlan memories decide";
+
+/// Extract the tool and its exact note from the reason written by the importer.
+pub fn tool_disagreement(reason: &str) -> Option<(&str, Option<&str>)> {
+    let (tool, note) = disagreement_parts(reason)?;
+    // The importer keeps at most 200 characters without marking the cut.
+    Some((
+        tool,
+        note.filter(|text| !text.trim().is_empty() && text.chars().count() < 200),
+    ))
+}
+
+fn disagreement_parts(reason: &str) -> Option<(&str, Option<&str>)> {
+    let (tool, rest) = reason.split_once(" remembers it differently")?;
+    if tool.is_empty() {
+        return None;
+    }
+    match rest {
+        "." | "" => Some((tool, None)),
+        _ => Some((tool, Some(rest.strip_prefix(": ")?))),
+    }
+}
 
 /// The line every text interface (AI tools, the CLI) shows for a memory on
 /// hold: both versions (what Wenlan has, `held`, and what the tool now
@@ -674,19 +694,19 @@ pub const HELD_LIST_COMMAND: &str = "wenlan memories --held";
 /// never takes the decision as its own (UX-MEM-7).
 pub fn on_hold_line(reason: &str, held: Option<&str>) -> String {
     format!(
-        "{} No AI tool gets it until you decide: run `{HELD_LIST_COMMAND}` in your own terminal, then confirm it to keep it, or correct or forget it.",
+        "{} No AI tool gets it until you decide: run `wenlan memories decide` in your own terminal.",
         hold_versions(reason, held)
     )
 }
 
-/// The same line under a memory `wenlan memories --held` lists: the id and
+/// The same line under a memory `wenlan memories --held` lists: the title and
 /// what Wenlan has are already at the start of its entry, so the line points
 /// there instead of repeating them. `held` is what Wenlan has when that
 /// entry shows it cut short.
 pub fn on_hold_line_listed(reason: &str, held: Option<&str>) -> String {
     let held = held.map_or(Held::Above, Held::Text);
     format!(
-        "{} No AI tool gets it until you decide: to keep it, run `wenlan memories confirm` with the id at the start of this entry; or correct or forget it.",
+        "{} No AI tool gets it until you decide: run `wenlan memories decide` in your own terminal.",
         versions(reason, held)
     )
 }
@@ -729,9 +749,9 @@ fn versions(reason: &str, held: Held) -> String {
         .map(|held| format!(" Wenlan has: {held}."))
         .unwrap_or_default();
     let reason = reason.trim();
-    match reason.split_once(" remembers it differently") {
-        Some((tool, rest)) if !tool.is_empty() => {
-            let note = sentence(rest.trim_start_matches(':'));
+    match disagreement_parts(reason) {
+        Some((tool, note)) => {
+            let note = sentence(note.unwrap_or_default());
             let says = match (note.is_empty(), held) {
                 (true, _) => String::new(),
                 (false, Held::Above) => {
@@ -747,7 +767,31 @@ fn versions(reason: &str, held: Held) -> String {
 
 #[cfg(test)]
 mod hold_line_tests {
-    use super::{on_hold_line, on_hold_line_listed};
+    use super::{on_hold_line, on_hold_line_listed, tool_disagreement};
+
+    #[test]
+    fn ux_mem_7_disagreement_preserves_the_exact_newer_note() {
+        assert_eq!(
+            tool_disagreement("Codex remembers it differently:  first\nsecond. "),
+            Some(("Codex", Some(" first\nsecond. ")))
+        );
+        assert_eq!(
+            tool_disagreement("Claude Code remembers it differently."),
+            Some(("Claude Code", None))
+        );
+        assert_eq!(tool_disagreement("A different reason"), None);
+        assert_eq!(
+            tool_disagreement("Codex remembers it differently, perhaps"),
+            None
+        );
+        assert_eq!(
+            tool_disagreement(&format!(
+                "Codex remembers it differently: {}",
+                "x".repeat(200)
+            )),
+            Some(("Codex", None))
+        );
+    }
 
     /// UX-MEM-7: a hold line speaks to you, names both versions and carries
     /// no internal id.
@@ -759,7 +803,7 @@ mod hold_line_tests {
         );
         assert_eq!(
             line,
-            "On hold: Codex remembers it differently. Wenlan has: Disk pressure regrows: no shared Cargo target folder. Codex now says: Disk pressure no longer regrows; a shared target folder is set. No AI tool gets it until you decide: run `wenlan memories --held` in your own terminal, then confirm it to keep it, or correct or forget it."
+            "On hold: Codex remembers it differently. Wenlan has: Disk pressure regrows: no shared Cargo target folder. Codex now says: Disk pressure no longer regrows; a shared target folder is set. No AI tool gets it until you decide: run `wenlan memories decide` in your own terminal."
         );
         for word in ["mem_", "the person", "<id>", "their"] {
             assert!(!line.contains(word), "{word}: {line}");
@@ -767,17 +811,17 @@ mod hold_line_tests {
     }
 
     #[test]
-    fn ux_mem_7_a_listed_hold_points_at_the_id_beside_it() {
+    fn ux_mem_7_a_listed_hold_points_to_decide() {
         let line = on_hold_line_listed("Codex remembers it differently: use npm", Some("Use pnpm"));
         assert_eq!(
             line,
-            "On hold: Codex remembers it differently. Wenlan has: Use pnpm. Codex now says: use npm. No AI tool gets it until you decide: to keep it, run `wenlan memories confirm` with the id at the start of this entry; or correct or forget it."
+            "On hold: Codex remembers it differently. Wenlan has: Use pnpm. Codex now says: use npm. No AI tool gets it until you decide: run `wenlan memories decide` in your own terminal."
         );
         // The entry above shows what Wenlan has in full: the line says so
         // instead of repeating it.
         assert_eq!(
             on_hold_line_listed("Codex remembers it differently: use npm", None),
-            "On hold: Codex remembers it differently. Wenlan has the memory above; Codex now says: use npm. No AI tool gets it until you decide: to keep it, run `wenlan memories confirm` with the id at the start of this entry; or correct or forget it."
+            "On hold: Codex remembers it differently. Wenlan has the memory above; Codex now says: use npm. No AI tool gets it until you decide: run `wenlan memories decide` in your own terminal."
         );
     }
 

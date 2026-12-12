@@ -1495,6 +1495,9 @@ export default function Main({
       openSearchRef.current();
     };
     const unlisten = listen("focus-search", focusSearch);
+    const unlistenMemory = web && listen<{ sourceId: string }>("navigate-to-memory", ({ payload }) => {
+      navigateToRef.current({ kind: "memory", sourceId: payload.sourceId });
+    });
     if (web) {
       const target = parseOpenTarget(window.location.hash);
       if (target) {
@@ -1505,7 +1508,10 @@ export default function Main({
         else setWebCaptureOpen(true);
       }
     }
-    return () => { unlisten.then((f) => f()); };
+    return () => {
+      unlisten.then((f) => f());
+      if (unlistenMemory) unlistenMemory.then((f) => f());
+    };
   }, [pageSavePending, web]);
 
   useEffect(() => {

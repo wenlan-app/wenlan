@@ -1116,6 +1116,8 @@ must be demoted individually with a recorded reason. **Every MCP tool is
 | `search_skills` | no | not_applicable | `none` | skills.sh results and safety verdicts; no library text |
 | `ask_to_sync_rules` | no | not_applicable | `none` | waiting page-move offer: rule count and tool names; no page text |
 | `answer_rule_plan` | no | not_applicable | `none` | fixed outcome text for the person's answer; no page text |
+| `ai_memory` | no | not_applicable | `none` | status of what the AI tools remember, and fixed outcome text for the person's turn off or take back; no page text |
+| `decide_held_memory` | no | not_applicable | `none` | held memories shown to the person in the host's own prompt, and fixed outcome text for their answer; no page text |
 | `add_rule` | no | not_applicable | `none` | receipt for the rule the tool just sent: status, rule id, the saved-rules page's title and where it was saved from; no other page text |
 | `remove_rule` | no | not_applicable | `none` | receipt: status, the rule id sent and the saved-rules page's title; never the rule's text |
 

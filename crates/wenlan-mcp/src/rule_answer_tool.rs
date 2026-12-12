@@ -257,7 +257,7 @@ fn refusal(message: &str) -> CallToolResult {
 }
 
 /// Ask through the host's own prompt. `None` when no answer came.
-async fn ask_host(peer: &Peer<RoleServer>, question: &str) -> Option<HostAnswer> {
+pub(super) async fn ask_host(peer: &Peer<RoleServer>, question: &str) -> Option<HostAnswer> {
     let params = ElicitRequestParams::FormElicitationParams {
         meta: None,
         message: format!("{question}\n{ONLY_YOU}"),
@@ -456,7 +456,7 @@ impl WenlanMcpServer {
     /// no request can change. Over the web, the relay forwards no answer to a
     /// prompt anyway, so asking would only wait out the timeout; the card and
     /// "answer in Wenlan" are the answer there.
-    fn host_prompt_reaches_the_person(&self, peer: &Peer<RoleServer>) -> bool {
+    pub(super) fn host_prompt_reaches_the_person(&self, peer: &Peer<RoleServer>) -> bool {
         !crate::serve::is_connector_profile(self.tool_profile)
             && peer
                 .supported_elicitation_modes()
