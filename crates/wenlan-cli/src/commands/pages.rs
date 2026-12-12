@@ -330,19 +330,14 @@ pub async fn run(
                         .map(|(title, count)| serde_json::json!({ "title": title, "count": count }))
                         .collect();
                     print_json(&serde_json::json!({
+                        "host": client.base_url(),
+                        "pages_path": dir,
                         "pages": items,
                         "total_pages": total_pages,
                         "total_titles": total_titles,
                     }))?;
                 }
-                ResolvedFormat::Table => {
-                    // The default daemon's folder is the familiar one; name it
-                    // whenever WENLAN_HOST selects another daemon.
-                    if !client.is_default_host() {
-                        eprintln!("pages of {}: {}", client.base_url(), dir.display());
-                    }
-                    print_list(shown, total_titles, total_pages, &dir)
-                }
+                ResolvedFormat::Table => print_list(shown, total_titles),
             }
         }
         // Query -> open the match.
@@ -530,9 +525,9 @@ async fn print_page(
     Ok(())
 }
 
-fn print_list(shown: &[(String, usize)], total_titles: usize, total_pages: usize, dir: &Path) {
-    if total_pages == 0 {
-        println!("(no pages in {})", dir.display());
+fn print_list(shown: &[(String, usize)], total_titles: usize) {
+    if total_titles == 0 {
+        println!("(no pages)");
         println!(
             "  Ask your AI tool to write pages from what you saved (/wenlan steep in Claude Code, $wenlan steep in Codex), or write one in the Wenlan app."
         );
@@ -540,13 +535,8 @@ fn print_list(shown: &[(String, usize)], total_titles: usize, total_pages: usize
     }
     if shown.len() < total_titles {
         println!(
-            "{total_pages} pages, {total_titles} topics (newest {} shown — `--limit 0` for all):",
+            "Showing the newest {} of {total_titles} pages. `--limit 0` shows all.",
             shown.len()
-        );
-    } else {
-        println!(
-            "{total_pages} pages, {total_titles} topic{}:",
-            if total_titles == 1 { "" } else { "s" }
         );
     }
     for (title, count) in shown {

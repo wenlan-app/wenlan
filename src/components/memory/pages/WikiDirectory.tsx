@@ -8,7 +8,6 @@ import { ArchivedNotesPanel } from "./ArchivedNotesPanel";
 import { PageInventoryPanel } from "./PageInventoryPanel";
 import { WikiFolderCreationContext } from "./WikiFolderCreationContext";
 import type { WikiInventoryScope } from "./pageInventory";
-import { SpaceFoldersPrompt } from "./SpaceFoldersPrompt";
 import { useSectionPages } from "./useSectionPages";
 import { useShownJoinedPageCount } from "../team/joinedLibrary";
 import { useTeamAccess } from "../../../web/teamAccess";
@@ -163,7 +162,6 @@ export function WikiDirectory({
           />
         )}
       </div>
-      {inventoryMode === "folders" && !exampleWiki && <SpaceFoldersPrompt noteCount={noteCount} />}
       {inventoryMode === "archived" ? (
         <ArchivedNotesPanel currentPageId={currentPageId} onOpenPage={closeForNavigation(onOpenPage)} onRestored={onRestorePage} />
       ) : (

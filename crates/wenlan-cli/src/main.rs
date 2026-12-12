@@ -153,9 +153,11 @@ enum Commands {
     /// Connect Wenlan to a supported agent or editor.
     Connect(commands::mcp::ConnectArgs),
     /// Find the memories and pages that match a query.
+    #[command(visible_alias = "search")]
     Recall {
         /// Query to recall memories for.
-        query: String,
+        #[arg(required = true, num_args = 1..)]
+        query: Vec<String>,
         /// Max memories to return.
         #[arg(short, long, default_value_t = 10)]
         limit: usize,
@@ -372,7 +374,13 @@ fn grouped_help_template(cmd: &clap::Command, all: bool) -> String {
                 Some(line) if !all => line,
                 _ => abouts.get(name).map(String::as_str).unwrap_or(""),
             };
-            template.push_str(&format!("  {name:<width$}  {about}\n"));
+            template.push_str(&format!("  {name:<width$}  {about}"));
+            if let Some(sub) = cmd.find_subcommand(name) {
+                for alias in sub.get_visible_aliases() {
+                    template.push_str(&format!(" [alias: {alias}]"));
+                }
+            }
+            template.push('\n');
         }
         template.push('\n');
     }
@@ -1007,7 +1015,7 @@ async fn dispatch(cli: Cli) -> anyhow::Result<ExitCode> {
     // Resolve Auto once based on stdout TTY state. Subcommands receive Json or Table only.
     let format = cli.format.resolve();
     match cli.command {
-        Commands::Status => commands::status::run(&client, format, cli.quiet).await?,
+        Commands::Status => return commands::status::run(&client, format, cli.quiet).await,
         Commands::Open {
             target,
             default: Some(default),
@@ -1116,7 +1124,7 @@ async fn dispatch(cli: Cli) -> anyhow::Result<ExitCode> {
             }
         }
         Commands::Recall { query, limit } => {
-            commands::recall::run(&client, format, cli.quiet, query, limit).await?
+            commands::recall::run(&client, format, cli.quiet, query.join(" "), limit).await?
         }
         Commands::Rules { command } => {
             commands::skills::run_rules(&client, format, cli.quiet, command).await?
