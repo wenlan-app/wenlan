@@ -450,7 +450,7 @@ export function skillSetByText(t: TFunction, skill: HeldSkill): string | undefin
   if (!by) return undefined;
   if (by.kind === "person_in_tool") return t("rulesSetup.skillList.setBy.personInTool", { tool: targetDisplayName(by.tool) });
   if (by.kind === "installed") return t("rulesSetup.skillList.setBy.installed", { source: by.source });
-  return t(by.kind === "saved" ? "rulesSetup.skillList.setBy.saved" : "rulesSetup.skillList.setBy.wenlan");
+  return t(by.kind === "saved" ? "rulesSetup.skillList.setBy.saved" : "rulesSetup.skillList.setBy.byWenlan");
 }
 
 /** Where a held skill came from, in a few plain words. */

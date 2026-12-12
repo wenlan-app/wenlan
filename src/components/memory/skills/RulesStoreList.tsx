@@ -560,9 +560,9 @@ export function storeRuleEntries(data: PersonalRulesOverview, t: TFunction, lang
 export function ruleSetByText(t: TFunction, language: string | undefined, origin: PersonalRuleOrigin | undefined): string | undefined {
   if (!origin) return undefined;
   const proposer = origin.proposer && !origin.proposer.endsWith(" hand edit") && origin.proposer !== "Wenlan pages" ? origin.proposer : null;
-  const who = origin.confirmer === "wenlan" ? t(origin.pages?.length ? "rulesSetup.store.setBy.wenlanPages" : "rulesSetup.store.setBy.wenlan")
+  const who = origin.confirmer === "wenlan" ? t(origin.pages?.length ? "rulesSetup.store.setBy.wenlanPages" : "rulesSetup.store.setBy.byWenlan")
     : origin.confirmer === "person" && proposer ? t("rulesSetup.store.setBy.tool", { tool: proposerName(proposer) })
-    : origin.author === "person" ? t("rulesSetup.store.setBy.you") : undefined;
+    : origin.author === "person" ? t("rulesSetup.store.setBy.person") : undefined;
   if (!who) return undefined;
   if (origin.time === null) return who;
   const day = new Date(origin.time * 1000);
