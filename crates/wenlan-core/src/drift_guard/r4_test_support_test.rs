@@ -3252,7 +3252,7 @@ fn repository_module_graph_matches_r4_25_group_6_census() {
     // a primary session and one execute.
     assert_eq!(
         analysis.support_calls.len(),
-        1261,
+        1263,
         "PR-D integration must expose the frozen 967 support calls, the 6 PR-D test identities, \
          the 5 M5 derivation-marker fixture calls, the 10 M6 shadow-promoter fixture calls, \
          the 7 G6 BindPageLink repair-test calls (G6 Stage 2 PR 2b, item 3: \
