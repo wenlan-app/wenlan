@@ -295,7 +295,7 @@ fn format_ready_brief(
     }
     output.replacen(
         "\nBacklog\n  (none)\n",
-        &format!("\n{hidden} more: `wenlan brief --all`\n"),
+        &format!("\n{hidden} more: `wenlan brief --all` shows them all.\n"),
         1,
     )
 }
@@ -711,7 +711,7 @@ mod tests {
             "{short}"
         );
         assert!(
-            short.ends_with("\n3 more: `wenlan brief --all`\n"),
+            short.ends_with("\n3 more: `wenlan brief --all` shows them all.\n"),
             "{short}"
         );
         let all = format_brief(&response, &BriefPlainView::default(), true);
