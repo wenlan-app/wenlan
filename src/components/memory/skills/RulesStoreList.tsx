@@ -72,9 +72,10 @@ function visibleLines(text: string): string[] {
   return out;
 }
 
-/** Splits rule text at its `##` headings. Generated comments and the file's
- *  own `#` title are not rules, so they are left out. */
-export function ruleGroups(text: string): RuleGroup[] {
+/** Every group of rule text, split at its `##` headings as
+ *  `rulesync_team` splits it, one with no text under it included. Generated
+ *  comments and the file's own `#` title are not rules, so they are left out. */
+function splitGroups(text: string): RuleGroup[] {
   const lines = visibleLines(text);
   const groups: { heading: string | null; lines: string[]; rules: number }[] = [{ heading: null, lines: [], rules: 0 }];
   let fence: string | null = null;
@@ -95,9 +96,23 @@ export function ruleGroups(text: string): RuleGroup[] {
     // A rule is a list item: "-", "*" or "+" bullets, or numbered "1." / "1)".
     if (/^\s*(?:[-*+]|\d+[.)])\s+\S/.test(line)) current.rules += 1;
   }
-  const filled = groups
-    .map(({ heading, lines: body, rules }) => ({ heading, body: body.join("\n").trim(), rules }))
-    .filter((group) => group.body.length > 0);
+  return groups.map(({ heading, lines: body, rules }) => ({ heading, body: body.join("\n").trim(), rules }));
+}
+
+/** The groups of rule text as written: one per `##` heading that has text,
+ *  each with only its own text, exactly as the team server reads them
+ *  (`rulesync_team::rule_groups`). A team's Rules, and anything compared
+ *  with or sent to them, go by these: a heading is never joined to its
+ *  neighbour there. */
+export function originalRuleGroups(text: string): RuleGroup[] {
+  return splitGroups(text).filter((group) => group.body.length > 0);
+}
+
+/** The groups the person's own rules show as tiles: the groups as written,
+ *  with a bare label joined to its neighbour. Only for showing the person's
+ *  own rules; never for a team's. */
+export function ruleGroups(text: string): RuleGroup[] {
+  const filled = originalRuleGroups(text);
   // A bare label ("PR proof") is no tile: it joins the group after it, or the one before it
   // when it is last; a text of nothing else keeps its groups as they are.
   const merged: RuleGroup[] = [];
@@ -110,6 +125,21 @@ export function ruleGroups(text: string): RuleGroup[] {
   if (carried && merged.length > 0) merged[merged.length - 1] = { ...merged[merged.length - 1], body: `${merged[merged.length - 1].body}\n\n${carried}` };
   // A text that is nothing but short lines still shows: a one-line rule ("Use pnpm") is never lost.
   return merged.length > 0 ? merged : filled;
+}
+
+/** The person's own shared rules as tiles. On the computer that hosts a
+ *  team (`unmerged`) each heading is its own tile, so what is shared, and
+ *  compared with the team's Rules, is exactly that heading's text. A bare
+ *  label among other groups adds no rule there, as when it is joined, so
+ *  every count agrees with `storeRuleCount`. */
+function ownSharedGroups(text: string, unmerged: boolean): { groups: RuleGroup[]; keys: string[]; counts: number[] } {
+  if (!unmerged) {
+    const groups = ruleGroups(text);
+    return { groups, keys: sharedRuleKeys(groups), counts: groups.map((group) => group.rules || 1) };
+  }
+  const groups = originalRuleGroups(text);
+  const labelsOnly = groups.every(isBareLabel);
+  return { groups, keys: sharedRuleKeys(groups, "shared-o:"), counts: groups.map((group) => !labelsOnly && isBareLabel(group) ? 0 : group.rules || 1) };
 }
 
 /** A group with no rule whose whole text is one short line of a few words, with
@@ -152,10 +182,10 @@ export function useRulesStoreShown(): boolean {
 /** A shared rule tile is known by its heading, so it keeps its key when
  *  groups above it come or go; one without a heading, or a repeated one,
  *  by its place. */
-function sharedRuleKeys(groups: readonly RuleGroup[]): string[] {
+function sharedRuleKeys(groups: readonly RuleGroup[], byPlace = "shared-i:"): string[] {
   const seen = new Set<string>();
   return groups.map((group, index) => {
-    const key = group.heading && !seen.has(group.heading) ? `shared-h:${group.heading}` : `shared-i:${index}`;
+    const key = group.heading && !seen.has(group.heading) ? `shared-h:${group.heading}` : `${byPlace}${index}`;
     if (group.heading) seen.add(group.heading);
     return key;
   });
@@ -175,7 +205,7 @@ export function teamSharedPlaces(shared: TeamRulesShared | undefined, group: Pic
   if (!group.heading) return places;
   const text = ruleText(group.body);
   for (const scope of shared?.scopes ?? []) {
-    if (ruleGroups(scope.markdown).some((there) => there.heading === group.heading && ruleText(there.body) === text)) places.add(scope.space);
+    if (originalRuleGroups(scope.markdown).some((there) => there.heading === group.heading && ruleText(there.body) === text)) places.add(scope.space);
   }
   return places;
 }
@@ -221,7 +251,7 @@ function useHostTeamRulesState(showStore: boolean): { team: TeamRulesShared | un
 
 /** True when the team's Rules shown hold at least one rule tile. */
 export function teamHasRules(shared: TeamRulesShared | undefined): boolean {
-  return (shared?.scopes ?? []).some((scope) => ruleGroups(scope.markdown).length > 0);
+  return (shared?.scopes ?? []).some((scope) => originalRuleGroups(scope.markdown).length > 0);
 }
 
 /** A team rule tile is known by its page and heading, like a shared one. */
@@ -246,7 +276,7 @@ export function useReceivedTeamRules(showStore: boolean): { received: TeamRulesR
 
 /** True when the received team Rules hold at least one rule tile. */
 export function receivedHasRules(received: TeamRulesReceived | undefined): boolean {
-  return (received?.teams ?? []).some((team) => team.scopes.some((scope) => ruleGroups(scope.markdown).length > 0));
+  return (received?.teams ?? []).some((team) => team.scopes.some((scope) => originalRuleGroups(scope.markdown).length > 0));
 }
 
 /** "Last updated 3d ago" from a time the daemon sent; nothing when it is
@@ -296,8 +326,9 @@ export function ReceivedStateLines({ received, teams, kind = "rules" }: { readon
   </>;
 }
 
-/** The tiles the team Rules this computer received make: one per group,
- *  with the team chip saying where it applies, and tags only where true.
+/** The tiles the team Rules this computer received make: one per heading
+ *  as written (never joined to its neighbour), with its own text and lock,
+ *  the team chip saying where it applies, and tags only where true.
  *  "Last updated" is said in the tab only, so a tile carries at most two tags. */
 export function receivedRuleEntries(received: TeamRulesReceived, t: TFunction): RuleTile[] {
   const entries: RuleTile[] = [];
@@ -309,7 +340,7 @@ export function receivedRuleEntries(received: TeamRulesReceived, t: TFunction): 
       const chip = everywhere
         ? name ? t("rulesSetup.store.teamReceived.chipEverywhere", { team: name }) : t("rulesSetup.store.teamReceived.chipEverywhereNoName")
         : name ? t("rulesSetup.store.teamReceived.chipSpace", { team: name, space }) : t("rulesSetup.store.teamReceived.chipSpaceNoName", { space });
-      const groups = ruleGroups(scope.markdown);
+      const groups = originalRuleGroups(scope.markdown);
       const keys = sharedRuleKeys(groups).map((key) => `received-${team.url}-${everywhere ? TEAM_RULES_EVERYONE : `p:${space}`}-${key.slice("shared-".length)}`);
       for (const [index, group] of groups.entries()) {
         // A locked rule stays on with the switch off: its tag says locked
@@ -319,10 +350,10 @@ export function receivedRuleEntries(received: TeamRulesReceived, t: TFunction): 
         const lock = group.heading === null ? undefined : scope.locked?.find((item) => item.heading === group.heading);
         const tags: string[] = [];
         if (scope.place.kind === "project" && scope.place.repository === "not_here") tags.push(t("rulesSetup.store.teamReceived.noRepository"));
-        else if (lock) tags.push(t(lock.reason === "permissions" ? "rulesSetup.store.teamReceived.lockedPermissions" : "rulesSetup.store.teamReceived.lockedSafety"));
+        else if (lock) tags.push(lockedTag(t, lock));
         else if (everywhere && team.everywhere_off) tags.push(t("rulesSetup.store.teamReceived.off"));
         entries.push({ key: keys[index], title: group.heading ?? t("rulesSetup.store.general"), body: group.body,
-          where: undefined, tag: chip, moreTags: tags, tools: [], rules: group.rules, received: { team, everywhere, updatedAt: scope.approved_at ?? team.fetched_at, lock } });
+          where: undefined, tag: chip, moreTags: tags, tools: [], rules: group.rules, received: { team, everywhere, space: everywhere ? TEAM_RULES_EVERYONE : space, heading: group.heading, revision: scope.revision, updatedAt: scope.approved_at ?? team.fetched_at, lock } });
       }
     }
   }
@@ -337,6 +368,9 @@ export function storeRuleTiles(overview: PersonalRulesOverview | undefined): Rea
   if (!overview) return tiles;
   const shared = ruleGroups(overview.shared);
   sharedRuleKeys(shared).forEach((key, index) => tiles.set(key, shared[index].heading));
+  // On a team's host each heading is its own tile; those are rules that are there too.
+  const written = ownSharedGroups(overview.shared, true);
+  written.keys.forEach((key, index) => { if (!tiles.has(key)) tiles.set(key, written.groups[index].heading); });
   for (const tool of overview.tools) if (ruleGroups(tool.text).length > 0) tiles.set(`tool-${tool.tool}`, toolDisplayName(tool.tool));
   for (const item of overview.read_when_needed ?? []) tiles.set(`read-${item.name}`, item.when);
   return tiles;
@@ -500,6 +534,14 @@ export type RuleTile = { key: string;
   teamSpace?: string;
   /** The version of that page the tile was read from. */
   teamHead?: string | null;
+  /** That team group is locked (UX-RULE-SHARE-8): why, who and when. */
+  teamLock?: TeamRuleLock;
+  /** A lock the team keeps on that group that does not hold: teammates
+   *  receive the rule as an ordinary one. It can still be unlocked. */
+  teamLockInactive?: TeamRuleLock;
+  /** When each copy was set, for a group the team's list of locks holds
+   *  more than once: unlocking here takes every copy off. */
+  teamLockCopies?: readonly string[];
   /** That team group is one of the owner's own rules, heading and text:
    *  the owner's text; null when it is not theirs; unset while their own
    *  rules are not read. */
@@ -515,10 +557,21 @@ export type RuleTile = { key: string;
 
 /** What a received team rule's tile knows of its team and place. */
 export type ReceivedTile = { readonly team: TeamRulesReceivedTeam; readonly everywhere: boolean;
+  /** The page it is on as a lock names it: `everyone`, or the team Space's name. */
+  readonly space: string;
+  /** The group's `##` heading; null for the text before the first one. */
+  readonly heading: string | null;
+  /** The page's approved version received: the owner or an admin locks on it. */
+  readonly revision?: string | null;
   /** When the page was approved, or else last received; said in the tab only. */
   readonly updatedAt?: string | null;
   /** The team locked this rule (UX-RULE-SHARE-9). */
   readonly lock?: TeamRuleLock };
+
+/** "Locked · safety" or "Locked · permissions": a locked tile's tag. */
+export function lockedTag(t: TFunction, lock: TeamRuleLock): string {
+  return t(lock.reason === "permissions" ? "rulesSetup.store.teamReceived.lockedPermissions" : "rulesSetup.store.teamReceived.lockedSafety");
+}
 
 /** How many of a team's Everywhere rules it locked: they stay on with its switch off. */
 export function lockedEverywhereCount(team: TeamRulesReceivedTeam): number {
@@ -549,8 +602,8 @@ export const isTeamTile = (entry: RuleTile) => entry.teamSpace !== undefined || 
  *  With the team's Rules this computer hosts, a shared group says where on them it already is. */
 export function storeRuleEntries(data: PersonalRulesOverview, t: TFunction, language: string | undefined, waitingReviewKeys: ReadonlyMap<string, string> = new Map(), team?: TeamRulesShared): RuleTile[] {
   const entries: RuleTile[] = [];
-  const shared = ruleGroups(data.shared);
-  const sharedKeys = sharedRuleKeys(shared);
+  // With a team hosted here, each heading is its own tile: Share sends that heading's own text.
+  const { groups: shared, keys: sharedKeys, counts } = ownSharedGroups(data.shared, team !== undefined);
   // The daemon sends each group's origin in document order: the Nth group
   // with a heading pairs with the Nth origin with that heading.
   const seen = new Map<string | null, number>();
@@ -566,7 +619,7 @@ export function storeRuleEntries(data: PersonalRulesOverview, t: TFunction, lang
     const groupsWithHeading = shared.filter((other) => other.heading === group.heading).length;
     const origin = sameHeading.length === groupsWithHeading ? sameHeading[nth]?.origin : undefined;
     entries.push({ key: sharedKeys[index], origin, title: group.heading ?? t("rulesSetup.store.general"), body: group.body, where: null,
-      tag: sharedIn ? t("rulesSetup.store.teamShare.sharedShort") : null, tools: null, rules: group.rules || 1,
+      tag: sharedIn ? t("rulesSetup.store.teamShare.sharedShort") : null, tools: null, rules: counts[index],
       shareHeading: team && group.heading ? group.heading : undefined, sharedIn });
   }
   for (const tool of data.tools) {
@@ -626,21 +679,28 @@ function hostedTeamChip(t: TFunction, team: string | null | undefined, space: st
     : name ? t("rulesSetup.store.teamShare.chipSpace", { team: name, space }) : t("rulesSetup.store.teamShare.chipSpaceNoName", { space });
 }
 
-/** The tiles the team's Rules this computer hosts make: one per group, each
- *  with the team chip as its tag. `own` is the person's own rules, to tell a
+/** The tiles the team's Rules this computer hosts make: one per heading as
+ *  written (never joined to its neighbour), each with its own text, lock
+ *  and actions, and the team chip as its tag. `own` is the person's own rules, to tell a
  *  team rule shared from one of them (same heading, same text) from one
  *  that is not theirs; undefined while they are not read. */
 export function teamRuleEntries(team: TeamRulesShared, own: PersonalRulesOverview | undefined, t: TFunction): RuleTile[] {
-  const mine = own ? ruleGroups(own.shared) : [];
+  const mine = own ? originalRuleGroups(own.shared) : [];
   const entries: RuleTile[] = [];
   for (const scope of team.scopes) {
-    const groups = ruleGroups(scope.markdown);
+    const groups = originalRuleGroups(scope.markdown);
     const keys = teamRuleKeys(scope.space, groups);
     // The chip says what the tile is: the team's rule, not a second copy of the person's own.
     const chip = hostedTeamChip(t, team.team, scope.space);
     for (const [index, group] of groups.entries()) {
+      // A locked rule says so, and why, like a teammate's tile (UX-RULE-SHARE-8).
+      const copies = group.heading === null ? [] : (scope.locked ?? []).filter((item) => item.heading === group.heading);
+      const teamLock = copies[0];
+      // A lock that does not hold is not called Locked: the tab says so, and still unlocks it.
+      const teamLockInactive = group.heading === null || teamLock ? undefined : scope.inactive?.find((item) => item.heading === group.heading);
       entries.push({ key: keys[index], title: group.heading ?? t("rulesSetup.store.general"), body: group.body,
         where: undefined, tag: chip, tools: [], rules: group.rules, teamSpace: scope.space, teamHead: scope.head, shareHeading: group.heading ?? undefined,
+        teamLock, teamLockInactive, teamLockCopies: copies.length > 1 ? copies.map((item) => item.at) : undefined, moreTags: teamLock ? [lockedTag(t, teamLock)] : undefined,
         // Until the person's own rules are read, whether it is theirs is unknown.
         ownRule: own ? mine.find((rule) => rule.heading === group.heading && ruleText(rule.body) === ruleText(group.body))?.body ?? null : undefined });
     }
@@ -678,7 +738,7 @@ export function offersTouching(offers: readonly TeamRulesHostProposal[] | undefi
   // An offer to a team hosted elsewhere never changes a tile hosted here,
   // even when a Space shares its name.
   const scope = team?.scopes.find((item) => item.space === entry.teamSpace);
-  const onlyTile = scope !== undefined && ruleGroups(scope.markdown).length === 1;
+  const onlyTile = scope !== undefined && originalRuleGroups(scope.markdown).length === 1;
   return (offers ?? []).filter((offer) => offer.team == null && offer.space === entry.teamSpace && (offer.changes ?? []).some((change) => {
     if ((change.heading ?? null) !== heading) return false;
     const whole = change.heading == null && change.after === offer.markdown;
@@ -755,12 +815,13 @@ function headOf(shared: TeamRulesShared | undefined, space: string): string | nu
   return scope ? scope.head : undefined;
 }
 
-/** How many groups on one place of the team's Rules have this heading,
- *  with this text when one is given. */
+/** How many groups on one place of the team's Rules have this heading as
+ *  written, one with no text under it included (sharing there would still
+ *  replace or repeat it); with this text when one is given. */
 function groupsThere(shared: TeamRulesShared | undefined, space: string, heading: string, text?: string): number {
   const scope = shared?.scopes.find((item) => item.space === space);
   if (!scope) return 0;
-  return ruleGroups(scope.markdown).filter((group) => group.heading === heading && (text === undefined || ruleText(group.body) === ruleText(text))).length;
+  return splitGroups(scope.markdown).filter((group) => group.heading === heading && (text === undefined || ruleText(group.body) === ruleText(text))).length;
 }
 
 /** The notice and the busy flag, kept with the page's queries so the Rules
@@ -906,7 +967,8 @@ export function useTeamRuleShare(showStore: boolean) {
     const heading = entry.shareHeading;
     if (heading === undefined) return [];
     if (entry.teamSpace !== undefined) {
-      if (entry.ownRule === undefined) return [];
+      // A locked rule cannot be taken off the team's rules: it is unlocked first (UX-RULE-SHARE-8).
+      if (entry.ownRule === undefined || entry.teamLock) return [];
       const ownText = entry.ownRule;
       return [{ label: t(ownText !== null ? "rulesSetup.store.teamShare.stop" : "rulesSetup.store.teamShare.remove"),
         disabled: busy, run: () => void stopSharing(entry.key, heading, entry.teamSpace!, entry.teamHead ?? null, ownText) }];

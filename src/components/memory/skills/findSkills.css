@@ -143,6 +143,11 @@ button.skills-tile-state { cursor: pointer; }
 .share-rule-choice:has(input:disabled) { color: var(--mem-text-secondary); }
 .share-rule-choice .find-skills-muted { margin-left: auto; }
 .share-rule-project { display: grid; gap: 4px; padding-left: 24px; }
+/* The lock question shows the text the lock covers: one heading's own rules (UX-RULE-SHARE-8). */
+.lock-rule-text { max-height: 180px; overflow: auto; padding: 8px 12px; border-radius: var(--mem-r-6); background: var(--mem-hover); }
+.lock-rule-text .rules-store-body { padding: 0; }
+.lock-rule-text .rules-store-body > :first-child { margin-top: 0; }
+.lock-rule-text .rules-store-body > :last-child { margin-bottom: 0; }
 .rules-tile-detail-head { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; justify-content: space-between; }
 .rules-tile-share { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .rules-tile-share .find-skills-link-button { margin-left: 0; }
