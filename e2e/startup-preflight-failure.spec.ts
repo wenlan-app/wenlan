@@ -4,7 +4,6 @@ import { collectBrowserErrors, installTauriMock } from "./tauriMock";
 
 test("first run explains a terminal startup preflight failure and allows leaving setup", async ({ page }, info) => {
   await page.setViewportSize({ width: 1280, height: 720 });
-  await page.route("**/favicon.ico", route => route.fulfill({ status: 204 }));
   const errors = collectBrowserErrors(page);
   const controller = await installTauriMock(page, { locale: "en", rawActions: [] });
   await page.exposeBinding("__startupPreflightState", () => "failed");
