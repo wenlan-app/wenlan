@@ -2418,7 +2418,12 @@ pub async fn read_space_rules(
         // Piped output and `--format json` keep every field: an AI tool needs
         // the rule ids to report a rule that changed its plan.
         ResolvedFormat::Json => print_json(&response)?,
-        ResolvedFormat::Table => print!("{}", rules_for_a_person(&response)),
+        // These are only the rules that come from pages; say where the rest are,
+        // so this list is not read as all of the person's rules.
+        ResolvedFormat::Table => print!(
+            "{}\nThese come from your pages. {TOOL_RULES_HINT}\n",
+            rules_for_a_person(&response)
+        ),
     }
     Ok(())
 }

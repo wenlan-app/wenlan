@@ -1809,7 +1809,8 @@ fn ux_skill_14_plain_rules_lists_a_saved_rule_with_where_it_came_from() {
              to remove it: wenlan rules remove rule0123456789abcdef\n\
              - Answer in plain words.\n  \
              saved from the terminal, kept in \"Rules I saved\", used in every Space\n  \
-             to remove it: wenlan rules remove rule1123456789abcdef\n",
+             to remove it: wenlan rules remove rule1123456789abcdef\n\n\
+             These come from your pages. The rules in your AI tools' own files: run `wenlan rules status`.\n",
         )
         .stdout(predicate::str::contains("written by you").not());
     assert_eq!(sent(&received)[0].0, "GET /api/skills/rules");
