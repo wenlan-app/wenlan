@@ -1940,8 +1940,6 @@ impl SkillState<Vec<u8>> {
         Ok(())
     }
 
-    /// Whether this card is one an AI tool saved with a time and no other
-    /// version waits: the only kind that may go on without a question.
     /// This card is the newest of several AI tools' versions, and each of
     /// them has a save time, so newest wins (product intent: copies that
     /// differ, the newest wins, told after with Undo).
@@ -1957,6 +1955,8 @@ impl SkillState<Vec<u8>> {
         })
     }
 
+    /// Whether this card is one an AI tool saved with a time and no other
+    /// version waits: it may go on without a question.
     fn saved_alone_with_a_time(&self, id: &str) -> bool {
         self.saved
             .get(id)
