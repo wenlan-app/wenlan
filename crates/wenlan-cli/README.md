@@ -408,6 +408,10 @@ Arguments:
 
 - `[TOPIC]`: Optional topic for a separately-labelled same-Space recall.
 
+Options:
+
+- `--all`: Print every item instead of the newest few.
+
 #### `wenlan brief update`
 
 Apply a typed item-level handoff update from JSON.

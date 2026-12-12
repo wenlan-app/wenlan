@@ -20,6 +20,10 @@ pub struct BriefArgs {
     #[arg(value_name = "TOPIC")]
     pub topic: Option<String>,
 
+    /// Print every item instead of the newest few.
+    #[arg(long)]
+    pub all: bool,
+
     #[command(subcommand)]
     pub command: Option<BriefCommand>,
 }
@@ -145,7 +149,7 @@ pub async fn run(
                             // default changed between the two reads) is ignored.
                             .filter(|plain| plain.space == response.space)
                             .unwrap_or_default();
-                        print!("{}", format_brief(&response, &plain))
+                        print!("{}", format_brief(&response, &plain, args.all))
                     }
                 }
             }
@@ -190,7 +194,7 @@ pub fn load_update(path: &Path) -> Result<BriefUpdateRequest> {
 /// raw words, because an AI tool can use the ids. Item lines are the ones the
 /// web shows (`plain`, from GET /api/brief/plain); the cleaned original is the
 /// last resort for an item with no plain line.
-fn format_brief(response: &BriefReadResponse, plain: &BriefPlainView) -> String {
+fn format_brief(response: &BriefReadResponse, plain: &BriefPlainView, all: bool) -> String {
     match response.state {
         BriefReadState::SpaceNotResolved => {
             "No Space for this folder yet. Inside a git repository, `wenlan init` sets one up. \
@@ -205,7 +209,7 @@ fn format_brief(response: &BriefReadResponse, plain: &BriefPlainView) -> String 
         BriefReadState::Ready => response
             .brief
             .as_ref()
-            .map(|brief| format_ready_brief(brief, response, plain))
+            .map(|brief| format_ready_brief(brief, response, plain, all))
             .unwrap_or_else(|| "Brief response was marked ready without Brief data.\n".into()),
     }
 }
@@ -270,9 +274,35 @@ fn format_ready_brief(
     brief: &Brief,
     response: &BriefReadResponse,
     plain: &BriefPlainView,
+    all: bool,
 ) -> String {
-    format_ready_brief_body(brief, response.related_context.as_ref(), plain)
+    if all {
+        return format_ready_brief_body(brief, response.related_context.as_ref(), plain);
+    }
+    // The newest few, as the web's "Working on" lists them; the rest is one flag away.
+    let mut active: Vec<BriefItem> = brief.active.clone();
+    active.sort_by_key(|item| std::cmp::Reverse(item.updated_at.max(item.added_at)));
+    let hidden = active.len().saturating_sub(SHORT_LISTED) + brief.backlog.len();
+    active.truncate(SHORT_LISTED);
+    let short = Brief {
+        active,
+        backlog: Vec::new(),
+        ..brief.clone()
+    };
+    let output = format_ready_brief_body(&short, response.related_context.as_ref(), plain);
+    if hidden == 0 {
+        return output;
+    }
+    output.replacen(
+        "\nBacklog\n  (none)\n",
+        &format!("\n{hidden} more: `wenlan brief --all`\n"),
+        1,
+    )
 }
+
+/// Items the short Brief lists: the number the web's "Working on" lists
+/// (`WORKING_ON_LISTED` in `src/components/memory/pages/WorkingOn.tsx`).
+const SHORT_LISTED: usize = 6;
 
 fn format_ready_brief_body(
     brief: &Brief,
@@ -427,7 +457,7 @@ mod tests {
             getting_started: None,
         };
 
-        let output = format_brief(&response, &BriefPlainView::default());
+        let output = format_brief(&response, &BriefPlainView::default(), true);
 
         assert!(output.contains("open PR"));
         assert!(output.contains("Related Context: release"));
@@ -544,6 +574,7 @@ mod tests {
                 getting_started: None,
             },
             &BriefPlainView::default(),
+            true,
         );
 
         assert!(output.starts_with("Version 1 ("));
@@ -566,6 +597,7 @@ mod tests {
                 getting_started: None,
             },
             &BriefPlainView::default(),
+            true,
         );
 
         assert!(
@@ -588,7 +620,7 @@ mod tests {
             getting_started: None,
         };
 
-        let output = format_brief(&response, &BriefPlainView::default());
+        let output = format_brief(&response, &BriefPlainView::default(), true);
 
         // The hint names the canonical write verb a CLI user can actually run.
         assert!(!output.contains("The first handoff"));
@@ -636,5 +668,57 @@ mod tests {
         assert!(output.contains("  - Weekly retro step 1…\n"), "{output}");
         assert!(output.contains("  - Later thing\n"), "{output}");
         assert!(!output.contains("split linux"), "{output}");
+    }
+
+    #[test]
+    fn the_brief_lists_the_newest_few_and_says_how_to_see_the_rest() {
+        let item = |n: i64| BriefItem {
+            id: format!("id-{n}"),
+            text: format!("item number {n}"),
+            details: None,
+            state: BriefItemState::Active,
+            added_at: n,
+            gate: None,
+            version: 1,
+            confirmed: true,
+            filled_by_wenlan: false,
+            updated_at: 0,
+        };
+        let response = BriefReadResponse {
+            state: BriefReadState::Ready,
+            space: Some("work".into()),
+            brief: Some(Brief {
+                space_id: "s".into(),
+                space: "work".into(),
+                last_session_summary: "summary".into(),
+                last_handoff_at: Some(1),
+                version: 1,
+                active: (1..=8).map(item).collect(),
+                backlog: vec![item(0)],
+            }),
+            related_context: None,
+            code_basis_pending: None,
+            code_basis_pending_explained: false,
+            getting_started: None,
+        };
+        let short = format_brief(&response, &BriefPlainView::default(), false);
+        assert!(
+            short.contains("item number 8") && short.contains("item number 3"),
+            "{short}"
+        );
+        assert!(
+            !short.contains("item number 2") && !short.contains("Backlog"),
+            "{short}"
+        );
+        assert!(
+            short.ends_with("\n3 more: `wenlan brief --all`\n"),
+            "{short}"
+        );
+        let all = format_brief(&response, &BriefPlainView::default(), true);
+        assert!(
+            all.contains("item number 1") && all.contains("item number 0"),
+            "{all}"
+        );
+        assert!(!all.contains("more:"), "{all}");
     }
 }
