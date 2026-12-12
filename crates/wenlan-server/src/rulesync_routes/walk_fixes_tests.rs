@@ -205,6 +205,27 @@ fn summaries(f: &Fixture) -> Vec<wenlan_types::held_skills::HeldSkillSummary> {
     summaries
 }
 
+#[test]
+fn old_wenlan_distill_tile_says_it_can_be_removed() {
+    let f = Fixture::new();
+    fs::create_dir_all(f.setup.home.join(".codex/skills/distill")).unwrap();
+    f.write(
+        ".codex/skills/distill/SKILL.md",
+        "---\nname: distill\ndescription: Distill with Wenlan.\n---\nDo it.\n",
+    );
+    f.adopt_from_plan();
+    auto_share(&f);
+    let tile = summaries(&f)
+        .into_iter()
+        .find(|skill| skill.name == "distill")
+        .unwrap();
+    assert!(!tile.withheld);
+    assert_eq!(
+        tile.reason.as_deref(),
+        Some(super::share::OLD_WENLAN_COPY_REASON)
+    );
+}
+
 /// A skill the person kept in one tool from its card says so, not that
 /// another tool has its own copy, and no share moves it.
 #[test]

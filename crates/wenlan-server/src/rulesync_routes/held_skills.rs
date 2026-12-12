@@ -148,6 +148,14 @@ fn canonical_wenlan_copy(name: &str, files: &SkillFiles) -> Option<&'static str>
     canonical_wenlan_name(name)
 }
 
+fn adopted_wenlan_copy(skill: &AdoptedSkill) -> Option<&'static str> {
+    canonical_wenlan_copy(&skill.name, &skill.files).or_else(|| {
+        super::share::is_old_wenlan_copy(skill)
+            .then(|| canonical_wenlan_name(&skill.name))
+            .flatten()
+    })
+}
+
 fn canonical_wenlan_name(name: &str) -> Option<&'static str> {
     let mut candidate = name;
     loop {
@@ -235,6 +243,7 @@ fn add_observed_wenlan_skills(
             HeldSkillScope::Every,
             files,
             None,
+            false,
         ) {
             skills.push(skill);
         }
@@ -312,11 +321,12 @@ fn held_and_key_like(
     states: &BTreeMap<String, WebSuggestionState>,
     team: Option<&ForTeam>,
 ) -> (Vec<HeldSkill>, BTreeSet<String>) {
-    let mut candidates: Vec<(String, HeldSkillStore, HeldSkillScope, SkillFiles)> = Vec::new();
+    let mut candidates: Vec<(String, HeldSkillStore, HeldSkillScope, SkillFiles, bool)> =
+        Vec::new();
     let saved_names: BTreeSet<String> = saved.iter().map(|(name, ..)| name.clone()).collect();
     let saved: Vec<_> = saved
         .into_iter()
-        .map(|(name, scope, files)| (name, HeldSkillStore::Saved, scope, files))
+        .map(|(name, scope, files)| (name, HeldSkillStore::Saved, scope, files, false))
         .collect();
     // Who set each personal and installed skill, by name.
     let mut first_found: BTreeMap<String, SkillSetBy> = BTreeMap::new();
@@ -332,7 +342,7 @@ fn held_and_key_like(
     // name, unless the person has a skill of that name.
     let person_names: BTreeSet<_> = personal
         .iter()
-        .filter(|skill| canonical_wenlan_copy(&skill.name, &skill.files).is_none())
+        .filter(|skill| adopted_wenlan_copy(skill).is_none())
         .map(|skill| skill.name.as_str())
         .chain(saved_names.iter().map(String::as_str))
         .chain(
@@ -342,8 +352,7 @@ fn held_and_key_like(
                 .map(|(record, _)| record.name.as_str()),
         )
         .collect();
-    let listed_name = |skill: &AdoptedSkill| match canonical_wenlan_copy(&skill.name, &skill.files)
-    {
+    let listed_name = |skill: &AdoptedSkill| match adopted_wenlan_copy(skill) {
         Some(name) => {
             let mut name = name.to_owned();
             while person_names.contains(name.as_str()) {
@@ -386,9 +395,7 @@ fn held_and_key_like(
             continue;
         };
         // Wenlan's own skills reach every tool through its plugin.
-        let scope = if rank != (false, false)
-            || canonical_wenlan_copy(&skill.name, &skill.files).is_some()
-        {
+        let scope = if rank != (false, false) || adopted_wenlan_copy(skill).is_some() {
             HeldSkillScope::Every
         } else {
             HeldSkillScope::Tools {
@@ -410,6 +417,7 @@ fn held_and_key_like(
             HeldSkillStore::Personal,
             scope,
             skill.files.clone(),
+            adopted_wenlan_copy(skill).is_some(),
         ));
     }
     candidates.extend(saved_after);
@@ -422,14 +430,14 @@ fn held_and_key_like(
             Scope::Space { name } => HeldSkillScope::Space { name },
         };
         sources.entry(record.name.clone()).or_insert(record.source);
-        candidates.push((record.name, HeldSkillStore::Registry, scope, files));
+        candidates.push((record.name, HeldSkillStore::Registry, scope, files, false));
     }
     let mut key_like = BTreeSet::new();
     for name in adopted_keys {
         blocked.insert(name.clone());
         key_like.insert(name);
     }
-    for (name, _, _, files) in &candidates {
+    for (name, _, _, files, _) in &candidates {
         if files.values().any(|bytes| contains_credential_bytes(bytes)) {
             blocked.insert(name.clone());
             key_like.insert(name.clone());
@@ -437,12 +445,12 @@ fn held_and_key_like(
     }
 
     let mut held: BTreeMap<String, HeldSkill> = BTreeMap::new();
-    for (name, store, scope, files) in candidates {
+    for (name, store, scope, files, owned) in candidates {
         if blocked.contains(&name) || held.contains_key(&name) {
             continue;
         }
         let state = states.get(&name).cloned();
-        if let Some(mut skill) = one_skill(name.clone(), store, scope, files, state) {
+        if let Some(mut skill) = one_skill(name.clone(), store, scope, files, state, owned) {
             if !skill.wenlan_owned {
                 skill.summary.set_by = match store {
                     HeldSkillStore::Saved => Some(SkillSetBy::Saved),
@@ -588,9 +596,9 @@ fn one_skill(
     scope: HeldSkillScope,
     files: SkillFiles,
     last_suggestion: Option<WebSuggestionState>,
+    owned: bool,
 ) -> Option<HeldSkill> {
-    let wenlan_owned =
-        store == HeldSkillStore::Builtin || canonical_wenlan_copy(&name, &files).is_some();
+    let wenlan_owned = store == HeldSkillStore::Builtin || owned;
     let bytes: BTreeMap<String, Vec<u8>> = files
         .into_iter()
         .filter_map(|(path, bytes)| listed_path(&path).map(|path| (path, bytes)))
@@ -809,16 +817,13 @@ fn place_on_disk_at(
             .then(|| {
                 adopted
                     .iter()
-                    .find(|held| {
-                        held.name == skill.name
-                            && canonical_wenlan_copy(&held.name, &held.files).is_none()
-                    })
+                    .find(|held| held.name == skill.name && adopted_wenlan_copy(held).is_none())
                     .or_else(|| adopted.iter().find(|held| held.name == skill.name))
                     .or_else(|| {
                         canonical_name.and_then(|name| {
-                            adopted.iter().find(|held| {
-                                canonical_wenlan_copy(&held.name, &held.files) == Some(name)
-                            })
+                            adopted
+                                .iter()
+                                .find(|held| adopted_wenlan_copy(held) == Some(name))
                         })
                     })
             })
@@ -826,7 +831,7 @@ fn place_on_disk_at(
         let owned = if skill.store == HeldSkillStore::Builtin {
             canonical_name
         } else {
-            adopted.and_then(|held| canonical_wenlan_copy(&held.name, &held.files))
+            adopted.and_then(adopted_wenlan_copy)
         };
         let managed: Vec<_> = managed
             .iter()
@@ -1032,6 +1037,15 @@ pub(super) fn stated_reasons(
                 reason.push(' ');
             }
             reason.push_str(&skip);
+        }
+        if summary.store == HeldSkillStore::Personal
+            && manifest.master.skills.iter().any(|skill| {
+                skill.name == summary.name
+                    && canonical_wenlan_name(&skill.name).is_none()
+                    && super::share::is_old_wenlan_copy(skill)
+            })
+        {
+            summary.reason = Some(super::share::OLD_WENLAN_COPY_REASON.into());
         }
     }
 }

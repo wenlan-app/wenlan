@@ -75,6 +75,67 @@ fn ux_skill_42_canonical_named_copy_does_not_hide_personal_skill() {
 }
 
 #[test]
+fn old_wenlan_brief_folds_but_own_brief_stays_personal() {
+    let old = adopted(
+        "brief",
+        false,
+        &["codexcli"],
+        &skill_md("brief", "Wenlan Brief"),
+    );
+    let own = adopted(
+        "brief",
+        false,
+        &["claudecode"],
+        &skill_md("brief", "My notes"),
+    );
+    let held = held_skills(
+        &[old, own],
+        Vec::new(),
+        HeldRegistrySkills::default(),
+        &BTreeMap::new(),
+    );
+    assert_eq!(
+        names(&held),
+        [
+            ("brief", HeldSkillStore::Personal),
+            ("wenlan-brief", HeldSkillStore::Personal)
+        ]
+    );
+    assert!(
+        held.iter()
+            .find(|skill| skill.summary.name == "wenlan-brief")
+            .unwrap()
+            .wenlan_owned
+    );
+    assert!(
+        !held
+            .iter()
+            .find(|skill| skill.summary.name == "brief")
+            .unwrap()
+            .wenlan_owned
+    );
+}
+
+#[test]
+fn own_review_is_a_personal_tile_without_a_wenlan_reason() {
+    let own = adopted(
+        "review",
+        false,
+        &["codexcli"],
+        &skill_md("review", "My code review checklist"),
+    );
+    let held = held_skills(
+        &[own],
+        Vec::new(),
+        HeldRegistrySkills::default(),
+        &BTreeMap::new(),
+    );
+    assert_eq!(names(&held), [("review", HeldSkillStore::Personal)]);
+    assert!(!held[0].summary.withheld);
+    assert_eq!(held[0].summary.reason, None);
+}
+
+#[test]
 fn ux_skill_42_owned_copy_avoids_both_personal_names() {
     let home = tempfile::tempdir().unwrap();
     let mut own = adopted(
@@ -1082,6 +1143,7 @@ fn held_skills_say_which_managed_tools_hold_each_one_on_disk() {
             scope,
             files(&[("SKILL.md", "Body.\n")]),
             None,
+            false,
         )
         .unwrap()
         .summary
@@ -1177,6 +1239,7 @@ fn ux_skill_42_a_skill_held_for_some_tools_says_so_and_promises_no_sync() {
             },
             files(&[("SKILL.md", "Body.\n")]),
             None,
+            false,
         )
         .unwrap()
         .summary,

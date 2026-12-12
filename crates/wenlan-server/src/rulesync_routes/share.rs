@@ -140,6 +140,10 @@ fn is_wenlan_plugin_copy(skill: &wenlan_core::rulesync_adopt::AdoptedSkill) -> b
     named && wenlan
 }
 
+pub(super) fn is_old_wenlan_copy(skill: &wenlan_core::rulesync_adopt::AdoptedSkill) -> bool {
+    is_wenlan_owned_bundle_copy(skill) || is_wenlan_plugin_copy(skill)
+}
+
 fn skill_tree_version(files: &BTreeMap<PathBuf, Vec<u8>>) -> String {
     let mut hash = Sha256::new();
     for (path, bytes) in files {
@@ -289,6 +293,8 @@ pub(crate) const UNDO_NOT_FINISHED: &str = "This share could not be undone yet:"
 pub(super) const DIFFERENT_COPIES_REASON: &str = "Not in every tool because two tools hold different copies of it. Use one copy in all tools from its tile.";
 
 pub(super) const WENLAN_OWN_SKILL_REASON: &str = "This is one of Wenlan's own skills. Wenlan adds it to an AI tool when you connect that tool to Wenlan, so it is not copied like your own skills.";
+pub(super) const OLD_WENLAN_COPY_REASON: &str =
+    "An old copy from an earlier Wenlan. Remove it here if you don't need it.";
 
 /// A fixed refusal sentence, for a skill that reached some tools only.
 fn partly_shared_reason(reason: &str) -> String {
@@ -363,7 +369,7 @@ pub(super) fn auto_share_unreasoned_skills(
             .skills
             .iter()
             .filter(|entry| entry.name == name && !entry.locations.is_empty())
-            .any(|entry| is_wenlan_owned_bundle_copy(entry) || is_wenlan_plugin_copy(entry))
+            .any(is_old_wenlan_copy)
         {
             auto_share_refusal_reason("wenlan managed bundle")
                 .expect("bundle refusal has a stable reason")
