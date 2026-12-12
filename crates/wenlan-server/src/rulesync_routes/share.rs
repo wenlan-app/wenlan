@@ -325,7 +325,14 @@ pub(super) fn auto_share_unreasoned_skills(
             .master
             .skills
             .iter()
-            .find(|skill| skill.name == name)
+            .find(|skill| skill.name == name && !is_old_wenlan_copy(skill))
+            .or_else(|| {
+                manifest
+                    .master
+                    .skills
+                    .iter()
+                    .find(|skill| skill.name == name)
+            })
         else {
             continue;
         };
@@ -383,7 +390,14 @@ pub(super) fn auto_share_unreasoned_skills(
                 .master
                 .skills
                 .iter()
-                .find(|skill| skill.name == name)
+                .find(|skill| skill.name == name && !is_old_wenlan_copy(skill))
+                .or_else(|| {
+                    manifest
+                        .master
+                        .skills
+                        .iter()
+                        .find(|skill| skill.name == name)
+                })
                 .filter(|skill| {
                     wants_auto_share(&manifest, skill)
                         || has_different_copies(&manifest, &name) && unsettled(&manifest, &name)
@@ -420,11 +434,9 @@ fn unsettled(manifest: &Manifest, name: &str) -> bool {
 /// Wenlan holds more than one copy of the name, and one of them is in two or
 /// more tools: it is never shared by itself (see `DIFFERENT_COPIES_REASON`).
 fn has_different_copies(manifest: &Manifest, name: &str) -> bool {
-    let mut copies = manifest
-        .master
-        .skills
-        .iter()
-        .filter(|skill| skill.name == name && !skill.locations.is_empty());
+    let mut copies = manifest.master.skills.iter().filter(|skill| {
+        skill.name == name && !skill.locations.is_empty() && !is_old_wenlan_copy(skill)
+    });
     copies.clone().count() >= 2 && copies.any(|skill| !skill.shared && skill.targets.len() >= 2)
 }
 
@@ -1136,7 +1148,7 @@ impl Setup {
                 .master
                 .skills
                 .iter()
-                .filter(|skill| skill.name == name)
+                .filter(|skill| skill.name == name && !is_old_wenlan_copy(skill))
                 .all(|skill| wants_auto_share(&manifest, skill))
         {
             return Ok(false);

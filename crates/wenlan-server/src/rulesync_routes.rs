@@ -2561,12 +2561,35 @@ fn share_held_skills(
                 .master
                 .skills
                 .into_iter()
-                .map(|skill| skill.name)
+                .filter(|skill| !share::is_old_wenlan_copy(skill))
+                .map(|skill| skill.name.clone())
                 .collect()
         })
         .unwrap_or_default();
     let mut elsewhere = Vec::new();
     for name in names {
+        if !held.contains(&name)
+            && setup
+                .load_if_present()
+                .ok()
+                .flatten()
+                .is_some_and(|manifest| {
+                    manifest
+                        .master
+                        .skills
+                        .iter()
+                        .any(|skill| skill.name == name && share::is_old_wenlan_copy(skill))
+                })
+        {
+            result.failed.push((
+                name.clone(),
+                format!(
+                    "{name} stays where it is: {}",
+                    share::OLD_WENLAN_COPY_REASON
+                ),
+            ));
+            continue;
+        }
         // The person kept a skill the setup holds in one tool from its card,
         // and now wants it in all: that choice no longer holds it back.
         if kept_for.contains_key(&name) && held.contains(&name) {
@@ -2791,13 +2814,21 @@ fn skill_holders_in(
                 .master
                 .skills
                 .iter()
-                .find(|held| &held.name == name);
+                .find(|held| &held.name == name && !share::is_old_wenlan_copy(held));
             let holds = |folder: &Path| home.join(folder).join("SKILL.md").is_file();
             let tools = PERSONAL_TARGETS
                 .iter()
                 .filter(|target| manifest.master.enrolls_target(target.id))
                 .filter(|target| {
-                    target
+                    (!manifest.master.skills.iter().any(|held| {
+                        &held.name == name
+                            && share::is_old_wenlan_copy(held)
+                            && held.targets.contains(target.id)
+                    }) || manifest.master.skills.iter().any(|held| {
+                        &held.name == name
+                            && !share::is_old_wenlan_copy(held)
+                            && held.targets.contains(target.id)
+                    })) && target
                         .skill_roots()
                         .any(|root| holds(&Path::new(root).join(name)))
                         || adopted
@@ -7871,7 +7902,7 @@ impl Setup {
             .master
             .skills
             .iter()
-            .filter(|skill| skill.name == name)
+            .filter(|skill| skill.name == name && !share::is_old_wenlan_copy(skill))
             .flat_map(|skill| skill.locations.values().flatten())
             .filter(|folder| removed.contains(*folder))
             .cloned()

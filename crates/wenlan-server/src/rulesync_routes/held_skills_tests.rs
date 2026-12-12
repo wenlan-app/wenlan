@@ -161,6 +161,41 @@ fn personal_brief_delivery_excludes_old_wenlan_copy() {
 }
 
 #[test]
+fn personal_brief_delivery_excludes_old_copy_listed_first() {
+    let home = tempfile::tempdir().unwrap();
+    for (tool, description) in [(".claude", "Wenlan Brief"), (".codex", "Mine")] {
+        let folder = home.path().join(tool).join("skills/brief");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("SKILL.md"), skill_md("brief", description)).unwrap();
+    }
+    let old = adopted(
+        "brief",
+        false,
+        &["claudecode"],
+        &skill_md("brief", "Wenlan Brief"),
+    );
+    let personal = adopted("brief", false, &["codexcli"], &skill_md("brief", "Mine"));
+    let held = held_skills(
+        &[old.clone(), personal.clone()],
+        Vec::new(),
+        HeldRegistrySkills::default(),
+        &BTreeMap::new(),
+    );
+    let mut summaries: Vec<_> = held.iter().map(|skill| skill.summary.clone()).collect();
+    place_on_disk(
+        home.path(),
+        &["claudecode", "codexcli"],
+        &[old, personal],
+        &mut summaries,
+    );
+    let mine = summaries
+        .iter()
+        .find(|skill| skill.name == "brief")
+        .unwrap();
+    assert_eq!(mine.delivered.as_ref().unwrap(), &["codexcli"]);
+}
+
+#[test]
 fn double_prefixed_marker_has_one_owner_decision() {
     let mut copy = adopted(
         "wenlan-wenlan-brief",

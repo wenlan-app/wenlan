@@ -832,7 +832,9 @@ fn place_on_disk_at(
         let adopted = adopted
             .iter()
             .find(|held| {
-                skill.store != HeldSkillStore::Saved && listed_adopted_name(held) == skill.name
+                skill.store != HeldSkillStore::Saved
+                    && listed_adopted_name(held) == skill.name
+                    && !super::share::is_old_wenlan_copy(held)
             })
             .or_else(|| {
                 (skill.store == HeldSkillStore::Builtin)

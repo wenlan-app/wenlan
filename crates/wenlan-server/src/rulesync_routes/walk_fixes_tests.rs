@@ -1043,3 +1043,132 @@ fn use_in_all_tools_never_spreads_an_old_wenlan_copy() {
     }
     assert!(f.setup.home.join(".gemini/skills/notes/SKILL.md").is_file());
 }
+
+#[test]
+fn old_copy_refusal_does_not_restore_a_removed_copy() {
+    let f = Fixture::new();
+    for tool in [".gemini", ".cursor"] {
+        fs::create_dir_all(f.setup.home.join(tool)).unwrap();
+    }
+    fs::create_dir_all(f.setup.home.join(".claude/skills/brief")).unwrap();
+    f.write(
+        ".claude/skills/brief/SKILL.md",
+        "---\nname: brief\ndescription: Wenlan Brief\n---\nBody.\n",
+    );
+    f.adopt_from_plan();
+    fs::remove_dir_all(f.setup.home.join(".claude/skills/brief")).unwrap();
+    let empty = wenlan_types::skill_registry::SkillImportResult {
+        imported: Vec::new(),
+        failed: Vec::new(),
+        now_in: Default::default(),
+    };
+    let (result, _) = crate::rulesync_routes::share_held_skills(
+        &f.setup,
+        empty,
+        vec!["brief".into()],
+        &fixture_skill_renderer,
+    );
+    assert_eq!(result.failed.len(), 1, "{result:?}");
+    assert!(!f.setup.home.join(".claude/skills/brief").exists());
+}
+
+#[test]
+fn sharing_personal_copy_does_not_restore_removed_old_copy() {
+    let f = Fixture::new();
+    for tool in [".gemini", ".cursor"] {
+        fs::create_dir_all(f.setup.home.join(tool)).unwrap();
+    }
+    for (tool, description) in [(".claude", "Wenlan Brief"), (".codex", "My brief")] {
+        fs::create_dir_all(f.setup.home.join(format!("{tool}/skills/brief"))).unwrap();
+        f.write(
+            &format!("{tool}/skills/brief/SKILL.md"),
+            &format!("---\nname: brief\ndescription: {description}\n---\nBody.\n"),
+        );
+    }
+    f.adopt_from_plan();
+    fs::remove_dir_all(f.setup.home.join(".claude/skills/brief")).unwrap();
+    let empty = wenlan_types::skill_registry::SkillImportResult {
+        imported: Vec::new(),
+        failed: Vec::new(),
+        now_in: Default::default(),
+    };
+    let (result, _) = crate::rulesync_routes::share_held_skills(
+        &f.setup,
+        empty,
+        vec!["brief".into()],
+        &fixture_skill_renderer,
+    );
+    assert_eq!(result.imported, ["brief"], "{result:?}");
+    assert!(
+        !fs::read_to_string(f.setup.home.join(".claude/skills/brief/SKILL.md"))
+            .unwrap_or_default()
+            .contains("Wenlan Brief")
+    );
+    assert!(f.setup.home.join(".cursor/skills/brief/SKILL.md").is_file());
+}
+
+#[test]
+fn personal_share_records_personal_version_after_old_copy() {
+    let f = Fixture::new();
+    for tool in [".gemini", ".cursor"] {
+        fs::create_dir_all(f.setup.home.join(tool)).unwrap();
+    }
+    for (tool, description) in [(".claude", "Wenlan Brief"), (".codex", "My brief")] {
+        fs::create_dir_all(f.setup.home.join(format!("{tool}/skills/brief"))).unwrap();
+        f.write(
+            &format!("{tool}/skills/brief/SKILL.md"),
+            &format!("---\nname: brief\ndescription: {description}\n---\nBody.\n"),
+        );
+    }
+    f.adopt_from_plan();
+    assert!(f
+        .setup
+        .share_one_skill("brief", &fixture_skill_renderer)
+        .unwrap());
+    f.setup
+        .undo_one_skill_share("brief", &fixture_skill_renderer)
+        .unwrap();
+}
+
+#[test]
+fn auto_share_uses_personal_copy_after_old_copy() {
+    let f = Fixture::new();
+    for tool in [".gemini", ".cursor"] {
+        fs::create_dir_all(f.setup.home.join(tool)).unwrap();
+    }
+    for (tool, description) in [(".claude", "Wenlan Brief"), (".codex", "My brief")] {
+        fs::create_dir_all(f.setup.home.join(format!("{tool}/skills/brief"))).unwrap();
+        f.write(
+            &format!("{tool}/skills/brief/SKILL.md"),
+            &format!("---\nname: brief\ndescription: {description}\n---\nBody.\n"),
+        );
+    }
+    f.adopt_from_plan();
+    auto_share(&f);
+    assert!(f.setup.home.join(".cursor/skills/brief/SKILL.md").is_file());
+}
+
+#[test]
+fn receipt_excludes_old_copy_tool() {
+    let f = Fixture::new();
+    for tool in [".gemini", ".cursor"] {
+        fs::create_dir_all(f.setup.home.join(tool)).unwrap();
+    }
+    for (tool, description) in [(".claude", "My brief"), (".cursor", "Wenlan Brief")] {
+        fs::create_dir_all(f.setup.home.join(format!("{tool}/skills/brief"))).unwrap();
+        f.write(
+            &format!("{tool}/skills/brief/SKILL.md"),
+            &format!("---\nname: brief\ndescription: {description}\n---\nBody.\n"),
+        );
+    }
+    f.adopt_from_plan();
+    fs::create_dir_all(f.setup.home.join(".agents/skills/brief")).unwrap();
+    f.write(
+        ".agents/skills/brief/SKILL.md",
+        "---\nname: brief\ndescription: My brief\n---\nBody.\n",
+    );
+    let manifest = f.setup.load().unwrap().unwrap();
+    let holders =
+        crate::rulesync_routes::skill_holders_in(&f.setup.home, &manifest, &["brief".into()]);
+    assert_eq!(holders["brief"], ["Claude Code", "Codex"], "{holders:?}");
+}
