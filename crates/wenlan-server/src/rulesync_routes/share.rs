@@ -358,7 +358,13 @@ pub(super) fn auto_share_unreasoned_skills(
         // elsewhere: which copy goes everywhere is the person's choice, so it
         // is not shared by itself, and the tile says why instead of waiting
         // for a sync.
-        let refusal = if is_wenlan_owned_bundle_copy(skill) || is_wenlan_plugin_copy(skill) {
+        let refusal = if manifest
+            .master
+            .skills
+            .iter()
+            .filter(|entry| entry.name == name)
+            .any(|entry| is_wenlan_owned_bundle_copy(entry) || is_wenlan_plugin_copy(entry))
+        {
             auto_share_refusal_reason("wenlan managed bundle")
                 .expect("bundle refusal has a stable reason")
         } else if different_copies {
@@ -435,7 +441,7 @@ fn has_different_copies(manifest: &Manifest, name: &str) -> bool {
         .master
         .skills
         .iter()
-        .filter(|skill| skill.name == name);
+        .filter(|skill| skill.name == name && !skill.locations.is_empty());
     copies.clone().count() >= 2 && copies.any(|skill| !skill.shared && skill.targets.len() >= 2)
 }
 
@@ -503,7 +509,8 @@ pub(super) fn clear_stale_skill_share_preferences(setup: &Setup) -> Result<()> {
         .map(|target| target.id)
         .collect();
     let left_out = drop_left_out_locations(setup, &mut manifest)?;
-    let merged = merge_copies_in_every_tool(&mut manifest, &targets);
+    let ignored = rulesync_registry::ignored_skill_folders(&setup.data)?;
+    let merged = merge_copies_in_every_tool(&mut manifest, &targets, &ignored);
     if merged
         || left_out
         || old_keep_only != manifest.skill_keep_only.len()
@@ -589,6 +596,7 @@ fn drop_left_out_locations(setup: &Setup, manifest: &mut Manifest) -> Result<boo
             keep
         });
         if !tools.is_empty() {
+            skill.shared = false;
             reasons.push((skill.name.clone(), left_out_reason(&tools)));
         }
     }
@@ -621,13 +629,21 @@ fn drop_left_out_locations(setup: &Setup, manifest: &mut Manifest) -> Result<boo
 /// become one entry, marked shared, with every tool's folder. A share can
 /// leave the shared folder's copy and a tool's own identical copy as two
 /// entries, which then disagree on whether the skill is shared.
-pub(super) fn merge_copies_in_every_tool(manifest: &mut Manifest, targets: &[&str]) -> bool {
+pub(super) fn merge_copies_in_every_tool(
+    manifest: &mut Manifest,
+    targets: &[&str],
+    ignored: &BTreeSet<PathBuf>,
+) -> bool {
     if targets.is_empty() {
         return false;
     }
     let mut changed = false;
     let mut index = 0;
     while index < manifest.master.skills.len() {
+        let mut left_out = manifest
+            .skill_share_reasons
+            .get(&manifest.master.skills[index].name)
+            .is_some_and(|reason| is_left_out_reason(reason));
         let first = &manifest.master.skills[index];
         // A skill the person kept in one tool stays that tool's, even where
         // a copy of it is in every tool.
@@ -643,6 +659,22 @@ pub(super) fn merge_copies_in_every_tool(manifest: &mut Manifest, targets: &[&st
                     && skill.upstream == first.upstream
             })
             .collect();
+        left_out |= targets.iter().any(|target| {
+            let held = same.iter().any(|&other| {
+                manifest.master.skills[other]
+                    .locations
+                    .contains_key(*target)
+            });
+            !held
+                && personal_target(target).is_some_and(|spec| {
+                    spec.skill_roots()
+                        .any(|root| ignored.contains(&Path::new(root).join(&first.name)))
+                })
+        });
+        if left_out && manifest.master.skills[index].shared {
+            manifest.master.skills[index].shared = false;
+            changed = true;
+        }
         let covers = targets.iter().all(|target| {
             same.iter().any(|&other| {
                 manifest.master.skills[other]
@@ -651,7 +683,7 @@ pub(super) fn merge_copies_in_every_tool(manifest: &mut Manifest, targets: &[&st
                     .is_some_and(|folders| !folders.is_empty())
             })
         });
-        if covers && (same.len() > 1 || !manifest.master.skills[index].shared) {
+        if covers && (same.len() > 1 || !left_out && !manifest.master.skills[index].shared) {
             for &other in same.iter().skip(1).rev() {
                 let removed = manifest.master.skills.remove(other);
                 let kept = &mut manifest.master.skills[index];
@@ -660,7 +692,7 @@ pub(super) fn merge_copies_in_every_tool(manifest: &mut Manifest, targets: &[&st
                     kept.locations.entry(target).or_default().extend(folders);
                 }
             }
-            manifest.master.skills[index].shared = true;
+            manifest.master.skills[index].shared = !left_out;
             changed = true;
         }
         index += 1;
@@ -1184,7 +1216,9 @@ impl Setup {
                     .filter(|skill| skill.name == name)
                     .any(|skill| skill.locations.contains_key(target.id));
                 let skipped = by == ShareBy::Wenlan
-                    && ignored.contains(&Path::new(target.skills.destination).join(name));
+                    && target
+                        .skill_roots()
+                        .any(|root| ignored.contains(&Path::new(root).join(name)));
                 !held && !skipped
             });
             if let Some(stay) = listing.stays.first() {
@@ -1304,7 +1338,8 @@ impl Setup {
             manifest.skill_share_reasons.insert(name.to_owned(), reason);
         }
         let targets: Vec<&str> = enrolled.iter().map(|target| target.id).collect();
-        merge_copies_in_every_tool(&mut manifest, &targets);
+        let ignored = rulesync_registry::ignored_skill_folders(&self.data)?;
+        merge_copies_in_every_tool(&mut manifest, &targets, &ignored);
         manifest.extension_paths.clear();
         self.save(&manifest)?;
         Ok(true)
@@ -1615,7 +1650,7 @@ impl Setup {
         PERSONAL_TARGETS
             .iter()
             .filter(|target| {
-                manifest.master.overlays.contains_key(target.id)
+                manifest.master.enrolls_target(target.id)
                     && self.home.join(target.folder()).is_dir()
             })
             .collect()
@@ -1738,7 +1773,7 @@ impl Setup {
             if only.is_some_and(|only| skill.name != only) {
                 continue;
             }
-            if is_wenlan_owned_bundle_copy(skill) {
+            if is_wenlan_owned_bundle_copy(skill) || is_wenlan_plugin_copy(skill) {
                 continue;
             }
             if only.is_none() && manifest.skill_keep_only.contains(&skill.name) {
@@ -1803,7 +1838,11 @@ impl Setup {
             }
             for target in missing {
                 let folder = Path::new(target.skills.destination).join(name);
-                if !skip_ignored || !ignored.contains(&folder) {
+                if !skip_ignored
+                    || !target
+                        .skill_roots()
+                        .any(|root| ignored.contains(&Path::new(root).join(name)))
+                {
                     wanted.entry((target.id, folder)).or_default().push((
                         index,
                         source_target,
@@ -5667,7 +5706,11 @@ mod tests {
             .push(entry("codexcli", ".agents/skills/cite"));
         manifest.skill_keep_only.insert("cite".into());
         let targets = ["claudecode", "codexcli"];
-        assert!(!merge_copies_in_every_tool(&mut manifest, &targets));
+        assert!(!merge_copies_in_every_tool(
+            &mut manifest,
+            &targets,
+            &BTreeSet::new()
+        ));
         let cite: Vec<_> = manifest
             .master
             .skills
@@ -5678,6 +5721,10 @@ mod tests {
         assert!(cite.iter().all(|skill| !skill.shared));
         // Without the Keep only, the two are one shared entry.
         manifest.skill_keep_only.clear();
-        assert!(merge_copies_in_every_tool(&mut manifest, &targets));
+        assert!(merge_copies_in_every_tool(
+            &mut manifest,
+            &targets,
+            &BTreeSet::new()
+        ));
     }
 }

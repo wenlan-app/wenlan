@@ -1001,6 +1001,42 @@ pub(super) fn stated_reasons(
         {
             summary.reason = Some(STILL_TRYING.into());
         }
+        let skipped: Vec<&str> = PERSONAL_TARGETS
+            .iter()
+            .filter(|target| manifest.master.enrolls_target(target.id))
+            .filter(|target| {
+                let roots: Vec<_> = target.skill_roots().collect();
+                !roots.iter().any(|root| {
+                    home.join(root)
+                        .join(&summary.name)
+                        .join("SKILL.md")
+                        .is_file()
+                }) && roots.iter().any(|root| {
+                    let folder = Path::new(root).join(&summary.name);
+                    ignored.contains(&folder) && !removed.contains(&folder)
+                })
+            })
+            .map(|target| target.tool.display_name())
+            .collect();
+        if !skipped.is_empty() {
+            let skip = super::share::left_out_reason(&skipped);
+            let reason = summary.reason.get_or_insert_with(String::new);
+            if reason == SHARED_ON_NEXT_SYNC {
+                reason.clear();
+            }
+            if !reason.contains(&skip) {
+                if reason.ends_with(" because you skipped a folder there that may be this skill.") {
+                    if let Some(start) = reason.rfind("Not in ") {
+                        reason.truncate(start);
+                        *reason = reason.trim().to_owned();
+                    }
+                }
+                if !reason.is_empty() {
+                    reason.push(' ');
+                }
+                reason.push_str(&skip);
+            }
+        }
     }
 }
 
@@ -1569,7 +1605,15 @@ fn skills_list(
 ) -> HeldSkillsList {
     for skill in &mut skills {
         if let Some(reason) = reasons.get(&skill.summary.name) {
-            skill.summary.reason = Some(reason.clone());
+            let skip = skill.summary.reason.as_deref().and_then(|current| {
+                current.split(". ").find(|sentence| {
+                    sentence.ends_with("because you skipped a folder there that may be this skill.")
+                })
+            });
+            skill.summary.reason = Some(match skip {
+                Some(skip) if !reason.contains(skip) => format!("{reason} {skip}"),
+                _ => reason.clone(),
+            });
         }
     }
     let shared_count = skills.iter().filter(|skill| skill.summary.shared).count();
