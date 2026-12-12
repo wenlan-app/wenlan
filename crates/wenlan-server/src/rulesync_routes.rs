@@ -224,14 +224,10 @@ fn require_local_person_at(
 
 // The person marker has already been verified against the local key by the
 // middleware. These three operations also permit a named local AI caller.
-fn require_local_rules_access(headers: &HeaderMap) -> Result<(), ServerError> {
-    check_local_rules_access(
-        headers,
-        "only the person using the daemon on this computer can change the tool setup",
-    )
-}
+const SETUP_CHANGE_REFUSAL: &str =
+    "only the person using the daemon on this computer can change the tool setup";
 
-fn check_local_rules_access(headers: &HeaderMap, refusal: &str) -> Result<(), ServerError> {
+fn require_local_rules_access(headers: &HeaderMap) -> Result<(), ServerError> {
     let local = matches!(
         crate::security::bind_scope_from_env(),
         crate::security::BindScope::Unset | crate::security::BindScope::Loopback
@@ -241,7 +237,7 @@ fn check_local_rules_access(headers: &HeaderMap, refusal: &str) -> Result<(), Se
         .and_then(|value| value.to_str().ok())
         .is_some_and(|value| value.trim() == wenlan_types::requests::PERSON_CALLER_VALUE);
     if !local || !authenticated {
-        return Err(ServerError::ValidationError(refusal.into()));
+        return Err(ServerError::ValidationError(SETUP_CHANGE_REFUSAL.into()));
     }
     if (headers.contains_key(wenlan_types::SESSION_HEADER) || headers.contains_key("x-agent-name"))
         && !wenlan_core::rulesync_personal::enabled()
@@ -254,10 +250,15 @@ fn check_local_rules_access(headers: &HeaderMap, refusal: &str) -> Result<(), Se
 }
 
 async fn status(headers: HeaderMap) -> Result<Json<RulesSetupStatus>, ServerError> {
-    check_local_rules_access(
-        &headers,
-        "only the person using Wenlan on this computer can see the tool setup",
-    )?;
+    // The same check as every other route here; only the refusal names what was asked.
+    require_local_rules_access(&headers).map_err(|error| match error {
+        ServerError::ValidationError(text) if text == SETUP_CHANGE_REFUSAL => {
+            ServerError::ValidationError(
+                "only the person using Wenlan on this computer can see the tool setup".into(),
+            )
+        }
+        other => other,
+    })?;
     let person = crate::memory_routes::caller_is_person(&headers)
         && !headers.contains_key(wenlan_types::SESSION_HEADER)
         && !headers.contains_key("x-agent-name");
