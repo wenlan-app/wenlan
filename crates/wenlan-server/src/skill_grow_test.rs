@@ -754,7 +754,7 @@ async fn existing_skill_suggestions_are_person_only_positional_and_undo_conflict
         &scratch.pages,
         "Research",
         "Release process",
-        "Use the merge queue because required checks run there.",
+        "Use the merge queue because required checks run there. Never Deploy on Fridays.",
     )
     .await;
     let source = scratch.db.get_page(&source_id).await.unwrap().unwrap();
@@ -779,6 +779,14 @@ async fn existing_skill_suggestions_are_person_only_positional_and_undo_conflict
         saved_from: None,
         saved_by: None,
     };
+    let fragment = SkillLine {
+        text: "Deploy on Fridays".into(),
+        source_quote: "Deploy on Fridays".into(),
+        ..approved_line.clone()
+    };
+    assert!(!source_line_is_eligible(&scratch.db, &space.id, &fragment)
+        .await
+        .unwrap());
     let rules_body = skill_grow::reconcile_rules_page(
         &space.name,
         std::slice::from_ref(&approved_line),

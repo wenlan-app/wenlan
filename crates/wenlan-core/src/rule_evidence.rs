@@ -141,7 +141,7 @@ async fn quoted_evidence(
             all_human &= match version {
                 Some(version) if version.edited_by == crate::post_write::PERSON_ASKED => {
                     let log = db.get_page_changelog(page_id).await?;
-                    serde_json::from_str::<Vec<wenlan_types::responses::PageChangelogEntry>>(&log)
+                    wenlan_types::responses::PageChangelogEntry::parse_changelog(&log)
                         .unwrap_or_default()
                         .iter()
                         .find(|entry| {

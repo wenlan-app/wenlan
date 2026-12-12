@@ -196,6 +196,12 @@ async fn ux_who_2_a_person_asked_write_lands_on_their_sentence_and_history_keeps
     .await
     .unwrap();
     assert!(result.wrote);
+    db.execute_batch_for_test(
+        r#"UPDATE pages SET changelog = json_insert(changelog, '$[#]',
+           json('{"timestamp":1,"edited_by":"agent_refresh","summary":"legacy"}'))
+           WHERE id = 'p'"#,
+    )
+    .await;
     assert!(
         crate::rule_evidence::line_evidence(&db, "p", exact)
             .await

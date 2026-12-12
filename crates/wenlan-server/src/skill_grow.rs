@@ -404,7 +404,10 @@ async fn source_line_is_eligible(
         return Ok(false);
     };
     Ok(revision.created_at == line.source_revision_at
-        && skill_grow::citation_free(&revision.content).contains(&line.source_quote)
+        && skill_grow::whole_sentence_matches(
+            &skill_grow::citation_free(&revision.content),
+            &line.source_quote,
+        )
         && (line.person_edited
             || skill_grow::meaning_is_consistent(&line.text, &line.source_quote)))
 }

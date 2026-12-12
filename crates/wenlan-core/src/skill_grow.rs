@@ -136,17 +136,22 @@ pub fn meaning_is_consistent(text: &str, quote: &str) -> bool {
 
 /// A rule must keep the whole sentence, including any negation or condition.
 pub fn whole_sentence_matches(words: &str, text: &str) -> bool {
+    fn split_ending(s: &str) -> (&str, bool) {
+        let body = s.trim_end_matches(['.', '!', '?', '。', '！', '？']);
+        (body, s[body.len()..].contains(['?', '？']))
+    }
+
     if !text.trim().is_empty() && words.trim() == text.trim() {
         return true;
     }
-    let endings = ['.', '!', '?', '。', '！', '？'];
-    let text = text.trim().trim_end_matches(endings);
+    let (text, question) = split_ending(text.trim());
     !text.is_empty()
         && crate::authorship::sentence_units(words).iter().any(|unit| {
-            let sentence = unit.text.trim_end_matches(endings);
-            sentence == text
-                || bullet(sentence).is_some_and(|(_, item)| item.trim_start() == text)
-                || sentence.strip_prefix("I said: ") == Some(text)
+            let (sentence, is_question) = split_ending(&unit.text);
+            is_question == question
+                && (sentence == text
+                    || bullet(sentence).is_some_and(|(_, item)| item.trim_start() == text)
+                    || sentence.strip_prefix("I said: ") == Some(text))
         })
 }
 
@@ -1252,12 +1257,15 @@ pub fn parse_old_skill_suggestions(
                     && existing.lines().any(|line| line == suggestion.old_line)
             }
             SkillLineKind::Pitfall => {
+                let existing = existing.to_lowercase();
+                let pitfall = candidate.line.text.to_lowercase();
                 suggestion.new_pitfall == Some(true)
                     && suggestion.old_line.is_empty()
-                    && !whole_sentence_matches(
-                        &existing.to_lowercase(),
-                        &candidate.line.text.to_lowercase(),
-                    )
+                    && !existing
+                        .lines()
+                        .filter_map(bullet)
+                        .any(|(_, item)| item.trim() == pitfall.trim())
+                    && !whole_sentence_matches(&existing, &pitfall)
             }
             SkillLineKind::Rule => false,
         };
