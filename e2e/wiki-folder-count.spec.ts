@@ -26,31 +26,15 @@ function fixtureWithManyNotes() {
 }
 
 for (const mode of ["labels", "icons"] as const) {
-  test(`the Docs row shows its page count and the list reaches the last page at 1280 ${mode}`, async ({ page }, info) => {
+  test(`the Docs list reaches the last page at 1280 ${mode}`, async ({ page }, info) => {
     const errors = collectBrowserErrors(page);
     const fixture = fixtureWithManyNotes();
-    const listed = fixture.pages.filter((item) => (item.status === "active" || item.status === "draft") && item.creation_kind !== "entity").length;
     await installTauriMock(page, { locale: "en", rawActions: [], fixture, localStorage: {
       "wenlan-navigation-v1": JSON.stringify({ version: 2, visible: ["pages", "sources", "spaces", "memories", "entities", "graph"], sidebar: { visible: true, mode, width: 240 } }),
     } });
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.goto("/");
     const directory = await showWikiFolders(page);
-    // The count sits on the Docs row, at its right, as a bare number; the
-    // icon rail has no room for it and the list page needs none.
-    const row = page.locator(".notes-rail-nav").getByRole("button", { name: "Docs", exact: true });
-    if (mode === "labels") {
-      const count = row.locator(".notes-primary-count");
-      await expect(count).toHaveText(`${listed}`);
-      await expect(row).toHaveAttribute("aria-description", `Docs, ${listed} pages`);
-      const rowBox = await row.boundingBox();
-      const countBox = await count.boundingBox();
-      expect(rowBox).not.toBeNull(); expect(countBox).not.toBeNull();
-      expect(countBox!.x + countBox!.width).toBeLessThanOrEqual(rowBox!.x + rowBox!.width);
-      expect(countBox!.x).toBeGreaterThan(rowBox!.x + rowBox!.width / 2);
-    } else {
-      await expect(page.locator(".notes-rail-nav .notes-primary-count:visible")).toHaveCount(0);
-    }
     await expect(directory.locator(".wiki-workspace-note-count")).toHaveCount(0);
     await expect(directory.getByRole("button", { name: "Open Root page 01", exact: true })).toBeVisible();
     await expect(directory.getByRole("button", { name: "Open Entity shadow", exact: true })).toHaveCount(0);

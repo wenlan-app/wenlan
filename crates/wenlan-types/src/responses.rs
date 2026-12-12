@@ -880,6 +880,10 @@ pub struct SearchPagesResponse {
 pub struct PageInventoryEntry {
     #[serde(flatten)]
     pub page: Page,
+    /// Verified navigation targets for historical citations outside the
+    /// live source list. Only a full detail read can populate this field.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub detached_memory_ids: Vec<String>,
     /// Live Markdown path relative to the configured Wiki root, never an absolute
     /// path. `None` means no matching live file was verified. Older daemons omit
     /// this field; neither a page title nor a projection-state entry proves it.
@@ -1149,6 +1153,12 @@ pub struct IndexedFilesResponse {
 #[derive(Debug, Serialize, Deserialize)]
 pub struct DeleteCountResponse {
     pub deleted: usize,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub kept_on_hold: usize,
+}
+
+fn is_zero(n: &usize) -> bool {
+    *n == 0
 }
 
 // ===== Entity / Observation =====

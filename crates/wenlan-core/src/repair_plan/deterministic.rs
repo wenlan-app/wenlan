@@ -103,9 +103,10 @@ async fn resolve_duplicate_page_titles(
            FROM pages p
            JOIN pages collision
              ON collision.status='active'
+            AND COALESCE(collision.kind,'concept')!='entity'
             AND LOWER(collision.title)=LOWER(p.title)
             AND collision.space=p.space
-          WHERE p.status='active'{scope_clause}
+          WHERE p.status='active' AND COALESCE(p.kind,'concept')!='entity'{scope_clause}
           GROUP BY p.id,p.title,p.space
          HAVING COUNT(collision.id)>1
           ORDER BY p.id"
@@ -302,10 +303,12 @@ async fn renamed_page_title_still_actionable(
                  SELECT 1 FROM pages target
                   JOIN pages collision
                     ON collision.status='active'
+                   AND COALESCE(collision.kind,'concept')!='entity'
                    AND collision.id<>target.id
                    AND collision.space=COALESCE(?2,'00000000-0000-4000-8000-000000000001')
                    AND lower(collision.title)=lower(target.title)
                  WHERE target.id=?1 AND target.status='active'
+                   AND COALESCE(target.kind,'concept')!='entity'
                    AND target.space=COALESCE(?2,'00000000-0000-4000-8000-000000000001'))",
             libsql::params::Params::Positional(vec![
                 libsql::Value::Text(page_id.clone()),
@@ -1164,6 +1167,7 @@ async fn resolve_orphan_links(
            LEFT JOIN pages target
              ON LOWER(target.title)=LOWER(pl.label_key)
             AND target.status='active'
+            AND COALESCE(target.kind,'concept')!='entity'
             AND target.space=p.space
           WHERE pl.target_page_id IS NULL AND p.status='active'{scope_clause}
           GROUP BY pl.source_page_id,pl.label_key,p.space

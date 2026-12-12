@@ -6,6 +6,7 @@ import { i18n } from "../../../i18n";
 import {
   getAiMemoryImport,
   stopAiMemoryImport,
+  tellAiMemoryImport,
   listAgents,
   listSetAsideMaterial,
   listThings,
@@ -25,6 +26,7 @@ vi.mock("../../../lib/tauri", async (importOriginal) => ({
   setUiLanguage: vi.fn(() => Promise.resolve()),
   getAiMemoryImport: vi.fn(() => Promise.resolve({ found: [], ready: false, import: null })),
   stopAiMemoryImport: vi.fn(() => Promise.resolve({ undone: null })),
+  tellAiMemoryImport: vi.fn(() => Promise.resolve({ notice: null })),
 }));
 
 // One fixed midday clock: these tests seed "last night" with now - 60 and the
@@ -83,36 +85,83 @@ describe("HomeNightLines: not written yet", () => {
   });
 });
 
-describe("HomeNightLines: following AI tools' memory", () => {
-  beforeEach(() => {
+describe("HomeNightLines: told once what your AI tools' memory brought in", () => {
+  const notice = {
+    memories: 14,
+    tools: ["Claude Code", "Codex"],
+    more: true,
+    text: "Wenlan now shares what your AI tools remember. 14 memories came in from Claude Code and Codex, and more are being read. Every AI tool you use can now use them. Passwords stay out. Nothing is shared with a team.",
+    how: "To take them back or turn this off, run `wenlan sources ai-memory`.",
+  };
+  const on = { at: now - 60, last_at: now - 60, counts: {} as never, by_tool: [] };
+
+  beforeEach(async () => {
     vi.mocked(listThings).mockResolvedValue([]);
     vi.mocked(listSetAsideMaterial).mockResolvedValue({ groups: [] });
     vi.mocked(listAgents).mockResolvedValue([]);
-    localStorage.clear();
+    vi.mocked(tellAiMemoryImport).mockReset().mockResolvedValue({ notice: null });
+    vi.mocked(stopAiMemoryImport).mockClear();
+    await i18n.changeLanguage("en");
   });
 
-  it("UX-HOME-2 says once, with no count, that following is on, and Stop turns it off", async () => {
-    vi.mocked(getAiMemoryImport).mockResolvedValue({
-      found: [{ tool: "codex", memories: 4 }],
-      ready: true,
-      import: { at: now - 60, last_at: now - 60, counts: {} as never, by_tool: [] },
-    });
+  it("UX-MEM-9 tells once what came in, naming the tools with no count (UX-HOME-2), and Turn off turns it off", async () => {
+    vi.mocked(getAiMemoryImport).mockResolvedValue({ found: [{ tool: "codex", memories: 4 }], ready: true, import: on, notice });
+    vi.mocked(tellAiMemoryImport).mockResolvedValue({ notice });
     renderLines();
     const line = await screen.findByTestId("home-ai-memory");
+    expect(line).toHaveTextContent("Wenlan now shares what your AI tools remember. Memories came in from Claude Code and Codex, and more are being read. Every AI tool you use can now use them. Passwords stay out. Nothing is shared with a team.");
     expect(line.textContent).not.toMatch(/\d/);
-    fireEvent.click(screen.getByRole("button", { name: i18n.t("pages.overview.aiMemoryStop") }));
+    expect(tellAiMemoryImport).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("button", { name: "Take back" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Turn off" }));
     await waitFor(() => expect(stopAiMemoryImport).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(screen.queryByTestId("home-ai-memory")).toBeNull());
   });
 
-  it("says nothing a day after following was turned on", async () => {
-    vi.mocked(getAiMemoryImport).mockResolvedValue({
-      found: [],
-      ready: true,
-      import: { at: now - 2 * 24 * 60 * 60, last_at: now, counts: {} as never, by_tool: [] },
-    });
+  it("UX-MEM-9 leaves out \"more are being read\" when nothing more is", async () => {
+    const done = { ...notice, more: false };
+    vi.mocked(getAiMemoryImport).mockResolvedValue({ found: [], ready: true, import: on, notice: done });
+    vi.mocked(tellAiMemoryImport).mockResolvedValue({ notice: done });
+    renderLines();
+    const line = await screen.findByTestId("home-ai-memory");
+    expect(line).toHaveTextContent("Memories came in from Claude Code and Codex. Every AI tool you use can now use them.");
+    expect(line).not.toHaveTextContent("more are being read");
+  });
+
+  it("UX-MEM-9 Take back opens the dialog, and closing it ends the notice", async () => {
+    vi.mocked(getAiMemoryImport).mockResolvedValue({ found: [{ tool: "codex", memories: 4 }], ready: true, import: on, notice });
+    vi.mocked(tellAiMemoryImport).mockResolvedValue({ notice });
+    renderLines();
+    await screen.findByTestId("home-ai-memory");
+    fireEvent.click(screen.getByRole("button", { name: "Take back" }));
+    expect(await screen.findByTestId("ai-memory-here")).toBeInTheDocument();
+  });
+
+  it("UX-MEM-9 stays quiet when another surface already told the person", async () => {
+    // The status still showed a notice, but the terminal or an AI tool asked first.
+    vi.mocked(getAiMemoryImport).mockResolvedValue({ found: [], ready: true, import: on, notice });
+    renderLines();
+    await waitFor(() => expect(tellAiMemoryImport).toHaveBeenCalledTimes(1));
+    expect(screen.queryByTestId("home-ai-memory")).toBeNull();
+  });
+
+  it("UX-MEM-9 says nothing, and asks nothing, when nothing came in", async () => {
+    vi.mocked(getAiMemoryImport).mockResolvedValue({ found: [], ready: true, import: on });
     renderLines();
     await waitFor(() => expect(getAiMemoryImport).toHaveBeenCalled());
     expect(screen.queryByTestId("home-ai-memory")).toBeNull();
+    expect(tellAiMemoryImport).not.toHaveBeenCalled();
+  });
+
+  it("UX-MEM-9 says the notice in Chinese too", async () => {
+    await i18n.changeLanguage("zh-Hant");
+    vi.mocked(getAiMemoryImport).mockResolvedValue({ found: [], ready: true, import: on, notice });
+    vi.mocked(tellAiMemoryImport).mockResolvedValue({ notice });
+    renderLines();
+    const line = await screen.findByTestId("home-ai-memory");
+    expect(line).toHaveTextContent("文瀾現在會共用你的 AI 工具記得的事。");
+    expect(line).toHaveTextContent("還有一些正在讀");
+    expect(screen.getByRole("button", { name: "收回" })).toBeInTheDocument();
+    await i18n.changeLanguage("en");
   });
 });

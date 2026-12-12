@@ -14,6 +14,21 @@ describe("production browser adapter", () => {
     expect(fetch).toHaveBeenCalledWith("/api/config", expect.objectContaining({ method: "GET" }));
   });
 
+  it("returns the version array for an encoded memory source ID", async () => {
+    vi.stubGlobal("__WENLAN_WEB__", true);
+    const versions = [{ source_id: "mem/one", title: "Earlier note" }];
+    const fetch = vi.fn(async () => new Response(JSON.stringify({ versions })));
+    vi.stubGlobal("fetch", fetch);
+
+    await expect(
+      liveInvoke("get_version_chain_cmd", { sourceId: "mem/a b" }),
+    ).resolves.toEqual(versions);
+    expect(fetch).toHaveBeenCalledWith(
+      "/api/memory/mem%2Fa%20b/versions",
+      expect.objectContaining({ method: "GET" }),
+    );
+  });
+
   it("stores distinct manual captures with the authored body and returns the chunk count", async () => {
     vi.stubGlobal("__WENLAN_WEB__", true);
     const fetch = vi.fn(async () => new Response(JSON.stringify({ chunks_created: 2 })));
@@ -264,6 +279,19 @@ describe("person key (UX-SKILL-13)", () => {
       ["/api/team/rules/proposals", "POST", {}],
       ["/api/team/rules/proposals/a%2Fb/decision", "POST", { accept: true }],
       ["/api/team/rules/proposals/c/decision", "POST", { accept: false }],
+    ]);
+    for (const [, init] of calls) expect(init.headers).toMatchObject({ "x-wenlan-caller": "person" });
+  });
+
+  it("UX-RULE-SHARE-6: making someone an admin, and taking it back, goes out as the person", async () => {
+    const fetch = vi.fn(async () => new Response("{}"));
+    vi.stubGlobal("fetch", fetch);
+    await liveInvoke("team_set_admin", { id: "m/1", admin: true });
+    await liveInvoke("team_set_admin", { id: "m2", admin: false });
+    const calls = fetch.mock.calls as unknown as [string, RequestInit][];
+    expect(calls.map(([url, init]) => [url, init.method, init.body ? JSON.parse(String(init.body)) : undefined])).toEqual([
+      ["/daemon/api/team/members/m%2F1/admin", "PUT", { admin: true }],
+      ["/daemon/api/team/members/m2/admin", "PUT", { admin: false }],
     ]);
     for (const [, init] of calls) expect(init.headers).toMatchObject({ "x-wenlan-caller": "person" });
   });

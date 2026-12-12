@@ -738,6 +738,14 @@ pub(crate) fn parse_api_error_reason(bytes: &[u8]) -> Option<String> {
     {
         return Some(reason);
     }
+    // The fixed refusals of deciding a held memory hold no submitted text.
+    if matches!(
+        reason.as_str(),
+        "This memory changed. Ask again to see the current versions."
+            | "A tool's rule file needs review first. Review it in Rules, then confirm this preference again."
+    ) {
+        return Some(reason);
+    }
     // A "needs review first" refusal keeps only its opening: tool names and
     // fixed words. The file and reason after it stay behind.
     if let Some(opening) = wenlan_types::personal_rules::refusal::needs_review_first(&reason) {

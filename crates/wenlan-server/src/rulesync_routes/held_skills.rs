@@ -17,7 +17,7 @@ use wenlan_core::rulesync_team::skills::ToAllTools;
 use wenlan_core::skill_registry::{self, HeldRegistrySkills};
 use wenlan_types::held_skills::{
     HeldSkillFileEntry, HeldSkillRead, HeldSkillReadRequest, HeldSkillScope, HeldSkillStore,
-    HeldSkillSummary, HeldSkillsAutoShare, HeldSkillsList, HELD_SKILL_MAX_FILE_BYTES,
+    HeldSkillSummary, HeldSkillsAutoShare, HeldSkillsList, SkillSetBy, HELD_SKILL_MAX_FILE_BYTES,
 };
 use wenlan_types::personal_rules::WebSuggestionState;
 use wenlan_types::skill_registry::Scope;
@@ -318,6 +318,9 @@ fn held_and_key_like(
         .into_iter()
         .map(|(name, scope, files)| (name, HeldSkillStore::Saved, scope, files))
         .collect();
+    // Who set each personal and installed skill, by name.
+    let mut first_found: BTreeMap<String, SkillSetBy> = BTreeMap::new();
+    let mut sources: BTreeMap<String, String> = BTreeMap::new();
     // A team share reads a saved copy first: it is the copy the tools get.
     let (saved_first, saved_after) = match team {
         Some(_) => (saved, Vec::new()),
@@ -392,6 +395,16 @@ fn held_and_key_like(
                 tools: skill.targets.iter().cloned().collect(),
             }
         };
+        // Where it was first found, when only one tool ever held it; a
+        // share's own record says it better (see `gather_in`).
+        if records.len() == 1 && skill.targets.len() == 1 && !skill.shared {
+            if let Some(tool) = skill.targets.first() {
+                first_found.insert(
+                    name.clone(),
+                    SkillSetBy::PersonInTool { tool: tool.clone() },
+                );
+            }
+        }
         candidates.push((
             name.to_string(),
             HeldSkillStore::Personal,
@@ -408,6 +421,7 @@ fn held_and_key_like(
             Scope::All => HeldSkillScope::Every,
             Scope::Space { name } => HeldSkillScope::Space { name },
         };
+        sources.entry(record.name.clone()).or_insert(record.source);
         candidates.push((record.name, HeldSkillStore::Registry, scope, files));
     }
     let mut key_like = BTreeSet::new();
@@ -428,7 +442,19 @@ fn held_and_key_like(
             continue;
         }
         let state = states.get(&name).cloned();
-        if let Some(skill) = one_skill(name.clone(), store, scope, files, state) {
+        if let Some(mut skill) = one_skill(name.clone(), store, scope, files, state) {
+            if !skill.wenlan_owned {
+                skill.summary.set_by = match store {
+                    HeldSkillStore::Saved => Some(SkillSetBy::Saved),
+                    HeldSkillStore::Registry => {
+                        sources.get(&name).map(|source| SkillSetBy::Installed {
+                            source: source.clone(),
+                        })
+                    }
+                    HeldSkillStore::Personal => first_found.get(&name).cloned(),
+                    HeldSkillStore::Builtin => None,
+                };
+            }
             held.insert(name, skill);
         }
     }
@@ -600,6 +626,7 @@ fn one_skill(
             only_tool: None,
             withheld: false,
             left_out: Vec::new(),
+            set_by: wenlan_owned.then_some(SkillSetBy::Wenlan),
         },
         bytes,
         wenlan_owned,
@@ -633,6 +660,9 @@ fn withheld_skill(
             only_tool: None,
             withheld: true,
             left_out: Vec::new(),
+            set_by: Some(SkillSetBy::Installed {
+                source: record.source.clone(),
+            }),
         },
         bytes: BTreeMap::new(),
         wenlan_owned: false,
@@ -897,6 +927,7 @@ fn place_on_disk_at(
             // by a sync or a share.
             if owned.is_some() {
                 skill.reason = Some(super::share::WENLAN_OWN_SKILL_REASON.into());
+                skill.set_by = Some(SkillSetBy::Wenlan);
             }
         }
         if !skill.shared && managed.is_empty() {
@@ -909,8 +940,9 @@ fn place_on_disk_at(
 
 /// The reason each tile states, after where its skill is on disk is known:
 /// the person's Keep only, then nothing for a skill in every tool, then a
-/// copy the person removed by hand from some tools (with those tools in
-/// `left_out`), then a copy that lost its main file, then the reason a share
+/// copy the person removed by hand from some tools or left out of them (with
+/// every enabled tool that lacks it in `left_out`), then a copy that lost its
+/// main file, then the reason a share
 /// saved. A withheld skill keeps its own reason.
 pub(super) fn stated_reasons(
     home: &Path,
@@ -922,9 +954,20 @@ pub(super) fn stated_reasons(
     // why it is there, whatever a share said since.
     let kept_for = crate::rulesync_registry::kept_for_tools_only(data).unwrap_or_default();
     let removed = crate::rulesync_registry::removed_by_hand_folders(data).unwrap_or_default();
+    let ignored = crate::rulesync_registry::ignored_skill_folders(data).unwrap_or_default();
     for summary in summaries {
         if summary.withheld {
             continue;
+        }
+        // Wenlan's own skill, known from a saved share refusal: Wenlan set it,
+        // wherever a copy was first found.
+        if manifest
+            .skill_share_reasons
+            .get(&summary.name)
+            .map(String::as_str)
+            == Some(super::share::WENLAN_OWN_SKILL_REASON)
+        {
+            summary.set_by = Some(SkillSetBy::Wenlan);
         }
         if manifest.skill_keep_only.contains(&summary.name) {
             summary.reason = summary
@@ -944,7 +987,7 @@ pub(super) fn stated_reasons(
             // skill of that name copied it, say) is stale.
             summary.reason = None;
         } else if let Some((reason, tools)) =
-            removed_by_hand(home, &removed, &manifest.master.skills, &summary.name)
+            not_in_tools(home, &removed, &ignored, manifest, summary)
         {
             summary.reason = Some(reason);
             summary.left_out = tools;
@@ -961,44 +1004,105 @@ pub(super) fn stated_reasons(
     }
 }
 
-/// Why a held skill is not in some tools: the person removed its copy
-/// there by hand, and Wenlan left it out of those tools. With the reason,
-/// those tools' ids, which Use in all tools puts it back in.
-fn removed_by_hand(
+/// Why a held skill is not in some enabled tools, when the person removed
+/// its copy there by hand or left it out there (their skip list): one plain
+/// sentence per cause, naming every enabled tool that lacks it. With the
+/// reason, those tools' ids, which Use in all tools puts it back in. Only for
+/// the person's own skills from their tools; Wenlan's own skills say why
+/// they are where they are themselves.
+fn not_in_tools(
     home: &Path,
     removed: &BTreeSet<PathBuf>,
-    personal: &[AdoptedSkill],
-    name: &str,
+    ignored: &BTreeSet<PathBuf>,
+    manifest: &super::Manifest,
+    summary: &HeldSkillSummary,
 ) -> Option<(String, Vec<String>)> {
-    let targets: BTreeSet<&'static str> = personal
+    if summary.store != HeldSkillStore::Personal || summary.set_by == Some(SkillSetBy::Wenlan) {
+        return None;
+    }
+    let name = summary.name.as_str();
+    let gone = |folder: &Path| !home.join(folder).join("SKILL.md").is_file();
+    let enabled: Vec<&PersonalTarget> = PERSONAL_TARGETS
+        .iter()
+        .filter(|target| manifest.master.enrolls_target(target.id))
+        .collect();
+    // Only enabled tools: a tool the person turned off lacks nothing.
+    let removed_in: BTreeSet<&str> = manifest
+        .master
+        .skills
         .iter()
         .filter(|skill| skill.name == name)
         .flat_map(|skill| skill.locations.iter())
         .filter(|(_, folders)| {
-            folders.iter().any(|folder| {
-                removed.contains(folder) && !home.join(folder).join("SKILL.md").is_file()
-            })
-        })
-        .filter_map(|(target, _)| {
-            PERSONAL_TARGETS
+            folders
                 .iter()
-                .find(|personal| personal.id == target)
+                .any(|folder| removed.contains(folder) && gone(folder))
+        })
+        .map(|(target, _)| target.as_str())
+        .filter(|id| enabled.iter().any(|target| target.id == *id))
+        .collect();
+    // A folder on the skip list that is not a hand removal, and no longer
+    // holds the skill: the person chose to leave it out of that tool.
+    let left_in: BTreeSet<&str> = enabled
+        .iter()
+        .filter(|target| !removed_in.contains(target.id))
+        .filter(|target| {
+            target.skill_roots().any(|root| {
+                let folder = Path::new(root).join(name);
+                ignored.contains(&folder) && !removed.contains(&folder) && gone(&folder)
+            })
         })
         .map(|target| target.id)
         .collect();
-    if targets.is_empty() {
+    if removed_in.is_empty() && left_in.is_empty() {
         return None;
     }
-    let names: BTreeSet<&str> = targets
+    let delivered = summary.delivered.as_deref().unwrap_or_default();
+    let names = |pick: &dyn Fn(&str) -> bool| -> Vec<&'static str> {
+        enabled
+            .iter()
+            .filter(|target| pick(target.id))
+            .map(|target| target.tool.display_name())
+            .collect()
+    };
+    let removed_names = names(&|id| removed_in.contains(id));
+    let left_names = names(&|id| left_in.contains(id));
+    let other_names = names(&|id| {
+        !removed_in.contains(id) && !left_in.contains(id) && !delivered.iter().any(|t| t == id)
+    });
+    let mut causes = Vec::new();
+    if !removed_names.is_empty() {
+        causes.push(format!(
+            "{} because you removed it there",
+            super::share::tool_list(&removed_names)
+        ));
+    }
+    if !left_names.is_empty() {
+        causes.push(format!(
+            "{} because you chose to leave it out there",
+            super::share::tool_list(&left_names)
+        ));
+    }
+    let mut reason = format!("Not in {}.", causes.join(", and not in "));
+    if !other_names.is_empty() {
+        let tools = super::share::tool_list(&other_names);
+        // Wenlan copies a skill on from a tool that holds it; it does not
+        // spread one the person took out of every tool that had it.
+        reason.push_str(&if delivered.is_empty() {
+            format!(
+                " Not in {tools} because it is in none of your tools now, so Wenlan does not add it there."
+            )
+        } else {
+            format!(" Not in {tools} yet.")
+        });
+    }
+    let tools = enabled
         .iter()
-        .filter_map(|id| PERSONAL_TARGETS.iter().find(|target| target.id == *id))
-        .map(|target| target.tool.display_name())
+        .map(|target| target.id)
+        .filter(|id| !delivered.iter().any(|t| t == id))
+        .map(str::to_owned)
         .collect();
-    let names: Vec<&str> = names.into_iter().collect();
-    Some((
-        super::share::removed_there_reason(&names),
-        targets.into_iter().map(str::to_owned).collect(),
-    ))
+    Some((reason, tools))
 }
 
 /// Why a held skill cannot reach the rest: a tool's copy that Wenlan keeps
@@ -1247,6 +1351,38 @@ fn gather_in(
     // copy listed.
     let saved_keys = crate::rulesync_registry::kept_skill_key_names(&setup.data)?;
     held.retain(|skill| !saved_keys.contains(&skill.summary.name));
+    // A skill Wenlan shared to every tool came from the tool its share
+    // records: the person added it there. Without that record, the one tool
+    // it is in now may not be where it was added: when the person removed it
+    // from another tool, or left it out there, nothing is said.
+    let ignored = crate::rulesync_registry::ignored_skill_folders(&setup.data)?;
+    for skill in &mut held {
+        let shared_from = manifest
+            .as_ref()
+            .and_then(|manifest| manifest.skill_share_undo.get(&skill.summary.name));
+        if let Some(undo) = shared_from
+            .filter(|_| skill.summary.store == HeldSkillStore::Personal && !skill.wenlan_owned)
+        {
+            skill.summary.set_by = Some(SkillSetBy::PersonInTool {
+                tool: undo.source_tool.clone(),
+            });
+        } else if let Some(SkillSetBy::PersonInTool { tool }) = &skill.summary.set_by {
+            let own: Vec<&str> = PERSONAL_TARGETS
+                .iter()
+                .filter(|target| target.id == tool)
+                .flat_map(PersonalTarget::skill_roots)
+                .collect();
+            let elsewhere = PERSONAL_TARGETS
+                .iter()
+                .filter(|target| target.id != tool)
+                .flat_map(PersonalTarget::skill_roots)
+                .filter(|root| !own.contains(root))
+                .any(|root| ignored.contains(&Path::new(root).join(&skill.summary.name)));
+            if elsewhere {
+                skill.summary.set_by = None;
+            }
+        }
+    }
     key_like.extend(saved_keys);
     let tools = match manifest.as_ref().filter(|_| with_disk) {
         Some(manifest) => {

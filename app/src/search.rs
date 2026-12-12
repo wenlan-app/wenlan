@@ -2034,7 +2034,7 @@ pub async fn set_stability_cmd(
     } else {
         let req = requests::SetStabilityRequest { stability };
         let _resp: responses::SuccessResponse = client
-            .put_json(&format!("/api/memory/{}/stability", encoded_id), &req)
+            .put_json_as_person(&format!("/api/memory/{}/stability", encoded_id), &req)
             .await?;
     }
     Ok(())
@@ -2044,16 +2044,42 @@ pub async fn set_stability_cmd(
 pub async fn delete_memory(
     state: tauri::State<'_, State>,
     source_id: String,
+    permanent: Option<bool>,
 ) -> Result<(), String> {
     let client = daemon_client(&state).await;
-    // The person's delete in the app destroys the memory for good, as the
-    // app's confirmation says; an AI tool's delete only forgets it.
-    let _resp: responses::ForgetMemoryResponse = client
+    // The delete dialog asks for permanent removal. Neither only forgets.
+    let resp: responses::ForgetMemoryResponse = client
         .delete_path_as_person(&format!(
-            "/api/memory/delete/{}?permanent=true",
+            "/api/memory/delete/{}{}",
+            percent_encode_path_segment(&source_id),
+            if permanent.unwrap_or(true) {
+                "?permanent=true"
+            } else {
+                ""
+            }
+        ))
+        .await?;
+    if permanent == Some(false) && !(resp.deleted && resp.restorable) {
+        return Err("Could not forget this memory.".into());
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn restore_memory(
+    state: tauri::State<'_, State>,
+    source_id: String,
+) -> Result<(), String> {
+    let client = daemon_client(&state).await;
+    let resp: responses::RestoreMemoryResponse = client
+        .post_empty_as_person(&format!(
+            "/api/memory/restore/{}",
             percent_encode_path_segment(&source_id)
         ))
         .await?;
+    if !resp.restored {
+        return Err("Could not restore this memory.".into());
+    }
     Ok(())
 }
 
@@ -2086,6 +2112,7 @@ pub async fn list_memories_cmd(
     memory_type: Option<String>,
     confirmed: Option<bool>,
     limit: Option<usize>,
+    held: Option<bool>,
 ) -> Result<Vec<MemoryItem>, String> {
     let client = daemon_client(&state).await;
     let daemon_req = requests::ListMemoriesRequest {
@@ -2093,7 +2120,7 @@ pub async fn list_memories_cmd(
         space: domain,
         limit: limit.unwrap_or(200),
         confirmed,
-        held: false,
+        held: held.unwrap_or(false),
     };
     let resp: responses::ListMemoriesResponse =
         client.post_json("/api/memory/list", &daemon_req).await?;
@@ -2449,8 +2476,15 @@ pub async fn delete_by_time_range(
     }
     let client = daemon_client(&state).await;
     let req = requests::DeleteByTimeRangeRequest { start, end };
-    let _resp: responses::DeleteCountResponse =
-        client.delete_json("/api/chunks/time-range", &req).await?;
+    let resp: responses::DeleteCountResponse = client
+        .delete_json_as_person("/api/chunks/time-range", &req)
+        .await?;
+    if resp.kept_on_hold > 0 {
+        return Err(format!(
+            "Deleted {}. {} kept because they are on hold.",
+            resp.deleted, resp.kept_on_hold
+        ));
+    }
     Ok(())
 }
 
@@ -2475,8 +2509,15 @@ pub async fn delete_bulk(
             })
             .collect(),
     };
-    let _resp: responses::DeleteCountResponse =
-        client.post_json("/api/chunks/delete-bulk", &req).await?;
+    let resp: responses::DeleteCountResponse = client
+        .post_json_as_person("/api/chunks/delete-bulk", &req)
+        .await?;
+    if resp.kept_on_hold > 0 {
+        return Err(format!(
+            "Deleted {}. {} kept because they are on hold.",
+            resp.deleted, resp.kept_on_hold
+        ));
+    }
     Ok(())
 }
 
@@ -3854,6 +3895,25 @@ pub async fn team_update_member(
         .await
 }
 
+/// Makes a person an admin of the team, or an ordinary member again.
+#[tauri::command]
+pub async fn team_set_admin(
+    state: tauri::State<'_, State>,
+    id: String,
+    admin: bool,
+) -> Result<team::TeamMember, String> {
+    let client = daemon_client(&state).await;
+    client
+        .put_json_as_person(
+            &format!(
+                "/api/team/members/{}/admin",
+                percent_encode_path_segment(&id)
+            ),
+            &team::TeamAdminRequest { admin },
+        )
+        .await
+}
+
 /// Removes a person: their key stops working at once.
 #[tauri::command]
 pub async fn team_remove_member(
@@ -4548,7 +4608,6 @@ pub async fn rules_setup_adopt(
         confirmed_plan_id: None,
         token,
         home: Some(rules_setup_home()?),
-        include_keys: false,
     };
     daemon_client(&state)
         .await
@@ -7228,6 +7287,16 @@ pub async fn undo_ai_memory_tool(
 ) -> Result<wenlan_types::ai_memory_import::AiMemoryToolUndo, String> {
     let client = { state.read().await.client.clone() };
     client.undo_ai_memory_tool(&tool).await
+}
+
+/// Asks whether this window tells the person, once, that following
+/// brought something in (the daemon gives the notice to one asker only).
+#[tauri::command]
+pub async fn tell_ai_memory_import(
+    state: tauri::State<'_, State>,
+) -> Result<wenlan_types::ai_memory_import::AiMemoryTold, String> {
+    let client = { state.read().await.client.clone() };
+    client.tell_ai_memory_import().await
 }
 
 /// The person follows an AI tool they stopped following again.

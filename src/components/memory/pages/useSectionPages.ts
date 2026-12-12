@@ -8,7 +8,7 @@ import { readRecentSpaceHistory } from "../../../lib/recentSpaces";
 import { useScope } from "../team/scope";
 import { EXPLICIT_BROWSE_QUERY_POLICY, listAllActivePages, listAllActivePagesExplicitBrowse, listAllDraftPages, listAllDraftPagesExplicitBrowse } from "./listAllPages";
 import { collectPageInventory } from "./pageInventory";
-import { PAGE_SECTIONS, pageSection, spaceLayout, type PageSection, type SpaceLayout } from "./pageSections";
+import { pageSection, spaceLayout, type PageSection, type SpaceLayout } from "./pageSections";
 import { SPACE_FOLDERS_QUERY_KEY } from "./SpaceFoldersPrompt";
 import { useSavedRulesPages } from "../skills/useSavedRulesPages";
 
@@ -34,7 +34,7 @@ export type SectionPages = {
 
 /** The person's pages, split into Docs, Skills and Rules. `browsing` is the
  *  list page, where the person asked to see them; without it the read is the
- *  quiet one the left side's counts use. Both share the tree's query keys. */
+ *  quiet one Recent uses. Both share the tree's query keys. */
 export function useSectionPages(browsing = false): SectionPages {
   const active = useQuery({ queryKey: browsing ? ["pages", "active"] : ["pages", "inventory", "passive", "active"], queryFn: browsing ? listAllActivePagesExplicitBrowse : listAllActivePages, ...(browsing ? EXPLICIT_BROWSE_QUERY_POLICY : { staleTime: 30_000 }) });
   const drafts = useQuery({ queryKey: browsing ? ["pages", "draft"] : ["pages", "inventory", "passive", "draft"], queryFn: browsing ? listAllDraftPagesExplicitBrowse : listAllDraftPages, ...(browsing ? EXPLICIT_BROWSE_QUERY_POLICY : { staleTime: 30_000 }) });
@@ -64,11 +64,6 @@ export function useSectionPages(browsing = false): SectionPages {
     failed: active.isError || drafts.isError,
     retry: () => { void active.refetch(); void drafts.refetch(); },
   };
-}
-
-export function sectionCounts(sections: SectionPages): Partial<Record<PageSection, number>> {
-  if (!sections.settled) return {};
-  return Object.fromEntries(PAGE_SECTIONS.map((section) => [section, sections.bySection[section].length]));
 }
 
 /** The pages opened lately on this computer that still exist, newest first,

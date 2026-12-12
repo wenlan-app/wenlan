@@ -34,8 +34,7 @@ pub(crate) enum Action {
     Manage,
     /// Govern the team's Rules: accept offered changes and lock safety or
     /// permission rules, on the pages the member can read. The owner and
-    /// admins. Asked by the admin routes that come next.
-    #[cfg_attr(not(test), allow(dead_code))]
+    /// admins.
     Govern,
 }
 

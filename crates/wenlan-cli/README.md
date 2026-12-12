@@ -773,7 +773,6 @@ Options:
 - `--details`: Show every item in the preview.
 - `--keep-rule <N[,N]>`: Keep numbered rule lines in their own tools.
 - `--confirm <CONFIRM>`: Confirm the plan shown to the person.
-- `--include-keys`: Also offer the MCP servers that may contain a key. You are still asked to type y or yes; an AI tool cannot share them.
 
 #### `wenlan rules status`
 
@@ -1372,7 +1371,7 @@ Options:
 
 ##### `wenlan team rules proposals`
 
-List the changes to the team's Rules waiting for review.
+List the changes to the team's Rules waiting for review: on the team host, or on the computer of the team's owner or an admin.
 
 ```text
 wenlan team rules proposals [OPTIONS] [COMMAND]
@@ -1397,7 +1396,7 @@ Options:
 
 ##### `wenlan team rules offer`
 
-Offer a change to one of a team's Rules pages: the team's owner decides. Or take back your offer while it waits, with --withdraw.
+Offer a change to one of a team's Rules pages: the team's owner or an admin decides. Or take back your offer while it waits, with --withdraw.
 
 ```text
 wenlan team rules offer [OPTIONS] <FILE|--withdraw <ID>>
@@ -1765,6 +1764,14 @@ Options:
 - `--pending`: Only pending captures (not yet confirmed; what the MCP list_pending tool returns).
 - `--held`: Only memories on hold: an AI tool's note disagrees with them, so no AI tool is given them until you decide.
 
+#### `wenlan memories decide`
+
+Decide what to keep when AI tools disagree.
+
+```text
+wenlan memories decide [OPTIONS]
+```
+
 #### `wenlan memories pending`
 
 List captures waiting for review (the list_pending tool).
@@ -1901,7 +1908,7 @@ wenlan sources ai-memory [OPTIONS] [COMMAND]
 
 ##### `wenlan sources ai-memory start`
 
-Turn it on (or, when it is on, read the tools again).
+Turn it on again after you turned it off (or, when it is on, read the tools again). It is on by itself until you turn it off.
 
 ```text
 wenlan sources ai-memory start [OPTIONS]

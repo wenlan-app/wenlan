@@ -155,6 +155,8 @@ export function baseResponse(command: string, args: unknown, context: BaseRespon
     case "get_ai_memory_import": return { found: [], ready: false, import: null };
     case "start_ai_memory_import": return { at: 0, last_at: 0, counts: { read: 0, sensitive: 0, not_knowledge: 0, already: 0, added: 0, conflicts: 0, undecided: 0, updated: 0, removed: 0, waiting: 0 }, by_tool: [] };
     case "stop_ai_memory_import": return { undone: null };
+    // Nothing came in, so there is nothing to tell.
+    case "tell_ai_memory_import": return { notice: null };
     // Following is off in the fixture, so there is no tool to undo or follow.
     case "undo_ai_memory_tool": case "follow_ai_memory_tool": throw new TauriMockArgumentError(command, "tool");
     case "move_session_thing": throw new TauriMockArgumentError(command, "fromThingId");

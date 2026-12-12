@@ -146,6 +146,16 @@ async fn run(shared: SharedState, mut shutdown: tokio::sync::watch::Receiver<boo
         // battery.
         if !still_quiet() {
             tracing::debug!("[things] look deferred: warm, short of memory or low battery");
+            if crate::scheduler::light_background_may_run_now_for(Some(
+                wenlan_core::refinery::EverydaySource::Anthropic,
+            )) {
+                if let Some(group) = group_model(&shared).await {
+                    let db = shared.read().await.db.clone();
+                    if let Some(db) = db {
+                        follow_ai_memory(&db, group.as_ref(), &shared).await;
+                    }
+                }
+            }
             continue;
         }
         match look_once(&shared, &mut backoff).await {
@@ -160,6 +170,21 @@ async fn run(shared: SharedState, mut shutdown: tokio::sync::watch::Receiver<boo
             }
             Ok(_) => {}
             Err(error) => tracing::warn!("[things] reading conversations failed: {error}"),
+        }
+    }
+}
+
+async fn follow_ai_memory(db: &MemoryDB, group: &dyn LlmProvider, shared: &SharedState) {
+    if let Err(error) =
+        crate::ai_memory_import::follow_in_background(db, group, &DaemonWriter(shared.clone()))
+            .await
+    {
+        if crate::ai_memory_import::pass_error_level(&error) == tracing::Level::DEBUG {
+            tracing::debug!(
+                "[ai-memory] background pass: {error}; the running one reads the tools"
+            );
+        } else {
+            tracing::warn!("[ai-memory] background pass: {error}");
         }
     }
 }
@@ -336,6 +361,11 @@ pub async fn look_once(
             // The weekly pass needs no model: it only reads what was kept.
             crate::weekly_rules::spawn_if_due(shared.clone());
         }
+        if still_quiet() {
+            if let Some(group) = group_model(shared).await {
+                follow_ai_memory(&db, group.as_ref(), shared).await;
+            }
+        }
         return Ok((handoffs_filled > 0).then_some(LookReport {
             found: found.len(),
             handoffs_filled,
@@ -378,23 +408,9 @@ pub async fn look_once(
             }
         }
     }
-    // Following AI tools' memory, when the person turned it on: same model,
-    // same quiet moment, at most once an hour.
-    if let Err(error) = crate::ai_memory_import::follow_in_background(
-        &db,
-        models.group.as_ref(),
-        &DaemonWriter(shared.clone()),
-    )
-    .await
-    {
-        if crate::ai_memory_import::pass_error_level(&error) == tracing::Level::DEBUG {
-            tracing::debug!(
-                "[ai-memory] background pass: {error}; the running one reads the tools"
-            );
-        } else {
-            tracing::warn!("[ai-memory] background pass: {error}");
-        }
-    }
+    // Following AI tools' memory, on by itself unless the person turned it
+    // off (UX-MEM-9): same model, same quiet moment, at most once an hour.
+    follow_ai_memory(&db, models.group.as_ref(), shared).await;
     if NIGHT_HOURS.contains(&local_hour) && still_quiet() {
         crate::skill_grow::spawn_nightly_if_idle(shared.clone(), models.group.clone());
         // After the night's own work, once a week, when the person turned it on.
@@ -421,7 +437,7 @@ pub type Written<'a> =
 
 /// Writes one point as a memory.
 pub trait PointWriter: Send + Sync {
-    fn write(&self, request: StoreMemoryRequest) -> Written<'_>;
+    fn write(&self, request: StoreMemoryRequest, is_open_question: bool) -> Written<'_>;
 }
 
 /// Writes through the same path as any memory an AI tool stores, so a point
@@ -430,18 +446,19 @@ pub trait PointWriter: Send + Sync {
 pub struct DaemonWriter(pub SharedState);
 
 impl PointWriter for DaemonWriter {
-    fn write(&self, request: StoreMemoryRequest) -> Written<'_> {
+    fn write(&self, request: StoreMemoryRequest, is_open_question: bool) -> Written<'_> {
         Box::pin(async move {
             let mut headers = axum::http::HeaderMap::new();
             headers.insert(
                 "x-agent-name",
                 axum::http::HeaderValue::from_static("wenlan"),
             );
-            crate::memory_routes::handle_store_memory(
+            crate::memory_routes::handle_store_memory_with_marker(
                 axum::extract::State(self.0.clone()),
                 headers,
                 crate::space_header::SpaceHeader(None),
                 axum::Json(request),
+                is_open_question,
             )
             .await
             .map(|response| response.0.source_id)
@@ -542,6 +559,7 @@ async fn keep_memory(
     writer: &dyn PointWriter,
     request: StoreMemoryRequest,
     session_id: &str,
+    is_open_question: bool,
 ) -> Kept {
     let space = match &request.space {
         wenlan_types::WriteSpaceTarget::Named(name) => Some(name.clone()),
@@ -564,7 +582,7 @@ async fn keep_memory(
     let mut request = request;
     loop {
         let personal_retry = matches!(request.space, wenlan_types::WriteSpaceTarget::Named(_));
-        return match writer.write(request.clone()).await {
+        return match writer.write(request.clone(), is_open_question).await {
             Ok(id) => Kept::New(id),
             // The store's own duplicate check: another write got there
             // first, or a memory that stands starts the way this one does.
@@ -835,9 +853,8 @@ pub async fn dream_with(
         // A conversation one of whose points could not be kept is not marked
         // read, so the next night reads it again instead of losing the point.
         let mut not_kept = std::collections::HashSet::new();
-        // The points this group kept, and the memories they wrote or replaced:
-        // a note citing one of those already follows it, so only the notes
-        // that cite none are checked for a contradiction below.
+        // Only decided points can contradict a note. A note citing any point
+        // this group wrote or replaced already follows it, so it is skipped.
         let mut kept_points: Vec<crate::things_read_pages::NewPoint> = Vec::new();
         let mut following = std::collections::HashSet::new();
         for point in dream.points {
@@ -882,7 +899,8 @@ pub async fn dream_with(
                 retrieval_cue: None,
                 said: None,
             };
-            let id = match keep_memory(db, writer, request, &from.session_id).await {
+            let id = match keep_memory(db, writer, request, &from.session_id, !point.decided).await
+            {
                 Kept::New(id) => id,
                 // Already kept: nothing to record, and the conversation is read.
                 Kept::Already(_) => continue,
@@ -923,12 +941,14 @@ pub async fn dream_with(
                 .map
                 .map(|n| map.unkept[n].id.clone())
                 .or_else(|| replaces.and_then(|p| map.by_memory.get(&prior[p].id).cloned()));
-            kept_points.push(crate::things_read_pages::NewPoint {
-                memory_id: id.clone(),
-                text: point.text.clone(),
-                space: point_space.clone(),
-                session_id: from.session_id.clone(),
-            });
+            if point.decided {
+                kept_points.push(crate::things_read_pages::NewPoint {
+                    memory_id: id.clone(),
+                    text: point.text.clone(),
+                    space: point_space.clone(),
+                    session_id: from.session_id.clone(),
+                });
+            }
             following.insert(id.clone());
             if let Some(p) = replaces {
                 following.insert(prior[p].id.clone());
@@ -1002,7 +1022,7 @@ pub async fn dream_with(
                 retrieval_cue: None,
                 said: None,
             };
-            let id = match keep_memory(db, writer, request, &from.session_id).await {
+            let id = match keep_memory(db, writer, request, &from.session_id, false).await {
                 Kept::New(id) => id,
                 Kept::Already(existing) => {
                     // What an assistant typed for the person is no new
@@ -1269,7 +1289,7 @@ pub async fn tidy_thing(
             retrieval_cue: None,
             said: None,
         };
-        let id = match writer.write(request).await {
+        let id = match writer.write(request, false).await {
             Ok(id) => id,
             Err(error) => {
                 tracing::warn!("[things] a tidy of {thing_id} was not written: {error}");
@@ -1624,7 +1644,7 @@ pub async fn run_old_memory_pass(
                 retrieval_cue: None,
                 said: None,
             };
-            let id = match writer.write(request).await {
+            let id = match writer.write(request, false).await {
                 Ok(id) => id,
                 Err(error) => {
                     tracing::warn!("[things] an old memory was not said again: {error}");

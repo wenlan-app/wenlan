@@ -234,6 +234,9 @@ pub(crate) fn team_rule_error(error: rulesync_team::ReviewError) -> wenlan_core:
         rulesync_team::ReviewError::NotConfigured => {
             wenlan_core::WenlanError::NotFound(error.to_string())
         }
+        rulesync_team::ReviewError::LockedRuleRemoved(_) => {
+            wenlan_core::WenlanError::Conflict(error.to_string())
+        }
         rulesync_team::ReviewError::Failed(error) => error,
     }
 }

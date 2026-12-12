@@ -575,7 +575,11 @@ fn skill_review_item(proposal: SkillProposal) -> RulesReviewItem {
             content: RulesReviewContent::SkillProposal { proposal },
         };
     }
-    let mut answers = vec![PullbackAction::AllTools];
+    let mut answers = if matches!(proposal.origin, SkillProposalOrigin::Delivery { .. }) {
+        Vec::new()
+    } else {
+        vec![PullbackAction::AllTools]
+    };
     if proposal_tool(&proposal).is_some() {
         answers.insert(0, PullbackAction::ToolOnly);
     }

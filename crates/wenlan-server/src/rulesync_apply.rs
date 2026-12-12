@@ -6,6 +6,7 @@ use cap_fs_ext::{DirExt as _, FollowSymlinks, MetadataExt as _, OpenOptionsFollo
 use cap_std::fs::{Dir, DirBuilder, Metadata, OpenOptions};
 #[cfg(unix)]
 use cap_std::fs::{DirBuilderExt as _, OpenOptionsExt as _, PermissionsExt as _};
+use hmac::Mac;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::io::{self, Read, Write};
@@ -24,7 +25,7 @@ use wenlan_core::rulesync_personal_files::{
     readonly_personal_file, require_ascii_entry_name, require_plain_personal_directory,
     require_plain_personal_file, NON_ASCII_PERSONAL_NAME,
 };
-use wenlan_core::rulesync_settings::personal::is_settings_path;
+use wenlan_core::rulesync_settings::{personal::is_settings_path, settings_mac};
 
 pub(crate) fn is_personal_entry(path: &Path) -> bool {
     is_personal_path(path) || is_settings_path(path)
@@ -125,6 +126,14 @@ pub(crate) enum Snapshot<Content = Vec<u8>> {
         bytes: Content,
         mode: FileMode,
     },
+    /// Comparison only. The restore source is always the original backup.
+    SettingsDigest {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        hmac: Option<[u8; 32]>,
+        #[serde(skip)]
+        state_dir: PathBuf,
+        mode: FileMode,
+    },
     Symlink {
         #[serde(with = "link_target")]
         target: PathBuf,
@@ -143,6 +152,16 @@ impl<Content: PartialEq> PartialEq for Snapshot<Content> {
     fn eq(&self, other: &Self) -> bool {
         match (self, other) {
             (Self::Absent, Self::Absent) => true,
+            // Structural equality only. Recovery checks can_confirm before
+            // comparing receipts, and matches_live never accepts a missing tag.
+            (
+                Self::SettingsDigest { hmac, mode, .. },
+                Self::SettingsDigest {
+                    hmac: other,
+                    mode: other_mode,
+                    ..
+                },
+            ) => hmac == other && mode == other_mode,
             (Self::Directory { mode }, Self::Directory { mode: other }) => mode == other,
             (
                 Self::File { bytes, mode },
@@ -164,6 +183,39 @@ impl<Content: PartialEq> PartialEq for Snapshot<Content> {
 }
 
 impl Snapshot {
+    pub(crate) fn can_confirm(&self) -> bool {
+        match self {
+            Self::SettingsDigest {
+                hmac, state_dir, ..
+            } => hmac.is_some() && settings_mac(state_dir, false).is_some(),
+            _ => true,
+        }
+    }
+
+    pub(crate) fn matches_live(&self, live: &Self) -> bool {
+        match (self, live) {
+            (
+                Self::SettingsDigest {
+                    hmac: Some(tag),
+                    state_dir,
+                    mode,
+                },
+                Self::File {
+                    bytes,
+                    mode: actual,
+                },
+            ) => {
+                mode == actual
+                    && settings_mac(state_dir, false).is_some_and(|mut mac| {
+                        mac.update(bytes);
+                        mac.verify_slice(tag).is_ok()
+                    })
+            }
+            (Self::SettingsDigest { .. }, _) => false,
+            _ => self == live,
+        }
+    }
+
     pub(crate) fn file(bytes: Vec<u8>) -> Self {
         Self::File {
             bytes,
@@ -181,7 +233,7 @@ impl Snapshot {
 
     pub(crate) fn file_mode(&self) -> Option<FileMode> {
         match self {
-            Self::File { mode, .. } => Some(*mode),
+            Self::File { mode, .. } | Self::SettingsDigest { mode, .. } => Some(*mode),
             _ => None,
         }
     }
@@ -259,13 +311,13 @@ pub(crate) struct ApplyOptions<'a> {
 }
 
 pub(crate) struct FileRoot {
+    path: PathBuf,
     dir: Dir,
+    pub(crate) checkout_git_dir: Option<PathBuf>,
     tool_home: bool,
     private_directories: bool,
     #[cfg(test)]
     pub(crate) simulate_cross_volume: bool,
-    #[cfg(test)]
-    fail_key_file_after_rename: bool,
     #[cfg(all(test, not(windows)))]
     pub(crate) refuse_windows_acl_in_test: bool,
 }
@@ -282,16 +334,20 @@ impl FileRoot {
         }
         let ambient_parent = Dir::open_ambient_dir(parent, cap_std::ambient_authority())?;
         Ok(Self {
+            path: root.to_path_buf(),
             dir: ambient_parent.open_dir_nofollow(Path::new(name))?,
+            checkout_git_dir: None,
             tool_home: false,
             private_directories: false,
             #[cfg(test)]
             simulate_cross_volume: false,
-            #[cfg(test)]
-            fail_key_file_after_rename: false,
             #[cfg(all(test, not(windows)))]
             refuse_windows_acl_in_test: false,
         })
+    }
+
+    pub(crate) fn path(&self) -> &Path {
+        &self.path
     }
 
     pub(crate) fn open_home(home: &Path) -> io::Result<Self> {
@@ -655,11 +711,6 @@ impl FileRoot {
         self.apply_key_file_after(path, temp, seen, desired, || Ok(()))
     }
 
-    #[cfg(test)]
-    pub(crate) fn inject_key_file_error_after_rename(&mut self) {
-        self.fail_key_file_after_rename = true;
-    }
-
     fn apply_key_file_after(
         &self,
         path: &Path,
@@ -780,10 +831,6 @@ impl FileRoot {
         }
         #[cfg(test)]
         crash_at("key-renamed", name);
-        #[cfg(test)]
-        if self.fail_key_file_after_rename {
-            return Err(io::Error::other("injected post-rename error"));
-        }
         after_replace()?;
         #[cfg(unix)]
         parent.open(".")?.sync_all()?;
@@ -911,8 +958,22 @@ impl FileRoot {
             return Ok(ApplyOutcome::Applied);
         }
         let displaced = recovery_location(&parent, options.displaced)?;
+        // Checkout stages must never be visible to git add, even after a crash.
+        let git = self
+            .checkout_git_dir
+            .as_deref()
+            .map(Self::open)
+            .transpose()?;
+        let stage_parent = git.as_ref().map_or(&parent, |root| &root.dir);
+        if git.is_some() && stage_parent.dir_metadata()?.dev() != parent.dir_metadata()?.dev() {
+            return Err(io::Error::new(
+                io::ErrorKind::CrossesDevices,
+                "Git and the checkout file must be on the same volume",
+            ));
+        }
         let mut staged = Stage::new(
             &parent,
+            stage_parent,
             options.stage_id,
             personal && matches!(desired, Snapshot::File { .. }),
         )?;
@@ -1018,7 +1079,7 @@ impl FileRoot {
         if *desired == Snapshot::Absent && *actual == Snapshot::Absent {
             if let Some((saved_dir, saved)) = recovery_location(&parent, options.displaced)? {
                 let entry = read_leaf(&saved_dir, saved, true)?;
-                if matches!(entry, Snapshot::File { .. }) && *seen != entry {
+                if matches!(entry, Snapshot::File { .. }) && !seen.matches_live(&entry) {
                     check_recovery_file(&saved_dir, saved)?;
                     return keep_changed_deletion(&saved_dir, saved, &parent, leaf, actual);
                 }
@@ -1030,7 +1091,7 @@ impl FileRoot {
         } else {
             read_leaf
         };
-        if *desired == Snapshot::Absent || personal && matches!(seen, Snapshot::File { .. }) {
+        if *desired == Snapshot::Absent || personal && seen.file_mode().is_some() {
             if let Some((saved_dir, saved)) = recovery_location(&parent, options.displaced)? {
                 check_displaced_entry(&saved_dir, saved, &parent, leaf, seen, read)?;
             }
@@ -1046,7 +1107,7 @@ impl FileRoot {
             dir,
             name,
             preserve: true,
-            file_beside_destination: personal && matches!(desired, Snapshot::File { .. }),
+            file_beside_destination: personal && desired.file_mode().is_some(),
         };
         stage.remove_incoming_sibling()?;
         let dir = &stage.dir;
@@ -1074,7 +1135,9 @@ impl FileRoot {
         }
         let entry = read_leaf(dir, staged, true)?;
         #[cfg(windows)]
-        if *desired == Snapshot::Absent && matches!(entry, Snapshot::File { .. }) && *seen != entry
+        if *desired == Snapshot::Absent
+            && matches!(entry, Snapshot::File { .. })
+            && !seen.matches_live(&entry)
         {
             if *actual == Snapshot::Absent {
                 check_recovery_file(dir, staged)?;
@@ -1105,9 +1168,10 @@ impl FileRoot {
                 // before any exchange, so without the link the entry is
                 // never the person's original. Drop it rather than retain
                 // partial bytes where a later recovery could put them back.
-                let file = matches!(desired, Snapshot::File { .. });
+                let file = desired.file_mode().is_some();
                 (
-                    *desired == entry || (file && (personal || seen == actual)),
+                    desired.matches_live(&entry)
+                        || (file && (personal || seen.matches_live(actual))),
                     false,
                 )
             }
@@ -1121,8 +1185,8 @@ impl FileRoot {
             && exchanged
             && matches!(entry, Snapshot::File { .. })
             && *actual == Snapshot::Absent
-            && matches!(seen, Snapshot::File { .. })
-            && matches!(desired, Snapshot::File { .. })
+            && seen.file_mode().is_some()
+            && desired.file_mode().is_some()
             && {
                 check_recovery_file(dir, staged)?;
                 restore_windows_held(dir, staged, &parent, leaf)?
@@ -1137,8 +1201,8 @@ impl FileRoot {
                 #[cfg(windows)]
                 let put_back = exchanged
                     && *actual == Snapshot::Absent
-                    && matches!(seen, Snapshot::File { .. })
-                    && matches!(desired, Snapshot::File { .. });
+                    && seen.file_mode().is_some()
+                    && desired.file_mode().is_some();
                 #[cfg(windows)]
                 if put_back {
                     check_recovery_file(dir, staged)?;
@@ -1422,7 +1486,7 @@ fn matches_leaf_with(
     expected: &Snapshot,
     read: ReadLeaf,
 ) -> io::Result<bool> {
-    if *expected != read(parent, name, true)? {
+    if !expected.matches_live(&read(parent, name, true)?) {
         return Ok(false);
     }
     if expected.is_directory() {
@@ -1581,14 +1645,19 @@ struct Stage<'a> {
 }
 
 impl<'a> Stage<'a> {
-    fn new(parent: &'a Dir, id: Option<&str>, file_beside_destination: bool) -> io::Result<Self> {
+    fn new(
+        parent: &'a Dir,
+        stage_parent: &Dir,
+        id: Option<&str>,
+        file_beside_destination: bool,
+    ) -> io::Result<Self> {
         let name = match id {
             Some(id) => stage_name(id)?,
             None => stage_name(&uuid::Uuid::new_v4().simple().to_string())?,
         };
         let path = Path::new(&name);
-        create_directory(parent, path)?;
-        let dir = parent.open_dir_nofollow(path)?;
+        create_directory(stage_parent, path)?;
+        let dir = stage_parent.open_dir_nofollow(path)?;
         Ok(Self {
             parent,
             dir,
@@ -1600,6 +1669,9 @@ impl<'a> Stage<'a> {
 
     fn write(&self, data: &Snapshot, personal: Option<&Path>) -> io::Result<()> {
         match data {
+            Snapshot::SettingsDigest { .. } => Err(io::Error::other(
+                "a settings receipt cannot be written to a tool file",
+            )),
             Snapshot::Absent => Ok(()),
             Snapshot::Directory { mode } => {
                 create_planned_directory(&self.dir, Path::new(STAGED), *mode)?;
@@ -2161,7 +2233,7 @@ fn recover_windows_entry(
         return stage.clean();
     }
     if matches_original
-        && actual == desired
+        && desired.matches_live(actual)
         && stage
             .dir
             .symlink_metadata(STAGED)
@@ -2720,7 +2792,7 @@ mod tests {
             root.apply(path, &Snapshot::Absent, &seen, false).unwrap(),
             ApplyOutcome::Applied
         );
-        let mut stage = Stage::new(&root.dir, None, true).unwrap();
+        let mut stage = Stage::new(&root.dir, &root.dir, None, true).unwrap();
         stage.write(&desired, Some(path)).unwrap();
         let previous = (root.dir.try_clone().unwrap(), Path::new("retained.md"));
         let applied = commit_windows(
@@ -2860,7 +2932,7 @@ mod tests {
         fs::write(&incoming, saved).unwrap();
         let recovery = Path::new("rules.previous");
         let desired = Snapshot::file(b"Generated rules\n".to_vec());
-        let mut stage = Stage::new(&root.dir, None, false).unwrap();
+        let mut stage = Stage::new(&root.dir, &root.dir, None, false).unwrap();
         stage.write(&desired, None).unwrap();
         let result = commit_windows(
             &mut stage,

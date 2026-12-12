@@ -192,7 +192,7 @@ where
         let mut target_rows = conn
             .query(
                 "SELECT title,version,status,space
-                   FROM pages WHERE id=?1 LIMIT 2",
+                   FROM pages WHERE id=?1 AND COALESCE(kind,'concept')!='entity' LIMIT 2",
                 libsql::params![page_id.as_str()],
             )
             .await

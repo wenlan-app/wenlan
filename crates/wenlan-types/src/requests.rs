@@ -119,9 +119,28 @@ pub struct ListMemoriesRequest {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ConfirmRequest {
     #[serde(default = "default_confirmed")]
     pub confirmed: bool,
+}
+
+/// A person's choice in their AI tool about the two versions they saw.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum HeldMemoryChoice {
+    Newer,
+    Keep,
+    Neither,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HeldMemoryAnswer {
+    pub source: crate::personal_rules::AiToolAnswerSource,
+    pub choice: HeldMemoryChoice,
+    pub shown_content: String,
+    pub shown_reason: String,
 }
 
 #[derive(Debug, Serialize, Deserialize)]

@@ -7,10 +7,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { invoke } from "@tauri-apps/api/core";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { focusManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { i18n } from "../../../i18n";
 import { SectionListPage } from "../pages/SectionListPage";
-import { SkillTabView } from "./TileTabView";
+import { RuleTabView, SkillTabView } from "./TileTabView";
 import { readRecentPlaces } from "../../../lib/recentPlaces";
 import { createOwnerRulesFixture } from "../../../../preview/rulesOwnerFixture";
 import { shortVersion } from "./SkillsNeedYou";
@@ -1030,6 +1030,30 @@ describe("UX-SKILL-42: skills on this computer and a skill opened in place", () 
     expect(mock.mock.calls.some(([command]) => command === "skills_remove_preview")).toBe(false);
   });
 
+  it("UX-SKILL-42: a taken-in skill's tab shows its additions box and Remove once, also after the actions above them change", async () => {
+    const owner = createOwnerRulesFixture();
+    let leftOut = false;
+    mountTab("changelog", async (command, args, clear) => {
+      const rows = await owner(command, args, clear);
+      if (command === "skills_installed") return [...rows as unknown[], { name: "changelog", source: "local", skillId: "changelog", repoPath: "changelog", commit: "1", hash: "h", verdict: "pass", scope: { kind: "all" }, description: "", installedAt: 1, updatedAt: 1, additions: "" }];
+      if (command === "rules_setup_held_skills" && leftOut) {
+        const list = rows as { skills: { name: string }[] };
+        return { ...list, skills: list.skills.map((skill) => skill.name === "changelog" ? { ...skill, shared: false, leftOut: ["codexcli"] } : skill) };
+      }
+      return rows;
+    });
+    const detail = (await screen.findByRole("heading", { level: 1, name: "changelog" })).closest(".tile-tab") as HTMLElement;
+    await within(detail).findByRole("textbox");
+    // Use in all tools appears above the additions, as when the person removes a copy by hand.
+    leftOut = true;
+    focusManager.setFocused(false);
+    focusManager.setFocused(true);
+    await within(detail).findByRole("button", { name: /in all tools/i });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(within(detail).getAllByText("My additions")).toHaveLength(1);
+    expect(within(detail).getAllByRole("button", { name: "Remove" })).toHaveLength(1);
+  });
+
   it("UX-SKILL-13, UX-SKILL-42: a refused removal says why, and a reason Wenlan has no words for comes through as it is", async () => {
     const owner = createOwnerRulesFixture();
     mountTab("webapp-testing", (command, args, clear) => {
@@ -1083,5 +1107,51 @@ describe("UX-SKILL-42: Rules waits on a skill answer", () => {
     const list = await screen.findByRole("region", { name: "To review" });
     await waitFor(() => expect(list.querySelector('[data-row="spaces"]')).not.toBeNull());
     expect(screen.queryByText(/Waiting on \d+ skill/)).toBeNull();
+  });
+});
+
+describe("Each item shows its layer and who set it", () => {
+  // Dec 9 this year at noon where the test runs, so every time zone reads "Dec 9".
+  const DEC_9 = new Date(new Date().getFullYear(), 11, 9, 12).getTime() / 1000;
+  const person = { author: "person", proposer: null, confirmer: "person", time: DEC_9 };
+  const byClaude = { author: "person", proposer: "claude-code", confirmer: "person", time: DEC_9 };
+  function withSetBy(): Fixture {
+    const owner = createOwnerRulesFixture();
+    return async (command, args, clear) => {
+      const answer = await owner(command, args, clear);
+      if (command === "rules_setup_personal_overview") {
+        const overview = answer as { tools: { tool: string }[] };
+        return { ...overview, shared_origins: [{ heading: "Working together", origin: person }],
+          tools: overview.tools.map((tool) => tool.tool === "claude-code" ? { ...tool, origin: byClaude } : tool) };
+      }
+      if (command !== "rules_setup_held_skills") return answer;
+      const held = answer as { skills: { name: string }[] };
+      return { ...held, skills: held.skills.map((skill) => skill.name === "hooks-setup" ? { ...skill, setBy: { kind: "person_in_tool", tool: "claudecode" } } : skill) };
+    };
+  }
+
+  it("a tile says who set it under its title, and an unknown one says nothing", async () => {
+    mount(withSetBy(), "rules");
+    const tile = (await screen.findByText("Working together", { selector: ".skills-tile-title" })).closest("li")!;
+    expect(within(tile).getByText("Set by you · Dec 9")).toBeVisible();
+    const claude = screen.getByText("Claude Code", { selector: ".skills-tile-title" }).closest("li")!;
+    expect(within(claude).getByText("Added by Claude Code · you said yes · Dec 9")).toBeVisible();
+    const unknown = screen.getByText("Delegation", { selector: ".skills-tile-title" }).closest("li")!;
+    expect(unknown.querySelector(".skills-tile-set-by")).toBeNull();
+    cleanup();
+    mount(withSetBy());
+    const skill = (await waitFor(() => openSkill("hooks-setup"))).closest("li")!;
+    expect(within(skill).getByText("Added by you in Claude Code")).toBeVisible();
+  });
+
+  it("a tab names the layer in words with who set it on one line", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const fixture = withSetBy();
+    mock.mockImplementation(async (command, args) => fixture(command, args as Record<string, unknown> | undefined, false));
+    render(<QueryClientProvider client={client}><RuleTabView tileKey="tool-claude-code" title="Claude Code" onBackToList={vi.fn()} /></QueryClientProvider>);
+    expect(await screen.findByText("Your rules · Added by Claude Code · you said yes · Dec 9")).toBeVisible();
+    cleanup();
+    mountTab("hooks-setup", fixture);
+    expect(await screen.findByText("Added by you in Claude Code")).toBeVisible();
   });
 });

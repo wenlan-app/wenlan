@@ -49,8 +49,11 @@ vi.mock('@tauri-apps/plugin-shell', () => ({
 
 await initializeI18n();
 
-// The open screen is kept per browser tab so a refresh reopens it; each test
+// The open screen and tabs are kept per browser tab so a refresh reopens it; each test
 // starts as a fresh tab, not on the screen the test before it left.
 beforeEach(() => {
-  try { globalThis.sessionStorage?.removeItem('wenlan:current-view:v1'); } catch { /* no storage */ }
+  try {
+    globalThis.sessionStorage?.removeItem('wenlan:current-view:v1');
+    globalThis.sessionStorage?.removeItem('wenlan:open-tabs:v1');
+  } catch { /* no storage */ }
 });

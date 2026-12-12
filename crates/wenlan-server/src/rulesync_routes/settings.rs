@@ -18,7 +18,8 @@ pub(crate) const SETTINGS_RESUME_NOTICE: &str = "A settings apply was interrupte
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(super) struct SettingsBatch {
-    source_digest: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    source_digest: Option<String>,
     remaining: BTreeSet<PathBuf>,
 }
 
@@ -27,9 +28,9 @@ impl SettingsBatch {
         self.remaining.contains(path)
     }
 
-    fn check_source(&self, digest: &str) -> Result<()> {
+    fn check_source(&self, digest: Option<&str>) -> Result<()> {
         ensure!(
-            self.source_digest == digest,
+            digest.is_some() && self.source_digest.as_deref() == digest,
             "An earlier settings apply was interrupted. Use the same settings source to resume, or run `wenlan rules restore` to undo applied changes."
         );
         Ok(())
@@ -37,7 +38,10 @@ impl SettingsBatch {
 }
 
 impl Setup {
-    pub(crate) fn settings_remaining(&self, digest: &str) -> Result<Option<BTreeSet<PathBuf>>> {
+    pub(crate) fn settings_remaining(
+        &self,
+        digest: Option<&str>,
+    ) -> Result<Option<BTreeSet<PathBuf>>> {
         let Some(batch) = self
             .load_if_present()?
             .and_then(|state| state.settings_batch)
@@ -52,7 +56,7 @@ impl Setup {
     pub(crate) fn apply_settings(
         &self,
         root: &FileRoot,
-        digest: String,
+        digest: Option<String>,
         writes: Vec<(PathBuf, Snapshot, Snapshot)>,
     ) -> Result<RulesSyncReport> {
         let mut manifest = self.load_if_present()?.unwrap_or_else(settings_only);
@@ -78,7 +82,7 @@ impl Setup {
         }
 
         if let Some(batch) = &manifest.settings_batch {
-            batch.check_source(&digest)?;
+            batch.check_source(digest.as_deref())?;
             ensure!(
                 paths.is_subset(&batch.remaining),
                 "Settings progress changed since preview. Run the preview again."
@@ -87,7 +91,7 @@ impl Setup {
         for (path, seen, _) in &writes {
             if let Some(delivery) = manifest.delivered.get(path) {
                 ensure!(
-                    matches!(delivery.kind, Kind::Settings) && *seen == delivery.delivered,
+                    matches!(delivery.kind, Kind::Settings) && delivery.delivered.matches_live(seen),
                     "{} changed since its last delivery. Review this file and the retained backup before applying more settings.",
                     path.display()
                 );

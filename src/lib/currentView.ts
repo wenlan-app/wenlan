@@ -2,6 +2,9 @@
 import type { View } from "../components/memory/navigation/viewState";
 import { PAGE_SECTIONS, type PageSection } from "../components/memory/pages/pageSections";
 import type { SettingsSection } from "../components/memory/settings/SettingsSidebar";
+import type { WikiInventoryScope } from "../components/memory/pages/pageInventory";
+import type { TabView } from "../components/memory/pages/noteTabState";
+import type { IndexedFileInfo } from "./tauri";
 
 // A Record, so a new Settings section that is not listed here fails the type check.
 const SETTINGS_SECTION_SET: Record<SettingsSection, true> = {
@@ -10,10 +13,12 @@ const SETTINGS_SECTION_SET: Record<SettingsSection, true> = {
 };
 const SETTINGS_SECTIONS = Object.keys(SETTINGS_SECTION_SET) as SettingsSection[];
 
-/** The screen this browser tab shows, so a refresh opens it again instead of
- *  Docs ("refresh, taking me back to docs page, which is wrong", 2026-12-09).
- *  Kept per tab (sessionStorage): a new window still opens where UX-HOME-8 says. */
+/** The screen this browser tab shows, and the tabs open in it, so a refresh
+ *  opens exactly that again instead of Docs or the page read last ("refresh,
+ *  taking me back to docs page, which is wrong", 2026-12-09). Kept per tab
+ *  (sessionStorage): a new window still opens where UX-HOME-8 says. */
 export const CURRENT_VIEW_STORAGE_KEY = "wenlan:current-view:v1";
+export const OPEN_TABS_STORAGE_KEY = "wenlan:open-tabs:v1";
 
 type Store = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 
@@ -26,72 +31,207 @@ function sessionStore(): Store | null {
 }
 
 const isText = (value: unknown): value is string => typeof value === "string" && value.length > 0;
+const isOptionalText = (value: unknown): value is string | undefined => value === undefined || isText(value);
+const isInventoryScope = (value: unknown): value is WikiInventoryScope => value === "all" || (typeof value === "string" && value.startsWith("folder:") && value.length > "folder:".length);
 
-/** The part of a view worth reopening; null for screens a refresh should not land on
- *  (a half-written draft, a one-off review, home). */
-export function storableView(view: View): View | null {
+/** What reopens a screen; only passing state (edit mode, a replay, a create
+ *  form, which page a list came from) is left out. Every screen is kept: one
+ *  left out would make the next refresh count as a new window and open the
+ *  page read last (UX-HOME-8) instead of the screen this tab showed.
+ *  `draftId`: the saved identity of a new page whose view does not carry it yet. */
+export function storableView(view: View, draftId?: string): View {
   switch (view.kind) {
     case "pages":
-      return view.section ? { kind: "pages", section: view.section } : { kind: "pages" };
+      return {
+        kind: "pages",
+        ...(view.section ? { section: view.section } : {}),
+        ...(view.inventoryScope && view.inventoryScope !== "all" ? { inventoryScope: view.inventoryScope } : {}),
+      };
     case "page":
       return { kind: "page", pageId: view.pageId };
+    case "page-draft": {
+      // A draft not saved yet reopens as the same new page in the same place.
+      const id = view.draftId ?? draftId;
+      return {
+        kind: "page-draft",
+        space: view.space ?? null,
+        ...(id ? { draftId: id } : {}),
+        ...(view.folderPath ? { folderPath: view.folderPath } : {}),
+      };
+    }
     case "skill-tile":
       return { kind: "skill-tile", name: view.name };
     case "rule-tile":
       return { kind: "rule-tile", key: view.key, title: view.title };
     case "space":
-      return { kind: "space", spaceId: view.spaceId, spaceName: view.spaceName };
+      return { kind: "space", spaceId: view.spaceId ?? null, spaceName: view.spaceName };
     case "settings":
       return view.section ? { kind: "settings", section: view.section } : { kind: "settings" };
-    case "spaces":
     case "graph":
+      return {
+        kind: "graph",
+        ...(view.focusPageId ? { focusPageId: view.focusPageId } : {}),
+        ...(view.focusThingId ? { focusThingId: view.focusThingId } : {}),
+        ...(view.focusSpace ? { focusSpace: view.focusSpace } : {}),
+      };
+    case "distill-review":
+      return view.reviewItemId ? { kind: "distill-review", reviewItemId: view.reviewItemId } : { kind: "distill-review" };
+    case "entity":
+      return { kind: "entity", entityId: view.entityId };
+    case "memory":
+      return { kind: "memory", sourceId: view.sourceId };
+    case "thing":
+      return { kind: "thing", thingId: view.thingId };
+    case "team-page":
+      return { kind: "team-page", teamId: view.teamId, pageId: view.pageId };
+    case "source-document":
+      return { kind: "source-document", file: storableFile(view.file) };
+    case "first-use":
+      return {
+        kind: "first-use",
+        ...(view.showKnowledge ? { showKnowledge: true } : {}),
+        ...(view.batchId ? { batchId: view.batchId } : {}),
+      };
+    case "import":
+      return {
+        kind: "import",
+        ...(view.fromFirstUse ? { fromFirstUse: true } : {}),
+        ...(view.fromHome ? { fromHome: true } : {}),
+      };
+    case "spaces":
     case "activity":
     case "entities":
     case "sources":
     case "skills":
+    case "home":
+    case "recaps":
+    case "stream":
+    case "connect-agent":
       return { kind: view.kind };
-    default:
-      return null;
   }
+}
+
+/** What reopens a source: the row's identity and name, without its summary.
+ *  `space`, `section_ids`, `source_agent` and `url` stay because the reader
+ *  scopes its reads by space, reads a note's stored sections by id, tells a
+ *  Zotero item by its agent, and opens the original from the url. */
+function storableFile(file: IndexedFileInfo): IndexedFileInfo {
+  return {
+    source: file.source, source_id: file.source_id, title: file.title, chunk_count: file.chunk_count, last_modified: file.last_modified,
+    ...(file.space != null ? { space: file.space } : {}),
+    ...(file.section_ids?.length ? { section_ids: file.section_ids } : {}),
+    ...(file.source_agent != null ? { source_agent: file.source_agent } : {}),
+    ...(file.url != null ? { url: file.url } : {}),
+  };
+}
+
+function parseFile(raw: unknown): IndexedFileInfo | null {
+  if (typeof raw !== "object" || raw === null) return null;
+  const file = raw as IndexedFileInfo;
+  return isText(file.source) && isText(file.source_id) && typeof file.title === "string"
+    && typeof file.chunk_count === "number" && typeof file.last_modified === "number"
+    ? storableFile(file) : null;
 }
 
 function parse(raw: unknown): View | null {
   if (typeof raw !== "object" || raw === null) return null;
   const value = raw as Record<string, unknown>;
   switch (value.kind) {
-    case "pages":
-      if (value.section === undefined) return { kind: "pages" };
-      return (PAGE_SECTIONS as readonly unknown[]).includes(value.section) ? { kind: "pages", section: value.section as PageSection } : null;
+    case "pages": {
+      if (value.section !== undefined && !(PAGE_SECTIONS as readonly unknown[]).includes(value.section)) return null;
+      if (value.inventoryScope !== undefined && !isInventoryScope(value.inventoryScope)) return null;
+      return {
+        kind: "pages",
+        ...(value.section !== undefined ? { section: value.section as PageSection } : {}),
+        ...(value.inventoryScope !== undefined ? { inventoryScope: value.inventoryScope as WikiInventoryScope } : {}),
+      };
+    }
     case "page":
       return isText(value.pageId) ? { kind: "page", pageId: value.pageId } : null;
+    case "page-draft":
+      return (value.space === null || isText(value.space)) && isOptionalText(value.draftId) && isOptionalText(value.folderPath)
+        ? {
+          kind: "page-draft",
+          space: value.space as string | null,
+          ...(value.draftId !== undefined ? { draftId: value.draftId as string } : {}),
+          ...(value.folderPath !== undefined ? { folderPath: value.folderPath as string } : {}),
+        }
+        : null;
     case "skill-tile":
       return isText(value.name) ? { kind: "skill-tile", name: value.name } : null;
     case "rule-tile":
-      return isText(value.key) && isText(value.title) ? { kind: "rule-tile", key: value.key, title: value.title } : null;
+      // A tile's title may still be empty while its rule loads; the tab names itself once it has.
+      return isText(value.key) && typeof value.title === "string" ? { kind: "rule-tile", key: value.key, title: value.title } : null;
     case "space":
       return isText(value.spaceName) && (value.spaceId === null || isText(value.spaceId))
         ? { kind: "space", spaceId: value.spaceId as string | null, spaceName: value.spaceName } : null;
     case "settings":
       return value.section === undefined ? { kind: "settings" }
         : (SETTINGS_SECTIONS as readonly unknown[]).includes(value.section) ? { kind: "settings", section: value.section as SettingsSection } : null;
-    case "spaces":
     case "graph":
+      return isOptionalText(value.focusPageId) && isOptionalText(value.focusThingId) && isOptionalText(value.focusSpace)
+        ? {
+          kind: "graph",
+          ...(value.focusPageId !== undefined ? { focusPageId: value.focusPageId as string } : {}),
+          ...(value.focusThingId !== undefined ? { focusThingId: value.focusThingId as string } : {}),
+          ...(value.focusSpace !== undefined ? { focusSpace: value.focusSpace as string } : {}),
+        }
+        : null;
+    case "distill-review":
+      return value.reviewItemId === undefined ? { kind: "distill-review" }
+        : isText(value.reviewItemId) ? { kind: "distill-review", reviewItemId: value.reviewItemId } : null;
+    case "entity":
+      return isText(value.entityId) ? { kind: "entity", entityId: value.entityId } : null;
+    case "memory":
+      return isText(value.sourceId) ? { kind: "memory", sourceId: value.sourceId } : null;
+    case "thing":
+      return isText(value.thingId) ? { kind: "thing", thingId: value.thingId } : null;
+    case "team-page":
+      return isText(value.teamId) && isText(value.pageId) ? { kind: "team-page", teamId: value.teamId, pageId: value.pageId } : null;
+    case "source-document": {
+      const file = parseFile(value.file);
+      return file ? { kind: "source-document", file } : null;
+    }
+    case "first-use":
+      return isOptionalText(value.batchId)
+        ? {
+          kind: "first-use",
+          ...(value.showKnowledge === true ? { showKnowledge: true } : {}),
+          ...(value.batchId !== undefined ? { batchId: value.batchId as string } : {}),
+        }
+        : null;
+    case "import":
+      return {
+        kind: "import",
+        ...(value.fromFirstUse === true ? { fromFirstUse: true } : {}),
+        ...(value.fromHome === true ? { fromHome: true } : {}),
+      };
+    case "spaces":
     case "activity":
     case "entities":
     case "sources":
     case "skills":
+    case "home":
+    case "recaps":
+    case "stream":
+    case "connect-agent":
       return { kind: value.kind } as View;
     default:
       return null;
   }
 }
 
-export function rememberCurrentView(view: View, store: Store | null = sessionStore()): void {
+/** A tab as kept: what it shows, its name and whether it is still a preview. */
+export type KeptTab = { readonly view: TabView; readonly title: string; readonly preview?: boolean };
+
+function isTab(view: View | null): view is TabView {
+  return view?.kind === "page" || view?.kind === "page-draft" || view?.kind === "skill-tile" || view?.kind === "rule-tile";
+}
+
+export function rememberCurrentView(view: View, store: Store | null = sessionStore(), draftId?: string): void {
   if (!store) return;
-  const stored = storableView(view);
   try {
-    if (stored) store.setItem(CURRENT_VIEW_STORAGE_KEY, JSON.stringify(stored));
-    else store.removeItem(CURRENT_VIEW_STORAGE_KEY);
+    store.setItem(CURRENT_VIEW_STORAGE_KEY, JSON.stringify(storableView(view, draftId)));
   } catch {
     // Without storage a refresh opens where a new start would.
   }
@@ -108,10 +248,57 @@ export function readCurrentView(store: Store | null = sessionStore()): View | nu
   }
 }
 
-/** Forgets the kept screen, e.g. when the person in this tab signs out. */
+/** Keeps the tabs open in this browser tab, in order. A new page not saved yet
+ *  has nothing to reopen it by, so only the one on screen comes back (as the
+ *  screen itself). */
+export function rememberOpenTabs(tabs: readonly KeptTab[], store: Store | null = sessionStore()): void {
+  if (!store) return;
+  const kept = tabs.flatMap((tab) => {
+    const view = storableView(tab.view);
+    if (!isTab(view) || (view.kind === "page-draft" && !view.draftId)) return [];
+    return [{ view, title: tab.title, ...(tab.preview ? { preview: true } : {}) }];
+  });
+  try {
+    store.setItem(OPEN_TABS_STORAGE_KEY, JSON.stringify(kept));
+  } catch {
+    // Without storage a refresh opens the screen alone.
+  }
+}
+
+/** The tabs this browser tab had open before a refresh; empty for a new window. */
+export function readOpenTabs(store: Store | null = sessionStore()): KeptTab[] {
+  if (!store) return [];
+  try {
+    const raw = store.getItem(OPEN_TABS_STORAGE_KEY);
+    const list: unknown = raw ? JSON.parse(raw) : [];
+    if (!Array.isArray(list)) return [];
+    return list.flatMap((entry: unknown) => {
+      if (typeof entry !== "object" || entry === null) return [];
+      const value = entry as Record<string, unknown>;
+      const view = parse(value.view);
+      if (!isTab(view) || typeof value.title !== "string") return [];
+      return [{ view, title: value.title, ...(value.preview === true ? { preview: true } : {}) }];
+    });
+  } catch {
+    return [];
+  }
+}
+
+/** Drops the restored page tabs whose page is not in the loaded page list; the
+ *  screen falls back to the Docs list when it was one of them. Call it only
+ *  with a list that loaded successfully. */
+export function pruneStalePages<T extends { readonly view: View }>(
+  tabs: readonly T[], view: View, restoredPageIds: ReadonlySet<string>, livePageIds: ReadonlySet<string>,
+): { tabs: T[]; view: View } {
+  const stale = (v: View) => v.kind === "page" && restoredPageIds.has(v.pageId) && !livePageIds.has(v.pageId);
+  return { tabs: tabs.filter((tab) => !stale(tab.view)), view: stale(view) ? { kind: "pages" } : view };
+}
+
+/** Forgets the kept screen and tabs, e.g. when the person in this tab signs out. */
 export function forgetCurrentView(store: Store | null = sessionStore()): void {
   try {
     store?.removeItem(CURRENT_VIEW_STORAGE_KEY);
+    store?.removeItem(OPEN_TABS_STORAGE_KEY);
   } catch {
     // Nothing kept.
   }

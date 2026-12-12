@@ -177,13 +177,17 @@ describe("SourcesSection", () => {
 
   describe("What your AI tools remember row", () => {
     const counts = { read: 0, sensitive: 0, not_knowledge: 0, already: 0, added: 0, conflicts: 0, undecided: 0, updated: 0, removed: 0, waiting: 0 };
-    function status(over: { brought_in?: { tool: string; memories: number }[]; stopped?: string[]; reading?: boolean; on?: boolean; found?: boolean; ready?: boolean } = {}): tauri.AiMemoryStatus {
-      const { brought_in = [{ tool: "claude-code", memories: 12 }, { tool: "codex", memories: 2 }], stopped = [], reading, on = true, found = true, ready = true } = over;
+    /** `on: false` is the person having turned it off; with `undecided`
+     *  nobody decided and it is on by itself, before its first read. */
+    function status(over: { brought_in?: { tool: string; memories: number }[]; stopped?: string[]; reading?: boolean; on?: boolean; undecided?: boolean; found?: boolean; ready?: boolean } = {}): tauri.AiMemoryStatus {
+      const { brought_in = [{ tool: "claude-code", memories: 12 }, { tool: "codex", memories: 2 }], stopped = [], reading, undecided = false, found = true, ready = true } = over;
+      const on = undecided ? false : over.on ?? true;
       return {
         found: found ? [{ tool: "claude-code", memories: 120 }, { tool: "codex", memories: 40 }] : [],
         ready,
         import: on ? { at: 1, last_at: 2, counts, by_tool: [{ tool: "claude-code", memories: 120 }, { tool: "codex", memories: 40 }], brought_in, stopped } : null,
         ...(reading ? { reading } : {}),
+        ...(!on && !undecided ? { off: true } : {}),
       };
     }
     const folder: tauri.RegisteredSource = { id: "d1", source_type: "directory", path: "/docs/notes", status: "Active", last_sync: 1712700000, file_count: 1, memory_count: 2 };
@@ -211,7 +215,41 @@ describe("SourcesSection", () => {
       expect(screen.getByTestId("sources-ai-memory-row")).not.toHaveTextContent("Codex");
     });
 
-    it("UX-MEM-9 shows the row when off too, and Turn on starts it as the dialog's Start does", async () => {
+    it("UX-MEM-9 is on by itself with no Start step: before the first read the row says so and offers Open, never Turn on", async () => {
+      vi.mocked(tauri.listRegisteredSources).mockResolvedValue([folder]);
+      vi.mocked(tauri.getAiMemoryImport).mockResolvedValue(status({ undecided: true }));
+      const { unmount } = render(<SourcesSection />, { wrapper });
+      let row = await screen.findByTestId("sources-ai-memory-row");
+      expect(row).toHaveTextContent("On · Claude Code, Codex · not read yet");
+      expect(within(row).getAllByRole("button")).toHaveLength(1);
+      expect(within(row).getByRole("button", { name: "Open What your AI tools remember" })).toBeInTheDocument();
+      expect(within(row).queryByRole("button", { name: /Turn on|Start/ })).not.toBeInTheDocument();
+      // Turn off is in the dialog, also before anything was read.
+      fireEvent.click(within(row).getByRole("button", { name: "Open What your AI tools remember" }));
+      const dialog = await screen.findByRole("dialog", { name: "What your AI tools remember" });
+      expect(await within(dialog).findByText("On · not read yet. Reading starts by itself.")).toBeInTheDocument();
+      expect(within(dialog).queryByRole("button", { name: /Turn on|Start/ })).not.toBeInTheDocument();
+      vi.mocked(tauri.stopAiMemoryImport).mockResolvedValue({ undone: null });
+      fireEvent.click(within(dialog).getByRole("button", { name: "Turn off" }));
+      await waitFor(() => expect(tauri.stopAiMemoryImport).toHaveBeenCalledTimes(1));
+      unmount();
+
+      // No background AI: it waits, and says what for.
+      vi.mocked(tauri.getAiMemoryImport).mockResolvedValue(status({ undecided: true, ready: false }));
+      const second = render(<SourcesSection />, { wrapper });
+      row = await screen.findByTestId("sources-ai-memory-row");
+      expect(row).toHaveTextContent("Waiting for background AI · choose an AI in Settings");
+      expect(within(row).queryByRole("button", { name: /Turn on|Start/ })).not.toBeInTheDocument();
+      second.unmount();
+
+      // No AI tool keeps notes here yet.
+      vi.mocked(tauri.getAiMemoryImport).mockResolvedValue(status({ undecided: true, found: false }));
+      render(<SourcesSection />, { wrapper });
+      row = await screen.findByTestId("sources-ai-memory-row");
+      expect(row).toHaveTextContent("On · no AI tool keeps memories on this computer yet");
+    });
+
+    it("UX-MEM-9 shows the row when the person turned it off, and Turn on turns it on again", async () => {
       vi.mocked(tauri.listRegisteredSources).mockResolvedValue([folder]);
       vi.mocked(tauri.getAiMemoryImport).mockResolvedValueOnce(status({ on: false }))
         .mockResolvedValue(status({ brought_in: [], reading: true }));
@@ -227,7 +265,7 @@ describe("SourcesSection", () => {
       expect(within(row).getByRole("button", { name: "Open What your AI tools remember" })).toBeInTheDocument();
     });
 
-    it("UX-MEM-9 with no AI tool notes here, or no AI to read them, the row says so instead of offering Turn on", async () => {
+    it("UX-MEM-9 turned off, with no AI tool notes here or no AI to read them, the row says so instead of offering Turn on", async () => {
       vi.mocked(tauri.listRegisteredSources).mockResolvedValue([folder]);
       vi.mocked(tauri.getAiMemoryImport).mockResolvedValue(status({ on: false, found: false }));
       const { unmount } = render(<SourcesSection />, { wrapper });

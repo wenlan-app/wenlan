@@ -11,6 +11,7 @@ fn page(title: &str, status: &str, creation: &str, review: &str) -> PageRow {
         title_key: title.to_lowercase(),
         effective_scope: None,
         status: status.to_string(),
+        kind: "concept".to_string(),
         creation_kind: creation.to_string(),
         review_status: review.to_string(),
     }
@@ -122,6 +123,11 @@ async fn cross_effective_scope_active_duplicate_titles_pass() {
         Some("workspace-b"),
     )
     .await;
+    // The entity appears in the inventory, but its title cannot compete
+    // with the note for the same wikilink.
+    db.create_entity("Shared Title", "concept", Some("workspace-a"))
+        .await
+        .unwrap();
     let snapshot = db.open_lint_snapshot().await.unwrap();
     let clock = LintClock::fixed();
     let gate = ExecutionGate::new(CancellationToken::new());
@@ -135,6 +141,9 @@ async fn cross_effective_scope_active_duplicate_titles_pass() {
         wenlan_types::lint::LintProfile::General,
     );
     let global = load_rows(&global_context).await.unwrap();
+    let partition = assess_partitions(&global).result(PARTITIONS_ID, 0).unwrap();
+    assert_eq!(partition.outcome(), LintOutcome::Pass);
+    assert_eq!(partition.coverage().denominator(), 3);
     let global_result = assess_duplicates(&global)
         .result(DUPLICATE_TITLES_ID, 0)
         .unwrap();

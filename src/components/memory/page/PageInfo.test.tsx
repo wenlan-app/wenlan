@@ -184,6 +184,92 @@ describe("PageInfo", () => {
     expect(within(rows[2]).getByText("Title mem-c")).toBeInTheDocument();
   });
 
+  it("shows a replacement for an unavailable cited source without transferring its citation state", async () => {
+    const replaced = (
+      locator: string,
+      title: string,
+      replacementId = `replacement-${locator}`,
+    ): PageSourceWithMemory => ({
+      source: { page_id: "page-1", memory_source_id: locator, linked_at: 0 },
+      memory: null,
+      replacement: { source_id: replacementId, title },
+    });
+    const { user, onMemoryClick } = renderInfo({
+      sourceCount: 6,
+      sources: [
+        replaced("old-b", "mem_abc123", "shared"),
+        replaced("old-c", "Duplicate replacement", "shared"),
+        { source: { page_id: "page-1", memory_source_id: "gone", linked_at: 0 }, memory: null },
+        replaced("old-a", "Restored A"),
+        replaced("old-d", "mem_opaque123"),
+        source("shared"),
+      ],
+      citations: [
+        cite(1, 1, "old-a", { status: "unverified" }),
+        cite(2, 2, "old-b"),
+        cite(3, 3, "old-c"),
+        cite(4, 4, "old-d"),
+        cite(5, 5, "shared"),
+      ],
+      citationState: "cited",
+    });
+
+    await user.click(screen.getByText(/Page info/i));
+
+    const rows = screen.getAllByTestId("page-info-source-row");
+    expect(rows).toHaveLength(3);
+    expect(screen.getByText("1 source unavailable")).toBeInTheDocument();
+    expect(rows[0]).toHaveTextContent("Source replaced · Restored A");
+    expect(rows[1]).toHaveTextContent("Open replacement");
+    expect(rows[2]).toHaveTextContent("Title shared");
+    expect(rows[2]).toHaveTextContent("Also replaces 2 earlier sources");
+    expect(screen.queryByText(/replacement-old-|old-[abcd]|gone|mem_abc123|mem_opaque123|Duplicate replacement/)).toBeNull();
+    expect(within(rows[0]).queryByText("not confirmed by its source")).toBeNull();
+
+    await user.click(within(rows[0]).getByRole("button"));
+    expect(onMemoryClick).toHaveBeenCalledWith("replacement-old-a");
+  });
+
+  it.each([
+    ["A private memory", "Outside this Space · A private memory"],
+    ["mem_private123", "Link outside this Space"],
+  ])("opens an outside source with the label %s without showing its id or evidence", async (title, label) => {
+    const originalId = "mem_private123";
+    const { user, onMemoryClick } = renderInfo({
+      sourceCount: 2,
+      sources: [
+        {
+          source: { page_id: "page-1", memory_source_id: originalId, linked_at: 0 },
+          memory: null,
+          reference: { title },
+        },
+        {
+          source: { page_id: "page-1", memory_source_id: "old-source", linked_at: 0 },
+          memory: null,
+          replacement: { source_id: originalId, title: "Duplicate title" },
+        },
+      ],
+      citations: [cite(1, 1, originalId, { status: "unverified" })],
+      citationState: "cited",
+    });
+
+    await user.click(screen.getByText(/Page info/i));
+    const rows = screen.getAllByTestId("page-info-source-row");
+    expect(rows).toHaveLength(1);
+    const link = within(rows[0]).getByRole("button", {
+      name: label,
+    });
+    expect(rows[0]).toHaveTextContent("Also replaces 1 earlier source");
+    expect(
+      within(rows[0]).queryByText(/not confirmed by its source|Duplicate title|old-source/),
+    ).toBeNull();
+    expect(screen.queryByText(originalId)).toBeNull();
+    expect(screen.queryByText("1 source unavailable")).toBeNull();
+
+    await user.click(link);
+    expect(onMemoryClick).toHaveBeenCalledWith(originalId);
+  });
+
   it("tags sources that carry unverified citations and opens memories on click", async () => {
     const { user, onMemoryClick } = renderInfo({
       sourceCount: 1,

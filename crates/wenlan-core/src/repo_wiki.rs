@@ -191,6 +191,14 @@ pub fn binding_at(path: &Path, space: &str) -> Result<Option<RepoWikiBinding>, W
         .find(|binding| binding.space == space))
 }
 
+/// The own `AGENTS.md` of the repository tied to `space`, as its people
+/// wrote it (outside Wenlan's part). `None` for a Space tied to no
+/// repository on this computer, or a file there is nothing of theirs in.
+pub fn repo_own_rules(space: &str) -> Option<String> {
+    let binding = binding_at(&store_path(), space).ok()??;
+    project_rules::own_rules_text(Path::new(&binding.repo_root))
+}
+
 /// Change the store at `path` under an exclusive lock and replace it
 /// atomically. `change` sees every binding and returns what the caller wants
 /// back; an error leaves the file as it was.

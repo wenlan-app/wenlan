@@ -199,6 +199,7 @@ export const REVIEW_COMMAND_CAPABILITIES = {
     "stop_ai_memory_import",
     "undo_ai_memory_tool",
     "follow_ai_memory_tool",
+    "tell_ai_memory_import",
     "answer_thing_map_proposal",
     "list_registered_sources",
   ],

@@ -15,6 +15,7 @@ export const rulesSetupStates = [
   { id: "teammate", label: "Teammate · team rules received" },
   { id: "teammatesyncoff", label: "Teammate · team rules received, tool sync off" },
   { id: "teammateunreachable", label: "Teammate · a team server not reached" },
+  { id: "teammatelocked", label: "Teammate · locked team rules received" },
   { id: "ownerteamskills", label: "Team owner · skills shared with the team" },
   { id: "teammateskills", label: "Teammate · team skills received" },
   { id: "teammateskillssyncoff", label: "Teammate · team skills received, tool sync off" },
@@ -54,8 +55,8 @@ const gemini = { id: "gemini-cli", name: "Gemini CLI" };
 const scope: PullbackCard = {
   id: "scope-preview",
   kind: "scope",
-  files: [".cursor/AGENTS.md"],
-  diff: "--- .cursor/AGENTS.md\n+++ .cursor/AGENTS.md\n@@ -1,1 +1,1 @@\n-Run tests before committing.\n+Run tests before committing and stop if they fail.\n",
+  files: [".cursor/rules/wenlan.mdc"],
+  diff: "--- .cursor/rules/wenlan.mdc\n+++ .cursor/rules/wenlan.mdc\n@@ -1,1 +1,1 @@\n-Run tests before committing.\n+Run tests before committing and stop if they fail.\n",
   reason: "Kept for this tool. Share across tools?",
   reason_code: "scope_edit",
 };
@@ -72,8 +73,8 @@ const conflict: PullbackCard = {
 const moves: PullbackCard = {
   id: "moves-preview",
   kind: "conflict",
-  files: [".cursor/AGENTS.md"],
-  diff: "--- .cursor/AGENTS.md\n+++ .cursor/AGENTS.md\n@@ -1,0 +1,1 @@\n+Answer in short paragraphs.\n",
+  files: [".cursor/rules/wenlan.mdc"],
+  diff: "--- .cursor/rules/wenlan.mdc\n+++ .cursor/rules/wenlan.mdc\n@@ -1,0 +1,1 @@\n+Answer in short paragraphs.\n",
   reason: "Cursor changed its rules after delivery.",
 };
 
@@ -93,7 +94,7 @@ const adoption: RulesAdoptionPlan = {
     { name: "Cursor", rule_files: 1, skills: 0, other_files: 1 },
   ],
   files: [
-    { path: ".cursor/AGENTS.md", added: 1, removed: 1, diff: scope.diff, text_diff: { kind: "file_text" }, tool: cursor },
+    { path: ".cursor/rules/wenlan.mdc", added: 1, removed: 1, diff: scope.diff, text_diff: { kind: "file_text" }, tool: cursor },
     { path: ".codex/skills/release-notes/SKILL.md", added: 1, removed: 1, tool: codex,
       diff: "--- .codex/skills/release-notes/SKILL.md\n+++ .codex/skills/release-notes/SKILL.md\n@@ -1,1 +1,1 @@\n-Write a release summary.\n+Write a short release summary.\n",
       text_diff: { kind: "file_text" } },
@@ -222,14 +223,16 @@ export function createRulesSetupFixture() {
       }
       return owner(command, args, true);
     }
-    if (state === "teammate" || state === "teammatesyncoff" || state === "teammateunreachable") {
+    if (state === "teammate" || state === "teammatesyncoff" || state === "teammateunreachable" || state === "teammatelocked") {
       // A teammate's computer: the switch changes only this page's copy.
-      const first = () => teammateReceivedRules({ toolSyncOff: state === "teammatesyncoff", unreachable: state === "teammateunreachable" });
+      const locked = state === "teammatelocked";
+      const first = () => teammateReceivedRules({ toolSyncOff: state === "teammatesyncoff", unreachable: state === "teammateunreachable", locked });
       if (command === "team_rules_received") return received ??= first();
       if (command === "team_rules_everywhere") {
         const current: TeamRulesReceived = received ??= first();
         received = { ...current, teams: current.teams.map((team) => team.url === args?.team ? { ...team, everywhere_off: !args?.on } : team) };
-        return { team: received.teams.find((team) => team.url === args?.team)?.team ?? null, url: args?.team, on: !!args?.on, tool_sync_off: state === "teammatesyncoff" || undefined };
+        return { team: received.teams.find((team) => team.url === args?.team)?.team ?? null, url: args?.team, on: !!args?.on, tool_sync_off: state === "teammatesyncoff" || undefined,
+          locked_stay: locked && args?.team === "https://fixture.example.test" ? 1 : undefined };
       }
       return owner(command, args, true);
     }

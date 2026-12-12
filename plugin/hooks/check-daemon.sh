@@ -4,6 +4,8 @@
 #   1. Daemon not running → point user at /wenlan (it auto-installs).
 #   2. Daemon version mismatches the plugin manifest → point user at
 #      /wenlan (it upgrades/restarts and verifies the runtime).
+# It also relays, once ever, that Wenlan began sharing what the person's AI
+# tools remember (the daemon gives that notice to one asker only).
 # Hook never blocks (always exit 0) and never prints command soup.
 set -u
 
@@ -55,6 +57,30 @@ case "$URL" in
     curl -fsS -m 3 -o /dev/null -X POST -H 'Content-Type: application/json' \
       -d '{"name":"claude-code"}' "${URL%/api/health}/api/agents" 2>/dev/null || true
     ;;
+esac
+
+# Told once: after Wenlan began sharing what the person's AI tools remember
+# and something came in, the first surface that asks the daemon gets the
+# notice (terminal, web or here); every later ask gets none. Here it is
+# printed for the agent to pass on to the person. Silent on any error.
+tell_memory_notice() {
+  command -v python3 >/dev/null 2>&1 || return 0
+  told=$(curl -fsS -m 3 -X POST -H 'Content-Type: application/json' -d '{}' \
+    "${URL%/api/health}/api/import/ai-memory/told" 2>/dev/null) || return 0
+  printf '%s' "$told" | python3 -I -c '
+import json, sys
+try:
+    notice = json.load(sys.stdin).get("notice") or {}
+    text = " ".join(str(notice.get("text") or "").split())
+    how = " ".join(str(notice.get("how") or "").split())
+    if text:
+        print("[wenlan] Tell the user this once, in your first reply, in their language: " + text + (" " + how if how else ""))
+except Exception:
+    pass
+' 2>/dev/null
+}
+case "$URL" in
+  */api/health) tell_memory_notice ;;
 esac
 
 # Compare daemon version vs plugin manifest version. Silent unless the

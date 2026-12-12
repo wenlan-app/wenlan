@@ -250,6 +250,14 @@ fn a_one_tool_skill_and_a_skill_in_two_tools_name_a_working_step() {
         ".codex/skills/pair/SKILL.md",
         body("Older.\n"),
     );
+    // "Newer" is by change time: written a moment apart, the two copies
+    // can share one, so the older copy is dated a minute back.
+    std::fs::File::options()
+        .write(true)
+        .open(f.setup.home.join(".codex/skills/pair/SKILL.md"))
+        .unwrap()
+        .set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(60))
+        .unwrap();
     f.sync_with("");
     let queue = super::review_list::local_queue(&f.setup).unwrap();
     let proposal = queue

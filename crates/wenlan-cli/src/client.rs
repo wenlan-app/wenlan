@@ -808,6 +808,14 @@ impl WenlanClient {
         .await
     }
 
+    /// POST /api/import/ai-memory/told — asks whether this is the surface
+    /// that tells the person, once, that following brought something in.
+    /// The notice comes back only to the one call that marks it told.
+    pub async fn ai_memory_told(&self) -> Result<wenlan_types::ai_memory_import::AiMemoryTold> {
+        self.post_json("/api/import/ai-memory/told", &serde_json::json!({}))
+            .await
+    }
+
     /// GET /api/agents — list registered agents.
     pub async fn list_agents(&self) -> Result<Vec<AgentResponse>> {
         self.get_json("/api/agents", false).await
@@ -990,6 +998,45 @@ impl WenlanClient {
             .await
     }
 
+    pub(crate) async fn decide_newer_memory(
+        &self,
+        id: &str,
+        content: &str,
+        expected: &str,
+    ) -> Result<()> {
+        anyhow::ensure!(
+            id.chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-'),
+            "Invalid memory id."
+        );
+        let _: wenlan_types::responses::SuccessResponse = self.put_local_as_person(
+            &format!("/api/memory/{id}/update"),
+            &serde_json::json!({"content": content, "expected_content": expected, "confirmed": true}),
+        ).await?;
+        Ok(())
+    }
+
+    pub(crate) async fn decide_forget_memory(&self, id: &str) -> Result<()> {
+        let url = self.team_url(&["api", "memory", "delete", id], &[])?;
+        let result: wenlan_types::responses::ForgetMemoryResponse = self
+            .team_call_as_person(reqwest::Method::DELETE, url, None)
+            .await?;
+        anyhow::ensure!(result.deleted && result.restorable, "The memory was not confirmed as forgotten and restorable. Check your memories before trying again.");
+        Ok(())
+    }
+
+    pub(crate) async fn restore_memory(&self, id: &str) -> Result<bool> {
+        anyhow::ensure!(
+            self.is_local(),
+            "Decide from your own terminal on this computer."
+        );
+        let url = self.team_url(&["api", "memory", "restore", id], &[])?;
+        let result: wenlan_types::responses::RestoreMemoryResponse = self
+            .team_call_as_person(reqwest::Method::POST, url, None)
+            .await?;
+        Ok(result.restored)
+    }
+
     /// GET /api/memory/entities/{id} — full entity detail by id. `Ok(None)` on 404
     /// (used by the CLI's id-or-name resolver to fall back to a name search).
     pub async fn get_entity(&self, id: &str) -> Result<Option<EntityDetail>> {
@@ -1071,6 +1118,27 @@ impl WenlanClient {
     /// GET /api/knowledge/path — the folder the daemon keeps its page files in.
     pub async fn knowledge_path(&self) -> Result<KnowledgePathResponse> {
         self.get_json("/api/knowledge/path", true).await
+    }
+
+    /// Only the daemon knows which live page files a Space-scoped reader can use.
+    pub async fn page_files_in_scope(&self) -> Result<std::collections::HashMap<String, String>> {
+        let mut files = std::collections::HashMap::new();
+        let mut offset = 0;
+        loop {
+            let inventory: wenlan_types::responses::PageInventoryResponse = self
+                .get_json(&format!("/api/pages?limit=200&offset={offset}"), true)
+                .await?;
+            let count = inventory.pages.len();
+            for entry in inventory.pages {
+                if let Some(path) = entry.storage_path {
+                    files.insert(path, entry.page.id);
+                }
+            }
+            if count < 200 {
+                return Ok(files);
+            }
+            offset += count;
+        }
     }
 
     /// GET /api/pages/{id} — one page with its live-file metadata.
@@ -1901,7 +1969,12 @@ impl WenlanClient {
 
     /// GET /api/pages/{id}/sources — the memories a page was written from.
     pub async fn get_page_sources(&self, id: &str) -> Result<Vec<PageSourceWithMemory>> {
-        self.get_json(&format!("/api/pages/{}/sources", id), true)
+        let links = if self.is_local() && !self.is_space_scoped() {
+            "?links=true"
+        } else {
+            ""
+        };
+        self.get_json(&format!("/api/pages/{id}/sources{links}"), true)
             .await
     }
 

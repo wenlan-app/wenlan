@@ -1293,6 +1293,7 @@ export interface RulesSetupStatus {
   review_tools: Record<string, RulesSetupTool>;
   last_checked_at?: number;
   tools?: RulesToolStatus[];
+  mcp_key_notices?: string[];
   rule_import_finished?: boolean;
   /** Whole-setup states, such as saved rules that can't be read. */
   notice_codes?: RulesSetupNotice[];
@@ -1482,7 +1483,9 @@ export interface SkillRemovedLine {
 export interface AppliedChangeLine {
   /** Names this change for Undo. */
   id: string;
-  kind: "added" | "taken_out";
+  kind: "added" | "taken_out" | "changed";
+  /** For `changed`: the AI app or tool that changed the rules, by its own name. */
+  by?: string;
   /** Where the change came from. The weekly kinds are said without a number (UX-SKILL-54). */
   from?: "weekly_preferences" | "weekly_lessons";
   count: number;
@@ -1565,9 +1568,19 @@ export const getRulesSetupReview = () => invoke<RulesReviewList>("rules_setup_re
 /** The rules every tool gets, and each tool's own lines (read-only). */
 export interface PersonalRulesOverview {
   shared: string;
-  tools: { tool: string; text: string }[];
+  tools: { tool: string; text: string; origin?: PersonalRuleOrigin }[];
   /** Rules whose full text is read only when they apply; absent from older daemons. */
-  read_when_needed?: { name: string; when: string; only: string[]; path: string; body: string }[];
+  read_when_needed?: { name: string; when: string; only: string[]; path: string; body: string; origin?: PersonalRuleOrigin }[];
+  /** Who set each group of the shared rules: its newest known line, by `##` heading (null before the first). */
+  shared_origins?: { heading: string | null; origin: PersonalRuleOrigin }[];
+}
+/** Who set a rule line, when Wenlan still has the evidence. `time` is Unix seconds. */
+export interface PersonalRuleOrigin {
+  author: string | null;
+  proposer: string | null;
+  confirmer: string | null;
+  time: number | null;
+  pages?: { location: { page_id: string | null; line: number }; rule_id: string }[];
 }
 export const getPersonalRulesOverview = () => invoke<PersonalRulesOverview>("rules_setup_personal_overview");
 
@@ -1590,9 +1603,12 @@ export interface HeldSkill {
   /** The source tool for an explicit Keep-only choice. */
   onlyToolId?: string;
   onlyTool?: string;
-  /** The tools (Wenlan's tool ids) the person removed this skill's copy from
-   *  by hand, which Wenlan leaves it out of; Use in all tools puts it back. */
+  /** Every enabled tool (Wenlan's tool ids) that lacks this skill, when the
+   *  person removed it from some tool by hand or left it out there; Use in
+   *  all tools puts it in all of them. */
   leftOut?: string[];
+  /** Who put it in the person's set; absent when that is not known. */
+  setBy?: { kind: "person_in_tool"; tool: string } | { kind: "saved" } | { kind: "installed"; source: string } | { kind: "wenlan" };
   /** The managed tools whose skills folder holds it on disk now; absent for
    *  a Space's skill and without a setup. */
   delivered?: string[];
@@ -1821,6 +1837,9 @@ export interface TeamMember {
   /** "owner" for the person who manages the team from their own computer
    *  (a server nobody sits at); left out for everyone else. */
   role?: TeamRole;
+  /** The owner made them an admin: they decide the changes teammates offer
+   *  to the team's rules. Left out when not, and by an older server. */
+  admin?: boolean;
   /** How they sign in. Left out for someone who has only a key, and by an
    *  older server. */
   sign_in?: TeamMemberSignIn | null;
@@ -1882,6 +1901,8 @@ export interface TeamMembershipInfo {
   url: string;
   team?: TeamInfo | null;
   owner?: boolean;
+  /** The team's owner made this person an admin, as the server last said. */
+  admin?: boolean;
   library_spaces?: TeamSpaceAccess[];
 }
 
@@ -2181,17 +2202,21 @@ export interface TeamRulesHostProposal {
   author_name?: string | null;
   /** The member's AI tool sent it (the member says so). */
   by_ai_tool?: boolean;
-  /** The host's owner wrote it as a person (`wenlan team rules propose`):
-   *  the owner's own change, still the owner's to accept. */
+  /** The person deciding wrote it: the host owner's own change, or an
+   *  admin's own offer; still theirs to accept. */
   by_owner?: boolean;
   /** The page's Rules changed after it was offered: it can only be set aside. */
   stale?: boolean;
   changes?: TeamRuleGroupChange[];
+  /** The team's name, on a computer that decides for a team hosted
+   *  elsewhere (an admin's, or the owner's own). */
+  team?: string | null;
   markdown: string;
   base: string;
   proposed_at: string;
 }
-/** The changes waiting on this team host's Rules pages. Person only. */
+/** The changes waiting on this team host's Rules pages, and on those of a
+ *  team hosted elsewhere whose owner or admin this person is. Person only. */
 export async function teamRulesProposals(): Promise<TeamRulesHostProposal[]> { return teamRulesCall("team_rules_proposals"); }
 /** Accepts (`accept`) or sets aside one waiting change, as the person.
  *  The daemon answers `wenlan_types::team::TeamRulesHostDecision`, which has
@@ -2284,7 +2309,8 @@ export interface TeamRulesReceivedTeam {
   url: string;
   fetched_at?: string | null;
   reachable: boolean;
-  scopes: { place: TeamRulesPlace; markdown: string; approved_at?: string | null }[];
+  /** `locked`: the rule groups the team locked on that page (UX-RULE-SHARE-9). */
+  scopes: { place: TeamRulesPlace; markdown: string; approved_at?: string | null; locked?: TeamRuleLock[] }[];
   refused?: { place: TeamRulesPlace; reason: "key_like" | "too_large" }[];
   /** The person switched this team's Everywhere rules off on this computer. */
   everywhere_off?: boolean;
@@ -2311,7 +2337,13 @@ export interface TeamRulesReceivedSkill {
   approved_at?: string | null;
 }
 /** What `PUT /api/team/rules/everywhere` changed. */
-export interface TeamRulesEverywhereAnswer { team?: string | null; url: string; on: boolean; tool_sync_off?: boolean }
+/** A rule group a team locked, by its `##` heading: why, who and when
+ *  (UX-RULE-SHARE-9). It is written last in the AI tools' files, wins over
+ *  the person's own rules and stays on with the team's rules off. */
+export interface TeamRuleLock { heading: string; reason: "safety" | "permissions"; by?: string | null; at: string }
+
+/** `locked_stay`: how many of the team's Everywhere rules are locked and stay on either way. */
+export interface TeamRulesEverywhereAnswer { team?: string | null; url: string; on: boolean; tool_sync_off?: boolean; locked_stay?: number }
 
 export async function teamRulesReceived(): Promise<TeamRulesReceived> { return invoke("team_rules_received"); }
 /** Keeps one team's Everywhere rules in this computer's AI tools (`on`) or
@@ -2338,6 +2370,12 @@ export async function teamAddMember(name: string, spaces: TeamSpaceAccess[], url
 
 export async function teamUpdateMember(id: string, update: { name?: string; spaces?: TeamSpaceAccess[] }): Promise<TeamMember> {
   return invoke("team_update_member", { id, name: update.name ?? null, spaces: update.spaces ?? null });
+}
+
+/** Makes a member an admin of the team, or an ordinary member again; the
+ *  daemon takes it only from the person. */
+export async function teamSetAdmin(id: string, admin: boolean): Promise<TeamMember> {
+  return invoke("team_set_admin", { id, admin });
 }
 
 export async function teamRemoveMember(id: string): Promise<TeamMember> {
@@ -2873,6 +2911,8 @@ export interface AiMemoryFollow {
 }
 
 export interface AiMemoryStatus {
+  /** Memories on hold until the person decides. */
+  held?: number;
   /** Memories each AI tool keeps on this computer. */
   found: { tool: string; memories: number }[];
   /** A model to read them with is set up. */
@@ -2882,6 +2922,23 @@ export interface AiMemoryStatus {
   problem?: string;
   /** The tools are being read now (or right after the read already running). */
   reading?: boolean;
+  /** The person turned it off: it stays off until they turn it on again.
+   *  With `import` null and this unset nobody decided, and it starts by
+   *  itself once background AI is ready and a tool keeps memories here. */
+  off?: boolean;
+  /** What the person has not been told yet about what came in by itself. */
+  notice?: AiMemoryNotice | null;
+}
+
+/** What the person is told once after following brought something in. */
+export interface AiMemoryNotice {
+  memories: number;
+  /** The tools they came from, as named to the person. */
+  tools: string[];
+  /** More are waiting to be read, or being read now. */
+  more?: boolean;
+  text: string;
+  how: string;
 }
 
 /** What AI tools remember on this computer, and following, if it is on. */
@@ -2889,7 +2946,14 @@ export async function getAiMemoryImport(): Promise<AiMemoryStatus> {
   return invoke("get_ai_memory_import");
 }
 
-/** Turn following AI tools' memory on; a pass runs now. */
+/** Asks whether this window is the one that tells the person, once, what
+ *  came in by itself: the notice comes back to one asker only. */
+export async function tellAiMemoryImport(): Promise<{ notice: AiMemoryNotice | null }> {
+  return invoke("tell_ai_memory_import");
+}
+
+/** Turn following AI tools' memory on again (it is on by itself until the
+ *  person turns it off); a pass runs now. */
 export async function startAiMemoryImport(): Promise<AiMemoryFollow> {
   return invoke("start_ai_memory_import");
 }
@@ -3748,6 +3812,8 @@ export interface Page {
    */
   refresh_blocked_reason?: string | null;
   selection_impacts?: { reason: "selection_removed" | "disconnected" | "unknown"; titles: string[]; unavailable: boolean }[];
+  /** Readable historical memories on a detail read. Never page inputs. */
+  detached_memory_ids?: string[];
   user_edited?: boolean;
   /** Who wrote the page's last version (`page_history.edited_by`), such as
    *  `shared_person:<member>` for another member of a shared Space. */
@@ -4114,6 +4180,8 @@ export type ConceptSource = PageSource;
 export interface PageSourceWithMemory {
   source: PageSource;
   memory: MemoryItem | null;
+  replacement?: { source_id: string; title: string } | null;
+  reference?: { title: string } | null;
 }
 
 /** @deprecated Use {@link PageSourceWithMemory} instead. Kept for gradual migration. */
@@ -4861,12 +4929,14 @@ export async function listMemoriesRich(
   memoryType?: string,
   confirmed?: boolean,
   limit?: number,
+  held?: boolean,
 ): Promise<MemoryItem[]> {
   const memories = await invoke<MemoryItem[]>("list_memories_cmd", {
     domain: domain ?? null,
     memoryType: memoryType ?? null,
     confirmed: confirmed ?? null,
     limit: limit ?? null,
+    held: held ?? null,
   });
   return withDomainArray(memories);
 }
@@ -5223,9 +5293,13 @@ export async function confirmMemory(sourceId: string, confirmed: boolean = true)
   return invoke("confirm_memory", { sourceId, confirmed });
 }
 
-/** Permanently deletes the memory — the "forget" half of the curate flow. */
-export async function deleteMemory(sourceId: string): Promise<void> {
-  return invoke("delete_memory", { sourceId });
+/** Delete permanently by default. A held decision can instead forget the memory. */
+export async function deleteMemory(sourceId: string, permanent?: boolean): Promise<void> {
+  return invoke("delete_memory", { sourceId, ...(permanent === undefined ? {} : { permanent }) });
+}
+
+export async function restoreMemory(sourceId: string): Promise<void> {
+  return invoke("restore_memory", { sourceId });
 }
 
 export async function getPendingRevision(sourceId: string): Promise<PendingRevision | null> {

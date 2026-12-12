@@ -572,7 +572,7 @@ pub(super) async fn save_rule_in(
                 Default::default()
             };
             let pending = outcome.plan_id;
-            let reached = sync_rules_files_naming_tools(
+            let (reached, delivery_reason) = sync_rules_files_naming_tools(
                 &db,
                 page_root,
                 &dirs,
@@ -603,6 +603,10 @@ pub(super) async fn save_rule_in(
             // A tool that needs review is left as it is; say so (UX-SKILL-39).
             let message = match skipped {
                 Some(note) => format!("{message} {note}"),
+                None => message,
+            };
+            let message = match delivery_reason {
+                Some(reason) => format!("{message} {reason}"),
                 None => message,
             };
             Ok(SaveRuleResponse {
@@ -786,7 +790,7 @@ pub(super) async fn remove_rule_in(
                 Default::default()
             };
             let pending = outcome.plan_id;
-            let reached = sync_rules_files_naming_tools(
+            let (reached, delivery_reason) = sync_rules_files_naming_tools(
                 &db,
                 page_root,
                 &dirs,
@@ -809,7 +813,13 @@ pub(super) async fn remove_rule_in(
                 },
                 id: id.to_string(),
                 page_id: written.id,
-                message: removed_message(&written.title, pending.as_deref(), skipped),
+                message: {
+                    let message = removed_message(&written.title, pending.as_deref(), skipped);
+                    match delivery_reason {
+                        Some(reason) => format!("{message} {reason}"),
+                        None => message,
+                    }
+                },
                 page_title: written.title,
                 revision_card_id: None,
                 sent_to,

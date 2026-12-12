@@ -340,6 +340,8 @@ pub const DAILY_TOOL_NAMES: &[&str] = &[
     "read_personal_rules",
     "propose_personal_rules",
     "ask_to_sync_rules",
+    "ai_memory",
+    "decide_held_memory",
     "offer_team_rule_change",
     "offer_team_skill_change",
     "report_space_rule_use",
@@ -496,9 +498,10 @@ const OWNER_ONLY_WEB_TOOL_NAMES: &[&str] = &[
 /// then by `read_skill`'s (232),
 /// then by `ask_to_sync_rules`'s (165) and `answer_rule_plan`'s (68),
 /// then by `offer_team_rule_change`'s (403),
-/// then by `offer_team_skill_change`'s (363).
+/// then by `offer_team_skill_change`'s (363), `ai_memory`'s (84),
+/// and `decide_held_memory`'s (61).
 #[cfg(test)]
-const DESCRIPTION_BUDGET_CHARS: usize = 24724;
+const DESCRIPTION_BUDGET_CHARS: usize = 24869;
 const QUERY_ONLY_REFUSAL_MESSAGE: &str =
     "This tool is not available in the query-only profile. Allowed tools: brief, recall, get_page_sources, read_space_rules.";
 const WEB_WRITE_REFUSAL_MESSAGE: &str =
@@ -6741,13 +6744,26 @@ impl WenlanMcpServer {
         Ok(CallToolResult::success(vec![ContentBlock::text(text)]))
     }
 
+    fn page_sources_path(&self, page_id: &str) -> String {
+        let links = if self.transport == TransportMode::Stdio
+            && !self.tool_profile.projects_query_output()
+            && !crate::lock_state::is_locked()
+            && self.agent_identity.team_member().is_none()
+        {
+            "?links=true"
+        } else {
+            ""
+        };
+        format!("/api/pages/{page_id}/sources{links}")
+    }
+
     pub async fn get_page_sources_impl(&self, page_id: &str) -> Result<CallToolResult, McpError> {
         if !is_opaque_page_id(page_id) {
             return Ok(CallToolResult::error(vec![ContentBlock::text(
                 "Invalid page id. Use the page's opaque identifier, not a URL or file path.",
             )]));
         }
-        let path = format!("/api/pages/{}/sources", page_id);
+        let path = self.page_sources_path(page_id);
         // Daemon returns Vec<PageSourceWithMemory> directly (no envelope key).
         let resp: Vec<PageSourceWithMemory> = try_call!(self.client.get(&path), "get_page_sources");
 
@@ -6789,15 +6805,19 @@ impl WenlanMcpServer {
                 try_call!(client.get(&format!("/api/pages/{page_id}")), "read_page");
             return query_success(HostedPageRead::from(page));
         }
-        let page: wenlan_types::responses::PageReadResponse =
+        let mut page: wenlan_types::responses::PageReadResponse =
             try_call!(client.get(&format!("/api/pages/{page_id}")), "read_page");
         // Only the note read itself is listed on the session card; the
         // sources fetch rides on the same client without adding an entry.
-        let sources: Vec<PageSourceWithMemory> = try_call!(
-            client.get(&format!("/api/pages/{page_id}/sources")),
-            "read_page"
-        );
-        let visible = visible_page_sources_for_standard(&sources, crate::lock_state::is_locked());
+        let sources: Vec<PageSourceWithMemory> =
+            try_call!(client.get(&self.page_sources_path(page_id)), "read_page");
+        let locked = crate::lock_state::is_locked();
+        let visible = visible_page_sources_for_standard(&sources, locked);
+        if locked {
+            page.page
+                .page
+                .retain_readable_source_refs(&sources, &page.page.detached_memory_ids);
+        }
         let review_required = page.page.page.review_required;
         let source_count = page.page.page.source_memory_ids.len();
         let mut page_value = serde_json::to_value(&page.page).map_err(|error| {
@@ -7028,6 +7048,8 @@ impl WenlanMcpServer {
             ),
             ("limit", limit.to_string()),
             ("offset", params_offset.to_string()),
+            // Entity shadow pages are not notes: leave them out, as the Library does.
+            ("knowledge_only", "true".to_string()),
         ];
         if let Some(space) = space {
             query.push(("space", space));
@@ -7886,6 +7908,10 @@ pub use personal_rule_tools::{
     PersonalRuleEditParam, PersonalRuleLayerParam, ProposePersonalRulesParams,
     ReadPersonalRulesParams,
 };
+#[path = "ai_memory_tool.rs"]
+mod ai_memory_tool;
+use ai_memory_tool::{AiMemoryParams, DecideHeldMemoryParams};
+
 #[path = "rule_answer_tool.rs"]
 pub(crate) mod rule_answer_tool;
 pub use rule_answer_tool::{AnswerRulePlanParams, AskToSyncRulesParams};
@@ -9081,7 +9107,7 @@ impl WenlanMcpServer {
         self.read_personal_rules_impl(params).await
     }
     #[tool(
-        description = "Propose one plan for all edits. Name each shared, tool or read_when_needed layer; ask if unspecified. Put long, situational guidance (\"before X, read Y\") in read_when_needed, not the always-loaded rules: `When:` line, optional `Only:` tool ids, blank line, guidance; remove:true deletes. Only the person applies it: yes in this app's question box, or `wenlan rules shared apply <plan-id>`. merge_pages alone previews the page move.",
+        description = "Propose one plan for all edits. Name each shared, tool or read_when_needed layer; ask if unspecified. Put long, situational guidance (\"before X, read Y\") in read_when_needed, not the always-loaded rules: `When:` line, optional `Only:` tool ids, blank line, guidance; remove:true deletes. A plain change applies at once with Undo (see `told`); else the person says yes here or by `wenlan rules shared apply <plan-id>`. merge_pages alone previews the page move.",
         annotations(
             title = "Propose personal rules",
             read_only_hint = false,
@@ -9099,13 +9125,19 @@ impl WenlanMcpServer {
         let mut result = self
             .propose_personal_rules_from(params, &extensions)
             .await?;
-        // A plan changes nothing until the person applies it: in Wenlan, or
-        // in this app's own question box on this computer (UX-CHAT-19).
+        // A plain change went on already (`plan.applied`); any other plan
+        // changes nothing until the person applies it: in Wenlan, or in this
+        // app's own question box on this computer (UX-CHAT-19).
         if let Some(plan) =
             typed_structured::<wenlan_types::personal_rules::PersonalRulePlan>(&result)
         {
-            let answer = self.ask_about_proposed_change(&peer, &plan.id).await;
-            let applied = matches!(answer, Some(Ok(message)) if message == rule_answer_tool::CHANGE_APPLIED
+            let answer = if plan.applied {
+                None
+            } else {
+                self.ask_about_proposed_change(&peer, &plan.id).await
+            };
+            let applied = plan.applied
+                || matches!(answer, Some(Ok(message)) if message == rule_answer_tool::CHANGE_APPLIED
                     || message == rule_answer_tool::CHANGE_APPLIED_TEAM_LEFT);
             if let Some(answer) = answer {
                 let words = match answer {
@@ -9208,6 +9240,36 @@ impl WenlanMcpServer {
         Parameters(params): Parameters<AnswerRulePlanParams>,
     ) -> Result<CallToolResult, McpError> {
         self.answer_rule_plan_impl(&meta, params).await
+    }
+    #[tool(
+        description = "Check what your AI tools remember, or ask the person to turn it off or take it back.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn ai_memory(
+        &self,
+        peer: Peer<RoleServer>,
+        Parameters(params): Parameters<AiMemoryParams>,
+    ) -> Result<CallToolResult, McpError> {
+        self.ai_memory_impl(&peer, params).await
+    }
+    #[tool(
+        description = "Ask the person to decide a held memory. Only they can choose.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn decide_held_memory(
+        &self,
+        peer: Peer<RoleServer>,
+        Parameters(_params): Parameters<DecideHeldMemoryParams>,
+    ) -> Result<CallToolResult, McpError> {
+        self.decide_held_memory_impl(&peer).await
     }
     #[tool(
         description = "Read the Sources handoff run's frozen rules, selection, target and coverage. Do not broaden its scope.",
@@ -9477,7 +9539,7 @@ fn query_surface_description(name: &str, allows_writes: bool) -> String {
 fn web_write_description(name: &str) -> Option<&'static str> {
     Some(match name {
         "read_personal_rules" => "Read the person's own working rules, which they want every AI tool to follow. Pass layer {\"kind\":\"shared\"} (or just \"shared\") for the rules shared by all tools, or {\"kind\":\"tool\",\"tool\":NAME} (or just the tool name, such as \"claude-code\") for one tool's own lines. Read-only; changes are made by the person in Wenlan.",
-        "propose_personal_rules" => "Suggest a change to the person's own shared working rules. Send rules_block, the whole edited block from read_personal_rules, and base_version, the version that read returned. The suggestion waits for the person, who approves or declines it in the Wenlan app; nothing changes until then. One suggestion at a time: while one waits, another is refused.",
+        "propose_personal_rules" => "Suggest a change to the person's own shared working rules. Send rules_block, the whole edited block from read_personal_rules, and base_version, the version that read returned. A plain change goes on at once, told after with Undo (reply's `told`). One that takes out the person's lines, replaces newer lines or holds hidden characters waits, and the person approves or declines it in the Wenlan app; a newer suggestion replaces a waiting one. A text the person declined or undid is refused.",
         "read_skill" => "Read the person's own skills, the how-to guides they keep for every AI tool. With no name, list them: name, one-line description, where it applies and its files. With a name, return that skill's SKILL.md and its file list; add file to read one of its text files. Read-only.",
         "save_skill" => "Suggest a new version of one of the person's saved skills, or a new skill. Send name and skill_md, the whole SKILL.md with its front matter, plus base_version, the version read_skill returned (leave it out for a new skill). Instructions only: no scripts or other files. The suggestion waits for the person, who approves or declines it in the Wenlan app; nothing changes until then.",
         "forget" => "Delete a memory by ID, only when the user explicitly asks ('forget this', 'delete that', 'that's wrong and should be removed'). Requires the source_id: get it from recall first. It leaves recall and pages but the user can restore it; a memory from the user's own note is refused. For corrections, prefer capture with the supersedes param pointing to the old memory: this preserves history. If your agent's trust level is below full, that supersedes write may stage for human review instead of taking effect immediately.",
@@ -9491,6 +9553,8 @@ fn web_write_description(name: &str) -> Option<&'static str> {
 }
 
 const LOCAL_ONLY_TOOL_NAMES: &[&str] = &[
+    "ai_memory",
+    "decide_held_memory",
     // A saved rule is written into the always-read files of the AI tools
     // on this computer.
     "add_rule",
@@ -10186,6 +10250,25 @@ impl ServerHandler for WenlanMcpServer {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn ux_mem_9_status_shows_undecided_and_zero_counts() {
+        use wenlan_types::ai_memory_import::{
+            AiMemoryImportStatus, AiMemoryImportSummary, AiMemoryToolCount,
+        };
+        let mut status = AiMemoryImportStatus {
+            ready: true,
+            ..Default::default()
+        };
+        assert!(super::ai_memory_tool::status_text(&status, true).contains("no decision yet"));
+        status.found.push(AiMemoryToolCount {
+            tool: "codex".into(),
+            memories: 2,
+        });
+        status.import = Some(AiMemoryImportSummary::default());
+        let text = super::ai_memory_tool::status_text(&status, true);
+        assert!(text.contains("Codex: 0 brought in"), "{text}");
+    }
+
     use super::*;
     use crate::client::WenlanClient;
     use crate::types::{
@@ -14680,12 +14763,14 @@ mod tests {
     /// right write without reading every page first.
     #[tokio::test]
     async fn list_pages_reports_creation_kind_source_count_and_review_lock() {
-        use wiremock::matchers::{method, path};
+        use wiremock::matchers::{method, path, query_param};
         use wiremock::{Mock, MockServer, ResponseTemplate};
 
         let mock = MockServer::start().await;
+        // Entity shadow pages are left out by the daemon, as in the Library.
         Mock::given(method("GET"))
             .and(path("/api/pages"))
+            .and(query_param("knowledge_only", "true"))
             .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
                 "pages": [
                     page_wire_json("page_locked", 2, true),
@@ -15097,16 +15182,30 @@ mod tests {
         use wiremock::{Mock, MockServer, ResponseTemplate};
 
         let mock = MockServer::start().await;
+        let mut page = page_wire_json("page_open", 7, false);
+        page["source_memory_ids"] = serde_json::json!(["mem_hidden", "mem_available"]);
+        page["citations"] = serde_json::json!([
+            {"occurrence":1,"marker":1,"source_kind":"memory","locator":"mem_hidden","status":"verified","score":1.0},
+            {"occurrence":2,"marker":2,"source_kind":"memory","locator":"mem_available","status":"verified","score":1.0},
+            {"occurrence":3,"marker":3,"source_kind":"memory","locator":"mem_detached","status":"unevaluated","score":0.0,"historical":true},
+            {"occurrence":4,"marker":4,"source_kind":"memory","locator":"mem_old_local","status":"unevaluated","score":0.0,"historical":true}
+        ]);
+        page["detached_memory_ids"] = serde_json::json!(["mem_old_local"]);
+        page["changelog"] = serde_json::json!(r#"[{"incoming_source_ids":["mem_hidden"]}]"#);
+        let mut links = page_sources_fixture();
+        for link in &mut links {
+            link.source.page_id = "page_open".into();
+        }
         Mock::given(method("GET"))
             .and(path("/api/pages/page_open"))
             .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
-                "page": page_wire_json("page_open", 7, false)
+                "page": page
             })))
             .mount(&mock)
             .await;
         Mock::given(method("GET"))
             .and(path("/api/pages/page_open/sources"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!([])))
+            .respond_with(ResponseTemplate::new(200).set_body_json(links))
             .mount(&mock)
             .await;
         let server = WenlanMcpServer::new(
@@ -15120,6 +15219,27 @@ mod tests {
         assert_eq!(value["page"]["review_required"], false);
         assert_eq!(value["page"]["version"], 7);
         assert_eq!(value["page"]["source_count"], 2);
+        assert_eq!(value["page"]["citations"][0]["locator"], "mem_hidden");
+
+        let locked = crate::lock_state::with_session_pin(
+            Some("Project".into()),
+            server.read_page_impl("page_open"),
+        )
+        .await
+        .unwrap();
+        let reply = locked.structured_content.unwrap();
+        assert!(!reply.to_string().contains("mem_hidden"));
+        assert!(!reply.to_string().contains("mem_detached"));
+        assert_eq!(
+            reply["page"]["source_memory_ids"],
+            serde_json::json!(["mem_available"])
+        );
+        assert_eq!(reply["page"]["source_count"], 1);
+        assert_eq!(reply["page"]["citations"][0]["marker"], 2);
+        assert_eq!(reply["page"]["citations"][0]["occurrence"], 2);
+        assert_eq!(reply["page"]["citations"][1]["locator"], "mem_old_local");
+        assert_eq!(reply["page"]["citations"][1]["historical"], true);
+        assert_eq!(reply["page"]["citations"][1]["occurrence"], 4);
     }
 
     fn basis_ref_json(page_id: &str, state: &str, from: i64, to: i64) -> serde_json::Value {
@@ -19415,6 +19535,8 @@ mod tests {
             ("propose_personal_rules", (false, false, false)),
             ("ask_to_sync_rules", (false, false, false)),
             ("answer_rule_plan", (false, false, false)),
+            ("ai_memory", (false, true, false)),
+            ("decide_held_memory", (false, true, false)),
             ("offer_team_rule_change", (false, false, true)),
             ("offer_team_skill_change", (false, false, true)),
             ("add_rule", (false, false, false)),
@@ -19860,6 +19982,8 @@ mod tests {
             "propose_personal_rules",
             "ask_to_sync_rules",
             "answer_rule_plan",
+            "ai_memory",
+            "decide_held_memory",
             "offer_team_rule_change",
             "offer_team_skill_change",
             "propose_research_dispute",

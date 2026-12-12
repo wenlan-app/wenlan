@@ -11,12 +11,13 @@
 use std::path::Path;
 
 use wenlan_types::team::{
-    team_choice, TeamRulesOffer, TeamRulesOfferAnswer, TeamRulesOfferCode, TeamRulesOfferOutcome,
+    team_choice, TeamRulesHostDecision, TeamRulesHostProposal, TeamRulesOffer,
+    TeamRulesOfferAnswer, TeamRulesOfferCode, TeamRulesOfferOutcome,
 };
 
 use super::read_settings;
 use super::received_rules::{self, choose_team, hosted_team_id, load};
-use super::remote::{self, OfferReply, SyncError};
+use super::remote::{self, OfferReply, ReviewReply, SyncError};
 use crate::error::WenlanError;
 use crate::rulesync_team;
 
@@ -242,6 +243,347 @@ pub async fn withdraw_team_offer(
         by_ai_tool,
         outcome,
     })
+}
+
+// ── The owner or an admin decides offered changes from their own computer
+
+/// The teams this computer decides offered changes for, hosted elsewhere:
+/// its owner manages the team from here, or the owner made this person an
+/// admin, as the team server last said. The server checks again on every
+/// call, so a flag out of date here only asks for a list it then refuses.
+/// The team this computer hosts decides on its own files, not here.
+fn governed(settings_path: &Path) -> Result<Vec<Chosen>, WenlanError> {
+    let store = read_settings(settings_path)?;
+    let hosted = hosted_team_id(settings_path);
+    Ok(store
+        .memberships
+        .iter()
+        .filter(|(url, membership)| {
+            (membership.owner || membership.admin)
+                && store
+                    .teams
+                    .get(*url)
+                    .is_none_or(|info| Some(&info.id) != hosted.as_ref())
+        })
+        .map(|(url, membership)| Chosen {
+            url: url.clone(),
+            // Every offer from a team hosted elsewhere carries a name, so
+            // it is never taken for one hosted here: the server's host
+            // stands in for a team with none, as when following a Space.
+            name: Some(
+                store
+                    .teams
+                    .get(url)
+                    .and_then(|info| info.name.as_deref())
+                    .map(str::trim)
+                    .filter(|name| !name.is_empty())
+                    .map(str::to_string)
+                    .unwrap_or_else(|| {
+                        reqwest::Url::parse(url)
+                            .ok()
+                            .and_then(|parsed| parsed.host_str().map(str::to_string))
+                            .unwrap_or_else(|| url.clone())
+                    }),
+            ),
+            key: membership.key.clone(),
+            member_id: membership.member_id.clone(),
+        })
+        .collect())
+}
+
+/// Whether this computer decides offered changes for a team hosted
+/// elsewhere.
+pub fn decides_elsewhere(settings_path: &Path) -> Result<bool, WenlanError> {
+    Ok(!governed(settings_path)?.is_empty())
+}
+
+/// A review call the team server did not answer, as one fixed sentence.
+fn review_failed(error: SyncError) -> WenlanError {
+    log::warn!("[shared_space] team rules review not reached: {error}");
+    WenlanError::Validation(
+        match error {
+            SyncError::Revoked(_) => team_choice::REVIEW_KEY_REVOKED,
+            SyncError::Refused(_) => team_choice::TEAM_SERVER_TOO_OLD_TO_DECIDE,
+            SyncError::Unavailable(_) | SyncError::OutdatedHost(_) => {
+                team_choice::REVIEW_UNREACHABLE
+            }
+        }
+        .into(),
+    )
+}
+
+/// The server's own refusal of a decision, by its status.
+fn review_refused(status: u16, error: String) -> WenlanError {
+    use wenlan_types::team::team_review;
+    // Only Wenlan's own sentences reach the person; a team server's other
+    // words are logged.
+    let error = if team_review::is_known(&error) {
+        error
+    } else {
+        log::warn!("[shared_space] team rules review refused ({status}): {error}");
+        match status {
+            403 => team_review::NOT_GOVERNOR,
+            404 => team_review::NO_SUCH_CHANGE,
+            _ => team_review::NOT_ACCEPTABLE,
+        }
+        .to_string()
+    };
+    match status {
+        404 => WenlanError::NotFound(error),
+        409 => WenlanError::Conflict(error),
+        _ => WenlanError::Validation(error),
+    }
+}
+
+/// Call only after the daemon checked the person. The changes waiting on
+/// each team this computer decides for from here, one answer per team, each
+/// change carrying its team's name. A team that no longer counts this
+/// person as its owner or an admin answers none.
+pub async fn governed_proposals(
+    settings_path: &Path,
+) -> Result<Vec<Result<Vec<TeamRulesHostProposal>, WenlanError>>, WenlanError> {
+    let mut answers = Vec::new();
+    for team in governed(settings_path)? {
+        let answer = match remote::rules_review(&team.url, &team.key).await {
+            Ok(ReviewReply::Done(mut list)) => {
+                for proposal in &mut list {
+                    proposal.team = team.name.clone();
+                }
+                Ok(list)
+            }
+            Ok(ReviewReply::Refused { status: 403, .. }) => {
+                log::info!("[shared_space] a team no longer counts this person as its admin");
+                Ok(Vec::new())
+            }
+            // A team server that keeps no team library has no offers.
+            Ok(ReviewReply::Refused { status: 404, .. }) => Ok(Vec::new()),
+            Ok(ReviewReply::Refused { status, error }) => Err(review_refused(status, error)),
+            Err(error) => Err(review_failed(error)),
+        };
+        answers.push(answer);
+    }
+    Ok(answers)
+}
+
+/// Call only after the daemon checked the person. Accepts the waiting
+/// change `id`, or sets it aside, on the team that lists it among its own
+/// waiting changes, with that team's member key; the decision is recorded
+/// as this person's. The ID goes only to that team, never to the others
+/// this computer decides for. `None` when no such team lists it. After a
+/// decision this computer reads the team's Rules again.
+pub async fn decide_governed(
+    settings_path: &Path,
+    id: &str,
+    accept: bool,
+) -> Result<Option<TeamRulesHostDecision>, WenlanError> {
+    let mut failed = None;
+    for team in governed(settings_path)? {
+        match remote::rules_review(&team.url, &team.key).await {
+            Ok(ReviewReply::Done(list)) if list.iter().any(|change| change.proposal.id == id) => {}
+            Ok(ReviewReply::Done(_)) => continue,
+            // This team keeps no team library, or no longer counts the
+            // person as its admin: it holds nothing they decide.
+            Ok(ReviewReply::Refused {
+                status: 403 | 404, ..
+            }) => continue,
+            Ok(ReviewReply::Refused { status, error }) => {
+                failed = Some(review_refused(status, error));
+                continue;
+            }
+            Err(error) => {
+                failed = Some(review_failed(error));
+                continue;
+            }
+        }
+        return match remote::rules_decide(&team.url, &team.key, id, accept).await {
+            Ok(ReviewReply::Done(decision)) => {
+                received_rules::refresh(settings_path, &team.url, &team.key, &team.member_id).await;
+                Ok(Some(decision))
+            }
+            Ok(ReviewReply::Refused { status, error }) => Err(review_refused(status, error)),
+            Err(error) => Err(review_failed(error)),
+        };
+    }
+    failed.map_or(Ok(None), Err)
+}
+
+// ── The owner or an admin locks a team rule from their own computer ───
+
+/// Where a lock or an unlock asked on this computer is made.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LockPlace {
+    /// On the team this computer hosts, as its owner.
+    Here,
+    /// On a team hosted elsewhere that this person owns or is an admin of,
+    /// through its server with the member key.
+    Elsewhere,
+}
+
+/// The one team hosted elsewhere that `team` names (by name or address)
+/// among those this person governs; with no name, the only one. `None`
+/// when no such team is governed from here.
+fn governed_team(settings_path: &Path, team: Option<&str>) -> Result<Option<Chosen>, WenlanError> {
+    let governed = governed(settings_path)?;
+    let named = team.map(str::trim).filter(|team| !team.is_empty());
+    let mut found: Vec<Chosen> = governed
+        .into_iter()
+        .filter(|chosen| {
+            named.is_none_or(|wanted| {
+                chosen.url.trim_end_matches('/') == wanted.trim_end_matches('/')
+                    || chosen
+                        .name
+                        .as_deref()
+                        .is_some_and(|name| name.trim().eq_ignore_ascii_case(wanted))
+            })
+        })
+        .collect();
+    match found.len() {
+        0 => Ok(None),
+        1 => Ok(found.pop()),
+        _ if named.is_some() => Err(WenlanError::Validation(team_choice::NAME_CLASH.into())),
+        _ => Err(WenlanError::Validation(team_choice::SEVERAL_TEAMS.into())),
+    }
+}
+
+/// Call only after the daemon checked the person. Where a lock (or unlock)
+/// for `team` goes: the team this computer hosts (`hosting`), or the one
+/// team hosted elsewhere this person owns or is an admin of. With no team
+/// named, a computer that hosts a team locks there; one that governs
+/// several teams elsewhere asks for the name. A computer that governs no team is refused: one on no team is
+/// told so, one on a team only as a member is told who may lock.
+pub fn lock_place(
+    settings_path: &Path,
+    hosting: bool,
+    team: Option<&str>,
+) -> Result<LockPlace, WenlanError> {
+    let named = team.map(str::trim).filter(|team| !team.is_empty());
+    if let (true, Some(wanted)) = (hosting, named) {
+        let hosted = crate::team::read_team(&rulesync_team::team_path(settings_path))?;
+        if hosted
+            .name
+            .as_deref()
+            .is_some_and(|name| name.trim().eq_ignore_ascii_case(wanted))
+        {
+            // A team governed elsewhere with the same name is told apart
+            // by its address.
+            return match governed_team(settings_path, named)? {
+                Some(_) => Err(WenlanError::Validation(team_choice::NAME_CLASH.into())),
+                None => Ok(LockPlace::Here),
+            };
+        }
+    }
+    match (governed_team(settings_path, named)?, hosting, named) {
+        (Some(_), false, _) | (Some(_), true, Some(_)) => Ok(LockPlace::Elsewhere),
+        // With no name, the team this computer hosts: another team is
+        // always reached by naming it.
+        (_, true, None) => Ok(LockPlace::Here),
+        (None, _, Some(_)) => Err(WenlanError::NotFound(team_choice::NO_SUCH_TEAM.into())),
+        (None, false, None) => {
+            let on_a_team = !read_settings(settings_path)?.memberships.is_empty();
+            Err(WenlanError::Validation(
+                if on_a_team {
+                    wenlan_types::team::team_lock::NOT_GOVERNOR
+                } else {
+                    team_choice::ON_NO_TEAM
+                }
+                .into(),
+            ))
+        }
+    }
+}
+
+/// A lock or an unlock, as sent to a team server.
+#[derive(Debug, Clone)]
+pub enum LockChange {
+    Lock(wenlan_types::team::TeamRuleLockRequest),
+    Unlock(wenlan_types::team::TeamRuleUnlockRequest),
+}
+
+/// A lock call the team server did not answer, as one fixed sentence.
+fn lock_failed(error: SyncError) -> WenlanError {
+    use wenlan_types::team::team_lock;
+    log::warn!("[shared_space] team rule lock not reached: {error}");
+    WenlanError::Validation(
+        match error {
+            SyncError::Revoked(_) => team_choice::REVIEW_KEY_REVOKED,
+            SyncError::Refused(_) => team_lock::TEAM_SERVER_TOO_OLD,
+            SyncError::Unavailable(_) | SyncError::OutdatedHost(_) => {
+                team_choice::TEAM_SERVER_UNREACHABLE
+            }
+        }
+        .into(),
+    )
+}
+
+/// The server's own refusal of a lock, by its status. Only Wenlan's own
+/// sentences reach the person; a team server's other words are logged.
+fn lock_refused(status: u16, error: String) -> WenlanError {
+    use wenlan_types::team::team_lock;
+    let error = if team_lock::is_known(&error) {
+        error
+    } else {
+        log::warn!("[shared_space] team rule lock refused ({status}): {error}");
+        match status {
+            403 => team_lock::NOT_GOVERNOR,
+            404 => team_lock::NO_RULES_THERE,
+            409 => team_lock::STALE,
+            _ => team_lock::NOT_ON_PAGE,
+        }
+        .to_string()
+    };
+    match status {
+        404 => WenlanError::NotFound(error),
+        409 => WenlanError::Conflict(error),
+        _ => WenlanError::Validation(error),
+    }
+}
+
+/// Call only after the daemon checked the person, and after [`lock_place`]
+/// answered [`LockPlace::Elsewhere`] for the same `team`. Locks or unlocks
+/// on that team's server with its member key, recorded as this person's;
+/// the server checks again that they are its owner or an admin and may
+/// read the page. Afterwards this computer reads the team's Rules again.
+pub async fn lock_elsewhere(
+    settings_path: &Path,
+    team: Option<&str>,
+    change: LockChange,
+) -> Result<wenlan_types::team::TeamRuleLockAnswer, WenlanError> {
+    let chosen = governed_team(settings_path, team)?
+        .ok_or_else(|| WenlanError::NotFound(team_choice::NO_SUCH_TEAM.into()))?;
+    // The receipt names what was asked, never what a server says it was.
+    let (space, heading) = match &change {
+        LockChange::Lock(request) => (request.space.clone(), request.heading.clone()),
+        LockChange::Unlock(request) => (request.space.clone(), request.heading.clone()),
+    };
+    // The team's name stays on this computer.
+    let reply = match change {
+        LockChange::Lock(mut request) => {
+            request.team = None;
+            remote::rules_lock(&chosen.url, &chosen.key, &request).await
+        }
+        LockChange::Unlock(mut request) => {
+            request.team = None;
+            remote::rules_unlock(&chosen.url, &chosen.key, &request).await
+        }
+    };
+    match reply {
+        Ok(ReviewReply::Done(mut answer)) => {
+            if !answer.unchanged {
+                received_rules::refresh(settings_path, &chosen.url, &chosen.key, &chosen.member_id)
+                    .await;
+            }
+            // Only Wenlan's own note reaches the person.
+            answer.note = answer
+                .note
+                .filter(|note| note == wenlan_types::team::team_lock::OLDER_MEMBERS);
+            answer.space = space;
+            answer.heading = heading;
+            answer.team = chosen.name;
+            Ok(answer)
+        }
+        Ok(ReviewReply::Refused { status, error }) => Err(lock_refused(status, error)),
+        Err(error) => Err(lock_failed(error)),
+    }
 }
 
 #[cfg(test)]

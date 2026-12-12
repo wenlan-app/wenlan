@@ -35,8 +35,6 @@ type PrimaryNavigationLabels = {
   readonly pinned?: string;
   /** Heads the recently opened pages. */
   readonly recent?: string;
-  /** "Docs, 24 pages", for assistive tech; the row shows only the number. */
-  readonly counted?: (label: string, count: number) => string;
   /** "Unpin {{title}}", with the title already filled in by the caller. */
   readonly unpin?: (title: string) => string;
 };
@@ -52,8 +50,6 @@ type PrimaryNavigationProps = {
   readonly onNavigateSkills?: () => void;
   readonly onNavigateRules?: () => void;
   readonly onNavigateSpaces: (create: boolean) => void;
-  /** How many pages each section holds; a section still loading has none. */
-  readonly counts?: Partial<Record<PageSection, number>>;
   /** What was opened lately, newest first, across Docs, Skills, Rules and Spaces. */
   readonly recentPages?: readonly RecentNavigationPage[];
   /** Opens a recent Space, skill or rule; pages open as pinned pages do. */
@@ -73,18 +69,15 @@ type NavButtonProps = {
   readonly compact?: boolean;
   readonly icon: React.ReactNode;
   readonly label: string;
-  readonly count?: number;
-  readonly countedLabel?: string;
   readonly onClick?: () => void;
 };
 
-function NavButton({ active, compact = false, icon, label, count, countedLabel, onClick }: NavButtonProps) {
+function NavButton({ active, compact = false, icon, label, onClick }: NavButtonProps) {
   if (!onClick) return null;
   return (
     <button
       aria-current={active ? "page" : undefined}
       aria-label={label}
-      aria-description={count === undefined ? undefined : countedLabel}
       className={compact ? "notes-rail-button" : "notes-primary-link"}
       data-active={active ? "true" : undefined}
       onClick={onClick}
@@ -93,7 +86,6 @@ function NavButton({ active, compact = false, icon, label, count, countedLabel, 
     >
       <span aria-hidden="true" className="notes-navigation-glyph">{icon}</span>
       {!compact && <span>{label}</span>}
-      {!compact && count !== undefined && <span aria-hidden="true" className="notes-primary-count">{count}</span>}
     </button>
   );
 }
@@ -117,7 +109,6 @@ export function PrimaryNavigation({
   onNavigateSkills,
   onNavigateRules,
   onNavigateSpaces,
-  counts = {},
   recentPages = [],
   onOpenRecent,
   pinnedPages = [],
@@ -129,13 +120,13 @@ export function PrimaryNavigation({
 }: PrimaryNavigationProps) {
   const [draggedPin, setDraggedPin] = useState<string | null>(null);
   const options = {
-    home: { icon: homeIcon, onClick: onNavigateHome, count: undefined },
-    pages: { icon: pageIcon, onClick: onNavigatePages, count: counts.docs },
-    skills: { icon: skillIcon, onClick: onNavigateSkills, count: counts.skills },
-    rules: { icon: ruleIcon, onClick: onNavigateRules, count: counts.rules },
-    spaces: { icon: <SpaceMark active={active === "spaces"} inheritColor />, onClick: () => onNavigateSpaces(false), count: undefined },
-    graph: { icon: graphIcon, onClick: onNavigateGraph, count: undefined },
-    entities: { icon: entityIcon, onClick: onNavigateEntities, count: undefined },
+    home: { icon: homeIcon, onClick: onNavigateHome },
+    pages: { icon: pageIcon, onClick: onNavigatePages },
+    skills: { icon: skillIcon, onClick: onNavigateSkills },
+    rules: { icon: ruleIcon, onClick: onNavigateRules },
+    spaces: { icon: <SpaceMark active={active === "spaces"} inheritColor />, onClick: () => onNavigateSpaces(false) },
+    graph: { icon: graphIcon, onClick: onNavigateGraph },
+    entities: { icon: entityIcon, onClick: onNavigateEntities },
   };
   // The same rows in the same order, always: nothing is nested under a row
   // and nothing folds (UX-FIND-4). A section opens its list in the main
@@ -151,7 +142,7 @@ export function PrimaryNavigation({
   return (
     <nav aria-label={labels.navigation} className={`notes-rail-nav${compact ? " notes-rail-nav--icons" : " notes-rail-nav--labels"}`}>
       {destinations.map((destination) => (
-        <NavButton active={active === destination.key} compact={compact} count={destination.count} countedLabel={destination.count === undefined ? undefined : labels.counted?.(destination.label, destination.count)} icon={destination.icon} key={destination.key} label={destination.label} onClick={destination.onClick} />
+        <NavButton active={active === destination.key} compact={compact} icon={destination.icon} key={destination.key} label={destination.label} onClick={destination.onClick} />
       ))}
       {onOpenPinnedPage && pinnedPages.length > 0 && (
         <div aria-label={labels.pinned} className="notes-pinned-pages" role="group">

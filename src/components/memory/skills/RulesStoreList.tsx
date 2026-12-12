@@ -4,13 +4,14 @@ import { X } from "@phosphor-icons/react";
 import type { TFunction } from "i18next";
 import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { getPersonalRulesOverview, teamRulesProposals, teamRulesReceived, teamRulesShared, teamRulesShare, teamRulesUnshare, TEAM_RULES_EVERYONE, TeamRulesShareError, type AppliedChangeLine, type PersonalRulesOverview, type Page, type RulesSetupStatus, type TeamRuleGroupChange, type TeamRulesHostProposal, type TeamRulesReceived, type TeamRulesReceivedTeam, type TeamRulesShared } from "../../../lib/tauri";
+import { getPersonalRulesOverview, teamRulesProposals, teamRulesReceived, teamRulesShared, teamRulesShare, teamRulesUnshare, TEAM_RULES_EVERYONE, TeamRulesShareError, type AppliedChangeLine, type PersonalRuleOrigin, type PersonalRulesOverview, type Page, type RulesSetupStatus, type TeamRuleGroupChange, type TeamRuleLock, type TeamRulesHostProposal, type TeamRulesReceived, type TeamRulesReceivedTeam, type TeamRulesShared } from "../../../lib/tauri";
 import { relativeTime } from "../../../lib/relativeTime";
 import { CommandText } from "../../../web/CommandText";
 import { useExampleWikiActive } from "../../../lib/exampleWiki/mode";
 import { useScope } from "../team/scope";
 import { targetAgentId, targetDisplayName, toolDisplayName } from "./RulesToolsHeader";
 import { toolList } from "./rulesSetupText";
+import { showRulesAppliedAgain } from "./RulesAppliedLine";
 import { howIWorkSpaceName, isHowIWorkPage, parseHowIWorkLines } from "./howIWorkModel";
 import { BUSY_RETRY, RULES_OVERVIEW_QUERY_KEY, readHealth } from "./useRulesSetup";
 import { ALL_PLACES, inPlace, reachOf, ToolFilterChips, type WhereFilter } from "./ToolFilterChips";
@@ -20,7 +21,7 @@ import { ToolMarks } from "./ToolMarks";
 import { useTileListState } from "./tileListMemory";
 import "./findSkills.css";
 import { RulesReadState } from "./RulesReadState";
-import { useTeamStatus } from "../sharing/team";
+import { useTeamMemberships, useTeamStatus } from "../sharing/team";
 import { confirmAction } from "../../../lib/confirmAction";
 import { ShareRuleDialog, staleShareRefusal, teamPlace, teamShareRefusal } from "./ShareRuleDialog";
 import "./rulesSetup.css";
@@ -196,13 +197,19 @@ function useHostTeamRulesState(showStore: boolean): { team: TeamRulesShared | un
   // managed on a server elsewhere shares from there.
   const hosting = Boolean(host.data?.team) && !host.data?.remote;
   const shared = useQuery({ queryKey: TEAM_RULES_SHARED_QUERY_KEY, queryFn: teamRulesShared, enabled: showStore && hosting, retry: false });
+  // The owner of a team hosted elsewhere, or an admin, decides offers from
+  // here too (UX-RULE-SHARE-7); the team server checks again on each call.
+  const memberships = useTeamMemberships({ enabled: showStore });
+  const decides = (memberships.data ?? []).some((membership) => membership.owner === true || membership.admin === true);
+  const reviews = hosting || decides;
   // The changes teammates offer to those Rules (UX-RULE-SHARE-4), read as the person.
-  const offers = useQuery({ queryKey: TEAM_RULES_OFFERS_QUERY_KEY, queryFn: teamRulesProposals, enabled: showStore && hosting, retry: false });
+  const offers = useQuery({ queryKey: TEAM_RULES_OFFERS_QUERY_KEY, queryFn: teamRulesProposals, enabled: showStore && reviews, retry: false });
   const statusSettled = host.isSuccess || host.isError;
+  const membershipsSettled = memberships.isSuccess || memberships.isError;
   return {
-    offers: showStore && hosting ? offers.data : undefined,
-    offersSettled: !showStore || (statusSettled && (!hosting || offers.data !== undefined || offers.isError)),
-    offersFailed: showStore && hosting && offers.isError && offers.data === undefined,
+    offers: showStore && reviews ? offers.data : undefined,
+    offersSettled: !showStore || (statusSettled && membershipsSettled && (!reviews || offers.data !== undefined || offers.isError)),
+    offersFailed: showStore && reviews && offers.isError && offers.data === undefined,
     team: showStore && hosting ? shared.data : undefined,
     hosting: showStore && hosting,
     settled: !showStore || (statusSettled && (!hosting || shared.data !== undefined || shared.isError)),
@@ -302,14 +309,20 @@ export function receivedRuleEntries(received: TeamRulesReceived, t: TFunction): 
       const chip = everywhere
         ? name ? t("rulesSetup.store.teamReceived.chipEverywhere", { team: name }) : t("rulesSetup.store.teamReceived.chipEverywhereNoName")
         : name ? t("rulesSetup.store.teamReceived.chipSpace", { team: name, space }) : t("rulesSetup.store.teamReceived.chipSpaceNoName", { space });
-      const tags: string[] = [];
-      if (everywhere && team.everywhere_off) tags.push(t("rulesSetup.store.teamReceived.off"));
-      if (scope.place.kind === "project" && scope.place.repository === "not_here") tags.push(t("rulesSetup.store.teamReceived.noRepository"));
       const groups = ruleGroups(scope.markdown);
       const keys = sharedRuleKeys(groups).map((key) => `received-${team.url}-${everywhere ? TEAM_RULES_EVERYONE : `p:${space}`}-${key.slice("shared-".length)}`);
       for (const [index, group] of groups.entries()) {
+        // A locked rule stays on with the switch off: its tag says locked
+        // and why, in place of "Off" (UX-RULE-SHARE-9). One tag at most: a
+        // project rule with no copy of its repository here says that, and
+        // its tab says it is locked.
+        const lock = group.heading === null ? undefined : scope.locked?.find((item) => item.heading === group.heading);
+        const tags: string[] = [];
+        if (scope.place.kind === "project" && scope.place.repository === "not_here") tags.push(t("rulesSetup.store.teamReceived.noRepository"));
+        else if (lock) tags.push(t(lock.reason === "permissions" ? "rulesSetup.store.teamReceived.lockedPermissions" : "rulesSetup.store.teamReceived.lockedSafety"));
+        else if (everywhere && team.everywhere_off) tags.push(t("rulesSetup.store.teamReceived.off"));
         entries.push({ key: keys[index], title: group.heading ?? t("rulesSetup.store.general"), body: group.body,
-          where: undefined, tag: chip, moreTags: tags, tools: [], rules: group.rules, received: { team, everywhere, updatedAt: scope.approved_at ?? team.fetched_at } });
+          where: undefined, tag: chip, moreTags: tags, tools: [], rules: group.rules, received: { team, everywhere, updatedAt: scope.approved_at ?? team.fetched_at, lock } });
       }
     }
   }
@@ -442,7 +455,7 @@ export function pageRules(page: Pick<Page, "id" | "title" | "content" | "space">
 
 /** The one number every count of the Rules page agrees on: the rules every
  *  tool gets, each tool's own, the read-when-needed ones, and each rules
- *  page's own rules, each rule once. The header, the sidebar and the chips
+ *  page's own rules, each rule once. The header and the chips
  *  count rules, never tiles. */
 export function rulesTotal(overview: PersonalRulesOverview | undefined, pages: readonly Pick<Page, "id" | "title" | "content" | "space">[]): number {
   const store = storeRuleKeys(overview);
@@ -476,7 +489,9 @@ function takenOutCount(body: string, taken: ReadonlySet<string>, page?: Page): {
   return { out: rules.filter((rule) => taken.has(rule)).length, total: rules.length };
 }
 
-export type RuleTile = { key: string; notSent?: boolean; notSentCount?: number; title: string; body: string; where: Where | undefined; tag: string | null; tools: string[] | null; toolIds?: string[]; rules?: number; firstRule?: string; page?: Page; waitingReviewKey?: string; waitingSpaceId?: string;
+export type RuleTile = { key: string;
+  /** Who set the person's own rules in this tile: its newest known line. */
+  origin?: PersonalRuleOrigin; notSent?: boolean; notSentCount?: number; title: string; body: string; where: Where | undefined; tag: string | null; tools: string[] | null; toolIds?: string[]; rules?: number; firstRule?: string; page?: Page; waitingReviewKey?: string; waitingSpaceId?: string;
   /** A group of the person's own rules that may be shared with the team. */
   shareHeading?: string;
   /** Where on the team's Rules this person's group already is. */
@@ -501,7 +516,30 @@ export type RuleTile = { key: string; notSent?: boolean; notSentCount?: number; 
 /** What a received team rule's tile knows of its team and place. */
 export type ReceivedTile = { readonly team: TeamRulesReceivedTeam; readonly everywhere: boolean;
   /** When the page was approved, or else last received; said in the tab only. */
-  readonly updatedAt?: string | null };
+  readonly updatedAt?: string | null;
+  /** The team locked this rule (UX-RULE-SHARE-9). */
+  readonly lock?: TeamRuleLock };
+
+/** How many of a team's Everywhere rules it locked: they stay on with its switch off. */
+export function lockedEverywhereCount(team: TeamRulesReceivedTeam): number {
+  return team.scopes.filter((scope) => scope.place.kind === "everywhere").reduce((sum, scope) => sum + (scope.locked?.length ?? 0), 0);
+}
+
+/** The line in a locked rule's tab: who locked it, for what, when, and that
+ *  it stays on and wins (UX-RULE-SHARE-9). */
+export function lockedLine(t: TFunction, language: string | undefined, team: string, lock: TeamRuleLock, everywhere: boolean, syncOff = false): string {
+  const ms = Date.parse(lock.at);
+  const date = Number.isFinite(ms) ? new Date(ms).toLocaleDateString(language ?? "en", { month: "short", day: "numeric", year: "numeric" }) : "";
+  const reason = t(lock.reason === "permissions" ? "rulesSetup.store.teamReceived.forPermissions" : "rulesSetup.store.teamReceived.forSafety");
+  const by = lock.by?.trim();
+  const who = by ? t("rulesSetup.store.teamReceived.lockedBy", { by, team, date, reason }) : t("rulesSetup.store.teamReceived.lockedByTeam", { team, date, reason });
+  return `${who}${sentenceGap(language)}${t(!everywhere ? "rulesSetup.store.teamReceived.lockedStaysProject" : syncOff ? "rulesSetup.store.teamReceived.lockedStaysSyncOff" : "rulesSetup.store.teamReceived.lockedStaysEverywhere", { team })}`;
+}
+
+/** What goes between two sentences: a space, none in Chinese. */
+export function sentenceGap(language: string | undefined): string {
+  return language?.startsWith("zh") ? "" : " ";
+}
 
 /** A tile from a team's Rules, hosted here or received: an exception that
  *  shows under All only and adds nothing to the counts. */
@@ -513,11 +551,21 @@ export function storeRuleEntries(data: PersonalRulesOverview, t: TFunction, lang
   const entries: RuleTile[] = [];
   const shared = ruleGroups(data.shared);
   const sharedKeys = sharedRuleKeys(shared);
+  // The daemon sends each group's origin in document order: the Nth group
+  // with a heading pairs with the Nth origin with that heading.
+  const seen = new Map<string | null, number>();
   for (const [index, group] of shared.entries()) {
     const places = teamSharedPlaces(team, group);
     const sharedIn = places.size > 0 ? places : undefined;
     // Shared with the team is an exception worth marking; shared everywhere is not.
-    entries.push({ key: sharedKeys[index], title: group.heading ?? t("rulesSetup.store.general"), body: group.body, where: null,
+    const nth = seen.get(group.heading) ?? 0;
+    seen.set(group.heading, nth + 1);
+    // The daemon leaves out a group with no known line, so a repeated heading
+    // pairs only when every group with it has an origin; otherwise say nothing.
+    const sameHeading = data.shared_origins?.filter((item) => item.heading === group.heading) ?? [];
+    const groupsWithHeading = shared.filter((other) => other.heading === group.heading).length;
+    const origin = sameHeading.length === groupsWithHeading ? sameHeading[nth]?.origin : undefined;
+    entries.push({ key: sharedKeys[index], origin, title: group.heading ?? t("rulesSetup.store.general"), body: group.body, where: null,
       tag: sharedIn ? t("rulesSetup.store.teamShare.sharedShort") : null, tools: null, rules: group.rules || 1,
       shareHeading: team && group.heading ? group.heading : undefined, sharedIn });
   }
@@ -526,13 +574,46 @@ export function storeRuleEntries(data: PersonalRulesOverview, t: TFunction, lang
     const groups = ruleGroups(tool.text);
     if (!groups.length) continue;
     const waitingReviewKey = waitingReviewKeys.get(targetAgentId(tool.tool));
-    entries.push({ key: `tool-${tool.tool}`, title: name, body: groups.map((group) => group.heading ? `### ${group.heading}\n\n${group.body}` : group.body).join("\n\n"), where: undefined, tag: t("rulesSetup.store.tileOnly", { name }), tools: [name], toolIds: [tool.tool], rules: toolRuleCount(tool.text), waitingReviewKey });
+    entries.push({ key: `tool-${tool.tool}`, origin: tool.origin, title: name, body: groups.map((group) => group.heading ? `### ${group.heading}\n\n${group.body}` : group.body).join("\n\n"), where: undefined, tag: t("rulesSetup.store.tileOnly", { name }), tools: [name], toolIds: [tool.tool], rules: toolRuleCount(tool.text), waitingReviewKey });
   }
   for (const item of data.read_when_needed ?? []) {
     const names = item.only.map(targetDisplayName);
-    entries.push({ key: `read-${item.name}`, title: item.when, body: item.body, where: names.length ? undefined : null, tag: names.length ? `${t("rulesSetup.store.readWhenNeeded")} · ${toolList(language, names)}` : t("rulesSetup.store.readWhenNeeded"), tools: names.length ? names : null, toolIds: names.length ? [...item.only] : undefined, rules: 1 });
+    entries.push({ key: `read-${item.name}`, origin: item.origin, title: item.when, body: item.body, where: names.length ? undefined : null, tag: names.length ? `${t("rulesSetup.store.readWhenNeeded")} · ${toolList(language, names)}` : t("rulesSetup.store.readWhenNeeded"), tools: names.length ? names : null, toolIds: names.length ? [...item.only] : undefined, rules: 1 });
   }
   return entries;
+}
+
+/** Who set a rule, in one line: "Set by you · Dec 9", "Added by Claude Code ·
+ *  you said yes · Dec 9", "Added by Wenlan from your pages · Dec 9"; a day in
+ *  another year says the year. Nothing when that is not known (UX-SKILL-28:
+ *  never a guess). */
+export function ruleSetByText(t: TFunction, language: string | undefined, origin: PersonalRuleOrigin | undefined): string | undefined {
+  if (!origin) return undefined;
+  const proposer = origin.proposer && !origin.proposer.endsWith(" hand edit") && origin.proposer !== "Wenlan pages" ? origin.proposer : null;
+  const who = origin.confirmer === "wenlan" ? t(origin.pages?.length ? "rulesSetup.store.setBy.wenlanPages" : "rulesSetup.store.setBy.byWenlan")
+    : origin.confirmer === "person" && proposer ? t("rulesSetup.store.setBy.tool", { tool: proposerName(proposer) })
+    : origin.author === "person" ? t("rulesSetup.store.setBy.person") : undefined;
+  if (!who) return undefined;
+  if (origin.time === null) return who;
+  const day = new Date(origin.time * 1000);
+  const year = day.getFullYear() === new Date().getFullYear() ? undefined : "numeric";
+  return `${who} · ${new Intl.DateTimeFormat(language, { month: "short", day: "numeric", year }).format(day)}`;
+}
+
+/** An AI tool's own name for itself ("claude-code", "Claude Code") as people know it. */
+function proposerName(name: string): string {
+  const shown = toolDisplayName(name);
+  if (shown !== name) return shown;
+  const agent = name.trim().toLowerCase().replace(/[\s_]+/g, "-");
+  const byAgent = toolDisplayName(agent);
+  return byAgent !== agent ? byAgent : targetDisplayName(agent.replace(/-/g, ""));
+}
+
+/** The rule owner for a tab: "Your rules" or a page's Space rules. */
+export function ruleLayerText(t: TFunction, entry: RuleTile): string | undefined {
+  if (isTeamTile(entry)) return undefined;
+  if (entry.page) return typeof entry.where === "string" ? t("rulesSetup.store.layerSpace", { space: entry.where }) : undefined;
+  return t("rulesSetup.store.layerYours");
 }
 
 /** The chip of a tile on the team's Rules this computer hosts: "Team: Acme"
@@ -594,9 +675,11 @@ export function offerTouchLine(t: TFunction, offer: TeamRulesHostProposal): stri
 export function offersTouching(offers: readonly TeamRulesHostProposal[] | undefined, entry: RuleTile, team?: TeamRulesShared): TeamRulesHostProposal[] {
   if (entry.teamSpace === undefined) return [];
   const heading = entry.shareHeading ?? null;
+  // An offer to a team hosted elsewhere never changes a tile hosted here,
+  // even when a Space shares its name.
   const scope = team?.scopes.find((item) => item.space === entry.teamSpace);
   const onlyTile = scope !== undefined && ruleGroups(scope.markdown).length === 1;
-  return (offers ?? []).filter((offer) => offer.space === entry.teamSpace && (offer.changes ?? []).some((change) => {
+  return (offers ?? []).filter((offer) => offer.team == null && offer.space === entry.teamSpace && (offer.changes ?? []).some((change) => {
     if ((change.heading ?? null) !== heading) return false;
     const whole = change.heading == null && change.after === offer.markdown;
     return !whole || onlyTile;
@@ -631,7 +714,8 @@ export const offerKey = (offer: TeamRulesHostProposal) => `offer-${offer.id}`;
  *  applies and who offers it. */
 export function offerRuleEntries(team: TeamRulesShared | undefined, offers: readonly TeamRulesHostProposal[], t: TFunction, language: string | undefined): RuleTile[] {
   return offers.map((offer) => {
-    const chip = hostedTeamChip(t, team?.team, offer.space);
+    // An offer on a team hosted elsewhere names its own team.
+    const chip = hostedTeamChip(t, offer.team ?? team?.team, offer.space);
     const changes = offer.changes ?? [];
     const names = [...new Set(changes.map((change) => change.heading?.trim() || t("rulesSetup.store.general")))];
     const title = names.length === 0 ? t("rulesSetup.store.teamOffer.titleNone")
@@ -936,7 +1020,7 @@ export function RulesStoreList({ showStore, spacePages, pages, toolIds = [], wai
   if (received) entries.push(...receivedRuleEntries(received, t));
   // A rules page with no Space is only known to be a page: it carries no where chip.
   const matches = (entry: RuleTile, name: string) => entry.tools === null || entry.tools.includes(name);
-  // Chips count the person's own rules, as the title and the sidebar do (rulesTotal),
+  // Chips count the person's own rules, as the title does (rulesTotal),
   // never tiles: a rules page counts its own rules. A team tile is a copy that no tool here reads, so it adds none.
   const ruleTotal = (list: readonly RuleTile[]) => list.reduce((sum, entry) => sum + (isTeamTile(entry) ? 0 : entry.rules ?? 1), 0);
   // Only in some tools: a tool's own rules, or a read-when-needed item for some tools.
@@ -968,6 +1052,7 @@ export function RulesStoreList({ showStore, spacePages, pages, toolIds = [], wai
   return <>
     {status}
     {teamShare.noticeView}
+    {teamShare.offersFailed && <CommandText className="rules-received-line" i18nKey="rulesSetup.store.teamOffer.listFailed" command="wenlan team rules proposals" />}
     {entries.length > 0 && <section className="skills-list rules-tiles" aria-label={t("sidebar.rules")}>
       <TileSearch value={query} onChange={setQuery} label={t("rulesSetup.store.search")} />
       {ownTiles && <ToolFilterChips all={ruleTotal(entries)} active={shownFilter} onChange={setFilter} label={t("rulesSetup.where.placeLabel")} toolsLabel={t("rulesSetup.store.filterLabel")}
@@ -1011,7 +1096,8 @@ function FragmentTile({ entry, title, preview, open, openPage, openMenu }: {
   entry: RuleTile; title: string; preview: string; open: () => void;
   openPage: (page: Page) => void; openMenu: (page: Page, invoker: HTMLElement, x: number, y: number) => void;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const setBy = ruleSetByText(t, i18n.resolvedLanguage, entry.origin);
   return <>
     <li className="skills-list-tile" data-reach={reachOf(entry.where, isSomeTools(entry))} data-team={isTeamTile(entry) || undefined} data-received={entry.received !== undefined || undefined} data-offer={entry.offer !== undefined || undefined} data-page-id={entry.page?.id} data-rule-key={entry.page ? undefined : entry.key}>
       <button type="button" className="skills-tile-button"
@@ -1020,9 +1106,13 @@ function FragmentTile({ entry, title, preview, open, openPage, openMenu }: {
         onKeyDown={(event) => { if (!entry.page || (event.key !== "ContextMenu" && !(event.key === "F10" && event.shiftKey))) return; event.preventDefault(); const bounds = event.currentTarget.getBoundingClientRect(); openMenu(entry.page, event.currentTarget, bounds.left, bounds.bottom); }}>
         <span className="rules-tile-heading"><span className="skills-tile-title">{title}</span>
           {entry.rules !== undefined && entry.rules > 0 && <span className="rules-tile-count">{t("rulesSetup.store.count", { count: entry.rules })}</span>}</span>
+        {setBy && <span className="skills-tile-set-by">{setBy}</span>}
         {preview && <span className="skills-tile-description">{preview}</span>}
-        <span className="skills-tile-tags">{entry.where !== undefined && <WhereChip where={entry.where} />}<RuleTileTag entry={entry} />{entry.notSent && <span className="skills-tile-tag" data-testid="rule-not-sent">{t("rulesSetup.store.notSent")}</span>}{!entry.notSent && !!entry.notSentCount && <span className="skills-tile-tag" data-testid="rule-not-sent-some">{t("rulesSetup.store.notSentSome", { count: entry.notSentCount })}</span>}</span>
+        <span className="skills-tile-tags">{entry.where !== undefined && <WhereChip where={entry.where} />}<RuleTileTag entry={entry} /></span>
       </button>
+      {/* What Wenlan stopped sending: brings back the told-once line with its Undo. */}
+      {(entry.notSent || !!entry.notSentCount) && <button type="button" className="skills-tile-state" data-testid={entry.notSent ? "rule-not-sent" : "rule-not-sent-some"}
+        onClick={showRulesAppliedAgain}>{entry.notSent ? t("rulesSetup.store.notSent") : t("rulesSetup.store.notSentSome", { count: entry.notSentCount })}</button>}
       {(entry.waitingReviewKey || entry.waitingSpaceId) && <button type="button" className="skills-tile-state skills-tile-attention" aria-label={t("rulesSetup.skillList.needsAnswerNamed", { name: title })}
         onClick={() => window.dispatchEvent(new CustomEvent("wenlan:open-review-row", { detail: entry.waitingSpaceId ? "spaces" : entry.waitingReviewKey }))}>{t("rulesSetup.skillList.needsAnswer")}</button>}
     </li>

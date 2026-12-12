@@ -95,3 +95,4 @@
 /* The row's words wrap; its buttons keep one line, so every tool's button looks the same. */
 .source-ai-memory-row > span { flex:1 1 auto; min-width:0; }
 .source-ai-memory-row > button { flex:none; white-space:nowrap; }
+.source-ai-memory-row > .page-info-source-button { flex:1; white-space:normal; }

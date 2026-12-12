@@ -85,7 +85,7 @@ test("UX-SKILL-25, UX-SKILL-42 the shared queue splits: Rules lists the rule row
   await expect(setup.locator('[data-change="added"]').first()).toBeVisible();
   await expect(setup.locator(".rules-setup-hidden-path")).toHaveCount(0);
   // Exact names the tool and the file, never a home path.
-  await expect(setup).toContainText("Cursor · AGENTS.md");
+  await expect(setup).toContainText("Cursor · wenlan.mdc");
   await expect(setup).not.toContainText(/~\/|\/Users\//);
   await diffView.getByRole("button", { name: "Plain" }).click();
 
@@ -161,8 +161,6 @@ test("UX-SKILL-42 the Skills page on a real-shape setup: skill rows, a new versi
   await openSetup(page, "ownerskills");
   const setup = await openSkills(page);
   const directory = page.getByTestId("section-list");
-  await expect(page.getByRole("complementary", { name: "Primary navigation" }).getByRole("button", { name: "Skills", exact: true }))
-    .toHaveAttribute("aria-description", "Skills, 39 pages");
   const list = setup.getByRole("region", { name: "To review" });
   const rows = list.locator(".rules-need-row");
   await expect(rows.locator(".rules-need-title")).toHaveText([

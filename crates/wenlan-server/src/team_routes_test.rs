@@ -2539,8 +2539,13 @@ async fn rulesync_team_project_review_requires_a_current_write_session() {
     let review = "/team/v1/spaces/Design/rules/proposals";
     let (status, _) = call(&f.state, Method::GET, review, Some(&f.writer.1), vec![]).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
-    let writer = f.state.sessions.create(&f.writer.0.id).unwrap();
+    // Write access alone no longer reviews: only the owner or an admin does,
+    // signed in a moment ago.
+    let writer = f.state.sessions.create_fresh(&f.writer.0.id).unwrap();
     let reader = f.state.sessions.create(&f.reader.0.id).unwrap();
+    let response = browser(&f.state, Method::GET, review, Some(&writer), None, None).await;
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    team::set_admin(&f.state.team_path, &f.writer.0.id, true).unwrap();
     let response = browser(&f.state, Method::GET, review, Some(&writer), None, None).await;
     assert_eq!(response.status(), StatusCode::OK);
     assert!(response_text(response).await.contains(&proposal));

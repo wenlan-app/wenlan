@@ -33,6 +33,9 @@ pub mod skills;
 #[path = "rulesync_team_replace.rs"]
 pub mod replace;
 
+#[path = "rulesync_team_locks.rs"]
+pub mod locks;
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TeamRuleLayer {
     pub id: String,
@@ -49,6 +52,10 @@ pub struct TeamRuleLayer {
     /// When this version was approved (the version's own timestamp).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub approved_at: Option<String>,
+    /// The rule groups on this page the team locked, as received with it
+    /// (UX-RULE-SHARE-9). A layer this computer hosts carries none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub locked: Vec<wenlan_types::team::TeamRuleLock>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -57,6 +64,11 @@ pub enum ReviewError {
     Forbidden,
     #[error("this Space has no hosted Rules master")]
     NotConfigured,
+    /// The change would take a locked rule group (by its heading) off the
+    /// page, or repeat its heading so no one group is locked: it is
+    /// unlocked first.
+    #[error("This change takes out the locked rule \"{0}\". Unlock it first, then accept.")]
+    LockedRuleRemoved(String),
     #[error(transparent)]
     Failed(#[from] WenlanError),
 }
@@ -360,6 +372,8 @@ struct HostedRules {
     project: Option<TeamRulesProject>,
     /// Kept in the team library on the host, not in a hosted Space folder.
     library: bool,
+    /// The team's locks file ([`locks::LOCKS_FILE`]).
+    locks: PathBuf,
 }
 
 fn hosted_rules(
@@ -412,6 +426,7 @@ fn hosted_rules_in(
         folder,
         project,
         library: false,
+        locks: locks::locks_path(settings_path),
     }))
 }
 
@@ -476,6 +491,7 @@ fn scope_rules_in(
         folder,
         project,
         library: true,
+        locks: locks::locks_path(settings_path),
     }))
 }
 
@@ -824,6 +840,7 @@ fn layer(
         skills,
         proposal_decisions: BTreeMap::new(),
         approved_at: Some(rules.meta.ts.clone()),
+        locked: Vec::new(),
     })
 }
 
@@ -1250,6 +1267,11 @@ fn review_authority(
     if member.access(space) != Some(TeamAccess::Write) {
         return Err(ReviewError::Forbidden);
     }
+    // Members offer; only the owner or an admin decides. Write on the
+    // Space alone no longer lets a signed-in member decide here.
+    if member.role != TeamRole::Owner && !member.is_admin() {
+        return Err(ReviewError::Forbidden);
+    }
     // The team listener serves hosted Spaces only; library Rules stay on
     // the host's own loopback daemon.
     let hosted = if person.is_some() {
@@ -1407,11 +1429,33 @@ pub fn host_proposals(settings_path: &Path) -> Result<Vec<TeamRulesHostProposal>
     let _authority = authority_lock(&team_path)?;
     let file = team::read_team(&team_path)?;
     let owner = host_owner(&file)?;
+    let pages = host_pages(&file, settings_path)?;
+    Ok(review_list(&file, pages, &owner.id))
+}
+
+/// Every Rules page this host keeps, by its place's name.
+fn host_pages(
+    file: &TeamFile,
+    settings_path: &Path,
+) -> Result<Vec<(String, HostedRules)>, WenlanError> {
+    let mut pages = Vec::new();
+    for space in host_scope_names(file, settings_path)? {
+        if let Some(hosted) = scope_rules_in(file, settings_path, &space)? {
+            pages.push((space, hosted));
+        }
+    }
+    Ok(pages)
+}
+
+/// The pending changes on `pages`, oldest first, as `decider` (the owner,
+/// or an admin) sees them: `by_owner` marks the decider's own change.
+fn review_list(
+    file: &TeamFile,
+    pages: Vec<(String, HostedRules)>,
+    decider: &str,
+) -> Vec<TeamRulesHostProposal> {
     let mut all = Vec::new();
-    for space in host_scope_names(&file, settings_path)? {
-        let Some(hosted) = scope_rules_in(&file, settings_path, &space)? else {
-            continue;
-        };
+    for (space, hosted) in pages {
         // A page whose approved version cannot be read makes every change
         // to it stale: none can be accepted until it can.
         let head = hosted.head().ok().flatten();
@@ -1432,9 +1476,10 @@ pub fn host_proposals(settings_path: &Path) -> Result<Vec<TeamRulesHostProposal>
                 space: space.clone(),
                 author_name,
                 by_ai_tool: kind == version::AuthorKind::Ai,
-                by_owner: kind == version::AuthorKind::Person && proposal.author == owner.id,
+                by_owner: kind == version::AuthorKind::Person && proposal.author == decider,
                 stale: head.as_ref().map(|head| head.sha.as_str()) != Some(proposal.base.as_str()),
                 changes: group_changes(approved, &proposal.markdown),
+                team: None,
                 proposal,
             });
         }
@@ -1442,7 +1487,72 @@ pub fn host_proposals(settings_path: &Path) -> Result<Vec<TeamRulesHostProposal>
     all.sort_by(|a, b| {
         (&a.proposal.proposed_at, &a.proposal.id).cmp(&(&b.proposal.proposed_at, &b.proposal.id))
     });
-    Ok(all)
+    all
+}
+
+/// The member `reader` acts for, when they may decide offered changes to
+/// the team's Rules: the owner, or an admin. The team listener asks the
+/// permission rules first; this is checked again under the authority lock,
+/// against the team file as it is now.
+fn governor(file: &TeamFile, reader: &team_library::Reader) -> Result<Member, ReviewError> {
+    file.members
+        .iter()
+        .find(|member| {
+            member.id == reader.actor()
+                && member.is_active()
+                && (member.role == TeamRole::Owner || member.is_admin())
+        })
+        .cloned()
+        .ok_or(ReviewError::Forbidden)
+}
+
+/// The Rules pages `reader` may read, by place: the ones an admin decides
+/// on. A page they may not read is left out, as for their own offers.
+fn governed_pages(
+    file: &TeamFile,
+    settings_path: &Path,
+    reader: &team_library::Reader,
+) -> Result<Vec<(String, HostedRules)>, WenlanError> {
+    Ok(host_scope_names(file, settings_path)?
+        .into_iter()
+        .filter_map(|space| {
+            readable_page(file, settings_path, reader, &space).map(|hosted| (space, hosted))
+        })
+        .collect())
+}
+
+/// Call only for a member the team listener authenticated and found to
+/// govern the team's Rules, with their team-library `reader`. Every pending
+/// change on the Rules pages they may read, oldest first. Anyone but the
+/// owner or an admin is refused.
+pub fn member_review(
+    settings_path: &Path,
+    reader: &team_library::Reader,
+) -> Result<Vec<TeamRulesHostProposal>, ReviewError> {
+    let team_path = team_path(settings_path);
+    let _authority = authority_lock(&team_path)?;
+    let file = team::read_team(&team_path)?;
+    let decider = governor(&file, reader)?;
+    let pages = governed_pages(&file, settings_path, reader)?;
+    Ok(review_list(&file, pages, &decider.id))
+}
+
+/// Call only for a member the team listener authenticated and found to
+/// govern the team's Rules, with their team-library `reader`. Decides the
+/// pending change `proposal` on a Rules page they may read, recorded as
+/// theirs. A change on a page they may not read is not found.
+pub fn member_decide(
+    settings_path: &Path,
+    reader: &team_library::Reader,
+    proposal: &str,
+    accept: bool,
+) -> Result<TeamRulesHostDecision, ReviewError> {
+    let team_path = team_path(settings_path);
+    let _authority = authority_lock(&team_path)?;
+    let file = team::read_team(&team_path)?;
+    let decider = governor(&file, reader)?;
+    let pages = governed_pages(&file, settings_path, reader)?;
+    decide_among(settings_path, pages, &decider.id, proposal, accept)
 }
 
 pub const UNBOUND_SPACE_NOTE: &str =
@@ -1460,23 +1570,30 @@ pub fn host_decide(
     let _authority = authority_lock(&team_path)?;
     let file = team::read_team(&team_path)?;
     let owner = host_owner(&file)?;
-    let mut target = None;
-    for space in host_scope_names(&file, settings_path)? {
-        let Some(hosted) = scope_rules_in(&file, settings_path, &space)? else {
-            continue;
-        };
-        let holds = hosted
-            .history()
-            .proposals
-            .get(&hosted.page_id)
-            .is_some_and(|versions| versions.iter().any(|version| version.sha == proposal));
-        if holds && target.is_none() {
-            target = Some((space, hosted));
-        }
-    }
-    let (space, hosted) =
-        target.ok_or_else(|| WenlanError::NotFound("team Rules proposal".into()))?;
-    decide(&hosted, &owner.id, proposal, accept)?;
+    let pages = host_pages(&file, settings_path)?;
+    decide_among(settings_path, pages, &owner.id, proposal, accept)
+}
+
+/// Decides the pending change `proposal` on whichever of `pages` holds it,
+/// as `member`. The caller holds the authority lock.
+fn decide_among(
+    settings_path: &Path,
+    pages: Vec<(String, HostedRules)>,
+    member: &str,
+    proposal: &str,
+    accept: bool,
+) -> Result<TeamRulesHostDecision, ReviewError> {
+    let (space, hosted) = pages
+        .into_iter()
+        .find(|(_, hosted)| {
+            hosted
+                .history()
+                .proposals
+                .get(&hosted.page_id)
+                .is_some_and(|versions| versions.iter().any(|version| version.sha == proposal))
+        })
+        .ok_or_else(|| WenlanError::NotFound("team Rules proposal".into()))?;
+    decide(&hosted, member, proposal, accept)?;
     let note = if accept {
         accepted_note(settings_path, &space, &hosted)
     } else {
@@ -1560,6 +1677,11 @@ fn decide_locked(
             .into());
         }
         check_markdown(&proposal.page.body)?;
+        // A locked rule stays on the page until it is unlocked; its text
+        // may change.
+        if let Some(heading) = locks::removed_lock(hosted, &head.page.body, &proposal.page.body)? {
+            return Err(ReviewError::LockedRuleRemoved(heading));
+        }
         (
             new_page(page_id, &proposal.page.body),
             metadata(
@@ -1595,6 +1717,9 @@ fn decide_locked(
         page_id,
         &text,
     )?;
+    if accept {
+        locks::drop_orphans(hosted, &page.body);
+    }
     Ok(())
 }
 
@@ -1869,6 +1994,95 @@ pub fn rule_groups(text: &str) -> Vec<RuleGroup> {
         .collect()
 }
 
+/// The locks of `locks` that hold on the received page `text`: the page
+/// splits into groups the way Markdown reads it, and the lock's group
+/// stands exactly once on it. Any other lock is left out (and logged), never
+/// invented: its group stays an ordinary team rule (UX-RULE-SHARE-9).
+pub fn locks_in_force(
+    text: &str,
+    locks: &[wenlan_types::team::TeamRuleLock],
+) -> Vec<wenlan_types::team::TeamRuleLock> {
+    if locks.is_empty() {
+        return Vec::new();
+    }
+    if !splits_like_markdown(text) {
+        log::warn!("[rulesync-team] a received page with locks does not split cleanly; its locks are left out");
+        return Vec::new();
+    }
+    let groups = rule_groups(text);
+    let mut seen = BTreeSet::new();
+    locks
+        .iter()
+        .filter(|lock| {
+            let there = groups
+                .iter()
+                .filter(|group| group.heading.as_deref() == Some(lock.heading.as_str()))
+                .count()
+                == 1;
+            if !there {
+                log::warn!(
+                    "[rulesync-team] a received lock whose rule is not on its page is left out"
+                );
+            }
+            there && seen.insert(lock.heading.clone())
+        })
+        .cloned()
+        .collect()
+}
+
+/// Where the groups of `text` under the headings of [`locks_in_force`]
+/// are, in order: each from its heading line to the next heading line (or
+/// the end), so every span starts at the start of a line.
+pub fn locked_spans(
+    text: &str,
+    locks: &[wenlan_types::team::TeamRuleLock],
+) -> Vec<std::ops::Range<usize>> {
+    let locks = locks_in_force(text, locks);
+    if locks.is_empty() {
+        return Vec::new();
+    }
+    let headings: BTreeSet<&str> = locks.iter().map(|lock| lock.heading.as_str()).collect();
+    scan_groups(text)
+        .into_iter()
+        .filter(|group| {
+            group
+                .heading
+                .as_deref()
+                .is_some_and(|heading| headings.contains(heading))
+                && !group.shown().body.is_empty()
+        })
+        .map(|group| group.start..group.end)
+        .collect()
+}
+
+/// `text` (a received team Rules page) split into its open groups and its
+/// locked ones ([`locked_spans`]), each in the page's order. Both parts are
+/// whole groups of the page; nothing is added or lost.
+pub fn split_locked(text: &str, locks: &[wenlan_types::team::TeamRuleLock]) -> (String, String) {
+    let spans = locked_spans(text, locks);
+    if spans.is_empty() {
+        return (text.to_string(), String::new());
+    }
+    let (mut open, mut locked) = (String::new(), String::new());
+    let mut at = 0;
+    let push = |target: &mut String, part: &str| {
+        if part.is_empty() {
+            return;
+        }
+        if !target.is_empty() && !target.ends_with('\n') {
+            target.push('\n');
+        }
+        target.push_str(part);
+    };
+    for span in spans {
+        push(&mut open, &text[at..span.start]);
+        push(&mut locked, &text[span.clone()]);
+        at = span.end;
+    }
+    push(&mut open, &text[at..]);
+    (open, locked)
+}
+
 /// Why sharing or taking back a rule group was refused; nothing was written.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ShareRefusal {
@@ -1905,6 +2119,9 @@ pub enum ShareRefusal {
     /// A version of the team's page there cannot be read yet (a cloud
     /// placeholder, or a file still arriving), so the newest is not known.
     Unreadable,
+    /// The group is locked on the team's page there, so it is not taken
+    /// off until it is unlocked.
+    Locked,
 }
 
 impl ShareRefusal {
@@ -1925,6 +2142,7 @@ impl ShareRefusal {
             Self::Unclean => "unclean",
             Self::Changed => "changed",
             Self::Unreadable => "unreadable",
+            Self::Locked => "locked_rule_removed",
         }
     }
 
@@ -1991,6 +2209,9 @@ impl ShareRefusal {
             ),
             Self::Unreadable => format!(
                 "Part of the team's Rules {place} is not on this computer yet (it may still be downloading), so nothing was changed. Try again once it has arrived."
+            ),
+            Self::Locked => format!(
+                "{name} is locked in the team's Rules {place}, so it was not taken off. Unlock it first, then try again."
             ),
         }
     }
@@ -2115,6 +2336,9 @@ pub fn member_rules(
             Vec::new(),
         ));
     };
+    // A locks file that cannot be read sends nothing new: a page sent
+    // without its locks would let each member's own rule win over it.
+    let all_locks = locks::all_locks(settings_path)?;
     let mut scopes = Vec::new();
     let mut offers = Vec::new();
     let mut skill_scopes = Vec::new();
@@ -2160,6 +2384,7 @@ pub fn member_rules(
         else {
             continue;
         };
+        let locked = locks::for_members(&all_locks, &file, &hosted, &rules.page.body);
         scopes.push(TeamMemberRulesScope {
             space,
             space_id: space_id.cloned(),
@@ -2167,6 +2392,7 @@ pub fn member_rules(
             markdown: rules.page.body,
             revision: rules.sha,
             approved_at: Some(rules.meta.ts).filter(|ts| !ts.is_empty()),
+            locked,
         });
     }
     let skill_offers = skills::offers::own_skill_offers(&file, settings_path, reader);
@@ -2240,8 +2466,9 @@ fn own_offers(
 
 /// [`TeamMemberRules`] with the team-wide page first, then by Space name,
 /// and its ETag: a digest of the team's name, each page's place and
-/// approved version, and where each of the member's offers stands, so a
-/// rename, a newly linked repository or a decision is news too.
+/// approved version, its locks, and where each of the member's offers
+/// stands, so a rename, a newly linked repository, a decision, a lock or an
+/// unlock is news too.
 fn member_rules_answer(
     team: String,
     mut scopes: Vec<TeamMemberRulesScope>,
@@ -2268,6 +2495,18 @@ fn member_rules_answer(
                 scope.revision
             )
         })
+        .chain(scopes.iter().flat_map(|scope| {
+            scope.locked.iter().map(|lock| {
+                format!(
+                    "lock\t{}\t{}\t{}\t{}\t{}",
+                    scope.space_id.as_deref().unwrap_or(SPACE),
+                    lock.heading,
+                    lock.reason.as_str(),
+                    lock.by.as_deref().unwrap_or_default(),
+                    lock.at
+                )
+            })
+        }))
         .chain(
             offers
                 .iter()
@@ -3114,6 +3353,11 @@ fn change_group(
     }
     let next =
         changed_page(body, heading, share).map_err(|refusal| refused(refusal, heading, space))?;
+    // Checked before anything is written, so a refusal leaves no change
+    // waiting behind it.
+    if let Some(locked) = locks::removed_lock(&hosted, body, &next)? {
+        return Err(refused(ShareRefusal::Locked, &locked, space));
+    }
     let proposal = write_proposal(
         &hosted.folder,
         &hosted.page_id,

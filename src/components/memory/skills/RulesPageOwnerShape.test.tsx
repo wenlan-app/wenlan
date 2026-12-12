@@ -14,7 +14,6 @@ import { invoke } from "@tauri-apps/api/core";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { i18n } from "../../../i18n";
 import { setConfirmPresenter } from "../../../lib/confirmAction";
-import Sidebar from "../Sidebar";
 import { SectionListPage } from "../pages/SectionListPage";
 import { HELD_SKILLS_KEY } from "./FindSkillsView";
 import { RulesReadState } from "./RulesReadState";
@@ -33,20 +32,16 @@ function tileRuleSum(store: HTMLElement): number {
     sum + Number(/^(\d+)/.exec(tile.querySelector(".rules-tile-count")?.textContent ?? "")?.[1] ?? 0), 0);
 }
 
-vi.mock("../IdentityCard", () => ({ default: () => null }));
-
 const mock = vi.mocked(invoke);
 type Fixture = ReturnType<typeof createOwnerRulesFixture>;
 
-function mount(clear = false, fixture: Fixture = createOwnerRulesFixture(), withSidebar = false, section: "rules" | "skills" = "rules") {
+function mount(clear = false, fixture: Fixture = createOwnerRulesFixture(), section: "rules" | "skills" = "rules") {
   mock.mockImplementation(async (command, args) => fixture(command, args as Record<string, unknown> | undefined, clear));
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   // The sidebar always loads the held skills; Rules must not list them from that cache.
   client.setQueryData(HELD_SKILLS_KEY, OWNER_SKILLS);
   const handlers = { onBrowseFolder: vi.fn(), onCreatePage: vi.fn(), onOpenDraft: vi.fn(), onOpenPage: vi.fn(), onOpenPageId: vi.fn(), onOpenRule: vi.fn() };
   render(<QueryClientProvider client={client}>
-    {withSidebar && <Sidebar hidden={false} mode="labels" onEntityClick={() => {}} onNavigateGraph={() => {}} onNavigatePages={() => {}}
-      onNavigateSkills={() => {}} onNavigateRules={() => {}} onNavigateSpaces={() => {}} />}
     <SectionListPage section={section} {...handlers} />
   </QueryClientProvider>);
   return { ...handlers, client };
@@ -563,7 +558,7 @@ describe("UX-SKILL-19, UX-SKILL-25: the Rules page on a real-shape setup", () =>
   });
 
   it("UX-SKILL-19: the Rules tiles preserve shared and tool-only rule totals", async () => {
-    mount(true, createOwnerRulesFixture(), true);
+    mount(true);
     const tiles = await rulesTileSection();
     expect(tiles.querySelectorAll(".skills-list-tiles > .skills-list-tile")).toHaveLength(15);
     expect(within(tiles).getByRole("button", { name: `All · ${tileRuleSum(tiles)}`, pressed: true })).toBeInTheDocument();
@@ -579,17 +574,12 @@ describe("UX-SKILL-19, UX-SKILL-25: the Rules page on a real-shape setup", () =>
     const spacePageCount = pageTiles.filter((tile) => tile.querySelector(".skills-tile-where")?.getAttribute("data-where") === "space").length;
     const pageTileCount = pageTiles.length;
     const tileRuleTotal = tileRuleSum(tiles);
-    const sidebarRules = screen.getByRole("button", { name: /^Rules/ });
-    await waitFor(() => expect(sidebarRules.textContent).toMatch(/\d+$/));
-    const sidebarRuleTotal = Number(/(\d+)$/.exec(sidebarRules.textContent ?? "")![1]);
     expect(spacePageCount).toBe(3);
     expect(pageTileCount).toBe(4);
     // The other page holds one prose rule; the Space pages hold none of their own.
     expect(tileRuleTotal).toBe(55 + 32 + 1);
-    expect(sidebarRuleTotal).toBe(88);
     expect(within(tiles).getByRole("button", { name: "All · 88" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Rules · 88");
-    expect(tileRuleTotal).toBe(sidebarRuleTotal);
   });
 
   it("UX-SKILL-32: with the saved rules unreadable, the Spaces waiting from pages still show as a row", async () => {
@@ -683,7 +673,7 @@ describe("UX-SKILL-25: one tap answers on the Rules and Skills pages", () => {
     let release: () => void = () => {};
     const gate = new Promise<void>((resolve) => { release = resolve; });
     const fixture: Fixture = (command, args, clear) => owner(command, args, clear);
-    mount(false, fixture, false, "skills");
+    mount(false, fixture, "skills");
     mock.mockImplementation(async (command, args) => {
       const request = (args as { request?: { action: string } } | undefined)?.request;
       if (command === "rules_setup_skill_review" && request?.action === "preview") await gate;
@@ -722,7 +712,7 @@ describe("UX-SKILL-25: one tap answers on the Rules and Skills pages", () => {
       if (command === "rules_setup_skill_review" && request?.action === "preview" && request.scope?.kind === "shared") throw new Error("disk full");
       return owner(command, args, clear);
     };
-    mount(false, fixture, false, "skills");
+    mount(false, fixture, "skills");
     const user = userEvent.setup();
     const skill = row(await skillList(), "New skill: Ship");
     expect(await within(skill).findByText("Couldn’t check what Use in all tools changes.")).toBeInTheDocument();
@@ -734,7 +724,7 @@ describe("UX-SKILL-25: one tap answers on the Rules and Skills pages", () => {
   });
 
   it("UX-SKILL-16: Claude Code only that writes files lists them and asks once more before it saves", async () => {
-    mount(false, createOwnerRulesFixture({ keepWrites: true }), false, "skills");
+    mount(false, createOwnerRulesFixture({ keepWrites: true }), "skills");
     const user = userEvent.setup();
     const skill = row(await skillList(), "New skill: Ship");
     await within(skill).findByText("Replaces Cursor’s own version of Ship");
@@ -765,7 +755,7 @@ describe("UX-SKILL-25: one tap answers on the Rules and Skills pages", () => {
       }
       return answer;
     };
-    mount(false, fixture, false, "skills");
+    mount(false, fixture, "skills");
     const skill = row(await skillList(), "New skill: Ship");
     expect(await within(skill).findByText("Use in all tools is off: Wenlan can’t write to Cursor’s skills folder.")).toBeInTheDocument();
     expect(within(skill).queryByText(/Couldn’t check/)).toBeNull();
@@ -783,7 +773,7 @@ describe("UX-SKILL-25: one tap answers on the Rules and Skills pages", () => {
       }
       return answer;
     };
-    mount(false, fixture, false, "skills");
+    mount(false, fixture, "skills");
     const skill = row(await skillList(), "New skill: Ship");
     expect(await within(skill).findByText("Use in all tools is off: Cursor keeps its own, different Ship. Keep this one where it is, or leave it out.")).toBeInTheDocument();
     expect(within(skill).getByRole("button", { name: "Claude Code only" })).toBeEnabled();
@@ -798,7 +788,7 @@ describe("UX-SKILL-25: one tap answers on the Rules and Skills pages", () => {
       }
       return owner(command, args, clear);
     };
-    mount(false, fixture, false, "skills");
+    mount(false, fixture, "skills");
     const user = userEvent.setup();
     const skill = row(await skillList(), "New skill: Ship");
     await within(skill).findByText("Replaces Cursor’s own version of Ship");
@@ -812,7 +802,7 @@ describe("UX-SKILL-25: one tap answers on the Rules and Skills pages", () => {
   });
 
   it("UX-SKILL-16: answering another row checks again what Use in all tools changes", async () => {
-    mount(false, createOwnerRulesFixture(), false, "skills");
+    mount(false, createOwnerRulesFixture(), "skills");
     const user = userEvent.setup();
     const list = await skillList();
     const skill = row(list, "New skill: Ship");
@@ -1128,7 +1118,7 @@ describe("UX-SKILL-19, UX-SKILL-25: loading and answered rows", () => {
       if (command === "rules_setup_skill_review" && request?.action === "accept") saved = true;
       return answer;
     };
-    mount(false, fixture, false, "skills");
+    mount(false, fixture, "skills");
     const user = userEvent.setup();
     const list = await skillList();
     const skill = row(list, "New skill: Ship");
@@ -1951,6 +1941,44 @@ describe("UX-RULE-SHARE-3: on a teammate's computer the team rules it received s
     expect(await within(tab).findByText("Tools checked for changes.")).toBeInTheDocument();
   });
 
+  it("UX-RULE-SHARE-9: a locked rule's tile says locked and why in place of Off, its tab names who locked it, and the switch says locked rules stay on", async () => {
+    let received = teammateReceivedRules({ locked: true });
+    const answer = switching(() => received, (next) => { received = next; });
+    mountTabs(teammate(() => received, (command, args) => {
+      const answered = answer(command, args) as Record<string, unknown> | undefined;
+      return answered && { ...answered, locked_stay: 1 };
+    }));
+    const section = await rulesTileSection();
+    const locked = await within(section).findByRole("button", { name: /^Never push to main/ });
+    expect(tagsOf(locked)).toEqual(["Team: Fixture team · Everywhere", "Locked · safety"]);
+    // The team's other rule is still off here.
+    expect(tagsOf(within(section).getByRole("button", { name: /^Writing/ }))).toEqual(["Team: Fixture team · Everywhere", "Off on this computer"]);
+    // One tag at most: with no copy of its repository here, that is said, and the tab says locked.
+    expect(tagsOf(within(section).getByRole("button", { name: /^Release keys/ }))).toEqual(["Team: Acme · Roadmap only", "No copy of this repository here"]);
+    const tab = await openTile(section, /^Never push to main/);
+    expect(linesIn(tab)).toEqual(["Amy locked this rule for Fixture team on Dec 11, 2026, for safety. It stays in your AI tools even when Fixture team’s rules are off here, and wins over your own rules. To change it, offer a change."]);
+    // No control removes it: only the team's switch, which says it stays.
+    expect(within(tab).queryByRole("button", { name: /Remove|Hide|Delete|Stop sharing/ })).toBeNull();
+    expect(within(tab).getByText(/This turns all of Fixture team’s rules and skills for every project on or off on this computer\. Its 1 locked rule stays on either way\./)).toBeInTheDocument();
+    await userEvent.click(within(tab).getByRole("checkbox", { name: "Use these on this computer" }));
+    await userEvent.click(within(tab).getByRole("checkbox", { name: "Use these on this computer" }));
+    expect(await within(tab).findByText("Turned off. The next sync takes Fixture team’s other Everywhere rules and skills out of your AI tools here. Its 1 locked rule stays on.")).toHaveAttribute("role", "status");
+    // Switched on, the locked tile still says locked, never Off.
+    expect(tagsOf(tab)).toContain("Locked · safety");
+    document.body.innerHTML = "";
+    mountTabs(teammate(teammateReceivedRules({ locked: true })));
+    const project = await openTile(await rulesTileSection(), /^Release keys/);
+    expect(linesIn(project)).toEqual(["Acme locked this rule on Dec 10, 2026, for permissions. It wins over your own rules in this project. To change it, offer a change."]);
+    expect(within(project).queryAllByRole("button")).toHaveLength(0);
+    // With tool sync off nothing is in the tools' files: the tab and the
+    // switch say so instead of claiming the rule is there.
+    document.body.innerHTML = "";
+    mountTabs(teammate({ ...teammateReceivedRules({ locked: true }), tool_sync_off: true }));
+    const syncOff = await openTile(await rulesTileSection(), /^Never push to main/);
+    expect(linesIn(syncOff)).toContain("Amy locked this rule for Fixture team on Dec 11, 2026, for safety. Once tool sync is on, it stays in your AI tools even when Fixture team’s rules are off here, and wins over your own rules. To change it, offer a change.");
+    expect(within(syncOff).queryByText(/locked rule stays on either way/)).toBeNull();
+  });
+
   it("UX-RULE-SHARE-3: a refused switch shows the daemon's reason and the terminal command", async () => {
     mountTabs(teammate(teammateReceivedRules(), (command) => {
       if (command === "team_rules_everywhere") throw new Error(`HTTP PUT /api/team/rules/everywhere returned 422: ${JSON.stringify({ error: "only the person using the daemon on this computer can switch a team's Everywhere rules" })}`);
@@ -2083,6 +2111,67 @@ describe("UX-RULE-SHARE-4: on the team owner's computer each open offer is a til
     expect(section.querySelector("[data-offer]")).toBeNull();
   });
 
+  it("UX-RULE-SHARE-7: on an admin's own computer the same offer tiles show, named by their team, and Accept goes out as the person", async () => {
+    const owner = createOwnerRulesFixture();
+    let offers = ownerOffers().map((offer) => ({ ...offer, team: "Acme" }));
+    const admin: Fixture = (command, args, clear) => {
+      // This computer hosts no team; its person is an admin of Acme.
+      if (command === "team_status") return { spaces: [], members: [] };
+      if (command === "team_memberships") return [{ url: "https://acme.example.test", team: { id: "acme", name: "Acme" }, admin: true }];
+      if (command === "team_rules_shared") throw new Error("team_rules_shared is the host's only");
+      if (command === "team_rules_proposals") return offers;
+      if (command === "team_rules_decide") {
+        offers = offers.filter((offer) => offer.id !== args?.id);
+        // A note here is about this computer's tool files, not a repository the team lacks.
+        return { space: "everyone", accepted: !!args?.accept, note: "accepted; some tool files were not updated" };
+      }
+      return owner(command, args, clear);
+    };
+    mountTabs(admin);
+    const section = await rulesTileSection();
+    const tiles = await offerTiles(section);
+    expect(tiles.map(tagsOf)).toEqual([
+      ["Team: Acme", "Offered by Amy"],
+      ["Team: Acme · Roadmap", "Offered by Amy’s AI tool"],
+      ["Team: Acme", "Offered by Amy"],
+    ]);
+    expect(mock.mock.calls.some(([command]) => command === "team_rules_shared")).toBe(false);
+    const tab = await openTile(section, /^Change to Reviews/);
+    const received = mock.mock.calls.filter(([command]) => command === "team_rules_received").length;
+    await userEvent.click(within(tab).getByRole("button", { name: "Accept" }));
+    await waitFor(() => expect(mock).toHaveBeenCalledWith("team_rules_decide", { id: "offer-amy-reviews", accept: true }));
+    // The note is about this computer's own tool files, never a repository the team lacks.
+    expect(await screen.findByText(/^Accepted\. Teammates get it at their next sync; your own AI tools here were not updated yet/)).toBeInTheDocument();
+    expect(screen.queryByText(/once a repository is linked/)).toBeNull();
+    // The accepted text comes back to this computer as the team's received
+    // rules, so they are read again.
+    await waitFor(() => expect(mock.mock.calls.filter(([command]) => command === "team_rules_received").length).toBeGreaterThan(received));
+  });
+
+  it("UX-RULE-SHARE-7: when the offers cannot be read, the Rules list says so with the terminal command", async () => {
+    const owner = createOwnerRulesFixture();
+    mount(false, (command, args, clear) => {
+      if (command === "team_status") return { spaces: [], members: [] };
+      if (command === "team_memberships") return [{ url: "https://acme.example.test", team: { id: "acme", name: "Acme" }, admin: true }];
+      if (command === "team_rules_proposals") throw new Error("The team server could not be reached.");
+      return owner(command, args, clear);
+    });
+    expect(await screen.findByText(/The changes teammates offered could not be read\./)).toBeInTheDocument();
+    expect(screen.getByText("wenlan team rules proposals")).toBeInTheDocument();
+  });
+
+  it("UX-RULE-SHARE-7: a teammate who is not an admin is not asked for offers", async () => {
+    const owner = createOwnerRulesFixture();
+    mount(false, (command, args, clear) => {
+      if (command === "team_status") return { spaces: [], members: [] };
+      if (command === "team_memberships") return [{ url: "https://acme.example.test", team: { id: "acme", name: "Acme" } }];
+      return owner(command, args, clear);
+    });
+    await rulesTileSection();
+    await waitFor(() => expect(mock.mock.calls.some(([command]) => command === "team_memberships")).toBe(true));
+    expect(mock.mock.calls.some(([command]) => command === "team_rules_proposals")).toBe(false);
+  });
+
   it("UX-RULE-SHARE-4: an offer with no name recorded says a teammate, or a teammate's AI tool", async () => {
     const [person, ai] = ownerOffers();
     mount(false, owning([{ ...person, author_name: null }, { ...ai, author_name: null }]));
@@ -2207,6 +2296,8 @@ describe("UX-RULE-SHARE-4: on the team owner's computer each open offer is a til
     expect(offersTouching(offers, general("Roadmap", lone), team).map((offer) => offer.id)).toEqual(["whole-Roadmap"]);
     // A change to the general group itself still reaches its tile.
     const lead = { ...offers[0], id: "lead", changes: [{ heading: null, before: "- Lead line.", after: "- Lead line, changed." }] };
-    expect(offersTouching([lead], general("everyone", mixed), team).map((offer) => offer.id)).toEqual(["lead"]);
+    expect(offersTouching([lead], general("everyone", mixed), team).map((offer) => offer.id)).toEqual(["lead"]);    // UX-RULE-SHARE-7: an offer to a team hosted elsewhere never marks a
+    // tile hosted here, even on a Space of the same name.
+    expect(offersTouching([{ ...lead, team: "Other" }], general("everyone", mixed), team)).toEqual([]);
   });
 });

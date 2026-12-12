@@ -54,9 +54,12 @@ export function usesSignIn(member: TeamMember): boolean {
 
 /** The "⋯" menu of a person. It is placed in the viewport (`fixed`) from the
  *  button, so the box it opens in, which scrolls, never clips it. */
-export function MemberMenu({ member, onNewCode, onTools, onCompromised, onRemoveFromSpace, onRemoveFromTeam }: {
+export function MemberMenu({ member, onNewCode, onTools, onCompromised, onAdmin, onRemoveFromSpace, onRemoveFromTeam }: {
   readonly member: TeamMember;
   readonly onNewCode: () => void;
+  /** Make them an admin, or an ordinary member again; offered to the owner
+   *  on the team page. */
+  readonly onAdmin?: () => void;
   /** See or remove their AI tools; offered when they have any. */
   readonly onTools?: () => void;
   /** Their account was taken over: ends every sign-in and key. */
@@ -123,6 +126,16 @@ export function MemberMenu({ member, onNewCode, onTools, onCompromised, onRemove
               </button>
             </li>
           )}
+          {onAdmin && (member.admin === true
+            ? <li role="none"><button type="button" role="menuitem" onClick={pick(onAdmin)}>{t("team.adminRemove")}</button></li>
+            : (
+              <li role="none">
+                <button type="button" role="menuitem" className="team-menu-two-line" onClick={pick(onAdmin)}>
+                  <span>{t("team.adminMake")}</span>
+                  <span className="team-menu-sub">{t("team.adminMakeHint")}</span>
+                </button>
+              </li>
+            ))}
           {onRemoveFromSpace && <li role="none"><button type="button" role="menuitem" onClick={pick(onRemoveFromSpace)}>{t("team.menuRemoveFromSpace")}</button></li>}
           <li role="separator" className="team-menu-separator" />
           <li role="none"><button type="button" role="menuitem" data-danger="true" onClick={pick(onRemoveFromTeam)}>{t("team.menuRemoveFromTeam")}</button></li>
