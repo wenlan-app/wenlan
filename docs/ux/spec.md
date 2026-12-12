@@ -2124,9 +2124,15 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   rules or the lock changed, the page reads the team's rules again. A
   locked tile carries "Locked · safety" or "Locked · permissions"; the
   host's tab names who locked it, when and why, and offers no Remove until
-  it is unlocked. A lock that does not hold shows no Locked tag; its tab on
-  the host says the same "Lock inactive. …" sentence and still offers
-  Unlock. The team's list
+  it is unlocked. The question and a locked rule's tab show every line the
+  lock covers, as written, a line that starts with "# " and a comment
+  included. While the notice after a lock offers Undo, the tab offers no
+  Unlock beside it. A lock that does not hold shows "Lock inactive" in
+  place of the Locked tag, to the owner and admins; its tab says the same
+  "Lock inactive. …" sentence and still offers Unlock. A rule the team's
+  list of locks holds more than once shows "Locked twice". A heading that
+  two rules of the page share offers no Lock, and its tab says to give each
+  its own heading first. The team's list
   of locks that cannot be read is said so, and nothing is locked or unlocked
   until it can. Each refusal (not the owner or an admin, the rules changed
   since they were read, no rule or a repeated heading, a rule locked more
