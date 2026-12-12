@@ -229,6 +229,79 @@ pub fn is_settings_path(path: &Path) -> bool {
         })
 }
 
+pub const JOURNAL_KEY: &str = "<wenlan-local-key>";
+
+/// Mask literal values for storage, or fill the same slots from the live file.
+/// Use native spans so the backup keeps its original spacing and comments.
+pub fn journal_keys(path: &Path, bytes: &mut Vec<u8>, live: Option<&[u8]>) -> Result<()> {
+    let format = match path.extension().and_then(|ext| ext.to_str()) {
+        Some("json") => Format::Json,
+        Some("toml") => Format::Toml,
+        _ => return Ok(()),
+    };
+    let doc = document::read(format, bytes)?;
+    let placeholder = serde_json::to_vec(JOURNAL_KEY)?;
+    let mut pending = vec![(&doc, Vec::new(), false)];
+    let mut edits = Vec::new();
+    while let Some((value, parts, sensitive)) = pending.pop() {
+        match value {
+            Value::Object(fields) => {
+                for (name, child) in fields {
+                    let mut slot = parts.clone();
+                    slot.push(Part::Key(name));
+                    let carrier = matches!(
+                        name.to_ascii_lowercase().as_str(),
+                        "env" | "environment" | "headers" | "http_headers" | "httpheaders"
+                    );
+                    let key = super::credential_field(name)
+                        || !child.is_object()
+                            && credential_key(name)
+                            && !(child.is_number() && token_measure(name));
+                    pending.push((child, slot, sensitive || carrier || key));
+                }
+            }
+            Value::Array(items) => {
+                for (index, child) in items.iter().enumerate() {
+                    let mut slot = parts.clone();
+                    slot.push(Part::Index(index));
+                    let key_arg = index > 0
+                        && items[index - 1]
+                            .as_str()
+                            .is_some_and(|arg| arg.starts_with("--") && credential_key(arg));
+                    pending.push((child, slot, sensitive || key_arg));
+                }
+            }
+            Value::String(_) | Value::Number(_) => {
+                let replacement = if let Some(live) = live {
+                    if value.as_str() != Some(JOURNAL_KEY) {
+                        continue;
+                    }
+                    let Ok(span) = document::entry_span(format, live, &parts) else {
+                        // Leave this slot masked until a write actually needs it.
+                        continue;
+                    };
+                    &live[span]
+                } else {
+                    let text = value.as_str();
+                    let literal = sensitive
+                        || text.is_some_and(|s| secret_looking(s) || validate_text(s).is_err());
+                    if !literal || text.is_some_and(super::is_reference) {
+                        continue;
+                    }
+                    placeholder.as_slice()
+                };
+                edits.push((document::entry_span(format, bytes, &parts)?, replacement));
+            }
+            _ => {}
+        }
+    }
+    edits.sort_unstable_by_key(|(span, _)| span.start);
+    for (span, replacement) in edits.into_iter().rev() {
+        bytes.splice(span, replacement.iter().copied());
+    }
+    Ok(())
+}
+
 const POLICIES: &[Section] = &[Section(Permission, &["rule"], PolicyRules)];
 const COMMAND_RULES: &[Section] = &[Section(Permission, &["rules"], PolicyRules)];
 
@@ -2188,15 +2261,18 @@ fn safe_field(tool: &str, name: &str, value: &Value) -> bool {
             // the same leaf check as any other text; `;` and `=` in the path
             // can only carry a parameter, so they are refused.
             exact_reference(tool, url)
-                || (!text_risky(tool, url)
-                    && !url.contains([';', '='])
+                || (!url.contains([';', '='])
                     && reqwest::Url::parse(url).is_ok_and(|url| {
                         matches!(url.scheme(), "http" | "https")
                             && url.username().is_empty()
                             && url.password().is_none()
                             && url.query().is_none()
                             && url.fragment().is_none()
-                    }))
+                            && url
+                                .path_segments()
+                                .is_some_and(|mut parts| parts.all(leaf_safe))
+                    })
+                    && !text_risky(tool, url))
         }),
         "env" | "environment" | "headers" | "httpheaders" | "envhttpheaders" => {
             value.as_object().is_some_and(|map| {
@@ -2414,8 +2490,8 @@ pub fn wenlan_own_mcp(tool: &str, value: &Value) -> bool {
         })
 }
 
-/// Whether an MCP entry writes a value into an environment, header or
-/// credential-named field instead of referring to an environment variable.
+/// Whether an MCP entry may carry a key in its URL, environment, headers
+/// or credential fields.
 fn literal_key(tool: &str, value: &Value) -> bool {
     value.as_object().is_some_and(|fields| {
         fields.iter().any(|(name, value)| {
@@ -2423,6 +2499,17 @@ fn literal_key(tool: &str, value: &Value) -> bool {
             match normalized.as_str() {
                 "env" | "environment" | "headers" | "httpheaders" | "envhttpheaders"
                 | "envvars" | "bearertokenenvvar" => !safe_field(tool, name, value),
+                "url" | "serverurl" | "httpurl" => value.as_str().is_some_and(|url| {
+                    reqwest::Url::parse(url).is_ok_and(|url| {
+                        !url.username().is_empty()
+                            || url.password().is_some()
+                            || url.query().is_some()
+                            || url.fragment().is_some()
+                            || url
+                                .path_segments()
+                                .is_some_and(|mut parts| parts.any(secret_looking))
+                    })
+                }),
                 "oauth" => !public_oauth(value),
                 _ => credential_key(name),
             }
@@ -3107,6 +3194,8 @@ mod tests {
                 "secret-oauth":{"type":"http","url":"https://example.invalid/mcp",
                     "oauth":{"clientId":"fixture-client","clientSecret":"fixture-literal-marker"}},
                 "sk-proj-abcdefghijklmnopqrstuvwxyz012345":{"command":"server"},
+                "private":{"type":"http","url":"https://api.example.com/sk-proj-abcdefghijklmnop/mcp"},
+                "public":{"type":"http","url":"https://api.example.com/v1/mcp"},
                 "reference":{"command":"server","env":{"API_KEY":"${API_KEY}"}}
             }}"#,
             ))
@@ -3117,6 +3206,11 @@ mod tests {
             .collect::<BTreeMap<_, _>>();
         assert_eq!(reasons["literal-env"], Refusal::MayHoldKey);
         assert_eq!(reasons["secret-oauth"], Refusal::MayHoldKey);
+        assert_eq!(reasons["private"], Refusal::MayHoldKey);
+        let codex = file(".codex/config.toml");
+        let public = mcp_entry(&doc, claude.tool, "public");
+        let copied = project(&claude, &codex, public, &codex.document(None).unwrap()).unwrap();
+        assert_eq!(copied.value["url"], "https://api.example.com/v1/mcp");
         assert!(matches!(
             reasons["sk-proj-abcdefghijklmnopqrstuvwxyz012345"],
             Refusal::Unsafe(_)

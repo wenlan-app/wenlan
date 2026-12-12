@@ -345,6 +345,26 @@ mod tests {
             .written
             .is_empty());
         assert_eq!(fs::read(home.join(".claude.json")).unwrap(), bytes);
+        drop(_lock);
+        fs::remove_file(home.join(".claude.json")).unwrap();
+        let refused = setup.restore().unwrap();
+        assert_eq!(
+            refused.blocked,
+            [".claude.json is missing. Put the file back before restoring."]
+        );
+        assert!(!home.join(".claude.json").exists());
+        assert!(home.join(".codex/config.toml").exists());
+
+        let rotated = String::from_utf8(bytes)
+            .unwrap()
+            .replace("fixture-live-value", "rotated");
+        fs::write(home.join(".claude.json"), rotated).unwrap();
+        let restored = setup.restore().unwrap();
+        assert!(restored.blocked.is_empty(), "{restored:?}");
+        assert_eq!(
+            fs::read_to_string(home.join(".claude.json")).unwrap(),
+            r#"{"sessionToken":"rotated","mcpServers":{"local":{"command":"local"}}}"#
+        );
     }
 
     #[cfg(unix)]
@@ -382,17 +402,28 @@ mod tests {
         fs::create_dir_all(setup.home.join(".codex")).unwrap();
         let claude = setup.home.join(".claude.json");
         let codex = setup.home.join(".codex/config.toml");
-        let original = br#"{"sessionToken":"example-not-a-token"}"#;
+        let original = br#"{"sessionToken":"sk-proj-abcdefghijklmnop","theme":"dark"}"#;
+        let config = b"# local configuration\napi_key = 'fixture-local-key'\n";
         fs::write(&claude, original).unwrap();
-        fs::write(&codex, b"# local configuration\n").unwrap();
+        fs::write(&codex, config).unwrap();
         crash_after_claude_write(temp.path());
         assert_ne!(fs::read(&claude).unwrap(), original);
-        assert_eq!(fs::read(&codex).unwrap(), b"# local configuration\n");
+        assert_eq!(fs::read(&codex).unwrap(), config);
+        let blobs = fs::read_dir(setup.data.join("personal-blobs")).unwrap();
+        for path in blobs
+            .map(|entry| entry.unwrap().path())
+            .chain([setup.data.join("personal.json")])
+        {
+            let bytes = fs::read(path).unwrap();
+            let text = String::from_utf8_lossy(&bytes);
+            assert!(!text.contains("sk-proj-abcdefghijklmnop"));
+            assert!(!text.contains("fixture-local-key"));
+        }
 
         let restored = setup.restore().unwrap();
         assert!(restored.blocked.is_empty(), "{restored:?}");
         assert_eq!(fs::read(&claude).unwrap(), original);
-        assert_eq!(fs::read(&codex).unwrap(), b"# local configuration\n");
+        assert_eq!(fs::read(&codex).unwrap(), config);
     }
 
     #[cfg(unix)]

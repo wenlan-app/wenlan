@@ -4907,6 +4907,9 @@ impl Setup {
             }
             let settings_path =
                 wenlan_core::rulesync_settings::personal::is_settings_path(&op.path);
+            if settings_path || matches!(op.kind, Some(Kind::Settings)) {
+                storage::check_settings_write(&op.path, &op.desired)?;
+            }
             let personal_file = settings_path
                 || wenlan_core::rulesync_personal_files::location_of(&op.path).is_some();
             let changed = if crate::rulesync_apply::is_personal_entry(&op.path) {
@@ -5449,6 +5452,13 @@ impl Setup {
                     ),
                 }
                 continue;
+            }
+            // Only whole-file settings restores write the backup itself.
+            if matches!(delivered.kind, Kind::Settings) {
+                if let Err(error) = storage::check_settings_write(&path, &original) {
+                    block_path(result, &path, Code::RestoreBlocked, error.to_string());
+                    continue;
+                }
             }
             let expected = &delivered.delivered;
             let read_for_restore = || {

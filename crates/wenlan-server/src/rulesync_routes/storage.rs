@@ -10,6 +10,7 @@ use anyhow::{bail, ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use wenlan_core::rulesync_personal::{reject_secret_lines, PERSONAL_TARGETS};
+use wenlan_core::rulesync_settings::personal::{is_settings_path, journal_keys, JOURNAL_KEY};
 
 use super::{
     is_rule_or_skill, snapshot_has_credentials, AdoptedSkill, Delivery, Kind, Manifest, Pending,
@@ -192,6 +193,7 @@ impl Setup {
         // removes the manifest first and then retires its blob directory.
         match loaded {
             Ok(mut manifest) => {
+                settings_keys(&mut manifest, Some(self))?;
                 note_saved_rules(None);
                 super::release_saved_kept_versions(&mut manifest, &self.home);
                 Ok(Some(manifest))
@@ -563,7 +565,84 @@ fn check_saved_rules_and_skills(manifest: &Manifest) -> Result<()> {
     Ok(())
 }
 
+fn has_journal_key(bytes: &[u8]) -> bool {
+    bytes
+        .windows(JOURNAL_KEY.len())
+        .any(|part| part == JOURNAL_KEY.as_bytes())
+}
+
+pub(super) fn check_settings_write(path: &Path, desired: &Snapshot) -> Result<()> {
+    ensure!(
+        !matches!(desired, Snapshot::File { bytes, .. } if has_journal_key(bytes)),
+        "{} is missing. Put the file back before restoring.",
+        path.display()
+    );
+    Ok(())
+}
+
+// All snapshots of a file must use the same live values, including both
+// sides of an interrupted restore, whose pending operation has no kind.
+fn settings_keys(manifest: &mut Manifest, setup: Option<&Setup>) -> Result<()> {
+    let mut files: BTreeMap<&Path, Vec<&mut Vec<u8>>> = BTreeMap::new();
+    for (path, delivery) in &mut manifest.delivered {
+        if matches!(delivery.kind, Kind::Settings) {
+            for snapshot in std::iter::once(&mut delivery.delivered).chain(&mut delivery.observed) {
+                if let Snapshot::File { bytes, .. } = snapshot {
+                    files.entry(path).or_default().push(bytes);
+                }
+            }
+        }
+    }
+    for op in &mut manifest.pending {
+        if matches!(op.kind, Some(Kind::Settings)) || files.contains_key(op.path.as_path()) {
+            for snapshot in [&mut op.seen, &mut op.desired] {
+                if let Snapshot::File { bytes, .. } = snapshot {
+                    files.entry(&op.path).or_default().push(bytes);
+                }
+            }
+        }
+    }
+    // A settled restore can leave the backup without a delivery until cleanup.
+    for (path, original) in &mut manifest.backup {
+        if let Snapshot::File { bytes, .. } = original {
+            if files.contains_key(path.as_path()) || is_settings_path(path) {
+                files.entry(path).or_default().push(bytes);
+            }
+        }
+    }
+    for (path, snapshots) in files {
+        let live = if let Some(setup) = setup {
+            if !snapshots.iter().any(|bytes| has_journal_key(bytes)) {
+                continue;
+            }
+            let Snapshot::File { bytes, .. } = setup.home_files()?.read(path, false)? else {
+                // An entry-by-entry restore may never need the masked fields.
+                continue;
+            };
+            Some(bytes)
+        } else {
+            None
+        };
+        for bytes in snapshots {
+            journal_keys(path, bytes, live.as_deref())?;
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn save_manifest(root: &FileRoot, manifest: &Manifest) -> Result<()> {
+    // Keep the original snapshots intact for the file applier's exact comparisons.
+    let mut redacted;
+    let manifest = if manifest.includes_tool_settings()
+        || manifest.backup.iter().any(|(path, snapshot)| {
+            matches!(snapshot, Snapshot::File { .. }) && is_settings_path(path)
+        }) {
+        redacted = manifest.clone();
+        settings_keys(&mut redacted, None)?;
+        &redacted
+    } else {
+        manifest
+    };
     let mut saved = BTreeSet::new();
     let mut added_blob = false;
     let state = map_contents(manifest, |bytes| {
