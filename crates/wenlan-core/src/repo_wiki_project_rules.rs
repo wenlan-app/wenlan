@@ -752,14 +752,7 @@ pub(super) fn own_rules_text(repo_root: &Path) -> Option<String> {
     if !fs::symlink_metadata(&path).ok()?.is_file() {
         return None;
     }
-    let mut options = fs::OpenOptions::new();
-    options.read(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(libc::O_NOFOLLOW);
-    }
-    let file = options.open(&path).ok()?;
+    let file = fs::File::open(&path).ok()?;
     if !file.metadata().ok()?.is_file() {
         return None;
     }
