@@ -2687,18 +2687,34 @@ async fn sync_rules_files(
             let record = setup.data.join("project-checkouts.json");
             match tokio::task::spawn_blocking(move || {
                 let spaces = setup.home.join(".wenlan/spaces.toml");
+                let mut mappings_complete = true;
                 let mappings: Vec<(PathBuf, String)> = match std::fs::read_to_string(&spaces) {
                     Ok(text) if text.trim().is_empty() => Vec::new(),
                     Ok(text) => {
-                        let parsed = text.parse::<toml::Value>().map_err(|e| e.to_string())?;
-                        parsed
-                            .get("mapping")
+                        let parsed = match text.parse::<toml::Value>() {
+                            Ok(parsed) => parsed,
+                            Err(_) => {
+                                mappings_complete = false;
+                                toml::Value::Table(Default::default())
+                            }
+                        };
+                        let entries = parsed.get("mapping");
+                        if entries.is_some_and(|value| !value.is_array()) {
+                            mappings_complete = false;
+                        }
+                        entries
                             .and_then(toml::Value::as_array)
                             .into_iter()
                             .flatten()
                             .filter_map(|entry| {
-                                let prefix = entry.get("prefix")?.as_str()?;
-                                let space = entry.get("space")?.as_str()?.to_owned();
+                                let (Some(prefix), Some(space)) = (
+                                    entry.get("prefix").and_then(toml::Value::as_str),
+                                    entry.get("space").and_then(toml::Value::as_str),
+                                ) else {
+                                    mappings_complete = false;
+                                    return None;
+                                };
+                                let space = space.to_owned();
                                 let folder = if prefix == "~" {
                                     setup.home.clone()
                                 } else if let Some(suffix) = prefix.strip_prefix("~/") {
@@ -2721,6 +2737,7 @@ async fn sync_rules_files(
                     .map_err(|e| e.to_string())?;
                 Ok::<_, String>((
                     mappings,
+                    mappings_complete,
                     wenlan_core::db::derived_space::SpaceFacts::read(
                         &wenlan_core::shared_space::settings_path(),
                         &wenlan_core::repo_wiki::store_path(),
@@ -2731,13 +2748,13 @@ async fn sync_rules_files(
             })
             .await
             {
-                Ok(Ok((_mappings, facts))) if facts.is_shared("").is_none() => {
+                Ok(Ok((_mappings, _, facts))) if facts.is_shared("").is_none() => {
                     tool_files = ToolFiles::NotUpdated(
                         "Sharing settings could not be read; fix the settings and sync again."
                             .into(),
                     );
                 }
-                Ok(Ok((mappings, facts))) => {
+                Ok(Ok((mappings, mappings_complete, facts))) => {
                     let mut seen = HashSet::new();
                     let mut previous: HashSet<PathBuf> = match std::fs::read(&record) {
                         Ok(bytes) => serde_json::from_slice(&bytes).map_err(|error| {
@@ -2864,7 +2881,8 @@ async fn sync_rules_files(
                                 if !report.blocked.is_empty() || result.is_err() {
                                     let notice = if !report.blocked.is_empty() {
                                         format!(
-                                            "{} Save a project rule again to retry.",
+                                            "Project rules in {}: {} Save a project rule again to retry.",
+                                            folder.display(),
                                             report
                                                 .blocked
                                                 .join(" ")
@@ -2902,7 +2920,7 @@ async fn sync_rules_files(
                     for folder in previous.clone() {
                         let identity =
                             std::fs::canonicalize(&folder).unwrap_or_else(|_| folder.clone());
-                        if facts.is_shared("").is_none() || seen.contains(&identity) || isolated_home.as_ref().is_some_and(|home| {
+                        if !mappings_complete || facts.is_shared("").is_none() || seen.contains(&identity) || isolated_home.as_ref().is_some_and(|home| {
                         !matches!((std::fs::canonicalize(&folder), std::fs::canonicalize(home)), (Ok(folder), Ok(home)) if folder.starts_with(&home))
                     }) {
                         continue;
@@ -3135,14 +3153,30 @@ pub(crate) async fn sync_rules_files_quietly(db: &MemoryDB, page_root: Option<&P
 
 /// Same, with the tool folders given: for a caller that holds its own.
 #[cfg(test)]
-async fn sync_rules_files_in(db: &MemoryDB, page_root: Option<&Path>, dirs: &SkillDirs) {
+async fn sync_rules_files_in(
+    db: &MemoryDB,
+    page_root: Option<&Path>,
+    dirs: &SkillDirs,
+) -> ToolFiles {
     let _serial = SKILLS_MUTATION_LOCK.lock().await;
-    sync_rules_files_locked(db, page_root, dirs).await;
+    sync_rules_files_locked(db, page_root, dirs).await
 }
 
-async fn sync_rules_files_locked(db: &MemoryDB, page_root: Option<&Path>, dirs: &SkillDirs) {
-    if let Err(error) = sync_rules_files(db, page_root, dirs).await {
-        warn_rules_files_not_updated(&error);
+async fn sync_rules_files_locked(
+    db: &MemoryDB,
+    page_root: Option<&Path>,
+    dirs: &SkillDirs,
+) -> ToolFiles {
+    match sync_rules_files(db, page_root, dirs).await {
+        Ok(ToolFiles::NotUpdated(reason)) => {
+            tracing::warn!(%reason, "[skills] rules files not updated");
+            ToolFiles::NotUpdated(reason)
+        }
+        Ok(result) => result,
+        Err(error) => {
+            warn_rules_files_not_updated(&error);
+            ToolFiles::NotUpdated(error.to_string())
+        }
     }
 }
 

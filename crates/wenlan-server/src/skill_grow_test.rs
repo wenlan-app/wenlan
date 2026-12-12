@@ -8532,6 +8532,17 @@ async fn ux_skill_38_a_spaces_rules_reach_its_own_checkout() {
             .unwrap()
             .success());
     }
+    std::fs::write(&mapping, format!(
+        "[[mapping]]\nprefix = {:?}\nspace = \"Inner\"\n\n[[mapping]]\nprefix = 42\nspace = \"Outer\"\n",
+        inner.to_str().unwrap()
+    )).unwrap();
+    sync_tools(&scratch).await;
+    assert!(read(&outer.join("CLAUDE.local.md")).contains(outer_rule));
+    assert!(read(&inner.join("CLAUDE.local.md")).contains(inner_rule));
+    std::fs::write(&mapping, "[[mapping\n").unwrap();
+    sync_tools(&scratch).await;
+    assert!(read(&outer.join("CLAUDE.local.md")).contains(outer_rule));
+    assert!(read(&inner.join("CLAUDE.local.md")).contains(inner_rule));
     std::fs::write(&mapping, "").unwrap();
     sync_tools(&scratch).await;
     for repo in [&outer, &inner] {
@@ -8637,7 +8648,20 @@ async fn ux_skill_38_a_removed_rule_leaves_the_checkout() {
         .unwrap()
         .success());
     person_saves(&scratch, &page, "- Keep releases small.\n").await;
-    sync_tools(&scratch).await;
+    let outcome =
+        sync_rules_files_in(&scratch.db, Some(&scratch.pages), &scratch.skill_dirs()).await;
+    match outcome {
+        ToolFiles::NotUpdated(reason) => {
+            assert!(reason.contains("Git tracks"), "{reason}");
+            assert!(reason.contains(&repo.display().to_string()), "{reason}");
+            assert!(
+                reason.contains("save a project rule again")
+                    || reason.contains("Save a project rule again"),
+                "{reason}"
+            );
+        }
+        _ => panic!("expected checkout refusal"),
+    }
     assert_eq!(read(&file), mine);
 }
 

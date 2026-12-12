@@ -760,13 +760,23 @@ pub(crate) fn git_common_dir(repo: &Path) -> Result<PathBuf> {
 }
 
 fn excluded(repo: &Path, path: &str) -> Result<bool> {
-    let out = command(repo, &["check-ignore", "-q", path])?;
-    Ok(out.status.success())
+    let out = command(repo, &["check-ignore", "-q", path])
+        .with_context(|| format!("Could not check Git ignore in {}", repo.display()))?;
+    match out.status.code() {
+        Some(0) => Ok(true),
+        Some(1) => Ok(false),
+        _ => bail!("Could not check Git ignore in {}", repo.display()),
+    }
 }
 
 fn tracked(repo: &Path, path: &str) -> Result<bool> {
-    let out = command(repo, &["ls-files", "--error-unmatch", "--", path])?;
-    Ok(out.status.success())
+    let out = command(repo, &["ls-files", "--error-unmatch", "--", path])
+        .with_context(|| format!("Could not check Git tracking in {}", repo.display()))?;
+    match out.status.code() {
+        Some(0) => Ok(true),
+        Some(1) => Ok(false),
+        _ => bail!("Could not check Git tracking in {}", repo.display()),
+    }
 }
 
 fn safe_local_write(repo: &Path, path: &str, result: &mut RulesSyncReport) -> Result<bool> {
@@ -3230,6 +3240,16 @@ pub(crate) mod tests {
 
     #[test]
     fn rulesync_checkout_codex_rebase_checks_trust_and_tracking_first() {
+        let f = Fixture::new();
+        fs::write(f.repo.join(".git/index"), b"broken index").unwrap();
+        let error = tracked(&f.repo, "CLAUDE.local.md").unwrap_err().to_string();
+        assert!(error.contains(&f.repo.display().to_string()), "{error}");
+        let error = excluded(&f.repo, "").unwrap_err().to_string();
+        assert!(error.contains(&f.repo.display().to_string()), "{error}");
+        let mut report = crate::rulesync_routes::report("Project rules");
+        let mut prior = None;
+        assert!(sync_project_claude(&f.repo, "new rules", &mut prior, &mut report).is_err());
+        assert!(!f.repo.join("CLAUDE.local.md").exists());
         for tracked_file in [false, true] {
             let mut f = Fixture::new();
             let (_, codex) = edit_both(&mut f);
