@@ -6800,7 +6800,9 @@ impl WenlanMcpServer {
         let locked = crate::lock_state::is_locked();
         let visible = visible_page_sources_for_standard(&sources, locked);
         if locked {
-            page.page.page.retain_readable_source_refs(&sources);
+            page.page
+                .page
+                .retain_readable_source_refs(&sources, &page.page.detached_memory_ids);
         }
         let review_required = page.page.page.review_required;
         let source_count = page.page.page.source_memory_ids.len();
@@ -15106,8 +15108,10 @@ mod tests {
         page["citations"] = serde_json::json!([
             {"occurrence":1,"marker":1,"source_kind":"memory","locator":"mem_hidden","status":"verified","score":1.0},
             {"occurrence":2,"marker":2,"source_kind":"memory","locator":"mem_available","status":"verified","score":1.0},
-            {"occurrence":3,"marker":3,"source_kind":"memory","locator":"mem_detached","status":"unevaluated","score":0.0,"historical":true}
+            {"occurrence":3,"marker":3,"source_kind":"memory","locator":"mem_detached","status":"unevaluated","score":0.0,"historical":true},
+            {"occurrence":4,"marker":4,"source_kind":"memory","locator":"mem_old_local","status":"unevaluated","score":0.0,"historical":true}
         ]);
+        page["detached_memory_ids"] = serde_json::json!(["mem_old_local"]);
         page["changelog"] = serde_json::json!(r#"[{"incoming_source_ids":["mem_hidden"]}]"#);
         let mut links = page_sources_fixture();
         for link in &mut links {
@@ -15154,6 +15158,9 @@ mod tests {
         assert_eq!(reply["page"]["source_count"], 1);
         assert_eq!(reply["page"]["citations"][0]["marker"], 2);
         assert_eq!(reply["page"]["citations"][0]["occurrence"], 2);
+        assert_eq!(reply["page"]["citations"][1]["locator"], "mem_old_local");
+        assert_eq!(reply["page"]["citations"][1]["historical"], true);
+        assert_eq!(reply["page"]["citations"][1]["occurrence"], 4);
     }
 
     fn basis_ref_json(page_id: &str, state: &str, from: i64, to: i64) -> serde_json::Value {

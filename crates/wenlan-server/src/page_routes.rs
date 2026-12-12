@@ -249,6 +249,7 @@ pub async fn handle_list_pages(
         pages: pages
             .into_iter()
             .map(|page| PageInventoryEntry {
+                detached_memory_ids: Vec::new(),
                 basis: basis_by_page.remove(&page.id).unwrap_or_default(),
                 code_basis: code_basis_by_page.remove(&page.id).unwrap_or_default(),
                 storage_path: filenames.get(&page.id).cloned(),
@@ -475,6 +476,11 @@ pub async fn handle_get_page(
                 // The full list is the top-level `basis`; the entry's own
                 // non-ok list is for inventories.
                 page: PageInventoryEntry {
+                    detached_memory_ids: if full {
+                        db.detached_memory_ids(&page, &scope).await?
+                    } else {
+                        Vec::new()
+                    },
                     basis: Vec::new(),
                     code_basis: Vec::new(),
                     tags: wenlan_core::page_markdown::page_tags(&page.content),
@@ -4614,6 +4620,54 @@ mod create_page_endpoint_tests {
         let after = db.get_page(&id).await.unwrap().unwrap();
         assert_eq!(before.version, after.version);
         assert_eq!(before.source_memory_ids, after.source_memory_ids);
+
+        // Historical references have no active edge. Only a currently
+        // readable ordinary memory is a valid navigation target.
+        db.upsert_documents_without_embeddings(vec![wenlan_types::RawDocument {
+            source: "memory".into(),
+            source_id: "detached".into(),
+            space: Some("Project".into()),
+            content: "Former source text.".into(),
+            ..Default::default()
+        }])
+        .await
+        .unwrap();
+        let citations: Vec<_> = ["detached", "mem-page-floor-b", "original", "forgotten"]
+            .iter()
+            .enumerate()
+            .map(|(n, locator)| {
+                json!({
+                    "occurrence": n + 1, "marker": n + 1, "source_kind": "memory",
+                    "locator": locator, "historical": true, "status": "unevaluated", "score": 0.0
+                })
+            })
+            .collect();
+        db.set_page_citations(&id, Some(&json!(citations).to_string()))
+            .await
+            .unwrap();
+        for global in [true, false] {
+            let mut req = Request::builder().uri(format!("/api/pages/{id}"));
+            if !global {
+                req = req.header("X-Origin-Space", "Project");
+            }
+            let response = app
+                .clone()
+                .oneshot(req.body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            let bytes = axum::body::to_bytes(response.into_body(), 1_048_576)
+                .await
+                .unwrap();
+            let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            let expected = if global {
+                json!(["detached", "mem-page-floor-b"])
+            } else {
+                json!(["detached"])
+            };
+            assert_eq!(value["page"]["detached_memory_ids"], expected);
+            assert!(!value.to_string().contains("Former source text."));
+        }
     }
 
     #[tokio::test]

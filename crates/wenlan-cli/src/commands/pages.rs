@@ -489,7 +489,9 @@ async fn print_page(
     if client.is_space_scoped() {
         // Match the scoped MCP view. Do not print another Space's locators.
         sources.retain(|row| row.memory.is_some());
-        read.page.page.retain_readable_source_refs(&sources);
+        read.page
+            .page
+            .retain_readable_source_refs(&sources, &read.page.detached_memory_ids);
     }
     if quiet {
         return Ok(());

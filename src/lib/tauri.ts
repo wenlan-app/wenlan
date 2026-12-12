@@ -3787,6 +3787,8 @@ export interface Page {
    */
   refresh_blocked_reason?: string | null;
   selection_impacts?: { reason: "selection_removed" | "disconnected" | "unknown"; titles: string[]; unavailable: boolean }[];
+  /** Readable historical memories on a detail read. Never page inputs. */
+  detached_memory_ids?: string[];
   user_edited?: boolean;
   /** Who wrote the page's last version (`page_history.edited_by`), such as
    *  `shared_person:<member>` for another member of a shared Space. */

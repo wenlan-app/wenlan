@@ -259,6 +259,44 @@ impl MemoryDB {
         Ok(items)
     }
 
+    /// A detached marker has no active edge. Only let a reader navigate to
+    /// an ordinary memory still visible in their scope. Indexed references
+    /// use their own lifecycle-aware resolver.
+    pub async fn detached_memory_ids(
+        &self,
+        page: &wenlan_types::Page,
+        scope: &ReadScope,
+    ) -> Result<Vec<String>, WenlanError> {
+        let mut detached: std::collections::BTreeSet<_> = page
+            .citations
+            .iter()
+            .filter(|c| c.historical && c.source_kind == "memory")
+            .map(|c| c.locator.as_str())
+            .collect();
+        if detached.is_empty() {
+            return Ok(Vec::new());
+        }
+        for edge in self.get_page_sources_scoped(&page.id, scope).await? {
+            detached.remove(edge.memory_source_id.as_str());
+        }
+        let conn = self.conn.lock().await;
+        let mut readable = Vec::new();
+        for id in detached {
+            match read_on(&conn, id, scope).await {
+                Ok(Some(source))
+                    if source.snapshot.source == "memory"
+                        && source.source_kind == "memory"
+                        && source.snapshot.source_id == id =>
+                {
+                    readable.push(id.to_owned());
+                }
+                Ok(_) | Err(WenlanError::Validation(_)) => {}
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(readable)
+    }
+
     /// Preserve every original edge in order. A correction can lead a reader
     /// to the newer memory, but it cannot retroactively support the page.
     pub async fn enrich_page_sources(

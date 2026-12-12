@@ -879,7 +879,8 @@ export default function PageDetail({
     // A retained citation may still resolve to an ordinary memory in the
     // reader’s library. Only use the historical file resolver for files or
     // unresolved references. Opening a memory does not recheck the claim.
-    if (citation?.historical && (!memory || indexedFile)) {
+    const detachedMemory = citation?.source_kind === "memory" && page?.detached_memory_ids?.includes(sourceId);
+    if (citation?.historical && ((!memory && !detachedMemory) || indexedFile)) {
       if (!page?.space) { toast.error(t("sourceLifecycle.referenceUnavailable")); return; }
       void resolveSourceReference(page.space, citation.locator).then(reference => {
         if (requestId !== historicalSourceRequest.current) return;
