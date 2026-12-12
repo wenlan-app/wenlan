@@ -2488,6 +2488,7 @@ fn unreasoned_unshared_skill_names_in(setup: &Setup) -> Result<(Vec<String>, BTr
     let enrolled = setup.enrolled_target_ids()?;
     // A skill the person kept for one tool from its card stays there.
     let kept_for = rulesync_registry::kept_for_tools_only(&setup.data)?;
+    let ignored = rulesync_registry::ignored_skill_folders(&setup.data)?;
     let names = if enrolled.len() < 2 {
         Vec::new()
     } else {
@@ -2500,19 +2501,20 @@ fn unreasoned_unshared_skill_names_in(setup: &Setup) -> Result<(Vec<String>, BTr
         by_name
             .into_iter()
             .filter(|(name, entries)| {
-                // A one-tool skill, or one in the shared skills folder that
-                // the Skills list shows for every tool: the sync promises to
-                // copy both to the tools that still lack them.
+                // A held skill reaches enrolled tools added later unless the
+                // person chose to keep it in its current tools. A tool whose
+                // folder of that name is on the skip list is left out, not lacking.
                 let lacking = enrolled.iter().any(|target| {
                     !entries
                         .iter()
                         .any(|skill| skill.locations.contains_key(*target))
+                        && !personal_target(target).is_some_and(|spec| {
+                            spec.skill_roots().any(|root| {
+                                ignored.contains(&std::path::Path::new(root).join(name))
+                            })
+                        })
                 });
-                let one_tool = entries
-                    .iter()
-                    .any(|skill| skill.targets.len() == 1 && !skill.shared)
-                    && (entries.len() == 1 || lacking);
-                (one_tool || entries.iter().any(|skill| skill.shared) && lacking)
+                lacking
                     && !manifest.skill_keep_only.contains(*name)
                     && !kept_for.contains_key(*name)
                     && !manifest.skill_share_reasons.contains_key(*name)
