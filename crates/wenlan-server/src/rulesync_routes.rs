@@ -1156,11 +1156,13 @@ fn recorded_delivery(
     delivery: &Delivery,
 ) -> (Option<i64>, Option<&'static str>) {
     match home.read(path, true) {
-        Ok(actual) if actual == delivery.delivered => (Some(delivery.at), None),
+        Ok(actual) if delivery.delivered.matches_live(&actual) => (Some(delivery.at), None),
         Ok(Snapshot::Symlink { .. }) => (None, Some("symlink_requires_adoption")),
         Ok(Snapshot::Directory { .. }) => (None, Some("not_a_file")),
         Ok(Snapshot::Absent) => (None, Some("managed_file_missing")),
-        Ok(Snapshot::File { .. }) => (None, Some("local_edit_pending")),
+        Ok(Snapshot::File { .. } | Snapshot::SettingsDigest { .. }) => {
+            (None, Some("local_edit_pending"))
+        }
         Err(error) if error.kind() == std::io::ErrorKind::FileTooLarge => {
             (None, Some("file_too_large"))
         }
@@ -2079,7 +2081,7 @@ impl Setup {
                 }
                 Kind::Settings => {
                     let current = root.read(path, false)?;
-                    if current != delivery.delivered {
+                    if !delivery.delivered.matches_live(&current) {
                         affected.insert(target.tool);
                         why.entry(target.tool).or_insert(Code::SettingsChanged);
                         status.in_sync = false;
@@ -3549,6 +3551,9 @@ impl SkillReviewDelivery {
                         directory: true,
                     }),
                     Snapshot::Absent => None,
+                    Snapshot::SettingsDigest { .. } => {
+                        unreachable!("skill approval has no settings")
+                    }
                     Snapshot::Symlink { .. } => unreachable!("skill approval cannot change links"),
                 };
                 let previous = delivery.plan.moves.get(&op.path);
@@ -4808,6 +4813,12 @@ impl Setup {
         op: &Pending,
         linked: &BTreeMap<PathBuf, bool>,
     ) -> Result<bool> {
+        // Two missing comparisons must not look like a no-op. Leave the
+        // journal and the stage intact until the write can be confirmed.
+        ensure!(
+            op.seen.can_confirm() && op.desired.can_confirm(),
+            "Cannot confirm the interrupted settings write. Compare the file with the retained backup before retrying."
+        );
         if let Some(&restored) = op
             .path
             .ancestors()
@@ -4839,7 +4850,7 @@ impl Setup {
         if op.seen == op.desired && !manifest.stages.contains_key(&op.path) {
             // This operation could not have displaced anything. A newer
             // user edit supersedes the unfinished receipt.
-            return Ok(read_path().is_ok_and(|actual| op.seen == actual));
+            return Ok(read_path().is_ok_and(|actual| op.seen.matches_live(&actual)));
         }
         if let Some(stage) = manifest.stages.get(&op.path) {
             let actual = read_planned_path(
@@ -4859,10 +4870,10 @@ impl Setup {
         // Recovery may have put the file back at the vacant name.
         let actual = read_path()?;
         ensure!(
-            op.desired == actual || op.seen == actual,
+            op.desired.matches_live(&actual) || op.seen.matches_live(&actual),
             "changed during an interrupted write. Save your edit and compare it with the retained backup before retrying"
         );
-        Ok(op.desired == actual)
+        Ok(op.desired.matches_live(&actual))
     }
 
     fn apply_batch(
@@ -5505,7 +5516,7 @@ impl Setup {
                     manifest.delivered.remove(&path);
                     continue;
                 }
-                Ok(current) if restore_rule || *expected == current => current,
+                Ok(current) if restore_rule || expected.matches_live(&current) => current,
                 Err(error) => {
                     block_path(
                         result,
@@ -6361,7 +6372,7 @@ impl Setup {
     fn has_settings_receipt_mismatch(root: &FileRoot, manifest: &Manifest) -> Result<bool> {
         for (path, delivery) in manifest.active_deliveries() {
             if matches!(delivery.kind, Kind::Settings)
-                && root.read(path, false)? != delivery.delivered
+                && !delivery.delivered.matches_live(&root.read(path, false)?)
             {
                 return Ok(true);
             }
@@ -19302,7 +19313,7 @@ mod tests {
                 .setup
                 .apply_settings(
                     &root,
-                    "first-source".into(),
+                    Some("first-source".into()),
                     vec![(config.into(), seen, desired.clone())],
                 )
                 .unwrap();

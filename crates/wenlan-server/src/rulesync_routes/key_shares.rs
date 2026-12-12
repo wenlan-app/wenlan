@@ -996,7 +996,7 @@ impl Setup {
             next = keys_only;
         }
         Ok(KeyFileText::Write {
-            live,
+            live: Box::new(live),
             next,
             safe_restored,
         })
@@ -1047,7 +1047,7 @@ impl Setup {
                     live,
                     next,
                     safe_restored,
-                } => (live, next, safe_restored),
+                } => (*live, next, safe_restored),
             };
         let original = manifest.backup.get(&path).cloned();
         let desired =
@@ -1102,7 +1102,7 @@ enum KeyFileText {
     Blocked,
     Removed,
     Write {
-        live: LiveFile,
+        live: Box<LiveFile>,
         next: Vec<u8>,
         safe_restored: bool,
     },

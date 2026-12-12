@@ -2376,7 +2376,7 @@ pub fn describe_change(path: &str, before: &str, after: &str) -> (usize, usize, 
     let Ok(changes) = line_changes(before, after) else {
         return (0, 0, "Too many changed lines for a safe preview.\n".into());
     };
-    describe_line_changes(path, changes)
+    describe_line_changes(path, changes, before, after)
 }
 
 /// A command or subagent is approved as one file. Show a whole-file
@@ -2402,14 +2402,23 @@ pub fn describe_personal_file_change(path: &str, before: &str, after: &str) -> S
             added: after.split_inclusive('\n').map(str::to_owned).collect(),
         }]
     });
-    describe_line_changes(path, changes).2
+    describe_line_changes(path, changes, before, after).2
 }
 
-fn describe_line_changes(path: &str, changes: Vec<LineChange>) -> (usize, usize, String) {
+fn describe_line_changes(
+    path: &str,
+    changes: Vec<LineChange>,
+    before: &str,
+    after: &str,
+) -> (usize, usize, String) {
     if changes.is_empty() {
         return (0, 0, String::new());
     }
     let mut diff = format!("--- {path}\n+++ {path}\n");
+    // Scan each whole side so a changed line inside a private key stays hidden
+    // even when the block delimiters are outside the hunk.
+    let old_keys = credentials::credential_line_numbers(before);
+    let new_keys = credentials::credential_line_numbers(after);
     let (mut added, mut removed) = (0, 0);
     for change in changes {
         let old_line = change.start + usize::from(!change.removed.is_empty());
@@ -2419,12 +2428,25 @@ fn describe_line_changes(path: &str, changes: Vec<LineChange>) -> (usize, usize,
             change.removed.len(),
             change.added.len()
         ));
+        let new_start = change.start + added - removed;
         removed += change.removed.len();
         added += change.added.len();
-        for (prefix, lines) in [('-', change.removed), ('+', change.added)] {
-            for line in lines {
+        for (prefix, lines, start, keys) in [
+            ('-', change.removed, change.start, &old_keys),
+            ('+', change.added, new_start, &new_keys),
+        ] {
+            for (offset, line) in lines.into_iter().enumerate() {
                 diff.push(prefix);
-                diff.push_str(&line);
+                if keys.binary_search(&(start + offset + 1)).is_ok()
+                    || crate::rulesync_settings::personal::url_has_key(&line)
+                {
+                    diff.push_str("[redacted]");
+                    if line.ends_with('\n') {
+                        diff.push('\n');
+                    }
+                } else {
+                    diff.push_str(&line);
+                }
                 if !line.ends_with('\n') {
                     diff.push_str("\n\\ No newline at end of file\n");
                 }
