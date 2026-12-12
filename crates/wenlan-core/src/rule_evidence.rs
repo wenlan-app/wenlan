@@ -144,6 +144,31 @@ pub async fn skill_line_evidence(
     line_evidence_with(db, reads, &line.source_page_id, &line.source_quote).await
 }
 
+/// Whether an AI wrote a sentence a rule line of a page quotes. A line the
+/// person wrote, saved or edited, or a confirmed preference, never is.
+pub async fn skill_line_ai_wrote(
+    db: &MemoryDB,
+    reads: &mut SentenceReads,
+    line: &SkillLine,
+) -> Result<bool, WenlanError> {
+    if line.hand_written
+        || line.saved_from.is_some()
+        || line.person_edited
+        || line.id.starts_with("preference:")
+    {
+        return Ok(false);
+    }
+    let sentences = reads.of(db, &line.source_page_id).await?;
+    let texts: Vec<&str> = sentences
+        .sentences
+        .iter()
+        .map(|sentence| sentence.text.as_str())
+        .collect();
+    Ok(sentences_quoted(&line.source_quote, &texts)
+        .into_iter()
+        .any(|index| sentences.sentences[index].author == SentenceAuthor::Ai))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

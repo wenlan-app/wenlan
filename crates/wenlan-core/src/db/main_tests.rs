@@ -60648,6 +60648,22 @@ async fn held_point_excludes_its_episode_from_search() {
 }
 
 #[tokio::test]
+async fn person_preferences_skip_a_confirmed_preference_an_ai_wrote() {
+    let (db, _dir) = test_db().await;
+    let mut ai = make_memory_doc("ai_pref", "Use AI words", "preference", "", "claude-code");
+    let mut person = make_memory_doc("person_pref", "Use my words", "preference", "", "");
+    ai.space = None;
+    person.space = None;
+    person.source_agent = None;
+    db.upsert_documents(vec![ai, person]).await.unwrap();
+    db.set_stability("ai_pref", "confirmed").await.unwrap();
+    db.set_stability("person_pref", "confirmed").await.unwrap();
+    let preferences = db.person_preferences(10).await.unwrap();
+    assert!(!preferences.iter().any(|(id, _)| id == "ai_pref"));
+    assert!(preferences.iter().any(|(id, _)| id == "person_pref"));
+}
+
+#[tokio::test]
 async fn a_held_point_is_not_given_to_page_writing_or_to_rule_files() {
     let (db, _dir) = test_db().await;
     let mut pref = make_memory_doc(
@@ -60658,6 +60674,7 @@ async fn a_held_point_is_not_given_to_page_writing_or_to_rule_files() {
         "person",
     );
     pref.space = None;
+    pref.source_agent = None;
     db.upsert_documents(vec![
         make_memory_doc(
             "held_fact",

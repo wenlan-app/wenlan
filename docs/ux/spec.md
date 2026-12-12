@@ -1369,7 +1369,7 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   tools" in the same order. A preference that says the same as a page rule
   is kept once, and each one records the memory it came from. Wenlan makes
   the move itself (UX-SKILL-52) and the move never changes or deletes a
-  memory. Rules for one Space stay on their pages. After the move, shared
+  memory. A preference counts only when the person confirmed it and it carries their own words; confirming one an AI wrote proposes a rule they accept instead. Rules for one Space stay on their pages. After the move, shared
   rules are the one place tools follow: each line reaches each tool once,
   and Wenlan no longer adds the preference section on top. A memory can
   still hold the same preference without changing what tools get; the
@@ -4181,7 +4181,7 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   `RulesAppliedLine.test.tsx`, and `RulesPageOwnerShape.test.tsx` (not sent mark,
   Spaces refresh).
   原文：2026-12-09 05:29Z，採用證據門檻加還原，取代「先問再收」。此段英文字句待 Qi-Xuan 確認。
-- **UX-SKILL-52** `planned` Once per library, Wenlan moves the rules of the
+- **UX-SKILL-52** `shipped` Once per library, Wenlan moves the rules of the
   person's pages into shared rules by the evidence bar of UX-SKILL-51, with no
   preview and no ask, while the page rules are still unanswered. It runs even
   while an older move plan or its 24-hour offer is held; the offer is dropped.
@@ -4191,13 +4191,12 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   them, and one Undo puts them
   all back. A Space the person accepted one at a time, with no library yes,
   gets the library yes recorded with the cleanup, and the old lines are judged
-  once, not exempt for having been there. Lines for one Space only are not
-  yet held back by this bar (pending, PR 2b); they keep their own pages. The
-  rule is partly done (the move and the bar), so it stays `planned` until that
-  part ships.
+  once, not exempt for having been there. Space lines that fail the bar stay
+  on their pages and stop reaching tools.
   Tests `nineteen_accepted_spaces_without_library_yes_get_one_cleanup_and_record_the_yes`,
   `cleanup_runs_while_a_move_plan_is_held_and_drops_the_24h_offer` and
-  `ux_skill_52_what_is_taken_out_is_one_change_with_one_undo`.
+  `ux_skill_52_what_is_taken_out_is_one_change_with_one_undo`, and
+  `ux_skill_52_a_space_line_an_ai_wrote_stays_out_of_its_space_rules`.
   原文：2026-12-09 05:29Z，同 UX-SKILL-51。此段英文字句待 Qi-Xuan 確認。
 
 - **UX-SKILL-53** `shipped` One skill that several tools each keep as their

@@ -1134,6 +1134,25 @@ async fn read_rules_for_space(
             }
         }
     }
+    // A Space line an AI wrote stays on its page and out of every tool
+    // (UX-SKILL-51): judged here, the one reader tools and rule files use.
+    // A line the person wrote, saved or edited passes as theirs. A failed
+    // read leaves delivery as it was.
+    let mut kept = Vec::with_capacity(response.lines.len());
+    let mut reads = wenlan_core::rule_evidence::SentenceReads::default();
+    for line in response.lines {
+        if !line.general
+            && !line.source_page_id.is_empty()
+            && matches!(
+                wenlan_core::rule_evidence::skill_line_ai_wrote(db, &mut reads, &line).await,
+                Ok(true)
+            )
+        {
+            continue;
+        }
+        kept.push(line);
+    }
+    response.lines = kept;
     Ok(response)
 }
 

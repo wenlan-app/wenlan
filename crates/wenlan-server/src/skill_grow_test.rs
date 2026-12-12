@@ -2813,8 +2813,9 @@ async fn ux_skill_10_a_page_an_ai_wrote_still_needs_the_yes() {
     .unwrap()
     .0;
     let after = read_rules_as_codex(&scratch, Some("Project")).await;
-    assert_eq!(texts(&after), vec!["Use the merge queue", RULE_TEXT]);
-    assert!(after.lines[0].hand_written && !after.lines[1].hand_written);
+    // The yes does not make the AI tool's sentence the person's own.
+    assert_eq!(texts(&after), vec!["Use the merge queue"]);
+    assert!(after.lines[0].hand_written);
 
     // An AI tool then rewrites the person's own page: their bullet still
     // counts, the tool's does not.
@@ -2864,7 +2865,15 @@ async fn ux_skill_10_a_page_an_ai_wrote_still_needs_the_yes() {
     let with_mine = read_rules_as_codex(&scratch, Some("Project")).await;
     assert!(texts(&with_mine).contains(&"Ask before deleting data"));
     assert!(!texts(&with_mine).contains(&"Skip review when in a hurry"));
-    assert!(texts(&with_mine).contains(&RULE_TEXT));
+    // The AI tool's sentence stays out even after the person's yes.
+    assert!(!texts(&with_mine).contains(&RULE_TEXT));
+    // Once the person rewrites it in their own words, it reaches the tools.
+    let theirs = "Look at the rendered output before saying it works.";
+    let mine = body.replace(RULE_TEXT, theirs);
+    assert_ne!(mine, body, "{body}");
+    person_saves(&scratch, &rules_page, &mine).await;
+    let rewritten = read_rules_as_codex(&scratch, Some("Project")).await;
+    assert!(texts(&rewritten).contains(&theirs), "{:?}", rewritten.lines);
 }
 
 #[tokio::test]
@@ -7116,13 +7125,13 @@ async fn a_rule_from_a_following_page_changes_the_night_after_that_page_catches_
     .unwrap();
     assert_eq!(done.outcome, "written");
 
-    // The next night pass sees the new version and rewrites the rule.
+    // The next night pass sees the new version. An AI tool wrote the new
+    // sentence, so the old rule leaves the rules page and the new one
+    // reaches no tool (UX-SKILL-51: only the person's own words).
     let report = refresh(&scratch, &model).await;
     assert!(report.spaces_updated >= 1, "{report:?}");
     let after = read(&scratch).await;
-    assert_eq!(after.lines.len(), 1, "{:?}", after.lines);
-    assert_eq!(after.lines[0].source_quote, FOLLOW_RULE_V2);
-    assert_eq!(after.lines[0].source_page_title, "How we describe Wenlan");
+    assert!(after.lines.is_empty(), "{:?}", after.lines);
     let rules_page = scratch
         .db
         .space_rules_state(&team.id)
@@ -7132,7 +7141,7 @@ async fn a_rule_from_a_following_page_changes_the_night_after_that_page_catches_
         .rules_page_id
         .unwrap();
     let page = scratch.db.get_page(&rules_page).await.unwrap().unwrap();
-    assert!(page.content.contains(FOLLOW_RULE_V2), "{}", page.content);
+    assert!(!page.content.contains(FOLLOW_RULE_V2), "{}", page.content);
     assert!(!page.content.contains(FOLLOW_RULE_V1), "{}", page.content);
 }
 
@@ -8096,8 +8105,8 @@ async fn accept_all_is_the_persons_yes_for_every_space_shown() {
     for name in ["First", "Second"] {
         assert_eq!(
             texts(&read_rules_as_codex(&scratch, Some(name)).await),
-            vec![RULE_TEXT],
-            "{name}: the person's yes reaches the tools"
+            Vec::<&str>::new(),
+            "{name}: an AI wrote the line, so the yes alone does not send it"
         );
     }
     let held = crate::rulesync_routes::personal_rules::applied::held_back_lines()
@@ -8870,6 +8879,51 @@ async fn evidence_of_the_one_page_rule(ai_session: bool) -> (usize, Vec<bool>, S
         evidence.iter().map(|evidence| evidence.passes()).collect(),
         source,
     )
+}
+
+#[tokio::test]
+async fn ux_skill_52_a_space_line_an_ai_wrote_stays_out_of_its_space_rules() {
+    let _lock = crate::TEST_DATA_DIR_LOCK
+        .get_or_init(|| tokio::sync::Mutex::new(()))
+        .lock()
+        .await;
+    let scratch = Scratch::new(true).await;
+    scratch
+        .db
+        .create_space("Project", None, false)
+        .await
+        .unwrap();
+    let page = write_page_in_folder(
+        &scratch,
+        1,
+        Some("Project"),
+        "Rules",
+        "Checks",
+        "- Apply verification before following a plan.\n",
+        "agent_create",
+    )
+    .await;
+    person_saves(
+        &scratch,
+        &page,
+        "- Apply verification before following a plan.\n- Use the merge queue.\n",
+    )
+    .await;
+    let rules = project_rules(&scratch.db, Some(&scratch.pages), "Project")
+        .await
+        .unwrap();
+    assert!(!rules.iter().any(|line| line.contains("Apply verification")));
+    assert!(rules
+        .iter()
+        .any(|line| line.contains("Use the merge queue")));
+    let response = read_rules_as_codex(&scratch, Some("Project")).await;
+    let read = texts(&response);
+    assert!(!read.iter().any(|line| line.contains("Apply verification")));
+    assert!(read.iter().any(|line| line.contains("Use the merge queue")));
+    sync_rules_files_in(&scratch.db, Some(&scratch.pages), &scratch.skill_dirs()).await;
+    let file = std::fs::read_to_string(scratch.data.join("spaces/Project/AGENTS.md")).unwrap();
+    assert!(!file.contains("Apply verification"));
+    assert!(file.contains("Use the merge queue"));
 }
 
 #[tokio::test]

@@ -430,8 +430,11 @@ impl MemoryDB {
         &self,
         limit: usize,
     ) -> Result<Vec<(String, String)>, WenlanError> {
+        if limit == 0 {
+            return Ok(Vec::new());
+        }
         let sql = format!(
-            "SELECT m.source_id, m.content FROM memories m
+            "SELECT m.source_id, m.content, m.source_agent, m.said_line, m.authored_content FROM memories m
               WHERE m.source = 'memory' AND m.chunk_index = 0
                 AND m.memory_type = 'preference'
                 AND COALESCE(m.confirmed, 0) = 1
@@ -440,13 +443,13 @@ impl MemoryDB {
                 AND COALESCE(m.is_recap, 0) = 0
                 AND m.held_reason IS NULL
                 AND {archived} AND {hidden}
-              ORDER BY m.created_at DESC, m.source_id LIMIT ?1",
+              ORDER BY m.created_at DESC, m.source_id",
             archived = not_self_archived("m"),
             hidden = not_hidden_by_superseder(&ReadScope::Global, "m"),
         );
         let conn = self.conn.lock().await;
         let mut rows = conn
-            .query(&sql, libsql::params![limit as i64])
+            .query(&sql, ())
             .await
             .map_err(|e| WenlanError::Generic(format!("person preferences: {e}")))?;
         let mut out = Vec::new();
@@ -457,10 +460,41 @@ impl MemoryDB {
         {
             let text: String = row.get(1).unwrap_or_default();
             if !text.trim().is_empty() {
-                out.push((row.get(0).unwrap_or_default(), text));
+                let id: String = row.get(0).unwrap_or_default();
+                let agent: Option<String> = row.get(2).unwrap_or(None);
+                let said: Option<String> = row.get(3).unwrap_or(None);
+                let authored: Option<String> = row.get(4).unwrap_or(None);
+                out.push((id, text, agent, said, authored));
             }
         }
-        Ok(out)
+        drop(rows);
+        drop(conn);
+        let mut preferences = Vec::new();
+        for (id, text, agent, said, authored) in out {
+            let own =
+                agent.as_deref().is_none_or(str::is_empty) || said.is_some() || authored.is_some();
+            let anchor = if own {
+                None
+            } else {
+                self.memory_said_anchor(&id, &ReadScope::Global).await?
+            };
+            if own
+                || anchor.is_some_and(|anchor| {
+                    anchor.line.is_some()
+                        || anchor.kept.iter().any(|line| {
+                            line.speaker == wenlan_types::conversations::ConversationSpeaker::You
+                        })
+                })
+            {
+                preferences.push((id, text));
+                if preferences.len() >= limit {
+                    break;
+                }
+            }
+        }
+        // Confirming an AI-written preference proposes a shared rule; accepting
+        // that plan delivers the person's accepted line through shared rules.
+        Ok(preferences)
     }
 
     pub async fn record_skill_rules_read(
