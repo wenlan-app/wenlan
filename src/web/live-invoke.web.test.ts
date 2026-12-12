@@ -296,6 +296,25 @@ describe("person key (UX-SKILL-13)", () => {
     for (const [, init] of calls) expect(init.headers).toMatchObject({ "x-wenlan-caller": "person" });
   });
 
+  it("UX-RULE-SHARE-8: lock and unlock go out as the person with the lock they saw, naming a team elsewhere only when there is one", async () => {
+    const { liveInvoke } = await import("./live-invoke");
+    vi.stubGlobal("__WENLAN_WEB__", true);
+    const fetch = vi.fn(async () => new Response("{}"));
+    vi.stubGlobal("fetch", fetch);
+    await liveInvoke("team_rules_lock", { space: "everyone", heading: "Never push to main", reason: "safety", head: "h1", team: null, undo: "" });
+    await liveInvoke("team_rules_lock", { space: "Roadmap", heading: "Keys", reason: "permissions", head: "h2", team: "https://team.example.test", undo: "" });
+    await liveInvoke("team_rules_unlock", { space: "everyone", heading: "Never push to main", team: null, undo: "2026-12-11T09:00:00Z", copies: [] });
+    await liveInvoke("team_rules_unlock", { space: "everyone", heading: "Keys", team: null, undo: "2026-12-11T09:00:00Z", copies: ["2026-12-11T09:00:00Z", "2026-12-12T09:00:00Z"] });
+    const calls = fetch.mock.calls as unknown as [string, RequestInit][];
+    expect(calls.map(([url, init]) => [url, init.method, init.body ? JSON.parse(String(init.body)) : undefined])).toEqual([
+      ["/api/team/rules/locks", "POST", { space: "everyone", heading: "Never push to main", reason: "safety", head: "h1", undo: "" }],
+      ["/api/team/rules/locks", "POST", { space: "Roadmap", heading: "Keys", reason: "permissions", head: "h2", team: "https://team.example.test", undo: "" }],
+      ["/api/team/rules/unlock", "POST", { space: "everyone", heading: "Never push to main", undo: "2026-12-11T09:00:00Z" }],
+      ["/api/team/rules/unlock", "POST", { space: "everyone", heading: "Keys", undo: "2026-12-11T09:00:00Z", copies: ["2026-12-11T09:00:00Z", "2026-12-12T09:00:00Z"] }],
+    ]);
+    for (const [, init] of calls) expect(init.headers).toMatchObject({ "x-wenlan-caller": "person" });
+  });
+
   it("UX-SKILL-SHARE-3: the owner's skill share, stop and list go out as the person", async () => {
     const { liveInvoke } = await import("./live-invoke");
     vi.stubGlobal("__WENLAN_WEB__", true);

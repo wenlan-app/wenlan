@@ -80,6 +80,14 @@ pub enum LockRefusal {
     Stale,
     /// The locks file is damaged or cannot be read.
     LocksUnreadable,
+    /// Markdown and the rule groups split the page differently, so a lock
+    /// there would not reach members.
+    PageUnclear,
+    /// The lock is not as the person saw it: someone else changed it since.
+    ChangedSince,
+    /// The locks file holds more than one lock for the heading; only the
+    /// person on the team host takes them off, all at once.
+    LockedTwice,
 }
 
 impl LockRefusal {
@@ -95,6 +103,9 @@ impl LockRefusal {
             Self::Repeated => "repeated",
             Self::Stale => "stale",
             Self::LocksUnreadable => "locks_unreadable",
+            Self::PageUnclear => "page_unclear",
+            Self::ChangedSince => "changed_since",
+            Self::LockedTwice => "locked_twice",
         }
     }
 
@@ -110,6 +121,9 @@ impl LockRefusal {
             Self::Repeated,
             Self::Stale,
             Self::LocksUnreadable,
+            Self::PageUnclear,
+            Self::ChangedSince,
+            Self::LockedTwice,
         ]
         .into_iter()
         .find(|refusal| refusal.sentence() == sentence)
@@ -127,6 +141,9 @@ impl LockRefusal {
             Self::Repeated => team_lock::REPEATED,
             Self::Stale => team_lock::STALE,
             Self::LocksUnreadable => team_lock::LOCKS_UNREADABLE,
+            Self::PageUnclear => team_lock::PAGE_UNCLEAR,
+            Self::ChangedSince => team_lock::CHANGED_SINCE,
+            Self::LockedTwice => team_lock::LOCKED_TWICE,
         }
     }
 }
@@ -346,6 +363,8 @@ pub fn host_lock(
         &request.space,
         &request.heading,
         Some((request.reason, &request.head)),
+        &request.undo,
+        &[],
     )
 }
 
@@ -361,6 +380,8 @@ pub fn host_unlock(
         &request.space,
         &request.heading,
         None,
+        &request.undo,
+        &request.copies,
     )
 }
 
@@ -379,6 +400,8 @@ pub fn member_lock(
         &request.space,
         &request.heading,
         Some((request.reason, &request.head)),
+        &request.undo,
+        &[],
     )
 }
 
@@ -395,6 +418,8 @@ pub fn member_unlock(
         &request.space,
         &request.heading,
         None,
+        &request.undo,
+        &[],
     )
 }
 
@@ -442,6 +467,8 @@ fn change(
     space: &str,
     heading: &str,
     lock: Option<(TeamLockReason, &str)>,
+    expected: &str,
+    seen_copies: &[String],
 ) -> Result<TeamRuleLockAnswer, LockError> {
     // An unlock checks the heading's shape only: a lock taken before a
     // stricter key-like check must still come off.
@@ -470,6 +497,10 @@ fn change(
             1 => {}
             _ => return Err(LockError::Refused(LockRefusal::Repeated)),
         }
+        // Members drop every lock on a page that does not split cleanly.
+        if !super::splits_like_markdown(&head.page.body) {
+            return Err(LockError::Refused(LockRefusal::PageUnclear));
+        }
     }
     let path = &hosted.locks;
     let _file = lock_the_file(path)?;
@@ -477,40 +508,88 @@ fn change(
     let page = page_key(&hosted).to_string();
     let same = |stored: &Stored| stored.page == page && stored.heading == heading;
     // A file that holds the same lock twice (a hand edit, a copy put back)
-    // is put right by the next change: every copy goes.
-    let copies = locks.iter().filter(|stored| same(stored)).count();
-    let at = (copies == 1).then(|| locks.iter().position(same)).flatten();
-    let answer =
-        |locked: bool, reason: Option<TeamLockReason>, unchanged: bool| TeamRuleLockAnswer {
+    // is changed only by the person on the team host, who saw every copy:
+    // all of them go, and only while they are still the ones seen.
+    let mut copies: Vec<&str> = locks
+        .iter()
+        .filter(|stored| same(stored))
+        .map(|stored| stored.at.as_str())
+        .collect();
+    let mut seen: Vec<&str> = seen_copies.iter().map(String::as_str).collect();
+    copies.sort_unstable();
+    seen.sort_unstable();
+    // The copies the person saw are the ones there now, also when only one
+    // is left.
+    if !seen.is_empty() && copies.len() < 2 && seen != copies {
+        return Err(LockError::Refused(LockRefusal::ChangedSince));
+    }
+    if copies.len() > 1 {
+        if lock.is_some() || !matches!(actor, Actor::Host) || seen.is_empty() {
+            return Err(LockError::Refused(LockRefusal::LockedTwice));
+        }
+        if seen != copies {
+            return Err(LockError::Refused(LockRefusal::ChangedSince));
+        }
+        let was = locks.iter().find(|stored| same(stored)).map(|s| s.reason);
+        locks.retain(|stored| !same(stored));
+        write_locks(path, &locks)?;
+        return Ok(TeamRuleLockAnswer {
             space: space.to_string(),
             heading: heading.to_string(),
-            locked,
-            reason,
-            unchanged,
-            note: (locked && !unchanged).then(|| team_lock::OLDER_MEMBERS.to_string()),
+            locked: false,
+            reason: None,
+            unchanged: false,
+            note: None,
             team: None,
-        };
+            at: None,
+            was,
+        });
+    }
+    let at = locks.iter().position(same);
+    // The change goes ahead only while the lock is still as the person saw
+    // it: a first Lock never replaces a lock another admin set in between,
+    // and an Undo never undoes theirs.
+    if at.map_or("", |index| locks[index].at.as_str()) != expected {
+        return Err(LockError::Refused(LockRefusal::ChangedSince));
+    }
+    let kept_at = at.map(|index| locks[index].at.clone());
+    let was = at.map(|index| locks[index].reason);
+    let answer = |locked: bool,
+                  reason: Option<TeamLockReason>,
+                  unchanged: bool,
+                  at: Option<String>| TeamRuleLockAnswer {
+        space: space.to_string(),
+        heading: heading.to_string(),
+        locked,
+        reason,
+        unchanged,
+        note: (locked && !unchanged).then(|| team_lock::OLDER_MEMBERS.to_string()),
+        team: None,
+        at,
+        was,
+    };
     match (lock, at) {
         (Some((reason, _)), Some(index)) if locks[index].reason == reason => {
-            Ok(answer(true, Some(reason), true))
+            Ok(answer(true, Some(reason), true, kept_at))
         }
         (Some((reason, _)), _) => {
+            let set_at = now();
             locks.retain(|stored| !same(stored));
             locks.push(Stored {
                 page,
                 heading: heading.to_string(),
                 reason,
                 by: member.id,
-                at: now(),
+                at: set_at.clone(),
             });
             write_locks(path, &locks)?;
-            Ok(answer(true, Some(reason), false))
+            Ok(answer(true, Some(reason), false, Some(set_at)))
         }
-        (None, _) if copies == 0 => Ok(answer(false, None, true)),
+        (None, None) => Ok(answer(false, None, true, None)),
         (None, _) => {
             locks.retain(|stored| !same(stored));
             write_locks(path, &locks)?;
-            Ok(answer(false, None, false))
+            Ok(answer(false, None, false, None))
         }
     }
 }

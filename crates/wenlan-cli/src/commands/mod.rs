@@ -40,47 +40,23 @@ pub mod wiki_refresh;
 pub use service::service_unit_path;
 pub use service::{is_installed, restart, SERVICE_LABEL};
 
-/// Render the `Compiled pages:` section that `recall` renders.
-/// Empty or absent pages render nothing.
-pub(crate) fn format_supplemental_pages(
-    pages: Option<&[wenlan_types::memory::SearchResult]>,
-) -> String {
-    let Some(pages) = pages.filter(|pages| !pages.is_empty()) else {
-        return String::new();
-    };
-    let mut output = String::from("Compiled pages:\n");
-    for page in pages {
-        let title = if page.title.is_empty() {
-            page.content.lines().next().unwrap_or("(page)")
+pub(crate) fn format_search_titles(results: &[wenlan_types::memory::SearchResult]) -> String {
+    let mut output = String::new();
+    for result in results {
+        let title = if result.title.is_empty() {
+            &result.content
         } else {
-            &page.title
+            &result.title
         };
-        output.push_str(&format!("  - {} ({})\n", title, page.source_id));
-    }
-    output
-}
-
-/// Render the `Linked pages:` section: the pages the compiled pages link to
-/// (UX-FIND-5). Empty or absent renders nothing.
-pub(crate) fn format_linked_pages(pages: Option<&[wenlan_types::responses::LinkedPage]>) -> String {
-    let Some(pages) = pages.filter(|pages| !pages.is_empty()) else {
-        return String::new();
-    };
-    let mut output = String::from("Linked pages:\n");
-    for page in pages {
-        output.push_str(&format!(
-            "  - {} ({}), linked from {}\n",
-            page.title,
-            page.id,
-            page.linked_from.join(", ")
-        ));
+        output.push_str(title.lines().next().unwrap_or("(no title)"));
+        output.push('\n');
     }
     output
 }
 
 #[cfg(test)]
 mod tests {
-    use super::format_supplemental_pages;
+    use super::format_search_titles;
     use wenlan_types::memory::SearchResult;
 
     pub(super) fn page(title: &str, source_id: &str) -> SearchResult {
@@ -129,26 +105,19 @@ mod tests {
     }
 
     #[test]
-    fn renders_supplemental_pages_section() {
-        let pages = [page("Compiled page", "page-source-1")];
-        let output = format_supplemental_pages(Some(&pages));
-        assert!(output.starts_with("Compiled pages:\n"), "{output}");
-        assert!(output.contains("Compiled page (page-source-1)"), "{output}");
+    fn renders_only_titles() {
+        let pages = [page("Release", "mem_1"), page("Plan", "/private/plan.md")];
+        assert_eq!(format_search_titles(&pages), "Release\nPlan\n");
     }
 
     #[test]
     fn falls_back_to_first_content_line_without_title() {
         let pages = [page("", "page-source-2")];
-        let output = format_supplemental_pages(Some(&pages));
-        assert!(
-            output.contains("First page line (page-source-2)"),
-            "{output}"
-        );
+        assert_eq!(format_search_titles(&pages), "First page line\n");
     }
 
     #[test]
-    fn absent_or_empty_pages_render_nothing() {
-        assert_eq!(format_supplemental_pages(None), "");
-        assert_eq!(format_supplemental_pages(Some(&[])), "");
+    fn empty_pages_render_nothing() {
+        assert_eq!(format_search_titles(&[]), "");
     }
 }

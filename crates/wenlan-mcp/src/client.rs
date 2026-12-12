@@ -830,6 +830,7 @@ pub(crate) fn parse_api_error_reason(bytes: &[u8]) -> Option<String> {
             | "page_space_title_taken"
             | "page_space_not_movable"
             | "page_space_unknown"
+            | "unknown Space"
             | "page_space_needs_global_scope"
             | "look_refused"
             | "rule_save_refused"

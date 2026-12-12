@@ -5,6 +5,7 @@
 //! The full diagnosis (keys, models, reranker, logs) lives in `wenlan doctor`.
 
 use anyhow::Result;
+use std::process::ExitCode;
 
 use super::{service, setup};
 use crate::client::WenlanClient;
@@ -13,13 +14,11 @@ use crate::output::{print_json, ResolvedFormat};
 /// `format` is the resolved output format (Auto already collapsed in main).
 /// `quiet` suppresses success output; errors still propagate via `?` to stderr.
 /// We still hit the daemon under `quiet` to surface connection failures via exit code.
-/// The JSON branch prints the same `"status": "unreachable"` body either way,
-/// then returns the connect error so the process exits non-zero like every
-/// other command does on a connect failure.
-pub async fn run(client: &WenlanClient, format: ResolvedFormat, quiet: bool) -> Result<()> {
+/// JSON reports the error itself, so return a failing exit code without printing it again.
+pub async fn run(client: &WenlanClient, format: ResolvedFormat, quiet: bool) -> Result<ExitCode> {
     if quiet {
         let _health = client.health().await?;
-        return Ok(());
+        return Ok(ExitCode::SUCCESS);
     }
     match format {
         ResolvedFormat::Json => match client.health().await {
@@ -33,9 +32,7 @@ pub async fn run(client: &WenlanClient, format: ResolvedFormat, quiet: bool) -> 
                     "error": crate::client::recovery::display_error(&err),
                 });
                 print_json(&status)?;
-                // Print the JSON scripts parse, but still exit non-zero like
-                // every other command does on a connect failure.
-                return Err(err);
+                return Ok(ExitCode::FAILURE);
             }
         },
         ResolvedFormat::Table => {
@@ -46,5 +43,5 @@ pub async fn run(client: &WenlanClient, format: ResolvedFormat, quiet: bool) -> 
             super::init::print_folder(client).await;
         }
     }
-    Ok(())
+    Ok(ExitCode::SUCCESS)
 }

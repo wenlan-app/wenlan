@@ -121,7 +121,19 @@ fn persons_words(quote: &str) -> Result<String, ServerError> {
 /// letters are not compared: a tool that starts the person's sentence with a
 /// capital has not changed their words, and the rule is kept as submitted.
 fn quote_holds(quote: &str, rule: &str) -> bool {
-    quote.to_lowercase().contains(&rule.to_lowercase())
+    let quote = quote.to_lowercase();
+    let rule = rule.to_lowercase();
+    // The CLI quotes the argument when it contains spaces. Compare the
+    // entire argument, even when it contains sentence punctuation.
+    if let Some(args) = quote.strip_prefix("wenlan rules add ") {
+        let argument = args.strip_suffix(" --every-space").unwrap_or(args);
+        return argument == rule || argument == format!("\"{rule}\"");
+    }
+    let words = quote
+        .strip_prefix("save this as a rule: ")
+        .or_else(|| quote.strip_prefix("save rule: "))
+        .unwrap_or(&quote);
+    skill_grow::whole_sentence_matches(words, &rule)
 }
 
 fn local_only_now() -> bool {

@@ -17,7 +17,7 @@ import { setConfirmPresenter } from "../../../lib/confirmAction";
 import { SectionListPage } from "../pages/SectionListPage";
 import { HELD_SKILLS_KEY } from "./FindSkillsView";
 import { RulesReadState } from "./RulesReadState";
-import { offersTouching, RulesStoreList, teamRuleEntries } from "./RulesStoreList";
+import { offersTouching, RulesStoreList, storeRuleCount, storeRuleEntries, storeRuleTiles, teamRuleEntries } from "./RulesStoreList";
 import { RuleTabView } from "./TileTabView";
 import { setExampleWikiActive } from "../../../lib/exampleWiki/mode";
 import type { Page } from "../../../lib/tauri";
@@ -1197,6 +1197,304 @@ describe("UX-RULE-SHARE-1, UX-RULE-SHARE-2: the team owner shares a rule from it
   beforeEach(() => setConfirmPresenter(async () => true));
   afterEach(() => setConfirmPresenter());
 
+  /** The host's team page with `Shared practice`, whose lock the fixture keeps as the daemon would. */
+  const lockable = (refuse?: (command: string) => void) => {
+    let locked: { heading: string; reason: "safety" | "permissions"; by: string; at: string }[] = [];
+    let head = 1;
+    const base = hosting([]);
+    const fixture: Fixture = (command, args, clear) => {
+      if (command === "team_rules_shared") return { team: "Fixture team", scopes: [{ space: "everyone", markdown: TEAM_TEXT, head: `head-${head}`, locked }] };
+      if (command === "team_rules_lock" || command === "team_rules_unlock") refuse?.(command);
+      if (command === "team_rules_lock") {
+        locked = [{ heading: String(args?.heading), reason: args?.reason as "safety" | "permissions", by: "Sam", at: "2026-12-11T09:00:00Z" }];
+        return { space: args?.space, heading: args?.heading, locked: true, reason: args?.reason, at: "2026-12-11T09:00:00Z",
+          ...(args?.reason === "permissions" ? { note: "Older Wenlan versions receive it as an ordinary rule." } : {}) };
+      }
+      if (command === "team_rules_unlock") {
+        const was = locked[0]?.reason;
+        locked = [];
+        return { space: args?.space, heading: args?.heading, locked: false, was };
+      }
+      return base(command, args, clear);
+    };
+    return { fixture, bump: () => { head += 1; } };
+  };
+
+  it("UX-RULE-SHARE-8: the owner locks a team rule for a reason from its tab, the tile says Locked, and Undo, or Unlock once the notice is closed, takes it off", async () => {
+    mountTabs(lockable().fixture);
+    const section = await rulesTileSection();
+    await within(section).findByRole("button", { name: /^Shared practice/ });
+    const tab = await openTile(section, /^Shared practice/);
+    expect(within(tab).getByRole("button", { name: "Remove from team" })).toBeInTheDocument();
+    await userEvent.click(within(tab).getByRole("button", { name: "Lock…" }));
+    const dialog = screen.getByRole("dialog", { name: "Lock “Shared practice” for Fixture team" });
+    expect(dialog).toHaveTextContent("A locked rule stays on for every teammate and wins over their own rules.");
+    // The question shows the text the lock covers.
+    expect(within(dialog).getByRole("group", { name: "The rule to lock" })).toHaveTextContent("Review changes.");
+    // The reason is the person's choice: Lock waits for it.
+    expect(within(dialog).getByRole("button", { name: "Lock" })).toBeDisabled();
+    await userEvent.click(within(dialog).getByRole("radio", { name: "For safety" }));
+    await userEvent.click(within(dialog).getByRole("button", { name: "Lock" }));
+    await waitFor(() => expect(mock).toHaveBeenCalledWith("team_rules_lock", { space: "everyone", heading: "Shared practice", reason: "safety", head: "head-1", team: null, undo: "" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(await within(tab).findByText("Locked “Shared practice” for safety. Teammates get it at their next sync.")).toHaveAttribute("role", "status");
+    await waitFor(() => expect(tileTags(tab)).toContain("Locked · safety"));
+    expect(within(tab).getByText(/^Sam locked this rule for Fixture team on Dec 11, 2026, for safety\. It stays on for every teammate, even with the team’s rules off, and wins over their own rules\./)).toBeInTheDocument();
+    // A locked rule is not taken off the team from here: it is unlocked first.
+    expect(within(tab).queryByRole("button", { name: "Remove from team" })).toBeNull();
+    // Right after the lock, Undo is the one control that takes it off: Unlock would do the same.
+    expect(within(tab).queryByRole("button", { name: "Unlock" })).toBeNull();
+    await userEvent.click(within(tab).getByRole("button", { name: "Undo locking “Shared practice”" }));
+    // Undo names the lock it set, so the team server refuses it if someone changed the lock since.
+    await waitFor(() => expect(mock).toHaveBeenCalledWith("team_rules_unlock", { space: "everyone", heading: "Shared practice", team: null, undo: "2026-12-11T09:00:00Z", copies: [] }));
+    expect(await within(tab).findByRole("button", { name: "Lock…" })).toBeInTheDocument();
+    expect(tileTags(tab)).not.toContain("Locked · safety");
+    // Locked again for permissions, then Unlock: it says so, and its Undo locks it again as it was.
+    await userEvent.click(within(tab).getByRole("button", { name: "Lock…" }));
+    await userEvent.click(within(screen.getByRole("dialog")).getByRole("radio", { name: "For permissions" }));
+    await userEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Lock" }));
+    // The team server's note on older versions stays in what the tab says.
+    expect(await within(tab).findByText(/Teammates get it at their next sync\. Older Wenlan versions receive it as an ordinary rule\.$/)).toHaveAttribute("role", "status");
+    // With the notice closed, Unlock is back.
+    await userEvent.click(within(tab).getByRole("button", { name: "Close this message" }));
+    await userEvent.click(await within(tab).findByRole("button", { name: "Unlock" }));
+    expect(await within(tab).findByText("Unlocked “Shared practice”. It stays a team rule, and each teammate’s own rules win over it again.")).toHaveAttribute("role", "status");
+    mock.mockClear();
+    await userEvent.click(within(tab).getByRole("button", { name: "Undo unlocking “Shared practice”" }));
+    await waitFor(() => expect(mock).toHaveBeenCalledWith("team_rules_lock", { space: "everyone", heading: "Shared practice", reason: "permissions", head: "head-1", team: null, undo: "" }));
+    const list = await backToList();
+    const tile = await within(list).findByRole("button", { name: /^Shared practice/ });
+    expect(tileTags(tile)).toEqual(["Team: Fixture team", "Locked · permissions"]);
+  });
+
+  /** A short one-line rule just before another: two headings, so two tiles on a team's page. */
+  const SAFETY = "## Safety\n\nNever force push\n\n";
+  const lockOf = (heading: string, reason: "safety" | "permissions", by = "Sam") => ({ heading, reason, by, at: "2026-12-11T09:00:00Z" });
+  /** The host's team-wide page as given, with whatever locks it lists. */
+  const teamPage = (scope: { markdown: string; locked?: object[]; inactive?: object[] }): Fixture => {
+    const base = hosting([]);
+    return (command, args, clear) => {
+      if (command === "team_rules_shared") return { team: "Fixture team", scopes: [{ space: "everyone", head: "head-1", ...scope }] };
+      if (command === "team_rules_unlock") return { space: args?.space, heading: args?.heading, locked: false };
+      return base(command, args, clear);
+    };
+  };
+  const OWN_SAFETY = /^Safety(?!.*Team:)/;
+  const TEAM_SAFETY = /^Safety.*Fixture team/;
+  /** The owner's own rules with that short Safety just before Delegation. */
+  const withOwnSafety = (fixture: (command: string, args: Record<string, unknown> | undefined, clear: boolean) => unknown): Fixture => (async (command: string, args: Record<string, unknown> | undefined, clear: boolean) => {
+    const value = await fixture(command, args, clear);
+    if (command !== "rules_setup_personal_overview") return value;
+    const overview = value as { shared: string };
+    return { ...overview, shared: overview.shared.replace("## Delegation\n", `${SAFETY}## Delegation\n`) };
+  }) as unknown as Fixture;
+
+  it("UX-RULE-SHARE-8: a short one-line rule and the rule after it are two team tiles, each with its own text, Locked tag and Lock or Unlock", async () => {
+    mountTabs(teamPage({ markdown: `${SAFETY}# Ask first\n<!-- checked by Amy -->\n\n${TEAM_TEXT}\n# Also require two reviewers\n<!-- sent to every tool -->\n`, locked: [lockOf("Safety", "safety")] }));
+    let section = await rulesTileSection();
+    const safetyTile = await within(section).findByRole("button", { name: TEAM_SAFETY });
+    const practiceTile = within(section).getByRole("button", { name: /^Shared practice/ });
+    expect(tileTags(safetyTile)).toEqual(["Team: Fixture team", "Locked · safety"]);
+    expect(tileTags(practiceTile)).toEqual(["Team: Fixture team"]);
+    expect(practiceTile).not.toHaveTextContent("Never force push");
+    // The unlocked rule's tab: only its own text, its own Lock and Remove, and nothing of the lock beside it.
+    let tab = await openTile(section, /^Shared practice/);
+    expect(tab).toHaveTextContent("Review changes.");
+    expect(tab).not.toHaveTextContent("Never force push");
+    expect(tab).not.toHaveTextContent("locked this rule");
+    expect(tileTags(tab)).toEqual(["Team: Fixture team"]);
+    expect(within(tab).getByRole("button", { name: "Remove from team" })).toBeInTheDocument();
+    await userEvent.click(within(tab).getByRole("button", { name: "Lock…" }));
+    const dialog = screen.getByRole("dialog", { name: "Lock “Shared practice” for Fixture team" });
+    const text = within(dialog).getByRole("group", { name: "The rule to lock" });
+    expect(text).toHaveTextContent("Review changes.");
+    // Everything the lock covers is shown, a `#` line the tile leaves out included.
+    expect(text).toHaveTextContent("Also require two reviewers");
+    // A comment teammates receive in their tools' files is shown as its plain text.
+    expect(text).toHaveTextContent("<!-- sent to every tool -->");
+    expect(text).not.toHaveTextContent("Never force push");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    // The locked one's tab: its one line, who locked it, Unlock, and no Remove until then.
+    section = await backToList();
+    tab = await openTile(section, TEAM_SAFETY);
+    expect(tab).toHaveTextContent("Never force push");
+    // Under the lock the tab shows all the lock covers, as the question would.
+    expect(tab).toHaveTextContent("Ask first");
+    expect(tab).toHaveTextContent("<!-- checked by Amy -->");
+    expect(tab).not.toHaveTextContent("Review changes.");
+    expect(tileTags(tab)).toEqual(["Team: Fixture team", "Locked · safety"]);
+    expect(within(tab).getByText(/^Sam locked this rule for Fixture team on Dec 11, 2026, for safety\./)).toBeInTheDocument();
+    expect(within(tab).queryByRole("button", { name: "Remove from team" })).toBeNull();
+    expect(within(tab).queryByRole("button", { name: "Lock…" })).toBeNull();
+    await userEvent.click(within(tab).getByRole("button", { name: "Unlock" }));
+    await waitFor(() => expect(mock).toHaveBeenCalledWith("team_rules_unlock", { space: "everyone", heading: "Safety", team: null, undo: "2026-12-11T09:00:00Z", copies: [] }));
+  });
+
+  it("UX-RULE-SHARE-8: two neighbours locked for different reasons each say their own, and text under no heading has no lock", async () => {
+    mountTabs(teamPage({ markdown: `- Lead line.\n\n${SAFETY}${TEAM_TEXT}`, locked: [lockOf("Safety", "safety"), lockOf("Shared practice", "permissions", "Bo")] }));
+    let section = await rulesTileSection();
+    expect(tileTags(await within(section).findByRole("button", { name: TEAM_SAFETY }))).toEqual(["Team: Fixture team", "Locked · safety"]);
+    expect(tileTags(within(section).getByRole("button", { name: /^Shared practice/ }))).toEqual(["Team: Fixture team", "Locked · permissions"]);
+    let tab = await openTile(section, /^Shared practice/);
+    expect(within(tab).getByText(/^Bo locked this rule for Fixture team on Dec 11, 2026, for permissions\./)).toBeInTheDocument();
+    expect(tab).not.toHaveTextContent("for safety");
+    // The text before the first heading is its own tile, with nothing to lock or remove.
+    section = await backToList();
+    const general = within(section).getByRole("button", { name: /^General.*Fixture team/ });
+    expect(tileTags(general)).toEqual(["Team: Fixture team"]);
+    tab = await openTile(section, /^General.*Fixture team/);
+    expect(tab).toHaveTextContent("Lead line.");
+    expect(tab).not.toHaveTextContent("Never force push");
+    await waitFor(() => expect(mock.mock.calls.some(([command]) => command === "rules_setup_personal_overview")).toBe(true));
+    expect(within(tab).queryByRole("button", { name: "Lock…" })).toBeNull();
+    expect(within(tab).queryByRole("button", { name: "Unlock" })).toBeNull();
+  });
+
+  it("UX-RULE-SHARE-8: a lock that does not hold says Lock inactive with what to fix, shows no Locked tag, and can still be unlocked", async () => {
+    mountTabs(teamPage({ markdown: `${SAFETY}${TEAM_TEXT}`, inactive: [lockOf("Safety", "safety")] }));
+    let section = await rulesTileSection();
+    expect(tileTags(await within(section).findByRole("button", { name: TEAM_SAFETY }))).toEqual(["Team: Fixture team", "Lock inactive"]);
+    let tab = await openTile(section, TEAM_SAFETY);
+    expect(within(tab).getByText("Lock inactive. Teammates receive this as an ordinary rule. Fix the headings or close the open code block.")).toBeInTheDocument();
+    expect(tileTags(tab)).toEqual(["Team: Fixture team", "Lock inactive"]);
+    expect(tab).not.toHaveTextContent("locked this rule");
+    expect(within(tab).queryByRole("button", { name: "Lock…" })).toBeNull();
+    // Taking it off the team would be refused while the lock is kept: only Unlock is offered, with no Undo after.
+    await waitFor(() => expect(mock.mock.calls.some(([command]) => command === "rules_setup_personal_overview")).toBe(true));
+    expect(within(tab).queryByRole("button", { name: "Remove from team" })).toBeNull();
+    await userEvent.click(within(tab).getByRole("button", { name: "Unlock" }));
+    await waitFor(() => expect(mock).toHaveBeenCalledWith("team_rules_unlock", { space: "everyone", heading: "Safety", team: null, undo: "2026-12-11T09:00:00Z", copies: [] }));
+    expect(await within(tab).findByText(/^Unlocked “Safety”\./)).toBeInTheDocument();
+    expect(within(tab).queryByRole("button", { name: /^Undo/ })).toBeNull();
+    // Its neighbour says nothing of it.
+    section = await backToList();
+    tab = await openTile(section, /^Shared practice/);
+    expect(tab).not.toHaveTextContent("Lock inactive");
+    expect(within(tab).getByRole("button", { name: "Lock…" })).toBeInTheDocument();
+    for (const language of ["zh-Hans", "zh-Hant"]) expect(i18n.getResource(language, "translation", "rulesSetup.store.teamLock.inactive")).toMatch(/。$/);
+    // A lock whose answer never came may have gone through: the refusal does not say nothing changed.
+    expect(i18n.getResource("en", "translation", "rulesSetup.store.teamLock.refused.unreachable")).toBe("The team’s computer could not be reached. Check this rule’s lock before trying again.");
+  });
+
+  it("UX-RULE-SHARE-8: a rule the team's list of locks holds twice is unlocked on the host with every copy it showed", async () => {
+    const copies = [lockOf("Safety", "safety"), { ...lockOf("Safety", "permissions", "Bo"), at: "2026-12-12T09:00:00Z" }];
+    mountTabs(teamPage({ markdown: `${SAFETY}${TEAM_TEXT}`, locked: copies }));
+    const section = await rulesTileSection();
+    // Neither copy's reason is the tile's: it reads as locked twice, on the list and in the tab.
+    expect(tileTags(await within(section).findByRole("button", { name: TEAM_SAFETY }))).toEqual(["Team: Fixture team", "Locked twice"]);
+    const tab = await openTile(section, TEAM_SAFETY);
+    expect(tileTags(tab)).toEqual(["Team: Fixture team", "Locked twice"]);
+    expect(within(tab).getByText("The team’s list of locks holds this rule twice or more. Unlock takes every copy off.")).toBeInTheDocument();
+    await userEvent.click(within(tab).getByRole("button", { name: "Unlock" }));
+    await waitFor(() => expect(mock).toHaveBeenCalledWith("team_rules_unlock", { space: "everyone", heading: "Safety", team: null, undo: "2026-12-11T09:00:00Z", copies: ["2026-12-11T09:00:00Z", "2026-12-12T09:00:00Z"] }));
+    // The repair has no Undo: no one step puts the copies back.
+    expect(await within(tab).findByText(/^Unlocked “Safety”\./)).toBeInTheDocument();
+    expect(within(tab).queryByRole("button", { name: /^Undo/ })).toBeNull();
+  });
+
+  it("UX-RULE-SHARE-8: a heading two rules share offers no Lock and says to rename one; with only one rule under it, Lock shows that rule's text", async () => {
+    mountTabs(teamPage({ markdown: "## Safety\n\n- Ask first.\n\n## Safety\n\n- Require approval.\n" }));
+    let tab = await openTile(await rulesTileSection(), /^Safety.*Require approval.*Fixture team/);
+    expect(await within(tab).findByText("“Safety” appears more than once in the team’s rules, so Wenlan can’t tell which one to lock. Give each its own heading first.")).toBeInTheDocument();
+    expect(within(tab).queryByRole("button", { name: "Lock…" })).toBeNull();
+    // The first Safety has no rule under it: the team server locks the second, and the question shows its text.
+    document.body.innerHTML = "";
+    mountTabs(teamPage({ markdown: "## Safety\n## Safety\n- Require approval.\n" }));
+    tab = await openTile(await rulesTileSection(), TEAM_SAFETY);
+    await userEvent.click(await within(tab).findByRole("button", { name: "Lock…" }));
+    expect(within(screen.getByRole("dialog")).getByRole("group", { name: "The rule to lock" })).toHaveTextContent("Require approval.");
+    expect(tab).not.toHaveTextContent("appears more than once");
+  });
+
+  it("UX-RULE-SHARE-1: with a short rule just before it, the owner's rule is still the team's: Already shared, and Stop sharing with its Undo send that rule's own text", async () => {
+    mountTabs(withOwnSafety(living([{ space: "everyone", markdown: `${SAFETY}${DELEGATION}` }])));
+    const section = await rulesTileSection();
+    // On the team's host each heading is its own tile, on the person's side too.
+    expect(tileTags(await within(section).findByRole("button", { name: OWN_SAFETY }))).toContain("Also in team rules");
+    expect(tileTags(within(section).getByRole("button", { name: OWN_DELEGATION }))).toContain("Also in team rules");
+    expect(within(section).getByRole("button", { name: TEAM_SAFETY })).toBeInTheDocument();
+    const tab = await openTile(section, OWN_DELEGATION);
+    expect(tab).not.toHaveTextContent("Never force push");
+    expect(within(tab).getByText("Shared with the team: Everywhere")).toBeInTheDocument();
+    await userEvent.click(within(tab).getByRole("button", { name: "Share with team" }));
+    expect(within(screen.getByRole("dialog")).getByText("Already shared")).toBeInTheDocument();
+    await userEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Cancel" }));
+    await userEvent.click(within(tab).getByRole("button", { name: "Stop sharing everywhere" }));
+    await waitFor(() => expect(mock).toHaveBeenCalledWith("team_rules_unshare", { space: "everyone", heading: "Delegation", head: "everyone-0" }));
+    await userEvent.click(await within(tab).findByRole("button", { name: "Undo stopping sharing “Delegation”" }));
+    await waitFor(() => expect(mock).toHaveBeenCalledWith("team_rules_share", { space: "everyone", heading: "Delegation", head: "everyone-1", text: DELEGATION_TEXT }));
+    expect(await within(tab).findByText("Shared “Delegation” with the team everywhere.")).toHaveAttribute("role", "status");
+  });
+
+  it("UX-RULE-SHARE-2: with a short rule just before it, sharing the owner's rule again reads the replacement and sends that rule's own text; a heading with no text there still counts", async () => {
+    const replacing: TeamRuleReplace[] = [{ heading: "Delegation", text: DELEGATION_TEXT, diff: `--- shared\n+++ shared\n@@ -1,1 +1,1 @@\n-- Cite every source.\n+- Delegation: rule 1.\n` }];
+    mountTabs(withOwnSafety(hosting([{ space: "everyone", markdown: `${SAFETY}## Delegation\n\n- Cite every source.\n`, head: "h1", replacing }, { space: "Roadmap", markdown: "## Delegation\n", head: "h2" }],
+      (command) => command === "team_rules_share" ? { space: "everyone", accepted: true, replaced: true } : undefined)));
+    const tab = await openTile(await rulesTileSection(), OWN_DELEGATION);
+    expect(within(tab).queryByText(/^Shared with the team:/)).toBeNull();
+    await userEvent.click(within(tab).getByRole("button", { name: "Share with team" }));
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).getByText("Replaces the team’s version")).toBeInTheDocument();
+    expect(await within(dialog).findByText("What changes in the team’s copy")).toBeInTheDocument();
+    // Roadmap has the heading with nothing under it: sharing there would replace it too.
+    await userEvent.click(within(dialog).getByRole("radio", { name: /One project/ }));
+    expect(within(dialog).getByRole("option", { name: "Roadmap (replaces the team’s version)" })).toBeInTheDocument();
+    await userEvent.click(within(dialog).getByRole("radio", { name: /^Everywhere/ }));
+    await userEvent.click(within(dialog).getByRole("button", { name: "Replace" }));
+    await waitFor(() => expect(mock).toHaveBeenCalledWith("team_rules_share", { space: "everyone", heading: "Delegation", head: "h1", text: DELEGATION_TEXT }));
+    expect(await screen.findByText("Updated “Delegation” for the team.")).toHaveAttribute("role", "status");
+  });
+
+  it("UX-SKILL-19, UX-RULE-SHARE-1: on a team's host each of the person's headings is its own tile, and the rule count and the keys Recent knows stay the same", () => {
+    const t = ((key: string) => key) as unknown as TFunction;
+    const overview = { shared: `- Lead line.\n\n${SAFETY}## Reviews\n\n- Read twice.\n- Ask a second reader.\n`, tools: [] };
+    const alone = storeRuleEntries(overview, t, "en");
+    expect(alone.map((entry) => entry.title)).toEqual(["rulesSetup.store.general", "Reviews"]);
+    const hosted = storeRuleEntries(overview, t, "en", undefined, { team: "Fixture team", scopes: [{ space: "everyone", head: "h", markdown: "## Reviews\n\n- Read twice.\n- Ask a second reader.\n" }] });
+    expect(hosted.map((entry) => [entry.title, entry.body, entry.sharedIn?.has("everyone") ?? false])).toEqual([
+      ["rulesSetup.store.general", "- Lead line.", false], ["Safety", "Never force push", false], ["Reviews", "- Read twice.\n- Ask a second reader.", true]]);
+    const sum = (entries: typeof hosted) => entries.reduce((total, entry) => total + (entry.rules ?? 0), 0);
+    expect(sum(hosted)).toBe(storeRuleCount(overview));
+    expect(sum(alone)).toBe(storeRuleCount(overview));
+    const known = storeRuleTiles(overview);
+    for (const entry of [...alone, ...hosted]) expect(known.has(entry.key), entry.key).toBe(true);
+  });
+
+  // Out of date either way: the page's text moved on, or another admin locked the rule in between.
+  it.each([
+    ["stale", "The team’s rules changed since this page read them, so nothing changed. Look at “Shared practice” again, then try once more."],
+    ["changed_since", "Someone else locked or unlocked “Shared practice” since this page read it, so nothing changed. Look at it again to see how it is now."],
+  ])("UX-RULE-SHARE-8: a refused lock shows in the dialog in the person's language, and an out-of-date one (%s) reads the rules again", async (code, sentence) => {
+    const { fixture } = lockable((command) => {
+      if (command === "team_rules_lock") throw new Error(`HTTP POST /api/team/rules/locks returned 409: ${JSON.stringify({ error: "The team's rules changed since you read them, so nothing was locked.", code })}`);
+    });
+    mountTabs(fixture);
+    const tab = await openTile(await rulesTileSection(), /^Shared practice/);
+    await userEvent.click(within(tab).getByRole("button", { name: "Lock…" }));
+    const dialog = screen.getByRole("dialog");
+    await userEvent.click(within(dialog).getByRole("radio", { name: "For permissions" }));
+    const reads = mock.mock.calls.filter(([command]) => command === "team_rules_shared").length;
+    await userEvent.click(within(dialog).getByRole("button", { name: "Lock" }));
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(sentence);
+    expect(within(dialog).getByRole("button", { name: "Lock" })).toBeDisabled();
+    await waitFor(() => expect(mock.mock.calls.filter(([command]) => command === "team_rules_shared").length).toBeGreaterThan(reads));
+    await userEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("UX-RULE-SHARE-8: a lock the team already had says nothing changed, with no Undo", async () => {
+    const { fixture } = lockable();
+    mountTabs((command, args, clear) => command === "team_rules_lock"
+      ? { space: args?.space, heading: args?.heading, locked: true, reason: args?.reason, unchanged: true }
+      : fixture(command, args, clear));
+    const tab = await openTile(await rulesTileSection(), /^Shared practice/);
+    await userEvent.click(within(tab).getByRole("button", { name: "Lock…" }));
+    await userEvent.click(within(screen.getByRole("dialog")).getByRole("radio", { name: "For safety" }));
+    await userEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Lock" }));
+    expect(await within(tab).findByText("“Shared practice” is already locked for safety. Nothing changed.")).toHaveAttribute("role", "status");
+    expect(within(tab).queryByRole("button", { name: /^Undo/ })).toBeNull();
+  });
+
   it("UX-RULE-SHARE-1: without a team hosted here the tiles and tabs are as they were", async () => {
     for (const status of [undefined, { ...HOST, remote: "https://team.example.test" }]) {
       mock.mockReset();
@@ -1979,6 +2277,98 @@ describe("UX-RULE-SHARE-3: on a teammate's computer the team rules it received s
     expect(within(syncOff).queryByText(/locked rule stays on either way/)).toBeNull();
   });
 
+  it("UX-RULE-SHARE-8: an admin locks and unlocks a team rule from its received tile; a team they do not govern offers neither", async () => {
+    const base = teammateReceivedRules();
+    let locked: { heading: string; reason: "safety" | "permissions"; by: string; at: string }[] = [];
+    const received = (): Received => ({ ...base, teams: base.teams.map((team) => team.url !== "https://fixture.example.test" ? team
+      : { ...team, scopes: team.scopes.map((scope) => ({ ...scope, revision: "rev-fixture", locked })) }) });
+    mountTabs(teammate(received, (command, args) => {
+      if (command === "team_memberships") return [{ url: "https://fixture.example.test", team: { id: "fx", name: "Fixture team" }, admin: true }, { url: "https://acme.example.test", team: { id: "acme", name: "Acme" } }];
+      if (command === "team_rules_lock") {
+        locked = [{ heading: String(args?.heading), reason: args?.reason as "safety" | "permissions", by: "Bo", at: "2026-12-11T09:00:00Z" }];
+        return { space: args?.space, heading: args?.heading, locked: true, reason: args?.reason, team: "Fixture team" };
+      }
+      if (command === "team_rules_unlock") { locked = []; return { space: args?.space, heading: args?.heading, locked: false, team: "Fixture team" }; }
+      return undefined;
+    }));
+    const section = await rulesTileSection();
+    // Acme is not theirs to govern: its rule's tab has no Lock.
+    const acme = await openTile(section, /^Reviews/);
+    await waitFor(() => expect(mock.mock.calls.some(([command]) => command === "team_memberships")).toBe(true));
+    expect(within(acme).queryByRole("button", { name: "Lock…" })).toBeNull();
+    document.body.innerHTML = "";
+    mountTabs(teammate(received, (command, args) => {
+      if (command === "team_memberships") return [{ url: "https://fixture.example.test", team: { id: "fx", name: "Fixture team" }, admin: true }];
+      if (command === "team_rules_lock") {
+        locked = [{ heading: String(args?.heading), reason: args?.reason as "safety" | "permissions", by: "Bo", at: "2026-12-11T09:00:00Z" }];
+        return { space: args?.space, heading: args?.heading, locked: true, reason: args?.reason, team: "Fixture team" };
+      }
+      if (command === "team_rules_unlock") { locked = []; return { space: args?.space, heading: args?.heading, locked: false, team: "Fixture team" }; }
+      return undefined;
+    }));
+    const tab = await openTile(await rulesTileSection(), /^Writing/);
+    await userEvent.click(await within(tab).findByRole("button", { name: "Lock…" }));
+    const dialog = screen.getByRole("dialog", { name: "Lock “Writing” for Fixture team" });
+    await userEvent.click(within(dialog).getByRole("radio", { name: "For permissions" }));
+    await userEvent.click(within(dialog).getByRole("button", { name: "Lock" }));
+    // It goes out as the person, to that one team by its address, on the version received.
+    await waitFor(() => expect(mock).toHaveBeenCalledWith("team_rules_lock", { space: "everyone", heading: "Writing", reason: "permissions", head: "rev-fixture", team: "https://fixture.example.test", undo: "" }));
+    expect(await within(tab).findByText("Locked “Writing” for permissions. Teammates get it at their next sync.")).toHaveAttribute("role", "status");
+    await waitFor(() => expect(tagsOf(tab)).toContain("Locked · permissions"));
+    await userEvent.click(within(tab).getByRole("button", { name: "Close this message" }));
+    await userEvent.click(within(tab).getByRole("button", { name: "Unlock" }));
+    await waitFor(() => expect(mock).toHaveBeenCalledWith("team_rules_unlock", { space: "everyone", heading: "Writing", team: "https://fixture.example.test", undo: "2026-12-11T09:00:00Z", copies: [] }));
+    expect(await within(tab).findByText(/^Unlocked “Writing”\./)).toHaveAttribute("role", "status");
+    expect(within(tab).getByRole("button", { name: "Undo unlocking “Writing”" })).toBeInTheDocument();
+  });
+
+  it("UX-RULE-SHARE-8, UX-RULE-SHARE-9: a received short rule and the rule after it are two tiles; an admin unlocks the locked one by its own heading", async () => {
+    const base = teammateReceivedRules();
+    const received: Received = { ...base, teams: base.teams.filter((team) => team.url === "https://fixture.example.test").map((team) => ({ ...team, everywhere_off: false,
+      scopes: team.scopes.map((scope) => ({ ...scope, revision: "rev-fixture", markdown: `## Safety\n\nNever force push\n# Ask first\n\n${scope.markdown}`,
+        locked: [{ heading: "Safety", reason: "safety" as const, by: "Bo", at: "2026-12-11T09:00:00Z" }] })) })) };
+    mountTabs(teammate(received, (command, args) => {
+      if (command === "team_memberships") return [{ url: "https://fixture.example.test", team: { id: "fx", name: "Fixture team" }, admin: true }];
+      if (command === "team_rules_unlock") return { space: args?.space, heading: args?.heading, locked: false, team: "Fixture team", was: "safety" };
+      return undefined;
+    }));
+    const section = await rulesTileSection();
+    const writing = await within(section).findByRole("button", { name: /^Writing/ });
+    expect(tagsOf(writing)).toEqual(["Team: Fixture team · Everywhere"]);
+    expect(writing).not.toHaveTextContent("Never force push");
+    expect(tagsOf(within(section).getByRole("button", { name: /^Safety/ }))).toEqual(["Team: Fixture team · Everywhere", "Locked · safety"]);
+    const tab = await openTile(section, /^Safety/);
+    expect(tab).toHaveTextContent("Never force push");
+    // All the lock covers shows, a `#` line the tile leaves out included.
+    expect(tab).toHaveTextContent("Ask first");
+    expect(tab).not.toHaveTextContent("Say the main point first.");
+    expect(linesIn(tab).filter((line) => line?.startsWith("Bo locked this rule for Fixture team"))).toHaveLength(1);
+    await userEvent.click(await within(tab).findByRole("button", { name: "Unlock" }));
+    await waitFor(() => expect(mock).toHaveBeenCalledWith("team_rules_unlock", { space: "everyone", heading: "Safety", team: "https://fixture.example.test", undo: "2026-12-11T09:00:00Z", copies: [] }));
+    expect(await within(tab).findByText(/^Unlocked “Safety”\./)).toHaveAttribute("role", "status");
+  });
+
+  it("UX-RULE-SHARE-8: an admin away from the team's host sees a lock that does not hold as inactive, with Unlock and no Undo", async () => {
+    const base = teammateReceivedRules();
+    const received: Received = { ...base, teams: base.teams.filter((team) => team.url === "https://fixture.example.test").map((team) => ({ ...team, everywhere_off: false,
+      scopes: team.scopes.map((scope) => ({ ...scope, revision: "rev-fixture", markdown: `## Safety\n\nNever force push\n\n${scope.markdown}`,
+        inactive: [{ heading: "Safety", reason: "safety" as const, by: "Bo", at: "2026-12-11T09:00:00Z" }] })) })) };
+    mountTabs(teammate(received, (command, args) => {
+      if (command === "team_memberships") return [{ url: "https://fixture.example.test", team: { id: "fx", name: "Fixture team" }, admin: true }];
+      if (command === "team_rules_unlock") return { space: args?.space, heading: args?.heading, locked: false, team: "Fixture team", was: "safety" };
+      return undefined;
+    }));
+    const section = await rulesTileSection();
+    expect(tagsOf(await within(section).findByRole("button", { name: /^Safety/ }))).toEqual(["Team: Fixture team · Everywhere", "Lock inactive"]);
+    const tab = await openTile(section, /^Safety/);
+    expect(within(tab).getByText("Lock inactive. Teammates receive this as an ordinary rule. Fix the headings or close the open code block.")).toBeInTheDocument();
+    expect(within(tab).queryByRole("button", { name: "Lock…" })).toBeNull();
+    await userEvent.click(await within(tab).findByRole("button", { name: "Unlock" }));
+    await waitFor(() => expect(mock).toHaveBeenCalledWith("team_rules_unlock", { space: "everyone", heading: "Safety", team: "https://fixture.example.test", undo: "2026-12-11T09:00:00Z", copies: [] }));
+    expect(await within(tab).findByText(/^Unlocked “Safety”\./)).toBeInTheDocument();
+    expect(within(tab).queryByRole("button", { name: /^Undo/ })).toBeNull();
+  });
+
   it("UX-RULE-SHARE-3: a refused switch shows the daemon's reason and the terminal command", async () => {
     mountTabs(teammate(teammateReceivedRules(), (command) => {
       if (command === "team_rules_everywhere") throw new Error(`HTTP PUT /api/team/rules/everywhere returned 422: ${JSON.stringify({ error: "only the person using the daemon on this computer can switch a team's Everywhere rules" })}`);
@@ -2294,6 +2684,13 @@ describe("UX-RULE-SHARE-4: on the team owner's computer each open offer is a til
     const offers = [whole("everyone", "## Writing\n```\nopen"), whole("Roadmap", "- Lead line, changed.\n```")];
     expect(offersTouching(offers, general("everyone", mixed), team)).toEqual([]);
     expect(offersTouching(offers, general("Roadmap", lone), team).map((offer) => offer.id)).toEqual(["whole-Roadmap"]);
+    // An offer on a rule reaches that rule's tile only, also with a short one-line rule just before it.
+    const short = "## Safety\n\nNever force push\n\n## Reviews\n\n- Read twice.\n";
+    const tiles = teamRuleEntries({ team: "Fixture team", scopes: [{ space: "everyone", head: "h", markdown: short }] }, undefined, t);
+    expect(tiles.map((entry) => [entry.shareHeading, entry.body])).toEqual([["Safety", "Never force push"], ["Reviews", "- Read twice."]]);
+    const onReviews = { ...offers[0], id: "reviews", changes: [{ heading: "Reviews", before: "- Read twice.", after: "- Read it twice." }] };
+    const shortTeam = { team: "Fixture team", scopes: [{ space: "everyone", head: "h", markdown: short }] };
+    expect(tiles.map((entry) => offersTouching([onReviews], entry, shortTeam).length)).toEqual([0, 1]);
     // A change to the general group itself still reaches its tile.
     const lead = { ...offers[0], id: "lead", changes: [{ heading: null, before: "- Lead line.", after: "- Lead line, changed." }] };
     expect(offersTouching([lead], general("everyone", mixed), team).map((offer) => offer.id)).toEqual(["lead"]);    // UX-RULE-SHARE-7: an offer to a team hosted elsewhere never marks a

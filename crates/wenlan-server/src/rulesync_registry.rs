@@ -17,8 +17,8 @@ pub(crate) use saved_skills::remove_saved_source_in;
 #[cfg(test)]
 pub(crate) use saved_skills::{
     accept_only_tool_proposal, flow_agent_save_where, hold_for_test, ignore_for_test,
-    keep_for_test, propose_for_test, review_and_settle, review_only_tool_proposal, stack_for_test,
-    unfold_same_for_test,
+    keep_for_test, propose_for_test, review_and_settle, review_only_tool_proposal, send_for_test,
+    stack_for_test, unfold_same_for_test,
 };
 pub(crate) use saved_skills::{
     accept_skill_review, authored_rows, check_skill_format, clear_delivery_state,

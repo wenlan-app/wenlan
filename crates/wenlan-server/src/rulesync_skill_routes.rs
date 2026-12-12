@@ -164,6 +164,11 @@ async fn save_skill(
                 saved(request.name)
             }
             Submitter::Agent(agent) => {
+                // The same skill under another name is the one already
+                // there: no second card for it (UX-SKILL-50).
+                if let Some(same) = store.state.same_skill_elsewhere(&request.name, &files) {
+                    return Ok(same);
+                }
                 let draft = Draft {
                     base: store.state.revision(&request.name).map_err(failed_store)?,
                     name: request.name,
@@ -233,6 +238,17 @@ async fn save_skill(
         Ok(result)
     })
     .await
+}
+
+/// SKILL.md without its frontmatter or trailing blank space, when it has text.
+fn skill_md_body(files: &SkillFiles) -> Option<&str> {
+    let text = std::str::from_utf8(files.get(Path::new("SKILL.md"))?).ok()?;
+    let body = text
+        .strip_prefix("---\n")
+        .and_then(|rest| rest.split_once("\n---\n"))
+        .map_or(text, |(_, body)| body)
+        .trim_end();
+    (!body.is_empty()).then_some(body)
 }
 
 async fn proposals(headers: HeaderMap) -> Result<Json<SkillProposalsResponse>, ServerError> {
@@ -1601,6 +1617,68 @@ impl SkillState<Vec<u8>> {
         withdrawn
     }
 
+    /// An AI tool's save of a new name whose SKILL.md body reads exactly as
+    /// one already waiting or held under another name: nothing is added and
+    /// the AI tool is told that name.
+    fn same_skill_elsewhere(&self, name: &str, files: &SkillFiles) -> Option<SaveSkillResult> {
+        // A save of a name already here is an edit or a resend of that skill.
+        if self.kept.contains_key(name) || self.proposals.values().any(|draft| draft.name == name) {
+            return None;
+        }
+        let body = skill_md_body(files)?;
+        // The same skill: the same SKILL.md text (its name and description in
+        // the header may differ) and the same files beside it.
+        fn rest(files: &SkillFiles) -> Vec<(&PathBuf, &Vec<u8>)> {
+            files
+                .iter()
+                .filter(|(path, _)| path.as_path() != Path::new("SKILL.md"))
+                .collect()
+        }
+        let same =
+            |other: &SkillFiles| skill_md_body(other) == Some(body) && rest(other) == rest(files);
+        let (other, message) = if let Some(draft) = self.proposals.iter().find_map(|(id, draft)| {
+            let other = match &draft.source {
+                Candidate::Agent { files, .. } => files.clone(),
+                Candidate::Tool { snapshot, .. } => snapshot.files(),
+                Candidate::Delivery => return None,
+            };
+            (!self.quiet.contains(id) && same(&other)).then_some(draft)
+        }) {
+            (
+                draft.name.clone(),
+                format!(
+                    "The same skill is already waiting for the person as `{}`; nothing new was added.",
+                    draft.name
+                ),
+            )
+        } else {
+            let (other, _) = self.kept.iter().find(|(_, variants)| {
+                variants
+                    .shared
+                    .iter()
+                    .chain(variants.tools.values())
+                    .any(same)
+            })?;
+            (
+                other.clone(),
+                format!("You already have this skill as `{other}`; nothing new was added."),
+            )
+        };
+        Some(saved_with_delivery(
+            other,
+            Ok(RulesSyncReport {
+                written: Vec::new(),
+                blocked: Vec::new(),
+                blocked_codes: Vec::new(),
+                notice_codes: Vec::new(),
+                kept_in_place: Vec::new(),
+                proposals: Vec::new(),
+                bring_in_undo_id: None,
+                message,
+            }),
+        ))
+    }
+
     /// One waiting card for each skill and scope an AI tool saved. Among
     /// saves with a time the newest is the card; the same tool's older saves
     /// are dropped, and another tool's different version is parked beside the
@@ -2873,6 +2951,24 @@ pub(crate) fn propose_for_test(
     })?;
     store.save()?;
     Ok(proposal)
+}
+
+/// An AI tool's save as `save_skill` files it: the skill already there under
+/// another name, or else the new card.
+#[cfg(test)]
+pub(crate) fn send_for_test(
+    setup: &Setup,
+    agent: &str,
+    request: &SaveSkillRequest,
+) -> Result<Option<SaveSkillResult>> {
+    let files = skills::uploaded_files(request)?;
+    let same = SkillStore::open(&setup.data)?
+        .state
+        .same_skill_elsewhere(&request.name, &files);
+    if same.is_none() {
+        propose_for_test(setup, agent, request)?;
+    }
+    Ok(same)
 }
 
 /// Put the skill of this waiting card under an interrupted review, as a crash

@@ -135,6 +135,19 @@ fn member(url: &str) -> Member {
     }
 }
 
+#[test]
+fn named_member_team_lock_reports_not_governor() {
+    let m = member("https://team.example");
+    for name in [" acME ", "https://team.example/"] {
+        let error = lock_place(&m.settings, false, Some(name)).unwrap_err();
+        assert!(
+            matches!(error, WenlanError::Validation(reason) if reason == wenlan_types::team::team_lock::NOT_GOVERNOR)
+        );
+    }
+    let error = lock_place(&m.settings, false, Some("another team")).unwrap_err();
+    assert!(matches!(error, WenlanError::NotFound(reason) if reason == team_choice::NO_SUCH_TEAM));
+}
+
 /// The offer names the version this computer received, goes with the
 /// AI-tool label when asked, and the member's list shows it afterwards.
 #[tokio::test]

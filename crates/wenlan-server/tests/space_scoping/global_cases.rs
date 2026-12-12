@@ -436,10 +436,10 @@ pub async fn global_routes_enforce_scope_contracts() {
             // On a computer on no team: refused as the person's own
             // request is checked, never a 500.
             "/api/team/rules/locks" => Some(serde_json::json!({
-                "space":"everyone","heading":"fixture","reason":"safety","head":"fixture"
+                "space":"everyone","heading":"fixture","reason":"safety","head":"fixture","undo":""
             })),
             "/api/team/rules/unlock" => {
-                Some(serde_json::json!({"space":"everyone","heading":"fixture"}))
+                Some(serde_json::json!({"space":"everyone","heading":"fixture","undo":""}))
             }
             "/api/team/rules/propose" => {
                 Some(serde_json::json!({"space":"fixture","markdown":"- fixture"}))

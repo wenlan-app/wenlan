@@ -89,6 +89,9 @@
 .skills-list-filters button[aria-pressed="true"] { border-color: var(--mem-accent-indigo); background: var(--mem-hover-strong); color: var(--mem-text); font-weight: 600; }
 .skills-list-filters button:focus-visible, .skills-tile-button:focus-visible { outline: 2px solid var(--mem-focus-ring); outline-offset: 2px; }
 .skills-list-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr)); grid-auto-flow: row dense; gap: 12px; margin: 0; padding: 0; list-style: none; }
+/* Each skill tile is as tall as its own text: a short tile never stretches to its row's tallest.
+   Rules tiles keep equal heights so their actions line up at the foot. */
+.skills-list-tiles:not(.space-rules-tiles) { align-items: start; }
 .skills-other-updates { margin-top: 12px; }
 .space-rules-tiles .skills-tile-content > .rules-need-actions { margin-top: auto; padding-top: 4px; }
 .space-rules-tiles .skills-tile-content > .skills-tile-tag { margin-top: auto; }
@@ -143,6 +146,12 @@ button.skills-tile-state { cursor: pointer; }
 .share-rule-choice:has(input:disabled) { color: var(--mem-text-secondary); }
 .share-rule-choice .find-skills-muted { margin-left: auto; }
 .share-rule-project { display: grid; gap: 4px; padding-left: 24px; }
+/* The lock question shows the text the lock covers: one heading's own rules (UX-RULE-SHARE-8). */
+.lock-rule-text { max-height: 180px; overflow: auto; padding: 8px 12px; border-radius: var(--mem-r-6); background: var(--mem-hover); }
+.lock-rule-text .rules-store-body { padding: 0; }
+.lock-covered-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.lock-rule-text .rules-store-body > :first-child { margin-top: 0; }
+.lock-rule-text .rules-store-body > :last-child { margin-bottom: 0; }
 .rules-tile-detail-head { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; justify-content: space-between; }
 .rules-tile-share { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .rules-tile-share .find-skills-link-button { margin-left: 0; }

@@ -385,12 +385,12 @@ Options:
 Find the memories and pages that match a query.
 
 ```text
-wenlan recall [OPTIONS] <QUERY>
+wenlan recall [OPTIONS] <QUERY>...
 ```
 
 Arguments:
 
-- `<QUERY>`: Query to recall memories for.
+- `<QUERY>...`: Query to recall memories for.
 
 Options:
 
@@ -407,6 +407,10 @@ wenlan brief [OPTIONS] [TOPIC] [COMMAND]
 Arguments:
 
 - `[TOPIC]`: Optional topic for a separately-labelled same-Space recall.
+
+Options:
+
+- `--all`: Print every item instead of the newest few.
 
 #### `wenlan brief update`
 
@@ -1411,6 +1415,41 @@ Options:
 - `--space <NAME>`: The Space whose Rules change, or `everyone` for the team-wide (Everywhere) Rules.
 - `--team <NAME>`: The team's name or address; needed when you are on more than one team.
 - `--withdraw <ID>`: Take back your offer with this ID while it waits (see the IDs with `wenlan team rules received`).
+
+##### `wenlan team rules lock`
+
+Lock one `##` rule on a team's Rules, for safety or permissions, after you type yes: it stays on for every teammate and wins over their own rules. Only the team's owner or an admin.
+
+```text
+wenlan team rules lock [OPTIONS] --space <NAME> --reason <REASON> <HEADING>
+```
+
+Arguments:
+
+- `<HEADING>`: The rule's heading, without `##`.
+
+Options:
+
+- `--space <NAME>`: A team Space, or `everyone` for the team-wide (Everywhere) rules.
+- `--reason <REASON>`: Why it is locked. Possible values: `safety`, `permissions`.
+- `--team <NAME>`: The team's name or address; needed when you are on more than one team.
+
+##### `wenlan team rules unlock`
+
+Take the lock off a team rule, after you type yes: it stays a team rule, and each teammate's own rules win over it again.
+
+```text
+wenlan team rules unlock [OPTIONS] --space <NAME> <HEADING>
+```
+
+Arguments:
+
+- `<HEADING>`: The rule's heading, without `##`.
+
+Options:
+
+- `--space <NAME>`: A team Space, or `everyone` for the team-wide (Everywhere) rules.
+- `--team <NAME>`: The team's name or address; needed when you are on more than one team.
 
 ##### `wenlan team rules propose`
 

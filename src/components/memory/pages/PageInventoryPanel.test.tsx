@@ -8,14 +8,34 @@ import { i18n } from "../../../i18n";
 import { archivePage, deletePage, discardPageDraft, getPage, knowledgeFoldersList, knowledgeFolderCreate, type Page } from "../../../lib/tauri";
 import { PageInventoryPanel, clearTreePlaces } from "./PageInventoryPanel";
 import { WikiWorkspace } from "./WikiWorkspace";
+import { SectionListPage } from "./SectionListPage";
 import { TeamAccessProvider, teamAccessFor } from "../../../web/teamAccess";
 const { active, drafts } = vi.hoisted(() => ({ active:vi.fn(), drafts:vi.fn() }));
-vi.mock("./listAllPages", () => ({ EXPLICIT_BROWSE_QUERY_POLICY:{},listAllActivePages:active,listAllDraftPages:drafts,listAllActivePagesExplicitBrowse:active,listAllDraftPagesExplicitBrowse:drafts }));
-vi.mock("../../../lib/tauri", async original => ({...await original<typeof import("../../../lib/tauri")>(),knowledgeFoldersList:vi.fn(),knowledgeFolderCreate:vi.fn(),archivePage:vi.fn(),deletePage:vi.fn(),discardPageDraft:vi.fn(),getPage:vi.fn()}));
+vi.mock("./listAllPages", async original => ({ ...await original<typeof import("./listAllPages")>(), EXPLICIT_BROWSE_QUERY_POLICY:{},listAllActivePages:active,listAllDraftPages:drafts,listAllActivePagesExplicitBrowse:active,listAllDraftPagesExplicitBrowse:drafts,listAllArchivedPagesExplicitBrowse:vi.fn().mockResolvedValue([]) }));
+vi.mock("../../../lib/tauri", async original => ({...await original<typeof import("../../../lib/tauri")>(),getSpaceFolders:vi.fn().mockResolvedValue(null),knowledgeFoldersList:vi.fn(),knowledgeFolderCreate:vi.fn(),archivePage:vi.fn(),deletePage:vi.fn(),discardPageDraft:vi.fn(),getPage:vi.fn()}));
 const page = (id:string, overrides:Partial<Page>={}):Page => ({id,title:id,summary:null,content:"",entity_id:null,domain:null,source_memory_ids:[],version:1,status:"active",created_at:"2026-07-16",last_modified:"2026-07-16",last_compiled:"2026-07-16",...overrides});
 function setup(props:Partial<React.ComponentProps<typeof PageInventoryPanel>>={}) { const client=new QueryClient({defaultOptions:{queries:{retry:false}}});return render(<QueryClientProvider client={client}><PageInventoryPanel onBrowse={vi.fn()} onOpenPage={vi.fn()} onOpenDraft={vi.fn()} {...props}/></QueryClientProvider>); }
 beforeEach(async () => { clearTreePlaces();await i18n.changeLanguage("en");active.mockReset().mockResolvedValue([page("Direct",{storage_path:"Work/direct.md"}),page("Nested",{storage_path:"Work/Research/nested.md"}),page("Legacy")]);drafts.mockReset().mockResolvedValue([]);vi.mocked(knowledgeFoldersList).mockReset().mockResolvedValue({folders:[{path:"Work",name:"Work",parent_path:""},{path:"Work/Research",name:"Research",parent_path:"Work"},{path:"Empty",name:"Empty",parent_path:""}],truncated:false});vi.mocked(knowledgeFolderCreate).mockReset();vi.mocked(archivePage).mockReset().mockResolvedValue();vi.mocked(deletePage).mockReset().mockResolvedValue();vi.mocked(discardPageDraft).mockReset().mockResolvedValue();vi.mocked(getPage).mockReset();});
 describe("folder tree",()=>{
+ it("shows the Space prompt and loose pages only in the Docs overview until the tree is filtered", async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const handlers = { onCreatePage: vi.fn(), onOpenDraft: vi.fn(), onOpenPage: vi.fn() };
+  render(<QueryClientProvider client={client}>
+    <WikiWorkspace browsing onBrowse={vi.fn()} {...handlers}>
+      <SectionListPage section="docs" onBrowseFolder={vi.fn()} onOpenPageId={vi.fn()} {...handlers} />
+    </WikiWorkspace>
+  </QueryClientProvider>);
+  const docs = screen.getByTestId("section-list");
+  const tree = screen.getByRole("group", { name: "Folders" });
+  await within(tree).findByRole("button", { name: "Work" });
+  expect(docs).toContainElement(await screen.findByRole("group", { name: "Organize pages by Space?" }));
+  expect(docs).toContainElement(screen.getByRole("button", { name: "Open Legacy" }));
+  const filter = screen.getByRole("searchbox", { name: "Filter pages" });
+  fireEvent.change(filter, { target: { value: "Legacy" } });
+  expect(within(tree).getByRole("button", { name: "Open Legacy" })).toBeInTheDocument();
+  fireEvent.change(filter, { target: { value: "" } });
+  expect(within(tree).queryByRole("button", { name: "Open Legacy" })).toBeNull();
+ });
  it("expands files from folder names without navigating the reading pane",async()=>{const onBrowse=vi.fn(),onOpenPage=vi.fn();setup({fileTree:true,browsing:true,onBrowse,onOpenPage});const user=userEvent.setup();await user.click(await screen.findByRole("button",{name:"Work"}));expect(screen.getByRole("button",{name:"Open Direct"})).toBeInTheDocument();expect(screen.queryByRole("button",{name:"Open Nested"})).not.toBeInTheDocument();expect(screen.queryByRole("button",{name:"All pages"})).not.toBeInTheDocument();await user.click(screen.getByRole("button",{name:"Open Direct"}));expect(onOpenPage).toHaveBeenCalledWith(expect.objectContaining({id:"Direct"}));expect(onBrowse).not.toHaveBeenCalled();});
  it("keeps open folders when the tree is shown again, but only for the same tree and scope",async()=>{const first=setup({fileTree:true,inventoryScope:"folder:Place"});const user=userEvent.setup();await user.click(await screen.findByRole("button",{name:"Expand Work"}));expect(screen.getByRole("button",{name:"Open Direct"})).toBeInTheDocument();first.unmount();setup({fileTree:true,inventoryScope:"folder:Place"});expect(await screen.findByRole("button",{name:"Open Direct"})).toBeInTheDocument();cleanup();setup({fileTree:true,inventoryScope:"folder:Other"});await screen.findByRole("button",{name:"Expand Work"});expect(screen.queryByRole("button",{name:"Open Direct"})).not.toBeInTheDocument();cleanup();setup({inventoryScope:"folder:Place"});await screen.findByRole("button",{name:"Work"});expect(screen.queryByRole("button",{name:"Open Direct"})).not.toBeInTheDocument();});
  it("collapses the selected folder without clearing the open page",async()=>{const onBrowse=vi.fn();setup({fileTree:true,currentPageId:"Direct",onBrowse});const user=userEvent.setup();const note=await screen.findByRole("button",{name:"Open Direct"});expect(note).toHaveAttribute("aria-current","page");await user.click(screen.getByRole("button",{name:"Work"}));expect(screen.queryByRole("button",{name:"Open Direct"})).not.toBeInTheDocument();expect(onBrowse).not.toHaveBeenCalled();});

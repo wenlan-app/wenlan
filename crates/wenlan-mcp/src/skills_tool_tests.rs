@@ -1232,3 +1232,16 @@ fn ux_skill_57_a_waiting_skill_names_the_skills_page_the_person_opens() {
     let elsewhere = server("https://wenlan.example".into(), TransportMode::Stdio);
     assert!(!elsewhere.skill_waits_here().contains("http"));
 }
+
+/// UX-SKILL-57: a save that the daemon keeps as a waiting suggestion of the
+/// same text never takes that suggestion back through `replaces`.
+#[test]
+fn ux_skill_57_replaces_never_takes_back_the_skill_the_save_became() {
+    let result = CallToolResult::structured(serde_json::json!({
+        "status": "saved", "name": "retro", "delivery": null,
+    }));
+    assert_eq!(
+        still_replaced(vec!["retro".into(), "improve-harness".into()], &result),
+        ["improve-harness"]
+    );
+}

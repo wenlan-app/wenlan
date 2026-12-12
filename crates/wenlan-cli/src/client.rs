@@ -2621,6 +2621,25 @@ impl WenlanClient {
         .await
     }
 
+    /// POST /api/team/rules/locks — the person locks one rule group on a
+    /// team's Rules, as the team's owner or an admin (UX-RULE-SHARE-8).
+    pub(crate) async fn team_rules_lock(
+        &self,
+        request: &wenlan_types::team::TeamRuleLockRequest,
+    ) -> Result<wenlan_types::team::TeamRuleLockAnswer> {
+        let url = self.team_rules_url(&["locks"])?;
+        self.post_url_as_person(&url, request, None, true).await
+    }
+
+    /// POST /api/team/rules/unlock — the person takes a lock off.
+    pub(crate) async fn team_rules_unlock(
+        &self,
+        request: &wenlan_types::team::TeamRuleUnlockRequest,
+    ) -> Result<wenlan_types::team::TeamRuleLockAnswer> {
+        let url = self.team_rules_url(&["unlock"])?;
+        self.post_url_as_person(&url, request, None, true).await
+    }
+
     /// POST /api/team/rules/offer — offers a change to one of a team's
     /// Rules pages to its owner. From the person's own terminal it goes as
     /// the person; from a terminal that named an AI tool, as their AI tool.

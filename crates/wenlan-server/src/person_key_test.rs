@@ -1000,12 +1000,12 @@ async fn team_rules_routes_refuse_an_ai_tool() {
         (
             "POST",
             "/api/team/rules/locks",
-            r#"{"space":"everyone","heading":"Rule","reason":"safety","head":"abc"}"#,
+            r#"{"space":"everyone","heading":"Rule","reason":"safety","head":"abc","undo":""}"#,
         ),
         (
             "POST",
             "/api/team/rules/unlock",
-            r#"{"space":"everyone","heading":"Rule"}"#,
+            r#"{"space":"everyone","heading":"Rule","undo":""}"#,
         ),
     ] {
         for identity in ["session", "agent", "unproven", "ai-tool"] {

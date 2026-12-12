@@ -7,7 +7,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import {
   LOCAL_SKILL_SOURCE, listHeldSkills, readHeldSkill, listInstalledSkills, previewSkillRemoval, removeSkill, scanLocalSkills,
-  type HeldSkill, type LocalSkill, type SkillRemovePreview,
+  type HeldSkill, type LocalSkill, type SkillRemovePreview, type TeamRuleLock,
 } from "../../../lib/tauri";
 import { confirmAction } from "../../../lib/confirmAction";
 import { forgetRecentPlace, recordRecentPlace } from "../../../lib/recentPlaces";
@@ -16,6 +16,7 @@ import { HELD_SKILLS_KEY, INSTALLED_SKILLS_KEY, LOCAL_SKILLS_KEY, refusalText } 
 import { skillBodyText } from "./RulesNeedYou";
 import { AutoShareNotice, InstalledParts, KeepOnlyAction, localSkillsByName, localSkillTag, SkillTags, skillOrigin, skillSetByText, toolNames, useInAllTools, usedNoteText, waitingReview, placed } from "./SkillsList";
 import { lockedLine, offerKey, offerRuleEntries, offersTouching, offerTouchLine, ReceivedStateLines, receivedRuleEntries, receivedUpdated, rulesStoreReadable, storeRuleEntries, teamRuleEntries, useReceivedTeamRules, useRulesOverview, useRulesStoreShown, useTeamRuleShare, rulePreview, ruleLayerText, ruleSetByText, sharedWithTeamText } from "./RulesStoreList";
+import { LockCoveredText, teamLockLine, useTeamRuleLocks } from "./TeamRuleLocks";
 import { useOfferDecision } from "./TeamOfferTab";
 import { ReceivedEverywhereSwitch } from "./ReceivedEverywhereSwitch";
 import { targetDisplayName } from "./RulesToolsHeader";
@@ -274,6 +275,9 @@ export function RuleTabView({ tileKey, title, onBackToList, onTitle, onOpenTile 
   const storeKnown = rulesRead.hasData;
   const showStore = shown && rulesStoreReadable(setup);
   const share = useTeamRuleShare(showStore);
+  // Lock and Unlock on a team rule (UX-RULE-SHARE-8): the owner's, or an admin's.
+  // Each says only what was done last: one clears the other's notice.
+  const locks = useTeamRuleLocks(showStore, share.clearNotice);
   const teamTile = tileKey.startsWith("team-");
   // A team rule this computer received (a teammate's computer): read only.
   const receivedTile = tileKey.startsWith("received-");
@@ -308,7 +312,7 @@ export function RuleTabView({ tileKey, title, onBackToList, onTitle, onOpenTile 
   useEffect(() => { if (entry && !teamTile && !receivedTile && !offerTile) recordRecentPlace({ kind: "rule", id: tileKey, title: rulePreview(entry.title) }); }, [entry !== undefined, tileKey]); // eslint-disable-line react-hooks/exhaustive-deps
   // A rule taken off the team's Rules from here is gone at once: the notice
   // says what happened, with its Undo, above the way back.
-  const notice = share.noticeIn(tileKey);
+  const notice = share.noticeIn(tileKey) ?? locks.noticeIn(tileKey);
   // An answered offer leaves the list: the tab says what the answer did, with the way back.
   if (gone && decided) return <TileGone message={decided} back={t("rulesSetup.tile.backToRules")} onBack={onBackToList} />;
   if (gone) return <>{notice && <div className="page-detail tile-tab tile-tab-notice"><DetailReadingFrame className="page-detail-document">{notice}</DetailReadingFrame></div>}
@@ -322,14 +326,27 @@ export function RuleTabView({ tileKey, title, onBackToList, onTitle, onOpenTile 
     // "Last updated" shows here, in the tab, not on the tile.
     // A locked rule says who locked it, why and when, and that it stays on
     // and wins; it has no control to remove it (UX-RULE-SHARE-9).
-    const { team, everywhere, updatedAt, lock } = entry.received;
+    const { team, everywhere, updatedAt, lock, lockInactive } = entry.received;
     const updated = receivedUpdated(t, i18n.resolvedLanguage, updatedAt);
-    const locked = lock && <p className="rules-received-line">{lockedLine(t, i18n.resolvedLanguage, team.team?.trim() || t("rulesSetup.store.teamReceived.theTeam"), lock, everywhere, !!received?.tool_sync_off)}</p>;
-    return <TileFrame title={heading} notes={<>{received && <ReceivedStateLines received={received} teams={new Set([team.url])} />}{locked}</>}
-      chips={<><span className="skills-tile-tag" data-team>{entry.tag}</span>{[...entry.moreTags ?? [], ...updated ? [updated] : []].map((tag) => <span key={tag} className="skills-tile-tag">{tag}</span>)}</>}
-      actions={everywhere ? <ReceivedEverywhereSwitch team={team} received={received} /> : undefined}>
-      <TileMarkdown text={entry.body} />
-    </TileFrame>;
+    const lineOf = (of: TeamRuleLock) => lockedLine(t, i18n.resolvedLanguage, team.team?.trim() || t("rulesSetup.store.teamReceived.theTeam"), of, everywhere, !!received?.tool_sync_off);
+    const locked = lock ? <p className="rules-received-line">{lineOf(lock)}</p>
+      : lockInactive ? <p className="rules-received-line">{t("rulesSetup.store.teamLock.inactive")}</p> : null;
+    // The team's owner or an admin locks or unlocks it from here too.
+    const lockActions = locks.actionsFor(entry);
+    const cannotLock = locks.cannotLockLine(entry);
+    return <>
+      <TileFrame title={heading} notes={<>{received && <ReceivedStateLines received={received} teams={new Set([team.url])} />}{locked}{cannotLock && <p className="rules-received-line">{cannotLock}</p>}</>}
+        chips={<><span className="skills-tile-tag" data-team>{entry.tag}</span>{[...entry.moreTags ?? [], ...updated ? [updated] : []].map((tag) => <span key={tag} className="skills-tile-tag">{tag}</span>)}</>}
+        actions={everywhere || lockActions.length > 0 || notice ? <>
+          {everywhere && <ReceivedEverywhereSwitch team={team} received={received} />}
+          {lockActions.map((action) => <button key={action.label} type="button" className="find-skills-link-button" disabled={action.disabled} onClick={action.run}>{action.label}</button>)}
+          {notice}
+        </> : undefined}>
+        {/* Under a lock: everything the lock covers, as the Lock question showed it. */}
+        <LockCoveredText body={entry.body} covered={lock ? entry.lockText : undefined} />
+      </TileFrame>
+      {locks.dialog}
+    </>;
   }
   if (entry.offer && offer) {
     return <TileFrame title={heading} notes={offer.notes}
@@ -338,7 +355,23 @@ export function RuleTabView({ tileKey, title, onBackToList, onTitle, onOpenTile 
       {offer.body}
     </TileFrame>;
   }
-  const actions = share.actionsFor(entry);
+  const actions = [
+    ...share.actionsFor(entry).map((action) => ({ ...action, run: () => { locks.clearNotice(); action.run(); } })),
+    ...locks.actionsFor(entry, share.team),
+  ];
+  const teamName = share.team?.team.trim() || t("rulesSetup.store.teamReceived.theTeam");
+  // A locked team rule says who locked it, why and what that does (UX-RULE-SHARE-8);
+  // a lock that does not hold says that, and what to fix.
+  const cannotLock = locks.cannotLockLine(entry, share.team);
+  const lockLine = entry.teamLockCopies ? <>
+    <p className="rules-received-line">{t("rulesSetup.store.teamLock.twice")}</p>
+    {!entry.teamLock && <p className="rules-received-line">{t("rulesSetup.store.teamLock.inactive")}</p>}
+  </>
+    : cannotLock ? <p className="rules-received-line">{cannotLock}</p>
+    : entry.teamLock ? <p className="rules-received-line">{teamLockLine(t, i18n.resolvedLanguage, teamName, entry.teamLock)}</p>
+    : entry.teamLockInactive ? <p className="rules-received-line">{t("rulesSetup.store.teamLock.inactive")}</p> : null;
+  const locksUnreadable = entry.teamSpace !== undefined && share.team?.locks_unreadable
+    ? <p className="rules-received-line">{t("rulesSetup.store.teamLock.listUnreadable")}</p> : null;
   // Each open offer that changes this team rule: one line that opens its tab.
   const touching = offersTouching(share.offers, entry, share.team);
   const offerLines = touching.length > 0 ? <>{touching.map((item) => {
@@ -349,13 +382,15 @@ export function RuleTabView({ tileKey, title, onBackToList, onTitle, onOpenTile 
       : <p key={item.id} className="rules-received-line">{line}</p>;
   })}</> : undefined;
   return <>
-    <TileFrame title={heading} notes={offerLines} origin={[[ruleLayerText(t, entry), ruleSetByText(t, i18n.resolvedLanguage, entry.origin)].filter(Boolean).join(" · "), sharedWithTeamText(t, i18n.resolvedLanguage, entry)]} chips={<>{entry.where !== undefined && <WhereChip where={entry.where} panel />}{entry.tag && !entry.sharedIn && <span className="skills-tile-tag" data-team={entry.teamSpace !== undefined || undefined}>{entry.tag}</span>}</>}
+    <TileFrame title={heading} notes={offerLines || lockLine || locksUnreadable ? <>{lockLine}{locksUnreadable}{offerLines}</> : undefined} origin={[[ruleLayerText(t, entry), ruleSetByText(t, i18n.resolvedLanguage, entry.origin)].filter(Boolean).join(" · "), sharedWithTeamText(t, i18n.resolvedLanguage, entry)]} chips={<>{entry.where !== undefined && <WhereChip where={entry.where} panel />}{entry.tag && !entry.sharedIn && <span className="skills-tile-tag" data-team={entry.teamSpace !== undefined || undefined}>{entry.tag}</span>}{entry.teamSpace !== undefined && entry.moreTags?.map((tag) => <span key={tag} className="skills-tile-tag">{tag}</span>)}</>}
       actions={actions.length > 0 || notice ? <>
         {actions.map((action) => <button key={action.label} type="button" className="find-skills-link-button" disabled={action.disabled} onClick={action.run}>{action.label}</button>)}
         {notice}
       </> : undefined}>
-      <TileMarkdown text={entry.body} />
+      {/* Under a lock: everything the lock covers, as the Lock question showed it. */}
+      <LockCoveredText body={entry.body} covered={entry.teamLock ? entry.lockText : undefined} />
     </TileFrame>
     {share.dialog}
+    {locks.dialog}
   </>;
 }

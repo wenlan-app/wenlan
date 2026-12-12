@@ -2135,7 +2135,10 @@ export const TEAM_RULES_EVERYONE = "everyone";
  *  `undoes` the teammates' accepted changes it would drop, oldest first. */
 export interface TeamRuleReplace { heading: string; text: string; diff: string; undoes?: { author_name?: string | null; accepted_at: string }[] }
 export interface TeamRulesShared { team: string; scopes: { space: string; markdown: string; head: string | null; /** A version there is not on this computer yet; a change there is refused. */ unreadable?: boolean;
-  /** The person's own rules this page has with other text: what sharing each again replaces. */ replacing?: TeamRuleReplace[] }[] }
+  /** The person's own rules this page has with other text: what sharing each again replaces. */ replacing?: TeamRuleReplace[];
+  /** The rules on this page the owner or an admin locked (UX-RULE-SHARE-8); a rule the team's list of locks holds twice is here once per copy. */ locked?: TeamRuleLock[];
+  /** Locks the team still keeps on this page that do not hold: teammates receive those rules as ordinary ones. */ inactive?: TeamRuleLock[] }[];
+  /** The team's list of locked rules could not be read: no lock is shown, and Lock and Unlock are refused. */ locks_unreadable?: boolean }
 /** `replaced`: a share put the person's text in place of the team's rule of
  *  that name ("Updated"), so taking it back is not its Undo. */
 export interface TeamRulesDecision { space: string; accepted: boolean; note?: string | null; replaced?: boolean }
@@ -2185,6 +2188,24 @@ export async function teamRulesShared(): Promise<TeamRulesShared> { return teamR
 export async function teamRulesShare(space: string, heading: string, head: string | null, text: string): Promise<TeamRulesDecision> { return teamRulesCall("team_rules_share", { space, heading, head, text }); }
 /** Takes a shared group back off the team's Rules; `head` as for sharing. */
 export async function teamRulesUnshare(space: string, heading: string, head: string | null): Promise<TeamRulesDecision> { return teamRulesCall("team_rules_unshare", { space, heading, head }); }
+
+/** Why a team rule is locked: only for safety or for permissions. */
+export type TeamLockReason = TeamRuleLock["reason"];
+/** What a lock or an unlock did (`wenlan_types::team::TeamRuleLockAnswer`). */
+export interface TeamRuleLockAnswer { space: string; heading: string; locked: boolean; reason?: TeamLockReason | null; unchanged?: boolean; note?: string | null; team?: string | null; at?: string | null;
+  /** Why it was locked just before this change; left out when it was not. */ was?: TeamLockReason | null }
+/** Locks one `##` rule on a team's Rules page, for safety or permissions,
+ *  as the person: on the team this computer hosts (no `team`), or, as its
+ *  owner or an admin, on a team hosted elsewhere (`team` is its name or
+ *  address). `head` is the page's approved version the person read; the
+ *  daemon refuses (`stale`) once the page moved on. `seen` is the lock the
+ *  person saw: when it was set, or `""` for none; the team server refuses
+ *  (`changed_since`) when the lock is no longer like that (UX-RULE-SHARE-8). */
+export async function teamRulesLock(space: string, heading: string, reason: TeamLockReason, head: string, team: string | null, seen: string): Promise<TeamRuleLockAnswer> { return teamRulesCall("team_rules_lock", { space, heading, reason, head, team, undo: seen }); }
+/** Takes the lock off one team rule, as the person; `team` and `seen` as
+ *  for locking. `copies`, only on the team's host: when each copy was set
+ *  of a rule the team's list of locks holds more than once. */
+export async function teamRulesUnlock(space: string, heading: string, team: string | null, seen: string, copies?: readonly string[]): Promise<TeamRuleLockAnswer> { return teamRulesCall("team_rules_unlock", { space, heading, team, undo: seen, copies: copies ?? [] }); }
 
 /** One group of rules a change to a team Rules page changes
  *  (`wenlan_types::team::TeamRuleGroupChange`): before and after, `""` for a
@@ -2310,7 +2331,9 @@ export interface TeamRulesReceivedTeam {
   fetched_at?: string | null;
   reachable: boolean;
   /** `locked`: the rule groups the team locked on that page (UX-RULE-SHARE-9). */
-  scopes: { place: TeamRulesPlace; markdown: string; approved_at?: string | null; locked?: TeamRuleLock[] }[];
+  scopes: { place: TeamRulesPlace; markdown: string; approved_at?: string | null; locked?: TeamRuleLock[];
+    /** The approved version received: the owner or an admin locks on it from here (UX-RULE-SHARE-8). */ revision?: string | null;
+    /** Locks that do not hold on this page, listed only for the team's owner or an admin. */ inactive?: TeamRuleLock[] }[];
   refused?: { place: TeamRulesPlace; reason: "key_like" | "too_large" }[];
   /** The person switched this team's Everywhere rules off on this computer. */
   everywhere_off?: boolean;

@@ -514,7 +514,17 @@ fn ux_rule_share_9_locked_rules_stay_on_with_the_switch_off() {
         m.answer(Ok(rules(vec![page])), "2026-12-11T11:00:00Z");
         assert!(locked_everywhere_layers(&m.settings).unwrap().is_empty());
         assert!(m.team().scopes[0].locked.is_empty());
+        assert!(m.team().scopes[0].inactive.is_empty());
     }
+    // An admin still sees the lock that does not hold, to take it off.
+    let admin = TeamMe {
+        admin: true,
+        ..me("m1")
+    };
+    super::super::remember_membership(&m.settings, URL, KEY, &admin).unwrap();
+    let scope = m.team().scopes.remove(0);
+    assert!(scope.locked.is_empty(), "{scope:?}");
+    assert_eq!(scope.inactive, vec![lock("A")]);
 }
 
 /// The computer that hosts a team keeps none of that team's received
