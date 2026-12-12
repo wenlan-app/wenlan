@@ -1072,16 +1072,34 @@ async fn page_rule_lines(
     Ok(lines)
 }
 
+/// The Space lines kept off the tools, read once for a pass over Spaces:
+/// reading them loads the whole tool setup.
+async fn held_lines() -> Result<BTreeSet<(String, String)>, ServerError> {
+    if wenlan_core::rulesync_personal::enabled() {
+        crate::rulesync_routes::personal_rules::applied::held_back_lines().await
+    } else {
+        Ok(BTreeSet::new())
+    }
+}
+
 async fn read_rules_for_space(
     db: &MemoryDB,
     own: &OwnRulePages,
     space: &wenlan_types::Space,
 ) -> Result<SpaceRulesResponse, ServerError> {
+    read_rules_for_space_held(db, own, space, &held_lines().await?).await
+}
+
+async fn read_rules_for_space_held(
+    db: &MemoryDB,
+    own: &OwnRulePages,
+    space: &wenlan_types::Space,
+    held: &BTreeSet<(String, String)>,
+) -> Result<SpaceRulesResponse, ServerError> {
     let mut response = read_personal_rules_for_space(db, own, space).await?;
     if wenlan_core::rulesync_personal::enabled() {
         // Lines kept off the tools for want of evidence stay on their page,
         // and no AI tool reads them here.
-        let held = crate::rulesync_routes::personal_rules::applied::held_back_lines().await?;
         if !held.is_empty() {
             response.lines.retain(|line| {
                 !held.contains(&(
@@ -2370,13 +2388,22 @@ async fn rules_by_layer(
         }
     }
     let mut layers: HashMap<String, (String, Vec<SkillLine>)> = HashMap::new();
-    for space in db.list_spaces().await? {
+    let spaces = db.list_spaces().await?;
+    let held = if spaces.is_empty() {
+        BTreeSet::new()
+    } else {
+        held_lines().await?
+    };
+    for space in spaces {
         let folder = wenlan_core::space_folders::folder_name(&space.name);
         let layer = &mut layers
             .entry(folder)
             .or_insert_with(|| (space.name.clone(), Vec::new()))
             .1;
-        for line in read_rules_for_space(db, &own, &space).await?.lines {
+        for line in read_rules_for_space_held(db, &own, &space, &held)
+            .await?
+            .lines
+        {
             if !line.general {
                 layer.push(line);
             } else if seen.insert(line.text.trim().to_lowercase()) {
@@ -4439,8 +4466,14 @@ pub async fn handle_suggestions(
 async fn approved_rule_ids(db: &MemoryDB) -> Result<HashSet<String>, ServerError> {
     let own = OwnRulePages::none();
     let mut ids = HashSet::new();
-    for space in db.list_spaces().await? {
-        let response = read_rules_for_space(db, &own, &space).await?;
+    let spaces = db.list_spaces().await?;
+    let held = if spaces.is_empty() {
+        BTreeSet::new()
+    } else {
+        held_lines().await?
+    };
+    for space in spaces {
+        let response = read_rules_for_space_held(db, &own, &space, &held).await?;
         ids.extend(response.lines.into_iter().map(|line| line.id));
     }
     Ok(ids)
