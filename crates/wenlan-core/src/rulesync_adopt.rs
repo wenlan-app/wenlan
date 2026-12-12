@@ -1607,7 +1607,7 @@ fn referenced_rule_skip() -> AdoptionSkip {
 
 /// Read a leading generated-file comment. Generator names are metadata;
 /// only a declared source path is an import.
-fn generated_header(text: &str) -> Option<(&str, Option<&str>)> {
+pub(crate) fn generated_header(text: &str) -> Option<(&str, Option<&str>)> {
     let comment = text.trim_start().strip_prefix("<!--")?;
     let (header, body) = comment.split_once("-->")?;
     let header = header.trim();

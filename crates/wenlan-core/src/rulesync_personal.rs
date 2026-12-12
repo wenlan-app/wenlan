@@ -1831,6 +1831,7 @@ pub fn adoption_plan(adoption: &Adoption) -> Result<AdoptionPlan> {
 #[serde(bound(deserialize = "Content: Deserialize<'de>"))]
 pub struct PersonalMaster<Content = Vec<u8>> {
     pub shared: String,
+    #[serde(deserialize_with = "deserialize_overlays")]
     pub overlays: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub read_when_needed: BTreeMap<String, ReadWhenNeeded>,
@@ -1850,6 +1851,21 @@ pub struct PersonalMaster<Content = Vec<u8>> {
     pub codex_sync_replaced: bool,
     pub skills: Vec<AdoptedSkill<Content>>,
     pub overrides: BTreeMap<String, LocalText>,
+}
+
+fn deserialize_overlays<'de, D>(
+    deserializer: D,
+) -> std::result::Result<BTreeMap<String, String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let mut overlays = BTreeMap::<String, String>::deserialize(deserializer)?;
+    for text in overlays.values_mut() {
+        if let Some((body, _)) = rulesync_adopt::generated_header(text) {
+            *text = body.trim_start_matches(['\r', '\n']).to_owned();
+        }
+    }
+    Ok(overlays)
 }
 
 /// A personal rule whose full text is delivered to one file and named from
@@ -2207,6 +2223,8 @@ impl PersonalMaster {
         delivered_base: &str,
         live: &str,
     ) -> Result<String> {
+        let live = rulesync_adopt::generated_header(live)
+            .map_or(live, |(body, _)| body.trim_start_matches(['\r', '\n']));
         let authored_base = self.authored_rule_text(target);
         let generated = delivered_base.strip_prefix(&authored_base).unwrap_or("");
         let (live, generated) = match crate::rulesync_team_part::part_of_generated(generated) {
@@ -2662,6 +2680,30 @@ pub mod sharing;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rulesync_authored_overlay_ignores_generated_header() {
+        let mut master: PersonalMaster = serde_json::from_str(
+            r#"{"shared":"","overlays":{},"codex_sync_replaced":false,"skills":[],"overrides":{}}"#,
+        )
+        .unwrap();
+        master.shared = "Shared rule.\n".into();
+        let live = "<!-- Generated from ~/.agents/AGENTS.md. Edit the canonical source and reinstall this payload. -->\nShared rule.\n";
+        assert_eq!(
+            master
+                .authored_overlay("cursor", &master.shared, live)
+                .unwrap(),
+            ""
+        );
+    }
+
+    #[test]
+    fn rulesync_deserialize_overlays_strips_generated_header() {
+        let json = r#"{"shared":"","overlays":{"cursor":"<!-- Generated from ~/.agents/AGENTS.md. Edit the canonical source and reinstall this payload. -->\n\n","other":"Cursor rule.\n"},"codex_sync_replaced":false,"skills":[],"overrides":{}}"#;
+        let master: PersonalMaster = serde_json::from_str(json).unwrap();
+        assert_eq!(master.overlays["cursor"], "");
+        assert_eq!(master.overlays["other"], "Cursor rule.\n");
+    }
 
     /// Refusals name a tool by its agent id from wenlan-types; it must be
     /// the id `wenlan rules use-shared-again` accepts.
