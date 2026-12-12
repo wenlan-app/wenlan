@@ -17,6 +17,10 @@ pub(crate) struct Waiting {
     pub(crate) layer_name: String,
     pub(crate) revision: String,
     pub(crate) markdown: String,
+    /// The edited block as the file shows it, when that is only part of
+    /// `markdown` (the team locked some of its rules).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) shown: Option<String>,
     pub(crate) files: Vec<String>,
     pub(crate) first_seen: String,
 }

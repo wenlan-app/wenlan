@@ -803,6 +803,7 @@ mod not_found_mapping_tests {
                     layer_name: "Team".into(),
                     revision: "rev".into(),
                     markdown: "rule".into(),
+                    shown: None,
                     files: vec!["CLAUDE.md".into()],
                     first_seen: "2026-11-26T00:00:00Z".into(),
                 },

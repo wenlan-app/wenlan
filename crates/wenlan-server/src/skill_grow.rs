@@ -1590,6 +1590,7 @@ pub(crate) async fn preference_rule_on_confirm(
                         layer_name: layer.name,
                         revision: layer.revision,
                         markdown,
+                        shown: None,
                         files: vec![format!("preference:{preference_id}")],
                         first_seen: chrono::Utc::now().to_rfc3339(),
                     },

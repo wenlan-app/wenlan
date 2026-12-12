@@ -151,7 +151,9 @@ const ONLY_THE_PERSON_EVERYWHERE: &str =
 /// PUT /api/team/rules/everywhere — on a teammate's computer: keeps one
 /// team's Everywhere rules in this computer's AI tools' files, or out of
 /// them (UX-RULE-SHARE-3). They stay received and listed either way; the
-/// next delivery round adds or removes the team's part. Tool sync is never
+/// next delivery round adds or removes the team's part. The rules the team
+/// locked stay in either way, and the answer says how many
+/// (UX-RULE-SHARE-9). Tool sync is never
 /// turned on here.
 pub(super) async fn everywhere(
     headers: HeaderMap,
@@ -179,11 +181,19 @@ pub(super) fn everywhere_at(
     request: &TeamRulesEverywhereRequest,
 ) -> Result<TeamRulesEverywhereAnswer, WenlanError> {
     let switched = shared_space::set_everywhere(settings, request.team.as_deref(), request.on)?;
+    // The switch is already saved: a count that cannot be read says none
+    // rather than failing the change.
+    let locked_stay = shared_space::locked_everywhere_count(settings, &switched.url)
+        .unwrap_or_else(|error| {
+            tracing::warn!(%error, "[team rules] locked rules could not be counted");
+            0
+        });
     Ok(TeamRulesEverywhereAnswer {
         team: switched.team,
         url: switched.url,
         on: switched.on,
         tool_sync_off: false,
+        locked_stay,
     })
 }
 
