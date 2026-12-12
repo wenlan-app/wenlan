@@ -841,6 +841,14 @@ pub fn system_home() -> Result<PathBuf> {
     dirs::home_dir().context("cannot find the home directory")
 }
 
+pub const CURSOR_RULE_HEADER: &str =
+    "---\ndescription: Your personal rules, kept by Wenlan\nalwaysApply: true\n---\n";
+
+pub fn cursor_rule_body(text: &str) -> Option<&str> {
+    text.strip_prefix(CURSOR_RULE_HEADER)
+        .or_else(|| text.strip_prefix(&CURSOR_RULE_HEADER.replace('\n', "\r\n")))
+}
+
 /// One v43.11.0 global output, with a home-relative delivery path.
 #[derive(Clone, Copy)]
 pub struct GlobalOutput {
@@ -896,6 +904,11 @@ pub struct PersonalTarget {
 
 impl PersonalTarget {
     pub fn folder(&self) -> &Path {
+        // Cursor rules live below `.cursor/rules`, but Cursor is installed as
+        // soon as its top-level configuration folder exists.
+        if self.id == "cursor" {
+            return Path::new(".cursor");
+        }
         Path::new(self.rules.destination)
             .parent()
             .expect("tool folder")
@@ -969,7 +982,7 @@ pub const PERSONAL_TARGETS: &[PersonalTarget] = &[
         id: "cursor",
         agent: "cursor",
         tool: SavedSkillTool::Cursor,
-        rules: GlobalOutput::mapped("codexcli", ".codex/AGENTS.md", ".cursor/AGENTS.md"),
+        rules: GlobalOutput::mapped("codexcli", ".codex/AGENTS.md", ".cursor/rules/wenlan.mdc"),
         skills: GlobalOutput::native("cursor", CURSOR_SKILLS_DIR),
     },
     PersonalTarget {
@@ -3225,7 +3238,7 @@ mod tests {
                 ".copilot/copilot-instructions.md",
                 ".copilot/skills",
             ),
-            ("cursor", ".cursor/AGENTS.md", ".cursor/skills"),
+            ("cursor", ".cursor/rules/wenlan.mdc", ".cursor/skills"),
             (
                 "opencode",
                 ".config/opencode/AGENTS.md",
@@ -3258,6 +3271,21 @@ mod tests {
         assert_eq!(
             format!("%USERPROFILE%\\{windows_relative}"),
             r"%USERPROFILE%\.gemini\GEMINI.md"
+        );
+    }
+
+    #[test]
+    fn cursor_mdc_header_is_not_imported_as_rule_text() {
+        let home = tempfile::tempdir().unwrap();
+        let rules = home.path().join(".cursor/rules/wenlan.mdc");
+        std::fs::create_dir_all(rules.parent().unwrap()).unwrap();
+        std::fs::write(rules, format!("{CURSOR_RULE_HEADER}Cursor rule body.\n")).unwrap();
+
+        let adoption = discover_adoption(home.path()).unwrap();
+
+        assert_eq!(
+            adoption.overlays.get("cursor").map(String::as_str),
+            Some("Cursor rule body.\n")
         );
     }
 

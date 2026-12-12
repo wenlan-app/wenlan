@@ -2512,7 +2512,7 @@ mod tests {
             &[
                 (CLAUDE_RULES, CLAUDE_RULE),
                 (CODEX_RULES, "Read local notes.\n"),
-                (".cursor/AGENTS.md", "Prefer short edits.\n"),
+                (".cursor/rules/wenlan.mdc", "Prefer short edits.\n"),
                 (".claude/skills/glossary/SKILL.md", body),
                 (
                     ".cursor/skills/private/SKILL.md",
@@ -3628,6 +3628,7 @@ mod tests {
     fn ux_skill_26_rulesync_share_moves_common_rules_and_preserves_tool_only_files() {
         let f = Fixture::new();
         rule_fixture(&f);
+        fs::create_dir(f.setup.home.join(".cursor")).unwrap();
         let owner_items = [
             (".codex/skills/codex-only/SKILL.md", SKILL),
             (
@@ -3684,7 +3685,15 @@ mod tests {
             assert!(!overlay.contains(COMMON_RULE));
             assert!(!overlay.contains(REVIEW_RULE));
         }
-        for path in [CLAUDE_RULES, CODEX_RULES, GEMINI_RULES] {
+        assert!(f
+            .text(".cursor/rules/wenlan.mdc")
+            .starts_with(CURSOR_RULE_HEADER));
+        for path in [
+            CLAUDE_RULES,
+            CODEX_RULES,
+            GEMINI_RULES,
+            ".cursor/rules/wenlan.mdc",
+        ] {
             let text = f.text(path);
             assert!(text.contains("Already shared."));
             assert_eq!(text.lines().filter(|line| *line == COMMON_RULE).count(), 1);
