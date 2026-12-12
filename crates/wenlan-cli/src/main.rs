@@ -617,7 +617,15 @@ async fn dispatch(cli: Cli) -> anyhow::Result<ExitCode> {
                 command: commands::ingest::SourcesCommand::Read(_)
             }
     );
-    if tool_backed {
+    if tool_backed
+        && !matches!(
+            &cli.command,
+            Commands::Memories {
+                action: Some(commands::page_tools::MemoryAction::Decide),
+                ..
+            }
+        )
+    {
         if cli.all_spaces {
             anyhow::bail!(
                 "--all-spaces is not supported by this command; name one Space with --space"
@@ -919,10 +927,9 @@ async fn dispatch(cli: Cli) -> anyhow::Result<ExitCode> {
         )?
         .with_session(session.clone())?
         .with_recovery(recovery_enabled)
-    } else if is_export {
-        // Export is a native read: no flag means every Space, `--space X`
-        // scopes the bundle to X, and a strict `WENLAN_SPACE` pin wins
-        // (the resolver refuses `--all-spaces` under a pin).
+    } else if is_export || matches!(&cli.command, Commands::Pages { action: None, .. }) {
+        // Native file reads default to the whole library. A strict pin wins
+        // over any flag, including on the page and source requests for --print.
         let strict_space = std::env::var("WENLAN_SPACE").ok();
         effective_cli_space = resolve_native_read_space(
             strict_space.as_deref(),
@@ -972,6 +979,31 @@ async fn dispatch(cli: Cli) -> anyhow::Result<ExitCode> {
         }
         base_client
     };
+    if matches!(
+        &cli.command,
+        Commands::Memories {
+            action: Some(commands::page_tools::MemoryAction::Decide),
+            ..
+        }
+    ) {
+        use std::io::IsTerminal;
+        let person = commands::page_tools::confirm_is_the_persons(
+            agent_name.is_some() || session.is_some(),
+            std::io::stdin().is_terminal(),
+            std::io::stdout().is_terminal(),
+        );
+        if person && !client.is_local() {
+            anyhow::bail!("Decide from your own terminal on this computer.");
+        }
+        commands::page_tools::decide_memories(
+            &client,
+            person,
+            &mut std::io::stdin().lock(),
+            &mut std::io::stdout(),
+        )
+        .await?;
+        return Ok(ExitCode::SUCCESS);
+    }
     // Resolve Auto once based on stdout TTY state. Subcommands receive Json or Table only.
     let format = cli.format.resolve();
     match cli.command {

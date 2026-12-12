@@ -257,7 +257,7 @@ fn refusal(message: &str) -> CallToolResult {
 }
 
 /// Ask through the host's own prompt. `None` when no answer came.
-async fn ask_host(peer: &Peer<RoleServer>, question: &str) -> Option<HostAnswer> {
+pub(super) async fn ask_host(peer: &Peer<RoleServer>, question: &str) -> Option<HostAnswer> {
     let params = ElicitRequestParams::FormElicitationParams {
         meta: None,
         message: format!("{question}\n{ONLY_YOU}"),
@@ -303,7 +303,7 @@ impl WenlanMcpServer {
         source: AnswerSource,
         plan_id: String,
         fingerprint: String,
-    ) -> Result<bool, &'static str> {
+    ) -> Result<AiToolAnswerReply, &'static str> {
         tracing::debug!(
             ?source,
             "Relaying the person's answer to a waiting rule change"
@@ -326,7 +326,7 @@ impl WenlanMcpServer {
             )
             .await
         {
-            Ok(reply) => Ok(reply.team_copy_left),
+            Ok(reply) => Ok(reply),
             Err(WenlanError::Api {
                 status: 404 | 422, ..
             }) => Err(GONE),
@@ -362,8 +362,8 @@ impl WenlanMcpServer {
                 Ok(source) => self
                     .relay_answer(source, plan.id, plan.fingerprint)
                     .await
-                    .map(|team_copy_left| {
-                        if team_copy_left {
+                    .map(|reply| {
+                        if reply.team_copy_left {
                             CHANGE_APPLIED_TEAM_LEFT
                         } else {
                             CHANGE_APPLIED
@@ -456,7 +456,7 @@ impl WenlanMcpServer {
     /// no request can change. Over the web, the relay forwards no answer to a
     /// prompt anyway, so asking would only wait out the timeout; the card and
     /// "answer in Wenlan" are the answer there.
-    fn host_prompt_reaches_the_person(&self, peer: &Peer<RoleServer>) -> bool {
+    pub(super) fn host_prompt_reaches_the_person(&self, peer: &Peer<RoleServer>) -> bool {
         !crate::serve::is_connector_profile(self.tool_profile)
             && peer
                 .supported_elicitation_modes()
@@ -535,8 +535,19 @@ impl WenlanMcpServer {
         fingerprint: String,
     ) -> CallToolResult {
         match self.relay_answer(source, plan_id, fingerprint).await {
-            Ok(false) => text(TURNED_ON),
-            Ok(true) => text(TURNED_ON_TEAM_LEFT),
+            Ok(reply) => {
+                let mut message = if reply.team_copy_left {
+                    TURNED_ON_TEAM_LEFT
+                } else {
+                    TURNED_ON
+                }
+                .to_owned();
+                for notice in reply.mcp_key_notices {
+                    message.push('\n');
+                    message.push_str(&notice);
+                }
+                text(&message)
+            }
             Err(refused) => refusal(refused),
         }
     }

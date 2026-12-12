@@ -26,6 +26,11 @@ pub async fn count_citation_memory_lookups<F: std::future::Future>(read: F) -> (
         .await
 }
 
+#[cfg(any(test, feature = "test-query-observer"))]
+pub(super) fn record_memory_lookup() {
+    let _ = MEMORY_LOOKUPS.try_with(|count| count.set(count.get() + 1));
+}
+
 fn sql(error: libsql::Error) -> WenlanError {
     WenlanError::VectorDb(format!("citation provenance: {error}"))
 }
@@ -446,7 +451,7 @@ async fn downgrade_on(
             continue;
         }
         #[cfg(any(test, feature = "test-query-observer"))]
-        let _ = MEMORY_LOOKUPS.try_with(|count| count.set(count.get() + 1));
+        record_memory_lookup();
         let mut rows=conn.query("SELECT DISTINCT source,source_id FROM memories WHERE (source_id=?1 OR id=?1) AND NULLIF(space,?3) IS ?2 AND COALESCE(pending_revision,0)=0 LIMIT 2",libsql::params![citation.locator.as_str(),space,UNFILED_SPACE_ID]).await.map_err(sql)?;
         let mut sources = Vec::new();
         while let Some(row) = rows.next().await.map_err(sql)? {

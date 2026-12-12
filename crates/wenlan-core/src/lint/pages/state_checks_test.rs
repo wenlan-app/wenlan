@@ -563,3 +563,13 @@ async fn uncategorized_scope_load_pages_finds_unfiled_workspace_and_excludes_reg
     assert_eq!(pages.len(), 1);
     assert_eq!(pages[0].id, "page-unfiled");
 }
+
+#[tokio::test]
+async fn active_entity_shadow_needs_no_markdown_projection() {
+    let (db, _dir) = test_db().await;
+    db.create_entity("Rust", "concept", Some("alpha"))
+        .await
+        .unwrap();
+    let snapshot = db.open_lint_snapshot().await.unwrap();
+    assert!(!has_active_pages(&snapshot).await.unwrap());
+}

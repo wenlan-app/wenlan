@@ -98,6 +98,7 @@ fn receive_from(
                 markdown: "- Write the test first.\n".into(),
                 revision: "a".repeat(64),
                 approved_at: None,
+                locked: Vec::new(),
             }],
             offers: Vec::new(),
             skill_scopes,

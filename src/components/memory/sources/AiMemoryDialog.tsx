@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { emit } from "@tauri-apps/api/event";
 import { useTranslation } from "react-i18next";
-import { followAiMemoryTool, getAiMemoryImport, startAiMemoryImport, stopAiMemoryImport, undoAiMemoryTool } from "../../../lib/tauri";
+import { followAiMemoryTool, getAiMemoryImport, listMemoriesRich, startAiMemoryImport, stopAiMemoryImport, undoAiMemoryTool } from "../../../lib/tauri";
 import { InlineConfirm } from "../remoteAccessParts";
 import SourceDialog from "./SourceDialog";
 import { aiToolName as toolName, followedAiTools } from "./aiMemoryFollowed";
@@ -25,6 +26,13 @@ export default function AiMemoryDialog({ onClose, onPaste }: {
   // While the tools are being read, look again every few seconds, so a
   // tool followed again shows what came in once the read is done.
   const status = useQuery({ queryKey: ["aiMemoryImport"], queryFn: getAiMemoryImport, refetchInterval: (query) => query.state.data?.reading ? 2000 : false });
+  const held = status.data?.held ?? 0;
+  const [showHeld, setShowHeld] = useState(false);
+  const heldMemories = useQuery({
+    queryKey: ["memories", "held"],
+    queryFn: () => listMemoriesRich(undefined, undefined, undefined, 50, true),
+    enabled: showHeld && held > 0,
+  });
   const refresh = () => qc.invalidateQueries({ queryKey: ["aiMemoryImport"] });
   const start = useMutation({ mutationFn: startAiMemoryImport, onMutate: begin, onSuccess: refresh, onError: fail });
   const stop = useMutation({ mutationFn: stopAiMemoryImport, onMutate: begin, onSuccess: refresh, onError: fail });
@@ -112,6 +120,17 @@ export default function AiMemoryDialog({ onClose, onPaste }: {
             onConfirm={() => { setAsking(null); undoTool.mutate(b.tool); }}
             onCancel={() => { setAsking(null); setFocusOn(`undo:${b.tool}`); }} />}
         </div>)}
+        {held > 0 && <>
+          <div className="source-ai-memory-row">
+            <span>{t("sourceAccess.aiMemoryHeld", { count: held })}</span>
+            <button type="button" className="page-editor-action" aria-expanded={showHeld} onClick={() => setShowHeld(!showHeld)}>{t("sourceAccess.aiMemoryDecide")}</button>
+          </div>
+          {showHeld && heldMemories.isError && <p role="alert">{t("sourceAccess.aiMemoryFailed")}</p>}
+          {showHeld && heldMemories.data?.map((memory) => <div key={memory.source_id} className="source-ai-memory-row">
+            <button type="button" className="page-info-source-button" onClick={() => { void emit("navigate-to-memory", { sourceId: memory.source_id }); onClose(); }}>
+              {memory.title.trim() || memory.content.trimStart().split("\n", 1)[0]}</button>
+          </div>)}
+        </>}
         {following && waitingForModel && <p data-testid="ai-memory-no-model">{t("sourceAccess.aiMemoryNoModelWaiting", { count: waitingTotal })}</p>}
         {following && stopped.map((tool) => <div key={tool} className="source-ai-memory-row" data-testid="ai-memory-stopped">
           <span>{t("sourceAccess.aiMemoryToolStopped", { tool: toolName(tool) })}</span>

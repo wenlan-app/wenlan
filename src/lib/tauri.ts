@@ -1293,6 +1293,7 @@ export interface RulesSetupStatus {
   review_tools: Record<string, RulesSetupTool>;
   last_checked_at?: number;
   tools?: RulesToolStatus[];
+  mcp_key_notices?: string[];
   rule_import_finished?: boolean;
   /** Whole-setup states, such as saved rules that can't be read. */
   notice_codes?: RulesSetupNotice[];
@@ -1482,7 +1483,9 @@ export interface SkillRemovedLine {
 export interface AppliedChangeLine {
   /** Names this change for Undo. */
   id: string;
-  kind: "added" | "taken_out";
+  kind: "added" | "taken_out" | "changed";
+  /** For `changed`: the AI app or tool that changed the rules, by its own name. */
+  by?: string;
   /** Where the change came from. The weekly kinds are said without a number (UX-SKILL-54). */
   from?: "weekly_preferences" | "weekly_lessons";
   count: number;
@@ -2306,7 +2309,8 @@ export interface TeamRulesReceivedTeam {
   url: string;
   fetched_at?: string | null;
   reachable: boolean;
-  scopes: { place: TeamRulesPlace; markdown: string; approved_at?: string | null }[];
+  /** `locked`: the rule groups the team locked on that page (UX-RULE-SHARE-9). */
+  scopes: { place: TeamRulesPlace; markdown: string; approved_at?: string | null; locked?: TeamRuleLock[] }[];
   refused?: { place: TeamRulesPlace; reason: "key_like" | "too_large" }[];
   /** The person switched this team's Everywhere rules off on this computer. */
   everywhere_off?: boolean;
@@ -2333,7 +2337,13 @@ export interface TeamRulesReceivedSkill {
   approved_at?: string | null;
 }
 /** What `PUT /api/team/rules/everywhere` changed. */
-export interface TeamRulesEverywhereAnswer { team?: string | null; url: string; on: boolean; tool_sync_off?: boolean }
+/** A rule group a team locked, by its `##` heading: why, who and when
+ *  (UX-RULE-SHARE-9). It is written last in the AI tools' files, wins over
+ *  the person's own rules and stays on with the team's rules off. */
+export interface TeamRuleLock { heading: string; reason: "safety" | "permissions"; by?: string | null; at: string }
+
+/** `locked_stay`: how many of the team's Everywhere rules are locked and stay on either way. */
+export interface TeamRulesEverywhereAnswer { team?: string | null; url: string; on: boolean; tool_sync_off?: boolean; locked_stay?: number }
 
 export async function teamRulesReceived(): Promise<TeamRulesReceived> { return invoke("team_rules_received"); }
 /** Keeps one team's Everywhere rules in this computer's AI tools (`on`) or
@@ -2901,6 +2911,8 @@ export interface AiMemoryFollow {
 }
 
 export interface AiMemoryStatus {
+  /** Memories on hold until the person decides. */
+  held?: number;
   /** Memories each AI tool keeps on this computer. */
   found: { tool: string; memories: number }[];
   /** A model to read them with is set up. */
@@ -3800,6 +3812,8 @@ export interface Page {
    */
   refresh_blocked_reason?: string | null;
   selection_impacts?: { reason: "selection_removed" | "disconnected" | "unknown"; titles: string[]; unavailable: boolean }[];
+  /** Readable historical memories on a detail read. Never page inputs. */
+  detached_memory_ids?: string[];
   user_edited?: boolean;
   /** Who wrote the page's last version (`page_history.edited_by`), such as
    *  `shared_person:<member>` for another member of a shared Space. */
@@ -4166,6 +4180,8 @@ export type ConceptSource = PageSource;
 export interface PageSourceWithMemory {
   source: PageSource;
   memory: MemoryItem | null;
+  replacement?: { source_id: string; title: string } | null;
+  reference?: { title: string } | null;
 }
 
 /** @deprecated Use {@link PageSourceWithMemory} instead. Kept for gradual migration. */
@@ -4913,12 +4929,14 @@ export async function listMemoriesRich(
   memoryType?: string,
   confirmed?: boolean,
   limit?: number,
+  held?: boolean,
 ): Promise<MemoryItem[]> {
   const memories = await invoke<MemoryItem[]>("list_memories_cmd", {
     domain: domain ?? null,
     memoryType: memoryType ?? null,
     confirmed: confirmed ?? null,
     limit: limit ?? null,
+    held: held ?? null,
   });
   return withDomainArray(memories);
 }
@@ -5275,9 +5293,13 @@ export async function confirmMemory(sourceId: string, confirmed: boolean = true)
   return invoke("confirm_memory", { sourceId, confirmed });
 }
 
-/** Permanently deletes the memory — the "forget" half of the curate flow. */
-export async function deleteMemory(sourceId: string): Promise<void> {
-  return invoke("delete_memory", { sourceId });
+/** Delete permanently by default. A held decision can instead forget the memory. */
+export async function deleteMemory(sourceId: string, permanent?: boolean): Promise<void> {
+  return invoke("delete_memory", { sourceId, ...(permanent === undefined ? {} : { permanent }) });
+}
+
+export async function restoreMemory(sourceId: string): Promise<void> {
+  return invoke("restore_memory", { sourceId });
 }
 
 export async function getPendingRevision(sourceId: string): Promise<PendingRevision | null> {

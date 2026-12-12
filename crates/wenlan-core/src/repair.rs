@@ -3939,7 +3939,7 @@ async fn capture_rename_page_row_on_snapshot(
     let mut rows = snapshot
         .query(
             "SELECT title,version,status,space
-               FROM pages WHERE id=?1 LIMIT 2",
+               FROM pages WHERE id=?1 AND COALESCE(kind,'concept')!='entity' LIMIT 2",
             libsql::params::Params::Positional(vec![libsql::Value::Text(page_id.to_string())]),
         )
         .await
@@ -4171,7 +4171,7 @@ async fn validate_rename_page_title_collision_on_snapshot(
             "SELECT
                  EXISTS(
                     SELECT 1 FROM pages
-                     WHERE status='active' AND id<>?1
+                     WHERE status='active' AND id<>?1 AND COALESCE(kind,'concept')!='entity'
                        AND space=COALESCE(?4,'00000000-0000-4000-8000-000000000001')
                        AND lower(title)=lower(?2)),
                  EXISTS(
@@ -4215,7 +4215,7 @@ pub(crate) async fn validate_rename_page_title_collision_on_connection(
             "SELECT
                  EXISTS(
                     SELECT 1 FROM pages
-                     WHERE status='active' AND id<>?1
+                     WHERE status='active' AND id<>?1 AND COALESCE(kind,'concept')!='entity'
                        AND space=COALESCE(?4,'00000000-0000-4000-8000-000000000001')
                        AND lower(title)=lower(?2)),
                  EXISTS(

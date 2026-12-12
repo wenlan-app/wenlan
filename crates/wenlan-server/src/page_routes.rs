@@ -104,6 +104,7 @@ pub(crate) fn register_manual_edit(
 /// until it has `limit` of them or the rows run out. Rescanning from the top
 /// costs O(offset) rows per call, which is cheap at library sizes and keeps
 /// the wire unchanged for every client.
+#[allow(clippy::too_many_arguments)]
 async fn list_visible_browse_pages(
     db: &wenlan_core::db::MemoryDB,
     grant: &wenlan_core::truth_contract::TruthGrant,
@@ -112,6 +113,7 @@ async fn list_visible_browse_pages(
     offset: usize,
     scope: &wenlan_core::read_scope::ReadScope,
     private: bool,
+    knowledge_only: bool,
 ) -> Result<Vec<wenlan_core::pages::Page>, wenlan_core::WenlanError> {
     const MIN_SCAN_BATCH: usize = 100;
     let batch = limit.max(MIN_SCAN_BATCH);
@@ -132,6 +134,10 @@ async fn list_visible_browse_pages(
         let read = rows.len();
         row_offset += read;
         for page in wenlan_core::truth_adapter::filter_pages(db, grant, rows).await? {
+            // The Library's rule: entity shadow pages are not notes.
+            if knowledge_only && page.creation_kind == "entity" {
+                continue;
+            }
             if skipped < offset {
                 skipped += 1;
             } else if window.len() < limit {
@@ -166,6 +172,9 @@ pub async fn handle_list_pages(
         .get("offset")
         .and_then(|o| o.parse().ok())
         .unwrap_or(0);
+    // `knowledge_only=true` leaves out entity shadow pages; the web Atlas
+    // still reads them, so the default keeps them.
+    let knowledge_only = params.get("knowledge_only").is_some_and(|v| v == "true");
 
     let (db, page_root) = {
         let s = state.read().await;
@@ -178,9 +187,18 @@ pub async fn handle_list_pages(
         crate::read_scope::effective_read_scope(&db, space.as_deref(), header_space.as_deref())
             .await?;
     let private = crate::team_actor::can_read_private_memories(&headers);
-    let pages = list_visible_browse_pages(&db, &view.grant, status, limit, offset, &scope, private)
-        .await
-        .map_err(|e| ServerError::SearchFailed(e.to_string()))?;
+    let pages = list_visible_browse_pages(
+        &db,
+        &view.grant,
+        status,
+        limit,
+        offset,
+        &scope,
+        private,
+        knowledge_only,
+    )
+    .await
+    .map_err(|e| ServerError::SearchFailed(e.to_string()))?;
     // Enrich only the final scoped, truth-filtered browse result. Entity shadow
     // pages and drafts are browse records, not Markdown projection claims.
     let page_ids: Vec<String> = pages
@@ -249,6 +267,7 @@ pub async fn handle_list_pages(
         pages: pages
             .into_iter()
             .map(|page| PageInventoryEntry {
+                detached_memory_ids: Vec::new(),
                 basis: basis_by_page.remove(&page.id).unwrap_or_default(),
                 code_basis: code_basis_by_page.remove(&page.id).unwrap_or_default(),
                 storage_path: filenames.get(&page.id).cloned(),
@@ -475,6 +494,11 @@ pub async fn handle_get_page(
                 // The full list is the top-level `basis`; the entry's own
                 // non-ok list is for inventories.
                 page: PageInventoryEntry {
+                    detached_memory_ids: if full {
+                        db.detached_memory_ids(&page, &scope).await?
+                    } else {
+                        Vec::new()
+                    },
                     basis: Vec::new(),
                     code_basis: Vec::new(),
                     tags: wenlan_core::page_markdown::page_tags(&page.content),
@@ -575,6 +599,7 @@ async fn page_related_notes(
 /// enriched with memory metadata for display.
 pub async fn handle_get_page_sources(
     State(state): State<Arc<RwLock<ServerState>>>,
+    axum::extract::Query(params): axum::extract::Query<HashMap<String, String>>,
     headers: HeaderMap,
     crate::space_header::SpaceHeader(header_space): crate::space_header::SpaceHeader,
     view: crate::truth_guard::TruthView,
@@ -596,45 +621,30 @@ pub async fn handle_get_page_sources(
             None => Err(ServerError::NotFound("page not found".into())),
         };
     }
-    let sources = db.get_page_sources_scoped(&id, &scope).await?;
+    let page = db.page_source_set(&id, &scope).await?;
     // The provenance trail hangs off the page rather than being it, so it has
     // no entry form: `reduce_to_entry` strips `source_memory_ids` precisely
     // because handing them out turns a listing into a retrieval plan, and this
     // route hands out the memories themselves on top. Full or nothing.
-    let sources =
-        wenlan_core::truth_adapter::filter_page_refs(&db, &view.grant, sources, |source| {
-            source.page_id.as_str()
-        })
-        .await?;
-
-    let source_id_strings: Vec<String> =
-        sources.iter().map(|s| s.memory_source_id.clone()).collect();
-    let page = db.get_page(&id).await?;
-    let source_scope = page
-        .as_ref()
-        .and_then(|page| page.space.clone())
-        .filter(|space| !wenlan_core::read_scope::ReadScope::Uncategorized.matches(Some(space)))
-        .map(wenlan_core::read_scope::ReadScope::Space)
-        .unwrap_or(wenlan_core::read_scope::ReadScope::Uncategorized);
-    let memories = db
-        .citation_source_metadata(&source_id_strings, &source_scope)
-        .await
-        .map_err(|e| ServerError::SearchFailed(e.to_string()))?;
-
-    let result: Vec<wenlan_types::PageSourceWithMemory> = sources
-        .iter()
-        .map(|s| {
-            let memory = memories
-                .iter()
-                .find(|m| m.source_id == s.memory_source_id)
-                .cloned();
-            wenlan_types::PageSourceWithMemory {
-                source: s.clone(),
-                memory,
-            }
-        })
-        .collect();
-
+    let full = || {
+        wenlan_core::truth_adapter::filter_page_refs(&db, &view.grant, vec![id.as_str()], |id| *id)
+    };
+    if page.sources.is_empty() || full().await?.is_empty() {
+        return Ok(PageResponse::Local(Vec::new()));
+    }
+    // The optional link view is for local, whole-library readers. A request
+    // cannot widen a Space pin or a team grant, or change the evidence scope.
+    let links = params.get("links").is_some_and(|v| v == "true")
+        && !params.contains_key("space")
+        && matches!(scope, wenlan_core::read_scope::ReadScope::Global)
+        && matches!(
+            crate::security::bind_scope_from_env(),
+            crate::security::BindScope::Loopback | crate::security::BindScope::Unset
+        );
+    let result = db.enrich_page_sources(&page, links).await?;
+    if links && (db.page_source_set(&id, &scope).await? != page || full().await?.is_empty()) {
+        return Err(ServerError::NotFound("page not found".into()));
+    }
     Ok(PageResponse::Local(result))
 }
 
@@ -4554,6 +4564,146 @@ mod create_page_endpoint_tests {
         let (state, tmp) = build_state_with_db(3).await;
         let db = { state.read().await.db.as_ref().cloned().unwrap() };
         (db, crate::router::build_router(state), tmp)
+    }
+
+    #[tokio::test]
+    async fn linked_sources_follow_the_readers_scope_and_preserve_replaced_locators() {
+        let _lock = crate::TEST_DATA_DIR_LOCK
+            .get_or_init(|| tokio::sync::Mutex::new(()))
+            .lock()
+            .await;
+        let _env = DataDirGuard::new();
+        let (db, app, _tmp) = state_db_app().await;
+        db.create_space("Project", None, false).await.unwrap();
+        let id = seed_distilled_page(
+            &db,
+            "Existing sources",
+            None,
+            REFRESH_BODY,
+            Some("Project"),
+            &["current", "original", "forgotten"],
+        )
+        .await;
+        // An existing cross-Space link, as left by a move or a global refresh.
+        db.link_page_source(&id, "mem-page-floor-a", "steep_attach")
+            .await
+            .unwrap();
+        db.upsert_documents_without_embeddings(vec![wenlan_types::RawDocument {
+            source: "memory".into(),
+            source_id: "newer".into(),
+            space: Some("Project".into()),
+            title: "Correction".into(),
+            content: "This is a later correction, not the original evidence.".into(),
+            supersedes: Some("original".into()),
+            ..Default::default()
+        }])
+        .await
+        .unwrap();
+        // New supersessions normally rebind a page. Older backfilled links
+        // can still point at the original after its correction was stored.
+        db.link_page_source(&id, "original", "backfill")
+            .await
+            .unwrap();
+        db.forget_memory("forgotten", "test", "withdrawn")
+            .await
+            .unwrap();
+        let before = db.get_page(&id).await.unwrap().unwrap();
+        let uri = format!("/api/pages/{id}/sources");
+        for (global, links) in [(true, false), (true, true), (false, true)] {
+            let mut req = Request::builder().uri(if links {
+                format!("{uri}?links=true")
+            } else {
+                uri.clone()
+            });
+            if !global {
+                req = req.header("X-Origin-Space", "Project");
+            }
+            let response = app
+                .clone()
+                .oneshot(req.body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            let bytes = axum::body::to_bytes(response.into_body(), 1_048_576)
+                .await
+                .unwrap();
+            let rows: Vec<serde_json::Value> = serde_json::from_slice(&bytes).unwrap();
+            let row = |name: &str| {
+                rows.iter()
+                    .find(|r| r["source"]["memory_source_id"] == name)
+                    .unwrap_or_else(|| panic!("expected original link {name}"))
+            };
+            assert_eq!(row("current")["memory"]["source_id"], "current");
+            let linked = row("mem-page-floor-a");
+            assert!(linked["memory"].is_null());
+            if global && links {
+                assert!(linked["reference"]["title"].is_string());
+                assert_eq!(linked["reference"].as_object().unwrap().len(), 1);
+            } else {
+                assert!(linked.get("reference").is_none());
+            }
+            assert!(row("current").get("reference").is_none());
+            assert!(row("forgotten").get("reference").is_none());
+            assert!(row("original").get("reference").is_none());
+            assert!(row("original")["memory"].is_null());
+            assert_eq!(
+                row("original")["replacement"],
+                json!({"source_id":"newer","title":"Correction"})
+            );
+            assert!(row("forgotten")["memory"].is_null());
+            assert!(row("forgotten")["replacement"].is_null());
+        }
+        let after = db.get_page(&id).await.unwrap().unwrap();
+        assert_eq!(before.version, after.version);
+        assert_eq!(before.source_memory_ids, after.source_memory_ids);
+
+        // Historical references have no active edge. Only a currently
+        // readable ordinary memory is a valid navigation target.
+        db.upsert_documents_without_embeddings(vec![wenlan_types::RawDocument {
+            source: "memory".into(),
+            source_id: "detached".into(),
+            space: Some("Project".into()),
+            content: "Former source text.".into(),
+            ..Default::default()
+        }])
+        .await
+        .unwrap();
+        let citations: Vec<_> = ["detached", "mem-page-floor-b", "original", "forgotten"]
+            .iter()
+            .enumerate()
+            .map(|(n, locator)| {
+                json!({
+                    "occurrence": n + 1, "marker": n + 1, "source_kind": "memory",
+                    "locator": locator, "historical": true, "status": "unevaluated", "score": 0.0
+                })
+            })
+            .collect();
+        db.set_page_citations(&id, Some(&json!(citations).to_string()))
+            .await
+            .unwrap();
+        for global in [true, false] {
+            let mut req = Request::builder().uri(format!("/api/pages/{id}"));
+            if !global {
+                req = req.header("X-Origin-Space", "Project");
+            }
+            let response = app
+                .clone()
+                .oneshot(req.body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            let bytes = axum::body::to_bytes(response.into_body(), 1_048_576)
+                .await
+                .unwrap();
+            let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            let expected = if global {
+                json!(["detached", "mem-page-floor-b"])
+            } else {
+                json!(["detached"])
+            };
+            assert_eq!(value["page"]["detached_memory_ids"], expected);
+            assert!(!value.to_string().contains("Former source text."));
+        }
     }
 
     #[tokio::test]

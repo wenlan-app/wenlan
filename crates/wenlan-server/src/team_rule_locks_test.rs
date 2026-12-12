@@ -1,0 +1,580 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Locking a team rule for safety or permissions: on the team server (the
+//! owner or an admin, never a plain member or an AI tool's own key), with
+//! the locks carried to members in the Rules manifest, and on the person's
+//! own daemon (the team host, or an admin's computer that forwards).
+
+use super::*;
+use wenlan_types::team::{team_lock, TeamLockReason, TeamRuleLockRequest, TeamRuleUnlockRequest};
+
+const HEADING: &str = "Never push to main";
+const LOCKED_TEXT: &str =
+    "- Write the test before the fix.\n\n## Never push to main\n- Open a pull request instead.\n";
+
+/// The team host with [`LOCKED_TEXT`] approved everywhere and
+/// `SPACE_TEXT` in Roadmap.
+async fn host_with_a_lockable_rule() -> Host {
+    let h = host_with_rules().await;
+    let change = h.propose(rulesync_team::SPACE, LOCKED_TEXT);
+    rules::decide_at(h.settings(), &change, true).unwrap();
+    h
+}
+
+/// `POST /team/v1/library/rules/locks` as `caller`.
+async fn lock_post(
+    h: &Host,
+    caller: &Caller<'_>,
+    space: &str,
+    heading: &str,
+    reason: &str,
+    head: &str,
+) -> (StatusCode, serde_json::Value) {
+    json_reply(
+        offer_post(
+            h,
+            caller,
+            "locks",
+            serde_json::json!({ "space": space, "heading": heading, "reason": reason, "head": head }),
+        )
+        .await,
+    )
+    .await
+}
+
+/// `POST /team/v1/library/rules/unlock` as `caller`.
+async fn unlock_post(
+    h: &Host,
+    caller: &Caller<'_>,
+    space: &str,
+    heading: &str,
+) -> (StatusCode, serde_json::Value) {
+    json_reply(
+        offer_post(
+            h,
+            caller,
+            "unlock",
+            serde_json::json!({ "space": space, "heading": heading }),
+        )
+        .await,
+    )
+    .await
+}
+
+fn locks_file(h: &Host) -> PathBuf {
+    h.settings()
+        .with_file_name(rulesync_team::locks::LOCKS_FILE)
+}
+
+fn everyone(
+    rules: &wenlan_types::team::TeamMemberRules,
+) -> &wenlan_types::team::TeamMemberRulesScope {
+    rules
+        .scopes
+        .iter()
+        .find(|scope| scope.space == rulesync_team::SPACE)
+        .unwrap()
+}
+
+/// The owner or an admin locks a rule group on a page they may read; a
+/// plain member, an AI tool's own key, a stale browser session and a
+/// removed admin are refused. Only an approved heading on the version the
+/// person read can be locked. Members get the lock with the page (who, why,
+/// when) and a new ETag; a member who may not read the page gets nothing.
+/// The lock stays across a text change, refuses a change that takes the
+/// rule off, survives a fresh read of its file, and comes off for any
+/// governor.
+#[tokio::test]
+async fn team_rule_lock_on_the_team_server() {
+    let h = host_with_a_lockable_rule().await;
+    h.create_with("Hidden", true).await.unwrap();
+    let hidden = h.propose("Hidden", "## Inner\n- Only the inner circle reads this.\n");
+    rules::decide_at(h.settings(), &hidden, true).unwrap();
+    let amy = h.teammate("Amy", &[]);
+    let bo = h.teammate("Bo", &[]);
+    let guest = h.teammate(
+        "Guest",
+        &[wenlan_types::team::TeamSpaceAccess {
+            space: "Roadmap".into(),
+            access: TeamAccess::Read,
+            id: None,
+        }],
+    );
+    team::set_admin(&h.f.state.team_path, &bo.member.id, true).unwrap();
+    let (_, bo_tool) = team::issue_tool_key(&h.f.state.team_path, &bo.member.id, "Cursor").unwrap();
+    let before = read_rules(&h, &amy.key).await;
+    let head = revision_of(&before, rulesync_team::SPACE);
+    assert!(everyone(&before).locked.is_empty());
+
+    // Who asks.
+    let (status, refused) = lock_post(
+        &h,
+        &Caller::Key(&amy.key),
+        "everyone",
+        HEADING,
+        "safety",
+        &head,
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{refused}");
+    assert_eq!(refused["error"], team_lock::NOT_GOVERNOR);
+    let (status, refused) = lock_post(
+        &h,
+        &Caller::Key(&bo_tool),
+        "everyone",
+        HEADING,
+        "safety",
+        &head,
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{refused}");
+    let stale_session = h.f.state.sessions.create(&bo.member.id).unwrap();
+    let (status, refused) = lock_post(
+        &h,
+        &Caller::Session(&stale_session),
+        "everyone",
+        HEADING,
+        "safety",
+        &head,
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{refused}");
+    assert_eq!(refused["error"], team_lock::SIGN_IN_AGAIN);
+
+    // What is asked: only an approved heading on the version read, for
+    // safety or permissions, never a page the admin may not read.
+    for (space, heading, reason, seen, status, sentence) in [
+        (
+            "everyone",
+            HEADING,
+            "safety",
+            "0".repeat(64),
+            StatusCode::CONFLICT,
+            team_lock::STALE,
+        ),
+        (
+            "everyone",
+            "",
+            "safety",
+            head.clone(),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            team_lock::NO_HEADING,
+        ),
+        (
+            "everyone",
+            "Missing",
+            "safety",
+            head.clone(),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            team_lock::NOT_ON_PAGE,
+        ),
+        (
+            "everyone",
+            "ghp_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "safety",
+            head.clone(),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            team_lock::LOOKS_LIKE_KEY,
+        ),
+        (
+            "Hidden",
+            "Inner",
+            "safety",
+            head.clone(),
+            StatusCode::NOT_FOUND,
+            team_lock::NO_RULES_THERE,
+        ),
+        (
+            "Missing",
+            HEADING,
+            "safety",
+            head.clone(),
+            StatusCode::NOT_FOUND,
+            team_lock::NO_RULES_THERE,
+        ),
+    ] {
+        let (got, refused) =
+            lock_post(&h, &Caller::Key(&bo.key), space, heading, reason, &seen).await;
+        assert_eq!(got, status, "{space} {heading}: {refused}");
+        assert_eq!(refused["error"], sentence, "{space} {heading}");
+    }
+    let (status, refused) = lock_post(
+        &h,
+        &Caller::Key(&bo.key),
+        "everyone",
+        HEADING,
+        "style",
+        &head,
+    )
+    .await;
+    assert!(status.is_client_error(), "{status}: {refused}");
+    assert!(!locks_file(&h).exists(), "nothing was locked");
+
+    // The admin locks it, from their own computer's key.
+    let (status, locked) = lock_post(
+        &h,
+        &Caller::Key(&bo.key),
+        "everyone",
+        HEADING,
+        "safety",
+        &head,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{locked}");
+    assert_eq!(locked["locked"], true);
+    assert_eq!(locked["reason"], "safety");
+    assert_eq!(locked["note"], team_lock::OLDER_MEMBERS);
+    let (status, again) = lock_post(
+        &h,
+        &Caller::Key(&bo.key),
+        "everyone",
+        HEADING,
+        "safety",
+        &head,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{again}");
+    assert_eq!(again["unchanged"], true, "{again}");
+
+    // Members get it with the page, and the ETag moves.
+    let after = read_rules(&h, &amy.key).await;
+    assert_ne!(after.etag, before.etag);
+    let lock = &everyone(&after).locked;
+    assert_eq!(lock.len(), 1, "{lock:?}");
+    assert_eq!(lock[0].heading, HEADING);
+    assert_eq!(lock[0].reason, TeamLockReason::Safety);
+    assert_eq!(lock[0].by.as_deref(), Some("Bo"));
+    assert!(!lock[0].at.is_empty());
+    // A lock never widens what someone reads: the guest gets no team-wide
+    // page, so no lock either.
+    let guest_rules = read_rules(&h, &guest.key).await;
+    assert!(
+        guest_rules
+            .scopes
+            .iter()
+            .all(|scope| scope.space != rulesync_team::SPACE && scope.locked.is_empty()),
+        "{:?}",
+        guest_rules.scopes
+    );
+    // Locks live in their own file; a fresh read (as after a restart)
+    // still has it, recorded as the admin's.
+    let kept: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(locks_file(&h)).unwrap()).unwrap();
+    assert_eq!(kept["locks"][0]["heading"], HEADING, "{kept}");
+    assert_eq!(kept["locks"][0]["page"], rulesync_team::SPACE, "{kept}");
+    assert_eq!(kept["locks"][0]["by"], bo.member.id.as_str(), "{kept}");
+    assert_eq!(
+        everyone(&read_rules(&h, &amy.key).await).locked,
+        everyone(&after).locked
+    );
+
+    // A change that takes the locked rule off is refused, to the admin on
+    // the team server and to the owner on the host; nothing is changed.
+    let (_, offered) = offer(
+        &h,
+        &Caller::Key(&amy.key),
+        "everyone",
+        Some(&head),
+        "- Write the test before the fix.\n",
+    )
+    .await;
+    let removal = offered["id"].as_str().unwrap().to_string();
+    let (status, refused) = review_decide(&h, &Caller::Key(&bo.key), &removal, true).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{refused}");
+    assert_eq!(refused["error"], team_lock::LOCKED_RULE_REMOVED);
+    let refused = rules::decide_at(h.settings(), &removal, true).unwrap_err();
+    assert!(
+        refused
+            .to_string()
+            .contains("locked rule \"Never push to main\""),
+        "{refused}"
+    );
+    assert_eq!(
+        everyone(&read_rules(&h, &amy.key).await).markdown,
+        LOCKED_TEXT
+    );
+    let (status, _) = review_decide(&h, &Caller::Key(&bo.key), &removal, false).await;
+    assert_eq!(status, StatusCode::OK);
+    // So is one that repeats the heading: no one group would be locked.
+    let (_, offered) = offer(
+        &h,
+        &Caller::Key(&amy.key),
+        "everyone",
+        Some(&head),
+        &format!("{LOCKED_TEXT}\n## Never push to main\n- Unless it is a hotfix.\n"),
+    )
+    .await;
+    let repeat = offered["id"].as_str().unwrap().to_string();
+    let (status, refused) = review_decide(&h, &Caller::Key(&bo.key), &repeat, true).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{refused}");
+    assert_eq!(refused["error"], team_lock::LOCKED_RULE_REMOVED);
+    let (status, _) = review_decide(&h, &Caller::Key(&bo.key), &repeat, false).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, code, _) = coded(h.unshare(rulesync_team::SPACE, HEADING).unwrap_err());
+    assert_eq!(
+        (status, code.as_str()),
+        (StatusCode::CONFLICT, "locked_rule_removed")
+    );
+    assert!(
+        rules::proposals_at(h.settings()).unwrap().is_empty(),
+        "the refused take-back left no change waiting"
+    );
+    assert_eq!(
+        everyone(&read_rules(&h, &amy.key).await).markdown,
+        LOCKED_TEXT
+    );
+
+    // A change to the text under the locked heading is accepted, and the
+    // lock stays on the new text.
+    let changed = LOCKED_TEXT.replace("instead.", "instead, and wait for review.");
+    let (_, offered) = offer(
+        &h,
+        &Caller::Key(&amy.key),
+        "everyone",
+        Some(&head),
+        &changed,
+    )
+    .await;
+    let edit = offered["id"].as_str().unwrap().to_string();
+    let (status, decided) = review_decide(&h, &Caller::Key(&bo.key), &edit, true).await;
+    assert_eq!(status, StatusCode::OK, "{decided}");
+    let edited = read_rules(&h, &amy.key).await;
+    assert_eq!(everyone(&edited).markdown, changed);
+    assert_eq!(everyone(&edited).locked.len(), 1);
+
+    // A damaged locks file is refused, never read as no locks: nothing is
+    // locked or accepted, and members get no new Rules until it is fixed.
+    let kept = std::fs::read(locks_file(&h)).unwrap();
+    std::fs::write(locks_file(&h), b"{ damaged").unwrap();
+    let (status, refused) = unlock_post(&h, &Caller::Key(&bo.key), "everyone", HEADING).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{refused}");
+    assert_eq!(refused["error"], team_lock::LOCKS_UNREADABLE);
+    assert_eq!(
+        member_rules(&h, Some(&amy.key), None).await.status(),
+        StatusCode::SERVICE_UNAVAILABLE
+    );
+    // A lock whose rule is no longer on the page (an older server took it
+    // off) is not sent, and blocks no other change.
+    let mut orphaned: serde_json::Value = serde_json::from_slice(&kept).unwrap();
+    let mut gone = orphaned["locks"][0].clone();
+    gone["heading"] = "Gone rule".into();
+    orphaned["locks"].as_array_mut().unwrap().push(gone);
+    std::fs::write(locks_file(&h), orphaned.to_string()).unwrap();
+    assert_eq!(everyone(&read_rules(&h, &amy.key).await).locked.len(), 1);
+    let base = revision_of(&read_rules(&h, &amy.key).await, rulesync_team::SPACE);
+    let more = format!("{changed}\n## Review\n- Read the diff twice.\n");
+    let (_, offered) = offer(&h, &Caller::Key(&amy.key), "everyone", Some(&base), &more).await;
+    let more_id = offered["id"].as_str().unwrap().to_string();
+    let (status, decided) = review_decide(&h, &Caller::Key(&bo.key), &more_id, true).await;
+    assert_eq!(status, StatusCode::OK, "{decided}");
+    let edited = read_rules(&h, &amy.key).await;
+    assert!(
+        !std::fs::read_to_string(locks_file(&h))
+            .unwrap()
+            .contains("Gone rule"),
+        "the accept dropped the lock whose rule is gone"
+    );
+    assert_eq!(everyone(&edited).locked.len(), 1);
+    // An unlock checks the heading's shape only, so a lock taken before a
+    // stricter key-like check still comes off.
+    let (status, answer) = unlock_post(
+        &h,
+        &Caller::Key(&bo.key),
+        "everyone",
+        "ghp_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert_eq!(answer["unchanged"], true);
+
+    // A file holding the same lock twice (a hand edit) loses every copy on
+    // unlock, never only the first.
+    let mut doubled: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(locks_file(&h)).unwrap()).unwrap();
+    let copy = doubled["locks"][0].clone();
+    doubled["locks"].as_array_mut().unwrap().push(copy);
+    std::fs::write(locks_file(&h), doubled.to_string()).unwrap();
+    // Any governor who may read the page takes it off: here the owner.
+    let (_, owner_key) = team::owner_key(&h.f.state.team_path, "Owner").unwrap();
+    let (status, unlocked) = unlock_post(&h, &Caller::Key(&owner_key), "everyone", HEADING).await;
+    assert_eq!(status, StatusCode::OK, "{unlocked}");
+    assert_eq!(unlocked["locked"], false);
+    let open = read_rules(&h, &amy.key).await;
+    assert!(everyone(&open).locked.is_empty());
+    assert!(!std::fs::read_to_string(locks_file(&h))
+        .unwrap()
+        .contains(HEADING));
+    assert_ne!(open.etag, edited.etag);
+    let (status, again) = unlock_post(&h, &Caller::Key(&bo.key), "everyone", HEADING).await;
+    assert_eq!(status, StatusCode::OK, "{again}");
+    assert_eq!(again["unchanged"], true);
+
+    // The owner locks a Space page the admin may not read; the admin
+    // cannot take it off. Admin taken back: refused.
+    let hidden_head = rules::shared_at(h.settings(), "")
+        .unwrap()
+        .scopes
+        .into_iter()
+        .find(|scope| scope.space == "Hidden")
+        .and_then(|scope| scope.head)
+        .unwrap();
+    let (status, locked) = lock_post(
+        &h,
+        &Caller::Key(&owner_key),
+        "Hidden",
+        "Inner",
+        "permissions",
+        &hidden_head,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{locked}");
+    let (status, refused) = unlock_post(&h, &Caller::Key(&bo.key), "Hidden", "Inner").await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{refused}");
+    team::set_admin(&h.f.state.team_path, &bo.member.id, false).unwrap();
+    let (status, _) = unlock_post(&h, &Caller::Key(&bo.key), "everyone", HEADING).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+}
+
+/// The team host's owner locks and unlocks on their own computer, as the
+/// person (the daemon route's core call), with the same checks.
+#[tokio::test]
+async fn team_rule_lock_by_the_owner_on_the_host() {
+    let h = host_with_a_lockable_rule().await;
+    let amy = h.teammate("Amy", &[]);
+    let head = h.head(rulesync_team::SPACE).unwrap();
+    let request = |head: &str| TeamRuleLockRequest {
+        team: None,
+        space: rulesync_team::SPACE.into(),
+        heading: HEADING.into(),
+        reason: TeamLockReason::Permissions,
+        head: head.into(),
+    };
+    let refused = rulesync_team::locks::host_lock(h.settings(), &request("stale")).unwrap_err();
+    assert_eq!(refused.to_string(), team_lock::STALE);
+    let answer = rulesync_team::locks::host_lock(h.settings(), &request(&head)).unwrap();
+    assert!(answer.locked && !answer.unchanged, "{answer:?}");
+    let read = read_rules(&h, &amy.key).await;
+    let lock = &everyone(&read).locked;
+    assert_eq!(lock[0].reason, TeamLockReason::Permissions);
+    assert_eq!(lock[0].by.as_deref(), Some("Owner"));
+    let answer = rulesync_team::locks::host_unlock(
+        h.settings(),
+        &TeamRuleUnlockRequest {
+            team: None,
+            space: rulesync_team::SPACE.into(),
+            heading: HEADING.into(),
+        },
+    )
+    .unwrap();
+    assert!(!answer.locked && !answer.unchanged, "{answer:?}");
+    assert!(everyone(&read_rules(&h, &amy.key).await).locked.is_empty());
+}
+
+/// An admin's own daemon locks and unlocks as the person, through the team
+/// server with the member key; an AI tool or a terminal that named one is
+/// refused, and so is a computer on no team (a 4xx, never a 500).
+#[tokio::test]
+async fn team_rule_lock_from_an_admins_daemon() {
+    let scratch = tempfile::tempdir().unwrap();
+    if !crate::person_key::person_key_test::in_isolated_child(
+        "team_routes::tests::library_rules::locks::team_rule_lock_from_an_admins_daemon",
+        &[],
+        scratch.path(),
+    ) {
+        return;
+    }
+    let h = host_with_a_lockable_rule().await;
+    let bo = h.teammate("Bo", &[]);
+    team::set_admin(&h.f.state.team_path, &bo.member.id, true).unwrap();
+    let url = listening(&h).await;
+    let app = crate::router::build_router(Arc::new(tokio::sync::RwLock::new(
+        crate::state::ServerState::default(),
+    )));
+    let head = revision_of(&read_rules(&h, &bo.key).await, rulesync_team::SPACE);
+    let lock = serde_json::json!({
+        "space": "everyone", "heading": HEADING, "reason": "safety", "head": head,
+    });
+    let unlock = serde_json::json!({ "space": "everyone", "heading": HEADING });
+
+    // A computer on no team.
+    for (path, body) in [
+        ("/api/team/rules/locks", &lock),
+        ("/api/team/rules/unlock", &unlock),
+    ] {
+        let (status, answer) = local_post(&app, LocalCaller::Person, path, body.clone()).await;
+        assert!(status.is_client_error(), "{path} {status}: {answer}");
+        assert_eq!(
+            answer["error"],
+            wenlan_types::team::team_choice::ON_NO_TEAM,
+            "{answer}"
+        );
+    }
+
+    let settings = wenlan_core::shared_space::settings_path();
+    std::fs::create_dir_all(settings.parent().unwrap()).unwrap();
+    let me = wenlan_types::team::TeamMe {
+        member_id: bo.member.id.clone(),
+        name: "Bo".into(),
+        spaces: Vec::new(),
+        library_spaces: Vec::new(),
+        library_access: None,
+        app_read_only: None,
+        has_write_grant: None,
+        team: Some(wenlan_types::team::TeamInfo {
+            id: "fixture-team".into(),
+            name: Some("Acme".into()),
+        }),
+        role: wenlan_types::team::TeamRole::Member,
+        admin: true,
+        signed_in_with: None,
+        accounts: Vec::new(),
+    };
+    wenlan_core::shared_space::remember_membership(&settings, &url, &bo.key, &me).unwrap();
+
+    // An AI tool, or a terminal that named one, is refused here.
+    for caller in [LocalCaller::AiTool, LocalCaller::Agent] {
+        let (status, answer) =
+            local_post(&app, caller, "/api/team/rules/locks", lock.clone()).await;
+        assert!(status.is_client_error(), "{caller:?}: {answer}");
+        assert_eq!(answer["error"], team_lock::ONLY_THE_PERSON, "{answer}");
+    }
+    assert!(!locks_file(&h).exists(), "nothing was locked");
+
+    let (status, answer) = local_post(
+        &app,
+        LocalCaller::Person,
+        "/api/team/rules/locks",
+        lock.clone(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert_eq!(answer["locked"], true);
+    assert_eq!(answer["team"], "Acme");
+    let kept: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(locks_file(&h)).unwrap()).unwrap();
+    assert_eq!(kept["locks"][0]["by"], bo.member.id.as_str(), "{kept}");
+    // A team not governed from here is not found.
+    let mut elsewhere = unlock.clone();
+    elsewhere["team"] = "Other".into();
+    let (status, answer) = local_post(
+        &app,
+        LocalCaller::Person,
+        "/api/team/rules/unlock",
+        elsewhere,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{answer}");
+
+    let (status, answer) =
+        local_post(&app, LocalCaller::Person, "/api/team/rules/unlock", unlock).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert_eq!(answer["locked"], false);
+    // The server's refusal reaches the person in Wenlan's own words.
+    let (status, answer) = local_post(&app, LocalCaller::Person, "/api/team/rules/locks", {
+        let mut stale = lock.clone();
+        stale["head"] = "0".repeat(64).into();
+        stale
+    })
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{answer}");
+    assert_eq!(answer["error"], team_lock::STALE);
+}

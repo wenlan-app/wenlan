@@ -306,6 +306,89 @@ fn add(text: &str, state: BriefItemState) -> BriefMutation {
 }
 
 #[tokio::test]
+async fn space_collision_brief_read_resolves_existing_space() {
+    let (db, _temp) = test_db().await;
+    db.apply_brief_update(&update_request(
+        "wenlan",
+        "handoff",
+        vec![add("next", BriefItemState::Active)],
+    ))
+    .await
+    .unwrap();
+    let brief = db.get_brief_by_space_name("Wenlan").await.unwrap().unwrap();
+    assert_eq!(brief.space, "wenlan");
+    assert_eq!(brief.active[0].text, "next");
+    let history = db.list_brief_history("Wenlan", 10).await.unwrap();
+    assert_eq!(history.len(), 1);
+    let version = db
+        .get_brief_version("Wenlan", history[0].version)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(version.brief.space, "wenlan");
+}
+
+#[tokio::test]
+async fn space_collision_rename_rejects_other_space_but_allows_own_case() {
+    let (db, _temp) = test_db().await;
+    db.create_space("wenlan", None, false).await.unwrap();
+    db.create_space("work", None, false).await.unwrap();
+    let error = db.update_space("work", "Wenlan", None).await.unwrap_err();
+    assert!(matches!(error, crate::error::WenlanError::Conflict(message)
+        if message == "A Space named \"wenlan\" already exists."));
+    assert_eq!(
+        db.update_space("wenlan", "Wenlan", None)
+            .await
+            .unwrap()
+            .name,
+        "Wenlan"
+    );
+}
+
+#[tokio::test]
+async fn space_collision_brief_update_reuses_existing_space() {
+    let (db, _temp) = test_db().await;
+    let space = db.create_space("wenlan", None, false).await.unwrap();
+    let receipt = db
+        .apply_brief_update(&update_request(
+            "Wenlan",
+            "handoff",
+            vec![add("next", BriefItemState::Active)],
+        ))
+        .await
+        .unwrap();
+    assert_eq!(receipt.space, "wenlan");
+    assert_eq!(
+        brief_space_id(&db).await.as_deref(),
+        Some(space.id.as_str())
+    );
+    assert!(db.get_space("Wenlan").await.unwrap().is_none());
+}
+
+#[tokio::test]
+async fn space_collision_legacy_import_reuses_unicode_space() {
+    let (db, _temp) = test_db().await;
+    let space = db.create_space("caf\u{e9}", None, false).await.unwrap();
+    db.import_legacy_brief("source", "CAFE\u{301}", "handoff", None, &[])
+        .await
+        .unwrap();
+    assert_eq!(
+        brief_space_id(&db).await.as_deref(),
+        Some(space.id.as_str())
+    );
+    assert!(db.get_space("CAFE\u{301}").await.unwrap().is_none());
+}
+
+#[tokio::test]
+async fn space_collision_create_reports_existing_name() {
+    let (db, _temp) = test_db().await;
+    db.create_space("wenlan", None, false).await.unwrap();
+    let error = db.create_space("Wenlan", None, false).await.unwrap_err();
+    assert!(matches!(error, crate::error::WenlanError::Conflict(message)
+        if message == "A Space named \"wenlan\" already exists."));
+}
+
+#[tokio::test]
 async fn brief_read_without_stored_brief_is_write_free() {
     let (db, _temp) = test_db().await;
     db.create_space("empty", None, false).await.unwrap();

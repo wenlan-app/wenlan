@@ -67,7 +67,7 @@ import { SectionListPage } from "./pages/SectionListPage";
 import { RuleTabView, SkillTabView } from "./skills/TileTabView";
 import { TileListMemoryContext, type TileListMemory } from "./skills/tileListMemory";
 import { useHomeRetired } from "./pages/homeRetired";
-import { readCurrentView, rememberCurrentView } from "../../lib/currentView";
+import { pruneStalePages, readCurrentView, readOpenTabs, rememberCurrentView, rememberOpenTabs } from "../../lib/currentView";
 import { ActivityAsks, useActivityNeedsYou } from "./activity/ActivityAsks";
 import { folderSection, pageSection, spaceLayout, type PageSection } from "./pages/pageSections";
 import { SPACE_FOLDERS_QUERY_KEY } from "./pages/SpaceFoldersPrompt";
@@ -331,20 +331,45 @@ export default function Main({
   }, []);
   const pageSavePendingRef = useRef(false);
   const pageEditDirtyRef = useRef(false);
+  // A refresh opens exactly what this browser tab showed: the screen and the
+  // tabs open beside it (UX-HOME-8). A link to a page or memory still wins.
+  // The example wiki is a wiki to browse, so it opens on its pages.
+  const [restoredView] = useState<View | null>(() =>
+    initialMemoryId || initialPageId || initialView || exampleWikiActive() ? null : readCurrentView());
   const [view, setView] = useState<View>(
     initialMemoryId ? { kind: "memory", sourceId: initialMemoryId }
     : initialPageId ? { kind: "page", pageId: initialPageId }
     : initialView
-    // The example wiki is a wiki to browse, so it opens on its pages; a refresh
-    // elsewhere opens the screen this browser tab showed.
-    ?? (exampleWikiActive() ? { kind: "pages" } : readCurrentView() ?? { kind: "home" }),
+    ?? (exampleWikiActive() ? { kind: "pages" } : restoredView ?? { kind: "home" }),
   );
-  useEffect(() => {
-    if (!exampleWikiActive()) rememberCurrentView(view);
-  }, [view]);
-  const [noteTabs, setNoteTabs] = useState<NoteTab[]>(() => isTabView(view) ? upsertNoteTab([], view) : []);
+  const [noteTabs, setNoteTabs] = useState<NoteTab[]>(() => {
+    let kept: NoteTab[] = [];
+    if (!exampleWikiActive()) {
+      for (const tab of readOpenTabs()) {
+        kept = upsertNoteTab(kept, tab.view).map(open => matchesNote(open, tab.view) ? { ...open, title: tab.title, preview: tab.preview } : open);
+      }
+    }
+    return isTabView(view) ? upsertNoteTab(kept, view) : kept;
+  });
   const noteTabsRef = useRef(noteTabs);
   const primaryDraftIdentityByTab = useRef(new Map<string, string>());
+  // Written on every change of screen or tabs, and when a new page gets its
+  // saved identity, so no screen leaves the refresh to fall back elsewhere.
+  const keepTabState = () => {
+    if (exampleWikiActive()) return;
+    const savedDraftId = (tab: NoteTab | undefined) => tab ? primaryDraftIdentityByTab.current.get(tab.key) : undefined;
+    const withDraftId = (tab: NoteTab): NoteTab => {
+      const draftId = tab.view.kind === "page-draft" && !tab.view.draftId ? savedDraftId(tab) : undefined;
+      return draftId && tab.view.kind === "page-draft" ? { ...tab, view: { ...tab.view, draftId } } : tab;
+    };
+    const current = viewRef.current;
+    const currentTab = isTabView(current) ? noteTabsRef.current.find(tab => matchesNote(tab, current)) : undefined;
+    rememberCurrentView(current, undefined, savedDraftId(currentTab));
+    rememberOpenTabs(noteTabsRef.current.map(withDraftId));
+  };
+  const keepTabStateRef = useRef(keepTabState);
+  keepTabStateRef.current = keepTabState;
+  useEffect(() => { keepTabStateRef.current(); }, [view, noteTabs]);
   const [wikiCreationFolderPath, setWikiCreationFolderPath] = useState<string | null>(null);
   const [wikiInventoryMode, setWikiInventoryMode] = useState<WikiInventoryMode>("folders");
   const [wikiDirectoryOpenRequest, setWikiDirectoryOpenRequest] = useState(0);
@@ -371,6 +396,7 @@ export default function Main({
   const reportPrimaryDraftIdentity = useCallback((draftId: string) => {
     if (primaryDraftTabKey && noteTabsRef.current.some(item => item.key === primaryDraftTabKey)) {
       primaryDraftIdentityByTab.current.set(primaryDraftTabKey, draftId);
+      keepTabStateRef.current();
     }
   }, [primaryDraftTabKey]);
   const exampleWiki = useExampleWikiActive();
@@ -1145,7 +1171,18 @@ export default function Main({
   };
   // The pages the left side already counts tell which section an open page
   // lights, and which folder a new page beside it lands in.
-  const { data: shellPages } = useQuery({ queryKey: ["pages", "inventory", "passive", "active"], queryFn: listAllActivePages, staleTime: 30_000 });
+  const { data: shellPages, isSuccess: shellPagesLoaded } = useQuery({ queryKey: ["pages", "inventory", "passive", "active"], queryFn: listAllActivePages, staleTime: 30_000 });
+  // Once, on the first good page list: a page deleted since the refresh leaves no tab behind.
+  const restoredPageIds = useRef<Set<string> | null>(null);
+  restoredPageIds.current ??= new Set([...noteTabs, ...(restoredView ? [{ view }] : [])].flatMap(item => item.view.kind === "page" ? [item.view.pageId] : []));
+  const prunedRestored = useRef(false);
+  useEffect(() => {
+    if (prunedRestored.current || !shellPagesLoaded || !shellPages) return;
+    prunedRestored.current = true;
+    const pruned = pruneStalePages(noteTabsRef.current, viewRef.current, restoredPageIds.current!, new Set(shellPages.map(page => page.id)));
+    if (pruned.tabs.length !== noteTabsRef.current.length) updateNoteTabs(pruned.tabs);
+    if (pruned.view !== viewRef.current) setView(pruned.view);
+  }, [shellPages, shellPagesLoaded]);
   const openPage = view.kind === "page" ? shellPages?.find((page) => page.id === view.pageId) : undefined;
   const savedRulesPages = useSavedRulesPageIds();
   // Only a page whose folders carry a section's name needs the daemon's
@@ -1167,8 +1204,8 @@ export default function Main({
   // There is no home here (UX-HOME-8). The first time this run arrives at
   // it, the app opens the page read last; later (Back, the last tab closed)
   // it goes to Docs, never reopening a page the person just left.
-  // A start that already opened a screen (a refresh) counts as having arrived.
-  const openedWhereLeftOffRef = useRef(view.kind !== "home");
+  // A start that already opened a screen (a refresh, even of home) counts as having arrived.
+  const openedWhereLeftOffRef = useRef(view.kind !== "home" || restoredView !== null);
   const leaveHome = (pages: readonly Page[]) => {
     if (viewRef.current.kind !== "home") return;
     const first = !openedWhereLeftOffRef.current;
@@ -1458,6 +1495,9 @@ export default function Main({
       openSearchRef.current();
     };
     const unlisten = listen("focus-search", focusSearch);
+    const unlistenMemory = web && listen<{ sourceId: string }>("navigate-to-memory", ({ payload }) => {
+      navigateToRef.current({ kind: "memory", sourceId: payload.sourceId });
+    });
     if (web) {
       const target = parseOpenTarget(window.location.hash);
       if (target) {
@@ -1468,7 +1508,10 @@ export default function Main({
         else setWebCaptureOpen(true);
       }
     }
-    return () => { unlisten.then((f) => f()); };
+    return () => {
+      unlisten.then((f) => f());
+      if (unlistenMemory) unlistenMemory.then((f) => f());
+    };
   }, [pageSavePending, web]);
 
   useEffect(() => {

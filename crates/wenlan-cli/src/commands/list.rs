@@ -70,8 +70,8 @@ fn table_text(resp: &ListMemoriesResponse, more: bool) -> String {
             title.to_string()
         };
         let mtype = m.memory_type.as_deref().unwrap_or("-");
-        let _ = writeln!(out, "  {} [{}] {}", m.source_id, mtype, title_disp);
         if let Some(reason) = &m.on_hold {
+            let _ = writeln!(out, "  [{mtype}] {title_disp}");
             let _ = writeln!(
                 out,
                 "    {}",
@@ -79,6 +79,8 @@ fn table_text(resp: &ListMemoriesResponse, more: bool) -> String {
                 // where that line was cut short.
                 wenlan_types::memory::on_hold_line_listed(reason, cut.then_some(title))
             );
+        } else {
+            let _ = writeln!(out, "  {} [{}] {}", m.source_id, mtype, title_disp);
         }
     }
     if more {
@@ -119,9 +121,8 @@ mod tests {
         }]}))
         .unwrap();
         let text = table_text(&one, true);
-        // UX-MEM-7: the hold speaks to you and names both versions; the id
-        // is only at the start of the entry, never in the hold line.
-        assert!(text.contains("  mem_1 [fact] Use pnpm\n    On hold: Codex remembers it differently. Wenlan has the memory above; Codex now says: use npm. No AI tool gets it until you decide: to keep it, run `wenlan memories confirm` with the id at the start of this entry; or correct or forget it.\n"), "{text}");
+        assert!(!text.contains("mem_1"));
+        assert!(text.contains("  [fact] Use pnpm\n    On hold: Codex remembers it differently. Wenlan has the memory above; Codex now says: use npm. No AI tool gets it until you decide: run `wenlan memories decide` in your own terminal.\n"), "{text}");
         assert!(
             text.ends_with("There are more. Add --limit <number> to see more of them.\n"),
             "{text}"

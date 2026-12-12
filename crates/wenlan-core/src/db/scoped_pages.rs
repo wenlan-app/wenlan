@@ -6,6 +6,16 @@ use crate::read_scope::ReadScope;
 use crate::WenlanError;
 use std::collections::{HashMap, HashSet};
 
+/// Read the owner and its active edges together so a move, recreation or
+/// changed link set can be detected before presenting navigation targets.
+#[derive(Debug, PartialEq, Eq)]
+pub struct PageSourceSet {
+    pub scope: ReadScope,
+    pub sources: Vec<wenlan_types::PageSource>,
+    incarnation: String,
+    version: i64,
+}
+
 const SHARED_PAGE_DELETION_PREFIX: &str = "shared_space.deleted:";
 
 fn numbered_conditions(conditions: &[String], start: usize) -> String {
@@ -1562,11 +1572,19 @@ impl MemoryDB {
         page_id: &str,
         scope: &ReadScope,
     ) -> Result<Vec<wenlan_types::PageSource>, WenlanError> {
+        Ok(self.page_source_set(page_id, scope).await?.sources)
+    }
+
+    pub async fn page_source_set(
+        &self,
+        page_id: &str,
+        scope: &ReadScope,
+    ) -> Result<PageSourceSet, WenlanError> {
         let (scope_sql, scope_value) = page_scope_clause(scope, "c.workspace", 2);
         let sql = format!(
             "SELECT c.id, ps.src_id, ps.dst_id, \
                     COALESCE(json_extract(ps.payload,'$.linked_at'), ps.created_at), \
-                    json_extract(ps.payload,'$.link_reason') \
+                    json_extract(ps.payload,'$.link_reason'), c.space, c.incarnation, c.version \
              FROM pages c LEFT JOIN edges ps ON ps.src_id = c.id AND ps.edge_type = 'cites' \
                     AND ps.valid_until IS NULL \
              WHERE c.id = ?1{scope_sql} \
@@ -1581,14 +1599,32 @@ impl MemoryDB {
             .query(&sql, params)
             .await
             .map_err(|error| WenlanError::VectorDb(format!("get_page_sources_scoped: {error}")))?;
-        let mut found = false;
+        let mut owner = None;
         let mut sources = Vec::new();
         while let Some(row) = rows
             .next()
             .await
             .map_err(|error| WenlanError::VectorDb(error.to_string()))?
         {
-            found = true;
+            if owner.is_none() {
+                let space: Option<String> = row
+                    .get(5)
+                    .map_err(|e| WenlanError::VectorDb(e.to_string()))?;
+                if !scope.matches(space.as_deref()) {
+                    return Err(page_not_found());
+                }
+                let binding = space
+                    .filter(|s| s != super::UNFILED_SPACE_ID)
+                    .map(ReadScope::Space)
+                    .unwrap_or(ReadScope::Uncategorized);
+                owner = Some((
+                    binding,
+                    row.get::<String>(6)
+                        .map_err(|e| WenlanError::VectorDb(e.to_string()))?,
+                    row.get::<i64>(7)
+                        .map_err(|e| WenlanError::VectorDb(e.to_string()))?,
+                ));
+            }
             let Some(source_page_id) = row.get::<Option<String>>(1).unwrap_or(None) else {
                 continue;
             };
@@ -1599,10 +1635,13 @@ impl MemoryDB {
                 link_reason: row.get::<Option<String>>(4).unwrap_or(None),
             });
         }
-        if !found {
-            return Err(page_not_found());
-        }
-        Ok(sources)
+        let (scope, incarnation, version) = owner.ok_or_else(page_not_found)?;
+        Ok(PageSourceSet {
+            scope,
+            sources,
+            incarnation,
+            version,
+        })
     }
 
     pub async fn get_page_outbound_links_scoped(

@@ -522,6 +522,34 @@ pub(super) async fn rules_decide(
     review_reply(&url, request).await
 }
 
+/// Locks one rule group on the team's Rules with the member key.
+pub(super) async fn rules_lock(
+    url: &str,
+    key: &str,
+    request: &wenlan_types::team::TeamRuleLockRequest,
+) -> Result<ReviewReply<wenlan_types::team::TeamRuleLockAnswer>, SyncError> {
+    let url = check_url(url)?;
+    let request = library_client()?
+        .post(format!("{url}/team/v1/library/rules/locks"))
+        .bearer_auth(key)
+        .json(request);
+    review_reply(&url, request).await
+}
+
+/// Takes the lock off one rule group with the member key.
+pub(super) async fn rules_unlock(
+    url: &str,
+    key: &str,
+    request: &wenlan_types::team::TeamRuleUnlockRequest,
+) -> Result<ReviewReply<wenlan_types::team::TeamRuleLockAnswer>, SyncError> {
+    let url = check_url(url)?;
+    let request = library_client()?
+        .post(format!("{url}/team/v1/library/rules/unlock"))
+        .bearer_auth(key)
+        .json(request);
+    review_reply(&url, request).await
+}
+
 /// The most bytes of a review answer read: the waiting changes, each at
 /// most a page version.
 const MAX_REVIEW_ANSWER_BYTES: usize = 4 * MAX_VERSION_BYTES;

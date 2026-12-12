@@ -62,7 +62,7 @@ wenlan-mcp --origin-url http://127.0.0.1:7879
 
 ## Tools
 
-The local stdio surface is locked at exactly 72 tools. The table below calls
+The local stdio surface is locked at exactly 74 tools. The table below calls
 out the wiki loop, the primary memory loop, and the unique refinement-review
 queue.
 
@@ -82,6 +82,8 @@ queue.
 | `propose_personal_rules` | Propose one plan and diff containing one or more edits to explicitly named shared, tool or read-when-needed layers. Use a read-when-needed rule for long, situational guidance ("before X, read Y") instead of growing the always-loaded rules. Changes nothing; after the person confirms the exact plan, they apply it with `wenlan rules shared apply <plan-id>`. Local stdio only. |
 | `ask_to_sync_rules` | Ask the person, through the host's own prompt or the card, whether to send the rules from their pages to their AI tools and keep them in sync. Only the person's answer counts; the model cannot answer it. |
 | `answer_rule_plan` | Called only by the card's "Turn on" button (listed for the app, not the model). A plain call is refused. |
+| `ai_memory` | Read what your AI tools have brought in, or ask to turn sharing off or take back one tool's memories. Changes require your answer in the host prompt. |
+| `decide_held_memory` | Show held versions privately in the host prompt. You can keep a version, forget the memory, or leave it for later. |
 | `offer_team_rule_change` | On a teammate's computer: offer the team's owner a change to one of the team's rules pages (`everyone` or a team project), as the page's whole new text. The team's current text is in the tool's own rules file under "Team rules for <team>". It goes as the person's AI tool, with this computer's member key, and changes nothing until the owner accepts; an out-of-date offer comes back with the current text to redraft on. Local stdio only. |
 | `offer_team_skill_change` | On a teammate's computer: offer the team's owner a change to a skill the team shares, either the team's copy as changed in this computer's skills folder (send only the name) or every file of the changed skill. Shared skills are text only: a copy with a file that can run, hidden text, extra settings or a line like a key is refused with nothing sent. It goes as the person's AI tool, with this computer's member key, and changes nothing until the owner accepts; an out-of-date offer comes back with the team's copy now. Local stdio only. |
 | `report_space_rule_use` | Report that one rule changed your plan using the same Space, rule id and fixed `changed_plan` outcome; no free text is accepted. |

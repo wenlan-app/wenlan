@@ -1292,7 +1292,7 @@ fn the_sentence_delimiter_rule_has_exactly_one_definition() {
         sites,
         [concat!(
             "crates/wenlan-core/src/faithfulness.rs:",
-            r#"let re = regex::Regex::new(r"(?m)[.!?]+\s+").expect("static regex");"#
+            r#"std::sync::LazyLock::new(|| regex::Regex::new(r"(?m)[.!?]+\s+").expect("static regex"));"#
         )],
         "the sentence-boundary rule must live in exactly one place \
          (faithfulness::sentence_spans); callers needing offsets call it \

@@ -138,9 +138,20 @@ pub(crate) async fn answer(
         peer_address(peer),
         crate::security::bind_scope_from_env(),
     )?;
-    let shown = tokio::task::spawn_blocking(move || {
+    let (shown, mcp_key_notices) = tokio::task::spawn_blocking(move || {
         let setup = pages_setup().map_err(server_error)?;
-        shown_plan(&setup, &request)
+        let shown = shown_plan(&setup, &request)?;
+        let mut notices = Vec::new();
+        if shown.page_merge.is_some() {
+            if let Some(manifest) = setup.load_if_present().map_err(server_error)? {
+                let root = setup.home_files().map_err(server_error)?;
+                let view =
+                    super::super::personal_settings::View::read(&setup.home, &root, &manifest)
+                        .map_err(server_error)?;
+                notices = view.key_notices(&manifest);
+            }
+        }
+        Ok::<_, ServerError>((shown, notices))
     })
     .await
     .map_err(|error| ServerError::Internal(error.to_string()))??;
@@ -157,6 +168,7 @@ pub(crate) async fn answer(
         .map(|version| {
             Json(wenlan_types::personal_rules::AiToolAnswerReply {
                 team_copy_left: !version.team.is_empty(),
+                mcp_key_notices,
                 summary: version.summary,
             })
         })

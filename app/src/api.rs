@@ -1003,6 +1003,33 @@ impl WenlanClient {
             .map_err(|e| format!("Parse {}: {}", path, e))
     }
 
+    /// [`Self::delete_json`] with the person marker; see
+    /// [`Self::delete_path_as_person`].
+    pub async fn delete_json_as_person<Req: Serialize, Resp: DeserializeOwned>(
+        &self,
+        path: &str,
+        body: &Req,
+    ) -> Result<Resp, String> {
+        let resp = person_key_client()
+            .delete(self.url(path))
+            .headers(person_headers())
+            .json(body)
+            .send()
+            .await
+            .map_err(|e| format!("HTTP DELETE {}: {}", path, e))?;
+        if !resp.status().is_success() {
+            let status = resp.status();
+            let text = resp.text().await.unwrap_or_default();
+            return Err(format!(
+                "HTTP DELETE {} returned {}: {}",
+                path, status, text
+            ));
+        }
+        resp.json()
+            .await
+            .map_err(|e| format!("Parse {}: {}", path, e))
+    }
+
     /// [`Self::post_empty`] with the person marker; see
     /// [`Self::delete_path_as_person`].
     pub async fn post_empty_as_person<Resp: DeserializeOwned>(
@@ -2276,7 +2303,7 @@ impl WenlanClient {
         page_id: &str,
     ) -> Result<Vec<wenlan_types::PageSourceWithMemory>, String> {
         let path = format!(
-            "/api/pages/{}/sources",
+            "/api/pages/{}/sources?links=true",
             percent_encode_path_segment(page_id)
         );
         self.get_json(&path).await

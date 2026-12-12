@@ -96,6 +96,12 @@ class PageTest(unittest.TestCase):
                 {"date": "2026-12-09", "catch": "3 of 38 skills shared", "check": "every_tool"}])
             self.assertIn("- Still happens: 3 of 38 skills shared (2026-12-09)", md)
 
+    def test_a_catch_whose_check_could_not_run_is_named(self):
+        with tempfile.TemporaryDirectory() as out:
+            write_run(out, "fresh", web_back_once=pc.UNCHECKED)
+            md, _ = self.page(out, catches=[{"date": "2026-12-08", "catch": "Two back arrows", "check": "web_back_once"}])
+            self.assertIn("- Not tried tonight: Two back arrows (2026-12-08)", md)
+
     def test_catches_file_names_only_real_checks(self):
         path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "product_check_catches.json")
         with open(path) as f:
@@ -173,6 +179,103 @@ class SkillCardsTest(unittest.TestCase):
 
     def test_frontmatter_with_windows_line_endings_is_stripped(self):
         self.assertEqual(pc.skill_body("---\r\nname: a\r\n---\r\nbody\r\n"), "body")
+
+
+class Seen(object):
+    def __init__(self, seen):
+        self.web_seen = seen
+
+
+class WebTest(unittest.TestCase):
+    ok = {"screens": [{"name": "Rules", "backs": 1, "repeated": []}], "skills": {"held": 0, "walked": 0},
+          "recent": {"found": True, "opened": 6, "shown": 6}}
+
+    def test_one_back_one_label_all_recent_is_true(self):
+        for j in (pc.web_back_once, pc.web_shown_once, pc.web_recent_all):
+            self.assertEqual(j(Seen(self.ok))[0], pc.TRUE)
+
+    def test_two_backs_a_twice_label_and_a_short_recent_are_not_yet(self):
+        seen = {"screens": [{"name": "Skills", "backs": 2, "repeated": ["My additions\nhint"]}],
+                "recent": {"found": True, "opened": 6, "shown": 4}}
+        self.assertEqual(pc.web_back_once(Seen(seen))[0], pc.NOT_YET)
+        status, summary, _ = pc.web_shown_once(Seen(seen))
+        self.assertEqual(status, pc.NOT_YET)
+        self.assertIn('"My additions"', summary)
+        self.assertEqual(pc.web_recent_all(Seen(seen))[0], pc.NOT_YET)
+
+    def test_a_walk_that_could_not_run_is_unchecked(self):
+        for seen in ({"error": "Playwright is not installed here"}, {"screens": [{"name": "Rules", "error": "x"}]}):
+            self.assertEqual(pc.web_back_once(Seen(seen))[0], pc.UNCHECKED)
+            self.assertEqual(pc.web_shown_once(Seen(seen))[0], pc.UNCHECKED)
+            self.assertEqual(pc.web_recent_all(Seen(seen))[0], pc.UNCHECKED)
+        no_recent = {"screens": self.ok["screens"], "recent": {"found": False}}
+        self.assertEqual(pc.web_recent_all(Seen(no_recent))[0], pc.UNCHECKED)
+
+    def test_skills_held_but_none_walked_is_unchecked(self):
+        seen = dict(self.ok, skills={"held": 3, "walked": 0, "failed": ["a"]})
+        self.assertEqual(pc.web_back_once(Seen(seen))[0], pc.UNCHECKED)
+        self.assertEqual(pc.web_recent_all(Seen(dict(self.ok, recent={"error": "x"})))[0], pc.UNCHECKED)
+
+    def test_a_walk_with_screens_it_could_not_open_is_only_partly(self):
+        seen = {"screens": self.ok["screens"] + [{"name": "Docs", "error": "timeout"}],
+                "skills": {"held": 3, "walked": 3, "failed": []}}
+        self.assertEqual(pc.web_back_once(Seen(seen))[0], pc.PARTLY)
+        seen = {"screens": self.ok["screens"], "skills": {"held": 38, "walked": 1, "failed": []}}
+        self.assertEqual(pc.web_shown_once(Seen(seen))[0], pc.PARTLY)
+        seen = {"screens": self.ok["screens"], "skills": {"held": 1, "walked": 1, "failed": []}}
+        self.assertEqual(pc.web_shown_once(Seen(seen))[0], pc.TRUE)
+
+    def test_no_web_build_is_unchecked(self):
+        s = Seen(None)
+        del s.web_seen
+        s.web_from = None
+        self.assertEqual(pc.web_back_once(s)[0], pc.UNCHECKED)
+
+
+class JudgeTest(unittest.TestCase):
+    def setup_out(self, tmp, codex_body):
+        out = os.path.join(tmp, "out")
+        os.makedirs(os.path.join(out, "fresh-screens"))
+        open(os.path.join(out, "fresh-screens", "docs.png"), "wb").close()
+        with open(os.path.join(out, "scorecard.md"), "w") as f:
+            f.write("# page\n")
+        bindir = os.path.join(tmp, "bin")
+        os.makedirs(bindir)
+        codex = os.path.join(bindir, "codex")
+        with open(codex, "w") as f:
+            f.write("#!/bin/sh\n" + codex_body)
+        os.chmod(codex, 0o755)
+        return out, bindir
+
+    def judge(self, out, bindir):
+        saved = os.environ.get("PATH")
+        os.environ["PATH"] = bindir + os.pathsep + saved
+        try:
+            pc.main(["judge", "--out", out, "--model", "astra-test"])
+        finally:
+            os.environ["PATH"] = saved
+        return open(os.path.join(out, "scorecard.md")).read()
+
+    def test_notes_are_added_under_the_model_name(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            # The prompt must come last, right after "--", or Codex reads it as one more image.
+            body = ('ans=""; prev=""; for a in "$@"; do [ "$prev" = "--output-last-message" ] && ans="$a"; '
+                    'last2="$prev"; prev="$a"; done\n'
+                    '[ "$last2" = "--" ] || exit 3\n'
+                    'case "$prev" in "You are judging"*) ;; *) exit 4 ;; esac\n'
+                    'echo "1. docs.png: loud border" > "$ans"\n')
+            md = self.judge(*self.setup_out(tmp, body))
+            self.assertIn("## Look and wording (astra-test; notes, not pass or fail)", md)
+            self.assertIn("1. docs.png: loud border", md)
+
+    def test_a_judge_that_fails_says_not_judged(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out, bindir = self.setup_out(tmp, "exit 1\n")
+            with open(os.path.join(out, "judge.md"), "w") as f:
+                f.write("yesterday's notes")
+            md = self.judge(out, bindir)
+            self.assertIn("Not judged: Codex stopped without an answer (exit 1).", md)
+            self.assertNotIn("yesterday's notes", md)
 
 
 class CopySafetyTest(unittest.TestCase):

@@ -181,6 +181,35 @@ pub enum PageSupport {
     Unknown,
 }
 
+impl Page {
+    /// Project a scoped tool reply, never a stored page. A move can leave
+    /// original IDs and detached citations on the page even when its new
+    /// Space can no longer read them. A replacement is not the original.
+    pub fn retain_readable_source_refs(
+        &mut self,
+        sources: &[crate::PageSourceWithMemory],
+        detached_memory_ids: &[String],
+    ) {
+        let readable: std::collections::HashSet<_> = sources
+            .iter()
+            .filter(|row| row.source.page_id == self.id && row.memory.is_some())
+            .map(|row| row.source.memory_source_id.as_str())
+            .collect();
+        self.source_memory_ids
+            .retain(|id| readable.contains(id.as_str()));
+        // Occurrences and markers index the original prose. Never renumber them.
+        self.citations.retain(|citation| {
+            readable.contains(citation.locator.as_str())
+                || (citation.historical
+                    && citation.source_kind == "memory"
+                    && detached_memory_ids.contains(&citation.locator))
+        });
+        // The opaque history can contain incoming_source_ids from older
+        // versions, including sources that are no longer linked at all.
+        self.changelog = None;
+    }
+}
+
 fn default_creation_kind() -> String {
     "distilled".to_string()
 }
