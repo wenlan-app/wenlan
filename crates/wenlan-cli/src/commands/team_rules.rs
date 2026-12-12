@@ -1497,11 +1497,27 @@ fn describe_received(received: &TeamRulesReceived) -> String {
                 team.team.as_deref(),
                 received.tool_sync_off,
             ));
-            for lock in &scope.inactive {
-                out.push_str(&format!(
-                    "    \"{}\": {LOCK_INACTIVE}\n",
-                    one_line(&lock.heading)
-                ));
+            // A second copy of a lock that holds is not an inactive lock:
+            // the rule is locked, and the team's list holds it twice.
+            let mut said = std::collections::BTreeSet::new();
+            for lock in scope
+                .inactive
+                .iter()
+                .filter(|lock| said.insert(&lock.heading))
+            {
+                let rule = one_line(&lock.heading);
+                if scope.locked.iter().any(|held| held.heading == lock.heading) {
+                    let space = match &scope.place {
+                        TeamRulesPlace::Everywhere => wenlan_core::rulesync_team::SPACE,
+                        TeamRulesPlace::Project { space, .. } => space,
+                    };
+                    out.push_str(&format!(
+                        "    \"{rule}\": Locked twice: the team's list of locks holds this rule more than once. The team's owner takes every copy off on the computer that hosts the team with: {}\n",
+                        lock_command(&lock.heading, space, None, None)
+                    ));
+                } else {
+                    out.push_str(&format!("    \"{rule}\": {LOCK_INACTIVE}\n"));
+                }
             }
         }
         for scope in &team.refused {
@@ -2298,11 +2314,23 @@ mod share_command_tests {
                     {"place": {"kind": "project", "space": "Road map", "repository": "here"},
                      "markdown": "## Keys\n- Ask first.\n",
                      "locked": [{"heading": "Keys", "reason": "permissions",
-                                 "at": "2026-12-10T09:00:00Z"}]}
+                                 "at": "2026-12-10T09:00:00Z"}],
+                     "inactive": [{"heading": "Keys", "reason": "safety",
+                                   "at": "2026-12-10T10:00:00Z"},
+                                  {"heading": "Old", "reason": "safety",
+                                   "at": "2026-12-09T09:00:00Z"}]}
                 ]}]
         }))
         .unwrap();
         let said = describe_received(&received);
+        // A lock the team's list holds twice is locked, not inactive, and
+        // the line says how the owner repairs the list.
+        assert!(
+            said.contains("    \"Keys\": Locked twice: the team's list of locks holds this rule more than once. The team's owner takes every copy off on the computer that hosts the team with: wenlan team rules unlock Keys --space \"Road map\"\n"),
+            "{said}"
+        );
+        assert!(!said.contains("\"Keys\": Lock inactive"), "{said}");
+        assert!(said.contains("    \"Old\": Lock inactive."), "{said}");
         assert!(
             said.contains("    Locked for safety by Amy on 2026-12-11: Never push to main\n"),
             "{said}"
