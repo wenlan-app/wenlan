@@ -156,20 +156,15 @@ fn adopted_wenlan_copy(skill: &AdoptedSkill) -> Option<&'static str> {
     })
 }
 
-pub(super) fn listed_adopted_name(skill: &AdoptedSkill, all: &[AdoptedSkill]) -> String {
-    if !super::share::is_old_wenlan_copy(skill) {
-        return skill.name.clone();
+/// An old Wenlan copy of a built-in folds into the built-in's name; any
+/// other skill keeps its own name.
+pub(super) fn listed_adopted_name(skill: &AdoptedSkill) -> String {
+    if super::share::is_old_wenlan_copy(skill) {
+        if let Some(name) = adopted_wenlan_copy(skill) {
+            return name.to_owned();
+        }
     }
-    let mut name = adopted_wenlan_copy(skill)
-        .map(str::to_owned)
-        .unwrap_or_else(|| format!("wenlan-{}", skill.name));
-    while all
-        .iter()
-        .any(|other| !super::share::is_old_wenlan_copy(other) && other.name == name)
-    {
-        name = format!("wenlan-{name}");
-    }
-    name
+    skill.name.clone()
 }
 
 fn canonical_wenlan_name(name: &str) -> Option<&'static str> {
@@ -376,7 +371,6 @@ fn held_and_key_like(
             }
             name
         }
-        None if super::share::is_old_wenlan_copy(skill) => listed_adopted_name(skill, personal),
         None => skill.name.clone(),
     };
     let mut by_name: BTreeMap<String, Vec<&AdoptedSkill>> = BTreeMap::new();
@@ -838,8 +832,7 @@ fn place_on_disk_at(
         let adopted = adopted
             .iter()
             .find(|held| {
-                skill.store != HeldSkillStore::Saved
-                    && listed_adopted_name(held, adopted) == skill.name
+                skill.store != HeldSkillStore::Saved && listed_adopted_name(held) == skill.name
             })
             .or_else(|| {
                 (skill.store == HeldSkillStore::Builtin)
@@ -1077,12 +1070,17 @@ pub(super) fn stated_reasons(
             }
             reason.push_str(&skip);
         }
+        // Only when every copy under this name is an old Wenlan copy, so
+        // the line never points Remove at a person's own skill.
+        let mut copies = manifest
+            .master
+            .skills
+            .iter()
+            .filter(|skill| listed_adopted_name(skill) == summary.name)
+            .peekable();
         if summary.store == HeldSkillStore::Personal
-            && summary.name.starts_with("wenlan-")
-            && manifest.master.skills.iter().any(|skill| {
-                listed_adopted_name(skill, &manifest.master.skills) == summary.name
-                    && super::share::is_old_wenlan_copy(skill)
-            })
+            && copies.peek().is_some()
+            && copies.all(super::share::is_old_wenlan_copy)
         {
             summary.reason = Some(super::share::OLD_WENLAN_COPY_REASON.into());
         }

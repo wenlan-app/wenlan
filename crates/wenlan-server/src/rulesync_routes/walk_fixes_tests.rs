@@ -217,7 +217,7 @@ fn old_wenlan_distill_tile_says_it_can_be_removed() {
     auto_share(&f);
     let tile = summaries(&f)
         .into_iter()
-        .find(|skill| skill.name == "wenlan-distill")
+        .find(|skill| skill.name == "distill")
         .unwrap();
     assert!(!tile.withheld);
     assert_eq!(
@@ -978,4 +978,31 @@ fn leaving_a_copy_out_drops_a_refusal_saved_for_it() {
     let manifest = f.setup.load().unwrap().unwrap();
     assert_eq!(manifest.skill_share_reasons.get("cite"), None);
     assert_eq!(manifest.skill_share_reason_versions.get("cite"), None);
+}
+
+#[test]
+fn old_wenlan_review_beside_own_review_shows_no_old_copy_line() {
+    let f = Fixture::new();
+    for (tool, description) in [
+        (".claude", "My checklist"),
+        (".codex", "Review with Wenlan."),
+    ] {
+        fs::create_dir_all(f.setup.home.join(format!("{tool}/skills/review"))).unwrap();
+        f.write(
+            &format!("{tool}/skills/review/SKILL.md"),
+            &format!("---\nname: review\ndescription: {description}\n---\nDo it.\n"),
+        );
+    }
+    f.adopt_from_plan();
+    auto_share(&f);
+    let tiles: Vec<_> = summaries(&f)
+        .into_iter()
+        .filter(|skill| skill.name.contains("review"))
+        .collect();
+    assert_eq!(tiles.len(), 1);
+    assert_eq!(tiles[0].name, "review");
+    assert_ne!(
+        tiles[0].reason.as_deref(),
+        Some(super::share::OLD_WENLAN_COPY_REASON)
+    );
 }

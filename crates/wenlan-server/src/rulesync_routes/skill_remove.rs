@@ -33,43 +33,6 @@ use crate::{
 };
 
 const ID: &str = "removed:skill:";
-
-fn adopted_for_tile(skill: &AdoptedSkill, name: &str, all: &[AdoptedSkill]) -> bool {
-    super::held_skills::listed_adopted_name(skill, all) == name
-}
-
-fn unknown_same_name_receipt(
-    manifest: &Manifest,
-    name: &str,
-    folders: &BTreeMap<PathBuf, &str>,
-) -> bool {
-    if !manifest
-        .master
-        .skills
-        .iter()
-        .any(|skill| skill.name == name && super::share::is_old_wenlan_copy(skill))
-    {
-        return false;
-    }
-    PERSONAL_TARGETS
-        .iter()
-        .flat_map(|target| target.skill_roots())
-        .any(|root| {
-            let folder = Path::new(root).join(name);
-            !folders.contains_key(&folder)
-                && !manifest.master.skills.iter().any(|skill| {
-                    skill
-                        .locations
-                        .values()
-                        .flatten()
-                        .any(|place| place == &folder)
-                })
-                && manifest
-                    .delivered
-                    .iter()
-                    .any(|(path, delivery)| path.starts_with(&folder) && !is_rule(&delivery.kind))
-        })
-}
 /// Private to Wenlan, beside the setup it describes.
 const RECORD: &str = "skills-removed.json";
 /// 2: each folder is set aside in [`AREA`]. 1: an earlier Wenlan copied
@@ -2109,7 +2072,7 @@ impl Setup {
             .master
             .skills
             .iter()
-            .filter(|skill| adopted_for_tile(skill, name, &manifest.master.skills))
+            .filter(|skill| skill.name == name)
             .collect();
         if skills.is_empty() {
             return Ok(None);
@@ -2130,12 +2093,6 @@ impl Setup {
             for root in target.skill_roots() {
                 let folder = Path::new(root).join(name);
                 if !folders.contains_key(&folder)
-                    && skills.iter().all(|skill| skill.name == name)
-                    && !manifest
-                        .master
-                        .skills
-                        .iter()
-                        .any(|skill| skill.name == name && super::share::is_old_wenlan_copy(skill))
                     && manifest.delivered.iter().any(|(path, delivery)| {
                         path.starts_with(&folder) && !is_rule(&delivery.kind)
                     })
@@ -2143,9 +2100,6 @@ impl Setup {
                     folders.insert(folder, target.id);
                 }
             }
-        }
-        if unknown_same_name_receipt(&manifest, name, &folders) {
-            return refuse(format!("Wenlan cannot tell which {name} copy it delivered to another tool. Leave both copies in place and run wenlan rules status --sync, then try Remove again."));
         }
         let mut candidates = Vec::new();
         for (folder, _) in folders {
@@ -2183,7 +2137,7 @@ impl Setup {
             .master
             .skills
             .iter()
-            .any(|skill| adopted_for_tile(skill, name, &manifest.master.skills))
+            .any(|skill| skill.name == name)
         {
             return Ok(None);
         }
@@ -2191,7 +2145,7 @@ impl Setup {
             .master
             .skills
             .iter()
-            .filter(|skill| adopted_for_tile(skill, name, &manifest.master.skills))
+            .filter(|skill| skill.name == name)
         {
             validate_adopted_skill_locations(skill)?;
         }
@@ -2201,7 +2155,7 @@ impl Setup {
             .master
             .skills
             .iter()
-            .filter(|skill| adopted_for_tile(skill, name, &manifest.master.skills))
+            .filter(|skill| skill.name == name)
             .cloned()
             .collect();
         let mut folders: BTreeMap<PathBuf, &str> = BTreeMap::new();
@@ -2218,12 +2172,6 @@ impl Setup {
             for root in target.skill_roots() {
                 let folder = Path::new(root).join(name);
                 if !folders.contains_key(&folder)
-                    && skills.iter().all(|skill| skill.name == name)
-                    && !manifest
-                        .master
-                        .skills
-                        .iter()
-                        .any(|skill| skill.name == name && super::share::is_old_wenlan_copy(skill))
                     && manifest.delivered.iter().any(|(path, delivery)| {
                         path.starts_with(&folder) && !is_rule(&delivery.kind)
                     })
@@ -2231,9 +2179,6 @@ impl Setup {
                     folders.insert(folder, target.id);
                 }
             }
-        }
-        if unknown_same_name_receipt(&manifest, name, &folders) {
-            return refuse(format!("Wenlan cannot tell which {name} copy it delivered to another tool. Leave both copies in place and run wenlan rules status --sync, then try Remove again."));
         }
         let id = new_id();
         let area = area(&id)?;
@@ -2275,7 +2220,6 @@ impl Setup {
         )?;
         let paths: BTreeSet<PathBuf> = folders.keys().cloned().collect();
         let belongs = |path: &Path| paths.iter().any(|folder| path.starts_with(folder));
-        let recorded_name = skills[0].name.clone();
         let held = Held::Adopted {
             skills,
             delivered: manifest
@@ -2308,7 +2252,7 @@ impl Setup {
         };
         let removed = Removed {
             id,
-            name: recorded_name,
+            name: name.to_owned(),
             at: now(),
             complete: Some(false),
             residual: false,
@@ -2319,14 +2263,7 @@ impl Setup {
             let _ = root.remove_tree(&area, true);
             return Err(error);
         }
-        let retained = manifest
-            .master
-            .skills
-            .iter()
-            .filter(|skill| !adopted_for_tile(skill, name, &manifest.master.skills))
-            .cloned()
-            .collect();
-        manifest.master.skills = retained;
+        manifest.master.skills.retain(|skill| skill.name != name);
         remove_skill_paths(&mut manifest, &paths);
         // An update Wenlan made by itself cannot be undone once it is gone.
         manifest
@@ -4173,84 +4110,6 @@ mod tests {
             fs::create_dir_all(f.setup.home.join(folder)).unwrap();
             f.write(&format!("{folder}/SKILL.md"), SKILL);
         })
-    }
-
-    #[test]
-    fn removing_old_review_leaves_personal_review_on_disk() {
-        let f = Fixture::new();
-        let mine = "---\nname: review\ndescription: My checklist\n---\nMy review.\n";
-        let old = "---\nname: review\ndescription: Wenlan review\n---\nOld review.\n";
-        for (tool, body) in [(".claude", mine), (".codex", old)] {
-            let folder = format!("{tool}/skills/review");
-            fs::create_dir_all(f.setup.home.join(&folder)).unwrap();
-            f.write(&format!("{folder}/SKILL.md"), body);
-        }
-        f.adopt_from_plan();
-        let personal_tile = |f: &Fixture| {
-            let manifest = f.setup.load().unwrap().unwrap();
-            super::super::held_skills::held_skills(
-                &manifest.master.skills,
-                Vec::new(),
-                Default::default(),
-                &Default::default(),
-            )
-            .into_iter()
-            .find(|skill| skill.summary.name == "review")
-            .unwrap()
-            .summary
-        };
-        let before = personal_tile(&f);
-        let original = f.setup.load().unwrap().unwrap();
-        let mut ambiguous = original.clone();
-        let receipt = ambiguous
-            .delivered
-            .values()
-            .find(|delivery| !is_rule(&delivery.kind))
-            .unwrap()
-            .clone();
-        ambiguous
-            .delivered
-            .insert(PathBuf::from(".cursor/skills/review/SKILL.md"), receipt);
-        f.setup.save(&ambiguous).unwrap();
-        assert!(f
-            .setup
-            .preview_adopted_skill("review")
-            .unwrap_err()
-            .to_string()
-            .contains("cannot tell which review copy"));
-        assert!(f
-            .setup
-            .home
-            .join(".claude/skills/review/SKILL.md")
-            .is_file());
-        assert!(f.setup.home.join(".codex/skills/review/SKILL.md").is_file());
-        f.setup.save(&original).unwrap();
-        let folders = f
-            .setup
-            .preview_adopted_skill("wenlan-review")
-            .unwrap()
-            .unwrap();
-        assert_eq!(folders.len(), 1);
-        assert!(folders[0].ends_with(".codex/skills/review"));
-        f.setup
-            .remove_adopted_skill("wenlan-review", false, Some(&folders))
-            .unwrap()
-            .unwrap();
-        assert_eq!(
-            fs::read_to_string(f.setup.home.join(".claude/skills/review/SKILL.md")).unwrap(),
-            mine
-        );
-        assert!(!f.setup.home.join(".codex/skills/review").exists());
-        assert_eq!(personal_tile(&f).description, before.description);
-        assert_eq!(personal_tile(&f).store, before.store);
-        assert_eq!(
-            f.setup
-                .preview_adopted_skill("review")
-                .unwrap()
-                .unwrap()
-                .len(),
-            1
-        );
     }
 
     fn remove_adopted(f: &Fixture, name: &str) -> Result<Option<SkillRemoveResponse>> {
