@@ -85,7 +85,7 @@ export function storableView(view: View, draftId?: string): View {
     case "team-page":
       return { kind: "team-page", teamId: view.teamId, pageId: view.pageId };
     case "source-document":
-      return { kind: "source-document", file: view.file };
+      return { kind: "source-document", file: storableFile(view.file) };
     case "first-use":
       return {
         kind: "first-use",
@@ -111,12 +111,26 @@ export function storableView(view: View, draftId?: string): View {
   }
 }
 
+/** What reopens a source: the row's identity and name, without its summary.
+ *  `space`, `section_ids`, `source_agent` and `url` stay because the reader
+ *  scopes its reads by space, reads a note's stored sections by id, tells a
+ *  Zotero item by its agent, and opens the original from the url. */
+function storableFile(file: IndexedFileInfo): IndexedFileInfo {
+  return {
+    source: file.source, source_id: file.source_id, title: file.title, chunk_count: file.chunk_count, last_modified: file.last_modified,
+    ...(file.space != null ? { space: file.space } : {}),
+    ...(file.section_ids?.length ? { section_ids: file.section_ids } : {}),
+    ...(file.source_agent != null ? { source_agent: file.source_agent } : {}),
+    ...(file.url != null ? { url: file.url } : {}),
+  };
+}
+
 function parseFile(raw: unknown): IndexedFileInfo | null {
   if (typeof raw !== "object" || raw === null) return null;
-  const file = raw as Record<string, unknown>;
+  const file = raw as IndexedFileInfo;
   return isText(file.source) && isText(file.source_id) && typeof file.title === "string"
     && typeof file.chunk_count === "number" && typeof file.last_modified === "number"
-    ? raw as IndexedFileInfo : null;
+    ? storableFile(file) : null;
 }
 
 function parse(raw: unknown): View | null {
@@ -268,6 +282,16 @@ export function readOpenTabs(store: Store | null = sessionStore()): KeptTab[] {
   } catch {
     return [];
   }
+}
+
+/** Drops the restored page tabs whose page is not in the loaded page list; the
+ *  screen falls back to the Docs list when it was one of them. Call it only
+ *  with a list that loaded successfully. */
+export function pruneStalePages<T extends { readonly view: View }>(
+  tabs: readonly T[], view: View, restoredPageIds: ReadonlySet<string>, livePageIds: ReadonlySet<string>,
+): { tabs: T[]; view: View } {
+  const stale = (v: View) => v.kind === "page" && restoredPageIds.has(v.pageId) && !livePageIds.has(v.pageId);
+  return { tabs: tabs.filter((tab) => !stale(tab.view)), view: stale(view) ? { kind: "pages" } : view };
 }
 
 /** Forgets the kept screen and tabs, e.g. when the person in this tab signs out. */

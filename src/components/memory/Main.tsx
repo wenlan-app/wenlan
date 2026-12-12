@@ -67,7 +67,7 @@ import { SectionListPage } from "./pages/SectionListPage";
 import { RuleTabView, SkillTabView } from "./skills/TileTabView";
 import { TileListMemoryContext, type TileListMemory } from "./skills/tileListMemory";
 import { useHomeRetired } from "./pages/homeRetired";
-import { readCurrentView, readOpenTabs, rememberCurrentView, rememberOpenTabs } from "../../lib/currentView";
+import { pruneStalePages, readCurrentView, readOpenTabs, rememberCurrentView, rememberOpenTabs } from "../../lib/currentView";
 import { ActivityAsks, useActivityNeedsYou } from "./activity/ActivityAsks";
 import { folderSection, pageSection, spaceLayout, type PageSection } from "./pages/pageSections";
 import { SPACE_FOLDERS_QUERY_KEY } from "./pages/SpaceFoldersPrompt";
@@ -1171,7 +1171,18 @@ export default function Main({
   };
   // The pages the left side already counts tell which section an open page
   // lights, and which folder a new page beside it lands in.
-  const { data: shellPages } = useQuery({ queryKey: ["pages", "inventory", "passive", "active"], queryFn: listAllActivePages, staleTime: 30_000 });
+  const { data: shellPages, isSuccess: shellPagesLoaded } = useQuery({ queryKey: ["pages", "inventory", "passive", "active"], queryFn: listAllActivePages, staleTime: 30_000 });
+  // Once, on the first good page list: a page deleted since the refresh leaves no tab behind.
+  const restoredPageIds = useRef<Set<string> | null>(null);
+  restoredPageIds.current ??= new Set([...noteTabs, ...(restoredView ? [{ view }] : [])].flatMap(item => item.view.kind === "page" ? [item.view.pageId] : []));
+  const prunedRestored = useRef(false);
+  useEffect(() => {
+    if (prunedRestored.current || !shellPagesLoaded || !shellPages) return;
+    prunedRestored.current = true;
+    const pruned = pruneStalePages(noteTabsRef.current, viewRef.current, restoredPageIds.current!, new Set(shellPages.map(page => page.id)));
+    if (pruned.tabs.length !== noteTabsRef.current.length) updateNoteTabs(pruned.tabs);
+    if (pruned.view !== viewRef.current) setView(pruned.view);
+  }, [shellPages, shellPagesLoaded]);
   const openPage = view.kind === "page" ? shellPages?.find((page) => page.id === view.pageId) : undefined;
   const savedRulesPages = useSavedRulesPageIds();
   // Only a page whose folders carry a section's name needs the daemon's

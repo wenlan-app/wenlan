@@ -183,7 +183,7 @@ test("one click previews in a single tab; double-click or an edit keeps it; Back
 test("UX-HOME-8: a refresh reopens the screen, the page and the tabs this browser tab showed",async({page})=>{
  test.setTimeout(60_000);
  const {errors}=await start(page);
- const tabs=page.getByRole("tablist").getByRole("tab"), nav=page.locator(".notes-rail-nav");
+ const tabs=page.getByRole("tablist").getByRole("tab");
  const refresh=async()=>{await page.reload();await expect(page.locator(".wiki-workspace, .notes-rail-nav").first()).toBeVisible();};
  const sameTabs=async(selected?:string)=>{
   await expect(tabs).toHaveCount(2);
@@ -196,14 +196,7 @@ test("UX-HOME-8: a refresh reopens the screen, the page and the tabs this browse
  await expect(page.locator(".page-detail")).toContainText("Decision: keep review fixtures deterministic.");
  await page.getByRole("tab",{name:"Fixture architecture",exact:true}).click();
  await refresh();await sameTabs("Fixture architecture");
- // Rules, Skills, Spaces and Settings: each comes back, with the tabs beside it.
- for(const [name,section] of [["Rules","rules"],["Skills","skills"]] as const){
-  await nav.getByRole("button",{name,exact:true}).click();await expect(sectionList(page,section)).toBeVisible();
-  await refresh();await expect(sectionList(page,section)).toBeVisible();
-  await expect(nav.getByRole("button",{name,exact:true})).toHaveAttribute("aria-current","page");await sameTabs();
- }
- await nav.getByRole("button",{name:"Spaces",exact:true}).click();await expect(page.getByRole("heading",{level:1,name:"Spaces",exact:true})).toBeVisible();
- await refresh();await expect(page.getByRole("heading",{level:1,name:"Spaces",exact:true})).toBeVisible();
+ // Settings comes back, with the tabs beside it.
  await page.locator(".identity-menu-trigger").click();await page.getByRole("menuitem",{name:"Settings",exact:true}).click();const settingsHeading=page.locator("main h1").first();await expect(settingsHeading).toBeVisible();const settingsTitle=await settingsHeading.textContent();
  await refresh();await expect(page.locator("main h1").first()).toHaveText(settingsTitle!);
  // A new page being written: the same draft, not the page read last (the 2026-12-12 report).

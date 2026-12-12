@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { describe, expect, it } from "vitest";
-import { CURRENT_VIEW_STORAGE_KEY, forgetCurrentView, readCurrentView, readOpenTabs, rememberCurrentView, rememberOpenTabs } from "./currentView";
+import { CURRENT_VIEW_STORAGE_KEY, forgetCurrentView, readCurrentView, readOpenTabs, rememberCurrentView, pruneStalePages, rememberOpenTabs } from "./currentView";
 
 function memoryStore() {
   const data = new Map<string, string>();
@@ -36,6 +36,25 @@ describe("UX-HOME-8: a refresh opens the screen and tabs the browser tab showed"
     const store = memoryStore();
     rememberCurrentView(view, store);
     expect(readCurrentView(store)).toEqual(view);
+  });
+
+  it("UX-HOME-8: a source keeps its identity and name, not its summary", () => {
+    const store = memoryStore();
+    const file = { source: "file", source_id: "f1", title: "Notes", chunk_count: 2, last_modified: 5, space: "Work", url: "https://x.test/a", summary: "long text", confirmed: true };
+    rememberCurrentView({ kind: "source-document", file }, store);
+    const { summary: _s, confirmed: _c, ...kept } = file;
+    expect(readCurrentView(store)).toEqual({ kind: "source-document", file: kept });
+    store.setItem(CURRENT_VIEW_STORAGE_KEY, JSON.stringify({ kind: "source-document", file }));
+    expect(readCurrentView(store)).toEqual({ kind: "source-document", file: kept });
+  });
+
+  it("UX-HOME-8: restored page tabs the page list no longer holds are dropped; the screen falls back to Docs", () => {
+    const tabs = [{ view: { kind: "page", pageId: "a" } }, { view: { kind: "page", pageId: "gone" } }, { view: { kind: "skill-tile", name: "s" } }, { view: { kind: "page", pageId: "new" } }] as const;
+    const out = pruneStalePages(tabs, { kind: "page", pageId: "gone" }, new Set(["a", "gone"]), new Set(["a"]));
+    expect(out.tabs.map((t) => t.view)).toEqual([{ kind: "page", pageId: "a" }, { kind: "skill-tile", name: "s" }, { kind: "page", pageId: "new" }]);
+    expect(out.view).toEqual({ kind: "pages" });
+    const kept = pruneStalePages(tabs, { kind: "page", pageId: "a" }, new Set(["a", "gone"]), new Set(["a"]));
+    expect(kept.view).toEqual({ kind: "page", pageId: "a" });
   });
 
   it("UX-HOME-8: passing state (edit mode, a replay, a create form) is not kept", () => {
