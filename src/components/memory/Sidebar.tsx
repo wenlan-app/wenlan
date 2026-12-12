@@ -5,15 +5,15 @@ import { useTranslation } from "react-i18next";
 import { useQuery } from "@tanstack/react-query";
 import IdentityCard from "./IdentityCard";
 import { PrimaryNavigation, SIDEBAR_RECENT_LISTED, type RecentNavigationPage } from "./navigation/PrimaryNavigation";
-import { sectionCounts, useRecentPlaces, useRecentSectionPages, useSectionPages } from "./pages/useSectionPages";
+import { useRecentPlaces, useRecentSectionPages, useSectionPages } from "./pages/useSectionPages";
 import { howIWorkPageTitle } from "./skills/howIWorkModel";
-import { rulePreview, rulesStoreReadable, rulesTotal, storeRuleTiles, useRulesOverview, useRulesStoreShown } from "./skills/RulesStoreList";
-import { useRulesSetup, useRulesSetupRead } from "./skills/useRulesSetup";
+import { rulePreview, rulesStoreReadable, storeRuleTiles, useRulesOverview } from "./skills/RulesStoreList";
+import { useRulesSetup } from "./skills/useRulesSetup";
 import { ReviewEnvironmentBadge } from "./navigation/ReviewEnvironmentBadge";
 import { SearchEntry } from "./SearchEntry";
 import ActivityStatus from "./activity/ActivityStatus";
-import { listHeldSkills, listSpaces, scanLocalSkills, type RegisteredSource } from "../../lib/tauri";
-import { HELD_SKILLS_KEY, LOCAL_SKILLS_KEY } from "./skills/FindSkillsView";
+import { listHeldSkills, listSpaces, type RegisteredSource } from "../../lib/tauri";
+import { HELD_SKILLS_KEY } from "./skills/FindSkillsView";
 import { useExampleWikiActive } from "../../lib/exampleWiki/mode";
 import ServiceStatus from "./ServiceStatus";
 import type { GlobalNavigation } from "./navigation/viewState";
@@ -23,7 +23,6 @@ import "./navigation/notes-sidebar.css";
 import { isWebBuild } from "../../web/runtime";
 import { isTeamMemberMode } from "../../web/team";
 import { TeamAccountMenu } from "../../web/TeamAccountMenu";
-import { useShownJoinedPageCount } from "./team/joinedLibrary";
 
 interface SidebarProps {
   readonly activeNavigation?: GlobalNavigation | null;
@@ -125,42 +124,11 @@ export default function Sidebar({
   const storedPins = usePinnedPages();
   const pinnedPages = useMemo(() => storedPins.map((pinned) => ({ ...pinned, title: howIWorkPageTitle(pinned, t) })), [storedPins, t]);
   const sections = useSectionPages();
-  // Rules every tool gets live in the shared store, not in pages; count them
-  // too so the sidebar never reads 0 while every tool has rules.
   const rulesQuery = useRulesOverview(!teamMember);
-  // The saved rules count only where the Rules page shows them (UX-SKILL-55).
-  // Quiet: the sidebar is on every screen, so it reads the status without polling it.
   const rulesSetup = useRulesSetup(!teamMember, { quiet: true });
-  const rulesSetupRead = useRulesSetupRead(!teamMember, { quiet: true });
   const rulesOverview = rulesStoreReadable(rulesSetup) ? rulesQuery.data : undefined;
-  const rulesStoreShown = useRulesStoreShown();
-  const counts = sectionCounts(sections);
-  // The same number as the Rules page's header and chips: every rule once.
-  // Still loading: no number, rather than a count that grows when it arrives.
-  if (counts.rules !== undefined) {
-    // The saved rules answer only to the person (a tab that is not signed in as them gets none):
-    // then the header has no number either, so the sidebar shows none rather than the pages alone.
-    const storeUnread = !teamMember && rulesStoreShown && rulesStoreReadable(rulesSetup) && rulesQuery.data === undefined;
-    if ((rulesQuery.isPending && rulesQuery.fetchStatus !== "idle") || (!teamMember && rulesSetupRead.loading) || storeUnread) delete counts.rules;
-    else counts.rules = rulesTotal(rulesOverview, sections.bySection.rules);
-  }
-  // A joined team's pages live on its server; Docs lists them, so count them.
-  const joinedPages = useShownJoinedPageCount();
-  if (counts.docs !== undefined) {
-    if (joinedPages === null) delete counts.docs;
-    else counts.docs += joinedPages;
-  }
-  // Count the skill tiles, including skills only an AI tool has.
   const exampleWiki = useExampleWikiActive();
   const held = useQuery({ queryKey: HELD_SKILLS_KEY, queryFn: listHeldSkills, enabled: !teamMember && !exampleWiki, retry: false });
-  const heldSkills = held.data ?? [];
-  // A skill only an AI tool has is listed on the Skills page too, so it counts.
-  const localSkills = useQuery({ queryKey: LOCAL_SKILLS_KEY, queryFn: scanLocalSkills, enabled: !teamMember && !exampleWiki, retry: false }).data ?? [];
-  if (counts.skills !== undefined && !exampleWiki && !teamMember && held.isSuccess) {
-    const heldNames = new Set(heldSkills.map((skill) => skill.name));
-    // Each name once: two tools can have the same skill Wenlan does not hold yet.
-    counts.skills = heldSkills.length + new Set(localSkills.filter((skill) => !heldNames.has(skill.name)).map((skill) => skill.name)).size;
-  }
   // Recent is what was opened lately anywhere: pages, Spaces, and the skills
   // and rules that live on their lists without a page of their own.
   const skillNames = useMemo(() => held.data ? new Set(held.data.map((skill) => skill.name)) : null, [held.data]);
@@ -264,10 +232,8 @@ export default function Sidebar({
               spaces: t("sidebar.spaces"),
               pinned: t("sidebar.pinnedPages"),
               recent: t("sidebar.recentPages"),
-              counted: (label, count) => t("sidebar.sectionCount", { label, count }),
               unpin: (title) => t("sidebar.unpinNamed", { title }),
             }}
-            counts={counts}
             recentPages={recentPages}
             onOpenRecent={closeAfterNavigation(openRecent, closeOverlay)}
             pinnedPages={pinnedPages}

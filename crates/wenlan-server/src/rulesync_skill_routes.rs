@@ -733,14 +733,14 @@ pub(crate) fn settle_new_tool_skill(data: &Path, folder: &Path) -> Result<()> {
     store.save().map(|_| ())
 }
 
-struct PreparedSkillReview {
+pub(crate) struct PreparedSkillReview {
     proposal: SkillProposal,
     scope: SavedSkillScope,
-    preview: SkillDeliveryPreview,
-    delivery: SkillReviewDelivery,
+    pub(crate) preview: SkillDeliveryPreview,
+    pub(crate) delivery: SkillReviewDelivery,
 }
 
-fn prepare_skill_review(
+pub(crate) fn prepare_skill_review(
     setup: &Setup,
     store: &mut SkillStore,
     id: &str,
@@ -860,7 +860,7 @@ fn prepare_skill_review(
     })
 }
 
-fn accept_skill_review(
+pub(crate) fn accept_skill_review(
     setup: &Setup,
     mut store: SkillStore,
     approved: PreparedSkillReview,
@@ -1473,7 +1473,10 @@ impl SkillState<Vec<u8>> {
     fn queue_new_tool_deliveries(
         &mut self,
         enrolled: &BTreeSet<SavedSkillTool>,
+        no_delivery: &BTreeSet<PathBuf>,
         blocked: &mut BTreeMap<PathBuf, (Code, String)>,
+        deliveries: &mut BTreeMap<PathBuf, String>,
+        unqueued: &mut BTreeSet<PathBuf>,
     ) -> Result<()> {
         for (name, variants) in &self.kept {
             if self.review_holds.contains_key(name) {
@@ -1483,8 +1486,17 @@ impl SkillState<Vec<u8>> {
                 .iter()
                 .filter(|&&tool| variants.needs_delivery_review(tool))
             {
+                let target = rulesync_personal::PERSONAL_TARGETS
+                    .iter()
+                    .find(|target| target.tool == tool)
+                    .context("unknown personal skill tool")?;
+                let folder = Path::new(target.skills.destination).join(name);
+                if no_delivery.contains(&folder) {
+                    continue;
+                }
                 if self.waiting() >= MAX_AGENT_PROPOSALS * 2 {
-                    return Ok(());
+                    unqueued.insert(folder);
+                    continue;
                 }
                 let draft = Draft {
                     name: name.clone(),
@@ -1495,12 +1507,10 @@ impl SkillState<Vec<u8>> {
                     twin: None,
                     same: Vec::new(),
                 };
-                self.proposals.entry(fingerprint(&draft)?).or_insert(draft);
-                let target = rulesync_personal::PERSONAL_TARGETS
-                    .iter()
-                    .find(|target| target.tool == tool)
-                    .context("unknown personal skill tool")?;
-                blocked.entry(Path::new(target.skills.destination).join(name)).or_insert_with(|| {
+                let id = fingerprint(&draft)?;
+                self.proposals.entry(id.clone()).or_insert(draft);
+                blocked.entry(folder.clone()).or_insert_with(|| {
+                    deliveries.insert(folder, id);
                     (Code::ReviewNeeded, format!("A saved skill is ready to review for this tool. Run `{PENDING_SKILLS_COMMAND}`."))
                 });
             }
@@ -2522,14 +2532,14 @@ fn map_managed_skill<From, To>(
     })
 }
 
-struct SkillStore {
+pub(crate) struct SkillStore {
     root: FileRoot,
     seen: Snapshot,
     state: SkillState,
 }
 
 impl SkillStore {
-    fn open(data: &Path) -> Result<Self> {
+    pub(crate) fn open(data: &Path) -> Result<Self> {
         let root = FileRoot::open(data)?.with_private_directories();
         let seen = root.read(Path::new(SKILL_STATE), false)?;
         let mut state = match &seen {
@@ -3385,11 +3395,15 @@ fn unchanged_tool_skill(
 /// from delivery until the person accepts the observed bytes.
 /// The caller holds the setup lock through both discovery and delivery.
 pub(crate) struct ToolProposals {
+    pub deliveries: BTreeMap<PathBuf, String>,
     pub blocked: BTreeMap<PathBuf, (Code, String)>,
     pub credentials: BTreeMap<PathBuf, Option<String>>,
     /// Blocked folders the sync report leaves unsaid: the older copies of a
     /// skill whose one card is already reported (UX-SKILL-53).
     pub covered: BTreeSet<PathBuf>,
+    /// Folders a saved skill's delivery could not be queued for: the
+    /// review list is full.
+    pub unqueued: BTreeSet<PathBuf>,
 }
 
 #[cfg(test)]
@@ -3406,6 +3420,7 @@ pub(crate) fn collect_tool_proposals(
         managed,
         unmanaged,
         enrolled,
+        &BTreeSet::new(),
         Some(&BTreeMap::new()),
     )
 }
@@ -3417,6 +3432,8 @@ pub(crate) fn collect_tool_proposals_beside(
     managed: &BTreeMap<PathBuf, ManagedSkill>,
     unmanaged: &BTreeSet<PathBuf>,
     enrolled: &BTreeSet<SavedSkillTool>,
+    // Tool folders no saved skill's delivery is asked for.
+    no_delivery: &BTreeSet<PathBuf>,
     held: Option<&BTreeMap<String, SkillFiles>>,
 ) -> Result<ToolProposals> {
     // What the registry holds, by name. `None` when it could not be read:
@@ -3701,14 +3718,22 @@ pub(crate) fn collect_tool_proposals_beside(
         .state
         .fold_same_tool_changes(&held_names, &mut covered)?;
     store.state.fold_held_copies(&held_names);
-    store
-        .state
-        .queue_new_tool_deliveries(enrolled, &mut blocked)?;
+    let mut deliveries = BTreeMap::new();
+    let mut unqueued = BTreeSet::new();
+    store.state.queue_new_tool_deliveries(
+        enrolled,
+        no_delivery,
+        &mut blocked,
+        &mut deliveries,
+        &mut unqueued,
+    )?;
     store.save()?;
     Ok(ToolProposals {
+        deliveries,
         blocked,
         credentials,
         covered,
+        unqueued,
     })
 }
 
@@ -4045,6 +4070,7 @@ mod tests {
                 &home,
                 &data,
                 &BTreeMap::new(),
+                &BTreeSet::new(),
                 &BTreeSet::new(),
                 &BTreeSet::new(),
                 held,

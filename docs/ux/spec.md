@@ -71,6 +71,10 @@ intent and spec"); every change is checked against these:
 - Wenlan asks only when it truly cannot decide, which should almost never
   happen.
 - Each item shows its layer and who set it, with nothing to manage.
+- A rule comes only from the person's own words: a line they typed in a
+  tool's rules file, something they told an AI in a conversation, or a team
+  rule they accepted. Sentences Wenlan or an AI writes on pages stay what
+  Wenlan knows and never become rules (Qi-Xuan, 2026-12-11).
 - Team: a member's own line wins for them. Only admins lock a rule, and only
   for safety or permissions (such as never pushing to main). Members offer a
   change and the owner accepts it; that is the one ask that stays.
@@ -1034,7 +1038,8 @@ and wait for evidence that people need them.
   the same order: Search, Home, Spaces, Rules (規則), Skills (技能), Docs (文件)
   and the graph, with no More menu. The order never changes, nothing is nested
   under a row, and nothing on the left side folds or unfolds. Docs, Skills and
-  Rules each show how many pages they hold; a section with none keeps its row.
+  Rules keep their rows even when empty and never show totals in the sidebar.
+  A sidebar row shows a number or dot only when something waits for the person.
   Clicking one opens its list in the main area. For Docs that is folders as
   cards with their page counts, then the pages in no folder with when each
   last changed, and one New button for a new page or a new folder; a folder
@@ -1057,7 +1062,7 @@ and wait for evidence that people need them.
   With the left side shrunk to icons the same rows stay and Recent is left
   out. There is no Library (檔案) or Wiki layer and no page tree on the left.
   Docs keeps its folder tree beside the page, as in Obsidian: it shows on the
-  Docs list and on a Docs page, and never on Home, Rules or Skills. The number beside the tree's title is the Docs count the left side shows. In the tree, a page whose last update failed carries a small amber dot, and so does a closed folder holding one. Recent pages are also on Home. Archived pages stay out of the
+  Docs list and on a Docs page, and never on Home, Rules or Skills. The number beside the tree's title counts Docs pages. In the tree, a page whose last update failed carries a small amber dot, and so does a closed folder holding one. Recent pages are also on Home. Archived pages stay out of the
   lists, as in Obsidian; search finds them, and an archived page opens read
   only with Restore. Topics have no entry of their own, since few open them:
   a topic opens from a page, the graph or search, and the list of every topic
@@ -1067,6 +1072,7 @@ and wait for evidence that people need them.
   pages cite it, and the list of added files and links opens from Settings.
   When a source can't be reached (moved, or its drive unplugged), Activity says
   so in its own place at the bottom left, not on Home, and opens that source.
+  原文：「do we still need those numbers there from best UI/UX」（2026-12-12 01:11Z，指左欄 Rules／Skills／Docs 的總數）「yes」（2026-12-12 01:11Z，回答：拿掉總數，只有等他處理的事才顯示數字或圓點）
   原文：「以及要把左邊的導覽，只留下重要的，剩下的可以不用特別的 tab」（2026-11-01 22:20）「我确定是、不会特别需要有一个记忆的页面」（2026-11-01 23:35）「活动还是要在的……它就在左下角」（2026-11-01 23:46）「那你说你有什么情况下会特别需要到一个来源的页面，导览页面里面去管理那些东西？感觉机会并不是很大。」（2026-11-02 16:02）「1. 同意」（2026-11-02 16:47）選擇卡「左下角「活动」」（2026-11-02 18:11）「因為現在選項沒有很多，全放出來也還好」（2026-11-02 19:38）「我们会有左边的 navigation pane，然后我们还有这个 wiki 再靠右边一个，所以相当于我们会有两个 navigation，这个到底要怎么解决啊？」（2026-11-09 17:46）「同意」（2026-11-09 17:52，一欄方案）「好」（2026-11-09 17:58，草圖）「三種呈現類型有下拉選單過於複雜？」（2026-11-09 19:09）「2 或著 OB 放在哪」（2026-11-09 19:14，已歸檔不放左欄、靠搜尋找）「新建合成一個按鈕？」（2026-11-09 19:36）「主題在想怎麼收起來，沒人會點開那」（2026-11-09 19:37）選擇卡「拿掉，列表放进图谱」（2026-11-09 19:38）「我想要讓 Wiki 不再是那名字，而是改叫更加兼容的 Library? 因為裡面會放更多 skills 等等的東西，更像是資料夾？」（2026-11-15 12:44）「太學術？我以為有比較自然的叫法」（2026-11-15 12:47，否決書庫／資料庫）「那先這樣吧」（2026-11-15 12:50，Library／檔案／文件；2026-11-16 起由下一條決定取代）決定 1、2：「Docs, Skills, Rules are built-in fixed sidebar sections.」「The Library (檔案) layer is removed. Sidebar first level, in this order: Home, Spaces, Docs, Skills, Rules, Graph」「A person's own folders live under Docs.」Qi-Xuan 各以輸入「A」回答（2026-11-16 22:28Z–22:30Z，Graph 移到最下；記錄於 `/mnt/project-files/readme-2026-11/cover-v3/2026-11-16-app-changes-from-cover.md`）；草圖 C「固定側欄：上半七項不動，下面是釘選和最近」獲選（2026-11-17，草圖 `Fixed.dc.html`：「左側上半永遠是同樣七項，下面是你釘選的頁面和最近開過的幾頁。」）「the navigation order should be Rules Skills Docs」（2026-11-29 17:48Z，取代決定 2 的 Docs, Skills, Rules 順序）「我們以前那種 Obsidian 不好嗎」「We've the design and implementation, just got dropped during migration to docs page」（2026-12-04 01:26Z，Docs 的資料夾樹放回頁面旁邊）
 - **UX-FIND-5** `shipped` When an AI tool's lookup finds pages, the pages
   they link to come along in the same answer, at most two, each as its title
@@ -1335,12 +1341,9 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   (UX-SKILL-10). A line nobody sees before every AI tool reads it (a later
   Space covered by that one yes, or a line new on a night in a Space that
   already said yes) goes only when it passes the evidence bar of UX-SKILL-51:
-  what it quotes is the person's own words (a sentence they wrote, edited or
-  accepted, one citing a memory that keeps their own words, or one on a page
-  that follows only their pages), or it shows up in two or more separate
-  conversations. A sentence nobody can name the writer of no longer counts as
-  theirs. A line quoting only what an AI wrote from its own reading, with
-  less than that, is left out; being on the ask no longer exempts a line, and
+  every quoted sentence must be the person's own words, as defined in
+  UX-SKILL-51. A line whose authorship cannot be verified is left out;
+  being on the ask no longer exempts a line, and
   an old line is judged once by the cleanup of UX-SKILL-52. Accept on the Rules
   page answers for the whole library, like the ticked box above: it records the
   one yes, and so does `wenlan rules review spaces accept-all`.
@@ -1401,7 +1404,7 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   tools" in the same order. A preference that says the same as a page rule
   is kept once, and each one records the memory it came from. Wenlan makes
   the move itself (UX-SKILL-52) and the move never changes or deletes a
-  memory. Rules for one Space stay on their pages. After the move, shared
+  memory. A preference counts only when the person confirmed it and it carries their own words; confirming one an AI wrote proposes a rule they accept instead. Rules for one Space stay on their pages. After the move, shared
   rules are the one place tools follow: each line reaches each tool once,
   and Wenlan no longer adds the preference section on top. A memory can
   still hold the same preference without changing what tools get; the
@@ -2200,8 +2203,16 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   the repository its Space is linked to, in `.claude/skills` and
   `.agents/skills` (Claude Code and Codex), listed in the repository's own
   local Git exclude so Git never sees them. The person's own skill of the
-  same name always wins: the team's is not put beside it, and `wenlan team
-  rules received` says "yours is used here". A team cannot lock a skill;
+  same name always wins, tool by tool: the team's is not put in a tool
+  where the person's own is, an unchanged team copy there gives way to it
+  with no review, and the team's stays (and follows the team) in every tool
+  whose folder does not hold the person's own; the sync names those tools.
+  A team copy is taken out for the person's own skill only when that skill
+  is in that tool's folder or is written there in the same step: one only
+  saved, left out of that tool, or in another tool takes nothing out. When
+  the person's own is in every tool, `wenlan team rules received` says
+  "yours is used here". A team copy the person changed is never replaced:
+  the sync says to move or rename it to use their own skill there. A team cannot lock a skill;
   locks are for safety and permission rules only (UX-RULE-SHARE-9). When the owner stops sharing
   a skill, the switch is turned off, or the person leaves the team, Wenlan
   takes out only the folders it placed and only when unchanged; a folder
@@ -2209,9 +2220,10 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   still shared is left as it is with the step to get the team's copy back.
   Restore takes them out like every other delivery. Two teams (or two
   team Spaces for one repository) sharing one name: neither is put there.
-  A linked or unreadable skills folder, or a placed file that became a
-  link, holds back only the skills it touches, reported as a read problem,
-  never as the person's own skill, and the rest of the sync goes on.
+  A linked or unreadable skills folder holds back only that tool, and a
+  placed file that became a link only its skill, reported as a read
+  problem, never as the person's own skill; the other tools and the rest
+  of the sync go on.
   Bring in never takes a team's skill as the person's own. `wenlan team
   rules received` lists each skill with where it applies and whether it is
   in use here, or skipped and why (yours is used, the same name from
@@ -2219,7 +2231,13 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   skill by the repository it goes to. Tests
   `received_skills_follow_the_switch_and_key_like_ones_are_kept_out`,
   `team_skills_reach_each_tool_own_names_win_and_go_when_unshared_or_off`,
+  `team_skills_test_own_skill_for_one_tool_leaves_the_team_copy_in_the_others`,
+  `saved_skill_replaces_unchanged_team_deliveries_without_review`,
   `team_skills_a_linked_path_holds_back_only_its_skill_and_one_name_from_two_teams_is_skipped`,
+  `team_skills_test_an_own_skill_never_written_to_a_tool_leaves_the_team_copy`,
+  `team_skills_test_a_left_out_own_skill_delivery_leaves_the_team_copy`,
+  `team_skills_test_a_linked_skills_folder_in_one_tool_leaves_the_other_tools_alone`,
+  `team_skills_test_the_background_pass_replaces_the_team_copy_and_delivers_the_rest`,
   `rulesync_checkout_project_team_skills_are_placed_hidden_from_git_and_taken_out`,
   `rulesync_checkout_team_skills_same_name_and_a_linked_folder_are_held_and_made_folders_go`,
   `received_marks_a_held_project_skill_only_for_its_repository`,
@@ -2393,8 +2411,9 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   (UX-SKILL-14). After the move, the person's change to an every-Space rule
   on a rules page is recorded in rule history and can be undone there. The
   same holds for a preference the person confirms after the move
-  (UX-CHAT-5): it is added to shared rules at once, with the tool that saved
-  it as proposer and the person as confirmer.
+  (UX-CHAT-5) only when it is their own words, typed or matching what they
+  said: it is added at once, with the tool that saved it as proposer and the
+  person as confirmer. Otherwise confirmation proposes the rule.
   原文：決定 4：「A rule the person writes themselves counts at once. AI tools get it and `wenlan rules` prints it, with no model needed. Rules the AI derives from pages still need the person's accept.」（2026-12-09 05:29Z 起改為：由證據門檻加還原取代，見 UX-SKILL-51。）Qi-Xuan 以輸入「A」回答此題（2026-11-16 22:30Z；題目與決定記錄於 `/mnt/project-files/readme-2026-11/cover-v3/2026-11-16-app-changes-from-cover.md`，決定 4）。存成規則的補充（2026-11-17）：見 UX-SKILL-14；這句補充的英文字句待 Qi-Xuan 確認。連結改名的補充（2026-11-17，審查發現）：Wenlan 自己改連結不算人寫的；英文字句待 Qi-Xuan 確認。
   Tests `rulesync_tagged_overlay_edits_and_insertions_use_history_without_review`,
   `rulesync_untagged_delivery_keeps_the_legacy_scope_review`, and
@@ -2464,7 +2483,7 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   In the app, the Skills page itself lists the skills Wenlan holds, and the
   skills the AI tools already have that Wenlan does not hold yet are listed
   there under their tool (UX-SKILL-42), each with Use in all tools; they ask
-  nothing of the person. Find skills is only the search. The sidebar count includes the held
+  nothing of the person. Find skills is only the search. The Skills header counts held
   skills, so the page never reads 0 while the person has skills. A skill that
   cannot be taken in because a file is too large says so in a plain line.
   原文：待 Qi-Xuan 確認。交辦內容（2026-11-17）：技能要在每個入口都能用，不只桌面 app。真實資料檢查（2026-11-29）：技能頁顯示 0，電腦上有 39 個技能，只藏在「新增 › 找技能」裡；收進來後仍顯示 0。
@@ -2574,8 +2593,10 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   Space changes shared rules and goes in rule history. A tool's save or
   removal waits for the person to confirm its personal-rule plan. A
   confirmed preference (UX-CHAT-5) is part of shared rules after the move in
-  the same way: the person's confirm adds it, and an AI tool's confirm
-  leaves the memory unconfirmed and proposes the rule as a plan instead.
+  the same way only when it is the person's own words, typed or matching
+  what they said: the person's confirm adds it. Otherwise confirmation
+  proposes the rule. An AI tool's confirm leaves the memory unconfirmed
+  and proposes the rule as a plan instead.
   The capture receipt for such a preference, and the refused confirm, say the
   person's yes is still needed and name the terminal step (the person's own
   `wenlan memories confirm <id>` with a typed yes, UX-CHAT-8) as well as the
@@ -3004,7 +3025,7 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   returns to the list with its filter, search and place as they were. A tab
   whose rule is no longer there says so in one line, with a way back to
   the list, never a blank tab. A Space or page
-  tile opens its page. ("no panel at all", 2026-12-09, after "I want not just a dropdown when click in...") The header, the sidebar, the chips and each tile count rules,
+  tile opens its page. ("no panel at all", 2026-12-09, after "I want not just a dropdown when click in...") The header, the chips and each tile count rules,
   never tiles, and agree (UX-SKILL-55). A rule is a list item:
   "-", "*" or "+" bullets or numbered lines. Only a group with no text at
   all (an empty General) is left out, so prose with no list item still shows.
@@ -3855,7 +3876,7 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
 - **UX-SKILL-42** `shipped` The Skills page is built like the Rules page.
   Rules, skills and plugins are shared across every tool by default; one is
   tool-specific only when needed and with a stated reason shown on its tile.
-  Its header reads "Skills · 37" (the count the sidebar shows) with New and
+  Its header reads "Skills · 37" with New and
   "⋯" (Bring in, Restore). Under it the same status line: the tools' logos,
   "Used by 8 tools" and a pill "N need you" that counts exactly the rows of
   the one list under it, with no tool rows and no banner. The shared count is
@@ -4267,15 +4288,16 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   first skill from a new author), 2026-12-09.
   Tests named `ux_skill_50_*`.
 - **UX-SKILL-51** `shipped` Rules from the person's pages reach their AI
-  tools by evidence, and Wenlan tells the person after, with Undo; it does not
-  ask first. A line passes when it quotes the person's own words (every
-  sentence it quotes is theirs: written, edited or accepted; or cites a memory
-  that keeps their words; or sits on a page that follows only their pages), or
-  it shows up in two or more separate conversations (the memories it cites,
-  with the conversations they were seen again in; one chat imported twice is
-  one). A sentence nobody can name the writer of does not count as theirs. A
-  confirmed preference, a line the person wrote, saved or edited passes at
-  once. Wenlan adds a passing line and takes out one that fails, and records
+  tools only when they are the person's own words, and Wenlan tells the
+  person after, with Undo; it does not ask first. A line passes when every
+  sentence it quotes on its page is theirs: written, edited or accepted by
+  them. A sentence Wenlan or an AI tool wrote never becomes a rule, even when
+  it cites a memory of what they said, sits on a page that follows theirs, or
+  turns up in many conversations: it stays on its page as what Wenlan knows.
+  A sentence nobody can name the writer of does not count as theirs. A
+  preference matched to the person's own words, or a line the person wrote,
+  saved or edited, passes at once. Confirming an AI-written preference does
+  not make its wording the person's own; it remains a separate proposal. Qi-Xuan chose "Yes, only my own words", 2026-12-11. Wenlan adds a passing line and takes out one that fails, and records
   it as done by Wenlan, never as the person's. One quiet line above the Rules
   list says what happened in plain words: "3 rules added from your pages · Undo"
   or "Wenlan stopped sending 2 rules that weren't your own words · See them
@@ -4332,7 +4354,7 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   `RulesAppliedLine.test.tsx`, and `RulesPageOwnerShape.test.tsx` (not sent mark,
   Spaces refresh).
   原文：2026-12-09 05:29Z，採用證據門檻加還原，取代「先問再收」。此段英文字句待 Qi-Xuan 確認。
-- **UX-SKILL-52** `planned` Once per library, Wenlan moves the rules of the
+- **UX-SKILL-52** `shipped` Once per library, Wenlan moves the rules of the
   person's pages into shared rules by the evidence bar of UX-SKILL-51, with no
   preview and no ask, while the page rules are still unanswered. It runs even
   while an older move plan or its 24-hour offer is held; the offer is dropped.
@@ -4342,13 +4364,12 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   them, and one Undo puts them
   all back. A Space the person accepted one at a time, with no library yes,
   gets the library yes recorded with the cleanup, and the old lines are judged
-  once, not exempt for having been there. Lines for one Space only are not
-  yet held back by this bar (pending, PR 2b); they keep their own pages. The
-  rule is partly done (the move and the bar), so it stays `planned` until that
-  part ships.
+  once, not exempt for having been there. Space lines that fail the bar stay
+  on their pages and stop reaching tools.
   Tests `nineteen_accepted_spaces_without_library_yes_get_one_cleanup_and_record_the_yes`,
   `cleanup_runs_while_a_move_plan_is_held_and_drops_the_24h_offer` and
-  `ux_skill_52_what_is_taken_out_is_one_change_with_one_undo`.
+  `ux_skill_52_what_is_taken_out_is_one_change_with_one_undo`, and
+  `ux_skill_52_a_space_line_an_ai_wrote_stays_out_of_its_space_rules`.
   原文：2026-12-09 05:29Z，同 UX-SKILL-51。此段英文字句待 Qi-Xuan 確認。
 
 - **UX-SKILL-53** `shipped` One skill that several tools each keep as their
@@ -4456,7 +4477,7 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   原文：「Yes on a schedule, so it improves weekly, updating rules/skills/and all that」「weekly retro yes」（2026-12-09 01:31Z/01:46Z）；「some AI lessons are useful though」「Should be based on evidence not guess」（2026-12-09 05:24Z）。此段英文字句待 Qi-Xuan 確認。
 
 - **UX-SKILL-55** `shipped` The Rules page asks little and reads plainly. Every
-  count on it counts rules, once each: the header "Rules · N", the sidebar, each
+  count on it counts rules, once each: the header "Rules · N", each
   filter chip (the chips after All add up to All) and each tile's "N rules" are
   the same number, from one count of the shared rules, each tool's own rules, the
   read-when-needed rules and each rules page's own rules (a Space's page lists its

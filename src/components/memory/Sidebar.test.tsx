@@ -11,7 +11,7 @@ import { pinPage } from "./navigation/pinnedPages";
 import { invoke } from "@tauri-apps/api/core";
 import { RECENT_PAGES_STORAGE_KEY } from "../../lib/recentPages";
 import { RECENT_SPACES_STORAGE_KEY } from "../../lib/recentSpaces";
-import { RECENT_PLACES_STORAGE_KEY } from "../../lib/recentPlaces";
+import { RECENT_PLACES_STORAGE_KEY, recordRecentPlace } from "../../lib/recentPlaces";
 import type { Page, Space } from "../../lib/tauri";
 
 const { activePages } = vi.hoisted(() => ({ activePages: vi.fn() }));
@@ -72,8 +72,8 @@ describe("Sidebar workspace", () => {
     activePages.mockResolvedValue([page("p1", "Pricing")]);
     vi.mocked(invoke).mockImplementation(async (command) => {
       if (command === "list_spaces") return [space("s1", "Wenlan renamed")];
+      if (command === "get_space_folders") return false;
       if (command === "rules_setup_held_skills") return { skills: [{ name: "release", description: null, store: "personal", scope: { kind: "every" } }], tools: [] };
-      if (command === "skills_installed" || command === "skills_scan_local") return [];
       if (command === "rules_setup_status") return SYNCED_SETUP;
       if (command === "rules_setup_personal_overview") return { shared: "## Git\n\n- Small commits.\n", tools: [], read_when_needed: [] };
       return undefined;
@@ -95,6 +95,8 @@ describe("Sidebar workspace", () => {
     const group = await screen.findByRole("group", { name: "Recent" });
     await vi.waitFor(() => expect([...group.querySelectorAll("button")].map((row) => row.textContent))
       .toEqual(["Wenlan renamedSpaces", "releaseSkills", "PricingDocs", "GitRules"]));
+    const sections = ["Docs", "Skills", "Rules"];
+    expect(sections.map((name) => screen.getByRole("button", { name }).textContent)).toEqual(sections);
     await user.click(screen.getByRole("button", { name: "release" }));
     // A skill in Recent opens as a tab, as a page does.
     expect(onOpenSkill).toHaveBeenCalledExactlyOnceWith("release");
@@ -104,57 +106,6 @@ describe("Sidebar workspace", () => {
     expect(onOpenSpace).toHaveBeenCalledWith("s1", "Wenlan renamed");
   });
 
-  it("shows no Rules count while the rules load, then the final one once", async () => {
-    let answer: (overview: unknown) => void = () => {};
-    vi.mocked(invoke).mockImplementation(async (command) => {
-      if (command === "rules_setup_status") return SYNCED_SETUP;
-      if (command === "rules_setup_personal_overview") return new Promise((resolve) => { answer = resolve; });
-      if (command === "get_space_rules") return { space_id: "", space_name: "", rules_page_id: null, lines: [], saved_rules_page_ids: [] };
-      return undefined;
-    });
-    renderSidebar();
-    const rules = await screen.findByRole("button", { name: /Rules/ });
-    const docs = screen.getByRole("button", { name: /Docs/ });
-    // Docs has its number once its own lists answer; Rules waits for its rules.
-    await vi.waitFor(() => expect(docs.querySelector(".notes-primary-count")?.textContent).toBe("0"));
-    expect(rules.querySelector(".notes-primary-count")).toBeNull();
-    const shown: string[] = [];
-    const watch = new MutationObserver(() => shown.push(rules.querySelector(".notes-primary-count")?.textContent ?? ""));
-    watch.observe(rules, { childList: true, subtree: true, characterData: true });
-    answer({ shared: "## Git\n\n- Small commits.\n- Clear titles.\n", tools: [], read_when_needed: [] });
-    await vi.waitFor(() => expect(rules.querySelector(".notes-primary-count")?.textContent).toBe("2"));
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    watch.disconnect();
-    expect(shown.filter(Boolean)).toEqual(["2"]);
-  });
-
-  it("UX-SKILL-55: when the rules setup cannot be read, the count leaves out the saved rules the Rules page cannot show", async () => {
-    vi.mocked(invoke).mockImplementation(async (command) => {
-      if (command === "rules_setup_status") throw new Error("HTTP 422: card_needs_the_person");
-      if (command === "rules_setup_personal_overview") return { shared: "## Git\n\n- Small commits.\n", tools: [], read_when_needed: [] };
-      if (command === "get_space_rules") return { space_id: "", space_name: "", rules_page_id: null, lines: [], saved_rules_page_ids: [] };
-      return undefined;
-    });
-    renderSidebar();
-    const rules = await screen.findByRole("button", { name: /Rules/ });
-    await vi.waitFor(() => expect(rules.querySelector(".notes-primary-count")?.textContent).toBe("0"));
-  });
-
-  it("shows no Rules count when the saved rules refuse this tab, as the Rules header does", async () => {
-    vi.mocked(invoke).mockImplementation(async (command) => {
-      if (command === "rules_setup_status") return SYNCED_SETUP;
-      if (command === "rules_setup_personal_overview") throw new Error("HTTP 403: person only");
-      if (command === "get_space_rules") return { space_id: "", space_name: "", rules_page_id: null, lines: [], saved_rules_page_ids: [] };
-      return undefined;
-    });
-    renderSidebar();
-    const rules = await screen.findByRole("button", { name: /Rules/ });
-    const docs = screen.getByRole("button", { name: /Docs/ });
-    await vi.waitFor(() => expect(docs.querySelector(".notes-primary-count")?.textContent).toBe("0"));
-    await new Promise((resolve) => setTimeout(resolve, 100));
-    expect(rules.querySelector(".notes-primary-count")).toBeNull();
-  });
-
   it("reads the rules setup status without refetching it when the window regains focus", async () => {
     vi.mocked(invoke).mockImplementation(async (command) => {
       if (command === "rules_setup_status") return SYNCED_SETUP;
@@ -162,9 +113,9 @@ describe("Sidebar workspace", () => {
       if (command === "get_space_rules") return { space_id: "", space_name: "", rules_page_id: null, lines: [], saved_rules_page_ids: [] };
       return undefined;
     });
-    renderSidebar();
-    const rules = await screen.findByRole("button", { name: /Rules/ });
-    await vi.waitFor(() => expect(rules.querySelector(".notes-primary-count")?.textContent).toBeTruthy());
+    recordRecentPlace({ kind: "rule", id: "shared-h:Git", title: "Git" });
+    renderSidebar({ onOpenPinnedPage: vi.fn() });
+    await screen.findByRole("button", { name: "Git" });
     const statusReads = () => vi.mocked(invoke).mock.calls.filter(([command]) => command === "rules_setup_status").length;
     const before = statusReads();
     focusManager.setFocused(false);
@@ -172,22 +123,6 @@ describe("Sidebar workspace", () => {
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(statusReads()).toBe(before);
     focusManager.setFocused(undefined);
-  });
-
-  it("shows no Rules count while the saved rules load", async () => {
-    let answer: (rules: unknown) => void = () => {};
-    vi.mocked(invoke).mockImplementation(async (command) => {
-      if (command === "rules_setup_status") return SYNCED_SETUP;
-      if (command === "rules_setup_personal_overview") return { shared: "## Git\n\n- Small commits.\n", tools: [], read_when_needed: [] };
-      if (command === "get_space_rules") return new Promise((resolve) => { answer = resolve; });
-      return undefined;
-    });
-    renderSidebar();
-    const rules = await screen.findByRole("button", { name: /Rules/ });
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    expect(rules.querySelector(".notes-primary-count")).toBeNull();
-    answer({ space_id: "", space_name: "", rules_page_id: null, lines: [], saved_rules_page_ids: [] });
-    await vi.waitFor(() => expect(rules.querySelector(".notes-primary-count")?.textContent).toBe("1"));
   });
 
   it("UX-SKILL-2: lists each Space's pinned How I work page with its Space, so two are never confused", () => {

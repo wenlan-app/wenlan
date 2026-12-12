@@ -1296,9 +1296,13 @@ pub(super) async fn overview(
 }
 
 /// Shared rules plus each tool's own lines, in the order the tools are known.
-/// A tool whose own lines are only a generated comment is left out.
+/// A tool whose own lines are only a generated comment is left out. Each
+/// tile carries who set it: its newest known line.
 fn rules_overview(manifest: &Manifest, home: &Path) -> PersonalRulesOverview {
     let master = materialize_confirmed_tool_overrides(manifest, home);
+    let newest_of = |layer: PersonalRuleLayer, text: &str| {
+        newest(origin_lines(manifest, &layer, text).unwrap_or_default())
+    };
     let tools = PERSONAL_TARGETS
         .iter()
         .filter_map(|target| {
@@ -1306,10 +1310,19 @@ fn rules_overview(manifest: &Manifest, home: &Path) -> PersonalRulesOverview {
             has_readable_lines(text).then(|| PersonalRuleToolText {
                 tool: target.agent.to_owned(),
                 text: text.clone(),
+                origin: newest_of(
+                    PersonalRuleLayer::Tool {
+                        tool: target.id.to_owned(),
+                    },
+                    text,
+                ),
             })
         })
         .collect();
+    let shared_lines =
+        origin_lines(manifest, &PersonalRuleLayer::Shared, &master.shared).unwrap_or_default();
     PersonalRulesOverview {
+        shared_origins: group_origins(&master.shared, shared_lines),
         shared: master.shared.clone(),
         tools,
         read_when_needed: master
@@ -1321,9 +1334,69 @@ fn rules_overview(manifest: &Manifest, home: &Path) -> PersonalRulesOverview {
                 only: item.only.iter().cloned().collect(),
                 path: home.join(read_when_needed_path(name)).display().to_string(),
                 body: item.body.clone(),
+                origin: newest_of(
+                    PersonalRuleLayer::ReadWhenNeeded { name: name.clone() },
+                    &item.document(),
+                ),
             })
             .collect(),
     }
+}
+
+/// The newest known origin of some lines: the latest time, and among lines
+/// with no time the last one.
+fn newest(lines: Vec<Option<PersonalRuleOrigin>>) -> Option<PersonalRuleOrigin> {
+    lines.into_iter().flatten().fold(
+        None,
+        |best: Option<PersonalRuleOrigin>, origin| match &best {
+            Some(old) if old.time > origin.time => best,
+            _ => Some(origin),
+        },
+    )
+}
+
+/// The newest known origin of each group of the shared rules, by the `##`
+/// heading the Rules page names its tile by (null for the lines before the
+/// first heading). A heading inside a fenced code block is text.
+fn group_origins(
+    text: &str,
+    lines: Vec<Option<PersonalRuleOrigin>>,
+) -> Vec<wenlan_types::personal_rules::PersonalRuleGroupOrigin> {
+    let mut groups: Vec<(Option<String>, Vec<Option<PersonalRuleOrigin>>)> =
+        vec![(None, Vec::new())];
+    let mut fence: Option<(char, usize)> = None;
+    for (line, origin) in text.split_inclusive('\n').zip(lines) {
+        let trimmed = line.trim_start();
+        let marker = trimmed
+            .chars()
+            .next()
+            .filter(|ch| matches!(ch, '`' | '~'))
+            .map(|ch| (ch, trimmed.chars().take_while(|next| *next == ch).count()))
+            .filter(|(_, count)| *count >= 3);
+        match (fence, marker) {
+            (Some((open, length)), Some((ch, count))) if ch == open && count >= length => {
+                fence = None;
+            }
+            (Some(_), _) => {}
+            (None, Some(marker)) => fence = Some(marker),
+            (None, None) => {
+                if let Some(heading) = line.strip_prefix("## ") {
+                    groups.push((Some(heading.trim().to_owned()), Vec::new()));
+                }
+            }
+        }
+        if let Some((_, group)) = groups.last_mut() {
+            group.push(origin);
+        }
+    }
+    groups
+        .into_iter()
+        .filter_map(|(heading, lines)| {
+            newest(lines).map(
+                |origin| wenlan_types::personal_rules::PersonalRuleGroupOrigin { heading, origin },
+            )
+        })
+        .collect()
 }
 
 fn has_readable_lines(text: &str) -> bool {
@@ -2027,7 +2100,10 @@ pub(crate) async fn page_change(
     written: Option<&'static str>,
 ) -> Result<PageRuleOutcome, ServerError> {
     let proposer = Some(PAGES_PROPOSER.into());
-    change_shared_lines(headers, generated, snapshot, remove, proposer, written).await
+    change_shared_lines(
+        headers, generated, snapshot, remove, proposer, written, true,
+    )
+    .await
 }
 
 /// `error` from a step that runs after `written` already happened (a page
@@ -2060,6 +2136,7 @@ pub(crate) async fn preference_change(
     generated: crate::skill_grow::ToolFileLines,
     mut snapshot: PageRuleSnapshot,
     from_tool: Option<String>,
+    own_words: bool,
 ) -> Result<PageRuleOutcome, ServerError> {
     // A saved tool name that could not be shown safely is not kept: the line
     // is still the person's, and an unsafe name would make every later
@@ -2078,6 +2155,7 @@ pub(crate) async fn preference_change(
         BTreeSet::new(),
         proposer,
         Some("The preference was confirmed, but shared rules did not change"),
+        own_words,
     )
     .await
 }
@@ -2089,9 +2167,11 @@ async fn change_shared_lines(
     remove: BTreeSet<String>,
     proposer: Option<String>,
     written: Option<&'static str>,
+    allow_confirm: bool,
 ) -> Result<PageRuleOutcome, ServerError> {
     require_local_reader(headers)?;
     let confirmed = require_local_person(headers).is_ok();
+    let confirmed = confirmed && allow_confirm;
     if snapshot.rules.is_empty() && remove.is_empty() {
         return Ok(PageRuleOutcome::default());
     }

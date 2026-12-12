@@ -7,7 +7,7 @@ use wenlan_types::personal_rules::{
 
 use super::*;
 
-pub(super) const PAGES_PROPOSER: &str = "Wenlan pages";
+pub(super) use wenlan_types::personal_rules::PAGES_PROPOSER;
 pub(super) const MERGE_CAUSE: &str = "How I work merge";
 pub(super) const PAGE_CHANGE_CAUSE: &str = "How I work change";
 

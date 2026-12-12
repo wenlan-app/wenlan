@@ -511,16 +511,13 @@ pub(super) fn left_out_reason(tools: &[&str]) -> String {
     )
 }
 
-/// What a tile says for a skill the person removed by hand from some tools.
-pub(super) fn removed_there_reason(tools: &[&str]) -> String {
-    format!("Not in {} because you removed it there.", tool_list(tools))
-}
-
-fn tool_list(tools: &[&str]) -> String {
+/// The tools a "Not in …" sentence names: "Codex", "Codex or Cursor",
+/// "Claude Code, Codex or Cursor".
+pub(super) fn tool_list(tools: &[&str]) -> String {
     match tools {
         [] => "a tool".to_owned(),
         [one] => (*one).to_owned(),
-        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+        [rest @ .., last] => format!("{} or {last}", rest.join(", ")),
     }
 }
 
@@ -4296,6 +4293,24 @@ mod tests {
         assert!(
             again.tools.iter().all(|tool| tool.hooks.is_empty()),
             "{again:?}"
+        );
+    }
+
+    #[test]
+    fn rulesync_share_explains_how_to_match_a_renamed_env_var_for_codex() {
+        let f = unmanaged_fixture();
+        write(
+            &f,
+            &[(
+                ".claude.json",
+                r#"{"mcpServers":{"renamed":{"command":"server","env":{"API_KEY":"${OTHER_NAME}"}}}}"#,
+            )],
+        );
+        let plan = f.setup.preview_share_using(fixture_skill_renderer).unwrap();
+        assert_eq!(plan.stays.len(), 1, "{plan:?}");
+        assert_eq!(
+            plan.stays[0].reason,
+            "Codex can pass an environment variable only under its own name. Set API_KEY to the same value as OTHER_NAME in your environment, then use API_KEY=${API_KEY}."
         );
     }
 

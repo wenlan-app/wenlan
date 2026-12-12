@@ -49,6 +49,10 @@ fn db_err(context: &str) -> impl Fn(libsql::Error) -> WenlanError + '_ {
     move |e| WenlanError::VectorDb(format!("{context}: {e}"))
 }
 
+/// Why an AI tool may not change a memory on hold: only the person decides it.
+pub const HELD_NEEDS_PERSON: &str =
+    "Only you can decide a held memory. Ask to decide here, or run `wenlan memories decide` in your own terminal.";
+
 impl MemoryDB {
     /// Count the same current memories as the held list, without loading their text.
     pub async fn held_memory_count(&self) -> Result<usize, WenlanError> {
@@ -311,9 +315,7 @@ impl MemoryDB {
         let result = async {
             let rows = Self::forget_rows(&conn, source_id).await?;
             if !person && rows.iter().any(|row| row.held) {
-                return Err(WenlanError::Conflict(
-                    "Only you can decide a held memory. Ask to decide here, or run `wenlan memories decide` in your own terminal.".into(),
-                ));
+                return Err(WenlanError::Conflict(HELD_NEEDS_PERSON.into()));
             }
             if rows.is_empty() {
                 return Ok(ForgetOutcome::NotFound);

@@ -175,24 +175,31 @@ pub async fn handle_update_chunk(
 /// DELETE /api/chunks/time-range
 pub async fn handle_delete_by_time_range(
     State(state): State<Arc<RwLock<ServerState>>>,
+    headers: HeaderMap,
     Json(req): Json<wenlan_types::requests::DeleteByTimeRangeRequest>,
 ) -> Result<Json<wenlan_types::responses::DeleteCountResponse>, ServerError> {
     let db = {
         let s = state.read().await;
         s.db.clone().ok_or(ServerError::DbNotInitialized)?
     };
-    let deleted = db
-        .delete_by_time_range(req.start, req.end)
+    let (deleted, kept_on_hold) = db
+        .delete_by_time_range(
+            req.start,
+            req.end,
+            crate::memory_routes::caller_is_person(&headers),
+        )
         .await
         .map_err(|e| ServerError::Internal(e.to_string()))?;
     Ok(Json(wenlan_types::responses::DeleteCountResponse {
         deleted,
+        kept_on_hold,
     }))
 }
 
 /// POST /api/chunks/delete-bulk
 pub async fn handle_delete_bulk(
     State(state): State<Arc<RwLock<ServerState>>>,
+    headers: HeaderMap,
     Json(req): Json<wenlan_types::requests::BulkDeleteRequest>,
 ) -> Result<Json<wenlan_types::responses::DeleteCountResponse>, ServerError> {
     let db = {
@@ -200,17 +207,23 @@ pub async fn handle_delete_bulk(
         s.db.clone().ok_or(ServerError::DbNotInitialized)?
     };
     let mut deleted = 0usize;
+    let mut kept_on_hold = std::collections::HashSet::new();
+    let person = crate::memory_routes::caller_is_person(&headers);
     for item in &req.items {
-        if db
-            .delete_by_source_id(&item.source, &item.source_id)
+        match db
+            .delete_by_source_id_by_caller(&item.source, &item.source_id, person)
             .await
-            .is_ok()
         {
-            deleted += 1;
+            Ok(true) => {
+                kept_on_hold.insert(&item.source_id);
+            }
+            Ok(false) => deleted += 1,
+            Err(_) => {}
         }
     }
     Ok(Json(wenlan_types::responses::DeleteCountResponse {
         deleted,
+        kept_on_hold: kept_on_hold.len(),
     }))
 }
 
@@ -223,6 +236,115 @@ mod webpage_chunk_tests {
     use std::sync::Arc;
     use tokio::sync::RwLock;
     use tower::ServiceExt;
+
+    #[tokio::test]
+    async fn bulk_delete_keeps_held_for_ai() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db = Arc::new(
+            wenlan_core::db::MemoryDB::new(tmp.path(), Arc::new(wenlan_core::events::NoopEmitter))
+                .await
+                .unwrap(),
+        );
+        db.upsert_documents(vec![wenlan_core::sources::RawDocument {
+            source: "memory".into(),
+            source_id: "held".into(),
+            content: "held content".into(),
+            ..Default::default()
+        }])
+        .await
+        .unwrap();
+        db.hold_memory("held", "reason", 100).await.unwrap();
+        let state = Arc::new(RwLock::new(crate::state::ServerState {
+            db: Some(db.clone()),
+            ..Default::default()
+        }));
+        let request = || wenlan_types::requests::BulkDeleteRequest {
+            items: vec![
+                wenlan_types::requests::BulkDeleteItem {
+                    source: "memory".into(),
+                    source_id: "held".into(),
+                },
+                wenlan_types::requests::BulkDeleteItem {
+                    source: "episode".into(),
+                    source_id: "held".into(),
+                },
+            ],
+        };
+        let result = super::handle_delete_bulk(
+            axum::extract::State(state.clone()),
+            axum::http::HeaderMap::new(),
+            axum::Json(request()),
+        )
+        .await
+        .unwrap()
+        .0;
+        assert_eq!(result.kept_on_hold, 1);
+        assert!(db.get_memory_detail("held").await.unwrap().is_some());
+        let mut person = axum::http::HeaderMap::new();
+        person.insert(
+            wenlan_types::requests::CALLER_HEADER,
+            wenlan_types::requests::PERSON_CALLER_VALUE.parse().unwrap(),
+        );
+        let result =
+            super::handle_delete_bulk(axum::extract::State(state), person, axum::Json(request()))
+                .await
+                .unwrap()
+                .0;
+        assert_eq!(result.deleted, 2);
+        assert!(db.get_memory_detail("held").await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn time_range_delete_keeps_held_for_ai() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db = Arc::new(
+            wenlan_core::db::MemoryDB::new(tmp.path(), Arc::new(wenlan_core::events::NoopEmitter))
+                .await
+                .unwrap(),
+        );
+        db.upsert_documents(vec![wenlan_core::sources::RawDocument {
+            source: "memory".into(),
+            source_id: "held".into(),
+            content: "held content".into(),
+            ..Default::default()
+        }])
+        .await
+        .unwrap();
+        db.hold_memory("held", "reason", 100).await.unwrap();
+        let state = Arc::new(RwLock::new(crate::state::ServerState {
+            db: Some(db.clone()),
+            ..Default::default()
+        }));
+        let request = || wenlan_types::requests::DeleteByTimeRangeRequest {
+            start: 0,
+            end: i64::MAX,
+        };
+        let result = super::handle_delete_by_time_range(
+            axum::extract::State(state.clone()),
+            axum::http::HeaderMap::new(),
+            axum::Json(request()),
+        )
+        .await
+        .unwrap()
+        .0;
+        assert_eq!(result.kept_on_hold, 1);
+        assert!(db.get_memory_detail("held").await.unwrap().is_some());
+        let mut person = axum::http::HeaderMap::new();
+        person.insert(
+            wenlan_types::requests::CALLER_HEADER,
+            wenlan_types::requests::PERSON_CALLER_VALUE.parse().unwrap(),
+        );
+        let result = super::handle_delete_by_time_range(
+            axum::extract::State(state),
+            person,
+            axum::Json(request()),
+        )
+        .await
+        .unwrap()
+        .0;
+        assert_eq!(result.deleted, 1);
+        assert!(db.get_memory_detail("held").await.unwrap().is_none());
+    }
 
     #[tokio::test]
     async fn saved_webpage_route_is_exact_scoped_and_preserves_legacy_chunks() {

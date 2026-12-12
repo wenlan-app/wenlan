@@ -9532,7 +9532,7 @@ async fn test_delete_by_time_range() {
 
     db.upsert_documents(vec![doc1, doc2, doc3]).await.unwrap();
 
-    let deleted = db.delete_by_time_range(1500, 2500).await.unwrap();
+    let deleted = db.delete_by_time_range(1500, 2500, true).await.unwrap().0;
     assert!(
         deleted >= 1,
         "should delete at least the doc at timestamp 2000"
@@ -9597,7 +9597,7 @@ async fn delete_by_time_range_uses_canonical_dependency_cleanup() {
         .await
         .unwrap();
 
-    assert!(db.delete_by_time_range(1_500, 2_500).await.unwrap() >= 1);
+    assert!(db.delete_by_time_range(1_500, 2_500, true).await.unwrap().0 >= 1);
 
     assert!(db
         .get_enrichment_steps("mem_time_dependency_cleanup")
@@ -9645,7 +9645,7 @@ async fn delete_by_time_range_invalidates_all_page_locator_forms_once() {
     )
     .await;
 
-    db.delete_by_time_range(1_500, 2_500).await.unwrap();
+    db.delete_by_time_range(1_500, 2_500, true).await.unwrap();
 
     assert!(db
         .get_memories_by_source_id("memory", "time-range-page-source")
@@ -60689,6 +60689,37 @@ async fn held_point_excludes_its_episode_from_search() {
 }
 
 #[tokio::test]
+async fn person_preferences_skip_a_confirmed_preference_an_ai_wrote() {
+    let (db, _dir) = test_db().await;
+    let mut ai = make_memory_doc("ai_pref", "Use AI words", "preference", "", "claude-code");
+    let mut person = make_memory_doc("person_pref", "Use my words", "preference", "", "");
+    let mut unsaid = make_memory_doc("unsaid_pref", "Use no words", "preference", "", "");
+    ai.space = None;
+    person.space = None;
+    person.source_agent = None;
+    unsaid.space = None;
+    unsaid.source_agent = None;
+    db.upsert_documents(vec![ai, person, unsaid]).await.unwrap();
+    for id in ["ai_pref", "person_pref", "unsaid_pref"] {
+        db.set_stability(id, "confirmed").await.unwrap();
+    }
+    {
+        let conn = db.conn.lock().await;
+        conn.execute("UPDATE memories SET said_line = 'I said: Use my words' WHERE source_id = 'person_pref'", ()).await.unwrap();
+        conn.execute(
+            "UPDATE memories SET said_line = 'Something unrelated' WHERE source_id = 'ai_pref'",
+            (),
+        )
+        .await
+        .unwrap();
+    }
+    let preferences = db.person_preferences(10).await.unwrap();
+    assert!(!preferences.iter().any(|(id, _)| id == "ai_pref"));
+    assert!(!preferences.iter().any(|(id, _)| id == "unsaid_pref"));
+    assert!(preferences.iter().any(|(id, _)| id == "person_pref"));
+}
+
+#[tokio::test]
 async fn a_held_point_is_not_given_to_page_writing_or_to_rule_files() {
     let (db, _dir) = test_db().await;
     let mut pref = make_memory_doc(
@@ -60699,6 +60730,7 @@ async fn a_held_point_is_not_given_to_page_writing_or_to_rule_files() {
         "person",
     );
     pref.space = None;
+    pref.source_agent = None;
     db.upsert_documents(vec![
         make_memory_doc(
             "held_fact",
@@ -60712,6 +60744,15 @@ async fn a_held_point_is_not_given_to_page_writing_or_to_rule_files() {
     .await
     .unwrap();
     db.set_stability("held_pref", "confirmed").await.unwrap();
+    db.conn
+        .lock()
+        .await
+        .execute(
+            "UPDATE memories SET said_line = content WHERE source_id = 'held_pref'",
+            (),
+        )
+        .await
+        .unwrap();
     let ids = ["held_fact".to_string(), "held_pref".to_string()];
     assert_eq!(db.unpaged_texts(&ids).await.unwrap().len(), 2);
     assert!(db

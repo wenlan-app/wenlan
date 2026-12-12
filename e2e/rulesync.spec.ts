@@ -161,8 +161,6 @@ test("UX-SKILL-42 the Skills page on a real-shape setup: skill rows, a new versi
   await openSetup(page, "ownerskills");
   const setup = await openSkills(page);
   const directory = page.getByTestId("section-list");
-  await expect(page.getByRole("complementary", { name: "Primary navigation" }).getByRole("button", { name: "Skills", exact: true }))
-    .toHaveAttribute("aria-description", "Skills, 39 pages");
   const list = setup.getByRole("region", { name: "To review" });
   const rows = list.locator(".rules-need-row");
   await expect(rows.locator(".rules-need-title")).toHaveText([

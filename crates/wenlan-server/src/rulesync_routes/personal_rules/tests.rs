@@ -2783,6 +2783,87 @@ fn rules_overview_lists_shared_rules_and_each_tools_own_lines() {
     assert_eq!(claude.text, "\n- Claude only line.\n");
 }
 
+/// Each tile of the overview says who set it: the newest known line of its
+/// group, or of the tool's own lines. A group with no known line says nothing.
+#[test]
+fn rules_overview_says_who_set_each_tile() {
+    let fixture = adopted_fixture();
+    let mut manifest = fixture.setup.load().unwrap().unwrap();
+    let origin = |proposer: Option<&str>, time: i64, layer: &PersonalRuleLayer| {
+        Some(PersonalRuleOrigin {
+            author: Some("person".into()),
+            proposer: proposer.map(Into::into),
+            confirmer: Some("person".into()),
+            layer: layer.clone(),
+            time: Some(time),
+            pages: Vec::new(),
+            kept_shared: false,
+        })
+    };
+    let shared = "- One.\n- Two.\n\n## Git\n\n- Rebase.\n\n## Docs\n\n- Short.\n";
+    let layer = PersonalRuleLayer::Shared;
+    manifest.master.shared = shared.into();
+    let claude = PersonalRuleLayer::Tool {
+        tool: "claudecode".into(),
+    };
+    let own = "- Claude only line.\n";
+    manifest
+        .master
+        .overlays
+        .insert("claudecode".into(), own.into());
+    manifest.personal_rule_origins = vec![
+        PersonalRuleLayerOrigins {
+            layer: layer.clone(),
+            content_digest: personal_rule_content_digest(&layer, shared).unwrap(),
+            lines: vec![
+                origin(None, 100, &layer),
+                origin(None, 300, &layer),
+                None,
+                None,
+                None,
+                origin(Some("claude-code"), 200, &layer),
+                None,
+                None,
+                None,
+                None,
+            ],
+        },
+        PersonalRuleLayerOrigins {
+            layer: claude.clone(),
+            content_digest: personal_rule_content_digest(&claude, own).unwrap(),
+            lines: vec![origin(None, 50, &claude)],
+        },
+    ];
+    let overview = rules_overview(&manifest, &fixture.setup.home);
+    let groups: Vec<_> = overview
+        .shared_origins
+        .iter()
+        .map(|group| {
+            (
+                group.heading.as_deref(),
+                group.origin.proposer.as_deref(),
+                group.origin.time,
+            )
+        })
+        .collect();
+    assert_eq!(
+        groups,
+        [
+            (None, None, Some(300)),
+            (Some("Git"), Some("claude-code"), Some(200))
+        ]
+    );
+    let tool = overview
+        .tools
+        .iter()
+        .find(|tool| tool.tool == "claude-code")
+        .unwrap();
+    assert_eq!(
+        tool.origin.as_ref().and_then(|origin| origin.time),
+        Some(50)
+    );
+}
+
 #[test]
 fn readable_lines_ignore_generated_comments() {
     assert!(!has_readable_lines("<!-- a -->\n\n<!-- b -->\n"));
