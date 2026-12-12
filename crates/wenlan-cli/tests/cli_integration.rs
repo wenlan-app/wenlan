@@ -284,11 +284,6 @@ fn connect_errors_are_one_plain_line_across_cli_commands() {
         ),
         (vec!["status".into(), "--quiet".into()], false, true),
         (
-            vec!["status".into(), "--format".into(), "json".into()],
-            false,
-            true,
-        ),
-        (
             vec!["connect".into(), "claude-code".into(), "--dry-run".into()],
             true,
             false,
@@ -2170,7 +2165,10 @@ fn status_json_prints_unreachable_but_exits_non_zero_when_daemon_is_unreachable(
         .failure()
         .stdout(predicate::str::contains("\"status\": \"unreachable\""))
         .stdout(predicate::str::contains("\"host\": \"http://127.0.0.1:9\""))
-        .stdout(predicate::str::contains("os error").not());
+        .stdout(predicate::str::contains("Wenlan is not running"))
+        .stdout(predicate::str::contains("wenlan start"))
+        .stdout(predicate::str::contains("os error").not())
+        .stderr("");
 }
 
 #[cfg(unix)]

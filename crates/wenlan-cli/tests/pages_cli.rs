@@ -123,17 +123,24 @@ fn pages_list_reads_the_folder_of_the_daemon_wenlan_host_selects() {
         "---\ntitle: Local Config Page\norigin_id: page_local\n---\n",
     )]);
     let daemon_pages = tempfile::tempdir().unwrap();
-    for (name, title) in [("alpha.md", "Daemon Alpha"), ("beta.md", "Daemon Beta")] {
+    for (name, title) in [
+        ("alpha.md", "Daemon Alpha"),
+        ("older.md", "Daemon Alpha"),
+        ("beta.md", "Daemon Beta"),
+    ] {
         std::fs::write(
             daemon_pages.path().join(name),
             format!("---\ntitle: {title}\norigin_id: page_{title}\n---\n"),
         )
         .unwrap();
     }
-    let (host, requests) = common::spawn_stub(vec![(
-        "GET /api/knowledge/path",
-        json!({ "path": daemon_pages.path().to_string_lossy() }).to_string(),
-    )]);
+    let (host, requests) = common::spawn_stub(vec![
+        (
+            "GET /api/knowledge/path",
+            json!({ "path": daemon_pages.path().to_string_lossy() }).to_string(),
+        );
+        3
+    ]);
 
     let output = cli()
         .env("WENLAN_DATA_DIR", &local_data)
@@ -143,17 +150,33 @@ fn pages_list_reads_the_folder_of_the_daemon_wenlan_host_selects() {
         .expect("run pages");
     assert!(output.status.success(), "stderr: {:?}", output.stderr);
     let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(stdout.contains("2 pages, 2 topics:"), "stdout: {stdout}");
-    assert!(stdout.contains("Daemon Alpha") && stdout.contains("Daemon Beta"));
+    assert!(stdout.starts_with("  Daemon "), "stdout: {stdout}");
+    assert!(stdout.contains("Daemon Alpha  (×2)") && stdout.contains("Daemon Beta"));
     assert!(!stdout.contains("Local Config Page"), "stdout: {stdout}");
-    // A non-default daemon is named on stderr, with the folder listed.
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(
-        stderr.contains(&daemon_pages.path().to_string_lossy().to_string()),
-        "stderr: {stderr}"
-    );
+    assert!(output.stderr.is_empty());
+
+    cli()
+        .env("WENLAN_DATA_DIR", &local_data)
+        .env("WENLAN_HOST", &host)
+        .args(["pages", "--format", "table", "--limit", "1"])
+        .assert()
+        .success()
+        .stdout(predicates::str::starts_with(
+            "Showing the newest 1 of 2 pages. `--limit 0` shows all.\n",
+        ))
+        .stderr("");
+
+    let output = cli()
+        .env("WENLAN_DATA_DIR", &local_data)
+        .env("WENLAN_HOST", &host)
+        .args(["pages", "--format", "json"])
+        .assert()
+        .success();
+    let list: serde_json::Value = serde_json::from_slice(&output.get_output().stdout).unwrap();
+    assert_eq!(list["host"], host);
+    assert_eq!(list["pages_path"], json!(daemon_pages.path()));
     let served: Vec<String> = requests.try_iter().map(|(line, _)| line).collect();
-    assert_eq!(served, ["GET /api/knowledge/path"]);
+    assert_eq!(served, ["GET /api/knowledge/path"; 3]);
 }
 
 #[test]

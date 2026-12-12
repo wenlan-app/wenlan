@@ -385,12 +385,12 @@ Options:
 Find the memories and pages that match a query.
 
 ```text
-wenlan recall [OPTIONS] <QUERY>
+wenlan recall [OPTIONS] <QUERY>...
 ```
 
 Arguments:
 
-- `<QUERY>`: Query to recall memories for.
+- `<QUERY>...`: Query to recall memories for.
 
 Options:
 
