@@ -25991,6 +25991,27 @@ impl MemoryDB {
             .await
             .map_err(|e| WenlanError::VectorDb(format!("update_space begin: {}", e)))?;
 
+        let mut rows = tx
+            .query("SELECT name FROM spaces WHERE name != ?1", [name])
+            .await
+            .map_err(|e| WenlanError::VectorDb(format!("update_space lookup: {e}")))?;
+        let key = crate::export::knowledge::collision_key(new_name);
+        while let Some(row) = rows
+            .next()
+            .await
+            .map_err(|e| WenlanError::VectorDb(format!("update_space row: {e}")))?
+        {
+            let existing = row
+                .get::<String>(0)
+                .map_err(|e| WenlanError::VectorDb(format!("update_space name: {e}")))?;
+            if crate::export::knowledge::collision_key(&existing) == key {
+                return Err(WenlanError::Conflict(format!(
+                    "A Space named \"{existing}\" already exists."
+                )));
+            }
+        }
+        drop(rows);
+
         let updated_spaces = tx
             .execute(
                 "UPDATE spaces SET name = ?1, description = ?2, updated_at = ?3 WHERE name = ?4",

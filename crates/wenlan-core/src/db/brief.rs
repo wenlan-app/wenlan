@@ -419,6 +419,9 @@ async fn read_brief(
     conn: &libsql::Connection,
     space_name: &str,
 ) -> Result<Option<wenlan_types::Brief>, WenlanError> {
+    let Some((_, space_name)) = space_by_collision_key(conn, space_name).await? else {
+        return Ok(None);
+    };
     let header = {
         let mut rows = conn
             .query(
@@ -505,6 +508,15 @@ async fn read_brief(
 }
 
 impl MemoryDB {
+    /// The stored name of the Space a caller's name means, matched the way
+    /// Brief updates match it (letter case and Unicode form ignored).
+    pub async fn brief_space_name(&self, name: &str) -> Result<Option<String>, WenlanError> {
+        let conn = self.conn.lock().await;
+        Ok(space_by_collision_key(&conn, name.trim())
+            .await?
+            .map(|(_, name)| name))
+    }
+
     pub async fn get_brief_by_space_name(
         &self,
         space_name: &str,
@@ -1273,6 +1285,9 @@ impl MemoryDB {
         limit: usize,
     ) -> Result<Vec<wenlan_types::BriefHistoryEntry>, WenlanError> {
         let conn = self.conn.lock().await;
+        let Some((_, space_name)) = space_by_collision_key(&conn, space_name).await? else {
+            return Ok(Vec::new());
+        };
         let mut rows = conn
             .query(
                 "SELECT h.brief_version, h.created_at, h.caller_id, h.operation_id,
@@ -1305,6 +1320,9 @@ impl MemoryDB {
         version: i64,
     ) -> Result<Option<wenlan_types::BriefVersionResponse>, WenlanError> {
         let conn = self.conn.lock().await;
+        let Some((_, space_name)) = space_by_collision_key(&conn, space_name).await? else {
+            return Ok(None);
+        };
         let mut rows = conn
             .query(
                 "SELECT h.brief_version, h.created_at, h.caller_id, h.operation_id,
@@ -1312,7 +1330,7 @@ impl MemoryDB {
                    FROM brief_history h
                    JOIN spaces s ON s.id=h.space_id
                   WHERE s.name=?1 AND h.brief_version=?2",
-                libsql::params![space_name, version],
+                libsql::params![space_name.as_str(), version],
             )
             .await
             .map_err(|error| WenlanError::VectorDb(format!("get brief version: {error}")))?;
@@ -1327,7 +1345,7 @@ impl MemoryDB {
         let mut brief: wenlan_types::Brief =
             serde_json::from_str(&row.get::<String>(7).unwrap_or_default())?;
         // The snapshot predates any later Space rename; show the current name.
-        brief.space = space_name.to_string();
+        brief.space = space_name;
         Ok(Some(wenlan_types::BriefVersionResponse { entry, brief }))
     }
 }
@@ -1510,10 +1528,10 @@ impl MemoryDB {
 /// oldest Space whose name differs only in letter case or Unicode form, so a
 /// handoff to "Wenlan" lands in "wenlan" instead of making a second Space.
 async fn space_by_collision_key(
-    tx: &libsql::Transaction,
+    conn: &libsql::Connection,
     name: &str,
 ) -> Result<Option<(String, String)>, WenlanError> {
-    let mut rows = tx
+    let mut rows = conn
         .query(
             "SELECT id, name FROM spaces ORDER BY name = ?1 DESC, created_at, id",
             libsql::params![name],
