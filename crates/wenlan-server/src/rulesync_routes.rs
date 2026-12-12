@@ -451,10 +451,34 @@ struct RestoreOptions {
     rules_and_skills_only: bool,
 }
 
+/// How long a sync asked for now waits on team servers before it goes on
+/// with what was received before.
+const TEAM_CHECK_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+
 async fn sync(
     State(state): State<SharedState>,
     headers: HeaderMap,
 ) -> Result<Json<RulesSyncReport>, ServerError> {
+    // A sync asked for now uses the team's rules as they are now, not as the
+    // last background pass heard them: without this the first sync after a
+    // team change said "up to date" with the old text. A team server that
+    // cannot be reached keeps what was received before, and a slow one does
+    // not hold the sync: past TEAM_CHECK_WAIT the sync goes on with what was
+    // received, and the background pass picks the rest up. Only the rules
+    // are asked for under the wait: giving up never cuts a Space rename
+    // halfway. Only a caller who
+    // may sync makes this computer ask the team server.
+    require_local_rules_access(&headers)?;
+    let db = { state.read().await.db.clone() };
+    if let Some(db) = db.filter(|_| wenlan_core::rulesync_personal::enabled()) {
+        let settings = wenlan_core::shared_space::settings_path();
+        let follow = wenlan_core::shared_space::refresh_team_rules_now(&db, &settings);
+        if tokio::time::timeout(TEAM_CHECK_WAIT, follow).await.is_err() {
+            tracing::info!(
+                "[rules sync] a team server was slow; synced with the team rules received before"
+            );
+        }
+    }
     execute(state, headers, Operation::Sync).await
 }
 
@@ -2124,7 +2148,7 @@ impl Setup {
                     Some(PersonalFeature::Subagents) => row.counts.subagents += 1,
                     None => (),
                 },
-                Kind::Skill | Kind::RegistrySkill { .. } => {
+                Kind::Skill | Kind::RegistrySkill { .. } | Kind::TeamSkill { .. } => {
                     // Only an installed entry file counts. Keeping its path relative to
                     // the skill root counts the same name in both Codex roots once.
                     if let Some(entry) = target
@@ -2626,7 +2650,7 @@ fn sync_registry_in(
     setup.recover(&root, &mut manifest)?;
     ensure!(manifest.adopted, "finish restoring the local setup first");
     result.message = "Checked installed skills".into();
-    let blocked = setup.pull_back(&root, &mut manifest, &mut result, false)?;
+    let blocked = setup.pull_back(&root, &mut manifest, &mut result, false, None, &render)?;
     let saved = rulesync_registry::saved_skill_deliveries(&setup.data)?;
     setup.sync_registry(&root, &mut manifest, &blocked, &mut result, &saved, render)?;
     drop(_lock);
@@ -3259,6 +3283,11 @@ struct Manifest<Content = Vec<u8>> {
     /// Team skills not put in the tools, and why (UX-SKILL-SHARE-2).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     team_skills_held: BTreeMap<String, wenlan_types::team::TeamSkillHeld>,
+    /// Team skills in some tools only: by name, the tools (by target id)
+    /// where the person's own skill of that name is used instead, as the
+    /// last sync said it.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    team_skills_yours_in: BTreeMap<String, BTreeSet<String>>,
     unmanaged_skills: BTreeSet<PathBuf>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     unmanaged_personal_files: BTreeMap<PathBuf, String>,
@@ -3404,6 +3433,7 @@ impl Manifest {
             personal_settings: BTreeMap::new(),
             registry_skipped: BTreeMap::new(),
             team_skills_held: BTreeMap::new(),
+            team_skills_yours_in: BTreeMap::new(),
             unmanaged_skills: BTreeSet::new(),
             unmanaged_personal_files: BTreeMap::new(),
             worktree_writes: BTreeMap::new(),
@@ -3556,6 +3586,17 @@ impl SkillReviewDelivery {
             op.desired = op.seen.clone();
         }
         true
+    }
+
+    /// Whether the plan writes or records anything under `folder`.
+    pub(crate) fn plans_under(&self, folder: &Path) -> bool {
+        self.delivery.as_ref().is_some_and(|delivery| {
+            delivery
+                .plan
+                .writes
+                .iter()
+                .any(|op| op.path.starts_with(folder))
+        })
     }
 
     pub(crate) fn digest(&self) -> Result<String> {
@@ -6387,12 +6428,89 @@ impl Setup {
                 "\nFound {count} additional command or subagent file(s). Run `wenlan rules adopt` to review and add them."
             ));
         }
-        let mut blocked = self.pull_back(root, manifest, result, accept_overlay_edits)?;
+        let mut replacements = BTreeMap::new();
+        let mut blocked = self.pull_back(
+            root,
+            manifest,
+            result,
+            accept_overlay_edits,
+            Some(&mut replacements),
+            renderers.1,
+        )?;
         // A line just taken in from a tool's file that repeats a shared rule
         // goes in this same pass, before the delivery writes the file.
         self.cleanup_repeated_shared_lines(manifest)?;
         blocked.extend(held_for_notice.iter().cloned());
+        self.replace_team_copies(manifest, replacements, &mut blocked, renderers.1, result)?;
         self.deliver_locked(root, manifest, generated, renderers, &blocked, result)
+    }
+
+    /// Puts the person's own skill over each unchanged team copy `pull_back`
+    /// found it could replace, with no review. One that cannot be placed
+    /// now waits for the person, and its folder is held back.
+    fn replace_team_copies(
+        &self,
+        manifest: &mut Manifest,
+        replacements: BTreeMap<PathBuf, String>,
+        blocked: &mut BTreeSet<PathBuf>,
+        render: &impl Fn(&str, &SkillPackages) -> Result<SkillFiles>,
+        result: &mut RulesSyncReport,
+    ) -> Result<()> {
+        for (folder, id) in replacements {
+            if path_blocked(blocked, &folder) {
+                continue;
+            }
+            let mut store = rulesync_registry::SkillStore::open(&self.data)?;
+            // Only a plan with nothing blocked that writes this folder is
+            // applied.
+            let accepted = rulesync_registry::prepare_skill_review(
+                self,
+                &mut store,
+                &id,
+                None,
+                |_| Ok(()),
+                render,
+                None,
+            )
+            .map_err(|error| ServerError::Conflict(format!("{error:#}")))
+            .and_then(|prepared| {
+                if !prepared.preview.blocked.is_empty() || !prepared.delivery.plans_under(&folder) {
+                    return Err(ServerError::Conflict("the plan is blocked".into()));
+                }
+                let token = prepared.preview.token.clone();
+                rulesync_registry::accept_skill_review(self, store, prepared, Some(&token))
+            })
+            .inspect_err(|error| {
+                tracing::warn!(%error, "[rules setup] own skill not placed over the team copy");
+            })
+            .ok();
+            *manifest = self
+                .load()?
+                .context("missing tool setup after skill delivery")?;
+            match accepted {
+                Some(wenlan_types::rulesync_skill::SaveSkillResult::Saved {
+                    delivery: Some(delivery),
+                    ..
+                }) => result.written.extend(delivery.written),
+                Some(_) => {}
+                // A copy its team no longer sends is not kept for the
+                // review: it goes as any withdrawn copy does.
+                None if self.team_copy_withdrawn(manifest, &folder) => {}
+                None => {
+                    blocked.insert(folder.clone());
+                    block_path(
+                        result,
+                        &folder,
+                        Code::ReviewNeeded,
+                        format!(
+                            "A saved skill is ready to review for this tool. Run `{}`.",
+                            wenlan_types::rulesync_skill::PENDING_SKILLS_COMMAND
+                        ),
+                    );
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Background delivery shares the same receipt checks and writer as Sync.
@@ -6410,9 +6528,27 @@ impl Setup {
         if self.migrate_legacy_cursor_rule(root, manifest, &mut result, true)? {
             return Ok(());
         }
-        let blocked = self.pull_back(root, manifest, &mut result, true)?;
+        let mut replacements = BTreeMap::new();
+        let mut blocked = self.pull_back(
+            root,
+            manifest,
+            &mut result,
+            true,
+            Some(&mut replacements),
+            &render_skills,
+        )?;
         // As in a sync: a repeat of a shared rule just taken in goes now.
         self.cleanup_repeated_shared_lines(manifest)?;
+        // As in a sync: the person's own skill takes the place of the
+        // team's unchanged copy, so its delivery is not left waiting and
+        // does not stop the rest of this pass.
+        self.replace_team_copies(
+            manifest,
+            replacements,
+            &mut blocked,
+            &render_skills,
+            &mut result,
+        )?;
         if !blocked.is_empty()
             || !result.proposals.is_empty()
             || !manifest.shared_rule_proposals.is_empty()
@@ -6477,11 +6613,12 @@ impl Setup {
             render_skills,
         )?;
         self.sync_personal_settings(root, manifest, result, None)?;
-        // Before installed skills: a team skill gives way to one of the
-        // person's of the same name, which then goes in its place.
-        self.sync_team_skills(root, manifest, blocked, result, &saved)?;
+        // Installed skills first: one the person installed under a team
+        // skill's name is put over the team's unchanged copy in the same
+        // write, so no tool is left without either. The team's skills then
+        // see the installed one only where it really is.
         self.sync_registry(root, manifest, blocked, result, &saved, render_skills)?;
-        Ok(())
+        self.sync_team_skills(root, manifest, blocked, result, &saved)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -6786,8 +6923,10 @@ impl Setup {
         manifest: &mut Manifest,
         result: &mut RulesSyncReport,
         accept_overlay_edits: bool,
+        mut replacements: Option<&mut BTreeMap<PathBuf, String>>,
+        render: &impl Fn(&str, &SkillPackages) -> Result<SkillFiles>,
     ) -> Result<BTreeSet<PathBuf>> {
-        let skills = self.managed_skills(manifest);
+        let skills = self.managed_skills(manifest, &BTreeSet::new());
         let mut unmanaged = manifest.unmanaged_skills.clone();
         // A team's skill is the team's: never offered as the person's own.
         unmanaged.extend(
@@ -6802,17 +6941,27 @@ impl Setup {
                 .filter(|target| !manifest.master.enrolls_target(target.id))
                 .flat_map(|target| target.skill_roots().map(PathBuf::from)),
         );
+        // A saved skill's delivery is asked only for a tool it can be put
+        // in, and never where the team's copy of that name was changed by
+        // hand: that copy stays, and the sync says how to use the person's
+        // own skill there instead.
+        let delivered_to = skill_delivery_targets(manifest);
         let enrolled = PERSONAL_TARGETS
             .iter()
-            .filter(|target| manifest.master.enrolls_target(target.id))
+            .filter(|target| {
+                manifest.master.enrolls_target(target.id) && delivered_to.contains(target.id)
+            })
             .map(|target| target.tool)
             .collect();
-        let skills = rulesync_registry::collect_tool_proposals_beside(
+        let team_copies = team_skills::unchanged_team_skill_folders(root, manifest);
+        let changed_team_copies = team_skills::changed_team_skill_folders(root, manifest);
+        let mut skills = rulesync_registry::collect_tool_proposals_beside(
             &self.home,
             &self.data,
             &skills,
             &unmanaged,
             &enrolled,
+            &changed_team_copies,
             // A stored skill that fails its checks is reported by delivery;
             // here only its name counts, so no skill in a tool turns "new".
             rulesync_registry::held_for_review().as_ref(),
@@ -6823,7 +6972,47 @@ impl Setup {
             mut blocked,
             credentials,
         } = inspect(&self.home, &self.data, root, manifest)?;
+        // The person's own skill takes the place of an unchanged team copy
+        // by itself, with no review.
+        for (folder, id) in std::mem::take(&mut skills.deliveries) {
+            if path_blocked(&manifest.unmanaged_skills, &folder) || !team_copies.contains(&folder) {
+                continue;
+            }
+            if let Some(replacements) = replacements.as_deref_mut() {
+                skills.blocked.remove(&folder);
+                replacements.insert(folder, id);
+                continue;
+            }
+            let mut store = rulesync_registry::SkillStore::open(&self.data)?;
+            let prepared = rulesync_registry::prepare_skill_review(
+                self,
+                &mut store,
+                &id,
+                None,
+                |_| Ok(()),
+                render,
+                None,
+            );
+            if prepared.is_ok_and(|prepared| {
+                prepared.preview.blocked.is_empty() && prepared.delivery.plans_under(&folder)
+            }) {
+                result.message.push_str(&format!(
+                    "\n{}: Your skill will replace the team's copy in this tool at the next sync.",
+                    folder.display()
+                ));
+                skills.covered.insert(folder);
+            }
+        }
         blocked.extend(skills.blocked);
+        // The person's own skill cannot be queued for this tool: the
+        // team's copy of that name stays there until it can.
+        for folder in skills.unqueued {
+            if manifest.active_deliveries().any(|(path, record)| {
+                path == &folder && matches!(record.kind, Kind::TeamSkill { .. })
+            }) {
+                blocked.entry(folder).or_insert((Code::SkillQueueFull, "The review list is full, so your own skill is not in this tool yet; run `wenlan rules review` first, then sync again.".into()));
+            }
+        }
         let previous_credentials = manifest.credentials.clone();
         manifest.credentials.rules = credentials;
         manifest.credentials.skills.retain(|path, _| {
@@ -7011,6 +7200,14 @@ impl Setup {
                 "Run `wenlan rules adopt` to enroll a destination for this skill.",
             );
         }
+        // Only a tool the plan can write to counts as having received the
+        // skill: one it puts nothing in is asked again once it can.
+        let delivered_to = skill_delivery_targets(&manifest);
+        let tools = PERSONAL_TARGETS
+            .iter()
+            .filter(|target| tools.contains(&target.tool) && delivered_to.contains(target.id))
+            .map(|target| target.tool)
+            .collect();
         let root = self.home_files()?;
         let inputs = RegistryInputs::Review {
             approved,
@@ -7112,27 +7309,16 @@ impl Setup {
         };
         let reviewing = reviewed.is_some();
         let scanner = SkillHome::open(&self.home)?;
-        let adopted = self.managed_skills(manifest);
+        // The person's own skill, saved or installed, may be put over the
+        // team's copy of that name while that copy is as Wenlan placed it.
+        let team_folders = team_skills::unchanged_team_skill_folders(root, manifest);
+        let adopted = self.managed_skills(manifest, &team_folders);
         let mut active = installed.keys().cloned().collect::<BTreeSet<_>>();
         if let RegistryInputs::Sync(saved) = inputs {
             active.extend(saved.names.values().flatten().cloned());
         }
         let mut expected = BTreeMap::new();
-        let mut targets: BTreeSet<_> = manifest
-            .active_deliveries()
-            .filter_map(|(_, delivery)| match &delivery.kind {
-                Kind::Rule { target, .. } => Some(target.clone()),
-                _ => None,
-            })
-            .collect();
-        targets.extend(manifest.master.overlays.keys().cloned());
-        targets.extend(
-            manifest
-                .master
-                .skills
-                .iter()
-                .flat_map(|skill| skill.targets.iter().cloned()),
-        );
+        let targets = skill_delivery_targets(manifest);
         let previous_skips = if reviewing {
             manifest.registry_skipped.clone()
         } else {
@@ -7267,7 +7453,7 @@ impl Setup {
                     && root.read(folder, false)? != Snapshot::Absent
                 {
                     if reviewing {
-                        result.block(Code::SkillDestinationExists, format!("{}: This skill folder already exists. Review its local contents first.", folder.display()));
+                        result.block(Code::SkillDestinationExists, format!("{}: This folder already holds another copy of the skill, changed here. To use your saved skill in this tool, move or rename that folder, then run `wenlan rules review` again.", folder.display()));
                     }
                     manifest
                         .registry_skipped
@@ -7708,7 +7894,11 @@ impl Setup {
         Ok(true)
     }
 
-    fn managed_skills(&self, manifest: &Manifest) -> BTreeMap<PathBuf, ManagedSkill> {
+    fn managed_skills(
+        &self,
+        manifest: &Manifest,
+        team_folders: &BTreeSet<PathBuf>,
+    ) -> BTreeMap<PathBuf, ManagedSkill> {
         let mut packages = BTreeMap::new();
         for adopted in &manifest.master.skills {
             for (target, folders) in &adopted.locations {
@@ -7727,7 +7917,8 @@ impl Setup {
             }
         }
         for (path, record) in manifest.active_deliveries() {
-            if matches!(record.kind, Kind::RegistryDirectory { .. }) {
+            if matches!(record.kind, Kind::RegistryDirectory { .. }) || team_folders.contains(path)
+            {
                 if let Some(target) = PERSONAL_TARGETS
                     .iter()
                     .find(|target| target.skill_roots().any(|root| path.starts_with(root)))
@@ -7747,7 +7938,9 @@ impl Setup {
                     if let Snapshot::Directory { mode } = snapshot {
                         skill.directories.insert(relative.to_owned(), *mode);
                     }
-                    if matches!(record.kind, Kind::Skill | Kind::RegistrySkill { .. })
+                    if (matches!(record.kind, Kind::Skill | Kind::RegistrySkill { .. })
+                        || (team_folders.contains(folder)
+                            && matches!(record.kind, Kind::TeamSkill { .. })))
                         && matches!(snapshot, Snapshot::File { .. })
                     {
                         skill.files.insert(relative.to_owned(), snapshot.clone());
@@ -8560,6 +8753,14 @@ fn registry_removals(
                     }
                 }
                 Kind::Skill | Kind::RegistrySkill { .. } => Kind::RegistrySkill {
+                    name: package.name.clone(),
+                },
+                Kind::TeamSkill { .. } if record.delivered.is_directory() => {
+                    Kind::RegistryAssetDirectory {
+                        name: package.name.clone(),
+                    }
+                }
+                Kind::TeamSkill { .. } => Kind::RegistrySkill {
                     name: package.name.clone(),
                 },
                 _ => continue,
@@ -10826,6 +11027,29 @@ pub(crate) fn block_path(result: &mut RulesSyncReport, path: &Path, code: Code, 
         }
     }
     result.block(notice, message);
+}
+
+/// The tools a skill of the person's is delivered to, by target id: those
+/// Wenlan writes a rule file for, and those holding a skill the person
+/// brought in. A tool that keeps its own rule file and holds no such skill
+/// gets none, so nothing of the person's replaces a team skill there.
+fn skill_delivery_targets(manifest: &Manifest) -> BTreeSet<String> {
+    let mut targets: BTreeSet<_> = manifest
+        .active_deliveries()
+        .filter_map(|(_, delivery)| match &delivery.kind {
+            Kind::Rule { target, .. } => Some(target.clone()),
+            _ => None,
+        })
+        .collect();
+    targets.extend(manifest.master.overlays.keys().cloned());
+    targets.extend(
+        manifest
+            .master
+            .skills
+            .iter()
+            .flat_map(|skill| skill.targets.iter().cloned()),
+    );
+    targets
 }
 
 fn append_skipped_tools(report: &mut RulesSyncReport, skipped: &[String]) {

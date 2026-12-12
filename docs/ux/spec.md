@@ -2200,8 +2200,16 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   the repository its Space is linked to, in `.claude/skills` and
   `.agents/skills` (Claude Code and Codex), listed in the repository's own
   local Git exclude so Git never sees them. The person's own skill of the
-  same name always wins: the team's is not put beside it, and `wenlan team
-  rules received` says "yours is used here". A team cannot lock a skill;
+  same name always wins, tool by tool: the team's is not put in a tool
+  where the person's own is, an unchanged team copy there gives way to it
+  with no review, and the team's stays (and follows the team) in every tool
+  whose folder does not hold the person's own; the sync names those tools.
+  A team copy is taken out for the person's own skill only when that skill
+  is in that tool's folder or is written there in the same step: one only
+  saved, left out of that tool, or in another tool takes nothing out. When
+  the person's own is in every tool, `wenlan team rules received` says
+  "yours is used here". A team copy the person changed is never replaced:
+  the sync says to move or rename it to use their own skill there. A team cannot lock a skill;
   locks are for safety and permission rules only (UX-RULE-SHARE-9). When the owner stops sharing
   a skill, the switch is turned off, or the person leaves the team, Wenlan
   takes out only the folders it placed and only when unchanged; a folder
@@ -2209,9 +2217,10 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   still shared is left as it is with the step to get the team's copy back.
   Restore takes them out like every other delivery. Two teams (or two
   team Spaces for one repository) sharing one name: neither is put there.
-  A linked or unreadable skills folder, or a placed file that became a
-  link, holds back only the skills it touches, reported as a read problem,
-  never as the person's own skill, and the rest of the sync goes on.
+  A linked or unreadable skills folder holds back only that tool, and a
+  placed file that became a link only its skill, reported as a read
+  problem, never as the person's own skill; the other tools and the rest
+  of the sync go on.
   Bring in never takes a team's skill as the person's own. `wenlan team
   rules received` lists each skill with where it applies and whether it is
   in use here, or skipped and why (yours is used, the same name from
@@ -2219,7 +2228,13 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   skill by the repository it goes to. Tests
   `received_skills_follow_the_switch_and_key_like_ones_are_kept_out`,
   `team_skills_reach_each_tool_own_names_win_and_go_when_unshared_or_off`,
+  `team_skills_test_own_skill_for_one_tool_leaves_the_team_copy_in_the_others`,
+  `saved_skill_replaces_unchanged_team_deliveries_without_review`,
   `team_skills_a_linked_path_holds_back_only_its_skill_and_one_name_from_two_teams_is_skipped`,
+  `team_skills_test_an_own_skill_never_written_to_a_tool_leaves_the_team_copy`,
+  `team_skills_test_a_left_out_own_skill_delivery_leaves_the_team_copy`,
+  `team_skills_test_a_linked_skills_folder_in_one_tool_leaves_the_other_tools_alone`,
+  `team_skills_test_the_background_pass_replaces_the_team_copy_and_delivers_the_rest`,
   `rulesync_checkout_project_team_skills_are_placed_hidden_from_git_and_taken_out`,
   `rulesync_checkout_team_skills_same_name_and_a_linked_folder_are_held_and_made_folders_go`,
   `received_marks_a_held_project_skill_only_for_its_repository`,

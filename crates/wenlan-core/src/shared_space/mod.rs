@@ -327,6 +327,20 @@ pub fn remember_membership(
     key: &str,
     me: &wenlan_types::team::TeamMe,
 ) -> Result<(), WenlanError> {
+    keep_membership(path, url, key, me, false).map(|_| ())
+}
+
+/// As [`remember_membership`]. With `only_current`, nothing is written
+/// unless this computer is still on the team at `url` with `key`, checked
+/// under the settings lock: an answer that arrives after the person left
+/// does not put the team back. Says whether the membership was kept.
+pub(crate) fn keep_membership(
+    path: &Path,
+    url: &str,
+    key: &str,
+    me: &wenlan_types::team::TeamMe,
+    only_current: bool,
+) -> Result<bool, WenlanError> {
     let grants: BTreeMap<_, _> = me
         .spaces
         .iter()
@@ -341,8 +355,16 @@ pub fn remember_membership(
         library_spaces: me.library_spaces.clone(),
     };
     change_settings(path, |store| {
+        if only_current
+            && store
+                .memberships
+                .get(url)
+                .is_none_or(|before| before.key != key)
+        {
+            return (false, Ok(false));
+        }
         let mut changed = false;
-        let mut received = Ok(());
+        let mut received = Ok(true);
         if store
             .memberships
             .get(url)
@@ -627,7 +649,14 @@ fn remember_team_rule_pull(
 /// Follows every team this Wenlan is on now, as a pass does: a Space the
 /// team just opened to this person is synced from now on.
 pub async fn follow_teams_now(db: &MemoryDB, settings_path: &Path) {
-    follow::follow_teams(db, settings_path).await;
+    follow::follow_teams(db, settings_path, false).await;
+}
+
+/// Receives each team's Rules again, as [`follow_teams_now`] does, and
+/// stops there: it renames and adds no Space, so a caller that stops
+/// waiting leaves nothing half done.
+pub async fn refresh_team_rules_now(db: &MemoryDB, settings_path: &Path) {
+    follow::follow_teams(db, settings_path, true).await;
 }
 
 /// The team servers this person is on, by url.
@@ -2047,7 +2076,7 @@ pub async fn sync_shared_spaces(
     person_name: Option<&str>,
     rules_edit_proposals: &[String],
 ) -> Vec<(String, SharedSyncRun)> {
-    follow::follow_teams(db, settings_path).await;
+    follow::follow_teams(db, settings_path, false).await;
     let shares = match shares_at(settings_path) {
         Ok(shares) => shares,
         Err(error) => {

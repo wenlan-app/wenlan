@@ -4438,6 +4438,7 @@ mod tests {
                 &BTreeMap::new(),
                 &BTreeSet::new(),
                 &tools,
+                &BTreeSet::new(),
                 None,
             )
             .unwrap();

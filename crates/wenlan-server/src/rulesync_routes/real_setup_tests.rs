@@ -513,7 +513,10 @@ fn real_setup_locked_team_rules_come_last_and_stay_on() {
                 open < locked && locked < text.find(LOCKED_RULE).unwrap(),
                 "{text}"
             );
-            assert!(text.find(TEAM_RULE).unwrap() < locked, "{text}");
+            assert!(
+                text.contains(&format!("{TEAM_RULE}\n\n{locked_heading}")),
+                "{text}"
+            );
             assert!(
                 text.contains(wenlan_core::rulesync_team_part::TEAM_RULES_LOCKED_WIN),
                 "{text}"
