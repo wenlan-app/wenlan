@@ -1894,9 +1894,8 @@ pub(crate) async fn confirm_memory(
         let s = state.read().await;
         s.db.clone().ok_or(ServerError::DbNotInitialized)?
     };
-    if confirmed {
-        refuse_ai_deciding_hold(&db, &headers, &source_id).await?;
-    }
+    // Unconfirming a held memory decides it as much as confirming does.
+    refuse_ai_deciding_hold(&db, &headers, &source_id).await?;
     let preference = crate::skill_grow::is_person_preference(&db, &source_id).await;
     let moved = preference && crate::rulesync_routes::personal_rules::page_rules_merged()?;
     if moved && confirmed && !caller_is_person(&headers) {
