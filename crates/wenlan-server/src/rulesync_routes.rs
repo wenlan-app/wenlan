@@ -6290,7 +6290,7 @@ impl Setup {
         R: Fn(&str, &str) -> Result<SkillFiles>,
         S: Fn(&str, &SkillPackages) -> Result<SkillFiles>,
     {
-        self.migrate_legacy_cursor_rule(root, manifest, result)?;
+        self.migrate_legacy_cursor_rule(root, manifest, result, false)?;
         let added = additional_targets(&self.home, &manifest.master)?;
         if !added.is_empty() && manifest.extension_paths.is_empty() {
             let tools = added
@@ -6332,7 +6332,10 @@ impl Setup {
         render_skills: impl Fn(&str, &SkillPackages) -> Result<SkillFiles>,
     ) -> Result<()> {
         let mut result = report("Checked the local tool setup");
-        self.migrate_legacy_cursor_rule(root, manifest, &mut result)?;
+        // An edited old Cursor file waits for a sync, which tells the person.
+        if self.migrate_legacy_cursor_rule(root, manifest, &mut result, true)? {
+            return Ok(());
+        }
         let blocked = self.pull_back(root, manifest, &mut result, true)?;
         // As in a sync: a repeat of a shared rule just taken in goes now.
         self.cleanup_repeated_shared_lines(manifest)?;
@@ -6577,14 +6580,15 @@ impl Setup {
         root: &FileRoot,
         manifest: &mut Manifest,
         result: &mut RulesSyncReport,
-    ) -> Result<()> {
+        background: bool,
+    ) -> Result<bool> {
         let old_path = Path::new(".cursor/AGENTS.md");
         let new_path = Path::new(".cursor/rules/wenlan.mdc");
         let Some(legacy) = manifest.delivered.get(old_path) else {
-            return Ok(());
+            return Ok(false);
         };
         if !matches!(&legacy.kind, Kind::Rule { target, .. } if target == "cursor") {
-            return Ok(());
+            return Ok(false);
         }
         // An install from before Cursor read ~/.cursor/rules knows only the
         // old file: the new one starts as not written yet, and this sync
@@ -6603,14 +6607,14 @@ impl Setup {
                 Ok(before) => before,
                 Err(error) => {
                     result.block(Code::ReadFailed, format!("Left ~/.cursor/rules/wenlan.mdc because it could not be read ({error:#}); check the Cursor folder and sync again."));
-                    return Ok(());
+                    return Ok(false);
                 }
             };
             manifest.delivered.insert(new_path.to_owned(), fresh);
             manifest.backup.entry(new_path.to_owned()).or_insert(before);
         }
         let Some(legacy) = manifest.delivered.get(old_path) else {
-            return Ok(());
+            return Ok(false);
         };
         // Wenlan wrote no old file to take back: stop tracking it.
         let delivered_bytes = match &legacy.delivered {
@@ -6619,7 +6623,7 @@ impl Setup {
                 manifest.delivered.remove(old_path);
                 manifest.delivery_issues.remove(old_path);
                 self.save(manifest)?;
-                return Ok(());
+                return Ok(false);
             }
         };
         let actual = match root.read(old_path, false) {
@@ -6632,7 +6636,7 @@ impl Setup {
                     format!("Left ~/.cursor/AGENTS.md because it could not be read ({error:#}); Cursor doesn't read it."),
                 );
                 self.save(manifest)?;
-                return Ok(());
+                return Ok(false);
             }
         };
         let actual_is_delivery =
@@ -6669,6 +6673,7 @@ impl Setup {
                     result.written.push(old_path.display().to_string());
                 }
             }
+            Snapshot::File { .. } if background => return Ok(true),
             Snapshot::File { .. } => {
                 let reason = if actual_is_delivery {
                     "it was a link before Wenlan"
@@ -6698,7 +6703,7 @@ impl Setup {
                 self.save(manifest)?;
             }
         }
-        Ok(())
+        Ok(false)
     }
 
     fn pull_back(
@@ -14199,7 +14204,7 @@ mod tests {
         f.write(".cursor/AGENTS.md", "Keep me.\n");
         f.setup.save(&manifest).unwrap();
         f.setup
-            .migrate_legacy_cursor_rule(&root, &mut manifest, &mut report("test"))
+            .migrate_legacy_cursor_rule(&root, &mut manifest, &mut report("test"), false)
             .unwrap();
         let saved = &manifest;
         assert!(!saved.delivered.contains_key(old));
@@ -14239,6 +14244,43 @@ mod tests {
             .starts_with(CURSOR_RULE_HEADER));
     }
 
+    #[test]
+    fn cursor_legacy_edited_waits_for_sync_during_watch() {
+        let f = Fixture::new();
+        fs::create_dir(f.setup.home.join(".cursor")).unwrap();
+        f.adopt_from_plan();
+        let root = f.setup.home_files().unwrap();
+        let new = Path::new(".cursor/rules/wenlan.mdc");
+        let old = Path::new(".cursor/AGENTS.md");
+        let mut manifest = f.setup.load().unwrap().unwrap();
+        let mut legacy = manifest.delivered.remove(new).unwrap();
+        f.write(".cursor/AGENTS.md", "Legacy rules.\n");
+        legacy.delivered = root.read(old, false).unwrap();
+        manifest.delivered.insert(old.to_owned(), legacy);
+        fs::remove_file(f.setup.home.join(new)).unwrap();
+        f.setup.save(&manifest).unwrap();
+        f.write(".cursor/AGENTS.md", "Legacy rules.\nMy own line.\n");
+        f.setup
+            .watch_delivery(
+                &root,
+                &mut manifest,
+                &crate::skill_grow::tfl(&[]),
+                fixture_rule_renderer,
+                fixture_skill_renderer,
+            )
+            .unwrap();
+        assert!(manifest.delivered.contains_key(old));
+        assert_eq!(f.text(".cursor/AGENTS.md"), "Legacy rules.\nMy own line.\n");
+        let mut result = report("test");
+        f.setup
+            .migrate_legacy_cursor_rule(&root, &mut manifest, &mut result, false)
+            .unwrap();
+        assert!(result
+            .blocked
+            .iter()
+            .any(|line| line.contains("because it was edited")));
+    }
+
     #[cfg(unix)]
     #[test]
     fn cursor_legacy_new_path_read_failure_is_blocked() {
@@ -14259,7 +14301,7 @@ mod tests {
         std::os::unix::fs::symlink("missing", f.setup.home.join(".cursor/rules")).unwrap();
         let mut result = report("test");
         f.setup
-            .migrate_legacy_cursor_rule(&root, &mut manifest, &mut result)
+            .migrate_legacy_cursor_rule(&root, &mut manifest, &mut result, false)
             .unwrap();
         assert!(!result.blocked.is_empty(), "{result:?}");
         assert!(!manifest.delivered.contains_key(new));
@@ -14319,7 +14361,7 @@ mod tests {
                 }));
                 let mut next_report = report("Checked the local tool setup");
                 f.setup
-                    .migrate_legacy_cursor_rule(&root, &mut manifest, &mut next_report)
+                    .migrate_legacy_cursor_rule(&root, &mut manifest, &mut next_report, false)
                     .unwrap();
                 assert!(next_report.blocked.is_empty(), "{next_report:?}");
 
