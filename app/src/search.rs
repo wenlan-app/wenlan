@@ -4212,6 +4212,56 @@ pub async fn team_rules_unshare(
         .await
 }
 
+/// Locks one rule on a team's Rules, for safety or permissions, as the
+/// person (UX-RULE-SHARE-8). `undo` is the lock the person saw: when it was
+/// set, or empty for none.
+#[tauri::command]
+pub async fn team_rules_lock(
+    state: tauri::State<'_, State>,
+    space: String,
+    heading: String,
+    reason: wenlan_types::team::TeamLockReason,
+    head: String,
+    team: Option<String>,
+    undo: String,
+) -> Result<wenlan_types::team::TeamRuleLockAnswer, String> {
+    daemon_client(&state)
+        .await
+        .team_rules_lock(&wenlan_types::team::TeamRuleLockRequest {
+            team,
+            space,
+            heading,
+            reason,
+            head,
+            undo,
+        })
+        .await
+}
+
+/// Takes the lock off one team rule, as the person; `undo` as for a lock.
+/// `copies`: on the team's host, every copy the person saw of a rule the
+/// team's list of locks holds more than once.
+#[tauri::command]
+pub async fn team_rules_unlock(
+    state: tauri::State<'_, State>,
+    space: String,
+    heading: String,
+    team: Option<String>,
+    undo: String,
+    copies: Vec<String>,
+) -> Result<wenlan_types::team::TeamRuleLockAnswer, String> {
+    daemon_client(&state)
+        .await
+        .team_rules_unlock(&wenlan_types::team::TeamRuleUnlockRequest {
+            team,
+            space,
+            heading,
+            undo,
+            copies,
+        })
+        .await
+}
+
 /// The skills the owner shares with the team this computer hosts.
 #[tauri::command]
 pub async fn team_skills_shared(

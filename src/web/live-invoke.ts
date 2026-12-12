@@ -719,6 +719,8 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
   team_rules_shared: () => get("/api/team/rules/shared", AS_PERSON),
   team_rules_share: (a) => post("/api/team/rules/share", { space: a.space, heading: a.heading, head: a.head ?? null, text: a.text }, AS_PERSON),
   team_rules_unshare: (a) => post("/api/team/rules/unshare", { space: a.space, heading: a.heading, head: a.head ?? null }, AS_PERSON),
+  team_rules_lock: (a) => post("/api/team/rules/locks", { space: a.space, heading: a.heading, reason: a.reason, head: a.head, ...(a.team ? { team: a.team } : {}), undo: a.undo }, AS_PERSON),
+  team_rules_unlock: (a) => post("/api/team/rules/unlock", { space: a.space, heading: a.heading, ...(a.team ? { team: a.team } : {}), undo: a.undo, ...(Array.isArray(a.copies) && a.copies.length > 0 ? { copies: a.copies } : {}) }, AS_PERSON),
   team_rules_received: () => get("/api/team/rules/received", AS_PERSON),
   team_rules_proposals: () => post("/api/team/rules/proposals", {}, AS_PERSON),
   team_rules_decide: (a) => post(`/api/team/rules/proposals/${enc(String(a.id))}/decision`, { accept: a.accept === true }, AS_PERSON),

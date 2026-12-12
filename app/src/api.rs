@@ -1249,6 +1249,22 @@ impl WenlanClient {
             .await
     }
 
+    pub async fn team_rules_lock(
+        &self,
+        request: &wenlan_types::team::TeamRuleLockRequest,
+    ) -> Result<wenlan_types::team::TeamRuleLockAnswer, String> {
+        self.post_json_as_person("/api/team/rules/locks", request)
+            .await
+    }
+
+    pub async fn team_rules_unlock(
+        &self,
+        request: &wenlan_types::team::TeamRuleUnlockRequest,
+    ) -> Result<wenlan_types::team::TeamRuleLockAnswer, String> {
+        self.post_json_as_person("/api/team/rules/unlock", request)
+            .await
+    }
+
     pub async fn team_skills_shared(&self) -> Result<wenlan_types::team::TeamSkillsShared, String> {
         self.get_json_as_person("/api/team/skills/shared").await
     }

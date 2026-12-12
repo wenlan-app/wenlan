@@ -1908,6 +1908,8 @@ pub fn run() {
             search::team_rules_shared,
             search::team_rules_share,
             search::team_rules_unshare,
+            search::team_rules_lock,
+            search::team_rules_unlock,
             search::team_rules_received,
             search::team_rules_everywhere,
             search::team_rules_proposals,
