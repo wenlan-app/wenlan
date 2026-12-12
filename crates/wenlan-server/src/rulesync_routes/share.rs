@@ -756,7 +756,15 @@ fn receipt_state(root: &FileRoot, manifest: &Manifest) -> Result<String> {
             .master
             .skills
             .iter()
-            .find(|skill| skill.name == *name)
+            .find(|skill| {
+                skill.name == *name
+                    && undo.source_folder.as_ref().is_some_and(|folder| {
+                        skill
+                            .locations
+                            .get(&undo.source_tool)
+                            .is_some_and(|folders| folders.contains(folder))
+                    })
+            })
             .map(|skill| super::held_skills::files_version(&skill.files));
         hash.update(serde_json::to_vec(&held)?);
         let folders = undo
@@ -783,12 +791,15 @@ fn stale_receipts(
 ) -> Result<Vec<String>> {
     let mut stale = Vec::new();
     for (name, undo) in &manifest.skill_share_undo {
-        let Some(skill) = manifest
-            .master
-            .skills
-            .iter()
-            .find(|skill| skill.name == *name)
-        else {
+        let Some(skill) = manifest.master.skills.iter().find(|skill| {
+            skill.name == *name
+                && undo.source_folder.as_ref().is_some_and(|folder| {
+                    skill
+                        .locations
+                        .get(&undo.source_tool)
+                        .is_some_and(|folders| folders.contains(folder))
+                })
+        }) else {
             stale.push(name.clone());
             continue;
         };
@@ -1160,11 +1171,12 @@ impl Setup {
         // Every entry of the name is searched: the first may be a copy no
         // tool holds any more.
         let mut source = None;
-        'entries: for skill in manifest
+        'entries: for (index, skill) in manifest
             .master
             .skills
             .iter()
-            .filter(|skill| skill.name == name)
+            .enumerate()
+            .filter(|(_, skill)| skill.name == name)
         {
             for (tool, folders) in &skill.locations {
                 for folder in folders {
@@ -1174,13 +1186,13 @@ impl Setup {
                         _ => false,
                     };
                     if held {
-                        source = Some((tool.clone(), folder.clone()));
+                        source = Some((index, tool.clone(), folder.clone()));
                         break 'entries;
                     }
                 }
             }
         }
-        let Some((source_tool, source_folder)) = source else {
+        let Some((source_index, source_tool, source_folder)) = source else {
             tracing::warn!(
                 skill = name,
                 "[skills] share found no copy of the skill on disk"
@@ -1300,15 +1312,8 @@ impl Setup {
                 .or_default()
                 .insert(addition.folder);
         }
-        let source_version = super::held_skills::files_version(
-            &manifest
-                .master
-                .skills
-                .iter()
-                .find(|skill| skill.name == name)
-                .context("the shared skill is no longer held")?
-                .files,
-        );
+        let source_version =
+            super::held_skills::files_version(&manifest.master.skills[source_index].files);
         manifest.skill_share_undo.insert(
             name.to_owned(),
             SkillShareUndo {
@@ -1481,11 +1486,15 @@ impl Setup {
         };
         let _source =
             personal_target(&undo.source_tool).context("the skill's original tool is unknown")?;
-        let index = manifest
-            .master
-            .skills
-            .iter()
-            .position(|skill| skill.name == name);
+        let index = manifest.master.skills.iter().position(|skill| {
+            skill.name == name
+                && undo.source_folder.as_ref().is_some_and(|folder| {
+                    skill
+                        .locations
+                        .get(&undo.source_tool)
+                        .is_some_and(|folders| folders.contains(folder))
+                })
+        });
         if index.is_none_or(|index| {
             undo.source_version.as_deref()
                 != Some(

@@ -525,6 +525,46 @@ fn ux_skill_42_a_tool_the_person_left_a_skill_out_of_is_not_expected() {
         reasons(&f)["cite"].as_deref(),
         Some("Not in Claude Code because you skipped a folder there that may be this skill.")
     );
+    // A stale plugin entry can precede the person's still-held source.
+    let mut manifest = f.setup.load().unwrap().unwrap();
+    let mut plugin = manifest
+        .master
+        .skills
+        .iter()
+        .find(|skill| skill.name == "cite")
+        .unwrap()
+        .clone();
+    plugin.locations.clear();
+    plugin
+        .files
+        .insert("SKILL.md".into(), b"plugin version".to_vec());
+    manifest.master.skills.insert(0, plugin);
+    manifest
+        .master
+        .overlays
+        .insert("cursor".into(), String::new());
+    f.setup.save(&manifest).unwrap();
+    fs::create_dir_all(f.setup.home.join(".cursor")).unwrap();
+    f.sync_with("");
+    f.setup
+        .share_one_skill("cite", &fixture_skill_renderer)
+        .unwrap();
+    assert!(f.setup.home.join(".cursor/skills/cite/SKILL.md").exists());
+    f.sync_with("");
+    f.setup
+        .prune_stale_skill_share_undo(&fixture_skill_renderer)
+        .unwrap();
+    assert!(f
+        .setup
+        .load()
+        .unwrap()
+        .unwrap()
+        .skill_share_undo
+        .contains_key("cite"));
+    f.setup
+        .undo_one_skill_share("cite", &fixture_skill_renderer)
+        .unwrap();
+    assert!(!f.setup.home.join(".cursor/skills/cite").exists());
     let changed = CITE.replace("Name each source.", "Name every source.");
     f.write(".agents/skills/cite/SKILL.md", &changed);
     f.sync_with("");
