@@ -3633,6 +3633,10 @@ async fn ux_mem_9_turned_off_never_restarts_by_itself_and_only_the_person_turns_
 /// ready and holds no notice, and nobody's decision is recorded.
 #[tokio::test]
 async fn ux_mem_9_without_background_ai_nothing_starts_and_nothing_is_said() {
+    let _lock = crate::TEST_DATA_DIR_LOCK
+        .get_or_init(|| tokio::sync::Mutex::new(()))
+        .lock()
+        .await;
     use wenlan_core::db::ai_memory_import::Following;
     let dir = tempfile::tempdir().unwrap();
     let db = Arc::new(db_with_a_point(dir.path()).await);
@@ -3652,6 +3656,43 @@ async fn ux_mem_9_without_background_ai_nothing_starts_and_nothing_is_said() {
     assert!(status.import.is_none() && status.notice.is_none());
     assert_eq!(told(&state).await, None);
     assert_eq!(following(&db).await, Following::Undecided);
+}
+
+#[tokio::test]
+async fn ux_mem_9_grouping_model_alone_is_ready() {
+    let _lock = crate::TEST_DATA_DIR_LOCK
+        .get_or_init(|| tokio::sync::Mutex::new(()))
+        .lock()
+        .await;
+    let scratch = crate::skill_grow::tests::Scratch::new(true).await;
+    wenlan_core::config::save_config_with_background_ai(
+        &wenlan_core::config::Config {
+            synthesis_source: Some("anthropic".into()),
+            everyday_source: Some("on_device".into()),
+            ..Default::default()
+        },
+        true,
+    )
+    .unwrap();
+    {
+        let mut state = scratch.shared.write().await;
+        state.api_llm = Some(Judge::new(false));
+        state.llm = None;
+    }
+    assert!(crate::things_intake::models(&scratch.shared)
+        .await
+        .is_none());
+    assert!(crate::things_intake::group_model(&scratch.shared)
+        .await
+        .is_some());
+    let status = handle_status(axum::extract::State(scratch.shared.clone()))
+        .await
+        .unwrap()
+        .0;
+    assert!(status.ready);
+    assert!(wenlan_core::ai_memory_import::starts_by_itself(
+        true, true, 3
+    ));
 }
 
 // ---- UX-MEM-7: the person's own search finds held memories --------------

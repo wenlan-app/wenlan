@@ -21,7 +21,7 @@
 //! Following starts by itself once background AI is ready and a tool keeps
 //! memories here, unless the person turned it off (UX-MEM-9); a pass runs
 //! with the background reading of conversations, on the same model
-//! (`things_intake::models`, its grouping model), at most once an hour.
+//! (`things_intake::group_model`), at most once an hour.
 //! The person is told once, after something came in.
 //! Dropping what a tool no longer says needs no model; new and edited
 //! memories wait for one.
@@ -1034,7 +1034,7 @@ pub async fn handle_status(
     let seen = scan_now()
         .await
         .map_err(crate::error::ServerError::ValidationError)?;
-    let ready = crate::things_intake::models(&state).await.is_some();
+    let ready = crate::things_intake::group_model(&state).await.is_some();
     use wenlan_core::db::ai_memory_import::Following;
     let following = db.ai_memory_following().await?;
     let record = match &following {
@@ -1153,7 +1153,7 @@ pub async fn handle_run(
 /// memories takes a while. While a pass runs, this one waits for it and
 /// then reads the tools again.
 async fn pass_in_background(state: crate::state::SharedState, db: std::sync::Arc<MemoryDB>) {
-    let models = crate::things_intake::models(&state).await;
+    let model = crate::things_intake::group_model(&state).await;
     struct Asked;
     impl Drop for Asked {
         fn drop(&mut self) {
@@ -1173,7 +1173,7 @@ async fn pass_in_background(state: crate::state::SharedState, db: std::sync::Arc
             }
         };
         let writer = crate::things_intake::DaemonWriter(state.clone());
-        let model = models.as_ref().map(|m| m.group.as_ref());
+        let model = model.as_deref();
         if let Err(error) = follow(&db, model, &writer, seen).await {
             if pass_error_level(&error) == tracing::Level::DEBUG {
                 tracing::debug!("[ai-memory] pass: {error}; the running one reads the tools");
