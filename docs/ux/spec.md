@@ -865,7 +865,8 @@ and wait for evidence that people need them.
   characters, also at a line's edge, a change that would replace newer lines, a text
   the person undid or declined before, a tool's file that needs review first,
   a restore, an edit to page rules, a team's copies); a reworded line shows what it was
-  ("was: …") in the result line and is not remembered for Undo; a team's
+  ("was: …") in the result line; the old line is not kept as a line of the change,
+  and Undo puts it back; a team's
   copies left as they were are told after in the same reply; the CLI prints that same
   line instead of a plan when the change went on, and after the plan when it
   waits. The Rules page names the tool as the person knows it ("Claude Code"),

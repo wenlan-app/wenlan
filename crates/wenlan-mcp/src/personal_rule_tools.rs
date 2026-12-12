@@ -170,7 +170,7 @@ fn removed_lines_warning(plan: &PersonalRulePlan) -> Option<String> {
     let (n, s) = (removed, if removed == 1 { "" } else { "s" });
     if plan.applied {
         return Some(format!(
-            "This change replaced {n} of the person's line{s}; the person can undo it."
+            "This change replaced {n} of the person's lines; the person can undo it."
         ));
     }
     Some(format!(
@@ -588,7 +588,7 @@ mod tests {
         done.applied = true;
         assert!(removed_lines_warning(&done)
             .unwrap()
-            .contains("replaced 1 of the person's line; the person can undo it"));
+            .contains("replaced 1 of the person's lines; the person can undo it"));
     }
 
     #[test]

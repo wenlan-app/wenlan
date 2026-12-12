@@ -866,6 +866,15 @@ pub(super) fn suggest_on(
                             tracing::warn!(%error, "[rules] could not withdraw an unrecorded web suggestion");
                         }
                     })?;
+                if matches!(
+                    outcome,
+                    super::personal_rules::applied::AiPlanOutcome::Declined
+                ) {
+                    // The person turned this text down (the record may no
+                    // longer list it): refuse it, never file it as a card.
+                    super::personal_rules::discard_plan(setup, &plan.id)?;
+                    return Err(WebRefusal::DECLINED.into());
+                }
                 told = Some(outcome.told());
                 applied = matches!(
                     outcome,

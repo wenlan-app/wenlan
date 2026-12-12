@@ -930,6 +930,9 @@ pub(crate) enum AiPlanOutcome {
     Applied { id: String, tools: Vec<String> },
     /// It waits for the person, for this reason (one plain sentence).
     Waits(String),
+    /// The person undid or declined this same change before. It is not put on
+    /// again; the web path refuses it, the local path files it as a card.
+    Declined,
 }
 
 impl AiPlanOutcome {
@@ -949,6 +952,9 @@ impl AiPlanOutcome {
             }
             Self::Waits(why) => format!(
                 "This waits for the person: {why} They can answer it on the Rules page or with `{command}`."
+            ),
+            Self::Declined => format!(
+                "This waits for the person: the person undid or declined this same change before. They can answer it on the Rules page or with `{command}`."
             ),
         }
     }
@@ -1088,9 +1094,7 @@ impl Setup {
         let _lock = self.lock_quick()?;
         let manifest = self.load_if_present()?.unwrap_or_else(empty_manifest);
         if manifest.auto_undone.contains(&memory) {
-            return Ok(AiPlanOutcome::Waits(
-                "the person undid or declined this same change before.".into(),
-            ));
+            return Ok(AiPlanOutcome::Declined);
         }
         let mut held = find_plan(self, &plan.id, false)?;
         let mut lines: Vec<AutoLine> = changed_lines(plan).into_iter().map(auto_line_of).collect();
@@ -1190,19 +1194,20 @@ impl Setup {
                 let later_ai = manifest.auto_changes.iter().any(|change| {
                     change.id != id
                         && change.state == AutoState::Applied
-                        && matches!(change.target, AutoTarget::AiRules { .. })
                         && manifest
                             .auto_changes
                             .iter()
                             .any(|this| this.id == id && change.at >= this.at)
+                        && matches!(&change.target, AutoTarget::AiRules { layers, .. }
+                            if layers.iter().any(|l| l.layer == item.layer && l.after == now))
                 });
                 ensure!(
                     now == item.before,
                     "These rules changed again after this, so Undo would also lose those \
-                     changes. {} They can change them back by hand on the Rules page, or put \
+                     changes.{} They can change them back by hand on the Rules page, or put \
                      back an earlier version with `wenlan rules history restore <version>`.",
                     if later_ai {
-                        "A later change from an AI tool is still on: undo that one first."
+                        " A later change from an AI tool is still on: undo that one first."
                     } else {
                         ""
                     }
