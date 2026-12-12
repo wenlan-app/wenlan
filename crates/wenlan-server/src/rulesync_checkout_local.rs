@@ -862,6 +862,47 @@ fn update_exclude(repo: &Path, claude: bool, codex: bool) -> Result<()> {
     Ok(())
 }
 
+fn exclude_project_claude(repo: &Path) -> Result<Option<PathBuf>> {
+    let out = command(repo, &["rev-parse", "--git-path", "info/exclude"])?;
+    ensure!(
+        out.status.success(),
+        "Git couldn't locate info/exclude. Run `git status` and fix any errors"
+    );
+    let path = Path::new("info/exclude");
+    let exclude = repo.join(String::from_utf8(out.stdout)?.trim_end_matches(['\r', '\n']));
+    ensure!(exclude.ends_with(path), "unexpected Git exclude path");
+    let git = exclude
+        .parent()
+        .and_then(Path::parent)
+        .context("missing Git directory")?;
+    let root = FileRoot::open(git)?;
+    let seen = root
+        .read(path, false)
+        .context("Check read access to Git's info/exclude file")?;
+    let mut bytes = match &seen {
+        Snapshot::File { bytes, .. } => bytes.clone(),
+        Snapshot::Absent => Vec::new(),
+        _ => bail!("Git exclude is not a regular file"),
+    };
+    if bytes
+        .split(|&b| b == b'\n')
+        .any(|line| line.strip_suffix(b"\r").unwrap_or(line) == b"/CLAUDE.local.md")
+    {
+        return Ok(None);
+    }
+    if !bytes.is_empty() && !bytes.ends_with(b"\n") {
+        bytes.push(b'\n');
+    }
+    bytes.extend_from_slice(b"/CLAUDE.local.md\n");
+    ensure!(
+        root.apply(path, &seen, &with_bytes(&seen, bytes), false)
+            .context("Check write access to Git's info/exclude file")?
+            == ApplyOutcome::Applied,
+        "Git exclude changed during sync"
+    );
+    Ok(Some(exclude))
+}
+
 /// Write project rules in a block separate from the team checkout block.
 pub(super) fn sync_project_claude(
     repo: &Path,
@@ -928,8 +969,25 @@ pub(super) fn sync_project_claude(
         *prior = None;
         return Ok(());
     }
-    if !safe_local_write(repo, "CLAUDE.local.md", result)? {
+    let git_check =
+        "Git couldn't check CLAUDE.local.md. Run `git status` in this checkout and fix any errors";
+    let tracked_message = || {
+        format!("Git tracks {}/CLAUDE.local.md, so Wenlan won't write project rules there. Untrack the file and sync again.", repo.display())
+    };
+    if tracked(repo, "CLAUDE.local.md").context(git_check)? {
+        result.block(Code::CheckoutNeedsReview, tracked_message());
         return Ok(());
+    }
+    let mut note = String::new();
+    if !rules.is_empty() && !excluded(repo, "CLAUDE.local.md").context(git_check)? {
+        if let Some(exclude) = exclude_project_claude(repo)
+            .context("Wenlan couldn't update Git's local exclude file")?
+        {
+            note = format!(
+                " Wenlan added /CLAUDE.local.md to {}. You can remove that line.",
+                exclude.display()
+            );
+        }
     }
     let newline = if content.contains("\r\n") {
         "\r\n"
@@ -959,12 +1017,29 @@ pub(super) fn sync_project_claude(
         }
         next.push_str(&block);
     }
+    if !rules.is_empty() {
+        let check = || format!("{git_check}.{note}");
+        if tracked(repo, "CLAUDE.local.md").with_context(check)? {
+            result.block(Code::CheckoutNeedsReview, tracked_message() + &note);
+            return Ok(());
+        }
+        if !excluded(repo, "CLAUDE.local.md").with_context(check)? {
+            result.block(
+                Code::CheckoutNeedsReview,
+                format!("A .gitignore rule un-ignores CLAUDE.local.md in {}. Remove the exception and sync again.{note}", repo.display()),
+            );
+            return Ok(());
+        }
+    }
     if write(
         &root,
         path,
         &current,
         (!next.is_empty()).then_some(next.as_str()),
-    )? {
+    )
+    .with_context(|| {
+        format!("Couldn't write CLAUDE.local.md. Check the file and sync again.{note}")
+    })? {
         result.written.push(repo.join(path).display().to_string());
     }
     *prior = (!block.is_empty()).then_some(block);
@@ -1298,6 +1373,67 @@ pub(crate) mod tests {
     use super::*;
     use crate::rulesync_routes::report;
     use wenlan_core::rulesync_team;
+
+    #[test]
+    fn project_rules_exclude_claude_local_once_on_first_sync() {
+        let home = tempfile::tempdir().unwrap();
+        temp_env::with_vars(
+            [
+                ("HOME", Some(home.path().to_str().unwrap())),
+                ("XDG_CONFIG_HOME", None),
+                ("GIT_CONFIG_GLOBAL", None),
+                ("GIT_CONFIG_NOSYSTEM", Some("1")),
+            ],
+            || {
+                let repo = home.path().join("repo");
+                fs::create_dir(&repo).unwrap();
+                assert!(command(&repo, &["init", "--quiet"])
+                    .unwrap()
+                    .status
+                    .success());
+                let exclude = repo.join(".git/info/exclude");
+                fs::create_dir_all(exclude.parent().unwrap()).unwrap();
+                fs::write(&exclude, "/keep").unwrap();
+                assert!(!excluded(&repo, "CLAUDE.local.md").unwrap());
+                let mut prior = None;
+                let ignore = repo.join(".gitignore");
+                fs::write(&ignore, "!CLAUDE.local.md\n").unwrap();
+                for added in [true, false] {
+                    let mut blocked = report("Project rules");
+                    sync_project_claude(&repo, "Private.", &mut prior, &mut blocked).unwrap();
+                    assert!(
+                        blocked.blocked[0].contains(".gitignore rule un-ignores CLAUDE.local.md")
+                    );
+                    assert_eq!(
+                        blocked.blocked[0].contains(&exclude.display().to_string()),
+                        added
+                    );
+                    assert!(!repo.join("CLAUDE.local.md").exists());
+                    assert!(prior.is_none());
+                }
+                fs::remove_file(ignore).unwrap();
+                fs::write(&exclude, "/keep").unwrap();
+                let mut result = report("Project rules");
+                for _ in 0..2 {
+                    sync_project_claude(&repo, "Keep releases small.", &mut prior, &mut result)
+                        .unwrap();
+                    assert!(result.blocked.is_empty(), "{result:?}");
+                    assert!(fs::read_to_string(repo.join("CLAUDE.local.md"))
+                        .unwrap()
+                        .contains("Keep releases small."));
+                    assert_eq!(
+                        fs::read_to_string(&exclude).unwrap(),
+                        "/keep\n/CLAUDE.local.md\n"
+                    );
+                }
+                let status = command(&repo, &["status", "--porcelain"]).unwrap();
+                assert!(
+                    status.status.success() && status.stdout.is_empty(),
+                    "{status:?}"
+                );
+            },
+        );
+    }
 
     #[test]
     #[ignore = "creates persistent scratch repositories for a manual Codex run"]

@@ -206,7 +206,8 @@ static DEFAULTS: LazyLock<Vec<Location>> = LazyLock::new(|| {
             Section(Permission, &["autoRun", "allow_instructions"], Items),
             Section(Permission, &["autoRun", "block_instructions"], Items),
         ]),
-        json_file("opencode", ".config/opencode/opencode.jsonc", &[]),
+        versioned("opencode", ".config/opencode/opencode.jsonc", OPENCODE_V1,
+            "{\"$schema\":\"https://opencode.ai/config.json\"}\n"),
         json_file("opencode", ".config/opencode/opencode.json", &[]),
         versioned("musecode", ".config/muse/settings.json", &[Section(Mcp, &["mcp_servers"], Named)],
             "{\"schema_version\":1}\n"),
@@ -557,11 +558,13 @@ impl Location {
         );
         let bytes = bytes.unwrap_or(self.initial.as_bytes());
         let raw = document::read(self.format, bytes)?;
-        let sections = if self.tool == "opencode" {
-            opencode_sections(&raw)?
-        } else {
-            self.sections
-        };
+        // Both generations read V1. Use it only for our exact JSONC starter.
+        let sections =
+            if self.tool == "opencode" && (self.sections.is_empty() || !self.is_initial(bytes)) {
+                opencode_sections(&raw)?
+            } else {
+                self.sections
+            };
         let mut doc = Document {
             raw,
             sections,
@@ -2910,11 +2913,21 @@ pub fn equivalent(location: &Location, left: &Entry, right: &Entry) -> bool {
                 .is_some_and(|value| portable_mcp(location.tool, &right.value) == Some(value))
 }
 
+/// Never start a second OpenCode config, even if the JSON file is unreadable.
+pub fn can_create_settings(home: &Path, path: &Path) -> bool {
+    !path.ends_with("opencode.jsonc")
+        || home
+            .join(path.with_extension("json"))
+            .symlink_metadata()
+            .is_err_and(|error| error.kind() == ErrorKind::NotFound)
+}
+
 /// Only enrolled, native home paths can receive shared settings.
 pub fn enrolled(home: &Path, location: &Location, tools: &BTreeSet<&str>) -> bool {
     tools.contains(location.tool)
         && personal_target(location.tool).is_some_and(|target| {
-            home.join(target.folder()).is_dir() || home.join(&location.path).is_file()
+            home.join(&location.path).is_file()
+                || home.join(target.folder()).is_dir() && can_create_settings(home, &location.path)
         })
 }
 
@@ -2973,6 +2986,7 @@ mod tests {
             );
         }
         for unknown in [
+            b"{}".as_slice(),
             br#"{"$schema":"https://opencode.ai/config.json","model":"fixture"}"#.as_slice(),
             br#"{"$schema":"https://example.invalid/opencode-v3.json","permissions":[]}"#
                 .as_slice(),
@@ -2981,7 +2995,39 @@ mod tests {
         ] {
             assert!(opencode.document(Some(unknown)).is_err());
         }
-        assert!(opencode.document(None).is_err());
+
+        let claude = file(".claude.json");
+        let source = claude
+            .document(Some(
+                br#"{"mcpServers":{
+                    "local":{"command":"fixture","env":{"REWALK_TOKEN":"${REWALK_TOKEN}"}},
+                    "remote":{"type":"http","url":"https://example.invalid/${REWALK_TOKEN}"},
+                    "api":{"type":"http","url":"https://example.invalid/mcp"}
+                }}"#,
+            ))
+            .unwrap();
+        let doc = opencode.document(None).unwrap();
+        let local = mcp_entry(&source, claude.tool, "local");
+        let remote = mcp_entry(&source, claude.tool, "remote");
+        assert!(project(&claude, &opencode, remote, &doc).is_none());
+        let projected = project(&claude, &opencode, local, &doc).unwrap();
+        let (bytes, _) = opencode.edit_recorded(None, None, &projected).unwrap();
+        let doc = opencode.document(Some(&bytes)).unwrap();
+        let api = mcp_entry(&source, claude.tool, "api");
+        let projected = project(&claude, &opencode, api, &doc).unwrap();
+        let (bytes, _) = opencode
+            .edit_recorded(None, Some(&bytes), &projected)
+            .unwrap();
+        assert_eq!(
+            document::read(Format::Json, &bytes).unwrap(),
+            json!({"$schema":"https://opencode.ai/config.json","mcp":{
+                "local":{
+                    "type":"local", "command":["fixture"],
+                    "environment":{"REWALK_TOKEN":"{env:REWALK_TOKEN}"}
+                },
+                "api":{"type":"remote","url":"https://example.invalid/mcp"}
+            }})
+        );
 
         let codex = file(".codex/config.toml");
         let doc = codex.document(Some(b"[[hooks.SessionStart]]\nmatcher = 'startup'\n[[hooks.SessionStart.hooks]]\ntype = 'command'\ncommand = 'fixture-hook'\n")).unwrap();
