@@ -2108,14 +2108,31 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   hold: `wenlan team rules shared` says "Lock inactive. Teammates receive
   this as an ordinary rule. Fix the headings or close the open code
   block." in place of Locked, there and before the yes, and the owner or an
-  admin can still unlock it, from another computer too. The web
-  Rules page's Lock and Unlock come in a later change. The team's list
+  admin can still unlock it, from another computer too. On the web
+  Rules page a team's rules are one tile per heading, on the host and where
+  they are received: a heading is never joined to its neighbour there, so
+  each tile has its own text, Locked tag and actions. The team rule's tab
+  on the host, and a received rule's tab on the computer of the team's
+  owner or an admin, offer "Lock…" or "Unlock". Lock opens one question
+  that shows the rule's text, the line "A locked rule stays on for every
+  teammate and wins over their own rules." and two choices, For safety and
+  For permissions; Lock stays off until one is chosen, and a refusal shows
+  in the question in the person's language. Unlock asks nothing. Each says
+  what it did in the tab ("Locked “Never push to main” for safety.
+  Teammates get it at their next sync." or "Unlocked …"), with Undo, and
+  each, Undo too, sends the lock the page saw; after a refusal because the
+  rules or the lock changed, the page reads the team's rules again. A
+  locked tile carries "Locked · safety" or "Locked · permissions"; the
+  host's tab names who locked it, when and why, and offers no Remove until
+  it is unlocked. A lock that does not hold shows no Locked tag; its tab on
+  the host says the same "Lock inactive. …" sentence and still offers
+  Unlock. The team's list
   of locks that cannot be read is said so, and nothing is locked or unlocked
   until it can. Each refusal (not the owner or an admin, the rules changed
   since they were read, no rule or a repeated heading, a rule locked more
   than once, a team server too
-  old) says what to do next. Tests `UX-RULE-SHARE-8` in `team_rules.rs`
-  and `team_rule_offer_tool_tests.rs`, with
+  old) says what to do next. Tests `UX-RULE-SHARE-8` in `team_rules.rs`,
+  `RulesPageOwnerShape.test.tsx` and `team_rule_offer_tool_tests.rs`, with
   `team_rule_lock_by_the_owner_on_the_host` and
   `team_rule_lock_from_an_admins_daemon`.
   決定（2026-12-11，維護者）：只有擁有者或協管員能鎖定或解鎖，原因只能是安全或權限，只由本人操作（AI 工具不能鎖定或解鎖，沒有 MCP 工具）；鎖定與解鎖都有 Undo。英文字句待 Qi-Xuan 確認。

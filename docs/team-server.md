@@ -501,6 +501,9 @@ locked rule with why, who and when. Every lock and unlock request names the
 lock the person saw (`undo`: when it was set, or `""` for none) and is
 refused when the lock is no longer like that. A lock whose page no longer
 splits cleanly is listed by the host as inactive (`inactive`), not locked.
+On the web Rules page a team's rules show one tile per heading, and the team
+rule's tab offers Lock… (For safety or For permissions, over the rule's
+text) or Unlock, each with Undo.
 
 The locks are kept in `team-rule-locks.json` beside `team.json`, written
 whole in one step, never in the page, so a lock makes no new version and
