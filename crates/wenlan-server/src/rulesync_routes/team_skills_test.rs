@@ -291,13 +291,16 @@ fn saved_skill_replaces_unchanged_team_deliveries_without_review() {
         .unwrap();
     assert!(
         saved.blocked.len() == 1
-            && saved.message.contains(".claude/skills/ship: Your skill will replace the team's copy in this tool at the next sync."),
+            && saved.message.contains(&format!(
+                "{}: Your skill will replace the team's copy in this tool at the next sync.",
+                Path::new(".claude").join("skills").join("ship").display()
+            )),
         "{saved:?}"
     );
     for _ in 0..2 {
         let synced = fixture.sync_generated(&[]);
         assert_eq!(synced.blocked.len(), 1, "{synced:?}");
-        assert_eq!(synced.blocked[0], ".gemini/skills/ship: This folder already holds another copy of the skill, changed here. To use your saved skill in this tool, move or rename that folder, then run `wenlan rules review` again.");
+        assert_eq!(synced.blocked[0], format!("{}: This folder already holds another copy of the skill, changed here. To use your saved skill in this tool, move or rename that folder, then run `wenlan rules review` again.", Path::new(".gemini").join("skills").join("ship").display()));
         for folder in &folders {
             let text = fixture.text(&folder.join("SKILL.md").to_string_lossy());
             if folder.join("SKILL.md") == edited {
@@ -339,15 +342,102 @@ fn saved_skill_replaces_unchanged_team_deliveries_without_review() {
     assert!(said.contains("move or rename that folder"), "{said}");
 }
 
+/// A tool that keeps its own rule file and has no skill of the person's
+/// gets no plan for the person's own skill: nothing is applied there, the
+/// team's copy stays and the folder keeps its review line.
+#[test]
+fn team_skills_test_an_empty_replacement_plan_is_not_applied() {
+    let fixture = Fixture::new();
+    fixture.adopt_from_plan();
+    receive(&fixture, vec![skill("ship", SHIP)], Vec::new());
+    fixture.sync_generated(&[]);
+    let folders = placed(&fixture);
+    assert_eq!(folders.len(), 2);
+    let kept = folders
+        .iter()
+        .find(|folder| folder.starts_with(".agents"))
+        .unwrap();
+    let team_text = fixture.text(&kept.join("SKILL.md").to_string_lossy());
+    let mut manifest = fixture.setup.load().unwrap().unwrap();
+    manifest.master.overlays.remove("codexcli");
+    manifest
+        .master
+        .kept_own_rule_files
+        .insert("codexcli".into());
+    manifest.delivered.retain(
+        |_, record| !matches!(&record.kind, Kind::Rule { target, .. } if target == "codexcli"),
+    );
+    fixture.setup.save(&manifest).unwrap();
+
+    let own = skill("ship", "My release steps.\n").files.remove(0).text;
+    super::rulesync_registry::keep_for_test(
+        &fixture.setup,
+        "ship",
+        wenlan_types::rulesync_skill::SavedSkillScope::Shared,
+        BTreeMap::from([(PathBuf::from("SKILL.md"), own.as_bytes().to_vec())]),
+    )
+    .unwrap();
+    let synced = fixture.sync_generated(&[]);
+    assert_eq!(
+        fixture.text(&kept.join("SKILL.md").to_string_lossy()),
+        team_text,
+        "{synced:?}"
+    );
+    assert!(
+        synced.blocked_codes.iter().any(|notice| {
+            notice.code == super::Code::ReviewNeeded && notice.tools == ["Codex"]
+        }),
+        "{synced:?}"
+    );
+    assert!(placed(&fixture).contains(kept), "{synced:?}");
+
+    // Still unchanged and blocked that way, it goes once the team stops
+    // sending the skill.
+    receive(&fixture, Vec::new(), Vec::new());
+    let synced = fixture.sync_generated(&[]);
+    assert!(!fixture.setup.home.join(kept).exists(), "{synced:?}");
+}
+
+/// A placed team skill folder with one file deleted by hand was changed by
+/// the person: switching the team's Everywhere items off leaves the rest.
+#[test]
+fn team_skills_test_a_file_deleted_by_hand_keeps_the_rest_on_switch_off() {
+    let fixture = Fixture::new();
+    fixture.adopt_from_plan();
+    let mut ship = skill("ship", SHIP);
+    ship.files.push(TeamProjectSkillFile {
+        path: "notes.md".into(),
+        text: "Notes.\n".into(),
+    });
+    receive(&fixture, vec![ship], Vec::new());
+    fixture.sync_generated(&[]);
+    let folders = placed(&fixture);
+    assert_eq!(folders.len(), 2);
+    std::fs::remove_file(fixture.setup.home.join(&folders[0]).join("SKILL.md")).unwrap();
+    let settings = fixture.setup.team_settings();
+    wenlan_core::shared_space::set_everywhere(&settings, None, false).unwrap();
+    let synced = fixture.sync_generated(&[]);
+    assert!(
+        fixture
+            .setup
+            .home
+            .join(&folders[0])
+            .join("notes.md")
+            .is_file()
+            && !fixture.setup.home.join(&folders[1]).exists(),
+        "{synced:?}"
+    );
+}
+
 /// With the review list full, the person's own skill of a team skill's
 /// name cannot be queued for a tool: the team's copy stays there, and the
 /// sync says the list is full and what to run first, not that the person's
 /// own skill is used. The copy still goes once the team stops sending it or
-/// the person switches the team's Everywhere items off; one changed here
-/// stays as the person's.
+/// the person switches the team's Everywhere items off, or a second team
+/// sends a skill of that name; one changed here stays as the person's.
 #[test]
 fn team_skills_test_full_review_list_keeps_the_team_copy() {
-    for withdrawn in [true, false] {
+    for withdrawn in ["withdrawn", "off", "second team"] {
         let fixture = Fixture::new();
         fixture.adopt_from_plan();
         receive(&fixture, vec![skill("ship", SHIP)], Vec::new());
@@ -397,11 +487,21 @@ fn team_skills_test_full_review_list_keeps_the_team_copy() {
         let edited = folders[0].join("SKILL.md");
         let edited_text = format!("{team_text}My own step.\n");
         std::fs::write(fixture.setup.home.join(&edited), &edited_text).unwrap();
-        if withdrawn {
-            receive(&fixture, Vec::new(), Vec::new());
-        } else {
-            let settings = fixture.setup.team_settings();
-            wenlan_core::shared_space::set_everywhere(&settings, None, false).unwrap();
+        match withdrawn {
+            "withdrawn" => receive(&fixture, Vec::new(), Vec::new()),
+            "off" => {
+                let settings = fixture.setup.team_settings();
+                wenlan_core::shared_space::set_everywhere(&settings, None, false).unwrap();
+            }
+            // A second team sending the same name: neither is kept, as
+            // when the list is not full.
+            _ => receive_from(
+                &fixture,
+                "http://other.test:7879",
+                "team-2",
+                vec![skill("ship", SHIP)],
+                Vec::new(),
+            ),
         }
         let synced = fixture.sync_generated(&[]);
         assert!(placed(&fixture).is_empty(), "{withdrawn} {synced:?}");

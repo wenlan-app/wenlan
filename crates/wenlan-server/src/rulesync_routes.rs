@@ -3582,6 +3582,17 @@ impl SkillReviewDelivery {
         true
     }
 
+    /// Whether the plan writes or records anything under `folder`.
+    fn plans_under(&self, folder: &Path) -> bool {
+        self.delivery.as_ref().is_some_and(|delivery| {
+            delivery
+                .plan
+                .writes
+                .iter()
+                .any(|op| op.path.starts_with(folder))
+        })
+    }
+
     pub(crate) fn digest(&self) -> Result<String> {
         fingerprint(&self.delivery.as_ref().map(|delivery| {
             (
@@ -6440,7 +6451,14 @@ impl Setup {
                 renderers.1,
                 None,
             ) {
-                Ok(prepared) if unchanged && prepared.preview.blocked.is_empty() => {
+                // A plan that puts nothing in this folder (a tool that
+                // keeps its own rule file and has no skill of the person's
+                // is not planned for) is not applied.
+                Ok(prepared)
+                    if unchanged
+                        && prepared.preview.blocked.is_empty()
+                        && prepared.delivery.plans_under(&folder) =>
+                {
                     let token = prepared.preview.token.clone();
                     rulesync_registry::accept_skill_review(self, store, prepared, Some(&token))
                         .inspect_err(|error| {
@@ -6475,6 +6493,9 @@ impl Setup {
                     ..
                 }) => result.written.extend(delivery.written),
                 Some(_) => {}
+                // An unchanged copy its team no longer sends is not kept
+                // for the review: it goes as any withdrawn copy does.
+                None if unchanged && self.team_copy_withdrawn(manifest, &folder) => {}
                 None => {
                     blocked.insert(folder.clone());
                     block_path(
@@ -6946,7 +6967,10 @@ impl Setup {
                     use rulesync_registry::prepare_skill_review;
                     let mut store = rulesync_registry::SkillStore::open(&self.data)?;
                     if !prepare_skill_review(self, &mut store, &id, None, |_| Ok(()), render, None)
-                        .is_ok_and(|prepared| prepared.preview.blocked.is_empty())
+                        .is_ok_and(|prepared| {
+                            prepared.preview.blocked.is_empty()
+                                && prepared.delivery.plans_under(&folder)
+                        })
                     {
                         continue;
                     }

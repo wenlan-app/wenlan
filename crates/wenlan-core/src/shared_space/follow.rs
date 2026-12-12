@@ -61,14 +61,26 @@ pub(super) async fn follow_teams(db: &MemoryDB, settings_path: &Path, rules_only
                 continue;
             }
         };
-        if let Some(team) = &me.team {
-            if let Err(error) = remember_team(settings_path, &url, team) {
-                log::warn!("[shared_space] team {url}: name not kept: {error}");
+        if rules_only {
+            // The person may have left this team while the server was
+            // asked: then nothing is written back for it.
+            match super::keep_membership(settings_path, &url, &key, &me, true) {
+                Ok(true) => {}
+                Ok(false) => continue,
+                Err(error) => {
+                    log::warn!("[shared_space] team {url}: membership not kept: {error}")
+                }
             }
-        }
-        // Who they are on it, the owner or not, as the server says now.
-        if let Err(error) = super::remember_membership(settings_path, &url, &key, &me) {
-            log::warn!("[shared_space] team {url}: membership not kept: {error}");
+        } else {
+            if let Some(team) = &me.team {
+                if let Err(error) = remember_team(settings_path, &url, team) {
+                    log::warn!("[shared_space] team {url}: name not kept: {error}");
+                }
+            }
+            // Who they are on it, the owner or not, as the server says now.
+            if let Err(error) = super::remember_membership(settings_path, &url, &key, &me) {
+                log::warn!("[shared_space] team {url}: membership not kept: {error}");
+            }
         }
         // The team's Rules this member may read, kept for this computer.
         super::received_rules::refresh(settings_path, &url, &key, &me.member_id).await;
@@ -536,6 +548,11 @@ mod tests {
         super::super::forget_membership(&settings, URL).unwrap();
         assert!(super::super::memberships_at(&settings).unwrap().is_empty());
         assert_eq!(super::super::owned_team(&settings).unwrap(), None);
+
+        // The rules-only refresh's answer arriving after the person left
+        // puts nothing back.
+        assert!(!super::super::keep_membership(&settings, URL, "wlt_k", &owner, true).unwrap());
+        assert!(super::super::memberships_at(&settings).unwrap().is_empty());
     }
 
     #[test]

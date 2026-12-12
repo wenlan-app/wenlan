@@ -73,8 +73,9 @@ impl Setup {
             .map(|(path, record)| (path.clone(), record.clone()))
             .collect();
         // A copy pull-back left in place because the review list is full
-        // stays only while its team still sends that skill here: `waiting`
-        // holds those folders, `withdrawn` the ones no longer sent.
+        // stays only while its team, and no other, still sends that skill
+        // here: `waiting` holds those folders, `withdrawn` the ones no
+        // longer sent or sent by two teams.
         let mut waiting: BTreeSet<&PathBuf> = BTreeSet::new();
         let mut withdrawn: BTreeSet<&PathBuf> = BTreeSet::new();
         for (folder, record) in &ours {
@@ -92,10 +93,12 @@ impl Setup {
             {
                 continue;
             }
-            if received
+            let named = |skill: &&ReceivedSkill| skill.skill.name.eq_ignore_ascii_case(name);
+            let sent = received
                 .iter()
-                .any(|skill| skill.team == *team && skill.skill.name.eq_ignore_ascii_case(name))
-            {
+                .filter(named)
+                .any(|skill| skill.team == *team);
+            if sent && received.iter().filter(named).count() == 1 {
                 waiting.insert(folder);
             } else {
                 withdrawn.insert(folder);
@@ -294,8 +297,14 @@ impl Setup {
                     .collect::<Result<Vec<_>>>()?;
                 let removing: BTreeSet<PathBuf> = paths.iter().cloned().collect();
                 let mut unchanged = true;
+                // A file deleted by hand is a change by the person while
+                // another file is still there: the rest is theirs.
+                let no_file_left = !planned
+                    .iter()
+                    .any(|(_, current, _)| matches!(current, Snapshot::File { .. }));
                 for (path, current, delivered) in &planned {
                     if *current == Snapshot::Absent {
+                        unchanged &= no_file_left;
                         continue;
                     }
                     unchanged &= if current.is_directory() {
@@ -373,6 +382,22 @@ impl Setup {
             }
         }
         Ok(())
+    }
+
+    /// Whether the team that placed the skill at `folder` no longer sends
+    /// it here (withdrawn, or the team's Everywhere items switched off).
+    /// False when the received list cannot be read.
+    pub(super) fn team_copy_withdrawn(&self, manifest: &Manifest, folder: &Path) -> bool {
+        let Some(Kind::TeamSkill { team, name }) =
+            manifest.delivered.get(folder).map(|record| &record.kind)
+        else {
+            return false;
+        };
+        wenlan_core::shared_space::everywhere_skills(&self.team_settings()).is_ok_and(|received| {
+            !received
+                .iter()
+                .any(|skill| skill.team == *team && skill.skill.name.eq_ignore_ascii_case(name))
+        })
     }
 
     /// The names of `wanted` the person has a skill of their own by: one

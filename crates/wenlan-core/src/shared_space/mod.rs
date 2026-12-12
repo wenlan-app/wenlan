@@ -327,6 +327,20 @@ pub fn remember_membership(
     key: &str,
     me: &wenlan_types::team::TeamMe,
 ) -> Result<(), WenlanError> {
+    keep_membership(path, url, key, me, false).map(|_| ())
+}
+
+/// As [`remember_membership`]. With `only_current`, nothing is written
+/// unless this computer is still on the team at `url` with `key`, checked
+/// under the settings lock: an answer that arrives after the person left
+/// does not put the team back. Says whether the membership was kept.
+pub(crate) fn keep_membership(
+    path: &Path,
+    url: &str,
+    key: &str,
+    me: &wenlan_types::team::TeamMe,
+    only_current: bool,
+) -> Result<bool, WenlanError> {
     let grants: BTreeMap<_, _> = me
         .spaces
         .iter()
@@ -341,8 +355,16 @@ pub fn remember_membership(
         library_spaces: me.library_spaces.clone(),
     };
     change_settings(path, |store| {
+        if only_current
+            && store
+                .memberships
+                .get(url)
+                .is_none_or(|before| before.key != key)
+        {
+            return (false, Ok(false));
+        }
         let mut changed = false;
-        let mut received = Ok(());
+        let mut received = Ok(true);
         if store
             .memberships
             .get(url)
