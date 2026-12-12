@@ -24,15 +24,16 @@ fn write_copy(f: &Fixture, dir: &str, name: &str, text: &str) {
     f.write(&path, text);
 }
 
-fn save(f: &Fixture, agent: &str, body: &str) {
+/// An AI tool's `save_skill`; the answer when it adds nothing.
+fn save(f: &Fixture, agent: &str, name: &str, body: &str) -> Option<SaveSkillResult> {
     let request = SaveSkillRequest {
-        name: MUSE.into(),
+        name: name.into(),
         description: "Hand work to a helper.".into(),
         body: body.into(),
         files: Vec::new(),
         scope: SavedSkillScope::Shared,
     };
-    skills::propose_for_test(&f.setup, agent, &request).unwrap();
+    skills::send_for_test(&f.setup, agent, &request).unwrap()
 }
 
 /// The maintainer's real shapes: `eli5` in Claude Code, in the shared
@@ -70,7 +71,7 @@ fn real_shapes() -> Fixture {
     .into_iter()
     .enumerate()
     {
-        save(&f, agent, &format!("Hand job {n} to a helper.\n"));
+        save(&f, agent, MUSE, &format!("Hand job {n} to a helper.\n"));
     }
     let eli5 = |line: &str| ELI5.replace("{}", line);
     write_copy(&f, ".claude/skills", "eli5", &eli5("simply"));
@@ -189,7 +190,7 @@ fn ux_skill_53_a_preview_does_not_wait_for_the_rules_lock() {
 #[test]
 fn ux_skill_53_a_folded_tool_copy_stays_when_a_newer_save_replaces_the_card() {
     let f = real_shapes();
-    save(&f, "kimi", "Hand job 99 to a helper.\n");
+    save(&f, "kimi", MUSE, "Hand job 99 to a helper.\n");
     let muse = pending(&f)
         .into_iter()
         .find(|card| card.name == MUSE)
@@ -454,4 +455,62 @@ fn ux_skill_53_older_copies_with_their_own_modes_still_ask() {
     skills::send_tool_edits(&f.setup, fixture_skill_renderer).unwrap();
     assert!(fs::read_to_string(&codex).unwrap().contains("older way"));
     assert!(pending(&f).iter().any(|card| card.twin.is_some()));
+}
+
+#[test]
+fn ux_skill_50_the_same_skill_under_a_second_name_waits_as_one_card() {
+    let f = Fixture::new();
+    assert!(save(&f, "codex", MUSE, "Hand the work to a helper.\n").is_none());
+    let message = |answer: Option<SaveSkillResult>| match answer {
+        Some(SaveSkillResult::Saved {
+            delivery: Some(report),
+            ..
+        }) => report.message,
+        other => panic!("{other:?}"),
+    };
+    let twin = save(
+        &f,
+        "claude-code",
+        "muse-again",
+        "Hand the work to a helper.\n\n",
+    );
+    assert_eq!(
+        message(twin),
+        "The same skill is already waiting for the person as `muse-delegate`; nothing new was added."
+    );
+    let cards = pending(&f);
+    assert_eq!(cards.len(), 1, "{cards:#?}");
+    assert_eq!(cards[0].name, MUSE);
+
+    // The same text with a file beside it is a different skill: its own card.
+    let with_file = SaveSkillRequest {
+        name: "muse-plus".into(),
+        description: "Hand work to a helper.".into(),
+        body: "Hand the work to a helper.\n".into(),
+        files: vec![wenlan_types::rulesync_skill::SavedSkillFile {
+            path: "notes.md".into(),
+            text: "Which helper to pick.\n".into(),
+        }],
+        scope: SavedSkillScope::Shared,
+    };
+    assert!(skills::send_for_test(&f.setup, "codex", &with_file)
+        .unwrap()
+        .is_none());
+    assert_eq!(pending(&f).len(), 2);
+
+    // A skill the person already holds is named the same way.
+    let held = SaveSkillRequest {
+        name: "eli5".into(),
+        description: "Explain it simply".into(),
+        body: "Explain it like I am five.\n".into(),
+        files: Vec::new(),
+        scope: SavedSkillScope::Shared,
+    };
+    let files = wenlan_core::rulesync_skill::uploaded_files(&held).unwrap();
+    skills::keep_for_test(&f.setup, "eli5", SavedSkillScope::Shared, files).unwrap();
+    assert!(
+        message(save(&f, "codex", "simple", "Explain it like I am five.\n"))
+            .starts_with("You already have this skill as `eli5`")
+    );
+    assert_eq!(pending(&f).len(), 2);
 }
