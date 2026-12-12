@@ -454,13 +454,13 @@ pub fn assert_wave_4_knowledge_catalog_contract() {
     // the team owner's shared skills read, share and stop add three more;
     // a teammate's skill offer, taking one back and the owner's decision
     // add three more. Sharing a skill across tools adds three Global
-    // routes, and Undo of a Bring in adds one more.
-    assert_eq!(rows.len(), 229);
+    // routes, and Undo of a Bring in adds one more; locking and unlocking a team rule add two.
+    assert_eq!(rows.len(), 231);
     assert_eq!(
         rows.iter()
             .filter(|row| row.scope_binding == ScopeBinding::Global)
             .count(),
-        106
+        108
     );
     assert_eq!(
         rows.iter()
@@ -504,7 +504,7 @@ pub fn assert_global_executed_keys(executed: impl IntoIterator<Item = (Method, &
     let executed = executed.into_iter().collect::<Vec<_>>();
     let unique = executed.iter().copied().collect::<BTreeSet<_>>();
 
-    assert_eq!(expected.len(), 106, "Global route catalog count drifted");
+    assert_eq!(expected.len(), 108, "Global route catalog count drifted");
     assert_eq!(
         unique.len(),
         executed.len(),

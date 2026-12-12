@@ -102,8 +102,8 @@ pub use received_rules::{
     set_everywhere, EverywhereSwitch, ReceivedSkill, EVERYWHERE_OFF,
 };
 pub use team_offer::{
-    decide_governed, decides_elsewhere, governed_proposals, offer_team_rules, withdraw_team_offer,
-    OFFER_ON_THE_HOST,
+    decide_governed, decides_elsewhere, governed_proposals, lock_elsewhere, lock_place,
+    offer_team_rules, withdraw_team_offer, LockChange, LockPlace, OFFER_ON_THE_HOST,
 };
 pub use team_skill_offer::{offer_team_skill, team_skill_offer_team, withdraw_team_skill_offer};
 

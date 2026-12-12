@@ -47,6 +47,7 @@ fn rules(markdown: &str, revision: char, offers: Vec<TeamRulesOwnOffer>) -> Team
             markdown: markdown.into(),
             revision: revision.to_string().repeat(64),
             approved_at: None,
+            locked: Vec::new(),
         }],
         offers,
         skill_scopes: Vec::new(),

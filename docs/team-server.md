@@ -52,6 +52,8 @@ It serves only:
 | `POST /team/v1/library/skills/offers/{id}/withdraw` | a member takes back their own skill offer still waiting |
 | `GET /team/v1/library/rules/review` | the owner or an admin only (403 for anyone else): the changes waiting on the Rules pages they can read |
 | `POST /team/v1/library/rules/review/{id}/decision` | the owner or an admin accepts a waiting change, or sets it aside (`{"accept": true}`), recorded as theirs |
+| `POST /team/v1/library/rules/locks` | the owner or an admin locks one `##` rule group on a Rules page they can read, for `safety` or `permissions`, recorded as theirs |
+| `POST /team/v1/library/rules/unlock` | the owner or an admin who can read the page takes a lock off, whoever set it |
 | `PUT /team/v1/spaces/{space}/versions/{page}/{sha}.wlv` | refused for members once the team library is on; Rules proposals for a hosted Space still go through (the older way; team-library members offer changes with the route above) |
 | `/mcp`, `/mcp/{space}` | MCP for AI tools, pinned to that Space |
 | `/app`, `/auth/…`, `/team/v1/account/…` | with sign-in on (see *Sign in with Google or GitHub*): the team's pages in a browser, signing in, a member's own AI tools |
@@ -65,8 +67,9 @@ still go through. Team-library members offer Rules changes through
 `/team/v1/library/rules/offers` instead, and skill changes through
 `/team/v1/library/skills/offers`. A member key may change nothing in
 the team library except sending those offers and taking one back, and, for
-the owner or an admin, deciding a rule offer; every other team-library change
-needs a person's signed-in browser session, and an AI tool's own key reaches no
+the owner or an admin, deciding a rule offer and locking or unlocking a rule;
+every other team-library change needs a person's signed-in browser session, and
+an AI tool's own key reaches no
 team-library route.
 The daemon's own routes (settings, other Spaces, memories, shutdown) are never
 served on the team listener.
@@ -219,6 +222,10 @@ To go back anyway: stop the server, put `team.json.v1.bak` in place of
 `team.json`, and start the older version. Everything since that copy is
 lost: members added after it, linked Google and GitHub accounts, email
 invites and AI tool keys. Pages are not affected.
+
+An older server also ignores `team-rule-locks.json` beside `team.json`: it
+sends every team rule unlocked, and nothing can be locked or unlocked there.
+The file stays, and the locks are back when the newer Wenlan runs again.
 
 ### If the owner loses access
 
@@ -465,6 +472,40 @@ also takes only the owner or an admin with Write on that Space; Write alone
 no longer decides there. A team server on an older Wenlan ignores the
 `admin` flag (an admin there is an ordinary member) and has no review
 routes, so the admin's computer says the server is too old.
+
+**Locked rules.** The owner or an admin can lock one `##` rule group on a
+team Rules page, for one of two reasons: `safety` or `permissions` (for
+example "Never push to main"). They do it as the person from their own
+Wenlan (`POST /api/team/rules/locks` with the page, the heading, the reason
+and the approved version they read; `POST /api/team/rules/unlock` to take it
+off); an admin's or a remote owner's Wenlan sends it with their member key
+to the team server, which checks again that they are the owner or an admin
+and can read that page. Wenlan takes a lock or an unlock only from the
+person, and there is no MCP tool for it. As with deciding offers, the team
+server cannot tell the person from a program that holds their member key,
+so an AI tool that can read that key on an admin's computer could call the
+team server directly; every lock names who locked it, and the owner can
+unlock it and take admin back. Only a heading on the page's approved version can be locked
+(the text before the first heading cannot), at most one line of 200
+characters and not one that looks like a key; a page that changed since it
+was read is refused. Skills cannot be locked.
+
+The locks are kept in `team-rule-locks.json` beside `team.json`, written
+whole in one step, never in the page, so a lock makes no new version and
+leaves waiting offers as they are. Each page goes to members with its locks:
+the heading, the reason, who locked it and when; a lock or an unlock reaches
+them at their next round. A member who cannot read a page gets neither the
+page nor its locks. A locks file that cannot be read is refused rather than
+read as no locks: nothing can be locked, unlocked or accepted, and members
+get no new Rules until the owner puts it right.
+
+While a rule is locked, its text can still change (an accepted offer, the
+owner sharing it again), and the lock stays on the new text. A change that
+takes the rule off the page, or renames its heading, is refused until it is
+unlocked: "This change takes out the locked rule "Never push to main".
+Unlock it first, then accept." Wenlan never unlocks a rule by itself.
+Teammates on an older Wenlan get a locked rule as an ordinary team rule
+until they update.
 
 Where the received Rules go on a teammate's computer:
 

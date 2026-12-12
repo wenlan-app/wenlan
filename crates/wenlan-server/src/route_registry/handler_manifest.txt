@@ -395,6 +395,8 @@ main|put|/api/team/rules/everywhere|wenlan_server::team_routes::rules::everywher
 main|get|/api/team/rules/shared|wenlan_server::team_routes::rules::shared
 main|post|/api/team/rules/share|wenlan_server::team_routes::rules::share
 main|post|/api/team/rules/unshare|wenlan_server::team_routes::rules::unshare
+main|post|/api/team/rules/locks|wenlan_server::team_routes::rules::lock
+main|post|/api/team/rules/unlock|wenlan_server::team_routes::rules::unlock
 main|get|/api/team/skills/shared|wenlan_server::team_routes::skills::shared
 main|post|/api/team/skills/share|wenlan_server::team_routes::skills::share
 main|post|/api/team/skills/unshare|wenlan_server::team_routes::skills::unshare

@@ -2949,10 +2949,10 @@ async fn ux_rule_share_7_an_admins_daemon_decides_as_the_person() {
     assert_eq!(status, StatusCode::NOT_FOUND, "{answer}");
 }
 
-/// The member key's library writes: the offer paths and a decision, by
-/// POST, and no other path or key.
+/// The member key's library writes: the offer paths, a decision, a lock
+/// and an unlock, by POST, and no other path or key.
 #[test]
-fn only_the_offer_and_decision_paths_open_to_a_member_key() {
+fn only_the_offer_decision_and_lock_paths_open_to_a_member_key() {
     use team::CredentialKind::{BrowserSession, LegacyKey, ToolKey};
     let offers = "/team/v1/library/rules/offers";
     let withdraw = "/team/v1/library/rules/offers/abc/withdraw";
@@ -2996,7 +2996,9 @@ fn only_the_offer_and_decision_paths_open_to_a_member_key() {
         );
     }
     let decision = "/team/v1/library/rules/review/abc/decision";
-    for path in [offers, withdraw, decision] {
+    let lock = "/team/v1/library/rules/locks";
+    let unlock = "/team/v1/library/rules/unlock";
+    for path in [offers, withdraw, decision, lock, unlock] {
         assert!(
             member_key_may_write(LegacyKey, &Method::POST, path),
             "{path}"
@@ -3006,6 +3008,13 @@ fn only_the_offer_and_decision_paths_open_to_a_member_key() {
         (ToolKey, Method::POST, offers),
         (ToolKey, Method::POST, withdraw),
         (ToolKey, Method::POST, decision),
+        (ToolKey, Method::POST, lock),
+        (ToolKey, Method::POST, unlock),
+        (LegacyKey, Method::PUT, lock),
+        (LegacyKey, Method::DELETE, unlock),
+        (LegacyKey, Method::POST, "/team/v1/library/rules/locks/abc"),
+        (LegacyKey, Method::POST, "/team/v1/library/rules/unlock/abc"),
+        (LegacyKey, Method::POST, "/team/v1/library/rules/lock"),
         (BrowserSession, Method::POST, offers),
         (BrowserSession, Method::POST, decision),
         (LegacyKey, Method::PUT, offers),
@@ -3201,3 +3210,6 @@ async fn ux_rule_share_7_an_admin_decides_offers_on_the_team_server() {
 
 #[path = "team_skills_share_test.rs"]
 mod skills_share;
+
+#[path = "team_rule_locks_test.rs"]
+mod locks;

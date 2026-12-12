@@ -997,8 +997,18 @@ async fn team_rules_routes_refuse_an_ai_tool() {
             "/api/team/rules/proposals/abc/decision",
             r#"{"accept":true}"#,
         ),
+        (
+            "POST",
+            "/api/team/rules/locks",
+            r#"{"space":"everyone","heading":"Rule","reason":"safety","head":"abc"}"#,
+        ),
+        (
+            "POST",
+            "/api/team/rules/unlock",
+            r#"{"space":"everyone","heading":"Rule"}"#,
+        ),
     ] {
-        for identity in ["session", "agent", "unproven"] {
+        for identity in ["session", "agent", "unproven", "ai-tool"] {
             let mut request = HttpRequest::builder()
                 .method(method)
                 .uri(path)
@@ -1012,6 +1022,9 @@ async fn team_rules_routes_refuse_an_ai_tool() {
                     .header(CALLER_HEADER, PERSON_CALLER_VALUE)
                     .header(PERSON_KEY_HEADER, test_key())
                     .header(wenlan_types::SESSION_HEADER, "codex:fixture"),
+                "ai-tool" => {
+                    request.header(CALLER_HEADER, wenlan_types::requests::MCP_CALLER_VALUE)
+                }
                 // Says it is the person without the person's key.
                 _ => request.header(CALLER_HEADER, PERSON_CALLER_VALUE),
             };
@@ -1035,11 +1048,13 @@ async fn team_rules_routes_refuse_an_ai_tool() {
                 "only the person using the daemon on this computer can share skills with the team"
             } else if path.ends_with("/everywhere") {
                 "only the person using the daemon on this computer can switch a team's Everywhere rules"
+            } else if path.ends_with("/locks") || path.ends_with("/unlock") {
+                wenlan_types::team::team_lock::ONLY_THE_PERSON
             } else {
                 "only the person using the daemon on this computer can review the team's Rules"
             };
             assert_eq!(refusal(&answer), expected, "{path} {identity}: {answer}");
-            if path.contains("share") {
+            if path.contains("share") || path.contains("lock") {
                 // The share screens key their own wording on the code.
                 assert_eq!(answer["code"], "only_person", "{path}: {answer}");
             }
