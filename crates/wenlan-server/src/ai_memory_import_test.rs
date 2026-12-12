@@ -128,7 +128,11 @@ fn keep(db: &MemoryDB) -> Keep<'_> {
 }
 
 impl PointWriter for Keep<'_> {
-    fn write(&self, request: StoreMemoryRequest) -> crate::things_intake::Written<'_> {
+    fn write(
+        &self,
+        request: StoreMemoryRequest,
+        _is_open_question: bool,
+    ) -> crate::things_intake::Written<'_> {
         Box::pin(async move {
             self.2.lock().unwrap().push(request.clone());
             let n = self.1.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
@@ -755,12 +759,16 @@ struct Parts<'a>(Keep<'a>);
 struct DeduplicatingKeep<'a>(Keep<'a>);
 
 impl PointWriter for DeduplicatingKeep<'_> {
-    fn write(&self, request: StoreMemoryRequest) -> crate::things_intake::Written<'_> {
+    fn write(
+        &self,
+        request: StoreMemoryRequest,
+        _is_open_question: bool,
+    ) -> crate::things_intake::Written<'_> {
         Box::pin(async move {
             if !self.0 .2.lock().unwrap().is_empty() {
                 return Err("Duplicate: a memory with this content already exists".into());
             }
-            self.0.write(request).await
+            self.0.write(request, _is_open_question).await
         })
     }
 }
@@ -797,7 +805,11 @@ async fn same_pass_duplicate_from_another_tool_is_attributed_to_point() {
 }
 
 impl PointWriter for Parts<'_> {
-    fn write(&self, mut request: StoreMemoryRequest) -> crate::things_intake::Written<'_> {
+    fn write(
+        &self,
+        mut request: StoreMemoryRequest,
+        _is_open_question: bool,
+    ) -> crate::things_intake::Written<'_> {
         Box::pin(async move {
             if request.content.contains("tiny") {
                 return Err("Quality gate rejected: Only 4 meaningful words".into());
@@ -806,7 +818,7 @@ impl PointWriter for Parts<'_> {
                 return Err("Duplicate: a memory with this content already exists".into());
             }
             request.content = request.content.chars().take(30).collect();
-            self.0.write(request).await
+            self.0.write(request, _is_open_question).await
         })
     }
 }
@@ -2369,7 +2381,11 @@ struct Stopping<'a> {
 }
 
 impl PointWriter for Stopping<'_> {
-    fn write(&self, request: StoreMemoryRequest) -> crate::things_intake::Written<'_> {
+    fn write(
+        &self,
+        request: StoreMemoryRequest,
+        _is_open_question: bool,
+    ) -> crate::things_intake::Written<'_> {
         Box::pin(async move {
             let n = self.keep.1.load(std::sync::atomic::Ordering::SeqCst);
             if self.fail_at == Some(n) {
@@ -2378,7 +2394,7 @@ impl PointWriter for Stopping<'_> {
             if self.turn_off_at == Some(n) {
                 self.keep.0.undo_ai_memory_import().await.unwrap();
             }
-            self.keep.write(request).await
+            self.keep.write(request, _is_open_question).await
         })
     }
 }

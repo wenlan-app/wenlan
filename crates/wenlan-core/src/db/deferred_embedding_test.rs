@@ -86,3 +86,29 @@ async fn a_row_embedded_later_gets_the_vector_the_write_path_gives() {
         );
     }
 }
+
+#[tokio::test]
+async fn shared_question_marker_survives_same_id_replacement_on_every_chunk() {
+    let (db, _dir) = test_db().await;
+    let text = "Which route should the survey team take along the river bend? ".repeat(500);
+    let mut file = crate::store::format::memory::MemoryFile::new("shared-question", text.clone());
+    file.other.insert("is_open_question".into(), true.into());
+    db.apply_shared_memory(&file).await.unwrap();
+
+    let assert_marked = |rows: Vec<super::export_reads::ExportMemoryRow>| {
+        let chunks: Vec<_> = rows
+            .iter()
+            .filter(|row| row.source_id == "shared-question")
+            .collect();
+        assert!(chunks.len() > 1, "expected multiple chunks");
+        assert!(chunks.iter().all(|row| row.is_open_question));
+    };
+    assert_marked(db.export_memory_rows().await.unwrap());
+
+    let mut replacement = doc("shared-question", None, None);
+    replacement.content = format!("Updated question. {text}");
+    db.upsert_documents_without_embeddings(vec![replacement])
+        .await
+        .unwrap();
+    assert_marked(db.export_memory_rows().await.unwrap());
+}

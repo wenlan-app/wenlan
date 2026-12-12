@@ -347,6 +347,13 @@ async fn an_export_of_the_rebuild_is_the_same_export() {
     )
     .await;
     memory("clipboard_1", 0, "", ", 'clipboard', 'copied'".to_string()).await;
+    memory(
+        "mem_question",
+        0,
+        ", is_open_question",
+        ", 'memory', 'Which route should we take?', 1".to_string(),
+    )
+    .await;
     for (chunk, text) in [(0, "Hello?"), (1, "Hi there.")] {
         memory(
             "import_chatgpt_conv1",
@@ -566,6 +573,25 @@ async fn an_export_of_the_rebuild_is_the_same_export() {
     let held = rows.iter().find(|row| row.source_id == "mem_cap").unwrap();
     assert_eq!(held.held_reason.as_deref(), Some("contradicted"));
     assert_eq!(held.held_at, Some(100));
+    let question = rows
+        .iter()
+        .find(|row| row.source_id == "mem_question")
+        .unwrap();
+    assert!(
+        question.is_open_question,
+        "export and rebuild retain the marker"
+    );
+    sql(
+        &fresh,
+        "UPDATE memories SET is_open_question = 0 WHERE source_id = ?1",
+        "mem_question",
+    )
+    .await;
+    let written = std::collections::HashSet::from(["mem_question".to_string()]);
+    let diff = super::compare::compare_memories(&db, &fresh, &written)
+        .await
+        .unwrap();
+    assert_eq!(diff.columns.get("is_open_question").unwrap().rows, 1);
 
     // The rebuild never writes into a database that has pages or memories.
     let refused = rebuild(&first, &db).await;

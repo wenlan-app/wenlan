@@ -51,6 +51,7 @@ const COLUMNS: &[&str] = &[
     "summary",
     "held_reason",
     "held_at",
+    "is_open_question",
 ];
 
 /// What the rebuild wrote.
@@ -178,6 +179,7 @@ struct Decisions {
     session: Option<String>,
     entity: Option<String>,
     recap: bool,
+    is_open_question: bool,
     /// A revision still waiting for the person's yes.
     pending: bool,
     fields: Option<String>,
@@ -278,6 +280,11 @@ fn memory_row(mut file: MemoryFile, problems: &mut Vec<String>) -> Vec<libsql::V
         session: file.session,
         entity: file.entity,
         recap: file.recap,
+        is_open_question: file
+            .other
+            .shift_remove("is_open_question")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false),
         pending: file
             .other
             .shift_remove("pending")
@@ -335,6 +342,7 @@ fn original_rows(mut file: OriginalFile, problems: &mut Vec<String>) -> Vec<Vec<
         session: text_key(other, "session"),
         entity: text_key(other, "entity"),
         recap: flag(other, "recap"),
+        is_open_question: flag(other, "is_open_question"),
         pending: flag(other, "pending"),
         fields: other
             .shift_remove("fields")
@@ -445,6 +453,7 @@ fn row_of(
         text(&d.summary(chunk)),
         text(&d.held_reason),
         int(d.held_at),
+        flag(d.is_open_question),
     ]
 }
 

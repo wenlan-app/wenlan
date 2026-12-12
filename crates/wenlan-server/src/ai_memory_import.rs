@@ -644,7 +644,7 @@ async fn store(
     writer: &dyn PointWriter,
     request: StoreMemoryRequest,
 ) -> Result<Decided, String> {
-    let id = match writer.write(request).await {
+    let id = match writer.write(request, false).await {
         Ok(id) => id,
         Err(error) if error.contains(REFUSED) => {
             tracing::info!("[ai-memory] a memory was refused: {error}");

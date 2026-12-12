@@ -470,6 +470,23 @@ pub async fn handle_store_memory(
     crate::space_header::SpaceHeader(header_space): crate::space_header::SpaceHeader,
     Json(req): Json<StoreMemoryRequest>,
 ) -> Result<Json<StoreMemoryResponse>, ServerError> {
+    handle_store_memory_with_marker(
+        State(state),
+        headers,
+        crate::space_header::SpaceHeader(header_space),
+        Json(req),
+        false,
+    )
+    .await
+}
+
+pub(crate) async fn handle_store_memory_with_marker(
+    State(state): State<Arc<RwLock<ServerState>>>,
+    headers: HeaderMap,
+    crate::space_header::SpaceHeader(header_space): crate::space_header::SpaceHeader,
+    Json(req): Json<StoreMemoryRequest>,
+    is_open_question: bool,
+) -> Result<Json<StoreMemoryResponse>, ServerError> {
     let telemetry = { state.read().await.telemetry.clone() };
     let mut slow = crate::slow_save::SlowSaveLog::start("saving a memory");
     let result = handle_store_memory_inner(
@@ -477,6 +494,7 @@ pub async fn handle_store_memory(
         headers,
         crate::space_header::SpaceHeader(header_space),
         Json(req),
+        is_open_question,
     )
     .await;
     slow.finish(&result);
@@ -493,6 +511,7 @@ async fn handle_store_memory_inner(
     headers: HeaderMap,
     crate::space_header::SpaceHeader(header_space): crate::space_header::SpaceHeader,
     Json(req): Json<StoreMemoryRequest>,
+    is_open_question: bool,
 ) -> Result<Json<StoreMemoryResponse>, ServerError> {
     let db = {
         let state = state.read().await;
@@ -783,6 +802,12 @@ async fn handle_store_memory_inner(
     }
 
     let final_domain = resolved_write_space.space_name.clone();
+    let mut metadata = HashMap::new();
+    if is_open_question {
+        // This key is set only by the daemon's nightly intake writer, never
+        // read from a wire request, and the core consumes it before chunking.
+        metadata.insert("_wenlan_is_open_question".into(), "true".into());
+    }
     let doc = RawDocument {
         source: "memory".to_string(),
         source_id: source_id.clone(),
@@ -791,7 +816,7 @@ async fn handle_store_memory_inner(
         content: req.content.clone(),
         url: None,
         last_modified: chrono::Utc::now().timestamp(),
-        metadata: HashMap::new(),
+        metadata,
         memory_type: Some(memory_type_str.clone()),
         space: final_domain.clone(),
         source_agent: persisted_source_agent,
