@@ -46,3 +46,18 @@ bash    scripts/negative-controls/dev-runtime-stage-controls.sh
 bash    scripts/negative-controls/dev-runtime-lock-race-controls.sh
 python3 scripts/negative-controls/windows-probes-negative-controls.py
 ```
+
+## Scratch runs
+
+For a helper or agent job (Codex included), linked from the root `AGENTS.md`.
+
+- The helper AI tool runs in its own session under its native login. Never copy its
+  login files into a temporary home for that session.
+- Every Wenlan process the job starts for testing (daemon, CLI, MCP) is scratch: first
+  unset the tool-folder variables as `scripts/product-check.sh` does, then start the
+  daemon with `scripts/real-data-daemon.sh` on a real-data copy or a fresh setup laid
+  out as `product-check.sh --fresh` builds it, source the `scratch.env` it writes, and
+  start `wenlan-mcp --origin-url "$WENLAN_HOST"`. These never write the maintainer's
+  real home or data folders.
+- The helper's own Wenlan tools stay on the real library, so it uses them only for what
+  the brief asks (such as saving a handoff), never to test a change.

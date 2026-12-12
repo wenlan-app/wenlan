@@ -19,7 +19,7 @@ vi.mock("../../../web/runtime", () => ({ isWebBuild: () => web.on }));
 
 const file = ".cursor/commands/release.md";
 const other = ".codex/prompts/check.md";
-const ruleFile = ".cursor/AGENTS.md";
+const ruleFile = ".cursor/rules/wenlan.mdc";
 const cursor = { id: "cursor", name: "Cursor" };
 const codex = { id: "codex", name: "Codex" };
 const raw = "Daemon-only text from /home/scratch/settings";
@@ -991,7 +991,7 @@ it("UX-SKILL-24: shows a new scope card while Rules stays open without Sync", as
     return review.data ? <RulesSetupReviews review={review.data} /> : null;
   }
   vi.useFakeTimers();
-  const rule = ".cursor/AGENTS.md";
+  const rule = ".cursor/rules/wenlan.mdc";
   const card = {
     ...scope, files: [rule],
     diff: diff(rule, "Before", "Edited in Cursor"),

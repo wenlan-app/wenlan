@@ -149,6 +149,8 @@ pub(crate) fn register(router: TrackedRouter<SharedState>) -> TrackedRouter<Shar
             "/api/team/rules/offer/{id}/withdraw",
             post(rules::withdraw_offer),
         )
+        .route("/api/team/rules/locks", post(rules::lock))
+        .route("/api/team/rules/unlock", post(rules::unlock))
         .route("/api/team/rules/proposals", post(rules::proposals))
         .route("/api/team/rules/propose", post(rules::propose))
         .route(
@@ -2929,11 +2931,12 @@ const ROUTE_TABLE: &[(RouteClass, [bool; 3])] = &[
 
 /// The library writes a member's own key may make: offering a change to
 /// the team's Rules or to a skill the owner shares, taking back their own
-/// offer, and, for the owner or an admin, deciding an offered rule change
-/// (the handler asks the permission rules, and their own computer checked the
-/// person before it sent the key). An offer changes nothing until the owner
-/// or an admin accepts it. Tool keys never reach the library
-/// ([`ROUTE_TABLE`]); every other library write needs a person session.
+/// offer, and, for the owner or an admin, deciding an offered rule change or
+/// locking and unlocking a rule (the handler asks the permission rules, and
+/// their own computer checked the person before it sent the key). An offer
+/// changes nothing until the owner or an admin accepts it. Tool keys never
+/// reach the library ([`ROUTE_TABLE`]); every other library write needs a
+/// person session.
 fn member_key_may_write(kind: team::CredentialKind, method: &Method, path: &str) -> bool {
     const OFFERS: [&str; 2] = [
         "/team/v1/library/rules/offers",
@@ -2948,6 +2951,10 @@ fn member_key_may_write(kind: team::CredentialKind, method: &Method, path: &str)
             .and_then(|rest| rest.strip_suffix(suffix))
             .is_some_and(|id| !id.is_empty() && !id.contains('/'))
     };
+    // Locking and unlocking: the handler asks the permission rules too.
+    if path == "/team/v1/library/rules/locks" || path == "/team/v1/library/rules/unlock" {
+        return true;
+    }
     OFFERS
         .iter()
         .any(|offers| path == *offers || one_id(path.strip_prefix(offers), "/withdraw"))

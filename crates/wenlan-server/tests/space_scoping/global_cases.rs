@@ -385,6 +385,8 @@ pub async fn global_routes_enforce_scope_contracts() {
         (Method::Get, "/api/team/rules/received"),
         (Method::Post, "/api/team/rules/share"),
         (Method::Post, "/api/team/rules/unshare"),
+        (Method::Post, "/api/team/rules/locks"),
+        (Method::Post, "/api/team/rules/unlock"),
         (Method::Get, "/api/team/skills/shared"),
         (Method::Post, "/api/team/skills/share"),
         (Method::Post, "/api/team/skills/unshare"),
@@ -430,6 +432,14 @@ pub async fn global_routes_enforce_scope_contracts() {
             }
             "/api/team/skills/share" | "/api/team/skills/unshare" => {
                 Some(serde_json::json!({"name":"fixture","space":"everyone"}))
+            }
+            // On a computer on no team: refused as the person's own
+            // request is checked, never a 500.
+            "/api/team/rules/locks" => Some(serde_json::json!({
+                "space":"everyone","heading":"fixture","reason":"safety","head":"fixture"
+            })),
+            "/api/team/rules/unlock" => {
+                Some(serde_json::json!({"space":"everyone","heading":"fixture"}))
             }
             "/api/team/rules/propose" => {
                 Some(serde_json::json!({"space":"fixture","markdown":"- fixture"}))

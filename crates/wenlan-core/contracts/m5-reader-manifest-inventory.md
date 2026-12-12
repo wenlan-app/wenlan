@@ -743,6 +743,8 @@ load-bearing: the shape gate holds even when this one is bypassed.
 | `GET` | `/api/team/rules/shared` | main | yes | automatic | `none` | `rulesync_team::host_shared_rules` | approved text of the team host's own Rules pages, team-wide and per Space, and for each of the person's own rules a page has with other text, that text and the change sharing it again makes |
 | `POST` | `/api/team/rules/share` | main | no | not_applicable | `none` | — | receipt for sharing one group of the person's rules onto the team host's Rules |
 | `POST` | `/api/team/rules/unshare` | main | no | not_applicable | `none` | — | receipt for taking a shared group back off the team host's Rules |
+| `POST` | `/api/team/rules/locks` | main | no | not_applicable | `none` | — | receipt for locking one rule group on a team Rules page: its heading, the reason and whether it is locked; no page text |
+| `POST` | `/api/team/rules/unlock` | main | no | not_applicable | `none` | — | receipt for taking the lock off one rule group on a team Rules page: its heading and whether it is locked; no page text |
 | `GET` | `/api/team/skills/shared` | main | no | not_applicable | `none` | — | names, places and versions of the skills the team host's owner shares, and teammates' offered skill files waiting for a decision; no page text |
 | `POST` | `/api/team/skills/share` | main | no | not_applicable | `none` | — | receipt for sharing one of the person's skills with the team the host keeps |
 | `POST` | `/api/team/skills/unshare` | main | no | not_applicable | `none` | — | receipt for stopping sharing one skill with the team the host keeps |
