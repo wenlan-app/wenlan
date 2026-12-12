@@ -271,6 +271,7 @@ describe("wiki link editing", () => {
     expect(path()).toHaveTextContent("notes.md");
     anchor.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, button: 0 }));
     view.focus();
+    view.dispatch({ effects: setEditorReferenceContext({ citations: [citation], sourcesLoading: false }) });
     view.dispatch({ selection: { anchor: source.indexOf("[1]") } });
     expect(path()).toHaveTextContent("notes.md");
     anchor.dispatchEvent(new MouseEvent("pointerup", { bubbles: true, button: 0 }));
@@ -278,6 +279,17 @@ describe("wiki link editing", () => {
     expect(onReferenceActivate).toHaveBeenCalledOnce();
     expect(path()).toBeNull();
     expect(view.state.doc.toString()).toBe(source);
+  });
+
+  it("does not follow a reference retargeted during a press", () => {
+    const { view, onActivate } = make("See [[Target]]");
+    const anchor = view.contentDOM.querySelector<HTMLAnchorElement>("a[data-wiki-page-id]")!;
+    anchor.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, button: 0 }));
+    view.dispatch({ effects: setResolvedWikiLinkTargets(new Map([["target", "other"]])) });
+    anchor.dispatchEvent(new MouseEvent("pointerup", { bubbles: true, button: 0 }));
+    anchor.click();
+    expect(onActivate).not.toHaveBeenCalled();
+    expect(view.contentDOM.querySelector("a[data-wiki-page-id]")).toHaveAttribute("data-wiki-page-id", "other");
   });
 
   it("preserves a drag selection and removes document pointer listeners when the editor is destroyed", () => {
