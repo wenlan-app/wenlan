@@ -44,7 +44,9 @@ pub(crate) fn rules_review_failure(
         ReviewError::NotConfigured | ReviewError::Failed(WenlanError::NotFound(_)) => {
             StatusCode::NOT_FOUND
         }
-        ReviewError::Failed(WenlanError::Conflict(_)) => StatusCode::CONFLICT,
+        ReviewError::Failed(WenlanError::Conflict(_)) | ReviewError::LockedRuleRemoved(_) => {
+            StatusCode::CONFLICT
+        }
         ReviewError::Failed(WenlanError::Validation(_)) => StatusCode::UNPROCESSABLE_ENTITY,
         _ => return MemberResponse::status(StatusCode::SERVICE_UNAVAILABLE),
     };

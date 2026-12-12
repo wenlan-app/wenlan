@@ -1055,6 +1055,102 @@ pub struct TeamMemberRulesScope {
     /// When this version was approved.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub approved_at: Option<String>,
+    /// The rule groups on this page the team's owner or an admin locked,
+    /// each by its `##` heading. Left out when none; a computer on an older
+    /// Wenlan ignores it and keeps them as ordinary team rules.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub locked: Vec<TeamRuleLock>,
+}
+
+/// Why a team rule is locked: a lock is only for a safety or a permission
+/// rule, and the person who locks it says which.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TeamLockReason {
+    Safety,
+    Permissions,
+}
+
+impl TeamLockReason {
+    /// The word for it, as on the wire.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Safety => "safety",
+            Self::Permissions => "permissions",
+        }
+    }
+}
+
+/// One locked rule group on a team Rules page, as members receive it with
+/// the page ([`TeamMemberRulesScope::locked`]): which group, why, who
+/// locked it and when.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TeamRuleLock {
+    /// The group's `##` heading, exactly as on the approved page.
+    pub heading: String,
+    pub reason: TeamLockReason,
+    /// The name of the owner or admin who locked it, when the team still
+    /// lists them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<String>,
+    /// When it was locked (RFC 3339).
+    pub at: String,
+}
+
+/// Body of `POST /api/team/rules/locks` on the team host or on an admin's
+/// (or a remote owner's) computer, and of the team server's
+/// `POST /team/v1/library/rules/locks`: lock one rule group on a team
+/// Rules page, for safety or for permissions. Only the approved text can
+/// be locked: `head` is the approved version the person read.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TeamRuleLockRequest {
+    /// The team's name or address, on a computer that decides for more
+    /// than one team. Never sent to a team server.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub team: Option<String>,
+    /// `everyone` for the team-wide page, else the team Space's name.
+    pub space: String,
+    /// The group's `##` heading.
+    pub heading: String,
+    pub reason: TeamLockReason,
+    /// The page's approved version the person read.
+    pub head: String,
+}
+
+/// Body of `POST /api/team/rules/unlock` (and the team server's
+/// `POST /team/v1/library/rules/unlock`): take the lock off one rule group.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TeamRuleUnlockRequest {
+    /// As in [`TeamRuleLockRequest::team`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub team: Option<String>,
+    pub space: String,
+    pub heading: String,
+}
+
+/// What a lock or an unlock did.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TeamRuleLockAnswer {
+    /// `everyone`, or the team Space's name.
+    pub space: String,
+    pub heading: String,
+    /// Whether the group is locked now.
+    pub locked: bool,
+    /// Why it is locked, while it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<TeamLockReason>,
+    /// It already was as asked: nothing changed.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unchanged: bool,
+    /// One plain sentence to tell the person, when there is one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+    /// The team's name, on a computer that locks for a team hosted
+    /// elsewhere. Left out on the host.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub team: Option<String>,
 }
 
 /// One skill the team's owner shared with the team: only text files
@@ -1531,6 +1627,70 @@ pub mod team_review {
             LOOKS_LIKE_KEY,
             NOT_ACCEPTABLE,
             PAGE_UNREADABLE,
+            LOCKED_RULE_REMOVED,
+            super::team_lock::LOCKS_UNREADABLE,
+        ]
+        .contains(&reason)
+    }
+
+    /// An accept that would take a locked rule off the page.
+    pub const LOCKED_RULE_REMOVED: &str = super::team_lock::LOCKED_RULE_REMOVED;
+}
+
+/// The plain refusals and notes of locking or unlocking a team rule. They
+/// name no team, rule or text, so an admin's own Wenlan passes on only
+/// these words and an AI tool may be told them as they are; anything else a
+/// team server says is logged and replaced by one of them.
+pub mod team_lock {
+    /// To an AI tool, or any caller on this computer but the person.
+    pub const ONLY_THE_PERSON: &str = "Only the person can lock or unlock a team rule. They run: wenlan team rules lock --rule \"HEADING\" --for safety";
+    /// To a member who is neither the team's owner nor an admin.
+    pub const NOT_GOVERNOR: &str = "Only the team's owner or an admin can lock or unlock a team rule. To change it, offer a change: wenlan team rules offer --space NAME FILE";
+    /// To an AI tool's own key on the team server.
+    pub const TOOL_KEY: &str = "An AI tool's own key cannot lock or unlock a team rule. The person does it from their own computer.";
+    /// To a browser session older than a few minutes.
+    pub const SIGN_IN_AGAIN: &str =
+        "To lock or unlock a team rule, sign in again on this page, then choose again.";
+    /// The text before the first heading, or no heading at all.
+    pub const NO_HEADING: &str = "Only a rule under a ## heading can be locked. Give it a heading in the team's rules first.";
+    /// A heading longer than one line of 200 characters.
+    pub const HEADING_TOO_LONG: &str =
+        "A rule's heading is one line of at most 200 characters, so nothing was locked.";
+    pub const LOOKS_LIKE_KEY: &str =
+        "That heading looks like a password or key, so it cannot be locked.";
+    /// The page has no approved version, or no page by that name is kept.
+    pub const NO_RULES_THERE: &str = "The team has no approved rules there to lock. See the team's rules with: wenlan team rules received (on the computer that hosts the team: wenlan team rules shared)";
+    /// The approved page has no group under that heading.
+    pub const NOT_ON_PAGE: &str = "The team's approved rules there have no rule under that heading, so nothing was locked. See the team's rules with: wenlan team rules received (on the computer that hosts the team: wenlan team rules shared)";
+    pub const REPEATED: &str = "That heading appears more than once in the team's rules there, so Wenlan cannot tell which rule to lock. Give each its own heading first.";
+    /// The approved page moved on since the person read it.
+    pub const STALE: &str = "The team's rules changed since you read them, so nothing was locked. See them again with: wenlan team rules received (on the computer that hosts the team: wenlan team rules shared)";
+    /// The team server's list of locks is damaged or cannot be read.
+    pub const LOCKS_UNREADABLE: &str = "The team server cannot read its list of locked rules, so nothing changed. The team's owner checks the computer that hosts the team, then tries again.";
+    /// An accept (or a take-back) that would take a locked group off the
+    /// page, as a team server says it to an admin's own Wenlan.
+    pub const LOCKED_RULE_REMOVED: &str =
+        "This change takes out a locked rule. Unlock it first, then accept.";
+    /// Told once with each new lock.
+    pub const OLDER_MEMBERS: &str =
+        "Teammates on an older Wenlan get it as an ordinary team rule until they update.";
+    /// A team server from before rules could be locked.
+    pub const TEAM_SERVER_TOO_OLD: &str = "The team server is too old to lock rules, so nothing changed. The team's owner updates Wenlan on the computer that hosts the team, then tries again.";
+
+    /// Whether `reason` is exactly one of the team server's refusals above.
+    pub fn is_known(reason: &str) -> bool {
+        [
+            NOT_GOVERNOR,
+            TOOL_KEY,
+            SIGN_IN_AGAIN,
+            NO_HEADING,
+            HEADING_TOO_LONG,
+            LOOKS_LIKE_KEY,
+            NO_RULES_THERE,
+            NOT_ON_PAGE,
+            REPEATED,
+            STALE,
+            LOCKS_UNREADABLE,
         ]
         .contains(&reason)
     }
@@ -1589,6 +1749,7 @@ pub mod team_choice {
             TEAM_SERVER_TOO_OLD_TO_DECIDE,
             REVIEW_UNREACHABLE,
             REVIEW_KEY_REVOKED,
+            super::team_lock::TEAM_SERVER_TOO_OLD,
         ]
         .contains(&reason)
     }
