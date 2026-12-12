@@ -831,24 +831,6 @@ pub(crate) fn accept_skill_review(
         )));
     }
     let name = approved.proposal.name;
-    // A plan that writes nothing where a team's copy of this name sits would
-    // let the next sync take that copy out with nothing in its place.
-    if let SavedSkillScope::Tool { tool } = approved.scope {
-        let folder = rulesync_personal::PERSONAL_TARGETS
-            .iter()
-            .find(|target| target.tool == tool)
-            .map(|target| Path::new(target.skills.destination).join(&name));
-        if let Some(folder) = folder {
-            if !approved.delivery.plans_under(&folder)
-                && setup.holds_team_copy(&folder).map_err(failed_store)?
-            {
-                return Err(conflict(anyhow::anyhow!(
-                    "Your skill {name} would put nothing in {}, where the team's skill of that name is, so nothing was changed. The team's copy stays there.",
-                    tool.display_name()
-                )));
-            }
-        }
-    }
     // Freeze the previous source across a partial apply, process exit, or
     // skill store save error. Keep the original draft for a fresh review.
     let mut checkpoint = SkillStore::open(&setup.data).map_err(failed_store)?;
@@ -1445,6 +1427,7 @@ impl SkillState<Vec<u8>> {
     fn queue_new_tool_deliveries(
         &mut self,
         enrolled: &BTreeSet<SavedSkillTool>,
+        no_delivery: &BTreeSet<PathBuf>,
         blocked: &mut BTreeMap<PathBuf, (Code, String)>,
         deliveries: &mut BTreeMap<PathBuf, String>,
         unqueued: &mut BTreeSet<PathBuf>,
@@ -1462,6 +1445,9 @@ impl SkillState<Vec<u8>> {
                     .find(|target| target.tool == tool)
                     .context("unknown personal skill tool")?;
                 let folder = Path::new(target.skills.destination).join(name);
+                if no_delivery.contains(&folder) {
+                    continue;
+                }
                 if self.waiting() >= MAX_AGENT_PROPOSALS * 2 {
                     unqueued.insert(folder);
                     continue;
@@ -2723,16 +2709,6 @@ pub(crate) fn keep_for_test(
     Ok(())
 }
 
-/// Takes a queued delivery back off the review list: nothing is asked for
-/// a tool the skill would put nothing in.
-pub(crate) fn drop_proposal(data: &Path, id: &str) -> Result<()> {
-    let mut store = SkillStore::open(data)?;
-    if store.state.proposals.remove(id).is_some() {
-        store.save()?;
-    }
-    Ok(())
-}
-
 /// Put a tool folder on the person's skip list, for tests.
 #[cfg(test)]
 pub(crate) fn ignore_for_test(setup: &Setup, folder: &Path) -> Result<()> {
@@ -3357,6 +3333,7 @@ pub(crate) fn collect_tool_proposals(
         managed,
         unmanaged,
         enrolled,
+        &BTreeSet::new(),
         Some(&BTreeMap::new()),
     )
 }
@@ -3368,6 +3345,8 @@ pub(crate) fn collect_tool_proposals_beside(
     managed: &BTreeMap<PathBuf, ManagedSkill>,
     unmanaged: &BTreeSet<PathBuf>,
     enrolled: &BTreeSet<SavedSkillTool>,
+    // Tool folders no saved skill's delivery is asked for.
+    no_delivery: &BTreeSet<PathBuf>,
     held: Option<&BTreeMap<String, SkillFiles>>,
 ) -> Result<ToolProposals> {
     // What the registry holds, by name. `None` when it could not be read:
@@ -3656,6 +3635,7 @@ pub(crate) fn collect_tool_proposals_beside(
     let mut unqueued = BTreeSet::new();
     store.state.queue_new_tool_deliveries(
         enrolled,
+        no_delivery,
         &mut blocked,
         &mut deliveries,
         &mut unqueued,
@@ -4003,6 +3983,7 @@ mod tests {
                 &home,
                 &data,
                 &BTreeMap::new(),
+                &BTreeSet::new(),
                 &BTreeSet::new(),
                 &BTreeSet::new(),
                 held,

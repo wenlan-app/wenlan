@@ -154,40 +154,37 @@ fn team_skills_reach_each_tool_own_names_win_and_go_when_unshared_or_off() {
     );
     let synced = fixture.sync_generated(&[]);
     assert!(synced.blocked.is_empty(), "{synced:?}");
-    // In each tool's own skills folder, as the team shared it.
+    // In each tool's own skills folder, as the team shared it. Their own
+    // skill of the same name wins in the tool it is in, and the team's
+    // goes to the other tool.
     let folders = placed(&fixture);
     assert_eq!(
         folders,
         [
-            PathBuf::from(".agents/skills/ship"),
+            PathBuf::from(".agents/skills/review"),
+            ".agents/skills/ship".into(),
+            ".claude/skills/notes".into(),
             ".claude/skills/ship".into()
         ],
         "{synced:?}"
     );
-    for folder in &folders {
+    for folder in folders.iter().filter(|folder| folder.ends_with("ship")) {
         assert!(fixture
             .text(&folder.join("SKILL.md").to_string_lossy())
             .ends_with(SHIP));
     }
-    // Their own skill of the same name wins, and is never written over.
+    // Never written over.
     assert_eq!(fixture.text(".claude/skills/review/SKILL.md"), own_review);
     assert_eq!(fixture.text(".codex/skills/notes/SKILL.md"), own_notes);
     for tool in [".claude/skills", ".agents/skills"] {
-        assert!(!home.join(tool).join("notes").exists(), "{tool}");
         // One project's skill goes to that project, not here.
         assert!(!home.join(tool).join("draft").exists(), "{tool}");
     }
     let manifest = fixture.setup.load().unwrap().unwrap();
-    assert_eq!(
-        manifest.team_skills_held,
-        BTreeMap::from([
-            ("notes".to_string(), Held::YoursUsed),
-            ("review".to_string(), Held::YoursUsed)
-        ])
-    );
+    assert!(manifest.team_skills_held.is_empty());
     assert!(synced
         .message
-        .contains("You have your own skill named review"));
+        .contains("You have your own skill named review in Claude Code, so the team's skill of that name is not used there. The team's skill stays in Codex."));
     // A second pass writes nothing.
     let again = fixture.sync_generated(&[]);
     assert!(
@@ -219,7 +216,7 @@ fn team_skills_reach_each_tool_own_names_win_and_go_when_unshared_or_off() {
     assert_eq!(fixture.text(".claude/skills/review/SKILL.md"), own_review);
     wenlan_core::shared_space::set_everywhere(&settings, None, true).unwrap();
     fixture.sync_generated(&[]);
-    assert_eq!(placed(&fixture).len(), 2);
+    assert_eq!(placed(&fixture).len(), 4);
 
     // The owner stops sharing it: gone. One the person changed stays theirs.
     shapes::put(
@@ -238,7 +235,7 @@ fn team_skills_reach_each_tool_own_names_win_and_go_when_unshared_or_off() {
     assert!(fixture
         .text(".agents/skills/ship/SKILL.md")
         .contains("Kept."));
-    assert!(placed(&fixture).is_empty());
+    assert_eq!(placed(&fixture), [PathBuf::from(".agents/skills/review")]);
     assert!(synced.message.contains("left it as yours"), "{synced:?}");
 
     // Shared again, then Restore: what Wenlan placed goes, and the
@@ -260,7 +257,8 @@ fn team_skills_reach_each_tool_own_names_win_and_go_when_unshared_or_off() {
 }
 
 /// The person's own skill of a team skill's name replaces each unchanged
-/// copy Wenlan placed, with no review; a copy the person edited stays.
+/// copy Wenlan placed, with no review; a copy the person edited stays, with
+/// no card, and the sync says how to use their own skill there.
 #[test]
 fn saved_skill_replaces_unchanged_team_deliveries_without_review() {
     let fixture = Fixture::new();
@@ -292,7 +290,7 @@ fn saved_skill_replaces_unchanged_team_deliveries_without_review() {
         })
         .unwrap();
     assert!(
-        saved.blocked.len() == 1
+        saved.blocked.is_empty()
             && saved.message.contains(&format!(
                 "{}: Your skill will replace the team's copy in this tool at the next sync.",
                 Path::new(".claude").join("skills").join("ship").display()
@@ -301,8 +299,7 @@ fn saved_skill_replaces_unchanged_team_deliveries_without_review() {
     );
     for _ in 0..2 {
         let synced = fixture.sync_generated(&[]);
-        assert_eq!(synced.blocked.len(), 1, "{synced:?}");
-        assert_eq!(synced.blocked[0], format!("{}: This folder already holds another copy of the skill, changed here. To use your saved skill in this tool, move or rename that folder, then run `wenlan rules review` again.", Path::new(".gemini").join("skills").join("ship").display()));
+        assert_eq!(synced.blocked, ["The team's skill ship in Gemini CLI was changed there, so Wenlan left it as it is and your own skill of that name is not in that tool. To use yours there, move or rename that skill's folder, then sync again."], "{synced:?}");
         for folder in &folders {
             let text = fixture.text(&folder.join("SKILL.md").to_string_lossy());
             if folder.join("SKILL.md") == edited {
@@ -311,45 +308,89 @@ fn saved_skill_replaces_unchanged_team_deliveries_without_review() {
                 assert_eq!(text, own);
             }
         }
+        // Nothing is asked for the edited copy: no answer could place the
+        // person's own skill over it.
+        let queue = super::review_list::local_queue(&fixture.setup).unwrap();
+        assert!(queue.items.is_empty(), "{:?}", queue.items);
     }
-    // The edited copy's card offers only answers it takes, and accepting it
-    // names the cause and the step that lets the person's own skill in.
-    let queue = super::review_list::local_queue(&fixture.setup).unwrap();
-    let item = queue
-        .items
-        .iter()
-        .find(|item| {
-            matches!(&item.content, wenlan_types::rulesync::RulesReviewContent::SkillProposal { proposal } if proposal.name == "ship")
-        })
-        .expect("a card for the edited copy");
-    assert_eq!(
-        item.answers,
-        vec![
-            wenlan_types::rulesync::PullbackAction::ToolOnly,
-            wenlan_types::rulesync::PullbackAction::Dismiss
-        ]
-    );
-    let refused = crate::rulesync_registry::review_and_settle(
-        &fixture.setup,
-        wenlan_types::rulesync_skill::SkillReviewRequest {
-            id: item.id.clone(),
-            action: wenlan_types::rulesync_skill::SkillReviewAction::Preview,
-            scope: None,
-            token: None,
-        },
-        |_| Ok(()),
-        super::tests::fixture_skill_renderer,
-    );
-    let said = format!("{refused:?}");
-    assert!(said.contains("move or rename that folder"), "{said}");
 }
 
-/// A tool that keeps its own rule file and has no skill of the person's
-/// gets no plan for the person's own skill: nothing is applied or asked
-/// there, the team's copy stays and is not said to be gone, and an accept
-/// of such a plan is refused.
+/// The person's own skill saved for one tool replaces the team's copy in
+/// that tool only: the others keep the team's copy, which follows the
+/// team's next version, and the sync names the tools as they are.
 #[test]
-fn team_skills_test_an_empty_replacement_plan_is_not_applied() {
+fn team_skills_test_own_skill_for_one_tool_leaves_the_team_copy_in_the_others() {
+    let fixture = Fixture::new();
+    std::fs::create_dir(fixture.setup.home.join(".gemini")).unwrap();
+    fixture.adopt_from_plan();
+    receive(&fixture, vec![skill("ship", SHIP)], Vec::new());
+    fixture.sync_generated(&[]);
+    let folders = placed(&fixture);
+    assert_eq!(folders.len(), 3);
+
+    let own = skill("ship", "My release steps.\n").files.remove(0).text;
+    super::rulesync_registry::keep_for_test(
+        &fixture.setup,
+        "ship",
+        wenlan_types::rulesync_skill::SavedSkillScope::Tool {
+            tool: wenlan_types::rulesync_skill::SavedSkillTool::ClaudeCode,
+        },
+        BTreeMap::from([(PathBuf::from("SKILL.md"), own.as_bytes().to_vec())]),
+    )
+    .unwrap();
+    let said = "\nYou have your own skill named ship in Claude Code, so the team's skill of that name is not used there. The team's skill stays in Codex and Gemini CLI.";
+    let synced = fixture.sync_generated(&[]);
+    assert!(synced.blocked.is_empty(), "{synced:?}");
+    assert!(synced.message.contains(said), "{synced:?}");
+    let again = fixture.sync_generated(&[]);
+    assert!(
+        again.written.is_empty() && !again.message.contains("your own skill"),
+        "{again:?}"
+    );
+    let manifest = fixture.setup.load().unwrap().unwrap();
+    assert!(manifest.team_skills_held.is_empty());
+
+    // The team's next version reaches the tools that keep its copy.
+    receive(
+        &fixture,
+        vec![skill("ship", "Tag, then ship.\n")],
+        Vec::new(),
+    );
+    let synced = fixture.sync_generated(&[]);
+    for folder in &folders {
+        let text = fixture.text(&folder.join("SKILL.md").to_string_lossy());
+        if folder.starts_with(".claude") {
+            assert_eq!(text, own, "{synced:?}");
+        } else {
+            assert!(text.ends_with("Tag, then ship.\n"), "{folder:?} {synced:?}");
+        }
+    }
+    // Each tool's count includes the team's skill it holds.
+    let status = fixture.setup.status().unwrap();
+    for tool in ["claude-code", "codex", "gemini-cli"] {
+        let row = status.tools.iter().find(|row| row.tool.id == tool).unwrap();
+        assert_eq!(row.counts.skills, 1, "{tool}");
+    }
+}
+
+/// Makes `tool` one that keeps its own rule file and holds no skill of the
+/// person's: none of their saved skills is delivered to it.
+fn keeps_its_own_rule_file(fixture: &Fixture, tool: &str) {
+    let mut manifest = fixture.setup.load().unwrap().unwrap();
+    manifest.master.overlays.remove(tool);
+    manifest.master.kept_own_rule_files.insert(tool.into());
+    manifest
+        .delivered
+        .retain(|_, record| !matches!(&record.kind, Kind::Rule { target, .. } if target == tool));
+    fixture.setup.save(&manifest).unwrap();
+}
+
+/// A tool the person's own skill is not delivered to (it keeps its own rule
+/// file) is asked nothing: the team's copy stays there and follows the
+/// team's next version, nothing is held back, and it goes once the team
+/// stops sending it.
+#[test]
+fn team_skills_test_a_tool_the_own_skill_does_not_reach_keeps_the_team_copy() {
     let fixture = Fixture::new();
     fixture.adopt_from_plan();
     receive(&fixture, vec![skill("ship", SHIP)], Vec::new());
@@ -360,17 +401,7 @@ fn team_skills_test_an_empty_replacement_plan_is_not_applied() {
         .iter()
         .find(|folder| folder.starts_with(".agents"))
         .unwrap();
-    let team_text = fixture.text(&kept.join("SKILL.md").to_string_lossy());
-    let mut manifest = fixture.setup.load().unwrap().unwrap();
-    manifest.master.overlays.remove("codexcli");
-    manifest
-        .master
-        .kept_own_rule_files
-        .insert("codexcli".into());
-    manifest.delivered.retain(
-        |_, record| !matches!(&record.kind, Kind::Rule { target, .. } if target == "codexcli"),
-    );
-    fixture.setup.save(&manifest).unwrap();
+    keeps_its_own_rule_file(&fixture, "codexcli");
 
     let own = skill("ship", "My release steps.\n").files.remove(0).text;
     super::rulesync_registry::keep_for_test(
@@ -381,59 +412,73 @@ fn team_skills_test_an_empty_replacement_plan_is_not_applied() {
     )
     .unwrap();
     let synced = fixture.sync_generated(&[]);
-    assert_eq!(
-        fixture.text(&kept.join("SKILL.md").to_string_lossy()),
-        team_text,
-        "{synced:?}"
-    );
     assert!(synced.blocked.is_empty(), "{synced:?}");
     assert!(
-        !synced.message.contains("your own skill named ship"),
+        synced.message.contains("\nYou have your own skill named ship in Claude Code, so the team's skill of that name is not used there. The team's skill stays in Codex."),
         "{synced:?}"
     );
-    assert!(placed(&fixture).contains(kept), "{synced:?}");
-    let manifest = fixture.setup.load().unwrap().unwrap();
-    assert!(manifest.team_skills_held.is_empty());
+    assert_eq!(fixture.text(".claude/skills/ship/SKILL.md"), own);
     let queue = super::review_list::local_queue(&fixture.setup).unwrap();
     assert!(queue.items.is_empty(), "{:?}", queue.items);
 
-    // The same delivery, queued and accepted by hand, is refused.
-    let queued = super::rulesync_registry::collect_tool_proposals_beside(
-        &fixture.setup.home,
-        &fixture.setup.data,
-        &BTreeMap::new(),
-        &std::collections::BTreeSet::from([kept.clone()]),
-        &std::collections::BTreeSet::from([wenlan_types::rulesync_skill::SavedSkillTool::Codex]),
-        Some(&BTreeMap::new()),
-    )
-    .unwrap();
-    let mut store = super::rulesync_registry::SkillStore::open(&fixture.setup.data).unwrap();
-    let prepared = super::rulesync_registry::prepare_skill_review(
-        &fixture.setup,
-        &mut store,
-        &queued.deliveries[kept],
-        None,
-        |_| Ok(()),
-        super::tests::fixture_skill_renderer,
-        None,
-    )
-    .unwrap();
-    let token = prepared.preview.token.clone();
-    let refused = super::rulesync_registry::accept_skill_review(
-        &fixture.setup,
-        store,
-        prepared,
-        Some(&token),
+    receive(
+        &fixture,
+        vec![skill("ship", "Tag, then ship.\n")],
+        Vec::new(),
     );
-    let said = format!("{refused:?}");
-    assert!(said.contains("would put nothing in Codex"), "{said}");
-    fixture.sync_generated(&[]);
+    let synced = fixture.sync_generated(&[]);
+    assert!(synced.blocked.is_empty(), "{synced:?}");
+    assert!(
+        fixture
+            .text(&kept.join("SKILL.md").to_string_lossy())
+            .ends_with("Tag, then ship.\n"),
+        "{synced:?}"
+    );
+    assert_eq!(fixture.text(".claude/skills/ship/SKILL.md"), own);
 
-    // Still unchanged and blocked that way, it goes once the team stops
-    // sending the skill.
     receive(&fixture, Vec::new(), Vec::new());
     let synced = fixture.sync_generated(&[]);
     assert!(!fixture.setup.home.join(kept).exists(), "{synced:?}");
+}
+
+/// A tool the person's own skill is not delivered to takes no place on the
+/// review list: with one place left, the own skill still replaces the
+/// team's copy in the tool it is delivered to.
+#[test]
+fn team_skills_test_a_tool_the_own_skill_does_not_reach_takes_no_review_place() {
+    use wenlan_types::rulesync_skill::{SavedSkillScope, SavedSkillTool};
+    let fixture = Fixture::new();
+    fixture.adopt_from_plan();
+    receive(&fixture, vec![skill("ship", SHIP)], Vec::new());
+    fixture.sync_generated(&[]);
+    assert_eq!(placed(&fixture).len(), 2);
+    let team_text = fixture.text(".claude/skills/ship/SKILL.md");
+    keeps_its_own_rule_file(&fixture, "claudecode");
+
+    let own = |name: &str| skill(name, "My own steps.\n").files.remove(0).text;
+    let codex = SavedSkillScope::Tool {
+        tool: SavedSkillTool::Codex,
+    };
+    let waiting = (0..79).map(|index| (format!("a{index:02}"), codex));
+    for (name, scope) in waiting.chain([("ship".to_string(), SavedSkillScope::Shared)]) {
+        super::rulesync_registry::keep_for_test(
+            &fixture.setup,
+            &name,
+            scope,
+            BTreeMap::from([(PathBuf::from("SKILL.md"), own(&name).into_bytes())]),
+        )
+        .unwrap();
+    }
+    let synced = fixture.sync_generated(&[]);
+    assert_eq!(fixture.text(".agents/skills/ship/SKILL.md"), own("ship"));
+    assert_eq!(fixture.text(".claude/skills/ship/SKILL.md"), team_text);
+    assert!(
+        !synced
+            .blocked
+            .iter()
+            .any(|line| line.contains("list is full")),
+        "{synced:?}"
+    );
 }
 
 /// A placed team skill folder with one file deleted by hand was changed by
@@ -521,6 +566,16 @@ fn team_skills_test_full_review_list_keeps_the_team_copy() {
                 manifest.team_skills_held
             );
         }
+
+        // While it waits, the team's copy follows the team's next version.
+        receive(
+            &fixture,
+            vec![skill("ship", "Tag, then ship.\n")],
+            Vec::new(),
+        );
+        fixture.sync_generated(&[]);
+        let team_text = fixture.text(&folders[0].join("SKILL.md").to_string_lossy());
+        assert!(team_text.ends_with("Tag, then ship.\n"));
 
         let edited = folders[0].join("SKILL.md");
         let edited_text = format!("{team_text}My own step.\n");
@@ -712,7 +767,16 @@ fn ux_skill_share_3_the_tool_scan_leaves_out_only_folders_placed_for_a_team() {
     assert!(scan().contains(&"notes".to_string()), "{:?}", scan());
     let synced = fixture.sync_generated(&[]);
     assert!(synced.blocked.is_empty(), "{synced:?}");
-    assert_eq!(placed(&fixture).len(), 2);
+    // The team's "notes" goes only to the tool that has none of the
+    // person's own by that name.
+    assert_eq!(
+        placed(&fixture),
+        [
+            PathBuf::from(".agents/skills/ship"),
+            ".claude/skills/notes".into(),
+            ".claude/skills/ship".into()
+        ]
+    );
     let found = scan();
     assert!(found.contains(&"notes".to_string()), "{found:?}");
     assert!(!found.contains(&"ship".to_string()), "{found:?}");

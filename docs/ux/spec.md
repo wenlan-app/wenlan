@@ -2200,8 +2200,13 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   the repository its Space is linked to, in `.claude/skills` and
   `.agents/skills` (Claude Code and Codex), listed in the repository's own
   local Git exclude so Git never sees them. The person's own skill of the
-  same name always wins: the team's is not put beside it, and `wenlan team
-  rules received` says "yours is used here". A team cannot lock a skill;
+  same name always wins, tool by tool: the team's is not put in a tool
+  where the person's own is, an unchanged team copy there gives way to it
+  with no review, and the team's stays (and follows the team) in every tool
+  the person's own is not delivered to; the sync names those tools. When
+  the person's own is in every tool, `wenlan team rules received` says
+  "yours is used here". A team copy the person changed is never replaced:
+  the sync says to move or rename it to use their own skill there. A team cannot lock a skill;
   locks are for safety and permission rules only (UX-RULE-SHARE-9). When the owner stops sharing
   a skill, the switch is turned off, or the person leaves the team, Wenlan
   takes out only the folders it placed and only when unchanged; a folder
@@ -2219,6 +2224,8 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   skill by the repository it goes to. Tests
   `received_skills_follow_the_switch_and_key_like_ones_are_kept_out`,
   `team_skills_reach_each_tool_own_names_win_and_go_when_unshared_or_off`,
+  `team_skills_test_own_skill_for_one_tool_leaves_the_team_copy_in_the_others`,
+  `saved_skill_replaces_unchanged_team_deliveries_without_review`,
   `team_skills_a_linked_path_holds_back_only_its_skill_and_one_name_from_two_teams_is_skipped`,
   `rulesync_checkout_project_team_skills_are_placed_hidden_from_git_and_taken_out`,
   `rulesync_checkout_team_skills_same_name_and_a_linked_folder_are_held_and_made_folders_go`,

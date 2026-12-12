@@ -22,7 +22,7 @@ pub(crate) use saved_skills::{
 };
 pub(crate) use saved_skills::{
     accept_skill_review, authored_rows, check_skill_format, clear_delivery_state,
-    collect_tool_proposals_beside, discard_web_skill, drop_proposal, forget_new_tool_skill,
+    collect_tool_proposals_beside, discard_web_skill, forget_new_tool_skill,
     forget_removed_by_hand, has_pending_skill_reviews, ignored_skill_folders,
     kept_and_held_skill_names, kept_for_tools_only, kept_skill_key_names, kept_skill_names,
     kept_skill_sources, leave_kept_copies, leave_out_removed_copies, new_tool_skills,
