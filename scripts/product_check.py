@@ -77,7 +77,7 @@ class Setup(object):
     def __init__(self, env_file):
         self.env = dict(os.environ)
         for k in list(self.env):
-            if k.startswith("WENLAN_") or k in OUTSIDE_HOME_VARS:
+            if k.startswith(("WENLAN_", "GIT_")) or k in OUTSIDE_HOME_VARS:
                 del self.env[k]
         with open(env_file) as f:
             for line in f:
@@ -632,8 +632,6 @@ def project(s):
     repo_line = "- %s repo rule %d: keep release notes in CHANGES.md." % (PROBE, stamp)
     with open(s.guard(os.path.join(repo, "AGENTS.md")), "w") as f:
         f.write("# Project rules\n\n%s\n" % repo_line)
-    with open(s.guard(os.path.join(repo, ".gitignore")), "w") as f:
-        f.write("CLAUDE.local.md\n")
     spaces = os.path.join(s.home, ".wenlan", "spaces.toml")
     os.makedirs(s.guard(os.path.dirname(spaces)), exist_ok=True)
     with open(s.guard(spaces), "a") as f:
@@ -670,7 +668,7 @@ def project(s):
     if not gaps:
         return PARTLY, ("For your own projects, a project's AGENTS.md is read as its rules and its rule reached "
                         "only its own folder. Team projects are not tried yet."), proof
-    if len(gaps) == 4:
+    if len(gaps) >= 3:
         return NOT_YET, "In a project: " + "; ".join(gaps) + ".", proof
     return PARTLY, "In a project: " + "; ".join(gaps) + ".", proof
 
