@@ -327,6 +327,9 @@ function SkillItem({ skill, autoShared, onOpen, waiting, updated, onNote, source
   const notice = leftOut ? undefined : autoShared;
   const stays = use.refused && /stays where it is: /u.test(use.refused[1]) ? use.refused[1] : undefined;
   const setBy = skillSetByText(t, skill);
+  // Wenlan's own skill: its set-by line says so. No reason paragraph and no sharing controls on the tile
+  // (it comes with connecting a tool, so there is nothing to share or keep); the opened skill says why.
+  const own = skill.setBy?.kind === "wenlan";
   return (
     <li className="skills-list-tile" data-skill={skill.name} data-reach={reachOf(skillWhere(skill), names.length > 0)}>
       <button type="button" className="skills-tile-button"
@@ -338,11 +341,11 @@ function SkillItem({ skill, autoShared, onOpen, waiting, updated, onNote, source
           {teamChip && <span className="skills-tile-tag" data-team>{teamChip}</span>}
           {teamChip && (teammateChange || changedSinceShared) && <span className="skills-tile-tag">{t(teammateChange ? "rulesSetup.store.teamSkill.teammate.tag" : "rulesSetup.store.teamSkill.changedTag")}</span>}</span>
       </button>
-      {canShare && <button type="button" className="find-skills-link-button skills-list-use" disabled={use.isPending} aria-label={t("rulesSetup.skillList.useInAllToolsNamed", { name: skill.name })} onClick={() => use.mutate()}>{t(use.isPending ? "rulesSetup.skillList.usingInAllTools" : "rulesSetup.skillList.useInAllTools")}</button>}
+      {canShare && !own && <button type="button" className="find-skills-link-button skills-list-use" disabled={use.isPending} aria-label={t("rulesSetup.skillList.useInAllToolsNamed", { name: skill.name })} onClick={() => use.mutate()}>{t(use.isPending ? "rulesSetup.skillList.usingInAllTools" : "rulesSetup.skillList.useInAllTools")}</button>}
       {waiting ? <TileWaiting name={skill.name} item={waiting} /> : updated && <TileUpdate line={updated} onNote={onNote} />}
-      {!skill.shared && skill.reason && !notice && <p className="find-skills-muted skills-list-reason" role="note">{skill.reason}</p>}
-      {!waiting && !leftOut && skill.store === "personal" && skill.shared === false && where.kind === "tools" && names.length === 1 && !autoShared &&
-        <KeepOnlyAction name={skill.name} tool={skill.onlyTool ?? names[0]} alreadyKept={!!skill.onlyToolId} />}
+      {!skill.shared && skill.reason && !notice && !own && <p className="find-skills-muted skills-list-reason" role="note">{skill.reason}</p>}
+      {!waiting && !leftOut && !own && !skill.onlyToolId && skill.store === "personal" && skill.shared === false && where.kind === "tools" && names.length === 1 && !autoShared &&
+        <KeepOnlyAction name={skill.name} tool={skill.onlyTool ?? names[0]} />}
       {stays && <p className="find-skills-note" role="alert">{stays}</p>}
       {use.isError && <p className="find-skills-note" role="alert">{t("rulesSetup.skillList.useRefused", { message: refusalText(use.error, t) })}</p>}
       <AutoShareNotice name={skill.name} onlyTool={skill.onlyTool} receipt={notice} />
