@@ -4066,8 +4066,14 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   Rules page. These are the same rules and skills the Rules and Skills pages
   show with a where chip (UX-SKILL-19, UX-SKILL-42), read from the Space's
   side; nothing is kept twice. A Space with none of its own and a person with
-  nothing everywhere shows no group. A repo's own hand-written rule files and
-  skills folder are not listed: Wenlan does not read them. A teammate's side
+  nothing everywhere shows no group. For a Space tied to a repository, the
+  repository's own `AGENTS.md` is that project's own layer: `read_space_rules`
+  and `wenlan rules --format json` give its text (outside Wenlan's part, read
+  from the person's copy, cut at a line past 32 KB, Codex's own default), and
+  `wenlan rules` names it in one line. Wenlan reads it there and copies it
+  nowhere. A linked or missing file gives nothing. Its skills folder is not
+  listed yet. Test
+  `ux_skill_47_the_repos_own_agents_md_is_read_without_wenlans_part`. A teammate's side
   shows no group until team rules have one.
   原文："So the rules/skills default to show user-level, and space show the repo-level?" (2026-12-09); choice card "All, then build" on the brief "Where each rule applies" (2026-12-09).
 - **UX-SKILL-48** `shipped` A Space tied to a code repository is the same

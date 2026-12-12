@@ -726,6 +726,65 @@ fn parts(text: &str) -> Result<Parts<'_>> {
     }
 }
 
+/// The most of a repository's own `AGENTS.md` given to an AI tool: Codex's
+/// own default for project instruction files (`project_doc_max_bytes`).
+const OWN_RULES_SHOWN: usize = 32 * 1024;
+
+/// The repository's own `AGENTS.md` as its people wrote it: everything
+/// outside Wenlan's marked part, cut at a line past [`OWN_RULES_SHOWN`].
+/// `None` when there is no such file, it is a link or not a plain file, it
+/// cannot be read, its markers are broken, or nothing is left. Only reads.
+pub(super) fn own_rules_text(repo_root: &Path) -> Option<String> {
+    use std::io::Read;
+
+    if fs::symlink_metadata(repo_root)
+        .ok()?
+        .file_type()
+        .is_symlink()
+    {
+        return None;
+    }
+    let root = repo_root.canonicalize().ok()?;
+    let path = root.join(ROOT_AGENTS);
+    if path.canonicalize().ok()?.parent()? != root {
+        return None;
+    }
+    if !fs::symlink_metadata(&path).ok()?.is_file() {
+        return None;
+    }
+    let file = fs::File::open(&path).ok()?;
+    if !file.metadata().ok()?.is_file() {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    file.take(MAX_RULE_FILE + 1).read_to_end(&mut bytes).ok()?;
+    if bytes.len() as u64 > MAX_RULE_FILE || bytes.contains(&0) {
+        return None;
+    }
+    let text = String::from_utf8(bytes).ok()?;
+    let own = parts(&text).ok()?.hand();
+    if own.trim().is_empty() {
+        return None;
+    }
+    let own = own.trim_end();
+    if own.len() <= OWN_RULES_SHOWN {
+        return Some(own.to_owned());
+    }
+    let mut boundary = OWN_RULES_SHOWN;
+    while !own.is_char_boundary(boundary) {
+        boundary -= 1;
+    }
+    let cut = if own.as_bytes()[boundary] == b'\n' {
+        boundary
+    } else {
+        own[..boundary].rfind('\n').unwrap_or(0)
+    };
+    Some(format!(
+        "{}\n(The rest of this file is in the repository's AGENTS.md.)",
+        own[..cut].trim_end()
+    ))
+}
+
 fn marker_positions<'a>(text: &'a str, marker: &'a str) -> impl Iterator<Item = usize> + 'a {
     text.split_inclusive('\n')
         .scan(0, |offset, line| {
