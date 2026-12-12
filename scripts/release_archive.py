@@ -17,7 +17,9 @@ from pathlib import Path, PurePosixPath
 
 
 MAX_ARCHIVE_BYTES = 512 * 1024 * 1024
-MAX_ENTRY_BYTES = 256 * 1024 * 1024
+# wenlan-server.exe was 267,249,664 bytes in 0.23.2 (1.2 MB under the old
+# 256 MiB cap) and outgrew it in the 0.23.3 Windows release preflight.
+MAX_ENTRY_BYTES = 384 * 1024 * 1024
 MAX_TOTAL_BYTES = 768 * 1024 * 1024
 MAX_ENTRIES = 32
 MAX_COMPRESSION_RATIO = 200
