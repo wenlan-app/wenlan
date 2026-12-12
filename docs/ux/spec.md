@@ -858,10 +858,15 @@ and wait for evidence that people need them.
   with `wenlan rules review <id> undo`.", the Rules page says "<tool> changed
   your rules" with Undo, and a newer waiting change from the same tool replaces
   an older one. Only what needs the person waits, with the reason in the reply
-  (a change that takes out the person's lines with nothing in their place, a
-  line with hidden characters, a change that would replace newer lines, a text
+  (a change that takes out the person's lines with nothing in their place:
+  a line counts as reworded, and goes on, only when it sits in a diff hunk
+  with exactly one line out and one in, so ten lines replaced by ten others
+  wait with "it would take out 10 of the person's lines"; a line with hidden
+  characters, also at a line's edge, a change that would replace newer lines, a text
   the person undid or declined before, a tool's file that needs review first,
-  a restore, an edit to page rules, a team's copies); the CLI prints that same
+  a restore, an edit to page rules, a team's copies); a reworded line shows what it was
+  ("was: …") in the result line and is not remembered for Undo; a team's
+  copies left as they were are told after in the same reply; the CLI prints that same
   line instead of a plan when the change went on, and after the plan when it
   waits. The Rules page names the tool as the person knows it ("Claude Code"),
   and then, when that AI tool has its own
@@ -3550,15 +3555,21 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   alone, puts back each layer of the rules the change rewrote while that
   layer still reads as the change left it (a later edit to another layer or
   tool stays; one to the same layer refuses Undo and says to use the Rules page
-  or `wenlan rules history restore`), and is remembered, so the same text is not
-  put on again; the app's suggestion then reads as declined. These still
-  wait as a card for the person, and the reply says why: a change that takes
-  out lines of the person's with nothing in their place (a one-line text
-  replacing the whole layer), an added line with hidden characters, a change
-  that would replace Wenlan's newer lines, a text the person undid or declined
-  before, a tool's rule file that needs review first, and any change while
-  Wenlan listens beyond this computer. A text that looks like a
-  key or password is refused, as is a text the person declined. A skill
+  or `wenlan rules history restore`; when the later change is itself an AI
+  tool's, the refusal says to undo that one first), and is remembered, so the
+  same text is not put on again; the app's suggestion then reads as declined.
+  A line counts as reworded, and goes on, only when it sits in a diff hunk with
+  exactly one line out and one in; the result line shows it as "was: …", and
+  the old line is not kept as a line of the change. Team copies left as they
+  were are told after in the reply. These still wait as a card for the person,
+  and the reply says why: a change that takes out lines of the person's with
+  nothing in their place (a one-line text replacing the whole layer, or ten
+  lines replaced by ten different ones), an added line with hidden characters
+  (also at a line's edge), a change that would replace Wenlan's newer lines, a
+  tool's rule file that needs review first, and any change while Wenlan
+  listens beyond this computer. A text that looks like a key or password is
+  refused, as is a text the person declined or undid: on the web it is refused
+  with the reason, never filed as a card. A skill
   suggestion always waits as a card. The AI never approves a card, and there
   is no approve-all. Approved, a card reaches every connected AI tool and the
   web app's next read shows the new version. Cards do not expire. While one

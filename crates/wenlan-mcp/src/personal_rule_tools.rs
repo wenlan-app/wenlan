@@ -164,17 +164,19 @@ struct ProposedPlan<'a> {
 
 fn removed_lines_warning(plan: &PersonalRulePlan) -> Option<String> {
     let removed = plan.removed_line_count();
-    (removed > 0).then(|| {
-        let lines = if removed == 1 {
-            "1 existing line".to_string()
-        } else {
-            format!("{removed} existing lines")
-        };
-        format!(
-            "This text removes {lines} the person had. If you meant to add a rule, send it again \
-             as the whole text from read_personal_rules with your new line added."
-        )
-    })
+    if removed == 0 {
+        return None;
+    }
+    let (n, s) = (removed, if removed == 1 { "" } else { "s" });
+    if plan.applied {
+        return Some(format!(
+            "This change replaced {n} of the person's line{s}; the person can undo it."
+        ));
+    }
+    Some(format!(
+        "This text removes {n} existing line{s} the person had. If you meant to add a rule, send \
+         it again as the whole text from read_personal_rules with your new line added."
+    ))
 }
 
 fn invalid_layer(layer: &PersonalRuleLayer) -> bool {
@@ -230,8 +232,8 @@ pub(crate) const PLAN_DEADLINE: std::time::Duration = std::time::Duration::from_
 
 /// What a plan call says when the daemon gave no answer by [`PLAN_DEADLINE`].
 pub(crate) const PLAN_NO_ANSWER: &str =
-    "Wenlan did not answer in time. No rule changed. A plan may still appear in Wenlan to review; \
-     asking again for the same change returns that plan instead of making a second one.";
+    "Wenlan did not answer in time. The change may still go on by itself, or wait for the person to review it. \
+     read_personal_rules shows the rules as they are now; check there before sending the same change again.";
 
 /// `call`, or [`WenlanError::NoAnswer`] once [`PLAN_DEADLINE`] has passed.
 async fn within_plan_deadline<R>(
@@ -582,6 +584,11 @@ mod tests {
         assert!(removed_lines_warning(&plan("a\nb", "a"))
             .unwrap()
             .contains("removes 1 existing line the person had."));
+        let mut done = plan("a\nb", "a\nc");
+        done.applied = true;
+        assert!(removed_lines_warning(&done)
+            .unwrap()
+            .contains("replaced 1 of the person's line; the person can undo it"));
     }
 
     #[test]

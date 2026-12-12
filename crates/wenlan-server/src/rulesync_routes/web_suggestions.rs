@@ -989,7 +989,8 @@ pub(super) async fn suggest(
         // A skill suggestion writes no tool rule file.
         WebSuggestRequest::Skill { .. } => crate::skill_grow::ToolFileLines::nothing_generated(),
     };
-    tokio::task::spawn_blocking(move || {
+    let by_rules = matches!(request, WebSuggestRequest::Rules { .. });
+    let (mut response, before, after) = tokio::task::spawn_blocking(move || {
         let setup = match &request {
             WebSuggestRequest::Rules { .. } => super::personal_rules::rendering_setup()?,
             WebSuggestRequest::Skill { .. } => Setup::system()?,
@@ -997,7 +998,8 @@ pub(super) async fn suggest(
         let session = RenderSession::new(&setup.binary);
         let render = |tool: &str, text: &str| setup.render_member_rule(&session, tool, text);
         let registry_root = skill_registry::default_wenlan_root();
-        suggest_on(
+        let before = super::personal_rules::shared_now(&setup);
+        let response = suggest_on(
             &setup,
             &app,
             request,
@@ -1006,12 +1008,33 @@ pub(super) async fn suggest(
                 registry_root: &registry_root,
                 render: &render,
             },
-        )
+        )?;
+        let after = super::personal_rules::shared_now(&setup);
+        Ok((response, before, after))
     })
     .await
     .map_err(|error| ServerError::Internal(error.to_string()))?
-    .map(Json)
-    .map_err(route_error)
+    .map_err(route_error)?;
+    // A change that went on by itself changes no team copy: say which copies
+    // were left as they were (UX-RULE-SHARE-1).
+    if by_rules && response.status == WebSuggestionStatus::Accepted {
+        let team = super::personal_rules::follow_to_team(
+            &state,
+            wenlan_core::shared_space::settings_path(),
+            before,
+            after,
+            false,
+        )
+        .await;
+        if !team.is_empty() {
+            response.told = Some(format!(
+                "{} {}",
+                response.told.unwrap_or_default(),
+                team.join(" ")
+            ));
+        }
+    }
+    Ok(Json(response))
 }
 
 #[cfg(test)]
