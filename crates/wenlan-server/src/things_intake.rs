@@ -146,6 +146,16 @@ async fn run(shared: SharedState, mut shutdown: tokio::sync::watch::Receiver<boo
         // battery.
         if !still_quiet() {
             tracing::debug!("[things] look deferred: warm, short of memory or low battery");
+            if crate::scheduler::light_background_may_run_now_for(Some(
+                wenlan_core::refinery::EverydaySource::Anthropic,
+            )) {
+                if let Some(group) = group_model(&shared).await {
+                    let db = shared.read().await.db.clone();
+                    if let Some(db) = db {
+                        follow_ai_memory(&db, group.as_ref(), &shared).await;
+                    }
+                }
+            }
             continue;
         }
         match look_once(&shared, &mut backoff).await {
@@ -160,6 +170,21 @@ async fn run(shared: SharedState, mut shutdown: tokio::sync::watch::Receiver<boo
             }
             Ok(_) => {}
             Err(error) => tracing::warn!("[things] reading conversations failed: {error}"),
+        }
+    }
+}
+
+async fn follow_ai_memory(db: &MemoryDB, group: &dyn LlmProvider, shared: &SharedState) {
+    if let Err(error) =
+        crate::ai_memory_import::follow_in_background(db, group, &DaemonWriter(shared.clone()))
+            .await
+    {
+        if crate::ai_memory_import::pass_error_level(&error) == tracing::Level::DEBUG {
+            tracing::debug!(
+                "[ai-memory] background pass: {error}; the running one reads the tools"
+            );
+        } else {
+            tracing::warn!("[ai-memory] background pass: {error}");
         }
     }
 }
@@ -336,6 +361,11 @@ pub async fn look_once(
             // The weekly pass needs no model: it only reads what was kept.
             crate::weekly_rules::spawn_if_due(shared.clone());
         }
+        if still_quiet() {
+            if let Some(group) = group_model(shared).await {
+                follow_ai_memory(&db, group.as_ref(), shared).await;
+            }
+        }
         return Ok((handoffs_filled > 0).then_some(LookReport {
             found: found.len(),
             handoffs_filled,
@@ -378,23 +408,9 @@ pub async fn look_once(
             }
         }
     }
-    // Following AI tools' memory, when the person turned it on: same model,
-    // same quiet moment, at most once an hour.
-    if let Err(error) = crate::ai_memory_import::follow_in_background(
-        &db,
-        models.group.as_ref(),
-        &DaemonWriter(shared.clone()),
-    )
-    .await
-    {
-        if crate::ai_memory_import::pass_error_level(&error) == tracing::Level::DEBUG {
-            tracing::debug!(
-                "[ai-memory] background pass: {error}; the running one reads the tools"
-            );
-        } else {
-            tracing::warn!("[ai-memory] background pass: {error}");
-        }
-    }
+    // Following AI tools' memory, on by itself unless the person turned it
+    // off (UX-MEM-9): same model, same quiet moment, at most once an hour.
+    follow_ai_memory(&db, models.group.as_ref(), shared).await;
     if NIGHT_HOURS.contains(&local_hour) && still_quiet() {
         crate::skill_grow::spawn_nightly_if_idle(shared.clone(), models.group.clone());
         // After the night's own work, once a week, when the person turned it on.

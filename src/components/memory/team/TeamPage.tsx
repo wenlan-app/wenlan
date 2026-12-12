@@ -22,6 +22,7 @@ import {
   teamNewMemberKey,
   teamRemoveMember,
   teamRename,
+  teamSetAdmin,
   type SharedStatus,
   type TeamInfo,
   type TeamMember,
@@ -394,6 +395,16 @@ function PeopleBox({ teamName, people, members, owner, inviteFirst, signIn, url,
     const ok = await confirmAction(t("team.removeConfirm", { name: member.name }), { confirm: t("team.menuRemoveFromTeam"), cancel: t("sharing.cancel") });
     if (ok) await run(async () => { await teamRemoveMember(member.id); });
   };
+  // Making someone an admin asks nothing first: it says what it did and
+  // offers Undo (UX-RULE-SHARE-6).
+  const [adminNotice, setAdminNotice] = useState<{ text: string; undo?: () => void } | null>(null);
+  const setAdmin = async (member: TeamMember, admin: boolean, undoable = true) => {
+    setAdminNotice(null);
+    const ok = await run(async () => { await teamSetAdmin(member.id, admin); });
+    if (!ok) return;
+    setAdminNotice({ text: t(admin ? "team.adminMade" : "team.adminRemoved", { name: member.name, team: teamName }),
+      undo: undoable ? () => void setAdmin(member, !admin, false) : undefined });
+  };
   const needle = query.trim().toLocaleLowerCase();
   const shown = needle ? people.filter((person) => person.name.toLocaleLowerCase().includes(needle)) : people;
   // With sign-in on, inviting is a form of its own, in place of the list.
@@ -435,6 +446,12 @@ function PeopleBox({ teamName, people, members, owner, inviteFirst, signIn, url,
           )}
           {issued && <IssuedCode name={issued.name} code={issued.code} kind={issued.kind} onDone={() => setIssued(null)} />}
           {toolsOf && <MemberTools member={toolsOf} run={run} onDone={() => setToolsOf(null)} />}
+          {adminNotice && (
+            <p className="team-page-quiet team-admin-notice" role="status">
+              {adminNotice.text}
+              {adminNotice.undo && <> <button type="button" className="share-link" onClick={() => { const undo = adminNotice.undo; setAdminNotice(null); undo?.(); }}>{t("team.adminUndo")}</button></>}
+            </p>
+          )}
           {people.length > SEARCH_FROM && (
             <input className="share-input team-people-search" type="search" aria-label={t("team.page.peopleSearch")} placeholder={t("team.page.peopleSearch")} value={query} onChange={(event) => setQuery(event.target.value)} />
           )}
@@ -447,11 +464,13 @@ function PeopleBox({ teamName, people, members, owner, inviteFirst, signIn, url,
                   const member = person.member;
                   return (
                     <>
+                      {member.admin === true && <span className="team-people-tag" data-testid="team-member-admin">{t("team.adminTag")}</span>}
                       <span className="team-people-tag" data-testid="team-member-tag">{memberTag(t, member)}</span>
                       {member.sign_in?.waiting_email && (
                         <button type="button" className="share-primary team-people-letin" aria-label={t("team.signIn.letInName", { name: member.name })} onClick={() => void letIn(member)}>{t("team.signIn.letIn")}</button>
                       )}
-                      <MemberMenu member={member} onNewCode={() => void newLink(member)} onTools={() => setToolsOf(member)} onCompromised={() => void compromised(member)} onRemoveFromTeam={() => void remove(member)} />
+                      <MemberMenu member={member} onNewCode={() => void newLink(member)} onTools={() => setToolsOf(member)} onCompromised={() => void compromised(member)}
+                        onAdmin={member.sign_in?.waiting_email ? undefined : () => void setAdmin(member, member.admin !== true)} onRemoveFromTeam={() => void remove(member)} />
                     </>
                   );
                 })()}

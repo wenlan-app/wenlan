@@ -436,7 +436,9 @@ impl Setup {
                 let bytes = outputs
                     .remove(&path)
                     .with_context(|| format!("Could not render {}.", path.display()))?;
-                verify_projection(&path, text(seen)?, std::str::from_utf8(&bytes)?, &moving)?;
+                let rendered = std::str::from_utf8(&bytes)?;
+                let rendered = cursor_rule_body(rendered).unwrap_or(rendered);
+                verify_projection(&path, text(seen)?, rendered, &moving)?;
                 let desired = with_bytes(seen, bytes);
                 if desired != *seen {
                     if let Some(reason) = worktrees.unreviewed(&path, &manifest.worktree_writes)? {

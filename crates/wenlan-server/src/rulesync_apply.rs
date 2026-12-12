@@ -259,6 +259,7 @@ pub(crate) struct ApplyOptions<'a> {
 }
 
 pub(crate) struct FileRoot {
+    path: PathBuf,
     dir: Dir,
     tool_home: bool,
     private_directories: bool,
@@ -282,6 +283,7 @@ impl FileRoot {
         }
         let ambient_parent = Dir::open_ambient_dir(parent, cap_std::ambient_authority())?;
         Ok(Self {
+            path: root.to_path_buf(),
             dir: ambient_parent.open_dir_nofollow(Path::new(name))?,
             tool_home: false,
             private_directories: false,
@@ -292,6 +294,10 @@ impl FileRoot {
             #[cfg(all(test, not(windows)))]
             refuse_windows_acl_in_test: false,
         })
+    }
+
+    pub(crate) fn path(&self) -> &Path {
+        &self.path
     }
 
     pub(crate) fn open_home(home: &Path) -> io::Result<Self> {

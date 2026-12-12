@@ -20,7 +20,7 @@ TOOLS = [
     ('shared', '.agents/AGENTS.md', ['.agents/skills']),
     ('copilot', '.copilot/copilot-instructions.md', ['.copilot/skills']),
     ('gemini', '.gemini/GEMINI.md', ['.gemini/skills']),
-    ('cursor', '.cursor/AGENTS.md', ['.cursor/rules', '.cursor/skills', '.cursor/skills-cursor']),
+    ('cursor', '.cursor/rules/wenlan.mdc', ['.cursor/rules', '.cursor/skills', '.cursor/skills-cursor']),
     ('muse', '.config/muse/AGENTS.md', ['.config/muse/skills']),
     ('wenlan', None, ['.wenlan/skills']),
 ]

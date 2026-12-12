@@ -149,6 +149,8 @@ pub(crate) fn register(router: TrackedRouter<SharedState>) -> TrackedRouter<Shar
             "/api/team/rules/offer/{id}/withdraw",
             post(rules::withdraw_offer),
         )
+        .route("/api/team/rules/locks", post(rules::lock))
+        .route("/api/team/rules/unlock", post(rules::unlock))
         .route("/api/team/rules/proposals", post(rules::proposals))
         .route("/api/team/rules/propose", post(rules::propose))
         .route(
@@ -2618,7 +2620,7 @@ async fn require_member(State(state): State<TeamState>, mut req: Request, next: 
     }
     if route_class(req.uri().path()) == RouteClass::Library
         && !matches!(*req.method(), Method::GET | Method::HEAD)
-        && !member_key_may_offer(credential.kind(), req.method(), req.uri().path())
+        && !member_key_may_write(credential.kind(), req.method(), req.uri().path())
     {
         return (
             StatusCode::FORBIDDEN,
@@ -2927,27 +2929,36 @@ const ROUTE_TABLE: &[(RouteClass, [bool; 3])] = &[
     (RouteClass::Other, [true, false, false]),
 ];
 
-/// The one library write a member's own key may make: offering a change to
-/// the team's Rules or to a skill the owner shares, or taking back their
-/// own offer. An offer changes nothing until the owner accepts it as a
-/// person. Tool keys never reach the library ([`ROUTE_TABLE`]); every other
-/// library write needs a person session.
-fn member_key_may_offer(kind: team::CredentialKind, method: &Method, path: &str) -> bool {
+/// The library writes a member's own key may make: offering a change to
+/// the team's Rules or to a skill the owner shares, taking back their own
+/// offer, and, for the owner or an admin, deciding an offered rule change or
+/// locking and unlocking a rule (the handler asks the permission rules, and
+/// their own computer checked the person before it sent the key). An offer
+/// changes nothing until the owner or an admin accepts it. Tool keys never
+/// reach the library ([`ROUTE_TABLE`]); every other library write needs a
+/// person session.
+fn member_key_may_write(kind: team::CredentialKind, method: &Method, path: &str) -> bool {
     const OFFERS: [&str; 2] = [
         "/team/v1/library/rules/offers",
         "/team/v1/library/skills/offers",
     ];
+    const REVIEW: &str = "/team/v1/library/rules/review";
     if kind != team::CredentialKind::LegacyKey || *method != Method::POST {
         return false;
     }
-    OFFERS.iter().any(|offers| {
-        path == *offers
-            || path
-                .strip_prefix(offers)
-                .and_then(|rest| rest.strip_prefix('/'))
-                .and_then(|rest| rest.strip_suffix("/withdraw"))
-                .is_some_and(|id| !id.is_empty() && !id.contains('/'))
-    })
+    let one_id = |rest: Option<&str>, suffix: &str| {
+        rest.and_then(|rest| rest.strip_prefix('/'))
+            .and_then(|rest| rest.strip_suffix(suffix))
+            .is_some_and(|id| !id.is_empty() && !id.contains('/'))
+    };
+    // Locking and unlocking: the handler asks the permission rules too.
+    if path == "/team/v1/library/rules/locks" || path == "/team/v1/library/rules/unlock" {
+        return true;
+    }
+    OFFERS
+        .iter()
+        .any(|offers| path == *offers || one_id(path.strip_prefix(offers), "/withdraw"))
+        || one_id(path.strip_prefix(REVIEW), "/decision")
 }
 
 fn credential_may_reach(kind: team::CredentialKind, path: &str) -> bool {

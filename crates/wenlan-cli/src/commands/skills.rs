@@ -2408,7 +2408,7 @@ pub async fn read_space_rules(
     quiet: bool,
 ) -> Result<()> {
     let response = client.read_space_rules().await?;
-    if response.lines.is_empty() {
+    if response.lines.is_empty() && response.repo_rules.is_none() {
         if !quiet {
             println!("{}", no_rules_line(&response.space_name));
         }
@@ -2480,6 +2480,15 @@ fn rules_for_a_person(response: &SpaceRulesResponse) -> String {
         out.push_str(&format!(
             "  {source} \"{}\"{scope}\n",
             line.source_page_title
+        ));
+    }
+    // The repository's own file applies here too; the terminal names it,
+    // and `--format json` carries its text (UX-SKILL-47).
+    if let Some(own) = &response.repo_rules {
+        let lines = own.lines().filter(|line| !line.trim().is_empty()).count();
+        out.push_str(&format!(
+            "\nThis repository's own AGENTS.md applies here too ({lines} {}).\n",
+            if lines == 1 { "line" } else { "lines" }
         ));
     }
     out
@@ -3060,6 +3069,7 @@ mod tests {
             space_name: "Wenlan".to_string(),
             rules_page_id: None,
             saved_rules_page_ids: Vec::new(),
+            repo_rules: None,
             lines: vec![
                 SkillLine {
                     hand_written: true,
@@ -3086,6 +3096,7 @@ mod tests {
             space_name: "Wenlan".to_string(),
             rules_page_id: Some("page_fedcba9876543210".to_string()),
             saved_rules_page_ids: Vec::new(),
+            repo_rules: None,
             lines: vec![
                 line("Merge through the merge queue only.", "Release flow", false),
                 line("Answer in plain words.", "How I talk", true),
@@ -3106,6 +3117,7 @@ mod tests {
             space_name: String::new(),
             rules_page_id: None,
             saved_rules_page_ids: Vec::new(),
+            repo_rules: None,
             lines: vec![line("Never skip a failing test.", "How I test", true)],
         };
         assert_eq!(

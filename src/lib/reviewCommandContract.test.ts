@@ -50,6 +50,9 @@ const OUTSIDE_THE_REVIEW_SURFACE: readonly string[] = [
   "set_open_in",
   // The fixture sets nothing aside, so home never offers "Try again".
   "release_set_aside_material",
+  // The fixture holds no memory on hold, so nothing is forgotten from a
+  // decision and Undo never shows.
+  "restore_memory",
   // Sharing needs a real cloud folder and a second Wenlan; the fixture lists
   // no shares and must not pretend a folder was shared or joined.
   "share_space",
@@ -91,6 +94,7 @@ const OUTSIDE_THE_REVIEW_SURFACE: readonly string[] = [
   "team_add_member",
   "team_update_member",
   "team_remove_member",
+  "team_set_admin",
   "team_new_member_key",
   "team_invite",
   "team_new_invite_link",

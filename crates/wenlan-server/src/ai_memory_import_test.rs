@@ -268,7 +268,7 @@ async fn following_keeps_knowledge_only_asks_once_and_turns_off_in_one_step() {
         follow(&db, Some(model.as_ref()), &keep, seen(found()))
             .await
             .is_err(),
-        "nothing is followed until the person turns it on"
+        "a pass reads nothing while following is not on"
     );
     on(&db).await;
     let pass = follow(&db, Some(model.as_ref()), &keep, seen(found()))
@@ -1004,7 +1004,13 @@ async fn undo_route_refuses_newer_ledger_without_changes() {
         wenlan_types::requests::CALLER_HEADER,
         wenlan_types::requests::PERSON_CALLER_VALUE.parse().unwrap(),
     );
-    let result = handle_undo(axum::extract::State(state), headers).await;
+    let result = handle_undo(
+        axum::extract::State(state),
+        headers,
+        None,
+        axum::extract::Query(UndoQuery::default()),
+    )
+    .await;
     assert!(
         matches!(result, Err(crate::error::ServerError::ValidationError(message)) if message == NEWER_LEDGER)
     );
@@ -1651,7 +1657,7 @@ async fn confirm_and_supersede_clear_holds_and_a_restored_point_stays_held() {
     db.hold_memory("mem_release", "Codex remembers it differently: manual", 100)
         .await
         .unwrap();
-    let refused = crate::memory_routes::handle_confirm_memory(
+    let refused = crate::memory_routes::confirm_memory(
         axum::extract::State(state.clone()),
         axum::http::HeaderMap::new(),
         axum::extract::Path("mem_release".into()),
@@ -1673,7 +1679,7 @@ async fn confirm_and_supersede_clear_holds_and_a_restored_point_stays_held() {
         wenlan_types::requests::CALLER_HEADER,
         wenlan_types::requests::PERSON_CALLER_VALUE.parse().unwrap(),
     );
-    let _ = crate::memory_routes::handle_confirm_memory(
+    let _ = crate::memory_routes::confirm_memory(
         axum::extract::State(state),
         person,
         axum::extract::Path("mem_release".into()),
@@ -2254,6 +2260,29 @@ async fn undoing_following_keeps_a_forgotten_held_point_restorable() {
 }
 
 #[tokio::test]
+async fn a_non_person_cannot_forget_a_held_memory_in_the_transaction() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = db_with_a_point(dir.path()).await;
+    db.hold_memory("mem_release", "Codex remembers it differently", 100)
+        .await
+        .unwrap();
+    let error = db
+        .forget_memory_by_caller("mem_release", "codex", "test", false)
+        .await
+        .unwrap_err();
+    assert!(error
+        .to_string()
+        .contains("Only you can decide a held memory."));
+    assert!(db
+        .get_memory_detail("mem_release")
+        .await
+        .unwrap()
+        .unwrap()
+        .on_hold
+        .is_some());
+}
+
+#[tokio::test]
 async fn the_persons_own_correction_settles_a_hold_and_a_tools_does_not() {
     let dir = tempfile::tempdir().unwrap();
     let db = Arc::new(db_with_a_point(dir.path()).await);
@@ -2281,15 +2310,53 @@ async fn the_persons_own_correction_settles_a_hold_and_a_tools_does_not() {
     };
     let mut tool = axum::http::HeaderMap::new();
     tool.insert("x-agent-name", "codex".parse().unwrap());
-    let _edited = crate::memory_routes::handle_update_memory(
+    let refused = crate::memory_routes::handle_update_memory(
         axum::extract::State(state.clone()),
-        tool,
+        tool.clone(),
         axum::extract::Path("mem_release".into()),
         axum::Json(edit("Releases are manual now.")),
     )
-    .await
-    .unwrap();
+    .await;
+    assert!(refused.is_err(), "a tool changes nothing on a held memory");
     assert!(held().await, "a tool's edit never settles a hold");
+    let before = db
+        .get_memory_detail("mem_release")
+        .await
+        .unwrap()
+        .unwrap()
+        .content;
+    let chunk = crate::indexed_files_routes::handle_update_chunk(
+        axum::extract::State(state.clone()),
+        tool.clone(),
+        axum::extract::Path("mem_release".into()),
+        axum::Json(wenlan_types::requests::UpdateChunkRequest {
+            content: "not chosen".into(),
+        }),
+    )
+    .await;
+    let correction = crate::memory_routes::handle_correct_memory(
+        axum::extract::State(state.clone()),
+        tool,
+        axum::extract::Path("mem_release".into()),
+        axum::Json(wenlan_types::requests::CorrectMemoryRequest {
+            correction_prompt: "not chosen".into(),
+        }),
+    )
+    .await;
+    for result in [chunk.map(|_| ()), correction.map(|_| ())] {
+        assert!(
+            matches!(result, Err(crate::error::ServerError::Structured { status, .. }) if status == axum::http::StatusCode::FORBIDDEN)
+        );
+    }
+    assert!(held().await);
+    assert_eq!(
+        db.get_memory_detail("mem_release")
+            .await
+            .unwrap()
+            .unwrap()
+            .content,
+        before
+    );
     let mut person = axum::http::HeaderMap::new();
     person.insert(
         wenlan_types::requests::CALLER_HEADER,
@@ -2300,12 +2367,20 @@ async fn the_persons_own_correction_settles_a_hold_and_a_tools_does_not() {
         person,
         axum::extract::Path("mem_release".into()),
         axum::Json(edit(
-            "Releases go out only through the merge queue, never by hand.",
+            "Releases go out only through the merge queue.\nNever release by hand.",
         )),
     )
     .await
     .unwrap();
     assert!(!held().await);
+    assert_eq!(
+        db.get_memory_detail("mem_release")
+            .await
+            .unwrap()
+            .unwrap()
+            .title,
+        "Releases go out only through the merge queue."
+    );
 }
 
 #[tokio::test]
@@ -2411,6 +2486,25 @@ fn keep_prompt_lines(judge: &Judge) -> usize {
         .filter(|(label, _)| label == "ai_memory_keep")
         .map(|(_, prompt)| lines_with_prefix(prompt, "M").len())
         .sum()
+}
+
+/// A pass's own progress write never turns following back on: once the
+/// person turned it off, the write changes nothing.
+#[tokio::test]
+async fn ux_mem_9_a_pass_saving_progress_does_not_overrule_turn_off() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let db = db_with_a_point(dir.path()).await;
+    on(&db).await;
+    let record = db.ai_memory_import().await.unwrap().unwrap();
+    assert!(db.save_ai_memory_progress(&record).await.unwrap());
+
+    db.undo_ai_memory_import().await.unwrap();
+    assert!(!db.save_ai_memory_progress(&record).await.unwrap());
+    assert_eq!(
+        db.ai_memory_following().await.unwrap(),
+        wenlan_core::db::ai_memory_import::Following::Off
+    );
 }
 
 /// A pass stopped partway keeps every finished batch, says what it brought
@@ -2970,7 +3064,17 @@ async fn ux_mem_9_a_memory_the_person_forgot_is_not_brought_back() {
     assert_eq!(pass.counts.added, 0);
     assert_eq!(keep.2.lock().unwrap().len(), 2, "nothing written again");
 
+    db.hold_memory("mem_release", "Codex remembers it differently: x", 100)
+        .await
+        .unwrap();
     db.undo_ai_memory_import().await.unwrap();
+    assert!(db
+        .get_memory_detail("mem_release")
+        .await
+        .unwrap()
+        .unwrap()
+        .on_hold
+        .is_none());
     assert!(db.get_memory_detail("aimem_1").await.unwrap().is_none());
     assert!(db
         .restore_forgotten_memory("aimem_0", "person")
@@ -3002,7 +3106,28 @@ async fn ux_mem_9_undo_tool_route_is_the_persons_and_says_what_is_left() {
     let ask = |tool: &str| {
         axum::Json(wenlan_types::ai_memory_import::AiMemoryToolRequest { tool: tool.into() })
     };
-    let off = handle_undo_tool(axum::extract::State(state.clone()), person(), ask("codex")).await;
+    // Before it started there is nothing to take back, and it says so.
+    let early = handle_undo_tool(
+        axum::extract::State(state.clone()),
+        person(),
+        None,
+        axum::extract::Query(UndoQuery::default()),
+        ask("codex"),
+    )
+    .await;
+    assert!(
+        matches!(&early, Err(crate::error::ServerError::ValidationError(m)) if m.contains("has not read anything yet")),
+        "{early:?}"
+    );
+    db.undo_ai_memory_import().await.unwrap();
+    let off = handle_undo_tool(
+        axum::extract::State(state.clone()),
+        person(),
+        None,
+        axum::extract::Query(UndoQuery::default()),
+        ask("codex"),
+    )
+    .await;
     assert!(
         matches!(&off, Err(crate::error::ServerError::ValidationError(m)) if m.contains("wenlan sources ai-memory start")),
         "{off:?}"
@@ -3025,13 +3150,26 @@ async fn ux_mem_9_undo_tool_route_is_the_persons_and_says_what_is_left() {
 
     let mut tool = axum::http::HeaderMap::new();
     tool.insert("x-agent-name", "codex".parse().unwrap());
-    let refused = handle_undo_tool(axum::extract::State(state.clone()), tool, ask("codex")).await;
+    let refused = handle_undo_tool(
+        axum::extract::State(state.clone()),
+        tool,
+        None,
+        axum::extract::Query(UndoQuery::default()),
+        ask("codex"),
+    )
+    .await;
     assert!(
-        matches!(&refused, Err(crate::error::ServerError::ValidationError(m)) if m.starts_with("ai_memory_import_needs_the_person")),
+        matches!(&refused, Err(crate::error::ServerError::ValidationError(m)) if m.starts_with("Only the person turns following AI tools' memory on or off")),
         "{refused:?}"
     );
-    let unknown =
-        handle_undo_tool(axum::extract::State(state.clone()), person(), ask("cursor")).await;
+    let unknown = handle_undo_tool(
+        axum::extract::State(state.clone()),
+        person(),
+        None,
+        axum::extract::Query(UndoQuery::default()),
+        ask("cursor"),
+    )
+    .await;
     assert!(
         matches!(&unknown, Err(crate::error::ServerError::ValidationError(m)) if m.contains("claude-code and codex")),
         "{unknown:?}"
@@ -3042,10 +3180,16 @@ async fn ux_mem_9_undo_tool_route_is_the_persons_and_says_what_is_left() {
         "nothing changed"
     );
 
-    let undone = handle_undo_tool(axum::extract::State(state.clone()), person(), ask("codex"))
-        .await
-        .unwrap()
-        .0;
+    let undone = handle_undo_tool(
+        axum::extract::State(state.clone()),
+        person(),
+        None,
+        axum::extract::Query(UndoQuery::default()),
+        ask("codex"),
+    )
+    .await
+    .unwrap()
+    .0;
     assert_eq!((undone.tool.as_str(), undone.taken_back), ("codex", 1));
     let import = undone.import.unwrap();
     assert_eq!(import.stopped, vec!["codex".to_string()]);
@@ -3056,6 +3200,499 @@ async fn ux_mem_9_undo_tool_route_is_the_persons_and_says_what_is_left() {
             memories: 1
         }]
     );
+}
+
+// ---- UX-MEM-9: on by itself, told once, off is remembered ---------------
+
+fn state_with(db: &Arc<MemoryDB>) -> crate::state::SharedState {
+    Arc::new(tokio::sync::RwLock::new(crate::state::ServerState {
+        db: Some(db.clone()),
+        ..Default::default()
+    }))
+}
+
+fn as_person() -> axum::http::HeaderMap {
+    let mut headers = axum::http::HeaderMap::new();
+    headers.insert(
+        wenlan_types::requests::CALLER_HEADER,
+        wenlan_types::requests::PERSON_CALLER_VALUE.parse().unwrap(),
+    );
+    headers
+}
+
+fn as_ai_tool() -> axum::http::HeaderMap {
+    let mut headers = axum::http::HeaderMap::new();
+    headers.insert("x-agent-name", "codex".parse().unwrap());
+    headers
+}
+
+fn local_prompt() -> (Peer, axum::http::HeaderMap) {
+    let mut headers = as_ai_tool();
+    headers.insert(
+        wenlan_types::requests::CALLER_HEADER,
+        axum::http::HeaderValue::from_static(wenlan_types::requests::MCP_CALLER_VALUE),
+    );
+    let addr = std::net::SocketAddr::from(([127, 0, 0, 1], 12345));
+    (
+        Some(axum::Extension(axum::extract::ConnectInfo(addr))),
+        headers,
+    )
+}
+
+#[tokio::test]
+async fn ux_mem_9_only_a_proven_prompt_can_stop_or_take_back() {
+    use axum::extract::{Query, State};
+    use wenlan_types::ai_memory_import::AiMemoryToolRequest;
+    let dir = tempfile::tempdir().unwrap();
+    let db = Arc::new(db_with_a_point(dir.path()).await);
+    on(&db).await;
+    let state = State(state_with(&db));
+    let ask = || {
+        axum::Json(AiMemoryToolRequest {
+            tool: "codex".into(),
+        })
+    };
+    let proven = || {
+        Query(UndoQuery {
+            source: Some(AiToolAnswerSource::HostPrompt),
+        })
+    };
+    let (peer, headers) = local_prompt();
+
+    assert!(handle_undo_tool(
+        state.clone(),
+        headers.clone(),
+        peer,
+        Query(UndoQuery::default()),
+        ask()
+    )
+    .await
+    .is_err());
+    assert!(handle_undo(state.clone(), headers.clone(), None, proven())
+        .await
+        .is_err());
+    assert!(db
+        .ai_memory_import()
+        .await
+        .unwrap()
+        .unwrap()
+        .stopped
+        .is_empty());
+    let stopped = handle_undo_tool(state.clone(), headers.clone(), peer, proven(), ask())
+        .await
+        .unwrap();
+    assert_eq!(stopped.import.as_ref().unwrap().stopped, ["codex"]);
+    let _ = handle_undo(state, headers, peer, proven()).await.unwrap();
+    assert_eq!(
+        following(&db).await,
+        wenlan_core::db::ai_memory_import::Following::Off
+    );
+}
+
+#[tokio::test]
+async fn ux_mem_7_prompt_decides_only_the_hold_it_showed() {
+    use crate::memory_routes::{handle_confirm_memory, ConfirmBody};
+    use axum::extract::{Path, State};
+    use wenlan_types::requests::{HeldMemoryAnswer, HeldMemoryChoice};
+    let dir = tempfile::tempdir().unwrap();
+    let db = Arc::new(db_with_a_point(dir.path()).await);
+    let state = State(state_with(&db));
+    let id = "mem_release";
+    let reason = "Codex remembers it differently: Ship on Fridays.";
+    db.hold_memory(id, reason, 100).await.unwrap();
+    let before = db.get_memory_detail(id).await.unwrap().unwrap();
+    let answer = |shown_reason: &str, choice| {
+        Some(axum::Json(ConfirmBody::Held(HeldMemoryAnswer {
+            source: AiToolAnswerSource::HostPrompt,
+            choice,
+            shown_content: before.content.clone(),
+            shown_reason: shown_reason.into(),
+        })))
+    };
+    let (peer, headers) = local_prompt();
+    let path = || Path(id.to_owned());
+    assert!(handle_confirm_memory(
+        state.clone(),
+        as_ai_tool(),
+        peer,
+        path(),
+        answer(reason, HeldMemoryChoice::Neither)
+    )
+    .await
+    .is_err());
+    assert!(handle_confirm_memory(
+        state.clone(),
+        headers.clone(),
+        peer,
+        path(),
+        answer("older question", HeldMemoryChoice::Keep)
+    )
+    .await
+    .is_err());
+    // An ordinary forget cannot be used as a shortcut to a decision.
+    let refused = crate::memory_routes::handle_delete_memory(
+        state.clone(),
+        headers.clone(),
+        path(),
+        axum::extract::Query(Default::default()),
+    )
+    .await;
+    assert!(matches!(
+        refused,
+        Err(crate::error::ServerError::Structured { status, .. })
+            if status == axum::http::StatusCode::FORBIDDEN
+    ));
+    assert_eq!(db.held_memory_count().await.unwrap(), 1);
+    let reply = handle_confirm_memory(
+        state,
+        headers,
+        peer,
+        path(),
+        answer(reason, HeldMemoryChoice::Newer),
+    )
+    .await
+    .unwrap();
+    assert!(reply.confirmed && reply.updated);
+    let after = db.get_memory_detail(id).await.unwrap().unwrap();
+    assert_eq!(after.content, "Ship on Fridays.");
+    assert!(after.confirmed && after.on_hold.is_none());
+    assert_eq!(db.held_memory_count().await.unwrap(), 0);
+}
+
+async fn following(db: &MemoryDB) -> wenlan_core::db::ai_memory_import::Following {
+    db.ai_memory_following().await.unwrap()
+}
+
+async fn told(
+    state: &crate::state::SharedState,
+) -> Option<wenlan_types::ai_memory_import::AiMemoryNotice> {
+    handle_told(axum::extract::State(state.clone()))
+        .await
+        .unwrap()
+        .0
+        .notice
+}
+
+/// Two notes from Claude Code and one from Codex that the Judge keeps.
+fn notes_from_both_tools() -> Vec<FoundMemory> {
+    let mut found = lore_notes(MemoryTool::ClaudeCode, 2);
+    found.extend(lore_notes(MemoryTool::Codex, 1).into_iter().map(|mut m| {
+        m.text = m.text.replace("Lore rule", "Lore codex rule");
+        m
+    }));
+    found
+}
+
+/// Nobody decided, background AI has a model and a tool keeps notes here:
+/// following starts by itself, with no Start step. With no notes nothing
+/// starts. After the first read brings something in the person is told
+/// once: the first surface that asks gets the notice, every later one gets
+/// none.
+#[tokio::test]
+async fn ux_mem_9_following_starts_by_itself_and_the_person_is_told_once_across_surfaces() {
+    use wenlan_core::db::ai_memory_import::Following;
+    let _one = ONE_AT_A_TIME.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let db = Arc::new(db_with_a_point(dir.path()).await);
+    let state = state_with(&db);
+    assert_eq!(following(&db).await, Following::Undecided);
+
+    assert!(
+        !start_by_itself(&db, &seen(Vec::new())).await.unwrap(),
+        "no tool keeps notes here: nothing starts"
+    );
+    assert_eq!(following(&db).await, Following::Undecided);
+
+    assert!(start_by_itself(&db, &seen(notes_from_both_tools()))
+        .await
+        .unwrap());
+    let record = db.ai_memory_import().await.unwrap().expect("on by itself");
+    assert_eq!(record.version, LEDGER_VERSION);
+    assert!(
+        !start_by_itself(&db, &seen(notes_from_both_tools()))
+            .await
+            .unwrap(),
+        "already on: nothing to start"
+    );
+    assert_eq!(
+        told(&state).await,
+        None,
+        "nothing came in yet: nothing is told"
+    );
+
+    follow(
+        &db,
+        Some(Judge::new(false).as_ref()),
+        &keep(&db),
+        seen(notes_from_both_tools()),
+    )
+    .await
+    .unwrap();
+
+    // The status shows what is still to tell, without marking it told.
+    let status = handle_status(axum::extract::State(state.clone()))
+        .await
+        .unwrap()
+        .0;
+    let waiting = status
+        .notice
+        .expect("something came in and nobody was told");
+    assert_eq!(waiting.memories, 3);
+    assert_eq!(waiting.tools, vec!["Claude Code", "Codex"]);
+    assert!(
+        waiting.text.starts_with(
+            "Wenlan now shares what your AI tools remember. 3 memories came in from Claude Code and Codex"
+        ),
+        "{}",
+        waiting.text
+    );
+    assert!(
+        waiting
+            .text
+            .ends_with("Every AI tool you use can now use them. Passwords stay out. Nothing is shared with a team."),
+        "{}",
+        waiting.text
+    );
+    assert_eq!(
+        waiting.how,
+        "To take them back or turn this off, run `wenlan sources ai-memory`."
+    );
+
+    // The first surface that asks tells; the second stays silent.
+    let first = told(&state).await.expect("the first surface tells");
+    assert_eq!(first.memories, 3);
+    assert_eq!(told(&state).await, None, "the second surface is silent");
+    let status = handle_status(axum::extract::State(state.clone()))
+        .await
+        .unwrap()
+        .0;
+    assert_eq!(status.notice, None);
+    assert!(status.import.is_some());
+    assert!(!status.off);
+}
+
+/// A first read that kept nothing tells nothing and marks nothing, so the
+/// person is still told when something does come in.
+#[tokio::test]
+async fn ux_mem_9_nothing_is_told_when_nothing_came_in() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let db = Arc::new(db_with_a_point(dir.path()).await);
+    let state = state_with(&db);
+    let habit = vec![memory_in(
+        "b.md",
+        "zsh quoting makes the check pass when it should fail.",
+    )];
+    assert!(start_by_itself(&db, &seen(habit.clone())).await.unwrap());
+    let pass = follow(
+        &db,
+        Some(Judge::new(false).as_ref()),
+        &keep(&db),
+        seen(habit),
+    )
+    .await
+    .unwrap();
+    assert_eq!(pass.counts.added, 0);
+    let status = handle_status(axum::extract::State(state.clone()))
+        .await
+        .unwrap()
+        .0;
+    assert_eq!(status.notice, None);
+    assert_eq!(told(&state).await, None);
+    assert!(
+        !db.ai_memory_told().await.unwrap(),
+        "nothing was marked told"
+    );
+
+    follow(
+        &db,
+        Some(Judge::new(false).as_ref()),
+        &keep(&db),
+        seen(lore_notes(MemoryTool::Codex, 1)),
+    )
+    .await
+    .unwrap();
+    let notice = told(&state).await.expect("told once something came in");
+    assert!(
+        notice
+            .text
+            .contains("1 memory came in from Codex. Every AI tool you use can now use them."),
+        "{}",
+        notice.text
+    );
+}
+
+/// The person turning it off is remembered: it never restarts by itself,
+/// an AI tool can neither turn it back on nor turn it off, and the person
+/// turning it on works again. Off before it ever started is remembered too.
+#[tokio::test]
+async fn ux_mem_9_turned_off_never_restarts_by_itself_and_only_the_person_turns_it_on_again() {
+    use wenlan_core::db::ai_memory_import::Following;
+    let _one = ONE_AT_A_TIME.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let db = Arc::new(db_with_a_point(dir.path()).await);
+    let state = state_with(&db);
+    let model = Judge::new(false);
+    assert!(start_by_itself(&db, &seen(notes_from_both_tools()))
+        .await
+        .unwrap());
+    follow(
+        &db,
+        Some(model.as_ref()),
+        &keep(&db),
+        seen(notes_from_both_tools()),
+    )
+    .await
+    .unwrap();
+
+    // An AI tool cannot turn it off or take things back.
+    let refused = handle_undo(
+        axum::extract::State(state.clone()),
+        as_ai_tool(),
+        None,
+        axum::extract::Query(UndoQuery::default()),
+    )
+    .await;
+    assert!(
+        matches!(&refused, Err(crate::error::ServerError::ValidationError(m)) if m.starts_with("Only the person turns following AI tools' memory on or off")),
+        "{refused:?}"
+    );
+    assert!(matches!(following(&db).await, Following::On(_)));
+
+    let undone = handle_undo(
+        axum::extract::State(state.clone()),
+        as_person(),
+        None,
+        axum::extract::Query(UndoQuery::default()),
+    )
+    .await
+    .unwrap()
+    .0;
+    assert!(undone.undone.is_some());
+    assert_eq!(following(&db).await, Following::Off);
+    assert!(db.ai_memory_brought_in().await.unwrap().is_empty());
+    let status = handle_status(axum::extract::State(state.clone()))
+        .await
+        .unwrap()
+        .0;
+    assert!(status.off && status.import.is_none() && status.notice.is_none());
+
+    // Never by itself again: not at the next background look, not later.
+    assert!(!start_by_itself(&db, &seen(notes_from_both_tools()))
+        .await
+        .unwrap());
+    let pass = follow_in_background(&db, model.as_ref(), &keep(&db))
+        .await
+        .unwrap();
+    assert_eq!(pass, None);
+    assert_eq!(following(&db).await, Following::Off);
+    assert_eq!(told(&state).await, None, "off: nothing to tell");
+
+    // An AI tool cannot turn it back on.
+    let refused = handle_run(axum::extract::State(state.clone()), as_ai_tool()).await;
+    assert!(
+        matches!(&refused, Err(crate::error::ServerError::ValidationError(m)) if m.starts_with("Only the person turns following AI tools' memory on or off")),
+        "{refused:?}"
+    );
+    assert_eq!(following(&db).await, Following::Off);
+
+    // The person's Turn on (what `handle_run` runs after its check).
+    start(&db).await.unwrap();
+    assert!(matches!(following(&db).await, Following::On(_)));
+    follow(
+        &db,
+        Some(model.as_ref()),
+        &keep_from(&db, 10),
+        seen(notes_from_both_tools()),
+    )
+    .await
+    .unwrap();
+    assert_eq!(db.ai_memory_brought_in().await.unwrap().len(), 2);
+
+    // Turned off before it ever started: remembered just the same.
+    let other = tempfile::tempdir().unwrap();
+    let fresh = Arc::new(db_with_a_point(other.path()).await);
+    let undone = handle_undo(
+        axum::extract::State(state_with(&fresh)),
+        as_person(),
+        None,
+        axum::extract::Query(UndoQuery::default()),
+    )
+    .await
+    .unwrap()
+    .0;
+    assert!(undone.undone.is_none());
+    assert_eq!(following(&fresh).await, Following::Off);
+    assert!(!start_by_itself(&fresh, &seen(notes_from_both_tools()))
+        .await
+        .unwrap());
+}
+
+/// With no background AI ready nothing starts and nothing is said: the
+/// scheduler has no model to call the pass with, the status says it is not
+/// ready and holds no notice, and nobody's decision is recorded.
+#[tokio::test]
+async fn ux_mem_9_without_background_ai_nothing_starts_and_nothing_is_said() {
+    let _lock = crate::TEST_DATA_DIR_LOCK
+        .get_or_init(|| tokio::sync::Mutex::new(()))
+        .lock()
+        .await;
+    use wenlan_core::db::ai_memory_import::Following;
+    let dir = tempfile::tempdir().unwrap();
+    let db = Arc::new(db_with_a_point(dir.path()).await);
+    let state = state_with(&db);
+    assert!(
+        crate::things_intake::models(&state).await.is_none(),
+        "no model: the background look never reaches the pass"
+    );
+    assert!(!wenlan_core::ai_memory_import::starts_by_itself(
+        true, false, 3
+    ));
+    let status = handle_status(axum::extract::State(state.clone()))
+        .await
+        .unwrap()
+        .0;
+    assert!(!status.ready && !status.off);
+    assert!(status.import.is_none() && status.notice.is_none());
+    assert_eq!(told(&state).await, None);
+    assert_eq!(following(&db).await, Following::Undecided);
+}
+
+#[tokio::test]
+async fn ux_mem_9_grouping_model_alone_is_ready() {
+    let _lock = crate::TEST_DATA_DIR_LOCK
+        .get_or_init(|| tokio::sync::Mutex::new(()))
+        .lock()
+        .await;
+    let scratch = crate::skill_grow::tests::Scratch::new(true).await;
+    wenlan_core::config::save_config_with_background_ai(
+        &wenlan_core::config::Config {
+            synthesis_source: Some("anthropic".into()),
+            everyday_source: Some("on_device".into()),
+            ..Default::default()
+        },
+        true,
+    )
+    .unwrap();
+    {
+        let mut state = scratch.shared.write().await;
+        state.api_llm = Some(Judge::new(false));
+        state.llm = None;
+    }
+    assert!(crate::things_intake::models(&scratch.shared)
+        .await
+        .is_none());
+    assert!(crate::things_intake::group_model(&scratch.shared)
+        .await
+        .is_some());
+    let status = handle_status(axum::extract::State(scratch.shared.clone()))
+        .await
+        .unwrap()
+        .0;
+    assert!(status.ready);
+    assert!(wenlan_core::ai_memory_import::starts_by_itself(
+        true, true, 3
+    ));
 }
 
 // ---- UX-MEM-7: the person's own search finds held memories --------------

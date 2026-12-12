@@ -16,6 +16,7 @@ use wenlan_types::rulesync::{RulesSetupCode as Code, RulesSetupNotice, SkillUpst
 use crate::rulesync_personal::credentials::{
     contains_credential_bytes, credential_line_numbers, scanned_lines, CREDENTIAL_FILE_REASON,
 };
+use crate::rulesync_personal::cursor_rule_body;
 use crate::rulesync_personal_files::{
     directory_entry_identity, location_of, require_ascii_entry_name,
     require_plain_personal_directory, PersonalFileLocation, LOCATIONS, MAX_FILE_BYTES,
@@ -1322,7 +1323,13 @@ fn discover_rules(
             input.skip = Some(credential_rule_skip());
         } else {
             let claude = matches!(input.tool, "claudecode" | "claude-code");
-            let header = generated_header(&file.text);
+            let cursor_body =
+                if input.tool == "cursor" && path == Path::new(".cursor/rules/wenlan.mdc") {
+                    cursor_rule_body(&file.text).unwrap_or(&file.text)
+                } else {
+                    &file.text
+                };
+            let header = generated_header(cursor_body);
             let mut imports = RuleImports {
                 home,
                 sources,
@@ -1339,7 +1346,7 @@ fn discover_rules(
                 Some((saved, imported)) if claude => {
                     without_saved_imports(home, &file.node.path, &file.text, saved, imported)?
                 }
-                _ => file.text.clone(),
+                _ => cursor_body.to_owned(),
             };
             if let Some((_, Some(source))) = header {
                 if saved_shared.is_none() {

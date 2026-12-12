@@ -743,15 +743,17 @@ load-bearing: the shape gate holds even when this one is bypassed.
 | `GET` | `/api/team/rules/shared` | main | yes | automatic | `none` | `rulesync_team::host_shared_rules` | approved text of the team host's own Rules pages, team-wide and per Space, and for each of the person's own rules a page has with other text, that text and the change sharing it again makes |
 | `POST` | `/api/team/rules/share` | main | no | not_applicable | `none` | — | receipt for sharing one group of the person's rules onto the team host's Rules |
 | `POST` | `/api/team/rules/unshare` | main | no | not_applicable | `none` | — | receipt for taking a shared group back off the team host's Rules |
+| `POST` | `/api/team/rules/locks` | main | no | not_applicable | `none` | — | receipt for locking one rule group on a team Rules page: its heading, the reason and whether it is locked; no page text |
+| `POST` | `/api/team/rules/unlock` | main | no | not_applicable | `none` | — | receipt for taking the lock off one rule group on a team Rules page: its heading and whether it is locked; no page text |
 | `GET` | `/api/team/skills/shared` | main | no | not_applicable | `none` | — | names, places and versions of the skills the team host's owner shares, and teammates' offered skill files waiting for a decision; no page text |
 | `POST` | `/api/team/skills/share` | main | no | not_applicable | `none` | — | receipt for sharing one of the person's skills with the team the host keeps |
 | `POST` | `/api/team/skills/unshare` | main | no | not_applicable | `none` | — | receipt for stopping sharing one skill with the team the host keeps |
 | `POST` | `/api/team/skills/offer` | main | no | not_applicable | `none` | — | receipt for a teammate's offer of a change to a shared skill; an out-of-date offer carries the team's received skill files now, not page text |
 | `POST` | `/api/team/skills/offer/{id}/withdraw` | main | no | not_applicable | `none` | — | receipt for taking back a teammate's own skill offer; no skill text |
 | `POST` | `/api/team/skills/offers/{id}/decision` | main | no | not_applicable | `none` | — | the team host owner's Accept or Not now on a teammate's skill offer: name, place and outcome; no skill text |
-| `POST` | `/api/team/rules/proposals` | main | yes | automatic | `none` | `rulesync_team::host_proposals` | pending authored versions of the team host's own Rules pages, team-wide and per Space |
+| `POST` | `/api/team/rules/proposals` | main | yes | automatic | `none` | `rulesync_team::host_proposals` | pending authored versions of the team host's own Rules pages, team-wide and per Space; on an admin's or remote owner's computer, those its team server lists for them (shared_space::governed_proposals) |
 | `POST` | `/api/team/rules/propose` | main | no | not_applicable | `none` | — | proposal identifier from authoring the team host's Rules |
-| `POST` | `/api/team/rules/proposals/{id}/decision` | main | no | not_applicable | `none` | — | receipt for the team host's Rules version decision |
+| `POST` | `/api/team/rules/proposals/{id}/decision` | main | no | not_applicable | `none` | — | receipt for the team host's Rules version decision, or the team server's for an admin's or remote owner's decision |
 | `GET` | `/api/team/library/sent` | main | no | not_applicable | `none` | `sent` | The person-key-gated read names the team, Space and send time of the owner's own team copies of one personal item, without page text. |
 | `GET` | `/api/team/library/spaces` | main | no | not_applicable | `none` | `spaces` | The person-key-gated read lists hosted team-library Spaces by their public names and group settings, without page text. |
 | `POST` | `/api/team/join` | main | no | not_applicable | `none` | — | status only: the team server's address, this member's id and name and the Space names they may use; no page text |
@@ -823,6 +825,7 @@ load-bearing: the shape gate holds even when this one is bypassed.
 | `POST` | `/api/import/ai-memory/undo` | main | no | not_applicable | `none` | — | AiMemoryImportUndo: counts and a time only, no memory or page text |
 | `POST` | `/api/import/ai-memory/undo-tool` | main | no | not_applicable | `none` | — | AiMemoryToolUndo: a tool name, counts and a time only, no memory or page text |
 | `POST` | `/api/import/ai-memory/follow-tool` | main | no | not_applicable | `none` | — | AiMemoryImportSummary: counts and a time only, no memory or page text |
+| `POST` | `/api/import/ai-memory/told` | main | no | not_applicable | `none` | — | AiMemoryTold: a count, tool names and Wenlan's own fixed notice words only, no memory or page text |
 | `GET` | `/api/pages/{id}/sessions` | main | yes | automatic | `none` | `handle_get_page_sessions` | names the page; AgentSession carries no page prose |
 | `POST` | `/api/pages/{id}/archive` | main | yes | automatic | `none` | `handle_archive_page` | opaque response type — fail-closed |
 | `POST` | `/api/pages/{id}/rename` | main | yes | automatic | `none` | `handle_rename_page` | title metadata — core page_write_permit before mutation |
@@ -1113,6 +1116,8 @@ must be demoted individually with a recorded reason. **Every MCP tool is
 | `search_skills` | no | not_applicable | `none` | skills.sh results and safety verdicts; no library text |
 | `ask_to_sync_rules` | no | not_applicable | `none` | waiting page-move offer: rule count and tool names; no page text |
 | `answer_rule_plan` | no | not_applicable | `none` | fixed outcome text for the person's answer; no page text |
+| `ai_memory` | no | not_applicable | `none` | status of what the AI tools remember, and fixed outcome text for the person's turn off or take back; no page text |
+| `decide_held_memory` | no | not_applicable | `none` | held memories shown to the person in the host's own prompt, and fixed outcome text for their answer; no page text |
 | `add_rule` | no | not_applicable | `none` | receipt for the rule the tool just sent: status, rule id, the saved-rules page's title and where it was saved from; no other page text |
 | `remove_rule` | no | not_applicable | `none` | receipt: status, the rule id sent and the saved-rules page's title; never the rule's text |
 

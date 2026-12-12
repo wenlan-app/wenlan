@@ -808,6 +808,14 @@ impl WenlanClient {
         .await
     }
 
+    /// POST /api/import/ai-memory/told — asks whether this is the surface
+    /// that tells the person, once, that following brought something in.
+    /// The notice comes back only to the one call that marks it told.
+    pub async fn ai_memory_told(&self) -> Result<wenlan_types::ai_memory_import::AiMemoryTold> {
+        self.post_json("/api/import/ai-memory/told", &serde_json::json!({}))
+            .await
+    }
+
     /// GET /api/agents — list registered agents.
     pub async fn list_agents(&self) -> Result<Vec<AgentResponse>> {
         self.get_json("/api/agents", false).await
@@ -988,6 +996,45 @@ impl WenlanClient {
             .extend(["api", "memory", "confirm", source_id]);
         self.post_url_as_person(url.as_str(), &serde_json::json!({}), None, true)
             .await
+    }
+
+    pub(crate) async fn decide_newer_memory(
+        &self,
+        id: &str,
+        content: &str,
+        expected: &str,
+    ) -> Result<()> {
+        anyhow::ensure!(
+            id.chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-'),
+            "Invalid memory id."
+        );
+        let _: wenlan_types::responses::SuccessResponse = self.put_local_as_person(
+            &format!("/api/memory/{id}/update"),
+            &serde_json::json!({"content": content, "expected_content": expected, "confirmed": true}),
+        ).await?;
+        Ok(())
+    }
+
+    pub(crate) async fn decide_forget_memory(&self, id: &str) -> Result<()> {
+        let url = self.team_url(&["api", "memory", "delete", id], &[])?;
+        let result: wenlan_types::responses::ForgetMemoryResponse = self
+            .team_call_as_person(reqwest::Method::DELETE, url, None)
+            .await?;
+        anyhow::ensure!(result.deleted && result.restorable, "The memory was not confirmed as forgotten and restorable. Check your memories before trying again.");
+        Ok(())
+    }
+
+    pub(crate) async fn restore_memory(&self, id: &str) -> Result<bool> {
+        anyhow::ensure!(
+            self.is_local(),
+            "Decide from your own terminal on this computer."
+        );
+        let url = self.team_url(&["api", "memory", "restore", id], &[])?;
+        let result: wenlan_types::responses::RestoreMemoryResponse = self
+            .team_call_as_person(reqwest::Method::POST, url, None)
+            .await?;
+        Ok(result.restored)
     }
 
     /// GET /api/memory/entities/{id} — full entity detail by id. `Ok(None)` on 404

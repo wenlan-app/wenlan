@@ -11,6 +11,7 @@ import { useExampleWikiActive } from "../../../lib/exampleWiki/mode";
 import { useScope } from "../team/scope";
 import { targetAgentId, targetDisplayName, toolDisplayName } from "./RulesToolsHeader";
 import { toolList } from "./rulesSetupText";
+import { showRulesAppliedAgain } from "./RulesAppliedLine";
 import { howIWorkSpaceName, isHowIWorkPage, parseHowIWorkLines } from "./howIWorkModel";
 import { BUSY_RETRY, RULES_OVERVIEW_QUERY_KEY, readHealth } from "./useRulesSetup";
 import { ALL_PLACES, inPlace, reachOf, ToolFilterChips, type WhereFilter } from "./ToolFilterChips";
@@ -20,7 +21,7 @@ import { ToolMarks } from "./ToolMarks";
 import { useTileListState } from "./tileListMemory";
 import "./findSkills.css";
 import { RulesReadState } from "./RulesReadState";
-import { useTeamStatus } from "../sharing/team";
+import { useTeamMemberships, useTeamStatus } from "../sharing/team";
 import { confirmAction } from "../../../lib/confirmAction";
 import { ShareRuleDialog, staleShareRefusal, teamPlace, teamShareRefusal } from "./ShareRuleDialog";
 import "./rulesSetup.css";
@@ -196,13 +197,19 @@ function useHostTeamRulesState(showStore: boolean): { team: TeamRulesShared | un
   // managed on a server elsewhere shares from there.
   const hosting = Boolean(host.data?.team) && !host.data?.remote;
   const shared = useQuery({ queryKey: TEAM_RULES_SHARED_QUERY_KEY, queryFn: teamRulesShared, enabled: showStore && hosting, retry: false });
+  // The owner of a team hosted elsewhere, or an admin, decides offers from
+  // here too (UX-RULE-SHARE-7); the team server checks again on each call.
+  const memberships = useTeamMemberships({ enabled: showStore });
+  const decides = (memberships.data ?? []).some((membership) => membership.owner === true || membership.admin === true);
+  const reviews = hosting || decides;
   // The changes teammates offer to those Rules (UX-RULE-SHARE-4), read as the person.
-  const offers = useQuery({ queryKey: TEAM_RULES_OFFERS_QUERY_KEY, queryFn: teamRulesProposals, enabled: showStore && hosting, retry: false });
+  const offers = useQuery({ queryKey: TEAM_RULES_OFFERS_QUERY_KEY, queryFn: teamRulesProposals, enabled: showStore && reviews, retry: false });
   const statusSettled = host.isSuccess || host.isError;
+  const membershipsSettled = memberships.isSuccess || memberships.isError;
   return {
-    offers: showStore && hosting ? offers.data : undefined,
-    offersSettled: !showStore || (statusSettled && (!hosting || offers.data !== undefined || offers.isError)),
-    offersFailed: showStore && hosting && offers.isError && offers.data === undefined,
+    offers: showStore && reviews ? offers.data : undefined,
+    offersSettled: !showStore || (statusSettled && membershipsSettled && (!reviews || offers.data !== undefined || offers.isError)),
+    offersFailed: showStore && reviews && offers.isError && offers.data === undefined,
     team: showStore && hosting ? shared.data : undefined,
     hosting: showStore && hosting,
     settled: !showStore || (statusSettled && (!hosting || shared.data !== undefined || shared.isError)),
@@ -594,9 +601,11 @@ export function offerTouchLine(t: TFunction, offer: TeamRulesHostProposal): stri
 export function offersTouching(offers: readonly TeamRulesHostProposal[] | undefined, entry: RuleTile, team?: TeamRulesShared): TeamRulesHostProposal[] {
   if (entry.teamSpace === undefined) return [];
   const heading = entry.shareHeading ?? null;
+  // An offer to a team hosted elsewhere never changes a tile hosted here,
+  // even when a Space shares its name.
   const scope = team?.scopes.find((item) => item.space === entry.teamSpace);
   const onlyTile = scope !== undefined && ruleGroups(scope.markdown).length === 1;
-  return (offers ?? []).filter((offer) => offer.space === entry.teamSpace && (offer.changes ?? []).some((change) => {
+  return (offers ?? []).filter((offer) => offer.team == null && offer.space === entry.teamSpace && (offer.changes ?? []).some((change) => {
     if ((change.heading ?? null) !== heading) return false;
     const whole = change.heading == null && change.after === offer.markdown;
     return !whole || onlyTile;
@@ -631,7 +640,8 @@ export const offerKey = (offer: TeamRulesHostProposal) => `offer-${offer.id}`;
  *  applies and who offers it. */
 export function offerRuleEntries(team: TeamRulesShared | undefined, offers: readonly TeamRulesHostProposal[], t: TFunction, language: string | undefined): RuleTile[] {
   return offers.map((offer) => {
-    const chip = hostedTeamChip(t, team?.team, offer.space);
+    // An offer on a team hosted elsewhere names its own team.
+    const chip = hostedTeamChip(t, offer.team ?? team?.team, offer.space);
     const changes = offer.changes ?? [];
     const names = [...new Set(changes.map((change) => change.heading?.trim() || t("rulesSetup.store.general")))];
     const title = names.length === 0 ? t("rulesSetup.store.teamOffer.titleNone")
@@ -968,6 +978,7 @@ export function RulesStoreList({ showStore, spacePages, pages, toolIds = [], wai
   return <>
     {status}
     {teamShare.noticeView}
+    {teamShare.offersFailed && <CommandText className="rules-received-line" i18nKey="rulesSetup.store.teamOffer.listFailed" command="wenlan team rules proposals" />}
     {entries.length > 0 && <section className="skills-list rules-tiles" aria-label={t("sidebar.rules")}>
       <TileSearch value={query} onChange={setQuery} label={t("rulesSetup.store.search")} />
       {ownTiles && <ToolFilterChips all={ruleTotal(entries)} active={shownFilter} onChange={setFilter} label={t("rulesSetup.where.placeLabel")} toolsLabel={t("rulesSetup.store.filterLabel")}
@@ -1021,8 +1032,11 @@ function FragmentTile({ entry, title, preview, open, openPage, openMenu }: {
         <span className="rules-tile-heading"><span className="skills-tile-title">{title}</span>
           {entry.rules !== undefined && entry.rules > 0 && <span className="rules-tile-count">{t("rulesSetup.store.count", { count: entry.rules })}</span>}</span>
         {preview && <span className="skills-tile-description">{preview}</span>}
-        <span className="skills-tile-tags">{entry.where !== undefined && <WhereChip where={entry.where} />}<RuleTileTag entry={entry} />{entry.notSent && <span className="skills-tile-tag" data-testid="rule-not-sent">{t("rulesSetup.store.notSent")}</span>}{!entry.notSent && !!entry.notSentCount && <span className="skills-tile-tag" data-testid="rule-not-sent-some">{t("rulesSetup.store.notSentSome", { count: entry.notSentCount })}</span>}</span>
+        <span className="skills-tile-tags">{entry.where !== undefined && <WhereChip where={entry.where} />}<RuleTileTag entry={entry} /></span>
       </button>
+      {/* What Wenlan stopped sending: brings back the told-once line with its Undo. */}
+      {(entry.notSent || !!entry.notSentCount) && <button type="button" className="skills-tile-state" data-testid={entry.notSent ? "rule-not-sent" : "rule-not-sent-some"}
+        onClick={showRulesAppliedAgain}>{entry.notSent ? t("rulesSetup.store.notSent") : t("rulesSetup.store.notSentSome", { count: entry.notSentCount })}</button>}
       {(entry.waitingReviewKey || entry.waitingSpaceId) && <button type="button" className="skills-tile-state skills-tile-attention" aria-label={t("rulesSetup.skillList.needsAnswerNamed", { name: title })}
         onClick={() => window.dispatchEvent(new CustomEvent("wenlan:open-review-row", { detail: entry.waitingSpaceId ? "spaces" : entry.waitingReviewKey }))}>{t("rulesSetup.skillList.needsAnswer")}</button>}
     </li>

@@ -6653,8 +6653,8 @@ fn a_tool_layer_is_found_by_any_spelling_of_its_name() {
 fn ux_skill_56_bring_in_later_undo_restores_cursor_only_rule() {
     let fixture = adopted_fixture();
     fixture.sync_generated(&[]);
-    std::fs::create_dir_all(fixture.setup.home.join(".cursor")).unwrap();
-    fixture.write(".cursor/AGENTS.md", "Portable later rule.\n");
+    std::fs::create_dir_all(fixture.setup.home.join(".cursor/rules")).unwrap();
+    fixture.write(".cursor/rules/wenlan.mdc", "Portable later rule.\n");
     let preview = fixture
         .setup
         .preview_adoption_using(fixture_rule_renderer, fixture_skill_renderer)

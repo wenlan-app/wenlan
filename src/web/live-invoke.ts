@@ -753,6 +753,7 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
   team_add_member: (a) => post("/api/team/members", { name: String(a.name), spaces: a.spaces ?? [], url: a.url ?? undefined }, AS_PERSON),
   team_update_member: (a) => http("PUT", `/api/team/members/${enc(String(a.id))}`, { name: a.name ?? undefined, spaces: a.spaces ?? undefined }, AS_PERSON),
   team_remove_member: (a) => http("DELETE", `/api/team/members/${enc(String(a.id))}`, undefined, AS_PERSON),
+  team_set_admin: (a) => http("PUT", `/api/team/members/${enc(String(a.id))}/admin`, { admin: a.admin === true }, AS_PERSON),
   team_new_member_key: (a) => post(`/api/team/members/${enc(String(a.id))}/key${a.url ? `?url=${encodeURIComponent(String(a.url))}` : ""}`, {}, AS_PERSON),
   team_invite: (a) => post("/api/team/invites", { name: String(a.name), email: a.email ?? undefined, spaces: a.spaces ?? [] }, AS_PERSON),
   team_new_invite_link: (a) => post(`/api/team/members/${enc(String(a.id))}/invite`, {}, AS_PERSON),
@@ -1334,6 +1335,7 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
       space: a?.domain ?? null,
       limit: a?.limit ?? 200,
       confirmed: a?.confirmed ?? null,
+      held: a?.held ?? false,
     }).then((r) =>
       (r.memories ?? []).map((info: any) => ({
         supersedes: null,
@@ -1643,6 +1645,7 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
   stop_ai_memory_import: () => post("/api/import/ai-memory/undo", {}, AS_PERSON),
   undo_ai_memory_tool: (a) => post("/api/import/ai-memory/undo-tool", { tool: a.tool }, AS_PERSON),
   follow_ai_memory_tool: (a) => post("/api/import/ai-memory/follow-tool", { tool: a.tool }, AS_PERSON),
+  tell_ai_memory_import: () => post("/api/import/ai-memory/told", {}),
   answer_thing_map_proposal: (a) => post(`/api/things/${enc(String(a?.id ?? ""))}/map/ops`, {
     expected_revision: Number(a?.revision ?? 0),
     ops: [{ op: a?.accept ? "accept" : "reject", proposal_id: String(a?.proposalId ?? "") }],
@@ -1784,13 +1787,24 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
     }
     return http(
       "DELETE",
-      `/api/memory/delete/${enc(sourceId)}?permanent=true`,
+      `/api/memory/delete/${enc(sourceId)}${a.permanent === false ? "" : "?permanent=true"}`,
       undefined,
       AS_PERSON,
-    );
+    ).then((reply) => {
+      if (a.permanent === false && !(reply?.deleted && reply?.restorable)) {
+        throw new Error("Could not forget this memory.");
+      }
+      return reply;
+    });
   },
+  restore_memory: (a) =>
+    post(`/api/memory/restore/${enc(a.sourceId)}`, {}, AS_PERSON).then((reply) => {
+      if (!reply?.restored) throw new Error("Could not restore this memory.");
+    }),
   update_memory_cmd: (a) =>
-    http("PUT", `/api/memory/${enc(a.sourceId)}/update`, { content: a.content }, AS_PERSON),
+    http("PUT", `/api/memory/${enc(a.sourceId)}/update`, {
+      content: a.content, expected_content: a.expectedContent, confirmed: a.confirmed,
+    }, AS_PERSON),
   get_activity: () => get("/api/activity"),
   list_onboarding_milestones: () =>
     get("/api/onboarding/milestones").then((r) => r.milestones ?? r),

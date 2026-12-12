@@ -54,8 +54,8 @@ const gemini = { id: "gemini-cli", name: "Gemini CLI" };
 const scope: PullbackCard = {
   id: "scope-preview",
   kind: "scope",
-  files: [".cursor/AGENTS.md"],
-  diff: "--- .cursor/AGENTS.md\n+++ .cursor/AGENTS.md\n@@ -1,1 +1,1 @@\n-Run tests before committing.\n+Run tests before committing and stop if they fail.\n",
+  files: [".cursor/rules/wenlan.mdc"],
+  diff: "--- .cursor/rules/wenlan.mdc\n+++ .cursor/rules/wenlan.mdc\n@@ -1,1 +1,1 @@\n-Run tests before committing.\n+Run tests before committing and stop if they fail.\n",
   reason: "Kept for this tool. Share across tools?",
   reason_code: "scope_edit",
 };
@@ -72,8 +72,8 @@ const conflict: PullbackCard = {
 const moves: PullbackCard = {
   id: "moves-preview",
   kind: "conflict",
-  files: [".cursor/AGENTS.md"],
-  diff: "--- .cursor/AGENTS.md\n+++ .cursor/AGENTS.md\n@@ -1,0 +1,1 @@\n+Answer in short paragraphs.\n",
+  files: [".cursor/rules/wenlan.mdc"],
+  diff: "--- .cursor/rules/wenlan.mdc\n+++ .cursor/rules/wenlan.mdc\n@@ -1,0 +1,1 @@\n+Answer in short paragraphs.\n",
   reason: "Cursor changed its rules after delivery.",
 };
 
@@ -93,7 +93,7 @@ const adoption: RulesAdoptionPlan = {
     { name: "Cursor", rule_files: 1, skills: 0, other_files: 1 },
   ],
   files: [
-    { path: ".cursor/AGENTS.md", added: 1, removed: 1, diff: scope.diff, text_diff: { kind: "file_text" }, tool: cursor },
+    { path: ".cursor/rules/wenlan.mdc", added: 1, removed: 1, diff: scope.diff, text_diff: { kind: "file_text" }, tool: cursor },
     { path: ".codex/skills/release-notes/SKILL.md", added: 1, removed: 1, tool: codex,
       diff: "--- .codex/skills/release-notes/SKILL.md\n+++ .codex/skills/release-notes/SKILL.md\n@@ -1,1 +1,1 @@\n-Write a release summary.\n+Write a short release summary.\n",
       text_diff: { kind: "file_text" } },

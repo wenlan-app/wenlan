@@ -2,6 +2,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { emit } from "@tauri-apps/api/event";
 import * as tauri from "../../../lib/tauri";
 import AiMemoryDialog from "./AiMemoryDialog";
 
@@ -19,9 +20,9 @@ function following(brought_in: { tool: string; memories: number }[], stopped: st
   };
 }
 
-function renderDialog() {
+function renderDialog(onClose = vi.fn()) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  render(<QueryClientProvider client={client}><AiMemoryDialog onClose={vi.fn()} /></QueryClientProvider>);
+  return render(<QueryClientProvider client={client}><AiMemoryDialog onClose={onClose} /></QueryClientProvider>);
 }
 
 beforeEach(() => {
@@ -39,9 +40,10 @@ describe("AiMemoryDialog", () => {
   it("UX-MEM-9 tells what came in from each tool, asks once, takes back one tool only and says how many", async () => {
     vi.mocked(tauri.getAiMemoryImport)
       .mockResolvedValueOnce(following([{ tool: "claude-code", memories: 12 }, { tool: "codex", memories: 3 }]))
-      .mockResolvedValue(following([{ tool: "claude-code", memories: 12 }], ["codex"]));
+      .mockResolvedValue({ ...following([{ tool: "claude-code", memories: 12 }], ["codex"]), held: 1 });
     vi.mocked(tauri.undoAiMemoryTool).mockResolvedValue({ tool: "codex", taken_back: 3, import: null });
-    renderDialog();
+    const onClose = vi.fn();
+    renderDialog(onClose);
     expect(await screen.findByText("Claude Code: 12 brought in")).toBeInTheDocument();
     expect(screen.getByText("Codex: 3 brought in")).toBeInTheDocument();
 
@@ -56,6 +58,13 @@ describe("AiMemoryDialog", () => {
     expect(screen.queryByText("Codex: 3 brought in")).not.toBeInTheDocument();
     expect(screen.getByText("Claude Code: 12 brought in")).toBeInTheDocument();
     expect(tauri.stopAiMemoryImport).not.toHaveBeenCalled();
+    expect(screen.getByText("1 on hold: two versions disagree")).toBeVisible();
+    vi.mocked(tauri.listMemoriesRich).mockResolvedValue([{ source_id: "mem-1", title: "", content: "Release policy\nMore detail" } as tauri.MemoryItem]);
+    fireEvent.click(screen.getByRole("button", { name: "Decide" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Release policy" }));
+    expect(tauri.listMemoriesRich).toHaveBeenCalledWith(undefined, undefined, undefined, 50, true);
+    expect(emit).toHaveBeenCalledWith("navigate-to-memory", { sourceId: "mem-1" });
+    await vi.waitFor(() => expect(onClose).toHaveBeenCalledOnce());
   });
 
   it("takes nothing back when the person says no", async () => {
@@ -240,6 +249,33 @@ describe("AiMemoryDialog", () => {
     fireEvent.keyDown(screen.getByRole("button", { name: "Take back what came in from Codex" }), { key: "Escape" });
     expect(onClose).toHaveBeenCalledOnce();
   });
+  it("UX-MEM-9 has no Start step: on by itself it offers Turn off; only after the person turned it off does it offer Turn on", async () => {
+    const found = [{ tool: "claude-code", memories: 120 }, { tool: "codex", memories: 40 }];
+    // Nobody decided, background AI ready: on, not read yet.
+    vi.mocked(tauri.getAiMemoryImport).mockResolvedValue({ found, ready: true, import: null });
+    const first = renderDialog();
+    expect(await screen.findByText("On · not read yet. Reading starts by itself.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Turn off" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Turn on|Start/ })).not.toBeInTheDocument();
+    first.unmount();
+
+    // Nobody decided, no background AI: it waits.
+    vi.mocked(tauri.getAiMemoryImport).mockResolvedValue({ found, ready: false, import: null });
+    const second = renderDialog();
+    expect(await screen.findByText("Waiting for background AI. Choose an AI in Settings first.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Turn off" })).toBeInTheDocument();
+    second.unmount();
+
+    // The person turned it off: Off, with Turn on.
+    vi.mocked(tauri.getAiMemoryImport).mockResolvedValue({ found, ready: true, import: null, off: true });
+    vi.mocked(tauri.startAiMemoryImport).mockResolvedValue(following([]).import!);
+    renderDialog();
+    expect(await screen.findByText("Off")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Turn off" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Turn on" }));
+    await vi.waitFor(() => expect(tauri.startAiMemoryImport).toHaveBeenCalledTimes(1));
+  });
+
   it("UX-MEM-9 goes by one name, says On with Turn off, and every tool's Take back sits at the same edge", async () => {
     vi.mocked(tauri.getAiMemoryImport).mockResolvedValue(following([{ tool: "claude-code", memories: 12 }, { tool: "codex", memories: 3 }]));
     renderDialog();

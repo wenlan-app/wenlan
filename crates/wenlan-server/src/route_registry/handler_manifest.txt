@@ -140,6 +140,7 @@ main|post|/api/import/ai-memory|wenlan_server::ai_memory_import::handle_run
 main|post|/api/import/ai-memory/undo|wenlan_server::ai_memory_import::handle_undo
 main|post|/api/import/ai-memory/undo-tool|wenlan_server::ai_memory_import::handle_undo_tool
 main|post|/api/import/ai-memory/follow-tool|wenlan_server::ai_memory_import::handle_follow_tool
+main|post|/api/import/ai-memory/told|wenlan_server::ai_memory_import::handle_told
 main|post|/api/import/chat-export|wenlan_server::import_routes::handle_chat_export_import
 main|post|/api/import/memories|wenlan_server::import_routes::handle_import_memories
 main|post|/api/ingest/memory|wenlan_server::ingest_routes::handle_ingest_memory
@@ -394,6 +395,8 @@ main|put|/api/team/rules/everywhere|wenlan_server::team_routes::rules::everywher
 main|get|/api/team/rules/shared|wenlan_server::team_routes::rules::shared
 main|post|/api/team/rules/share|wenlan_server::team_routes::rules::share
 main|post|/api/team/rules/unshare|wenlan_server::team_routes::rules::unshare
+main|post|/api/team/rules/locks|wenlan_server::team_routes::rules::lock
+main|post|/api/team/rules/unlock|wenlan_server::team_routes::rules::unlock
 main|get|/api/team/skills/shared|wenlan_server::team_routes::skills::shared
 main|post|/api/team/skills/share|wenlan_server::team_routes::skills::share
 main|post|/api/team/skills/unshare|wenlan_server::team_routes::skills::unshare

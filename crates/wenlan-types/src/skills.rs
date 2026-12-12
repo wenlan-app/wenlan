@@ -335,6 +335,11 @@ pub struct SpaceRulesResponse {
     /// which lists those pages under Rules by this and never by title.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub saved_rules_page_ids: Vec<String>,
+    /// For a Space tied to a repository: that repository's own `AGENTS.md`,
+    /// read from the person's copy, without Wenlan's part (UX-SKILL-47). It
+    /// is the project's own layer: read here, never copied anywhere.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repo_rules: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

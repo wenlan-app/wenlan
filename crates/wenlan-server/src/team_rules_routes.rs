@@ -443,14 +443,93 @@ fn share_error(settings: &FilePath, space: &str, error: rulesync_team::ShareErro
     }
 }
 
-/// POST /api/team/rules/proposals
+/// The person check before deciding offered changes, on the team host or
+/// on a computer that decides for a team hosted elsewhere (its owner
+/// manages it from here, or the owner made this person an admin). Only the
+/// person's own request is taken: the member key then goes to the team
+/// server for them, and the server asks again whether they may decide. The
+/// host's own pages also need tool sync on, as [`host_person`] says.
+fn decider_person(headers: &HeaderMap, hosting: bool) -> Result<(), ServerError> {
+    use crate::security::BindScope;
+    if !matches!(
+        crate::security::bind_scope_from_env(),
+        BindScope::Unset | BindScope::Loopback
+    ) {
+        return Err(ServerError::ValidationError(
+            DECIDED_ON_THIS_COMPUTER_ONLY.into(),
+        ));
+    }
+    if crate::rulesync_routes::require_local_person(headers).is_err() {
+        return Err(ServerError::ValidationError(ONLY_THE_PERSON.into()));
+    }
+    if hosting {
+        crate::repo_wiki_routes::require_project_review(headers)?;
+    }
+    Ok(())
+}
+
+/// The refusal on a Wenlan that listens beyond this computer
+/// (`WENLAN_BIND_ADDR`): no caller there counts as the person.
+const DECIDED_ON_THIS_COMPUTER_ONLY: &str = "This Wenlan listens beyond this computer \
+     (WENLAN_BIND_ADDR), so nobody can decide offered changes to the team's rules through it. \
+     The owner or an admin decides them from a Wenlan that listens on this computer only.";
+
+/// Whether this computer is a team's server.
+async fn hosting_here(settings: std::path::PathBuf) -> Result<bool, ServerError> {
+    super::blocking(move || Ok(hosts_here(&settings))).await
+}
+
+/// Whether this computer decides for a team hosted elsewhere.
+async fn decides_elsewhere(settings: std::path::PathBuf) -> Result<bool, ServerError> {
+    super::blocking(move || shared_space::decides_elsewhere(&settings)).await
+}
+
+/// POST /api/team/rules/proposals — the changes waiting for the person to
+/// decide: on the team host, its own pages; on a computer whose person owns
+/// or is an admin of a team hosted elsewhere, that team's pages they may
+/// read, from its server. A computer that is both shows both.
 pub(super) async fn proposals(
     headers: HeaderMap,
 ) -> Result<Json<Vec<TeamRulesHostProposal>>, ServerError> {
-    host_person(&headers).await?;
-    super::blocking(|| proposals_at(&shared_space::settings_path()))
-        .await
-        .map(Json)
+    let settings = shared_space::settings_path();
+    let hosting = hosting_here(settings.clone()).await?;
+    decider_person(&headers, hosting)?;
+    if !hosting && !decides_elsewhere(settings.clone()).await? {
+        // Neither: the answer this computer always gave.
+        host_person(&headers).await?;
+        return super::blocking(move || proposals_at(&settings))
+            .await
+            .map(Json);
+    }
+    let mut all = if hosting {
+        let settings = settings.clone();
+        super::blocking(move || proposals_at(&settings)).await?
+    } else {
+        Vec::new()
+    };
+    let mut refused = None;
+    let mut answered = hosting;
+    for answer in shared_space::governed_proposals(&settings).await? {
+        match answer {
+            Ok(list) => {
+                answered = true;
+                all.extend(list);
+            }
+            Err(error) => {
+                tracing::warn!(%error, "[team rules] a team's waiting changes were not read");
+                refused.get_or_insert(error);
+            }
+        }
+    }
+    // Only when no list came back at all is the reason the answer; a team
+    // that answered still shows its changes.
+    if let (false, Some(error)) = (answered, refused) {
+        return Err(error.into());
+    }
+    all.sort_by(|a, b| {
+        (&a.proposal.proposed_at, &a.proposal.id).cmp(&(&b.proposal.proposed_at, &b.proposal.id))
+    });
+    Ok(Json(all))
 }
 
 /// POST /api/team/rules/propose
@@ -464,26 +543,207 @@ pub(super) async fn propose(
         .map(Json)
 }
 
-/// POST /api/team/rules/proposals/{id}/decision
+/// POST /api/team/rules/proposals/{id}/decision — the person accepts a
+/// waiting change or sets it aside: on the team host's own pages, or, with
+/// the member key, on a team hosted elsewhere whose owner or admin they
+/// are, where it is recorded as theirs. Either way an accept then updates
+/// this computer's tool files.
 pub(super) async fn decide(
     State(state): State<SharedState>,
     Path(id): Path<String>,
     headers: HeaderMap,
     Json(request): Json<TeamRulesDecisionRequest>,
 ) -> Result<Json<TeamRulesHostDecision>, ServerError> {
-    host_person(&headers).await?;
+    let settings = shared_space::settings_path();
+    let hosting = hosting_here(settings.clone()).await?;
+    decider_person(&headers, hosting)?;
+    let elsewhere = decides_elsewhere(settings.clone()).await?;
+    if !hosting && !elsewhere {
+        host_person(&headers).await?;
+    }
     let db = state.read().await.db.clone();
     let root = crate::repo_wiki_routes::page_root_of(&state).await;
-    decide_and_deliver(
-        shared_space::settings_path(),
-        id,
-        request.accept,
-        db.as_deref(),
-        root.as_deref(),
-    )
-    .await
-    .map(Json)
+    if hosting || !elsewhere {
+        match decide_and_deliver(
+            settings.clone(),
+            id.clone(),
+            request.accept,
+            db.as_deref(),
+            root.as_deref(),
+        )
+        .await
+        {
+            Err(ServerError::NotFound(_)) if elsewhere => {}
+            decided => return decided.map(Json),
+        }
+    }
+    let Some(mut decision) = shared_space::decide_governed(&settings, &id, request.accept).await?
+    else {
+        return Err(ServerError::NotFound(NO_WAITING_CHANGE.into()));
+    };
+    // The note was the team server's, about its own repositories; this
+    // computer says only whether its own tool files were updated.
+    decision.note = None;
+    if !decision.accepted {
+        return Ok(Json(decision));
+    }
+    let tool_files = match db.as_deref() {
+        Some(db) => crate::skill_grow::sync_rules_files_reporting(db, root.as_deref()).await,
+        None => crate::skill_grow::ToolFiles::NotUpdated(NO_DATABASE.into()),
+    };
+    decision.note = match tool_files {
+        crate::skill_grow::ToolFiles::Updated => None,
+        crate::skill_grow::ToolFiles::NeedsAttention => Some(NEEDS_ATTENTION.into()),
+        crate::skill_grow::ToolFiles::NotUpdated(reason) => {
+            Some(format!("{NOT_DELIVERED}{reason}"))
+        }
+    };
+    Ok(Json(decision))
 }
+
+// ── Locking a team rule, for safety or permissions ─────────────────────
+
+/// The person check before a lock or an unlock, on the team host or on a
+/// computer whose person owns or is an admin of a team hosted elsewhere.
+/// Only the person's own request is taken: no AI tool, and no Wenlan that
+/// listens beyond this computer. The member key then goes to the team
+/// server for them, and the server asks again whether they may lock.
+fn locker_person(headers: &HeaderMap) -> Result<(), ServerError> {
+    use crate::security::BindScope;
+    use wenlan_types::team::team_lock::ONLY_THE_PERSON;
+    if !matches!(
+        crate::security::bind_scope_from_env(),
+        BindScope::Unset | BindScope::Loopback
+    ) {
+        return Err(coded(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "beyond_this_computer",
+            LOCKED_ON_THIS_COMPUTER_ONLY,
+        ));
+    }
+    if crate::rulesync_routes::require_local_person(headers).is_err() {
+        return Err(coded(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "only_person",
+            ONLY_THE_PERSON,
+        ));
+    }
+    Ok(())
+}
+
+/// The refusal on a Wenlan that listens beyond this computer
+/// (`WENLAN_BIND_ADDR`): no caller there counts as the person.
+const LOCKED_ON_THIS_COMPUTER_ONLY: &str = "This Wenlan listens beyond this computer \
+     (WENLAN_BIND_ADDR), so nobody can lock or unlock a team rule through it. The owner or an \
+     admin does it from a Wenlan that listens on this computer only.";
+
+/// Where this lock or unlock goes, after the person check.
+async fn lock_place(
+    headers: &HeaderMap,
+    team: Option<String>,
+) -> Result<(std::path::PathBuf, shared_space::LockPlace), ServerError> {
+    locker_person(headers)?;
+    let settings = shared_space::settings_path();
+    let hosting = hosting_here(settings.clone()).await?;
+    let place = super::blocking({
+        let settings = settings.clone();
+        move || shared_space::lock_place(&settings, hosting, team.as_deref())
+    })
+    .await?;
+    Ok((settings, place))
+}
+
+/// A lock refused on the team host, with its code beside the sentence.
+fn lock_error(error: rulesync_team::locks::LockError) -> ServerError {
+    match error {
+        rulesync_team::locks::LockError::Refused(refusal) => coded(
+            super::library::lock_status(refusal),
+            refusal.code(),
+            refusal.sentence(),
+        ),
+        rulesync_team::locks::LockError::Failed(error) => error.into(),
+    }
+}
+
+/// A refusal from a team hosted elsewhere, with the same code as on the
+/// host when it is one of the lock refusals.
+fn elsewhere_error(error: WenlanError) -> ServerError {
+    let sentence = match &error {
+        WenlanError::Validation(sentence)
+        | WenlanError::Conflict(sentence)
+        | WenlanError::NotFound(sentence) => sentence,
+        _ => return error.into(),
+    };
+    match rulesync_team::locks::LockRefusal::from_sentence(sentence) {
+        Some(refusal) => coded(
+            super::library::lock_status(refusal),
+            refusal.code(),
+            refusal.sentence(),
+        ),
+        None => error.into(),
+    }
+}
+
+/// POST /api/team/rules/locks — the person locks one rule group on a team
+/// Rules page, for safety or for permissions: on the team this computer
+/// hosts, as its owner; or, with the member key, on a team hosted elsewhere
+/// that they own or are an admin of, recorded as theirs. No AI tool may.
+pub(super) async fn lock(
+    headers: HeaderMap,
+    Json(request): Json<wenlan_types::team::TeamRuleLockRequest>,
+) -> Result<Json<wenlan_types::team::TeamRuleLockAnswer>, ServerError> {
+    let (settings, place) = lock_place(&headers, request.team.clone()).await?;
+    match place {
+        shared_space::LockPlace::Here => tokio::task::spawn_blocking(move || {
+            rulesync_team::locks::host_lock(&settings, &request).map_err(lock_error)
+        })
+        .await
+        .map_err(|error| ServerError::Internal(error.to_string()))?
+        .map(Json),
+        shared_space::LockPlace::Elsewhere => {
+            let team = request.team.clone();
+            shared_space::lock_elsewhere(
+                &settings,
+                team.as_deref(),
+                shared_space::LockChange::Lock(request),
+            )
+            .await
+            .map(Json)
+            .map_err(elsewhere_error)
+        }
+    }
+}
+
+/// POST /api/team/rules/unlock — the person takes the lock off one rule
+/// group, in the same places as [`lock`].
+pub(super) async fn unlock(
+    headers: HeaderMap,
+    Json(request): Json<wenlan_types::team::TeamRuleUnlockRequest>,
+) -> Result<Json<wenlan_types::team::TeamRuleLockAnswer>, ServerError> {
+    let (settings, place) = lock_place(&headers, request.team.clone()).await?;
+    match place {
+        shared_space::LockPlace::Here => tokio::task::spawn_blocking(move || {
+            rulesync_team::locks::host_unlock(&settings, &request).map_err(lock_error)
+        })
+        .await
+        .map_err(|error| ServerError::Internal(error.to_string()))?
+        .map(Json),
+        shared_space::LockPlace::Elsewhere => {
+            let team = request.team.clone();
+            shared_space::lock_elsewhere(
+                &settings,
+                team.as_deref(),
+                shared_space::LockChange::Unlock(request),
+            )
+            .await
+            .map(Json)
+            .map_err(elsewhere_error)
+        }
+    }
+}
+
+/// No team this computer decides for holds a waiting change with that ID.
+const NO_WAITING_CHANGE: &str = "No change to the team's Rules with that ID is waiting for review. See the waiting changes with: wenlan team rules proposals";
 
 /// The start of a decision's note when the accepted text did not reach the
 /// repositories' tool files; the reason follows.

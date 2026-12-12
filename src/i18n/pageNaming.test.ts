@@ -52,6 +52,10 @@ const KEPT: Record<Rule, Record<string, string>> = {
     "sourceAccess.reflectionLabel": "the person's remarks on a source",
     "sourceAccess.addReflection": "the person's remarks on a source",
     "aboutWenlan.releaseNotes": "release notes",
+    // What an AI tool keeps for itself, not a page (UX-MEM-7).
+    "memoryDetail.holdToolPreview": "the AI tool's own note",
+    "memoryDetail.holdToolUnknown": "the AI tool's own note",
+    "memoryDetail.holdNewer": "the AI tool's own note",
   },
   wiki: {
     "repoWiki.docs.notChecked": "names the /wenlan wiki command",

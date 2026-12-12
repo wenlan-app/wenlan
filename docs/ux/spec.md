@@ -301,9 +301,11 @@ and wait for evidence that people need them.
   getting started: the app opens on the page you read last, beside the Docs
   folder tree, or on Docs when there is none; afterwards (Back, the last tab
   closed) it goes to Docs, never reopening a page you just left. A refresh
-  keeps the screen the browser tab showed (a list, a page, a skill or rule
-  tab, a Space, Settings), not Docs ("refresh, taking me back to docs page,
-  which is wrong", 2026-12-09). The sidebar
+  keeps exactly what the browser tab showed: whatever screen it was (a list,
+  a page, a new page being written, a skill or rule tab, a Space, Settings,
+  Review, a topic) and the tabs open beside it, with the same one active, not
+  Docs or the page read last ("refresh, taking me back to docs page, which is
+  wrong", 2026-12-09; reported again 2026-12-12). The sidebar
   has no Home row and the tab strip no home button. Home stays where it still
   has a job: a library with fewer than ten pages or its getting-started card
   open, a team's side, the example wiki, the "What you're working on"
@@ -1228,12 +1230,21 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   and look the facts up through their Wenlan connection; the pointer holds no
   facts.
   原文：brief v3 steps 4（2026-12-10）。
-- **UX-MEM-9** `planned` Old notes come in in batches, with Undo per tool or
-  per memory, and the person is told after. Following runs by itself only
-  after a fact crossing tools, a correction stopping, and projects not mixing
-  are proven on a real setup and checked by an independent agent. Notes are
-  judged by the same AI that already does background reading.
-  原文：brief v3 steps 2-4 與 Privacy（2026-12-10）。
+- **UX-MEM-9** `planned` Following is on by default: once background AI is
+  on and ready and an AI tool keeps notes on this computer, Wenlan reads them
+  by itself. There is no Start step anywhere. Old notes come in in batches,
+  with Undo per tool or per memory. The person is told once, after the first
+  batch brings something in, on whichever surface they meet first (an AI
+  tool's first reply, the terminal, or Home on the web); the others then stay
+  quiet. The notice says how many memories came in and from which tools
+  (Home names the tools without a count, UX-HOME-2), that passwords stay out
+  and nothing is shared with a team, and how to take them back or turn this
+  off. When nothing came in, nothing is said. Turning it off is the person's
+  and is remembered: it never restarts by itself, an AI tool cannot turn it
+  on again, and the person can. With no background AI nothing starts and
+  nothing is said; status says it is waiting. Notes are judged by the same AI
+  that already does background reading.
+  原文：brief v3 steps 2-4 與 Privacy（2026-12-10）；選擇卡「Yes, on by default」（2026-12-11 19:02Z，問「Make following on by default for everyone with background AI on?」：「No Start step anywhere. You're told once what came in, with Take back and Turn off. Anyone who turned it off stays off.」）
 
 ## Sharing pages with a team
 
@@ -1517,7 +1528,8 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   still wins. An offline member keeps the
   last synced layer and sees its date. A refused sync removes its access and
   layer. Read holders and AI tools can submit proposals. Tool-file edits can be sent as proposals after the person confirms.
-  A person with Write on that Space can decide each proposal once. Shared
+  The team's owner, or an admin with Write on that Space, can decide each
+  proposal once; Write alone no longer decides (UX-RULE-SHARE-7). Shared
   rule text that looks like a credential is refused. A wiki pull request
   carries the bound project's rules and its opted-in team section. Anyone
   with repository read access can read that copy (UX-SKILL-7).
@@ -1926,7 +1938,9 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   `everywhere_parses_needs_the_person_and_is_listed`, and
   `team_rules_routes_refuse_an_ai_tool`.
 - **UX-RULE-SHARE-4** `shipped` On the computer that hosts a team, the owner's
-  web Rules page shows each open change a teammate offers to the team's Rules
+  web Rules page (and, as UX-RULE-SHARE-7 says, the Rules page on the own
+  computer of an admin, or of an owner whose team is hosted elsewhere)
+  shows each open change a teammate offers to the team's Rules
   as one tile among the team's tiles, under All only and outside the counts.
   Its chip is the hosted team tiles' own ("Team: Acme" for the team-wide page,
   "Team: Acme · Roadmap" for a Space's), so it reads like its neighbours; its
@@ -1952,7 +1966,8 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   or `--not-now`). Tests `UX-RULE-SHARE-4` in `RulesPageOwnerShape.test.tsx`
   and `live-invoke.web.test.ts`.
 - **UX-RULE-SHARE-5** `shipped` On a teammate's computer, the person or their
-  AI tool offers the team's owner a change to one of the team's Rules pages,
+  AI tool offers the team's owner or an admin a change to one of the team's
+  Rules pages,
   as the page's whole new text: `wenlan team rules offer --space NAME [--team
   NAME|ADDRESS] FILE|-` in the terminal (`everyone` is the team-wide page that
   reads Everywhere), or the MCP tool `offer_team_rule_change` (`space`,
@@ -1961,9 +1976,9 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   not refused: its offer goes as the person's AI tool (the owner sees "Amy's AI
   tool offers a change"), and the person's own goes as the person. The offer
   names the version this computer last received; it changes nothing until the
-  owner accepts it as a person (UX-RULE-SHARE-4). Sent, the terminal says
-  "Sent. Acme's owner decides; once accepted it reaches your tools with the
-  team's rules." and how to take it back (`wenlan team rules offer --withdraw
+  owner or an admin accepts it as a person (UX-RULE-SHARE-4). Sent, the
+  terminal says "Sent. Acme's owner or an admin decides; once accepted it
+  reaches your tools with the team's rules." and how to take it back (`wenlan team rules offer --withdraw
   ID`); the tool says it was sent as the person's AI tool and only the owner
   can accept it. An offer made on rules that changed since is refused, this
   computer reads the team's rules once more, and the answer carries the text
@@ -1981,6 +1996,41 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   `team_library_rules_test.rs`, `team_offer_test.rs`, `team_rules.rs`,
   `ux_rule_share_5_resent_after_not_now_waits_again`,
   `team_cli.rs` and `team_rule_offer_tool_tests.rs`.
+- **UX-RULE-SHARE-6** `shipped` A team has one role besides owner and
+  member: admin. Members offer changes to the team's rules; the owner or an
+  admin accepts them or sets them aside (UX-RULE-SHARE-7). An admin cannot
+  invite, remove or re-key anyone, change who can use a Space, or make
+  anyone an admin. Only the owner makes a member an admin, or an ordinary
+  member again, as the person: `wenlan team role MEMBER admin|member` asks
+  once at a terminal and says how to undo it, and on the web Team page the
+  person's menu offers "Make admin" (with the line "Can accept or set aside
+  the changes teammates offer to the team's rules") or "Remove admin". The
+  web asks nothing first: it says "Amy is an admin of Acme." with Undo, and
+  the person's row is tagged "Admin". No AI tool can make anyone an admin
+  (the route is person-only; there is no MCP tool). The owner cannot be made
+  an admin, and neither can a guest given only some Spaces. A team server on
+  an older Wenlan ignores the role, so an admin there is an ordinary member.
+  Tests `UX-RULE-SHARE-6` in `TeamPage.test.tsx`, `live-invoke.web.test.ts`
+  and `team_library_rules_test.rs`.
+  決定（2026-12-09，Qi-Xuan）：只加一個角色 admin，可以採納提議與鎖定；成員只能提議，擁有者或 admin 採納。英文字句待 Qi-Xuan 確認。
+- **UX-RULE-SHARE-7** `shipped` An admin, and an owner whose team is hosted
+  on another computer, decide offered changes from their own computer, the
+  same way the team host does: `wenlan team rules proposals` and `wenlan
+  team rules proposals decide ID --accept|--not-now` in the terminal, and
+  the offer tiles of UX-RULE-SHARE-4 on the web Rules page, each chip naming
+  the team. Their own Wenlan takes the request only from the person (an AI
+  tool is refused) before it sends their member key to the team server,
+  which asks again whether they are the owner or an admin and shows only the
+  changes on the Rules pages they can read; a change on a page they cannot
+  read is not found. An accept or a Not now is recorded as theirs. An admin
+  may accept their own offer, as the owner may. A teammate who is not an
+  admin is never asked for offers, and an AI tool's own key is refused by
+  the team server. A team server too old for this is said so, with the next
+  step. The older per-Space decision route takes only the owner or an
+  admin with Write on that Space. Tests `UX-RULE-SHARE-7` in
+  `team_library_rules_test.rs`, `RulesPageOwnerShape.test.tsx` and
+  `rulesync_team_test.rs`.
+  決定（2026-12-11 04:25Z，Qi-Xuan 點選「Yes, as planned」）：admin 在自己的電腦上，用自己的成員金鑰行事，但要先經自己的文瀾確認是本人。英文字句待 Qi-Xuan 確認。
 - **UX-SKILL-SHARE-1** `shipped` On the computer that hosts a team, the
   owner shares one of their own skills with the team, Everywhere or in one
   team Space, with one yes and no review step: `wenlan team skills share
@@ -2177,7 +2227,7 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   `ux_skill_share_4_a_skill_offer_names_the_received_version_and_screens_first`,
   `ux_skill_share_4_a_stale_skill_offer_carries_the_team_copy_now`,
   `ux_skill_share_4_a_member_key_offers_a_skill_change_and_the_owner_accepts`,
-  `only_the_offer_paths_open_to_a_member_key`,
+  `only_the_offer_and_decision_paths_open_to_a_member_key`,
   `ux_skill_share_4_team_skills_offer_goes_as_the_person_or_their_ai_tool`,
   `ux_skill_share_4_received_lists_own_skill_offers`, and the
   `ux_skill_share_4` tests in `team_skill_offer_tool_tests.rs`.
@@ -2517,8 +2567,13 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   If an addition stops early, sync or restore rolls back that addition and
   keeps earlier tools enrolled. Gemini
   CLI owns the delivery to the legacy Gemini rule path and Antigravity's
-  own overlay goes to its config rule path. Cursor receives Markdown at
-  `~/.cursor/AGENTS.md`. Automatic loading by Cursor is unverified.
+  own overlay goes to its config rule path. Cursor receives its personal
+  rules at `~/.cursor/rules/wenlan.mdc`, with the exact always-apply header
+  Cursor requires. On the next delivery after this change, Wenlan removes an
+  old `~/.cursor/AGENTS.md` only when its bytes still equal the last delivery;
+  an edited file stays untouched and is reported once. A Cursor rule file
+  whose Wenlan header changed is left untouched until that exact header is
+  restored. Cursor's automatic loading is still unverified.
   A skill that exceeds 32 MiB total or 2048 files and directories stays
   where it is, unmanaged. The preview states the limit it exceeded.
   An AI session or named agent may run `wenlan rules status`, `wenlan rules
@@ -2547,7 +2602,7 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   or preserve the permissions of the destination it would have to replace.
   原文（2026-11-22）：「有 CLI，那你就能幫我執行，只在 AI 也要能支援」
   原文：「我希望能把現有電腦上的一套改成用 wenlan 這套，目標就是減少摩擦和增加開發體驗，包含技能等等這些」（2026-11-20 08:11Z）。英譯待 Qi-Xuan 確認："I want to switch the setup on my current computer to Wenlan's system to reduce friction and improve the development experience, including skills."
-  Tests `ux_skill_15_rulesync_adopt_and_restore_exact_bytes_and_links`, `codex_delivery_reports_its_link_and_managed_state`, `personal_rules_dry_run_labels_skill_sources`, `adopted_skill_updates_share_the_registry_check_without_applying`, `personal_rules_dry_run_previews_the_generated_codex_header_change`, `adoption_replaces_the_codex_header_and_restore_keeps_the_script`, `personal_rules_dry_run_leaves_an_oversized_skill_unmanaged`, `personal_rules_dry_run_names_git_destinations_and_plans_codex_link_replacement`, `rulesync_share_writes_codex_and_cursor_skills_at_their_native_paths`, `rulesync_more_personal_targets_round_trip_with_pinned_binary` and `rulesync_adds_cursor_to_the_existing_adoption_and_restores_every_tool`.
+  Tests `ux_skill_15_rulesync_adopt_and_restore_exact_bytes_and_links`, `codex_delivery_reports_its_link_and_managed_state`, `personal_rules_dry_run_labels_skill_sources`, `adopted_skill_updates_share_the_registry_check_without_applying`, `personal_rules_dry_run_previews_the_generated_codex_header_change`, `adoption_replaces_the_codex_header_and_restore_keeps_the_script`, `personal_rules_dry_run_leaves_an_oversized_skill_unmanaged`, `personal_rules_dry_run_names_git_destinations_and_plans_codex_link_replacement`, `rulesync_share_writes_codex_and_cursor_skills_at_their_native_paths`, `rulesync_more_personal_targets_round_trip_with_pinned_binary`, `rulesync_adds_cursor_to_the_existing_adoption_and_restores_every_tool`, `cursor_body_edits_are_promoted_but_header_edits_are_refused` and `cursor_legacy_file_migration_requires_receipt_equality`.
   Tests `rulesync_restore_keeps_accepted_tool_only_lines_in_byte_order`,
   `rulesync_restore_blocks_a_settled_rewrite_of_an_original_rule`,
   `rulesync_restore_then_adopt_keeps_the_rule_tool_only`,
@@ -4015,8 +4070,14 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   Rules page. These are the same rules and skills the Rules and Skills pages
   show with a where chip (UX-SKILL-19, UX-SKILL-42), read from the Space's
   side; nothing is kept twice. A Space with none of its own and a person with
-  nothing everywhere shows no group. A repo's own hand-written rule files and
-  skills folder are not listed: Wenlan does not read them. A teammate's side
+  nothing everywhere shows no group. For a Space tied to a repository, the
+  repository's own `AGENTS.md` is that project's own layer: `read_space_rules`
+  and `wenlan rules --format json` give its text (outside Wenlan's part, read
+  from the person's copy, cut at a line past 32 KB, Codex's own default), and
+  `wenlan rules` names it in one line. Wenlan reads it there and copies it
+  nowhere. A linked or missing file gives nothing. Its skills folder is not
+  listed yet. Test
+  `ux_skill_47_the_repos_own_agents_md_is_read_without_wenlans_part`. A teammate's side
   shows no group until team rules have one.
   原文："So the rules/skills default to show user-level, and space show the repo-level?" (2026-12-09); choice card "All, then build" on the brief "Where each rule applies" (2026-12-09).
 - **UX-SKILL-48** `shipped` A Space tied to a code repository is the same
@@ -4132,10 +4193,14 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   not make its wording the person's own; it remains a separate proposal. Qi-Xuan chose "Yes, only my own words", 2026-12-11. Wenlan adds a passing line and takes out one that fails, and records
   it as done by Wenlan, never as the person's. One quiet line above the Rules
   list says what happened in plain words: "3 rules added from your pages · Undo"
-  or "Wenlan stopped sending 2 rules an AI wrote without your say-so · See them
+  or "Wenlan stopped sending 2 rules that weren't your own words · See them
   · Undo" (See them lists the rules' own words; the terminal prints them under
-  the line, and `read_personal_rules` lists them too). It is not a row, is
-  not counted in the pill, and goes away after Undo or 7 days. A change that
+  the line, and `read_personal_rules` lists them too). Everything Wenlan
+  stopped sending is one line with one Undo, however many passes took rules
+  out. It is not a row and is not counted in the pill. It is told once: after
+  the page has shown it, it is gone on the next visit; a tile's "not sent to
+  your tools" brings it back with its Undo, and the terminal and
+  `read_personal_rules` keep it until Undo or 7 days. A change that
   still waits for a tool's rule file shows Undo too (UX-SKILL-55). Only the person
   can Undo (the app or `wenlan rules review <id> undo`; an AI tool is
   refused). Undo puts everything back at once and sticks: the words and the
@@ -4188,7 +4253,7 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   while an older move plan or its 24-hour offer is held; the offer is dropped.
   Lines that pass go into shared rules quietly (the tools already had them, so
   no line says so). Lines that fail stay out: one line, "Wenlan stopped sending
-  N rules an AI wrote without your say-so · See them · Undo", covers all of
+  N rules that weren't your own words · See them · Undo", covers all of
   them, and one Undo puts them
   all back. A Space the person accepted one at a time, with no library yes,
   gets the library yes recorded with the cleanup, and the old lines are judged

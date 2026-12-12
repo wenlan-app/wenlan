@@ -46,7 +46,7 @@ LINES = [
     {"id": "newest-wins", "text": "If two copies differ, the newest wins, and you are told once with Undo.",
      "checks": ["differ_skill"]},
     {"id": "asks-rarely", "text": "Wenlan asks only when it truly can't decide (almost never).",
-     "checks": ["asks"]},
+     "checks": ["asks", "one_card_per_skill", "skill_two_names"]},
     {"id": "layer-who", "text": "Each item shows its layer and who set it.",
      "checks": ["who_set_it"]},
     {"id": "project", "text": "A project's own AGENTS.md applies to that place, for personal and team use.",
@@ -229,7 +229,7 @@ def add_skill(s):
 
 def rule_files(s):
     out = []
-    for rel in (".claude/CLAUDE.md", ".codex/AGENTS.md", ".gemini/GEMINI.md", ".cursor/AGENTS.md",
+    for rel in (".claude/CLAUDE.md", ".codex/AGENTS.md", ".gemini/GEMINI.md", ".cursor/rules/wenlan.mdc",
                 ".config/opencode/AGENTS.md", ".copilot/copilot-instructions.md",
                 ".gemini/antigravity/GEMINI.md", ".muse/AGENTS.md"):
         p = os.path.join(s.home, rel)
@@ -412,12 +412,213 @@ def keys(s):
     return status, "; ".join(summary) + ".", proof
 
 
+def skill_body(text):
+    """A SKILL.md without its frontmatter, so a copy under another name compares equal."""
+    text = (text or "").replace("\r\n", "\n")
+    m = re.match(r"^---\n.*?\n---\n?", text, re.S)
+    return (text[m.end():] if m else text).strip()
+
+
+def send_skill(s, name, body):
+    """Sends a skill the way an AI tool does (`save_skill`)."""
+    s.cli_json("tool", "call", "save_skill", "--json", json.dumps({
+        "name": name, "description": "Probe skill. Use only when asked for %s." % name,
+        "body": body, "scope": {"kind": "shared"}}))
+
+
+def skill_cards(s):
+    """Waiting skill cards: name -> card ids, and SKILL.md text (no frontmatter) -> names."""
+    cards, bodies = {}, {}
+    for i in s.review_items():
+        p = i.get("proposal") or i.get("update") or {}
+        if i.get("kind") not in ("skill_proposal", "skill_update") or not p.get("name"):
+            continue
+        cards.setdefault(p["name"], []).append(i.get("id"))
+        md = [f.get("text", "") for f in p.get("files") or [] if f.get("path") == "SKILL.md"]
+        if md and skill_body(md[0]):
+            bodies.setdefault(skill_body(md[0]), set()).add(p["name"])
+    return cards, bodies
+
+
+def one_card_per_skill(s):
+    """An AI tool sending the same skill again, or a newer version of it, leaves
+    one card; no skill is listed twice."""
+    name = "%s-card-%d" % (PROBE, int(time.time()))
+    body = "Say that the card probe ran."
+    send_skill(s, name, body)
+    send_skill(s, name, body)
+    send_skill(s, name, body + " Version two.")
+    proof = ["as an AI tool, sent skill `%s` twice, then a newer version of it" % name]
+    cards, _ = skill_cards(s)
+    held, _ = s.cli_json("skills", "list")
+    names = [k.get("name") for k in (held or {}).get("skills", [])]
+    # A skill update on offer and a proposal for the same skill are two cards for one skill too.
+    many_cards = sorted(n for n, ids in cards.items() if len(ids) > 1)
+    listed_twice = sorted(n for n in set(names) if names.count(n) > 1)
+    proof.append("`wenlan rules review`: %d skill card(s) for %d skill(s)"
+                 % (sum(len(v) for v in cards.values()), len(cards)))
+    proof.append("`wenlan skills list`: %d skill(s), %d name(s) listed more than once"
+                 % (len(names), len(listed_twice)))
+    proof += ["  more than one card: %s" % n for n in many_cards[:5]]
+    proof += ["  listed more than once: %s" % n for n in listed_twice[:5]]
+    if name not in cards:
+        return UNCHECKED, "The skill sent as an AI tool left no card, so duplicates can't be seen.", proof
+    gaps = []
+    if name in many_cards:
+        gaps.append("a skill sent again by an AI tool is shown as more than one card")
+    others = [n for n in many_cards if n != name]
+    if others:
+        gaps.append("%d of your skills have more than one card waiting" % len(others))
+    if listed_twice:
+        gaps.append("%d of your skills are listed twice" % len(listed_twice))
+    if gaps:
+        return NOT_YET, "Not each skill is shown once: " + "; ".join(gaps) + ".", proof
+    return TRUE, "Each skill is shown once, even when an AI tool sends it again or sends a newer version.", proof
+
+
+def skill_two_names(s):
+    """The same skill text sent under two names is one card, not two."""
+    name = "%s-twin-%d" % (PROBE, int(time.time()))
+    body = "Say that the twin probe ran, %s." % name
+    send_skill(s, name, body)
+    send_skill(s, name + "-again", body)
+    proof = ["as an AI tool, sent the same skill as `%s` and as `%s-again`" % (name, name)]
+    cards, bodies = skill_cards(s)
+    two = sorted(" and ".join(sorted(ns)) for ns in bodies.values() if len(ns) > 1)
+    proof += ["  same text, two cards: %s" % n for n in two[:5]]
+    if name not in cards and name + "-again" not in cards:
+        return UNCHECKED, "The skill sent as an AI tool left no card, so duplicates can't be seen.", proof
+    if any(name in ns for ns in bodies.values() if len(ns) > 1):
+        return NOT_YET, "The same skill sent under two names is shown as two cards.", proof
+    if two:
+        return NOT_YET, "%d of your skills are shown as two cards under two names." % len(two), proof
+    return TRUE, "The same skill under two names is shown as one card.", proof
+
+
+def scratch_browser_url(s):
+    """The setup's own web build, opened the way `wenlan open` opens it for the
+    person: a one-time pass from this scratch daemon, asked for with the copy's
+    own person key. Only for a daemon on this computer whose data is inside the
+    copy, never the real one (port 7878 or data outside the copy)."""
+    import urllib.request
+    host = s.env.get("WENLAN_HOST", "")
+    data = os.path.realpath(s.env.get("WENLAN_DATA_DIR", ""))
+    m = re.match(r"^http://(127\.0\.0\.1|localhost):(\d+)/?$", host)
+    if not m or m.group(2) == "7878":
+        raise RuntimeError("not a scratch daemon on this computer: %s" % host)
+    if not data.startswith(s.root + os.sep):
+        raise RuntimeError("the daemon's data is not inside the copy")
+    key = open(os.path.join(data, "person.key")).read().strip()
+    req = urllib.request.Request(host.rstrip("/") + "/api/person/browser-pass", data=b"{}", method="POST",
+                                 headers={"content-type": "application/json", "x-wenlan-caller": "person",
+                                          "x-wenlan-person-key": key})
+    with urllib.request.urlopen(req, timeout=10) as r:
+        pass_ = json.load(r)["pass"]
+    return "%s/?pass=%s" % (host.rstrip("/"), pass_)
+
+
+def web_walk(s):
+    """Walks the web screens once (scripts/product_check_web.cjs) and keeps what it saw."""
+    if hasattr(s, "web_seen"):
+        return s.web_seen
+    if not getattr(s, "web_from", None):
+        s.web_seen = {"error": "no checkout with Playwright was given (--web-from)"}
+        return s.web_seen
+    stamp = int(time.time())
+    titles = ["%s page %d %d" % (PROBE, i, stamp) for i in range(1, 7)]
+    script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "product_check_web.cjs")
+    try:
+        for t in titles:
+            s.cli_json("tool", "call", "write_page", "--json", json.dumps({"title": t, "content": "A probe page."}))
+        env = dict(s.env, PRODUCT_CHECK_URL=scratch_browser_url(s))  # not on the command line
+        # HOME is the copy's fake home here; Playwright's browsers sit under the real one.
+        if "PLAYWRIGHT_BROWSERS_PATH" not in env:
+            real = os.path.expanduser("~")
+            mac = os.path.join(real, "Library", "Caches", "ms-playwright")
+            env["PLAYWRIGHT_BROWSERS_PATH"] = mac if os.path.isdir(mac) else os.path.join(real, ".cache", "ms-playwright")
+        out = subprocess.run(["node", script, "--pages", "\n".join(titles)]
+                             + (["--shots", s.web_shots] if getattr(s, "web_shots", None) else []),
+                             cwd=s.web_from, env=env,
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=1800)
+        s.web_seen = json.loads(out.stdout.strip().splitlines()[-1]) if out.stdout.strip() else \
+            {"error": "the web walk printed nothing: %s" % out.stderr.strip()[-200:]}
+    except (OSError, ValueError, KeyError, RuntimeError, subprocess.TimeoutExpired) as e:
+        s.web_seen = {"error": "the web walk failed: %s" % str(e)[:200]}
+    return s.web_seen
+
+
+def web_screens(s):
+    """The screens the walk opened, or (None, why, proof) when it can't be judged."""
+    seen = web_walk(s)
+    all_screens = seen.get("screens") or []
+    screens = [x for x in all_screens if "error" not in x]
+    failed = ["could not open %s: %s" % (x["name"], x["error"]) for x in all_screens if "error" in x]
+    if seen.get("error") or not screens:
+        return None, "Web screens not tried: %s." % (seen.get("error") or "no screen opened"), failed
+    proof = ["walked: " + ", ".join(x["name"] for x in screens)] + failed
+    skills = seen.get("skills") or {}
+    if skills.get("error") or (skills.get("held") and not skills.get("walked")):
+        return None, "Web screens only partly tried: no skill's own screen could be opened.", proof
+    held, walked = skills.get("held"), skills.get("walked") or 0
+    if held is None:
+        proof.append("the Skills count was not shown, so it is not known whether every skill was walked")
+    elif walked < held:
+        proof.append("walked %d of %d skills' own screens" % (walked, held))
+    # Some screens not tried: the result can't be "true".
+    s.web_partial = bool(failed) or held is None or walked < held
+    return screens, None, proof
+
+
+def web_result(s, ok_text, proof):
+    if getattr(s, "web_partial", False):
+        return PARTLY, ok_text + " But not every screen could be opened, so this is not the whole app.", proof
+    return TRUE, ok_text, proof
+
+
+def web_back_once(s):
+    screens, why, proof = web_screens(s)
+    if screens is None:
+        return UNCHECKED, why, proof
+    two = [x["name"] for x in screens if x["backs"] > 1]
+    proof += ["  %s: %d back controls" % (x["name"], x["backs"]) for x in screens if x["backs"] > 1]
+    if two:
+        return NOT_YET, "%d screen(s) show more than one way back: %s." % (len(two), ", ".join(two[:5])), proof
+    return web_result(s, "Every screen walked has one way back.", proof)
+
+
+def web_shown_once(s):
+    screens, why, proof = web_screens(s)
+    if screens is None:
+        return UNCHECKED, why, proof
+    twice = [(x["name"], r.splitlines()[0]) for x in screens for r in x.get("repeated") or []]
+    proof += ["  %s: \"%s\" shown twice" % t for t in twice[:8]]
+    if twice:
+        return NOT_YET, "%d label(s) are shown twice on one screen, e.g. \"%s\" on %s." % (
+            len(twice), twice[0][1], twice[0][0]), proof
+    return web_result(s, "No screen walked shows the same heading or label twice.", proof)
+
+
+def web_recent_all(s):
+    seen = web_walk(s)
+    recent = seen.get("recent")
+    if seen.get("error") or not recent or recent.get("error"):
+        return UNCHECKED, "Recent not tried: %s." % (seen.get("error") or (recent or {}).get("error")
+                                                      or "no probe pages were opened"), []
+    if not recent.get("found"):
+        return UNCHECKED, "No Recent list was found in the sidebar after opening pages.", []
+    proof = ["opened %d probe pages; Recent shows %d of them" % (recent["opened"], recent["shown"])]
+    if recent["shown"] < recent["opened"]:
+        return NOT_YET, "Recent shows %d of the %d pages just opened." % (recent["shown"], recent["opened"]), proof
+    return TRUE, "Recent shows every page just opened.", proof
+
+
 JOURNEYS = {
     "every_tool": every_tool, "asks": asks, "who_set_it": who_set_it, "keys": keys,
     "add_rule": add_rule, "edit_rule": edit_rule, "add_skill": add_skill, "differ_skill": differ_skill,
+    "one_card_per_skill": one_card_per_skill, "skill_two_names": skill_two_names,
+    "web_back_once": web_back_once, "web_shown_once": web_shown_once, "web_recent_all": web_recent_all,
 }
 # Read-only looks first, then the steps that change the setup.
-# asks and who_set_it run last, so they also see what the probes above made Wenlan ask or record.
 def links_outside(home, root):
     """Links under home whose real place is outside root: (link, real target)."""
     root = os.path.realpath(root)
@@ -475,11 +676,15 @@ def contain(args):
     return 1 if left else 0
 
 
-RUN_ORDER = ["every_tool", "keys", "add_rule", "edit_rule", "add_skill", "differ_skill", "asks", "who_set_it"]
+# The skill-card journeys run after asks: the cards they make on purpose are not questions the journeys raised.
+RUN_ORDER = ["every_tool", "keys", "add_rule", "edit_rule", "add_skill", "differ_skill", "asks", "who_set_it",
+             "one_card_per_skill", "skill_two_names", "web_back_once", "web_shown_once", "web_recent_all"]
 
 
 def run(args):
     s = Setup(args.env)
+    s.web_from = args.web_from
+    s.web_shots = os.path.join(args.out, "%s-screens" % args.setup) if args.web_from else None
     results = {}
     outside = links_outside(s.root, s.root)
     for name in RUN_ORDER:
@@ -487,14 +692,14 @@ def run(args):
             results[name] = {"status": UNCHECKED, "proof": [os.path.relpath(l, s.root) for l, _ in outside[:10]],
                              "summary": "Not tried: the copy still links to %d real place(s) outside it, and "
                                         "nothing may write there." % len(outside)}
-            print("%-13s %-9s %s" % (name, UNCHECKED, results[name]["summary"]))
+            print("%-18s %-9s %s" % (name, UNCHECKED, results[name]["summary"]))
             continue
         try:
             status, summary, proof = JOURNEYS[name](s)
         except Exception as e:  # a broken step is unchecked, never a pass
             status, summary, proof = UNCHECKED, "The check itself failed: %s" % str(e)[:300], []
         results[name] = {"status": status, "summary": summary, "proof": proof}
-        print("%-13s %-9s %s" % (name, status, summary))
+        print("%-18s %-9s %s" % (name, status, summary))
     os.makedirs(args.out, exist_ok=True)
     out = {"setup": args.setup, "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
            "journeys": results}
@@ -576,8 +781,10 @@ def page(args):
             got = [r["journeys"].get(c["check"], {}).get("status") for r in runs]
             if NOT_YET in got or PARTLY in got:
                 md.append("- Still happens: %s (%s)" % (c["catch"], c["date"]))
+            elif not got or all(x in (None, UNCHECKED) for x in got):
+                md.append("- Not tried tonight: %s (%s)" % (c["catch"], c["date"]))
     for c in unmapped:
-        md.append("- No check yet: %s (%s)" % (c["catch"], c["date"]))
+        md.append("- No check yet: %s (%s)%s" % (c["catch"], c["date"], ". " + c["why"] if c.get("why") else ""))
     md.append("")
     md.append("How each was tried: %s" % ", ".join("%s at %s" % (r["setup"], r["at"]) for r in runs))
     with open(os.path.join(args.out, "scorecard.md"), "w") as f:
@@ -588,6 +795,93 @@ def page(args):
     print("\n".join(md))
 
 
+# ---------------------------------------------------------------- the look judge
+
+JUDGE_PROMPT = """You are judging how Wenlan's web screens look and read, the way its maintainer
+would on first sight. The screenshots attached were taken tonight on scratch copies of a
+fresh setup and of his real setup. The code checks already decided pass or fail; you
+only add what a code check cannot see. Look for, and name only what you actually see:
+- borders or contrast louder than the screens around them;
+- a number, cap or count on screen that looks invented ("at most 3", "show 4");
+- internal ids, file paths, jargon, one tool's name in copy meant for any tool, "Untitled";
+- English that wraps or is cut off;
+- clutter: something on a screen the person does not need there;
+- the same thing shown or asked twice.
+Answer in plain English, at most 8 numbered lines, each "<screenshot name>: <what is wrong>".
+If nothing is wrong, answer exactly: Nothing found.
+"""
+
+
+def find_codex():
+    import shutil
+    for c in (shutil.which("codex"), "/opt/homebrew/bin/codex", "/usr/local/bin/codex"):
+        if c and os.path.isfile(c) and os.access(c, os.X_OK):
+            return c
+    return None
+
+
+def codex_model():
+    """The model Codex uses by default: the top-level `model` in its config, not a profile's."""
+    home = os.environ.get("CODEX_HOME") or os.path.expanduser("~/.codex")
+    try:
+        text = open(os.path.join(home, "config.toml"), encoding="utf-8", errors="replace").read()
+    except OSError:
+        return ""
+    top = re.split(r"^\s*\[", text, maxsplit=1, flags=re.M)[0]
+    m = re.search(r'^model\s*=\s*"([^"]+)"', top, re.M)
+    return m.group(1) if m else ""
+
+
+def judge(args):
+    """Asks a model (Astra through Codex, by default) to look at tonight's screenshots
+    and adds its notes to the page. Never changes a pass or fail; whatever goes wrong,
+    the page says the look was not judged."""
+    model = args.model or os.environ.get("PRODUCT_CHECK_JUDGE_MODEL", "")
+    try:
+        head = "## Look and wording (%s; notes, not pass or fail)" % (model or codex_model() or "Codex's default model")
+        body = judge_body(args, model)
+    except Exception:  # never leave the page without its look section
+        head, body = "## Look and wording", "Not judged: the look check itself failed."
+    with open(os.path.join(args.out, "scorecard.md"), "a") as f:
+        f.write("\n%s\n\n%s\n" % (head, body))
+    print(body)
+
+
+def judge_body(args, model):
+    import signal
+    shots = sorted(glob.glob(os.path.join(args.out, "*-screens", "*.png")))
+    codex = find_codex()
+    if not shots:
+        return "Not judged: no screenshots were taken tonight."
+    if not codex:
+        return "Not judged: Codex is not installed here."
+    answer = os.path.join(args.out, "judge.md")
+    if os.path.exists(answer):
+        os.remove(answer)  # an earlier answer must never stand in for tonight's
+    cmd = [codex, "exec", "--sandbox", "read-only", "--skip-git-repo-check", "-C", args.out,
+           "--output-last-message", answer]
+    if model:
+        cmd += ["-m", model]
+    for p in shots:
+        cmd += ["-i", p]
+    # `-i` takes every value up to the next flag: `--` ends it, so the prompt stays the prompt.
+    cmd += ["--", JUDGE_PROMPT + "\nScreenshots: " + ", ".join(
+        "%s/%s" % (os.path.basename(os.path.dirname(p)), os.path.basename(p)) for p in shots)]
+    with open(os.devnull) as nul:
+        proc = subprocess.Popen(cmd, stdin=nul, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                start_new_session=True)
+        try:
+            code = proc.wait(timeout=args.timeout)
+        except subprocess.TimeoutExpired:
+            os.killpg(proc.pid, signal.SIGKILL)  # the whole group: a wrapper's child too
+            proc.wait()
+            return "Not judged: it took longer than %d minutes." % (args.timeout // 60)
+    text = open(answer, encoding="utf-8", errors="replace").read().strip() if os.path.isfile(answer) else ""
+    if code != 0 or not text:
+        return "Not judged: Codex stopped without an answer (exit %d)." % code
+    return text
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = ap.add_subparsers(dest="cmd")
@@ -595,11 +889,16 @@ def main(argv=None):
     r.add_argument("--env", required=True)
     r.add_argument("--setup", required=True, help="a name for this setup, e.g. fresh or your-setup")
     r.add_argument("--out", required=True)
+    r.add_argument("--web-from", help="a checkout whose node_modules holds Playwright, for the web_* journeys")
     p = sub.add_parser("page")
     p.add_argument("--out", required=True)
     p.add_argument("--catches")
     p.add_argument("--expect", help="comma-separated setup names that should have run")
     p.add_argument("--date")
+    j = sub.add_parser("judge")
+    j.add_argument("--out", required=True)
+    j.add_argument("--model", help="default: PRODUCT_CHECK_JUDGE_MODEL, else Codex's own default")
+    j.add_argument("--timeout", type=int, default=1200)
     c = sub.add_parser("contain")
     c.add_argument("--root", required=True, help="the copy made by real-data-copy.sh")
     c.add_argument("--max-mb", type=int, default=500)
@@ -608,6 +907,8 @@ def main(argv=None):
         run(args)
     elif args.cmd == "page":
         page(args)
+    elif args.cmd == "judge":
+        judge(args)
     elif args.cmd == "contain":
         return contain(args)
     else:

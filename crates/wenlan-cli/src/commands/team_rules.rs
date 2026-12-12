@@ -58,13 +58,14 @@ pub enum TeamRulesCmd {
         #[arg(long, value_name = "NAME", default_value = "everyone")]
         space: String,
     },
-    /// List the changes to the team's Rules waiting for review.
+    /// List the changes to the team's Rules waiting for review: on the team
+    /// host, or on the computer of the team's owner or an admin.
     Proposals {
         #[command(subcommand)]
         command: Option<TeamRulesProposalsCmd>,
     },
-    /// Offer a change to one of a team's Rules pages: the team's owner
-    /// decides. Or take back your offer while it waits, with --withdraw.
+    /// Offer a change to one of a team's Rules pages: the team's owner or
+    /// an admin decides. Or take back your offer while it waits, with --withdraw.
     #[command(group(
         clap::ArgGroup::new("offer").required(true).args(["file", "withdraw"])
     ))]
@@ -669,8 +670,8 @@ fn finish_offer(
 /// text now (in `current_markdown` with `json`, else after the words).
 fn describe_offer(answer: &TeamRulesOfferAnswer, again: Option<&str>, json: bool) -> String {
     let owner = match &answer.team {
-        Some(team) => format!("{}'s owner", one_line(team)),
-        None => "The team's owner".to_string(),
+        Some(team) => format!("{}'s owner or an admin", one_line(team)),
+        None => "The team's owner or an admin".to_string(),
     };
     let withdrawing = again.is_none();
     let again = again.unwrap_or("wenlan team rules offer --space NAME FILE");
@@ -1037,11 +1038,15 @@ fn describe(proposal: &TeamRulesHostProposal) -> String {
 
 /// [`describe`] without the note on a stale change.
 fn describe_change(proposal: &TeamRulesHostProposal) -> String {
-    let place = if proposal.space == wenlan_core::rulesync_team::SPACE {
+    let mut place = if proposal.space == wenlan_core::rulesync_team::SPACE {
         "Everywhere".to_string()
     } else {
         format!("\"{}\"", one_line(&proposal.space))
     };
+    // On a computer that decides for a team hosted elsewhere, the team.
+    if let Some(team) = proposal.team.as_deref().map(one_line) {
+        place = format!("{place} in {team}");
+    }
     let what = if proposal.by_owner {
         format!("Your change to {place}")
     } else {
@@ -1133,6 +1138,7 @@ mod tests {
             by_owner: false,
             stale: false,
             changes,
+            team: None,
             proposal: TeamRulesProposal {
                 id: "abc".into(),
                 author: "member-1".into(),
@@ -1155,6 +1161,18 @@ mod tests {
         proposal.by_ai_tool = true;
         proposal.space = "Roadmap".into();
         assert!(describe(&proposal).contains("Amy's AI tool offers a change to \"Roadmap\""));
+    }
+
+    #[test]
+    fn a_change_on_a_team_hosted_elsewhere_names_the_team() {
+        let mut proposal = offered(Vec::new());
+        proposal.author_name = Some("Amy".into());
+        proposal.team = Some("Acme".into());
+        let said = describe(&proposal);
+        assert!(
+            said.starts_with("abc  Amy offers a change to Everywhere in Acme  "),
+            "{said}"
+        );
     }
 
     #[test]
@@ -1779,7 +1797,7 @@ mod share_command_tests {
             false,
         );
         assert!(
-            sent.starts_with("Sent. Acme's owner decides; once accepted it reaches your tools with the team's rules.\n"),
+            sent.starts_with("Sent. Acme's owner or an admin decides; once accepted it reaches your tools with the team's rules.\n"),
             "{sent}"
         );
         assert!(

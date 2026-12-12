@@ -18,9 +18,11 @@
 //!   point the person removed never comes back;
 //! - a tool whose memory folder is missing is left as it was.
 //!
-//! The person turns following on; after that a pass runs with the
-//! background reading of conversations, on the same model
-//! (`things_intake::models`, its grouping model), at most once an hour.
+//! Following starts by itself once background AI is ready and a tool keeps
+//! memories here, unless the person turned it off (UX-MEM-9); a pass runs
+//! with the background reading of conversations, on the same model
+//! (`things_intake::group_model`), at most once an hour.
+//! The person is told once, after something came in.
 //! Dropping what a tool no longer says needs no model; new and edited
 //! memories wait for one.
 
@@ -38,7 +40,9 @@ use wenlan_types::requests::StoreMemoryRequest;
 use wenlan_types::session_context::TranscriptRoots;
 use wenlan_types::WriteSpaceTarget;
 
+use crate::rulesync_routes::personal_rules::ai_tool::{peer_address, require_ai_tool, Peer};
 use crate::things_intake::PointWriter;
+use wenlan_types::personal_rules::AiToolAnswerSource;
 
 /// Pages and points shown with each memory.
 const CANDIDATE_PAGES: usize = 3;
@@ -143,7 +147,8 @@ const OLD_LEDGER: &str = "What your AI tools remember was set up by an older Wen
 const NEWER_LEDGER: &str =
     "What your AI tools remember was set up by a newer Wenlan; update Wenlan to keep reading them";
 
-/// Turn following on. Does nothing when it is already on.
+/// The person turns following on, also after they turned it off. Does
+/// nothing when it is already on.
 pub async fn start(db: &MemoryDB) -> Result<(), String> {
     match db.ai_memory_import().await.map_err(|e| e.to_string())? {
         None => {
@@ -501,20 +506,68 @@ async fn match_and_write(
     decide_and_write(db, model, writer, kept, counts, written).await
 }
 
+/// Start following by itself (UX-MEM-9), when nobody has decided and a tool
+/// keeps memories here (`here`). The caller holds a model, so background AI
+/// is on and ready. A person who turned it off has decided, and nothing
+/// starts. Returns whether this call started it.
+pub(crate) async fn start_by_itself(db: &MemoryDB, here: &Seen) -> Result<bool, String> {
+    use wenlan_core::db::ai_memory_import::Following;
+    let err = |e: wenlan_core::WenlanError| e.to_string();
+    let undecided = db.ai_memory_following().await.map_err(err)? == Following::Undecided;
+    if !gates::starts_by_itself(undecided, true, here.found.len()) {
+        return Ok(false);
+    }
+    // Recorded only while still undecided, in one step: the person turning
+    // it off at this moment is not overruled.
+    let started = db
+        .start_ai_memory_import_if_undecided(&AiMemoryImport {
+            at: chrono::Utc::now().timestamp(),
+            version: LEDGER_VERSION,
+            ..Default::default()
+        })
+        .await
+        .map_err(err)?;
+    if started {
+        tracing::info!("[ai-memory] following started by itself");
+    }
+    Ok(started)
+}
+
 /// A background pass, when following is on and the last pass is an hour
 /// old. `None` when it did not run.
+///
+/// This is also where following starts by itself (UX-MEM-9), with the
+/// background scheduler and never at a request: see [`start_by_itself`].
 pub async fn follow_in_background(
     db: &MemoryDB,
     model: &dyn LlmProvider,
     writer: &dyn PointWriter,
 ) -> Result<Option<AiMemoryImport>, String> {
-    let Some(record) = db.ai_memory_import().await.map_err(|e| e.to_string())? else {
-        return Ok(None);
+    use wenlan_core::db::ai_memory_import::Following;
+    let err = |e: wenlan_core::WenlanError| e.to_string();
+    let mut seen = None;
+    let record = match db.ai_memory_following().await.map_err(err)? {
+        Following::Off => return Ok(None),
+        Following::On(record) => record,
+        Following::Undecided => {
+            let here = scan_now().await?;
+            if !start_by_itself(db, &here).await? {
+                return Ok(None);
+            }
+            seen = Some(here);
+            match db.ai_memory_import().await.map_err(err)? {
+                Some(record) => record,
+                None => return Ok(None),
+            }
+        }
     };
     if chrono::Utc::now().timestamp() - record.last_at < BACKGROUND_EVERY_SECS {
         return Ok(None);
     }
-    let seen = scan_now().await?;
+    let seen = match seen {
+        Some(seen) => seen,
+        None => scan_now().await?,
+    };
     follow(db, Some(model), writer, seen).await.map(Some)
 }
 
@@ -577,7 +630,7 @@ async fn save_counts(
     record.counts = counts;
     record.by_tool = by_tool;
     record.waiting_by_tool = waiting_by_tool;
-    db.record_ai_memory_import(&record)
+    db.save_ai_memory_progress(&record)
         .await
         .map_err(|e| e.to_string())?;
     Ok(record)
@@ -920,17 +973,57 @@ async fn open_db(
 fn require_person(headers: &axum::http::HeaderMap) -> Result<(), crate::error::ServerError> {
     if !crate::memory_routes::caller_is_person(headers) {
         return Err(crate::error::ServerError::ValidationError(
-            "ai_memory_import_needs_the_person: only the person turns following AI tools' memory on or off, or takes back what it brought in; ask them to do it in Wenlan or in their own terminal (`wenlan sources ai-memory`)"
+            "Only the person turns following AI tools' memory on or off, or takes back what it brought in; ask them to do it in Wenlan or in their own terminal (`wenlan sources ai-memory stop`, `wenlan sources ai-memory undo <tool>`)"
                 .into(),
         ));
     }
     Ok(())
 }
 
+#[derive(Default, serde::Deserialize)]
+pub struct UndoQuery {
+    pub source: Option<AiToolAnswerSource>,
+}
+
+/// Only the local host prompt can currently ask these questions. The web
+/// card and its trusted relay grant are specific to the rule-answer tool.
+pub(crate) fn require_memory_answer(
+    headers: &axum::http::HeaderMap,
+    peer: Peer,
+    source: AiToolAnswerSource,
+) -> Result<(), crate::error::ServerError> {
+    require_ai_tool(
+        headers,
+        peer_address(peer),
+        crate::security::bind_scope_from_env(),
+    )?;
+    if source != AiToolAnswerSource::HostPrompt
+        || headers.contains_key(crate::space_header::HEADER_NAME)
+        || headers.contains_key(crate::space_header::HEADER_NAME_LEGACY)
+    {
+        return Err(crate::error::ServerError::ValidationError(
+            "Only you can answer this on your computer.".into(),
+        ));
+    }
+    Ok(())
+}
+
+fn require_undo_answer(
+    headers: &axum::http::HeaderMap,
+    peer: Peer,
+    query: UndoQuery,
+) -> Result<(), crate::error::ServerError> {
+    match query.source {
+        Some(source) => require_memory_answer(headers, peer, source),
+        None => require_person(headers),
+    }
+}
+
 /// GET /api/import/ai-memory
 ///
 /// How many memories Claude Code and Codex keep on this computer, whether a
-/// model is set up to read them, and following, if it is on. Counts only.
+/// model is set up to read them, following if it is on, whether the person
+/// turned it off, and what they have not been told yet. Counts only.
 pub async fn handle_status(
     axum::extract::State(state): axum::extract::State<crate::state::SharedState>,
 ) -> Result<
@@ -941,8 +1034,13 @@ pub async fn handle_status(
     let seen = scan_now()
         .await
         .map_err(crate::error::ServerError::ValidationError)?;
-    let ready = crate::things_intake::models(&state).await.is_some();
-    let record = db.ai_memory_import().await?;
+    let ready = crate::things_intake::group_model(&state).await.is_some();
+    use wenlan_core::db::ai_memory_import::Following;
+    let following = db.ai_memory_following().await?;
+    let record = match &following {
+        Following::On(record) => Some(record.clone()),
+        Following::Undecided | Following::Off => None,
+    };
     // A pass that cannot run fails in the background, so say so here too.
     let problem = match &record {
         Some(record) => ensure_compatible(&db, record).await.err(),
@@ -952,20 +1050,82 @@ pub async fn handle_status(
         Some(record) => Some(summary_now(&db, record).await?),
         None => None,
     };
+    let off = matches!(following, Following::Off);
+    let notice = match &record {
+        Some(record) if !db.ai_memory_told().await? => notice_now(&db, record).await?,
+        _ => None,
+    };
     Ok(axum::Json(
         wenlan_types::ai_memory_import::AiMemoryImportStatus {
+            held: db.held_memory_count().await?,
             found: tool_counts(&count_by_tool(&seen.found)),
             ready,
             import,
             problem,
             reading: reading_now(),
+            off,
+            notice,
         },
     ))
 }
 
+/// What the person would be told now about what came in (UX-MEM-9): what is
+/// in Wenlan from each tool still followed, and whether more is waiting or
+/// being read. `None` while nothing came in.
+async fn notice_now(
+    db: &MemoryDB,
+    record: &AiMemoryImport,
+) -> Result<Option<wenlan_types::ai_memory_import::AiMemoryNotice>, crate::error::ServerError> {
+    let followed = |tool: &String| !record.stopped.contains(tool);
+    let brought_in: Vec<(String, usize)> = db
+        .ai_memory_brought_in()
+        .await?
+        .into_iter()
+        .filter(|(tool, _)| followed(tool))
+        .collect();
+    let more = reading_now()
+        || record
+            .waiting_by_tool
+            .iter()
+            .any(|(tool, waiting)| *waiting > 0 && followed(tool));
+    Ok(gates::first_notice(&brought_in, more))
+}
+
+/// POST /api/import/ai-memory/told
+///
+/// A surface about to tell the person that following brought something in
+/// (an AI tool's session start, the terminal, the web) asks here first. The
+/// one call that marks it gets the notice and shows it; every later call
+/// gets none, so the person is told once in total (UX-MEM-9). With nothing
+/// brought in, or following off, nothing is marked and nothing is told.
+/// Any caller: it changes nothing but who tells.
+pub async fn handle_told(
+    axum::extract::State(state): axum::extract::State<crate::state::SharedState>,
+) -> Result<axum::Json<wenlan_types::ai_memory_import::AiMemoryTold>, crate::error::ServerError> {
+    let db = open_db(&state).await?;
+    let notice = match db.ai_memory_import().await? {
+        Some(record) if !db.ai_memory_told().await? => notice_now(&db, &record).await?,
+        _ => None,
+    };
+    let notice = match notice {
+        Some(notice)
+            if db
+                .claim_ai_memory_told(chrono::Utc::now().timestamp())
+                .await? =>
+        {
+            Some(notice)
+        }
+        _ => None,
+    };
+    Ok(axum::Json(wenlan_types::ai_memory_import::AiMemoryTold {
+        notice,
+    }))
+}
+
 /// POST /api/import/ai-memory
 ///
-/// The person turns following on (or, when it is on, asks for a pass now).
+/// The person turns following on, after they turned it off or before it
+/// started by itself (or, when it is on, asks for a pass now).
 /// The pass runs in the background, since a first one over many memories
 /// takes a while; the answer is following as it stands. Without a model set
 /// up, only removals are made and new memories wait for one.
@@ -993,7 +1153,7 @@ pub async fn handle_run(
 /// memories takes a while. While a pass runs, this one waits for it and
 /// then reads the tools again.
 async fn pass_in_background(state: crate::state::SharedState, db: std::sync::Arc<MemoryDB>) {
-    let models = crate::things_intake::models(&state).await;
+    let model = crate::things_intake::group_model(&state).await;
     struct Asked;
     impl Drop for Asked {
         fn drop(&mut self) {
@@ -1013,7 +1173,7 @@ async fn pass_in_background(state: crate::state::SharedState, db: std::sync::Arc
             }
         };
         let writer = crate::things_intake::DaemonWriter(state.clone());
-        let model = models.as_ref().map(|m| m.group.as_ref());
+        let model = model.as_deref();
         if let Err(error) = follow(&db, model, &writer, seen).await {
             if pass_error_level(&error) == tracing::Level::DEBUG {
                 tracing::debug!("[ai-memory] pass: {error}; the running one reads the tools");
@@ -1027,13 +1187,16 @@ async fn pass_in_background(state: crate::state::SharedState, db: std::sync::Arc
 /// POST /api/import/ai-memory/undo
 ///
 /// The person turns following off: every point it brought in that they did
-/// not edit is taken back. It can be turned on again.
+/// not edit is taken back, and it never starts by itself again. They can
+/// turn it on again.
 pub async fn handle_undo(
     axum::extract::State(state): axum::extract::State<crate::state::SharedState>,
     headers: axum::http::HeaderMap,
+    peer: Peer,
+    axum::extract::Query(query): axum::extract::Query<UndoQuery>,
 ) -> Result<axum::Json<wenlan_types::ai_memory_import::AiMemoryImportUndo>, crate::error::ServerError>
 {
-    require_person(&headers)?;
+    require_undo_answer(&headers, peer, query)?;
     let db = open_db(&state).await?;
     if db
         .ai_memory_import()
@@ -1053,6 +1216,19 @@ pub async fn handle_undo(
 
 const FOLLOWING_OFF: &str =
     "What your AI tools remember is off, so there is nothing to take back or follow. Turn it on first: `wenlan sources ai-memory start`.";
+const NOT_STARTED: &str =
+    "What your AI tools remember has not read anything yet, so there is nothing to take back or follow. `wenlan sources ai-memory` shows where it stands.";
+
+/// Why there is nothing to take back or follow: the person turned it off,
+/// or it has not started reading yet.
+async fn not_on(db: &MemoryDB) -> Result<crate::error::ServerError, crate::error::ServerError> {
+    use wenlan_core::db::ai_memory_import::Following;
+    let why = match db.ai_memory_following().await? {
+        Following::Undecided => NOT_STARTED,
+        Following::Off | Following::On(_) => FOLLOWING_OFF,
+    };
+    Ok(crate::error::ServerError::ValidationError(why.into()))
+}
 
 /// POST /api/import/ai-memory/undo-tool
 ///
@@ -1062,10 +1238,12 @@ const FOLLOWING_OFF: &str =
 pub async fn handle_undo_tool(
     axum::extract::State(state): axum::extract::State<crate::state::SharedState>,
     headers: axum::http::HeaderMap,
+    peer: Peer,
+    axum::extract::Query(query): axum::extract::Query<UndoQuery>,
     axum::Json(req): axum::Json<wenlan_types::ai_memory_import::AiMemoryToolRequest>,
 ) -> Result<axum::Json<wenlan_types::ai_memory_import::AiMemoryToolUndo>, crate::error::ServerError>
 {
-    require_person(&headers)?;
+    require_undo_answer(&headers, peer, query)?;
     let tool = named_tool(&req.tool)?;
     let db = open_db(&state).await?;
     if let Some(record) = db.ai_memory_import().await? {
@@ -1074,9 +1252,7 @@ pub async fn handle_undo_tool(
             .map_err(crate::error::ServerError::ValidationError)?;
     }
     let Some(taken_back) = db.undo_ai_memory_tool(tool).await? else {
-        return Err(crate::error::ServerError::ValidationError(
-            FOLLOWING_OFF.into(),
-        ));
+        return Err(not_on(&db).await?);
     };
     let import = match db.ai_memory_import().await? {
         Some(record) => Some(summary_now(&db, &record).await?),
@@ -1112,9 +1288,7 @@ pub async fn handle_follow_tool(
             .map_err(crate::error::ServerError::ValidationError)?;
     }
     let Some(record) = db.follow_ai_memory_tool_again(tool).await? else {
-        return Err(crate::error::ServerError::ValidationError(
-            FOLLOWING_OFF.into(),
-        ));
+        return Err(not_on(&db).await?);
     };
     let answer = summary_now(&db, &record).await?;
     pass_in_background(state, db).await;

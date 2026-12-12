@@ -1054,6 +1054,7 @@ async fn read_personal_rules_for_space(
         space_name: space.name.clone(),
         rules_page_id,
         saved_rules_page_ids: Vec::new(),
+        repo_rules: None,
         lines,
     })
 }
@@ -1083,16 +1084,63 @@ async fn page_rule_lines(
     Ok(lines)
 }
 
+/// The Space lines kept off the tools, read once for a pass over Spaces
+/// (reading them loads the whole tool setup). `None` when sync is off both
+/// before (`was_on`) and after the Space lines were read. Read after the Space
+/// lines, as a Space accepted mid-pass records its hold before its page is
+/// published; a pass that started with sync on still filters if it goes off.
+async fn held_lines(was_on: bool) -> Result<Option<BTreeSet<(String, String)>>, ServerError> {
+    if was_on || wenlan_core::rulesync_personal::enabled() {
+        Ok(Some(
+            crate::rulesync_routes::personal_rules::applied::held_back_lines().await?,
+        ))
+    } else {
+        Ok(None)
+    }
+}
+
 async fn read_rules_for_space(
     db: &MemoryDB,
     own: &OwnRulePages,
     space: &wenlan_types::Space,
 ) -> Result<SpaceRulesResponse, ServerError> {
-    let mut response = read_personal_rules_for_space(db, own, space).await?;
-    if wenlan_core::rulesync_personal::enabled() {
+    let was_on = wenlan_core::rulesync_personal::enabled();
+    let response = read_personal_rules_for_space(db, own, space).await?;
+    let held = held_lines(was_on).await?;
+    finish_space_rules(db, space, response, held.as_ref()).await
+}
+
+/// Each Space's own lines, then the held set once, then each Space finished.
+async fn read_rules_for_spaces(
+    db: &MemoryDB,
+    own: &OwnRulePages,
+    spaces: &[wenlan_types::Space],
+) -> Result<Vec<SpaceRulesResponse>, ServerError> {
+    let was_on = wenlan_core::rulesync_personal::enabled();
+    let mut responses = Vec::with_capacity(spaces.len());
+    for space in spaces {
+        responses.push(read_personal_rules_for_space(db, own, space).await?);
+    }
+    if spaces.is_empty() {
+        return Ok(responses);
+    }
+    let held = held_lines(was_on).await?;
+    let mut finished = Vec::with_capacity(spaces.len());
+    for (space, response) in spaces.iter().zip(responses) {
+        finished.push(finish_space_rules(db, space, response, held.as_ref()).await?);
+    }
+    Ok(finished)
+}
+
+async fn finish_space_rules(
+    db: &MemoryDB,
+    space: &wenlan_types::Space,
+    mut response: SpaceRulesResponse,
+    held: Option<&BTreeSet<(String, String)>>,
+) -> Result<SpaceRulesResponse, ServerError> {
+    if let Some(held) = held {
         // Lines kept off the tools for want of evidence stay on their page,
         // and no AI tool reads them here.
-        let held = crate::rulesync_routes::personal_rules::applied::held_back_lines().await?;
         if !held.is_empty() {
             response.lines.retain(|line| {
                 !held.contains(&(
@@ -1101,6 +1149,9 @@ async fn read_rules_for_space(
                 ))
             });
         }
+    }
+    // The project and shared layers follow sync as it is now, as before.
+    if wenlan_core::rulesync_personal::enabled() {
         crate::repo_wiki_routes::include_reviewed_project_rules(db, space, &mut response.lines)
             .await?;
         let name = space.name.clone();
@@ -1290,11 +1341,20 @@ pub async fn handle_read_rules(
             space_name: String::new(),
             rules_page_id: None,
             saved_rules_page_ids: saved_pages,
+            repo_rules: None,
             lines: projected.unwrap_or_else(|| general.into_iter().map(|(_, line)| line).collect()),
         }));
     }
     let space = resolved_space(&db, &headers, query.space.as_deref()).await?;
     let mut response = read_rules_for_space(&db, &own, &space).await?;
+    // The repository's own AGENTS.md is this project's own layer: read here,
+    // never copied (UX-SKILL-47).
+    let space_name = space.name.clone();
+    response.repo_rules =
+        tokio::task::spawn_blocking(move || wenlan_core::repo_wiki::repo_own_rules(&space_name))
+            .await
+            .ok()
+            .flatten();
     if let Some(mut projected) = projected {
         response.lines.retain(|line| !line.general);
         let known: HashSet<_> = response
@@ -2407,13 +2467,15 @@ async fn rules_by_layer(
         }
     }
     let mut layers: HashMap<String, (String, Vec<SkillLine>)> = HashMap::new();
-    for space in db.list_spaces().await? {
+    let spaces = db.list_spaces().await?;
+    let responses = read_rules_for_spaces(db, &own, &spaces).await?;
+    for (space, response) in spaces.iter().zip(responses) {
         let folder = wenlan_core::space_folders::folder_name(&space.name);
         let layer = &mut layers
             .entry(folder)
             .or_insert_with(|| (space.name.clone(), Vec::new()))
             .1;
-        for line in read_rules_for_space(db, &own, &space).await?.lines {
+        for line in response.lines {
             if !line.general {
                 layer.push(line);
             } else if seen.insert((line.text.trim().to_lowercase(), line.kind.as_str())) {
@@ -4478,8 +4540,8 @@ pub async fn handle_suggestions(
 async fn approved_rule_ids(db: &MemoryDB) -> Result<HashSet<String>, ServerError> {
     let own = OwnRulePages::none();
     let mut ids = HashSet::new();
-    for space in db.list_spaces().await? {
-        let response = read_rules_for_space(db, &own, &space).await?;
+    let spaces = db.list_spaces().await?;
+    for response in read_rules_for_spaces(db, &own, &spaces).await? {
         ids.extend(response.lines.into_iter().map(|line| line.id));
     }
     Ok(ids)

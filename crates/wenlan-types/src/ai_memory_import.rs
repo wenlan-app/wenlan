@@ -75,6 +75,9 @@ pub struct AiMemoryImportSummary {
 /// following, if it is on. Counts only; no memory text.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AiMemoryImportStatus {
+    /// Current memories waiting for the person to decide.
+    #[serde(default)]
+    pub held: usize,
     pub found: Vec<AiMemoryToolCount>,
     /// A model to read the memories with is set up.
     pub ready: bool,
@@ -86,6 +89,43 @@ pub struct AiMemoryImportStatus {
     /// running: what each tool brought in may still grow.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub reading: bool,
+    /// The person turned it off: it stays off until they turn it on again.
+    /// With `import` unset and this false nobody has decided, and following
+    /// starts by itself once background AI is ready and a tool keeps
+    /// memories here (UX-MEM-9).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub off: bool,
+    /// What the person has not been told yet about following having started
+    /// by itself: set once something came in, until one surface says it
+    /// (`POST /api/import/ai-memory/told`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notice: Option<AiMemoryNotice>,
+}
+
+/// What the person is told once, after following brought something in
+/// (UX-MEM-9): on whichever surface they meet first; the others then stay
+/// quiet.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AiMemoryNotice {
+    /// Memories that came in and are still in Wenlan.
+    pub memories: usize,
+    /// The tools they came from, as named to the person ("Claude Code").
+    pub tools: Vec<String>,
+    /// More are waiting to be read, or being read now.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub more: bool,
+    /// The notice in words, for a terminal or an AI tool.
+    pub text: String,
+    /// How to take it back or turn it off from a terminal.
+    pub how: String,
+}
+
+/// `POST /api/import/ai-memory/told`: the notice, when this call is the one
+/// that tells the person; `None` when there is nothing to tell or another
+/// surface already told them.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AiMemoryTold {
+    pub notice: Option<AiMemoryNotice>,
 }
 
 /// `POST /api/import/ai-memory/undo`: following turned off and what it
