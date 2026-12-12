@@ -490,6 +490,67 @@ fn read_one(skills: &[HeldSkill], name: &str, file: Option<&str>) -> Result<Held
     })
 }
 
+/// Each skill says who put it in the person's set when that is known: the
+/// one tool a personal skill was found in, a saved one, the source of an
+/// installed one, Wenlan's own; a skill several tools held says nothing.
+#[test]
+fn held_skills_say_who_set_each_one() {
+    use wenlan_types::held_skills::SkillSetBy;
+    let registry_root = tempfile::tempdir().unwrap();
+    install(registry_root.path(), "pdf", &[], Verdict::Pass, Scope::All);
+    let registry = held_ready_skills(registry_root.path()).unwrap();
+    let mut recall = adopted(
+        "recall",
+        false,
+        &["musecode"],
+        &skill_md("recall", "Wenlan"),
+    );
+    recall.files.insert(
+        PathBuf::from(".wenlan-managed"),
+        b"0123456789abcdef".to_vec(),
+    );
+    let personal = vec![
+        recall,
+        adopted("ship", false, &["claudecode"], &skill_md("ship", "Ship")),
+        adopted(
+            "cite",
+            true,
+            &["claudecode", "codexcli"],
+            &skill_md("cite", "Cite"),
+        ),
+    ];
+    let saved = vec![(
+        "notes".into(),
+        HeldSkillScope::Every,
+        files(&[("SKILL.md", &skill_md("notes", "Notes"))]),
+    )];
+    let skills = held_skills(&personal, saved, registry, &BTreeMap::new());
+    let set_by: BTreeMap<&str, Option<SkillSetBy>> = skills
+        .iter()
+        .map(|skill| (skill.summary.name.as_str(), skill.summary.set_by.clone()))
+        .collect();
+    assert_eq!(
+        set_by,
+        BTreeMap::from([
+            ("cite", None),
+            ("notes", Some(SkillSetBy::Saved)),
+            (
+                "pdf",
+                Some(SkillSetBy::Installed {
+                    source: "example/skills".into()
+                })
+            ),
+            ("recall", Some(SkillSetBy::Wenlan)),
+            (
+                "ship",
+                Some(SkillSetBy::PersonInTool {
+                    tool: "claudecode".into()
+                })
+            ),
+        ])
+    );
+}
+
 #[test]
 fn held_skills_lists_all_three_stores_deduped_by_name() {
     let registry_root = tempfile::tempdir().unwrap();

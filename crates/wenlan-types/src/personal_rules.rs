@@ -157,6 +157,18 @@ pub struct PersonalRulesOverview {
     pub tools: Vec<PersonalRuleToolText>,
     #[serde(default)]
     pub read_when_needed: Vec<PersonalRuleReadWhenNeeded>,
+    /// Who set each group of the shared rules: the newest known line of the
+    /// group under each `##` heading (`heading` null for the lines before
+    /// the first). A group with no known line is left out.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub shared_origins: Vec<PersonalRuleGroupOrigin>,
+}
+
+/// The newest known origin of one group of the shared rules.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PersonalRuleGroupOrigin {
+    pub heading: Option<String>,
+    pub origin: PersonalRuleOrigin,
 }
 
 /// One read-when-needed rule: `path` is where its full text is delivered.
@@ -171,6 +183,9 @@ pub struct PersonalRuleReadWhenNeeded {
     /// The full text, so the Rules page can show it read-only.
     #[serde(default)]
     pub body: String,
+    /// Who set it: its newest known line. Absent when unknown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<PersonalRuleOrigin>,
 }
 
 /// One tool's own lines. `tool` is the tool's agent id (for example
@@ -179,6 +194,10 @@ pub struct PersonalRuleReadWhenNeeded {
 pub struct PersonalRuleToolText {
     pub tool: String,
     pub text: String,
+    /// Who set the tool's own lines: the newest known line. Absent when
+    /// unknown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<PersonalRuleOrigin>,
 }
 
 /// Replacement text for one named layer. A proposal may contain several.

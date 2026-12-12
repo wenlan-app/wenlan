@@ -10,7 +10,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { focusManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { i18n } from "../../../i18n";
 import { SectionListPage } from "../pages/SectionListPage";
-import { SkillTabView } from "./TileTabView";
+import { RuleTabView, SkillTabView } from "./TileTabView";
 import { readRecentPlaces } from "../../../lib/recentPlaces";
 import { createOwnerRulesFixture } from "../../../../preview/rulesOwnerFixture";
 import { shortVersion } from "./SkillsNeedYou";
@@ -1107,5 +1107,51 @@ describe("UX-SKILL-42: Rules waits on a skill answer", () => {
     const list = await screen.findByRole("region", { name: "To review" });
     await waitFor(() => expect(list.querySelector('[data-row="spaces"]')).not.toBeNull());
     expect(screen.queryByText(/Waiting on \d+ skill/)).toBeNull();
+  });
+});
+
+describe("Each item shows its layer and who set it", () => {
+  // Dec 9 at noon where the test runs, so every time zone reads "Dec 9".
+  const DEC_9 = new Date(2026, 11, 9, 12).getTime() / 1000;
+  const person = { author: "person", proposer: null, confirmer: "person", time: DEC_9 };
+  const byClaude = { author: "person", proposer: "claude-code", confirmer: "person", time: DEC_9 };
+  function withSetBy(): Fixture {
+    const owner = createOwnerRulesFixture();
+    return async (command, args, clear) => {
+      const answer = await owner(command, args, clear);
+      if (command === "rules_setup_personal_overview") {
+        const overview = answer as { tools: { tool: string }[] };
+        return { ...overview, shared_origins: [{ heading: "Working together", origin: person }],
+          tools: overview.tools.map((tool) => tool.tool === "claude-code" ? { ...tool, origin: byClaude } : tool) };
+      }
+      if (command !== "rules_setup_held_skills") return answer;
+      const held = answer as { skills: { name: string }[] };
+      return { ...held, skills: held.skills.map((skill) => skill.name === "hooks-setup" ? { ...skill, setBy: { kind: "person_in_tool", tool: "claudecode" } } : skill) };
+    };
+  }
+
+  it("a tile says who set it under its title, and an unknown one says nothing", async () => {
+    mount(withSetBy(), "rules");
+    const tile = (await screen.findByText("Working together", { selector: ".skills-tile-title" })).closest("li")!;
+    expect(within(tile).getByText("Set by you · Dec 9")).toBeVisible();
+    const claude = screen.getByText("Claude Code", { selector: ".skills-tile-title" }).closest("li")!;
+    expect(within(claude).getByText("Added by Claude Code · you said yes · Dec 9")).toBeVisible();
+    const unknown = screen.getByText("Delegation", { selector: ".skills-tile-title" }).closest("li")!;
+    expect(unknown.querySelector(".skills-tile-set-by")).toBeNull();
+    cleanup();
+    mount(withSetBy());
+    const skill = (await waitFor(() => openSkill("hooks-setup"))).closest("li")!;
+    expect(within(skill).getByText("Added by you in Claude Code")).toBeVisible();
+  });
+
+  it("a tab names the layer in words with who set it on one line", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const fixture = withSetBy();
+    mock.mockImplementation(async (command, args) => fixture(command, args as Record<string, unknown> | undefined, false));
+    render(<QueryClientProvider client={client}><RuleTabView tileKey="tool-claude-code" title="Claude Code" onBackToList={vi.fn()} /></QueryClientProvider>);
+    expect(await screen.findByText("Your rules · only in Claude Code · Added by Claude Code · you said yes · Dec 9")).toBeVisible();
+    cleanup();
+    mountTab("hooks-setup", fixture);
+    expect(await screen.findByText("Added by you in Claude Code")).toBeVisible();
   });
 });

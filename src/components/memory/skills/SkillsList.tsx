@@ -292,11 +292,13 @@ function SkillItem({ skill, autoShared, onOpen, waiting, updated, onNote, source
   const canShare = !waiting && !use.refusedForKey && !use.refusedForSize && (leftOut || ((skill.shared === undefined || (skill.shared === false && !!skill.onlyToolId)) && (!!source || !!skill.onlyToolId) && skill.store === "personal" && where.kind === "tools" && names.length === 1));
   const notice = leftOut ? undefined : autoShared;
   const stays = use.refused && /stays where it is: /u.test(use.refused[1]) ? use.refused[1] : undefined;
+  const setBy = skillSetByText(t, skill);
   return (
     <li className="skills-list-tile" data-skill={skill.name} data-reach={reachOf(skillWhere(skill), names.length > 0)}>
       <button type="button" className="skills-tile-button"
         aria-label={t("rulesSetup.skillList.open", { name: skill.name })} aria-describedby={`${skill.description ? `${detailId}-description ` : ""}${detailId}-tag`} onClick={onOpen}>
         <span className="skills-tile-title" title={skill.name}>{skill.name}</span>
+        {setBy && <span className="skills-tile-set-by">{setBy}</span>}
         {skill.description && <span id={`${detailId}-description`} className="skills-tile-description" title={skill.description}>{skill.description}</span>}
         <span id={`${detailId}-tag`} className="skills-tile-tags"><SkillTags skill={skill} tile />
           {teamChip && <span className="skills-tile-tag" data-team>{teamChip}</span>}
@@ -443,6 +445,15 @@ function LocalSkillItem({ skill, onOpen, canUse, onUsed, waiting }: { readonly s
 }
 
 /** Where a held skill came from, in a few plain words. */
+/** Who put a skill in the person's set, in one line; nothing when unknown. */
+export function skillSetByText(t: TFunction, skill: HeldSkill): string | undefined {
+  const by = skill.setBy;
+  if (!by) return undefined;
+  if (by.kind === "person_in_tool") return t("rulesSetup.skillList.setBy.personInTool", { tool: targetDisplayName(by.tool) });
+  if (by.kind === "installed") return t("rulesSetup.skillList.setBy.installed", { source: by.source });
+  return t(by.kind === "saved" ? "rulesSetup.skillList.setBy.saved" : "rulesSetup.skillList.setBy.wenlan");
+}
+
 export function skillOrigin(t: TFunction, skill: HeldSkill, installed: InstalledSkill | undefined): string {
   if (skill.store === "personal") return t("rulesSetup.skillList.fromTools");
   if (skill.store === "saved") return t("rulesSetup.skillList.fromSaved");

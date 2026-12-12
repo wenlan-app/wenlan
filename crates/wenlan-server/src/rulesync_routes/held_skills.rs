@@ -17,7 +17,7 @@ use wenlan_core::rulesync_team::skills::ToAllTools;
 use wenlan_core::skill_registry::{self, HeldRegistrySkills};
 use wenlan_types::held_skills::{
     HeldSkillFileEntry, HeldSkillRead, HeldSkillReadRequest, HeldSkillScope, HeldSkillStore,
-    HeldSkillSummary, HeldSkillsAutoShare, HeldSkillsList, HELD_SKILL_MAX_FILE_BYTES,
+    HeldSkillSummary, HeldSkillsAutoShare, HeldSkillsList, SkillSetBy, HELD_SKILL_MAX_FILE_BYTES,
 };
 use wenlan_types::personal_rules::WebSuggestionState;
 use wenlan_types::skill_registry::Scope;
@@ -312,11 +312,26 @@ fn held_and_key_like(
     states: &BTreeMap<String, WebSuggestionState>,
     team: Option<&ForTeam>,
 ) -> (Vec<HeldSkill>, BTreeSet<String>) {
-    let mut candidates: Vec<(String, HeldSkillStore, HeldSkillScope, SkillFiles)> = Vec::new();
+    #[allow(clippy::type_complexity)]
+    let mut candidates: Vec<(
+        String,
+        HeldSkillStore,
+        HeldSkillScope,
+        SkillFiles,
+        Option<SkillSetBy>,
+    )> = Vec::new();
     let saved_names: BTreeSet<String> = saved.iter().map(|(name, ..)| name.clone()).collect();
     let saved: Vec<_> = saved
         .into_iter()
-        .map(|(name, scope, files)| (name, HeldSkillStore::Saved, scope, files))
+        .map(|(name, scope, files)| {
+            (
+                name,
+                HeldSkillStore::Saved,
+                scope,
+                files,
+                Some(SkillSetBy::Saved),
+            )
+        })
         .collect();
     // A team share reads a saved copy first: it is the copy the tools get.
     let (saved_first, saved_after) = match team {
@@ -392,11 +407,21 @@ fn held_and_key_like(
                 tools: skill.targets.iter().cloned().collect(),
             }
         };
+        // Where it was first found, when only one tool ever held it; a
+        // share's own record says it better (see `gather_in`).
+        let first_found = match (records.as_slice(), skill.targets.len()) {
+            ([_], 1) if !skill.shared => skill
+                .targets
+                .first()
+                .map(|tool| SkillSetBy::PersonInTool { tool: tool.clone() }),
+            _ => None,
+        };
         candidates.push((
             name.to_string(),
             HeldSkillStore::Personal,
             scope,
             skill.files.clone(),
+            first_found,
         ));
     }
     candidates.extend(saved_after);
@@ -408,14 +433,23 @@ fn held_and_key_like(
             Scope::All => HeldSkillScope::Every,
             Scope::Space { name } => HeldSkillScope::Space { name },
         };
-        candidates.push((record.name, HeldSkillStore::Registry, scope, files));
+        let set_by = SkillSetBy::Installed {
+            source: record.source,
+        };
+        candidates.push((
+            record.name,
+            HeldSkillStore::Registry,
+            scope,
+            files,
+            Some(set_by),
+        ));
     }
     let mut key_like = BTreeSet::new();
     for name in adopted_keys {
         blocked.insert(name.clone());
         key_like.insert(name);
     }
-    for (name, _, _, files) in &candidates {
+    for (name, _, _, files, _) in &candidates {
         if files.values().any(|bytes| contains_credential_bytes(bytes)) {
             blocked.insert(name.clone());
             key_like.insert(name.clone());
@@ -423,12 +457,15 @@ fn held_and_key_like(
     }
 
     let mut held: BTreeMap<String, HeldSkill> = BTreeMap::new();
-    for (name, store, scope, files) in candidates {
+    for (name, store, scope, files, set_by) in candidates {
         if blocked.contains(&name) || held.contains_key(&name) {
             continue;
         }
         let state = states.get(&name).cloned();
-        if let Some(skill) = one_skill(name.clone(), store, scope, files, state) {
+        if let Some(mut skill) = one_skill(name.clone(), store, scope, files, state) {
+            if !skill.wenlan_owned {
+                skill.summary.set_by = set_by;
+            }
             held.insert(name, skill);
         }
     }
@@ -600,6 +637,7 @@ fn one_skill(
             only_tool: None,
             withheld: false,
             left_out: Vec::new(),
+            set_by: wenlan_owned.then_some(SkillSetBy::Wenlan),
         },
         bytes,
         wenlan_owned,
@@ -633,6 +671,9 @@ fn withheld_skill(
             only_tool: None,
             withheld: true,
             left_out: Vec::new(),
+            set_by: Some(SkillSetBy::Installed {
+                source: record.source.clone(),
+            }),
         },
         bytes: BTreeMap::new(),
         wenlan_owned: false,
@@ -1307,6 +1348,20 @@ fn gather_in(
     // copy listed.
     let saved_keys = crate::rulesync_registry::kept_skill_key_names(&setup.data)?;
     held.retain(|skill| !saved_keys.contains(&skill.summary.name));
+    // A skill Wenlan shared to every tool came from the tool its share
+    // records: the person added it there.
+    for skill in &mut held {
+        let shared_from = manifest
+            .as_ref()
+            .and_then(|manifest| manifest.skill_share_undo.get(&skill.summary.name));
+        if let Some(undo) = shared_from
+            .filter(|_| skill.summary.store == HeldSkillStore::Personal && !skill.wenlan_owned)
+        {
+            skill.summary.set_by = Some(SkillSetBy::PersonInTool {
+                tool: undo.source_tool.clone(),
+            });
+        }
+    }
     key_like.extend(saved_keys);
     let tools = match manifest.as_ref().filter(|_| with_disk) {
         Some(manifest) => {

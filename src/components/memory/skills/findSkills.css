@@ -101,6 +101,7 @@
 .skills-tile-button:hover { background: var(--mem-hover); }
 .skills-tile-title { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
 .skills-tile-description { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; color: var(--mem-text-secondary); font-size: 13px; line-height: 1.5; }
+.skills-tile-set-by { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--mem-text-secondary); font-size: 12px; line-height: 1.4; }
 .skills-tile-tag { padding: 3px 8px; border-radius: var(--mem-r-6); background: var(--mem-hover); color: var(--mem-text-secondary); font-size: 12px; line-height: 1.4; }
 .skills-tile-local .skills-list-use { margin: 0; }
 /* The chips sit at the tile's foot, so they line up across a row. */

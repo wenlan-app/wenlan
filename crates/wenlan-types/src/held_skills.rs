@@ -25,6 +25,21 @@ pub enum HeldSkillStore {
     Builtin,
 }
 
+/// Who put a skill in the person's set, when that is known.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum SkillSetBy {
+    /// The person added it in this AI tool (Wenlan's tool id), where Wenlan
+    /// first found it.
+    PersonInTool { tool: String },
+    /// The person saved it in Wenlan.
+    Saved,
+    /// Installed from this source (for example `owner/repo`).
+    Installed { source: String },
+    /// One of Wenlan's own skills.
+    Wenlan,
+}
+
 /// Where the skill is used.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
@@ -92,6 +107,9 @@ pub struct HeldSkillSummary {
     /// tools (`wenlan skills share`) puts it back there.
     #[serde(rename = "leftOut", default, skip_serializing_if = "Vec::is_empty")]
     pub left_out: Vec<String>,
+    /// Who put it in the person's set; absent when that is not known.
+    #[serde(rename = "setBy", default, skip_serializing_if = "Option::is_none")]
+    pub set_by: Option<SkillSetBy>,
 }
 
 /// `GET /api/rules/personal/skills`.
@@ -200,6 +218,7 @@ mod tests {
                 only_tool: Some("Muse Code".into()),
                 withheld: false,
                 left_out: Vec::new(),
+                set_by: None,
             }],
             tools: vec!["musecode".into(), "codexcli".into()],
             shared_count: 0,

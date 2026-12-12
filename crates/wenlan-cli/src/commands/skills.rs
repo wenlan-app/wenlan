@@ -10,7 +10,7 @@ use anyhow::{bail, ensure, Context, Result};
 use clap::{Args, Subcommand, ValueEnum};
 #[cfg(test)]
 use wenlan_types::held_skills::HeldSkillSummary;
-use wenlan_types::held_skills::{HeldSkillScope, HeldSkillStore, HeldSkillsList};
+use wenlan_types::held_skills::{HeldSkillScope, HeldSkillStore, HeldSkillsList, SkillSetBy};
 use wenlan_types::rulesync::TO_REVIEW_COMMAND;
 use wenlan_types::rulesync_skill::{
     SaveSkillRequest, SaveSkillResult, SavedSkillFile, SavedSkillScope, SavedSkillTool,
@@ -1373,7 +1373,15 @@ fn held_for_a_person(held: &HeldSkillsList, installed: Option<&InstalledSkillsRe
                 .iter()
                 .find(|entry| entry.skill.name == row.name)
         });
-        let from = match row.store {
+        let set_by = row.set_by.as_ref().map(|set_by| match set_by {
+            SkillSetBy::PersonInTool { tool } => {
+                format!("added by you in {}", tool_display_name(tool))
+            }
+            SkillSetBy::Saved => "saved by you".to_owned(),
+            SkillSetBy::Installed { source } => format!("installed from {}", one_line(source)),
+            SkillSetBy::Wenlan => "Wenlan's own skill".to_owned(),
+        });
+        let from = set_by.unwrap_or_else(|| match row.store {
             HeldSkillStore::Personal => "from your tool files".to_owned(),
             HeldSkillStore::Saved => "saved by you".to_owned(),
             HeldSkillStore::Registry => registry_row.map_or_else(
@@ -1381,7 +1389,7 @@ fn held_for_a_person(held: &HeldSkillsList, installed: Option<&InstalledSkillsRe
                 |entry| format!("from {}", one_line(&entry.skill.source)),
             ),
             HeldSkillStore::Builtin => "built into Wenlan".to_owned(),
-        };
+        });
         let scope = match &row.scope {
             _ if row.withheld => "Not updated by Wenlan".to_owned(),
             // A copy the person removed from a tool by hand: not in every tool.
@@ -2600,6 +2608,7 @@ mod tests {
                 only_tool: None,
                 withheld: false,
                 left_out: Vec::new(),
+                set_by: None,
             }],
             tools: vec!["claudecode".into(), "codexcli".into()],
             shared_count: 1,
@@ -2660,6 +2669,90 @@ mod tests {
             "{text}"
         );
         assert!(!text.contains("To copy it now"), "{text}");
+    }
+
+    /// Each rule and skill says who set it in one line; unknown says nothing.
+    #[test]
+    fn each_rule_and_skill_line_says_who_set_it() {
+        use wenlan_types::personal_rules::{PersonalRuleLayer, PersonalRuleOrigin};
+        let skill = |name: &str, store, set_by| HeldSkillSummary {
+            name: name.into(),
+            description: None,
+            store,
+            scope: HeldSkillScope::Every,
+            files: vec![],
+            version: "v1".into(),
+            last_suggestion: None,
+            delivered: None,
+            shared: true,
+            reason: None,
+            only_tool_id: None,
+            only_tool: None,
+            withheld: false,
+            left_out: Vec::new(),
+            set_by,
+        };
+        let held = HeldSkillsList {
+            skills: vec![
+                skill(
+                    "ship",
+                    HeldSkillStore::Personal,
+                    Some(SkillSetBy::PersonInTool {
+                        tool: "claudecode".into(),
+                    }),
+                ),
+                skill(
+                    "pdf",
+                    HeldSkillStore::Registry,
+                    Some(SkillSetBy::Installed {
+                        source: "acme/skills".into(),
+                    }),
+                ),
+                skill("recall", HeldSkillStore::Builtin, Some(SkillSetBy::Wenlan)),
+            ],
+            tools: vec![],
+            shared_count: 3,
+            auto_shared: vec![],
+            not_held: vec![],
+        };
+        let text = held_for_a_person(&held, None);
+        for line in [
+            "- ship  All tools, added by you in Claude Code\n",
+            "- pdf  All tools, installed from acme/skills\n",
+            "- recall  All tools, Wenlan's own skill\n",
+        ] {
+            assert!(text.contains(line), "{text}");
+        }
+        let time = 1_765_281_600; // 2025-12-09 12:00 UTC
+        let day = chrono::DateTime::from_timestamp(time, 0)
+            .unwrap()
+            .with_timezone(&chrono::Local)
+            .format("%b %-d")
+            .to_string();
+        let origin = |author: Option<&str>, proposer: Option<&str>, confirmer: Option<&str>| {
+            PersonalRuleOrigin {
+                author: author.map(Into::into),
+                proposer: proposer.map(Into::into),
+                confirmer: confirmer.map(Into::into),
+                layer: PersonalRuleLayer::Shared,
+                time: Some(time),
+                pages: Vec::new(),
+                kept_shared: false,
+            }
+        };
+        let said = super::super::rulesync::rule_set_by;
+        assert_eq!(
+            said(&origin(Some("person"), None, Some("person"))),
+            Some(format!("Set by you · {day}"))
+        );
+        assert_eq!(
+            said(&origin(Some("person"), Some("claude-code"), Some("person"))),
+            Some(format!("Added by Claude Code · you said yes · {day}"))
+        );
+        assert_eq!(
+            said(&origin(None, Some("Claude Code hand edit"), None)),
+            None
+        );
     }
 
     #[test]
@@ -3226,6 +3319,7 @@ mod tests {
                     only_tool: None,
                     withheld: false,
                     left_out: Vec::new(),
+                    set_by: None,
                 },
                 HeldSkillSummary {
                     name: "my-review".into(),
@@ -3244,6 +3338,7 @@ mod tests {
                     only_tool: None,
                     withheld: false,
                     left_out: Vec::new(),
+                    set_by: None,
                 },
             ],
             tools: vec![],

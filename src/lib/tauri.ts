@@ -1565,9 +1565,19 @@ export const getRulesSetupReview = () => invoke<RulesReviewList>("rules_setup_re
 /** The rules every tool gets, and each tool's own lines (read-only). */
 export interface PersonalRulesOverview {
   shared: string;
-  tools: { tool: string; text: string }[];
+  tools: { tool: string; text: string; origin?: PersonalRuleOrigin }[];
   /** Rules whose full text is read only when they apply; absent from older daemons. */
-  read_when_needed?: { name: string; when: string; only: string[]; path: string; body: string }[];
+  read_when_needed?: { name: string; when: string; only: string[]; path: string; body: string; origin?: PersonalRuleOrigin }[];
+  /** Who set each group of the shared rules: its newest known line, by `##` heading (null before the first). */
+  shared_origins?: { heading: string | null; origin: PersonalRuleOrigin }[];
+}
+/** Who set a rule line, when Wenlan still has the evidence. `time` is Unix seconds. */
+export interface PersonalRuleOrigin {
+  author: string | null;
+  proposer: string | null;
+  confirmer: string | null;
+  time: number | null;
+  pages?: { location: { page_id: string | null; line: number }; rule_id: string }[];
 }
 export const getPersonalRulesOverview = () => invoke<PersonalRulesOverview>("rules_setup_personal_overview");
 
@@ -1593,6 +1603,8 @@ export interface HeldSkill {
   /** The tools (Wenlan's tool ids) the person removed this skill's copy from
    *  by hand, which Wenlan leaves it out of; Use in all tools puts it back. */
   leftOut?: string[];
+  /** Who put it in the person's set; absent when that is not known. */
+  setBy?: { kind: "person_in_tool"; tool: string } | { kind: "saved" } | { kind: "installed"; source: string } | { kind: "wenlan" };
   /** The managed tools whose skills folder holds it on disk now; absent for
    *  a Space's skill and without a setup. */
   delivered?: string[];

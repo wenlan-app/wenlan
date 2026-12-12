@@ -217,6 +217,52 @@ async fn run_read_when_needed(
     run_personal_layer(client, &action, layer, has_ai_identity).await
 }
 
+/// Who set a rule, in the words every surface uses: "Set by you · Dec 9",
+/// "Added by Claude Code · you said yes · Dec 9", "Added by Wenlan from your
+/// pages · Dec 9". None when that is not known.
+pub(crate) fn rule_set_by(
+    origin: &wenlan_types::personal_rules::PersonalRuleOrigin,
+) -> Option<String> {
+    use wenlan_types::personal_rules::tool_name_key;
+    let tool = origin
+        .proposer
+        .as_deref()
+        .filter(|name| !name.ends_with(" hand edit") && *name != "Wenlan pages")
+        .map(|name| {
+            let key = tool_name_key(name);
+            wenlan_core::rulesync_personal::PERSONAL_TARGETS
+                .iter()
+                .find(|target| {
+                    [target.id, target.agent, target.tool.display_name()]
+                        .iter()
+                        .any(|known| tool_name_key(known) == key)
+                })
+                .map_or_else(
+                    || one_line(name),
+                    |target| target.tool.display_name().to_owned(),
+                )
+        });
+    let who = match (origin.confirmer.as_deref(), tool) {
+        (Some("wenlan"), _) if !origin.pages.is_empty() => {
+            "Added by Wenlan from your pages".to_owned()
+        }
+        (Some("wenlan"), _) => "Added by Wenlan".to_owned(),
+        (Some("person"), Some(tool)) => format!("Added by {tool} · you said yes"),
+        _ if origin.author.as_deref() == Some("person") => "Set by you".to_owned(),
+        _ => return None,
+    };
+    let day = origin
+        .time
+        .and_then(|time| chrono::DateTime::from_timestamp(time, 0))
+        .map(|time| {
+            time.with_timezone(&chrono::Local)
+                .format(" · %b %-d")
+                .to_string()
+        })
+        .unwrap_or_default();
+    Some(format!("{who}{day}"))
+}
+
 fn read_when_needed_list(
     items: &[wenlan_types::personal_rules::PersonalRuleReadWhenNeeded],
 ) -> String {
@@ -236,6 +282,9 @@ fn read_when_needed_list(
             printable(&item.when),
             printable(&item.path)
         ));
+        if let Some(line) = item.origin.as_ref().and_then(rule_set_by) {
+            output.push_str(&format!("  {line}\n"));
+        }
     }
     output
 }
@@ -4818,6 +4867,7 @@ mod tests {
             only: vec!["codexcli".into()],
             path: "/h/.wenlan/rules/pr-proof.md".into(),
             body: String::new(),
+            origin: None,
         }];
         let listed = read_when_needed_list(&items);
         assert!(
