@@ -278,7 +278,12 @@ pub(crate) fn team_part_at(settings: &Path) -> Option<String> {
             Some(format_everywhere_layer(&layer))
         })
         .collect();
-    part.extend(locked.iter().map(format_locked_everywhere_layer));
+    for layer in &locked {
+        if !part.is_empty() {
+            part.push('\n');
+        }
+        part.push_str(&format_locked_everywhere_layer(layer));
+    }
     (!part.is_empty()).then_some(part)
 }
 
