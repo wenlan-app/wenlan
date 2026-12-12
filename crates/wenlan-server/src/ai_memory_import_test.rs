@@ -1667,6 +1667,19 @@ async fn confirm_and_supersede_clear_holds_and_a_restored_point_stays_held() {
     assert!(
         matches!(refused, Err(crate::error::ServerError::Structured { status, .. }) if status == axum::http::StatusCode::FORBIDDEN)
     );
+    // Unconfirming is refused the same way.
+    let refused = crate::memory_routes::confirm_memory(
+        axum::extract::State(state.clone()),
+        axum::http::HeaderMap::new(),
+        axum::extract::Path("mem_release".into()),
+        Some(axum::Json(wenlan_types::requests::ConfirmRequest {
+            confirmed: false,
+        })),
+    )
+    .await;
+    assert!(
+        matches!(refused, Err(crate::error::ServerError::Structured { status, .. }) if status == axum::http::StatusCode::FORBIDDEN)
+    );
     assert!(db
         .get_memory_detail("mem_release")
         .await

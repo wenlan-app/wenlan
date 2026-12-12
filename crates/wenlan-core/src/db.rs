@@ -79,7 +79,7 @@ mod page_restore;
 mod page_space_move;
 mod removal;
 mod retry_fixed_checks;
-pub use removal::{ForgetOutcome, PageRemovalAudit};
+pub use removal::{ForgetOutcome, PageRemovalAudit, HELD_NEEDS_PERSON};
 pub(crate) mod rebuild_writes;
 pub use page_restore::{restore_refusal_message, RestorePageError};
 pub use page_space_move::{set_page_space_refusal_message, SetPageSpaceError};
@@ -33701,10 +33701,41 @@ impl MemoryDB {
         source: &str,
         source_id: &str,
     ) -> Result<(), WenlanError> {
+        self.delete_by_source_id_by_caller(source, source_id, true)
+            .await
+            .map(|_| ())
+    }
+
+    /// Like `delete_by_source_id`; for an AI caller a held source is left
+    /// untouched, checked inside the delete transaction. `Ok(true)` = kept on hold.
+    pub async fn delete_by_source_id_by_caller(
+        &self,
+        source: &str,
+        source_id: &str,
+        person: bool,
+    ) -> Result<bool, WenlanError> {
         let conn = self.conn.lock().await;
         conn.execute("BEGIN", ())
             .await
             .map_err(|e| WenlanError::VectorDb(format!("delete_by_source_id BEGIN: {e}")))?;
+        if !person {
+            let held = async {
+                let mut rows = conn.query("SELECT EXISTS(SELECT 1 FROM memories WHERE source_id = ?1 AND held_reason IS NOT NULL)", libsql::params![source_id]).await.map_err(|e| WenlanError::VectorDb(e.to_string()))?;
+                let row = rows.next().await.map_err(|e| WenlanError::VectorDb(e.to_string()))?.ok_or_else(|| WenlanError::VectorDb("hold query returned no row".into()))?;
+                Ok::<bool, WenlanError>(row.get::<i64>(0).map_err(|e| WenlanError::VectorDb(e.to_string()))? != 0)
+            }.await;
+            match held {
+                Ok(true) => {
+                    let _ = conn.execute("ROLLBACK", ()).await;
+                    return Ok(true);
+                }
+                Ok(false) => {}
+                Err(error) => {
+                    let _ = conn.execute("ROLLBACK", ()).await;
+                    return Err(error);
+                }
+            }
+        }
         let result = self
             .delete_by_source_id_in_transaction(&conn, source, source_id, false)
             .await;
@@ -33718,7 +33749,7 @@ impl MemoryDB {
                 "delete_by_source_id COMMIT: {error}"
             )));
         }
-        Ok(())
+        Ok(false)
     }
 
     /// Canonical source cleanup inside an already-open transaction. Keeping
@@ -35534,16 +35565,22 @@ impl MemoryDB {
     }
 
     /// Delete memories within a time range. Returns the number deleted.
-    pub async fn delete_by_time_range(&self, start: i64, end: i64) -> Result<usize, WenlanError> {
+    pub async fn delete_by_time_range(
+        &self,
+        start: i64,
+        end: i64,
+        person: bool,
+    ) -> Result<(usize, usize), WenlanError> {
         let conn = self.conn.lock().await;
         conn.execute("BEGIN", ())
             .await
             .map_err(|e| WenlanError::VectorDb(format!("delete_time_range begin: {e}")))?;
-        let result: Result<usize, WenlanError> = async {
+        let result: Result<(usize, usize), WenlanError> = async {
             let mut rows = conn
                 .query(
-                    "SELECT source, source_id, COUNT(*)
-                     FROM memories
+                    "SELECT source, source_id, COUNT(*),
+                            EXISTS(SELECT 1 FROM memories held WHERE held.source_id = m.source_id AND held.held_reason IS NOT NULL)
+                     FROM memories m
                      WHERE last_modified >= ?1 AND last_modified <= ?2
                      GROUP BY source, source_id",
                     libsql::params![start, end],
@@ -35554,6 +35591,7 @@ impl MemoryDB {
                 })?;
             let mut deleted_sources = Vec::new();
             let mut deleted_rows = 0usize;
+            let mut kept_on_hold = HashSet::new();
             while let Some(row) = rows.next().await.map_err(|e| {
                 WenlanError::VectorDb(format!("delete_time_range source inventory row: {e}"))
             })? {
@@ -35563,6 +35601,15 @@ impl MemoryDB {
                 let source_id = row.get::<String>(1).map_err(|e| {
                     WenlanError::VectorDb(format!("delete_time_range source inventory id: {e}"))
                 })?;
+                if !person
+                    && row
+                        .get::<i64>(3)
+                        .map_err(|e| WenlanError::VectorDb(e.to_string()))?
+                        != 0
+                {
+                    kept_on_hold.insert(source_id);
+                    continue;
+                }
                 deleted_rows =
                     deleted_rows.saturating_add(row.get::<i64>(2).unwrap_or(0).max(0) as usize);
                 deleted_sources.push((source, source_id));
@@ -35573,7 +35620,7 @@ impl MemoryDB {
                 self.delete_by_source_id_in_transaction(&conn, source, source_id, true)
                     .await?;
             }
-            Ok(deleted_rows)
+            Ok((deleted_rows, kept_on_hold.len()))
         }
         .await;
         let deleted = match result {
@@ -47421,6 +47468,17 @@ impl MemoryDB {
         source_id: &str,
         stability: &str,
     ) -> Result<bool, WenlanError> {
+        self.set_stability_by_caller(source_id, stability, true)
+            .await
+    }
+
+    /// Like `set_stability`; for an AI caller a held memory is not updated.
+    pub async fn set_stability_by_caller(
+        &self,
+        source_id: &str,
+        stability: &str,
+        person: bool,
+    ) -> Result<bool, WenlanError> {
         if !matches!(stability, "new" | "learned" | "confirmed") {
             return Err(WenlanError::VectorDb(format!(
                 "invalid stability: {}",
@@ -47436,13 +47494,13 @@ impl MemoryDB {
         let confirmed_int: i64 = if stability == "confirmed" { 1 } else { 0 };
         let rows_affected = if stability == "confirmed" {
             conn.execute(
-                "UPDATE memories SET stability = ?1, confirmed = ?2, confidence = 1.0 WHERE source_id = ?3 AND source = 'memory'",
-                libsql::params![stability.to_string(), confirmed_int, source_id.to_string()],
+                "UPDATE memories SET stability = ?1, confirmed = ?2, confidence = 1.0 WHERE source_id = ?3 AND source = 'memory' AND (?4 OR held_reason IS NULL)",
+                libsql::params![stability.to_string(), confirmed_int, source_id.to_string(), i64::from(person)],
             ).await.map_err(|e| WenlanError::VectorDb(format!("set_stability: {}", e)))?
         } else {
             conn.execute(
-                "UPDATE memories SET stability = ?1, confirmed = ?2 WHERE source_id = ?3 AND source = 'memory'",
-                libsql::params![stability.to_string(), confirmed_int, source_id.to_string()],
+                "UPDATE memories SET stability = ?1, confirmed = ?2 WHERE source_id = ?3 AND source = 'memory' AND (?4 OR held_reason IS NULL)",
+                libsql::params![stability.to_string(), confirmed_int, source_id.to_string(), i64::from(person)],
             ).await.map_err(|e| WenlanError::VectorDb(format!("set_stability: {}", e)))?
         };
         Ok(rows_affected > 0)

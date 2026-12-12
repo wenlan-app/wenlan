@@ -2034,7 +2034,7 @@ pub async fn set_stability_cmd(
     } else {
         let req = requests::SetStabilityRequest { stability };
         let _resp: responses::SuccessResponse = client
-            .put_json(&format!("/api/memory/{}/stability", encoded_id), &req)
+            .put_json_as_person(&format!("/api/memory/{}/stability", encoded_id), &req)
             .await?;
     }
     Ok(())
@@ -2476,8 +2476,15 @@ pub async fn delete_by_time_range(
     }
     let client = daemon_client(&state).await;
     let req = requests::DeleteByTimeRangeRequest { start, end };
-    let _resp: responses::DeleteCountResponse =
-        client.delete_json("/api/chunks/time-range", &req).await?;
+    let resp: responses::DeleteCountResponse = client
+        .delete_json_as_person("/api/chunks/time-range", &req)
+        .await?;
+    if resp.kept_on_hold > 0 {
+        return Err(format!(
+            "Deleted {}. {} kept because they are on hold.",
+            resp.deleted, resp.kept_on_hold
+        ));
+    }
     Ok(())
 }
 
@@ -2502,8 +2509,15 @@ pub async fn delete_bulk(
             })
             .collect(),
     };
-    let _resp: responses::DeleteCountResponse =
-        client.post_json("/api/chunks/delete-bulk", &req).await?;
+    let resp: responses::DeleteCountResponse = client
+        .post_json_as_person("/api/chunks/delete-bulk", &req)
+        .await?;
+    if resp.kept_on_hold > 0 {
+        return Err(format!(
+            "Deleted {}. {} kept because they are on hold.",
+            resp.deleted, resp.kept_on_hold
+        ));
+    }
     Ok(())
 }
 
