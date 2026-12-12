@@ -46,7 +46,7 @@ LINES = [
     {"id": "newest-wins", "text": "If two copies differ, the newest wins, and you are told once with Undo.",
      "checks": ["differ_skill"]},
     {"id": "asks-rarely", "text": "Wenlan asks only when it truly can't decide (almost never).",
-     "checks": ["asks", "one_card_per_skill", "skill_two_names"]},
+     "checks": ["asks", "need_you", "one_card_per_skill", "skill_two_names"]},
     {"id": "layer-who", "text": "Each item shows its layer and who set it.",
      "checks": ["who_set_it"]},
     {"id": "project", "text": "A project's own AGENTS.md applies to that place, for personal and team use.",
@@ -536,7 +536,13 @@ def web_walk(s):
             real = os.path.expanduser("~")
             mac = os.path.join(real, "Library", "Caches", "ms-playwright")
             env["PLAYWRIGHT_BROWSERS_PATH"] = mac if os.path.isdir(mac) else os.path.join(real, ".cache", "ms-playwright")
-        out = subprocess.run(["node", script, "--pages", "\n".join(titles)]
+        try:  # only the Space refresh needs these; it says so if none is found
+            listed, _ = s.cli_json("spaces", "list")
+        except RuntimeError:
+            listed = []
+        listed = listed.get("spaces", listed) if isinstance(listed, dict) else (listed or [])
+        names = [x.get("name") for x in listed if isinstance(x, dict) and x.get("name")]
+        out = subprocess.run(["node", script, "--pages", "\n".join(titles), "--spaces", "\n".join(names)]
                              + (["--shots", s.web_shots] if getattr(s, "web_shots", None) else []),
                              cwd=s.web_from, env=env,
                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=1800)
@@ -612,6 +618,107 @@ def web_recent_all(s):
     return TRUE, "Recent shows every page just opened.", proof
 
 
+def web_tiles_once(s):
+    """Skills and Rules tiles say each thing once (UX-SKILL-27, UX-SKILL-42)."""
+    seen = web_walk(s)
+    tiles = seen.get("tiles") or []
+    looked = [t for t in tiles if "error" not in t and t.get("count")]
+    tiles = [t if t.get("count") or "error" in t else dict(t, error="no tiles were shown") for t in tiles]
+    if seen.get("error") or not looked:
+        why = seen.get("error") or "; ".join("%s: %s" % (t["screen"], t["error"]) for t in tiles) or "no tiles walked"
+        return UNCHECKED, "Tiles not tried: %s." % why, []
+    found = [f for t in looked for f in t.get("found") or []]
+    proof = ["%s: %d tiles" % (t["screen"], t.get("count", 0)) for t in looked]
+    proof += ["could not look at %s: %s" % (t["screen"], t["error"]) for t in tiles if "error" in t]
+    for f in found[:10]:
+        proof.append("  %s: %s \"%s\"" % (f["tile"], "explains how Wenlan works:" if f["kind"] == "explains"
+                                          else "repeats \"%s\":" % f.get("mark", ""), f["text"]))
+    if found:
+        ex = found[0]
+        return NOT_YET, "%d line(s) on Skills or Rules tiles explain Wenlan or repeat the tile's own tag, e.g. \"%s\" on %s." % (
+            len(found), ex["text"], ex["tile"]), proof
+    if len(looked) < len(tiles):
+        return PARTLY, "The tiles looked at say each thing once, but not every page could be opened.", proof
+    return TRUE, "Every Skills and Rules tile says each thing once.", proof
+
+
+def web_refresh_same(s):
+    seen = web_walk(s)
+    tried = seen.get("refresh") or []
+    if seen.get("error") or not tried:
+        return UNCHECKED, "Refresh not tried: %s." % (seen.get("error") or "nothing was opened"), []
+    ok = [r["what"] for r in tried if r.get("same")]
+    lost = [r["what"] for r in tried if "error" not in r and not r.get("same")]
+    failed = ["%s: %s" % (r["what"], r["error"]) for r in tried if "error" in r]
+    proof = ["refreshed %s; same screen after: %s" % (", ".join(r["what"] for r in tried), ", ".join(ok) or "none")]
+    proof += ["could not open " + f for f in failed]
+    if lost:
+        return NOT_YET, "A refresh did not reopen the same screen for: %s." % ", ".join(lost), proof
+    if failed:
+        return PARTLY, "A refresh reopened %s, but %d could not be tried." % (", ".join(ok), len(failed)), proof
+    return TRUE, "A refresh reopens the same screen for %s." % ", ".join(ok), proof
+
+
+# What may ask the person (UX-SKILL-27): two tools disagree, something that runs
+# or holds a key, a delete, or a first skill from a new author. Anything else
+# should flow and be told after with Undo.
+ALLOWED_CAUSES = [
+    ("two tools disagree", re.compile(r"conflict|differ|disagree", re.I)),
+    ("runs or holds a key", re.compile(r"key|secret|script|exec|run|hook|command", re.I)),
+    ("a delete", re.compile(r"delet|remov", re.I)),
+]
+RUNS = re.compile(r"\.(sh|py|js|ts|rb|pl|ps1|bat|cmd)$", re.I)
+
+
+def need_you(s):
+    """Every card that waits for the person, with its cause. Run first, so these
+    are the setup's own cards, not the probes'."""
+    items = s.review_items()
+    authors = set()
+    rows, odd = [], []
+    for i in items:
+        card = i.get("card") or {}
+        kind = i.get("kind") or card.get("kind") or "other"
+        code = card.get("reason_code") or ""
+        prop = i.get("proposal") or {}
+        name = prop.get("name") or ", ".join(card.get("files") or [])[:60] or kind
+        cause = None
+        if prop:
+            files = prop.get("files") or []
+            text = " ".join(f.get("text") or "" for f in files)
+            who = json.dumps(prop.get("origin") or {}, sort_keys=True)
+            hold = prop.get("hold") or ""
+            if hold in ("runs_command", "looks_like_key") or any(RUNS.search(f.get("path") or "") for f in files) \
+                    or re.search(r"(api[_-]?key|token|secret)\s*[:=]\s*\S{8,}", text, re.I):
+                cause = "runs or holds a key"
+            elif prop.get("base_conflict") or prop.get("twin") or hold in ("other_version", "tool_has_own_version"):
+                cause = "two tools disagree"
+            elif hold == "from_author" and who not in authors:
+                cause = "a first skill from a new author"
+            elif not (prop.get("changes") or prop.get("hold") or prop.get("twin")) and who not in authors:
+                # A new skill (not an edit, a hold or a twin) from an author not seen
+                # in this list. Authors of skills already held are not known here,
+                # so this can let one card per author through.
+                cause = "a first skill from a new author"
+            authors.add(who)
+        else:
+            for label, rx in ALLOWED_CAUSES:
+                if rx.search(code) or rx.search(kind):
+                    cause = label
+                    break
+        why = card.get("reason") or code or kind
+        rows.append("  %s (%s): %s" % (name, why[:80], cause or "no allowed cause"))
+        if not cause:
+            odd.append("%s (%s)" % (name, why[:60]))
+    proof = ["`wenlan rules review`: %d need you" % len(items)] + rows[:25]
+    if not items:
+        return TRUE, "Nothing needs you.", proof
+    if odd:
+        return NOT_YET, "%d of %d card(s) that need you have no reason to ask, e.g. %s." % (
+            len(odd), len(items), odd[0]), proof
+    return PARTLY, "%d card(s) need you, each for an allowed reason." % len(items), proof
+
+
 def git(cwd, *args):
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     env.update({"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"})
@@ -678,7 +785,8 @@ JOURNEYS = {
     "add_rule": add_rule, "edit_rule": edit_rule, "add_skill": add_skill, "differ_skill": differ_skill,
     "one_card_per_skill": one_card_per_skill, "skill_two_names": skill_two_names,
     "web_back_once": web_back_once, "web_shown_once": web_shown_once, "web_recent_all": web_recent_all,
-    "project": project,
+    "project": project, "need_you": need_you, "web_tiles_once": web_tiles_once,
+    "web_refresh_same": web_refresh_same,
 }
 # Read-only looks first, then the steps that change the setup.
 def links_outside(home, root):
@@ -739,8 +847,9 @@ def contain(args):
 
 
 # The skill-card journeys run after asks: the cards they make on purpose are not questions the journeys raised.
-RUN_ORDER = ["every_tool", "keys", "add_rule", "edit_rule", "add_skill", "differ_skill", "asks", "who_set_it",
-             "one_card_per_skill", "skill_two_names", "project", "web_back_once", "web_shown_once", "web_recent_all"]
+RUN_ORDER = ["need_you", "every_tool", "keys", "add_rule", "edit_rule", "add_skill", "differ_skill", "asks", "who_set_it",
+             "one_card_per_skill", "skill_two_names", "project", "web_back_once", "web_shown_once", "web_recent_all",
+             "web_tiles_once", "web_refresh_same"]
 
 
 def run(args):
