@@ -1784,7 +1784,7 @@ pub(crate) async fn refuse_ai_deciding_hold(
             status: axum::http::StatusCode::FORBIDDEN,
             body: serde_json::json!({
                 "code": "confirm_needs_person",
-                "error": wenlan_core::db::HELD_NEEDS_PERSON,
+                "error": format!("confirm_needs_person: {}", wenlan_core::db::HELD_NEEDS_PERSON),
             }),
         });
     }
@@ -2063,7 +2063,7 @@ pub async fn handle_delete_memory(
                 {
                     ServerError::Structured {
                         status: axum::http::StatusCode::FORBIDDEN,
-                        body: serde_json::json!({"code": "confirm_needs_person", "error": message}),
+                        body: serde_json::json!({"code": "confirm_needs_person", "error": format!("confirm_needs_person: {}", wenlan_core::db::HELD_NEEDS_PERSON)}),
                     }
                 }
                 other => ServerError::from(other),
@@ -3021,12 +3021,12 @@ pub async fn handle_set_stability(
         let s = state.read().await;
         s.db.clone().ok_or(ServerError::DbNotInitialized)?
     };
-    refuse_ai_deciding_hold(&db, &headers, &id).await?;
     let updated = db
-        .set_stability(&id, &req.stability)
+        .set_stability_by_caller(&id, &req.stability, caller_is_person(&headers))
         .await
         .map_err(ServerError::from)?;
     if !updated {
+        refuse_ai_deciding_hold(&db, &headers, &id).await?;
         return Err(ServerError::NotFound(format!("memory {}", id)));
     }
     Ok(Json(wenlan_types::responses::SuccessResponse { ok: true }))

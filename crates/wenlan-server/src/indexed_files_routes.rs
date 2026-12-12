@@ -207,29 +207,23 @@ pub async fn handle_delete_bulk(
         s.db.clone().ok_or(ServerError::DbNotInitialized)?
     };
     let mut deleted = 0usize;
-    let mut kept_on_hold = 0usize;
+    let mut kept_on_hold = std::collections::HashSet::new();
     let person = crate::memory_routes::caller_is_person(&headers);
     for item in &req.items {
-        if !person
-            && db
-                .source_has_hold(&item.source_id)
-                .await
-                .map_err(ServerError::from)?
-        {
-            kept_on_hold += 1;
-            continue;
-        }
-        if db
-            .delete_by_source_id(&item.source, &item.source_id)
+        match db
+            .delete_by_source_id_by_caller(&item.source, &item.source_id, person)
             .await
-            .is_ok()
         {
-            deleted += 1;
+            Ok(true) => {
+                kept_on_hold.insert(&item.source_id);
+            }
+            Ok(false) => deleted += 1,
+            Err(_) => {}
         }
     }
     Ok(Json(wenlan_types::responses::DeleteCountResponse {
         deleted,
-        kept_on_hold,
+        kept_on_hold: kept_on_hold.len(),
     }))
 }
 
@@ -265,10 +259,16 @@ mod webpage_chunk_tests {
             ..Default::default()
         }));
         let request = || wenlan_types::requests::BulkDeleteRequest {
-            items: vec![wenlan_types::requests::BulkDeleteItem {
-                source: "memory".into(),
-                source_id: "held".into(),
-            }],
+            items: vec![
+                wenlan_types::requests::BulkDeleteItem {
+                    source: "memory".into(),
+                    source_id: "held".into(),
+                },
+                wenlan_types::requests::BulkDeleteItem {
+                    source: "episode".into(),
+                    source_id: "held".into(),
+                },
+            ],
         };
         let result = super::handle_delete_bulk(
             axum::extract::State(state.clone()),
@@ -290,7 +290,7 @@ mod webpage_chunk_tests {
                 .await
                 .unwrap()
                 .0;
-        assert_eq!(result.deleted, 1);
+        assert_eq!(result.deleted, 2);
         assert!(db.get_memory_detail("held").await.unwrap().is_none());
     }
 
