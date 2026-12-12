@@ -2,10 +2,11 @@
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import PageSearchResult from "./PageSearchResult";
+import PageSearchResult, { pageSearchSnippet, previewText } from "./PageSearchResult";
 import { useSessionDetail } from "./sessions/SessionCard";
 import { SessionResumeAction } from "./sessions/SessionResumeAction";
 import { highlightTerms } from "../../lib/highlight";
+import { displayTitle } from "../../lib/displayTitle";
 import {
   agentDisplayName,
   getConversationLines,
@@ -48,7 +49,8 @@ interface SearchResultsProps {
   onOpenEntity: (entityId: string) => void;
 }
 
-/** What a line says, with Markdown links read as their text. */
+/** What a line says, with Markdown links read as their text. The quote and
+ *  the whole conversation keep the line's own words and breaks. */
 export function readable(text: string): string {
   return text.replace(/\[([^\]]+)\]\([^)\s]+\)/g, "$1");
 }
@@ -159,20 +161,21 @@ export function SearchResults({
             onClick={() => setOpenHit(hit)}
             type="button"
           >
-            <span className="search-result-snippet">{highlightTerms(readable(hit.line.text), query, "search-result-match")}</span>
+            <span className="search-result-snippet">{highlightTerms(previewText(hit.line.text), query, "search-result-match")}</span>
             <span className="search-result-meta">
               <span>{speakerName(hit.line, hit.tool, t("main.search.you"))}</span>
               {hit.line.speaker === "you" && <span>{agentDisplayName(hit.tool)}</span>}
               {hit.line.at ? <span>{when(hit.line.at)}</span> : null}
-              {(hit.thing_title ?? hit.title) && <span>{hit.thing_title ?? hit.title}</span>}
+              {(hit.thing_title ?? hit.title) && <span>{hit.thing_title ?? displayTitle(hit.title)}</span>}
             </span>
           </button>
         ))}
         {sourceResults.map((result) => (
           <button className="search-result-button" key={result.id} onClick={() => onOpenResult(result)} type="button">
-            <span className="search-result-snippet">{highlightTerms(result.content.length > 280 ? `${result.content.slice(0, 280)}…` : result.content, query, "search-result-match")}</span>
+            <span className="search-result-snippet">{highlightTerms(pageSearchSnippet({ summary: null, content: result.content }, query), query, "search-result-match")}</span>
             <span className="search-result-meta">
-              {result.title && <span>{result.title}</span>}
+              {result.title && <span>{displayTitle(result.title)}</span>}
+              {(result.space ?? result.domain) && <span>{result.space ?? result.domain}</span>}
               {result.source_agent && <span>{resolveAgentDisplayName(result.source_agent)}</span>}
             </span>
           </button>
@@ -260,7 +263,7 @@ function ConversationQuote({ hit, query, onBack, onOpenThing }: {
         <p className="search-quote-used">
           {t("main.search.usedIn")}{" "}
           <button className="search-quote-link" onClick={() => onOpenThing(hit.thing_id!)} type="button">
-            {hit.thing_title ?? hit.title ?? t("main.search.untitledThing")}
+            {hit.thing_title ?? displayTitle(hit.title) ?? t("main.search.untitledThing")}
           </button>
         </p>
       )}
