@@ -395,7 +395,9 @@ export function SectionListPage({
   const teamDocs = section === "docs" && folder === null && joinedSide !== null;
   const joinedLibrary = useJoinedTeamLibrary({ enabled: teamDocs });
   const teamPagesShown = teamDocs && joinedTeamHoldsDocs(joinedLibrary, joinedSide);
-  const empty = !teamPagesShown && heldRows.length === 0 && localLeft.length === 0 && teamSkillTiles.length === 0 && sections.loaded && rows.length === 0 && folderCards.length === 0 && storeSettledEmpty;
+  // "No skills yet" only after the skill lists answered: while they load (a real setup takes a while) the page says nothing wrong.
+  const skillsPending = ownSkills && (heldSkills.isPending || localSkills.isPending);
+  const empty = !skillsPending && !teamPagesShown && heldRows.length === 0 && localLeft.length === 0 && teamSkillTiles.length === 0 && sections.loaded && rows.length === 0 && folderCards.length === 0 && storeSettledEmpty;
   const menuItems = !canWrite ? [] : [
     ...(section === "docs" && !member ? ["folder" as const] : []),
     // A team member's browser has no skills of its own to hold: the entry
