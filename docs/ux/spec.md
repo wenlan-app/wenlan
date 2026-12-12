@@ -4295,14 +4295,18 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   so the Skills page, the "need you" count, `wenlan skills review`, `wenlan
   rules review` and what an AI tool can list show one item for the skill and
   agree on the number. The same text from two tools is one item. Saves are
-  grouped by skill name and scope. Two tools' different texts are one
-  question that says another AI tool saved a different version: the card
+  grouped by skill name and scope. Two tools' different texts of a skill the
+  person holds: the newest goes on by itself like any plain change, the older
+  versions, drafted on the skill as it was, are dropped, and the
+  "updated · Undo" line's Undo puts back the text from before both
+  (2026-12-12, product intent: copies that differ, the newest wins, told
+  after with Undo). For a new skill, or when the newest is not plain, they are
+  one question that says another AI tool saved a different version: the card
   shows the newest, keeps the other version on the card (See changes in the
   app, the detail in the terminal). Accepting the card drops the other
-  versions, which were drafted on the skill as it was. Leaving the shown one
-  out brings the other up as a question: a version that came up this way is
-  never sent on by itself. A different version from another tool is never deleted; the same
-  tool's older save is replaced. Saves stored with no recorded time (by
+  versions. Leaving the shown one out brings the other up as a question: a
+  version that came up this way is never sent on by itself. The same tool's
+  older save is replaced. Saves stored with no recorded time (by
   0.23.0) cannot be told apart by age, so they always ask: they are one card,
   every distinct text stays on it, and none is sent on by itself. A skill
   under an interrupted review keeps its held card as it is, and an AI tool's

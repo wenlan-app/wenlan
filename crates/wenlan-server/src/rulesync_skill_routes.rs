@@ -1942,6 +1942,21 @@ impl SkillState<Vec<u8>> {
 
     /// Whether this card is one an AI tool saved with a time and no other
     /// version waits: the only kind that may go on without a question.
+    /// This card is the newest of several AI tools' versions, and each of
+    /// them has a save time, so newest wins (product intent: copies that
+    /// differ, the newest wins, told after with Undo).
+    pub(crate) fn saved_newest_with_times(&self, id: &str) -> bool {
+        self.saved.get(id).is_some_and(|note| {
+            note.at > 0
+                && !note.from_parked
+                && note.others.iter().all(|other| {
+                    self.saved
+                        .get(other)
+                        .is_some_and(|older| older.at > 0 && older.at < note.at)
+                })
+        })
+    }
+
     fn saved_alone_with_a_time(&self, id: &str) -> bool {
         self.saved
             .get(id)
