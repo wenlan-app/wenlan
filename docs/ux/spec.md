@@ -2249,8 +2249,9 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   (UX-SKILL-14). After the move, the person's change to an every-Space rule
   on a rules page is recorded in rule history and can be undone there. The
   same holds for a preference the person confirms after the move
-  (UX-CHAT-5): it is added to shared rules at once, with the tool that saved
-  it as proposer and the person as confirmer.
+  (UX-CHAT-5) only when it is their own words, typed or matching what they
+  said: it is added at once, with the tool that saved it as proposer and the
+  person as confirmer. Otherwise confirmation proposes the rule.
   原文：決定 4：「A rule the person writes themselves counts at once. AI tools get it and `wenlan rules` prints it, with no model needed. Rules the AI derives from pages still need the person's accept.」（2026-12-09 05:29Z 起改為：由證據門檻加還原取代，見 UX-SKILL-51。）Qi-Xuan 以輸入「A」回答此題（2026-11-16 22:30Z；題目與決定記錄於 `/mnt/project-files/readme-2026-11/cover-v3/2026-11-16-app-changes-from-cover.md`，決定 4）。存成規則的補充（2026-11-17）：見 UX-SKILL-14；這句補充的英文字句待 Qi-Xuan 確認。連結改名的補充（2026-11-17，審查發現）：Wenlan 自己改連結不算人寫的；英文字句待 Qi-Xuan 確認。
   Tests `rulesync_tagged_overlay_edits_and_insertions_use_history_without_review`,
   `rulesync_untagged_delivery_keeps_the_legacy_scope_review`, and
@@ -2430,8 +2431,10 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   Space changes shared rules and goes in rule history. A tool's save or
   removal waits for the person to confirm its personal-rule plan. A
   confirmed preference (UX-CHAT-5) is part of shared rules after the move in
-  the same way: the person's confirm adds it, and an AI tool's confirm
-  leaves the memory unconfirmed and proposes the rule as a plan instead.
+  the same way only when it is the person's own words, typed or matching
+  what they said: the person's confirm adds it. Otherwise confirmation
+  proposes the rule. An AI tool's confirm leaves the memory unconfirmed
+  and proposes the rule as a plan instead.
   The capture receipt for such a preference, and the refused confirm, say the
   person's yes is still needed and name the terminal step (the person's own
   `wenlan memories confirm <id>` with a typed yes, UX-CHAT-8) as well as the

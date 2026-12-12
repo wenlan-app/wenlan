@@ -57,6 +57,7 @@ pub(super) async fn snapshot(
             add_page(&mut snapshot, &page, &own_page.lines);
         }
     }
+    let mut reads = wenlan_core::rule_evidence::SentenceReads::default();
     for space in db.list_spaces().await? {
         let Some((state, page)) = readable_rules_page(db, &space).await? else {
             continue;
@@ -64,7 +65,15 @@ pub(super) async fn snapshot(
         if !chosen(&page.id) {
             continue;
         }
-        let lines = page_rule_lines(db, root, &space, &state, &page).await?;
+        let mut lines = Vec::new();
+        for line in page_rule_lines(db, root, &space, &state, &page).await? {
+            if matches!(
+                wenlan_core::rule_evidence::skill_line_ai_wrote(db, &mut reads, &line).await,
+                Ok(false)
+            ) {
+                lines.push(line);
+            }
+        }
         if lines.iter().any(|line| line.general) {
             add_page(&mut snapshot, &page, &lines);
         }
@@ -87,7 +96,14 @@ pub(super) async fn pending_space_rules(
     let mut lines = eligible_lines(db, &space.id, &rules.lines).await?;
     keep_general_to_own_pages(db, &mut lines).await?;
     let mut snapshot = PageRuleSnapshot::default();
+    let mut reads = wenlan_core::rule_evidence::SentenceReads::default();
     for line in lines.iter().filter(|line| line.general) {
+        if !matches!(
+            wenlan_core::rule_evidence::skill_line_ai_wrote(db, &mut reads, line).await,
+            Ok(false)
+        ) {
+            continue;
+        }
         if let Some(page) = db.get_page(&line.source_page_id).await? {
             add_page(&mut snapshot, &page, std::slice::from_ref(line));
         }

@@ -234,6 +234,15 @@ fn rules_page_reconciliation_keeps_person_edits_and_tombstones_deletions() {
             .unwrap()
             .person_edited
     );
+    assert_eq!(
+        after_kind_change
+            .lines
+            .iter()
+            .find(|line| line.id == kept.id)
+            .unwrap()
+            .kind,
+        SkillLineKind::Decision
+    );
     let edited = initial.body.replace(
         "Verify the rendered result before completion.",
         "Inspect the rendered result before reporting completion.",

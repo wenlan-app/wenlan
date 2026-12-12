@@ -1127,9 +1127,11 @@ pub fn reconcile_rules_page(
                     if retained.text != text {
                         retained.person_edited = true;
                     }
+                    let kind_changed = retained.kind != kind;
                     retained.kind = kind;
                     retained.text = text;
-                    if retained.person_edited && seen.insert(retained.id.clone()) {
+                    if (retained.person_edited || kind_changed) && seen.insert(retained.id.clone())
+                    {
                         lines.push(retained);
                     }
                 }

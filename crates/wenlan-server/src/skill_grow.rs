@@ -1035,6 +1035,20 @@ async fn read_personal_rules_for_space(
             rules_page_id = Some(page.id);
         }
     }
+    // Check authorship before deduplication so an AI copy cannot hide a person's line.
+    let mut reads = wenlan_core::rule_evidence::SentenceReads::default();
+    let mut eligible = Vec::with_capacity(lines.len());
+    for line in lines {
+        if line.source_page_id.is_empty()
+            || matches!(
+                wenlan_core::rule_evidence::skill_line_ai_wrote(db, &mut reads, &line).await,
+                Ok(false)
+            )
+        {
+            eligible.push(line);
+        }
+    }
+    let mut lines = eligible;
     // The same sentence is told once; the person's own wording comes first.
     let mut seen = HashSet::new();
     lines.retain(|line| seen.insert(line.text.trim().to_lowercase()));
@@ -1137,7 +1151,7 @@ async fn read_rules_for_space(
     // A Space line an AI wrote stays on its page and out of every tool
     // (UX-SKILL-51): judged here, the one reader tools and rule files use.
     // A line the person wrote, saved or edited passes as theirs. A failed
-    // read leaves delivery as it was.
+    // read withholds the line.
     let mut kept = Vec::with_capacity(response.lines.len());
     let mut reads = wenlan_core::rule_evidence::SentenceReads::default();
     for line in response.lines {
@@ -1349,21 +1363,12 @@ async fn general_lines(
             out.push((String::new(), line));
         }
     }
-    let mut reads = wenlan_core::rule_evidence::SentenceReads::default();
     for space in db.list_spaces().await? {
         if Some(space.id.as_str()) == except {
             continue;
         }
+        // read_personal_rules_for_space already withheld lines an AI wrote.
         for line in read_personal_rules_for_space(db, own, &space).await?.lines {
-            if line.general
-                && !line.source_page_id.is_empty()
-                && !matches!(
-                    wenlan_core::rule_evidence::skill_line_ai_wrote(db, &mut reads, &line).await,
-                    Ok(false)
-                )
-            {
-                continue;
-            }
             if line.general && seen.insert(line.text.trim().to_lowercase()) {
                 out.push((space.id.clone(), line));
             }
@@ -1593,7 +1598,7 @@ pub(crate) async fn preference_rule_on_confirm(
     } else {
         None
     };
-    let own_words = db.memory_in_own_words(source_id).await?;
+    let own_words = db.memory_in_own_words(source_id, &memory.content).await?;
     let generated = ToolFileLines::read(db, page_root).await?;
     Ok(crate::rulesync_routes::personal_rules::preference_change(
         headers, generated, snapshot, from_tool, own_words,

@@ -4814,6 +4814,11 @@ async fn skill_grow_page_merge_moves_preferences_and_later_confirms_follow_the_p
     seed_memory_for_preferences(&scratch.db, "pref-2", RECEIPT, "preference", None, true).await;
     seed_memory_for_preferences(&scratch.db, "pref-3", LATER, "preference", None, false).await;
     seed_memory_for_preferences(&scratch.db, "pref-4", FROM_AI, "preference", None, false).await;
+    assert!(!scratch
+        .db
+        .memory_in_own_words("pref-3", &format!("{LATER} Extra generated text."))
+        .await
+        .unwrap());
 
     let endpoint = "/api/rules/personal/merge-pages";
     let (status, preview) =
@@ -8945,8 +8950,9 @@ async fn ux_skill_52_an_ai_line_from_one_conversation_fails_the_cleanup_bar() {
         .get_or_init(|| tokio::sync::Mutex::new(()))
         .lock()
         .await;
+    // The line an AI wrote never reaches shared rules, so there is nothing to clean up.
     let (count, passes, _) = evidence_of_the_one_page_rule(true).await;
-    assert_eq!((count, passes), (1, vec![false]), "one conversation");
+    assert_eq!((count, passes), (0, vec![]), "one conversation");
 }
 
 /// UX-SKILL-50 through the real route: an AI tool's save of a skill nobody

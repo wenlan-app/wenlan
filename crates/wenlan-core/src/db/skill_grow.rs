@@ -423,7 +423,7 @@ impl MemoryDB {
 
     /// Whether a memory's text is the person's own words: they typed it, or
     /// it matches a line they said. A missing tool name is not proof.
-    pub async fn memory_in_own_words(&self, id: &str) -> Result<bool, WenlanError> {
+    pub async fn memory_in_own_words(&self, id: &str, text: &str) -> Result<bool, WenlanError> {
         let conn = self.conn.lock().await;
         let mut rows = conn
             .query(
@@ -440,12 +440,11 @@ impl MemoryDB {
         else {
             return Ok(false);
         };
-        let text: String = row.get(0).unwrap_or_default();
         let said: Option<String> = row.get(1).unwrap_or(None);
         let authored: Option<String> = row.get(2).unwrap_or(None);
         drop(rows);
         drop(conn);
-        self.in_own_words(id, &text, said.as_deref(), authored.as_deref())
+        self.in_own_words(id, text, said.as_deref(), authored.as_deref())
             .await
     }
 
