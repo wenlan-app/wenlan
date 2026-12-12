@@ -10989,12 +10989,16 @@ mod tests {
                 .skills
         };
         assert_eq!(count(), 2, "two distinct skills across both roots");
-        fs::remove_dir_all(f.setup.home.join(".codex/skills/gone")).unwrap();
+        let package = f.setup.home.join(".codex/skills/gone");
+        let parked = f.setup.home.join("parked");
+        fs::rename(&package, &parked).unwrap();
         assert_eq!(count(), 1, "a stale receipt is not a delivery");
         fs::remove_file(f.setup.home.join(first)).unwrap();
         assert_eq!(count(), 1, "the second copy is still installed");
         fs::remove_file(f.setup.home.join(second)).unwrap();
         assert_eq!(count(), 0, "an asset alone is not a skill");
+        fs::rename(parked, package).unwrap();
+        assert_eq!(count(), 1, "putting the package back restores the count");
     }
 
     #[derive(serde::Deserialize)]
