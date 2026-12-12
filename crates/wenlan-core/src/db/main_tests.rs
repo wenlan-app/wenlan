@@ -60703,6 +60703,15 @@ async fn a_held_point_is_not_given_to_page_writing_or_to_rule_files() {
     .await
     .unwrap();
     db.set_stability("held_pref", "confirmed").await.unwrap();
+    db.conn
+        .lock()
+        .await
+        .execute(
+            "UPDATE memories SET said_line = content WHERE source_id = 'held_pref'",
+            (),
+        )
+        .await
+        .unwrap();
     let ids = ["held_fact".to_string(), "held_pref".to_string()];
     assert_eq!(db.unpaged_texts(&ids).await.unwrap().len(), 2);
     assert!(db

@@ -1664,7 +1664,7 @@ async fn the_standing_preferences_include_confirmed_ones_the_person_saved() {
     {
         let conn = db.conn.lock().await;
         conn.execute(
-            "UPDATE memories SET confirmed = 1 WHERE source_id = 'saved'",
+            "UPDATE memories SET confirmed = 1, said_line = content WHERE source_id = 'saved'",
             (),
         )
         .await
