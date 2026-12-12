@@ -1595,6 +1595,7 @@ fn a_quote_finds_the_sentences_it_was_taken_from() {
     assert!(!whole_sentence_matches("Deploy on Fridays? No.", mixed[1]));
     assert!(!whole_sentence_matches(mixed[1], question));
     assert!(!whole_sentence_matches("週五部署？不行。", "週五部署。"));
+    assert!(!whole_sentence_matches("週五部署！?", "週五部署。"));
     assert_eq!(sentences_quoted(mixed[1], &[question, mixed[1]]), vec![1]);
 }
 

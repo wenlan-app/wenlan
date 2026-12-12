@@ -136,8 +136,10 @@ pub fn meaning_is_consistent(text: &str, quote: &str) -> bool {
 
 /// A rule must keep the whole sentence, including any negation or condition.
 pub fn whole_sentence_matches(words: &str, text: &str) -> bool {
+    const ENDINGS: [char; 6] = ['.', '!', '?', '。', '！', '？'];
+
     fn split_ending(s: &str) -> (&str, bool) {
-        let body = s.trim_end_matches(['.', '!', '?', '。', '！', '？']);
+        let body = s.trim_end_matches(ENDINGS);
         (body, s[body.len()..].contains(['?', '？']))
     }
 
@@ -147,7 +149,9 @@ pub fn whole_sentence_matches(words: &str, text: &str) -> bool {
     let (text, question) = split_ending(text.trim());
     !text.is_empty()
         && crate::authorship::sentence_units(words).iter().any(|unit| {
-            let (sentence, is_question) = split_ending(&unit.text);
+            // The splitter can stop between the marks in a mixed ending like "！?".
+            let end = words.len() - words[unit.end..].trim_start_matches(ENDINGS).len();
+            let (sentence, is_question) = split_ending(&words[unit.start..end]);
             is_question == question
                 && (sentence == text
                     || bullet(sentence).is_some_and(|(_, item)| item.trim_start() == text)
