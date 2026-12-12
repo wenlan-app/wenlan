@@ -959,6 +959,16 @@ pub(super) fn stated_reasons(
         if summary.withheld {
             continue;
         }
+        // Wenlan's own skill, known from a saved share refusal: Wenlan set it,
+        // wherever a copy was first found.
+        if manifest
+            .skill_share_reasons
+            .get(&summary.name)
+            .map(String::as_str)
+            == Some(super::share::WENLAN_OWN_SKILL_REASON)
+        {
+            summary.set_by = Some(SkillSetBy::Wenlan);
+        }
         if manifest.skill_keep_only.contains(&summary.name) {
             summary.reason = summary
                 .only_tool

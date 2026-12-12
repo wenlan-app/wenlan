@@ -1364,6 +1364,28 @@ fn ux_skill_42_wenlan_plugin_and_muse_bundle_copy_are_one_shared_skill_row() {
             .collect::<Vec<_>>(),
         ["codexcli", "musecode"]
     );
+    // Known as Wenlan's own only from a saved share refusal (as on a walk):
+    // the tile still says Wenlan set it, not the tool its copy was found in.
+    let f = crate::rulesync_routes::tests::Fixture::new();
+    f.adopt_from_plan();
+    let mut manifest = f.setup.load().unwrap().unwrap();
+    manifest.skill_share_reasons.insert(
+        no_claude_plugin[0].name.clone(),
+        super::super::share::WENLAN_OWN_SKILL_REASON.into(),
+    );
+    let mut saved = vec![HeldSkillSummary {
+        shared: false,
+        reason: None,
+        set_by: Some(wenlan_types::held_skills::SkillSetBy::PersonInTool {
+            tool: "musecode".into(),
+        }),
+        ..no_claude_plugin[0].clone()
+    }];
+    stated_reasons(&f.setup.home, &f.setup.data, &manifest, &mut saved);
+    assert_eq!(
+        saved[0].set_by,
+        Some(wenlan_types::held_skills::SkillSetBy::Wenlan)
+    );
 }
 
 #[test]
