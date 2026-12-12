@@ -3623,13 +3623,17 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   repository's AGENTS.md when its Space is bound to a repository
   (UX-SKILL-7), Wenlan's connection started in that folder (the first line of
   its instructions and `read_space_rules`), and team checkouts (UX-SKILL-9).
+  A personal Space's rules also reach its own mapped and bound Git checkouts
+  through Claude Code's ignored `CLAUDE.local.md` file.
   An AI tool's global rules file holds only the rules for every project. A
   file that still holds Wenlan's old "Rules for one project" part loses it at
   the next write; the person's own text stays. (A file the person edited is
   written once its edits are reviewed, as any other change.)
   Tests `ux_skill_38_first_line_of_the_instructions_carries_the_project_rules`,
   `ux_skill_38_project_rules_stay_out_of_every_global_tool_file` and
-  `ux_skill_38_rulesync_home_file_drops_the_old_project_part`.
+  `ux_skill_38_rulesync_home_file_drops_the_old_project_part`,
+  `ux_skill_38_a_spaces_rules_reach_its_own_checkout`, and
+  `ux_skill_38_a_removed_rule_leaves_the_checkout`.
 - **UX-SKILL-39** `shipped` One tool that needs review never holds back the
   others. A rule change leaves that tool's file as it is, names the tool with
   its reason and the one step, in the same words its Rules page row or card

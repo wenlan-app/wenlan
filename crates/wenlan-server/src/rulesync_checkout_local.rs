@@ -21,6 +21,8 @@ use crate::{
 
 const START: &str = "<!-- WENLAN CHECKOUT RULES -->\n";
 const END: &str = "<!-- END WENLAN CHECKOUT RULES -->\n";
+const PROJECT_START: &str = "<!-- WENLAN PROJECT RULES -->\n";
+const PROJECT_END: &str = "<!-- END WENLAN PROJECT RULES -->\n";
 const CODEX_HEADER: &str =
     "# Written by Wenlan. Team rules for this repository; Wenlan rewrites this file.\n";
 const EXCLUDE_START: &str = "# Wenlan local rule files\n";
@@ -36,19 +38,22 @@ fn command(repo: &Path, args: &[&str]) -> Result<std::process::Output> {
     Ok(output)
 }
 
-fn managed_span(source: &str) -> Result<Option<std::ops::Range<usize>>> {
-    let crlf_start = START.replace('\n', "\r\n");
-    let crlf_end = END.replace('\n', "\r\n");
+fn managed_span(
+    source: &str,
+    start: &str,
+    end: &str,
+    start_prefix: &str,
+) -> Result<Option<std::ops::Range<usize>>> {
+    let crlf_start = start.replace('\n', "\r\n");
+    let crlf_end = end.replace('\n', "\r\n");
     let (start_marker, end_marker) = if source.contains(&crlf_start) {
         (crlf_start.as_str(), crlf_end.as_str())
     } else {
-        (START, END)
+        (start, end)
     };
     let Some(start) = source.find(start_marker) else {
         ensure!(
-            !source.contains("<!-- WENLAN CHECKOUT RULES")
-                && !source.contains(END)
-                && !source.contains(&crlf_end),
+            !source.contains(start_prefix) && !source.contains(end) && !source.contains(&crlf_end),
             "checkout rule markers changed"
         );
         return Ok(None);
@@ -271,7 +276,7 @@ pub(super) fn prune_inaccessible(
             continue;
         }
         let current_rules = if name == "CLAUDE.local.md" {
-            match managed_span(current_text) {
+            match managed_span(current_text, START, END, "<!-- WENLAN CHECKOUT RULES") {
                 Ok(Some(span)) => current_text[span].to_owned(),
                 _ => {
                     result.block(Code::CheckoutNeedsReview, format!("The revoked team rules are still in {}/{} because its markers changed; repair that file and sync again.", repo.display(), name));
@@ -307,7 +312,8 @@ pub(super) fn prune_inaccessible(
         };
         let kept = rulesync_layers::remove_inaccessible(&current_rules, &keys)?;
         let next = if name == "CLAUDE.local.md" {
-            let span = managed_span(current_text)?.context("missing checkout block")?;
+            let span = managed_span(current_text, START, END, "<!-- WENLAN CHECKOUT RULES")?
+                .context("missing checkout block")?;
             let mut next = current_text.to_owned();
             next.replace_range(span, &kept);
             next
@@ -405,7 +411,7 @@ fn revoke(
                 }
             };
             if let Some(content) = content {
-                let span = match managed_span(content) {
+                let span = match managed_span(content, START, END, "<!-- WENLAN CHECKOUT RULES") {
                     Ok(span) => span,
                     Err(_) => {
                         result.block(Code::CheckoutNeedsReview, format!("The team rules are still in {}/CLAUDE.local.md because its markers changed; repair or remove the Wenlan block.", repo.display()));
@@ -551,9 +557,10 @@ fn rebase_waiting_local(
                 let newline = if local.contains("\r\n") { "\r\n" } else { "\n" };
                 let (baseline, local) =
                     (baseline.replace("\r\n", "\n"), local.replace("\r\n", "\n"));
-                let (Ok(Some(old_span)), Ok(Some(local_span))) =
-                    (managed_span(&baseline), managed_span(&local))
-                else {
+                let (Ok(Some(old_span)), Ok(Some(local_span))) = (
+                    managed_span(&baseline, START, END, "<!-- WENLAN CHECKOUT RULES"),
+                    managed_span(&local, START, END, "<!-- WENLAN CHECKOUT RULES"),
+                ) else {
                     continue;
                 };
                 let approved = format!("{START}{expected}{END}");
@@ -774,7 +781,7 @@ fn safe_local_write(repo: &Path, path: &str, result: &mut RulesSyncReport) -> Re
     if let Some(reason) = reason {
         result.block(
             Code::CheckoutNeedsReview,
-            format!("Wenlan didn't put team rules in {path} because {reason}."),
+            format!("Wenlan didn't put rules in {path} because {reason}."),
         );
     }
     Ok(reason.is_none())
@@ -822,6 +829,112 @@ fn update_exclude(repo: &Path, claude: bool, codex: bool) -> Result<()> {
                 == ApplyOutcome::Applied,
             "Git exclude changed during sync"
         );
+    }
+    Ok(())
+}
+
+/// Write project rules in a block separate from the team checkout block.
+pub(super) fn sync_project_claude(
+    repo: &Path,
+    rules: &str,
+    result: &mut RulesSyncReport,
+) -> Result<()> {
+    let root_check = (|| -> Result<bool> {
+        let output = command(repo, &["rev-parse", "--show-toplevel"])?;
+        ensure!(output.status.success(), "not a Git checkout");
+        let root = String::from_utf8(output.stdout)?;
+        Ok(fs::canonicalize(repo)? == fs::canonicalize(root.trim())?)
+    })();
+    match root_check {
+        Ok(true) => (),
+        Ok(false) => {
+            result.block(Code::CheckoutNeedsReview, format!("Wenlan couldn't put project rules in {} because it is not the Git checkout root; select the checkout root and sync again.", repo.display()));
+            return Ok(());
+        }
+        Err(error) => {
+            result.block(Code::CheckoutNeedsReview, format!("Wenlan couldn't put project rules in {} because the Git checkout could not be found; check the folder and sync again: {error}", repo.display()));
+            return Ok(());
+        }
+    }
+    let root = FileRoot::open(repo)?;
+    let path = Path::new("CLAUDE.local.md");
+    let current = root.read(path, false)?;
+    let content = match &current {
+        Snapshot::File { .. } => text(&current)?,
+        Snapshot::Absent => "",
+        _ => bail!("CLAUDE.local.md is not a regular file"),
+    };
+    let span = match managed_span(
+        content,
+        PROJECT_START,
+        PROJECT_END,
+        "<!-- WENLAN PROJECT RULES",
+    ) {
+        Ok(span)
+            if match &span {
+                Some(range) => {
+                    content.matches("WENLAN PROJECT RULES").count() == 2
+                        && content.find("<!-- WENLAN PROJECT RULES") == Some(range.start)
+                        && content
+                            .find("<!-- END WENLAN PROJECT RULES")
+                            .is_some_and(|end| end > range.start && end < range.end)
+                }
+                None => !content.contains("WENLAN PROJECT RULES"),
+            } =>
+        {
+            span
+        }
+        Ok(_) => {
+            result.block(Code::CheckoutNeedsReview, format!("Wenlan couldn't update project rules in {}/CLAUDE.local.md because its project markers changed; repair the markers and sync again.", repo.display()));
+            return Ok(());
+        }
+        Err(error) => {
+            result.block(Code::CheckoutNeedsReview, format!("Wenlan couldn't update project rules in {}/CLAUDE.local.md because its project markers changed; repair the markers and sync again: {error}", repo.display()));
+            return Ok(());
+        }
+    };
+    if rules.is_empty() && span.is_none() {
+        return Ok(());
+    }
+    update_exclude(repo, true, false)?;
+    if !safe_local_write(repo, "CLAUDE.local.md", result)? {
+        return Ok(());
+    }
+    let newline = if content.contains("\r\n") {
+        "\r\n"
+    } else {
+        "\n"
+    };
+    let block = if rules.is_empty() {
+        String::new()
+    } else {
+        let body = rules.replace("\r\n", "\n");
+        let body = if body.ends_with('\n') {
+            body
+        } else {
+            format!("{body}\n")
+        };
+        format!("{PROJECT_START}{body}{PROJECT_END}").replace('\n', newline)
+    };
+    let mut next = content.to_owned();
+    if let Some(span) = span {
+        next.replace_range(span, &block);
+    } else {
+        if !next.is_empty() && !next.ends_with('\n') {
+            next.push_str(newline);
+        }
+        if !next.is_empty() && !next.ends_with(&format!("{newline}{newline}")) {
+            next.push_str(newline);
+        }
+        next.push_str(&block);
+    }
+    if write(
+        &root,
+        path,
+        &current,
+        (!next.is_empty()).then_some(next.as_str()),
+    )? {
+        result.written.push(repo.join(path).display().to_string());
     }
     Ok(())
 }
@@ -975,7 +1088,10 @@ pub(super) fn sync(
             _ => bail!("CLAUDE.local.md is not a regular file"),
         };
         let prior = claude_record.as_deref();
-        let span = content.map(managed_span).transpose().map(Option::flatten);
+        let span = content
+            .map(|text| managed_span(text, START, END, "<!-- WENLAN CHECKOUT RULES"))
+            .transpose()
+            .map(Option::flatten);
         match span {
         Err(_) => result.block(Code::CheckoutNeedsReview, format!("Your edits to the team rules in {}/CLAUDE.local.md were kept; run `wenlan rules shared-edits` to send or discard them.", repo.display())),
         Ok(span) => {

@@ -8445,6 +8445,135 @@ async fn add_space_rule(scratch: &Scratch, space: &str, number: u32, rule: &str)
     .await;
 }
 
+#[tokio::test]
+async fn ux_skill_38_a_spaces_rules_reach_its_own_checkout() {
+    let _lock = crate::TEST_DATA_DIR_LOCK
+        .get_or_init(|| tokio::sync::Mutex::new(()))
+        .lock()
+        .await;
+    let (scratch, _) = scratch_with_own_rule(&["codex"]).await;
+    let _env = isolate_page_rule_store(&scratch);
+    let _rulesync = EnvGuard::set(&[("WENLAN_RULESYNC", Path::new("1"))]);
+    let outer = scratch.home.join("outer");
+    let inner = outer.join("nested");
+    for repo in [&outer, &inner] {
+        std::fs::create_dir_all(repo).unwrap();
+        assert!(std::process::Command::new("git")
+            .args(["init", "--quiet"])
+            .current_dir(repo)
+            .status()
+            .unwrap()
+            .success());
+    }
+    let mapping = scratch.home.join(".wenlan/spaces.toml");
+    tool_folder_for(&mapping);
+    std::fs::write(&mapping, format!(
+        "[[mapping]]\nprefix = {:?}\nspace = \"Outer\"\n\n[[mapping]]\nprefix = {:?}\nspace = \"Inner\"\n",
+        outer.to_str().unwrap(), inner.to_str().unwrap()
+    )).unwrap();
+    let outer_rule = "Keep outer releases small.";
+    let inner_rule = "Check inner diagrams.";
+    add_space_rule(&scratch, "Outer", 2, outer_rule).await;
+    add_space_rule(&scratch, "Inner", 3, inner_rule).await;
+    let mine = "# My checkout notes\nKeep this line.\n";
+    for repo in [&outer, &inner] {
+        std::fs::write(repo.join("CLAUDE.local.md"), mine).unwrap();
+    }
+    let global = scratch.home.join(".codex/AGENTS.md");
+    tool_folder_for(&global);
+    std::fs::write(&global, mine).unwrap();
+    sync_tools(&scratch).await;
+    for (repo, own, other) in [
+        (&outer, outer_rule, inner_rule),
+        (&inner, inner_rule, outer_rule),
+    ] {
+        let text = read(&repo.join("CLAUDE.local.md"));
+        assert!(text.starts_with(mine), "{text}");
+        assert!(text.contains(own) && !text.contains(other), "{text}");
+        assert!(read(&repo.join(".git/info/exclude")).contains("CLAUDE.local.md"));
+        assert!(std::process::Command::new("git")
+            .args(["check-ignore", "-q", "CLAUDE.local.md"])
+            .current_dir(repo)
+            .status()
+            .unwrap()
+            .success());
+    }
+    let text = read(&global);
+    assert!(text.contains(mine), "{text}");
+    assert!(
+        !text.contains(outer_rule) && !text.contains(inner_rule),
+        "{text}"
+    );
+}
+
+#[tokio::test]
+async fn ux_skill_38_a_removed_rule_leaves_the_checkout() {
+    let _lock = crate::TEST_DATA_DIR_LOCK
+        .get_or_init(|| tokio::sync::Mutex::new(()))
+        .lock()
+        .await;
+    let scratch = Scratch::new(true).await;
+    let _env = isolate_page_rule_store(&scratch);
+    let _rulesync = EnvGuard::set(&[("WENLAN_RULESYNC", Path::new("1"))]);
+    let repo = scratch.home.join("project");
+    std::fs::create_dir_all(&repo).unwrap();
+    assert!(std::process::Command::new("git")
+        .args(["init", "--quiet"])
+        .current_dir(&repo)
+        .status()
+        .unwrap()
+        .success());
+    let mapping = scratch.home.join(".wenlan/spaces.toml");
+    tool_folder_for(&mapping);
+    std::fs::write(
+        &mapping,
+        format!(
+            "[[mapping]]\nprefix = {:?}\nspace = \"Project\"\n",
+            repo.to_str().unwrap()
+        ),
+    )
+    .unwrap();
+    scratch
+        .db
+        .create_space("Project", None, false)
+        .await
+        .unwrap();
+    let page = write_page_in_folder(
+        &scratch,
+        2,
+        Some("Project"),
+        "Rules",
+        "Project rules",
+        "- Keep releases small.\n",
+        "publish",
+    )
+    .await;
+    let file = repo.join("CLAUDE.local.md");
+    let mine = "# My notes\nKeep this line.\n";
+    std::fs::write(&file, mine).unwrap();
+    sync_tools(&scratch).await;
+    assert!(read(&file).contains("Keep releases small."));
+    person_saves(&scratch, &page, "No rules now.\n").await;
+    sync_tools(&scratch).await;
+    let after_removal = read(&file);
+    assert!(after_removal.contains(mine), "{after_removal}");
+    assert!(
+        !after_removal.contains("Keep releases small."),
+        "{after_removal}"
+    );
+    assert!(
+        !after_removal.contains("<!-- WENLAN PROJECT RULES -->"),
+        "{after_removal}"
+    );
+    person_saves(&scratch, &page, "- Keep releases small.\n").await;
+    sync_tools(&scratch).await;
+    let damaged = format!("{mine}\n<!-- WENLAN PROJECT RULES -->\nMy unfinished notes.\n");
+    std::fs::write(&file, &damaged).unwrap();
+    person_saves(&scratch, &page, "No rules now.\n").await;
+    sync_tools(&scratch).await;
+    assert_eq!(read(&file), damaged);
+}
+
 // UX-SKILL-38: project rules never enter global tool files.
 #[tokio::test]
 async fn ux_skill_38_project_rules_stay_out_of_every_global_tool_file() {

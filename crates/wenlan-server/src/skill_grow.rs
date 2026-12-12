@@ -2680,6 +2680,63 @@ async fn sync_rules_files(
         }
         ToolFiles::NotUpdated("tool sync is off on this computer".into())
     };
+    if wenlan_core::rulesync_personal::enabled() {
+        match tokio::task::spawn_blocking(wenlan_core::db::derived_space::SpaceFacts::here).await {
+            Ok(facts) => {
+                let mut seen = HashSet::new();
+                for (folder, space) in facts
+                    .folder_mappings()
+                    .into_iter()
+                    .chain(facts.repository_bindings().iter().cloned())
+                {
+                    let identity =
+                        std::fs::canonicalize(&folder).unwrap_or_else(|_| folder.clone());
+                    if !seen.insert(identity) || facts.is_shared(&space) != Some(false) {
+                        continue;
+                    }
+                    let Some(lines) = project_rules(db, page_root, &space).await else {
+                        continue;
+                    };
+                    let body = if lines.is_empty() {
+                        String::new()
+                    } else {
+                        format!(
+                            "# Project rules for {}\n\n{}",
+                            skill_grow::tool_file_text(&space),
+                            lines
+                                .iter()
+                                .map(|line| format!("- {}\n", skill_grow::tool_file_text(line)))
+                                .collect::<String>()
+                        )
+                    };
+                    let outcome = tokio::task::spawn_blocking(move || {
+                        let mut report = crate::rulesync_routes::report("Project rules");
+                        let result = crate::rulesync_checkout_local::sync_project_claude(
+                            &folder,
+                            &body,
+                            &mut report,
+                        );
+                        (folder, report, result)
+                    })
+                    .await;
+                    match outcome {
+                        Ok((folder, report, result)) => {
+                            for line in report.blocked {
+                                tracing::warn!("{line}");
+                            }
+                            if let Err(error) = result {
+                                tracing::warn!("{}: {error:#}", folder.display());
+                            }
+                        }
+                        Err(error) => {
+                            tracing::warn!(%error, "[skills] project rules delivery stopped")
+                        }
+                    }
+                }
+            }
+            Err(error) => tracing::warn!(%error, "[skills] project folders could not be read"),
+        }
+    }
     let spaces = home.join("spaces");
     // Folders of Spaces that no longer exist still lose the files Wenlan wrote.
     if !has_symlink_below(&home, &spaces) {
