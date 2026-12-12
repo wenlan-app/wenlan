@@ -490,6 +490,16 @@ unlock it and take admin back. Only a heading on the page's approved version can
 characters and not one that looks like a key; a page that changed since it
 was read is refused. Skills cannot be locked.
 
+From a terminal: `wenlan team rules lock "Never push to main" --space
+everyone --reason safety` (add `--team NAME` on a computer on more than one
+team) shows the rule, says what a lock does and asks for a typed yes;
+`wenlan team rules unlock "Never push to main" --space everyone` takes it
+off the same way. Both refuse without a terminal and refuse an AI tool, and
+each ends with the command that undoes it. `wenlan team rules shared` on the
+host, and `wenlan team rules received` on an admin's computer, list each
+locked rule with why, who and when. On the web Rules page the team rule's
+tab offers Lock… (For safety or For permissions) or Unlock, each with Undo.
+
 The locks are kept in `team-rule-locks.json` beside `team.json`, written
 whole in one step, never in the page, so a lock makes no new version and
 leaves waiting offers as they are. Each page goes to members with its locks:

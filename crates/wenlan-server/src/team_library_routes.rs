@@ -829,13 +829,15 @@ pub(crate) fn lock_status(refusal: wenlan_core::rulesync_team::locks::LockRefusa
     match refusal {
         LockRefusal::NotGovernor => StatusCode::FORBIDDEN,
         LockRefusal::NoRulesThere => StatusCode::NOT_FOUND,
-        LockRefusal::Stale | LockRefusal::LocksUnreadable | LockRefusal::Repeated => {
-            StatusCode::CONFLICT
-        }
+        LockRefusal::Stale
+        | LockRefusal::LocksUnreadable
+        | LockRefusal::Repeated
+        | LockRefusal::ChangedSince => StatusCode::CONFLICT,
         LockRefusal::NoHeading
         | LockRefusal::HeadingTooLong
         | LockRefusal::LooksLikeKey
-        | LockRefusal::NotOnPage => StatusCode::UNPROCESSABLE_ENTITY,
+        | LockRefusal::NotOnPage
+        | LockRefusal::PageUnclear => StatusCode::UNPROCESSABLE_ENTITY,
     }
 }
 

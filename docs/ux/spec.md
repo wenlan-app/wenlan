@@ -2070,6 +2070,49 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   `team_library_rules_test.rs`, `RulesPageOwnerShape.test.tsx` and
   `rulesync_team_test.rs`.
   決定（2026-12-11 04:25Z，Qi-Xuan 點選「Yes, as planned」）：admin 在自己的電腦上，用自己的成員金鑰行事，但要先經自己的文瀾確認是本人。英文字句待 Qi-Xuan 確認。
+- **UX-RULE-SHARE-8** `shipped` Only the team's owner or an admin locks
+  or unlocks a team rule, and only as the person: one `##` group of a team
+  Rules page (the team-wide page or a team Space's), never a skill and never
+  the text before the first heading. A lock always names one of two
+  reasons, safety or permissions; there is no other reason and no free
+  text. In the terminal, `wenlan team rules lock HEADING --space NAME
+  --reason safety|permissions [--team NAME]` shows the rule, says "A locked
+  rule stays on for every teammate, even with the team's rules switched off,
+  and wins over their own rules.", and asks once for a typed yes; `wenlan
+  team rules unlock HEADING --space NAME [--team NAME]` says the rule stays a
+  team rule and each teammate's own rules win over it again, and asks once.
+  Both are refused without a terminal, and refused to an AI tool with the
+  sentence that names the command the person runs; no MCP tool locks or
+  unlocks, and the offer tool says a locked rule can be offered a change
+  too. After a change each prints "To undo:" and the command that puts it
+  back (the unlock, or the lock with the reason it had); nothing changed
+  prints no Undo. `wenlan team rules shared` on the team host lists each
+  locked rule as "Locked for safety by Amy on <date>: <heading>" under its
+  page, and how to unlock one. On the web Rules page, the team rule's tab
+  on the host, and a received rule's tab on the computer of the team's
+  owner or an admin, offer "Lock…" or "Unlock". Lock opens one question
+  with the line "A locked rule stays on for every teammate and wins over
+  their own rules." and two choices, For safety and For permissions; Lock
+  stays off until one is chosen, and a refusal shows in the question in the
+  person's language. Unlock asks nothing. Each says what it did in the tab
+  ("Locked “Never push to main” for safety. Teammates get it at their next
+  sync." or "Unlocked …"), with Undo. A locked tile carries "Locked ·
+  safety" or "Locked · permissions"; the host's tab names who locked it,
+  when and why, and offers no Remove until it is unlocked. A tile that
+  holds more than one heading (a one-line rule joined to the next) names
+  each heading in its tab with its own "Lock…" or "Unlock" and its own
+  Locked tag; the tile itself says Locked only when every heading in it is
+  locked. `wenlan team rules lock` and `unlock` send the lock they showed
+  before the yes, so one another admin changed since is refused, not
+  replaced. The team's list
+  of locks that cannot be read is said so, and nothing is locked or unlocked
+  until it can. Each refusal (not the owner or an admin, the rules changed
+  since they were read, no rule or a repeated heading, a team server too
+  old) says what to do next. Tests `UX-RULE-SHARE-8` in `team_rules.rs`,
+  `RulesPageOwnerShape.test.tsx` and `team_rule_offer_tool_tests.rs`, with
+  `team_rule_lock_by_the_owner_on_the_host` and
+  `team_rule_lock_from_an_admins_daemon`.
+  決定（2026-12-11，維護者）：只有擁有者或協管員能鎖定或解鎖，原因只能是安全或權限，只由本人操作（AI 工具不能鎖定或解鎖，沒有 MCP 工具）；鎖定與解鎖都有 Undo。英文字句待 Qi-Xuan 確認。
 - **UX-RULE-SHARE-9** `shipped` A rule the team's owner or an admin locked
   (one `##` group of a team Rules page, for safety or for permissions)
   reaches a teammate's AI tools last and stays on. It comes only with a page

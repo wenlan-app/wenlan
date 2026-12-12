@@ -447,6 +447,7 @@ async fn team_rule_lock_by_the_owner_on_the_host() {
         heading: HEADING.into(),
         reason: TeamLockReason::Permissions,
         head: head.into(),
+        undo: None,
     };
     let refused = rulesync_team::locks::host_lock(h.settings(), &request("stale")).unwrap_err();
     assert_eq!(refused.to_string(), team_lock::STALE);
@@ -456,17 +457,86 @@ async fn team_rule_lock_by_the_owner_on_the_host() {
     let lock = &everyone(&read).locked;
     assert_eq!(lock[0].reason, TeamLockReason::Permissions);
     assert_eq!(lock[0].by.as_deref(), Some("Owner"));
-    let answer = rulesync_team::locks::host_unlock(
-        h.settings(),
-        &TeamRuleUnlockRequest {
-            team: None,
-            space: rulesync_team::SPACE.into(),
-            heading: HEADING.into(),
-        },
-    )
-    .unwrap();
+    // UX-RULE-SHARE-8: the owner's own listing (GET /api/team/rules/shared)
+    // shows the lock, why and who, on the page it is on.
+    let shared = rules::shared_at(h.settings(), "").unwrap();
+    assert!(!shared.locks_unreadable);
+    let page = |shared: &wenlan_types::team::TeamRulesShared| {
+        shared
+            .scopes
+            .iter()
+            .find(|scope| scope.space == rulesync_team::SPACE)
+            .unwrap()
+            .locked
+            .clone()
+    };
+    let listed = page(&shared);
+    assert_eq!(listed.len(), 1, "{listed:?}");
+    assert_eq!(listed[0].heading, HEADING);
+    assert_eq!(listed[0].reason, TeamLockReason::Permissions);
+    assert_eq!(listed[0].by.as_deref(), Some("Owner"));
+    let as_json = serde_json::to_value(&shared).unwrap();
+    assert_eq!(as_json["scopes"][0]["locked"][0]["reason"], "permissions");
+    // A locks file that cannot be read still lists the rules, says so, and
+    // claims no lock.
+    let locks_file =
+        h.f.state
+            .team_path
+            .with_file_name(rulesync_team::locks::LOCKS_FILE);
+    let kept = std::fs::read(&locks_file).unwrap();
+    std::fs::write(&locks_file, b"{ not json").unwrap();
+    let damaged = rules::shared_at(h.settings(), "").unwrap();
+    assert!(damaged.locks_unreadable);
+    assert!(page(&damaged).is_empty());
+    assert!(!damaged.scopes[0].markdown.is_empty());
+    std::fs::write(&locks_file, kept).unwrap();
+    // An Undo of a lock someone changed since is refused and changes
+    // nothing; an Undo of the lock as it was set goes ahead.
+    let unlock = |undo: Option<String>| TeamRuleUnlockRequest {
+        team: None,
+        space: rulesync_team::SPACE.into(),
+        heading: HEADING.into(),
+        undo,
+    };
+    let refused =
+        rulesync_team::locks::host_unlock(h.settings(), &unlock(Some(String::new()))).unwrap_err();
+    assert_eq!(refused.to_string(), team_lock::CHANGED_SINCE);
+    assert_eq!(page(&rules::shared_at(h.settings(), "").unwrap()).len(), 1);
+    assert!(answer.at.is_some(), "{answer:?}");
+    let answer = rulesync_team::locks::host_unlock(h.settings(), &unlock(answer.at)).unwrap();
     assert!(!answer.locked && !answer.unchanged, "{answer:?}");
     assert!(everyone(&read_rules(&h, &amy.key).await).locked.is_empty());
+    let shared = rules::shared_at(h.settings(), "").unwrap();
+    assert!(page(&shared).is_empty());
+    assert!(!serde_json::to_string(&shared)
+        .unwrap()
+        .contains("\"locked\""));
+    // Two admins both saw the rule unlocked. The first locks it for safety;
+    // the second's lock for permissions, sent with what they saw, is refused
+    // and the first lock stays.
+    let seen_unlocked = |reason| TeamRuleLockRequest {
+        reason,
+        undo: Some(String::new()),
+        ..request(&head)
+    };
+    let first =
+        rulesync_team::locks::host_lock(h.settings(), &seen_unlocked(TeamLockReason::Safety))
+            .unwrap();
+    let refused =
+        rulesync_team::locks::host_lock(h.settings(), &seen_unlocked(TeamLockReason::Permissions))
+            .unwrap_err();
+    assert_eq!(refused.to_string(), team_lock::CHANGED_SINCE);
+    let kept = page(&rules::shared_at(h.settings(), "").unwrap());
+    assert_eq!(kept[0].reason, TeamLockReason::Safety);
+    assert_eq!(Some(&kept[0].at), first.at.as_ref());
+    // A page Markdown reads differently from the rule groups (an underlined
+    // heading) would drop its locks at every member: the lock is refused.
+    let unclear = format!("{LOCKED_TEXT}\nReviews\n-------\n- Ask a teammate.\n");
+    let change = h.propose(rulesync_team::SPACE, &unclear);
+    rules::decide_at(h.settings(), &change, true).unwrap();
+    let head = h.head(rulesync_team::SPACE).unwrap();
+    let refused = rulesync_team::locks::host_lock(h.settings(), &request(&head)).unwrap_err();
+    assert_eq!(refused.to_string(), team_lock::PAGE_UNCLEAR);
 }
 
 /// An admin's own daemon locks and unlocks as the person, through the team
@@ -507,6 +577,7 @@ async fn team_rule_lock_from_an_admins_daemon() {
             wenlan_types::team::team_choice::ON_NO_TEAM,
             "{answer}"
         );
+        assert_eq!(answer["code"], "on_no_team", "{answer}");
     }
 
     let settings = wenlan_core::shared_space::settings_path();
@@ -552,6 +623,25 @@ async fn team_rule_lock_from_an_admins_daemon() {
     let kept: serde_json::Value =
         serde_json::from_slice(&std::fs::read(locks_file(&h)).unwrap()).unwrap();
     assert_eq!(kept["locks"][0]["by"], bo.member.id.as_str(), "{kept}");
+    // UX-RULE-SHARE-8: this computer read the team's Rules again, so its
+    // own listing shows the lock, and the version an admin locks on.
+    let received = {
+        use wenlan_types::requests::{CALLER_HEADER, PERSON_CALLER_VALUE, PERSON_KEY_HEADER};
+        let request = Request::builder()
+            .method(Method::GET)
+            .uri("/api/team/rules/received")
+            .header(CALLER_HEADER, PERSON_CALLER_VALUE)
+            .header(PERSON_KEY_HEADER, crate::person_key::test_key())
+            .body(Body::empty())
+            .unwrap();
+        let (status, received) = json_reply(app.clone().oneshot(request).await.unwrap()).await;
+        assert_eq!(status, StatusCode::OK, "{received}");
+        received
+    };
+    let page = &received["teams"][0]["scopes"][0];
+    assert_eq!(page["revision"], head, "{received}");
+    assert_eq!(page["locked"][0]["heading"], HEADING, "{received}");
+    assert_eq!(page["locked"][0]["by"], "Bo", "{received}");
     // A team not governed from here is not found.
     let mut elsewhere = unlock.clone();
     elsewhere["team"] = "Other".into();

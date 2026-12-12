@@ -477,7 +477,23 @@ pub fn lock_place(
         // With no name, the team this computer hosts: another team is
         // always reached by naming it.
         (_, true, None) => Ok(LockPlace::Here),
-        (None, _, Some(_)) => Err(WenlanError::NotFound(team_choice::NO_SUCH_TEAM.into())),
+        (None, _, Some(wanted)) => {
+            let store = read_settings(settings_path)?;
+            if store.memberships.keys().any(|url| {
+                url.trim_end_matches('/') == wanted.trim_end_matches('/')
+                    || store
+                        .teams
+                        .get(url)
+                        .and_then(|info| info.name.as_deref())
+                        .is_some_and(|name| name.trim().eq_ignore_ascii_case(wanted))
+            }) {
+                Err(WenlanError::Validation(
+                    wenlan_types::team::team_lock::NOT_GOVERNOR.into(),
+                ))
+            } else {
+                Err(WenlanError::NotFound(team_choice::NO_SUCH_TEAM.into()))
+            }
+        }
         (None, false, None) => {
             let on_a_team = !read_settings(settings_path)?.memberships.is_empty();
             Err(WenlanError::Validation(

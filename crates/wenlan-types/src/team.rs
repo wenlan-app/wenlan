@@ -943,6 +943,11 @@ pub struct TeamToolsOnServer {
 pub struct TeamRulesShared {
     pub team: String,
     pub scopes: Vec<TeamRulesSharedScope>,
+    /// The team's list of locked rules could not be read, so `locked` is
+    /// empty on every page whatever is locked. A lock or an unlock is
+    /// refused until it can be read ([`team_lock::LOCKS_UNREADABLE`]).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub locks_unreadable: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -960,6 +965,11 @@ pub struct TeamRulesSharedScope {
     /// text: what sharing each again would replace.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub replacing: Vec<TeamRuleReplace>,
+    /// The rule groups on this page the owner or an admin locked, each by
+    /// its `##` heading, with why, who and when (UX-RULE-SHARE-8). Only
+    /// locks whose group stands once on `markdown`; left out when none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub locked: Vec<TeamRuleLock>,
 }
 
 /// What sharing one of the person's own rules again would do to the team's
@@ -1116,6 +1126,12 @@ pub struct TeamRuleLockRequest {
     pub reason: TeamLockReason,
     /// The page's approved version the person read.
     pub head: String,
+    /// The lock the person saw when they asked: when it was set
+    /// ([`TeamRuleLock::at`], [`TeamRuleLockAnswer::at`]), or empty for no
+    /// lock. The change is refused if the lock is not like that now. The
+    /// web sends it with every lock, unlock and Undo.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub undo: Option<String>,
 }
 
 /// Body of `POST /api/team/rules/unlock` (and the team server's
@@ -1128,6 +1144,12 @@ pub struct TeamRuleUnlockRequest {
     pub team: Option<String>,
     pub space: String,
     pub heading: String,
+    /// The lock the person saw when they asked: when it was set
+    /// ([`TeamRuleLock::at`], [`TeamRuleLockAnswer::at`]), or empty for no
+    /// lock. The change is refused if the lock is not like that now. The
+    /// web sends it with every lock, unlock and Undo.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub undo: Option<String>,
 }
 
 /// What a lock or an unlock did.
@@ -1151,6 +1173,14 @@ pub struct TeamRuleLockAnswer {
     /// elsewhere. Left out on the host.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub team: Option<String>,
+    /// When the lock now on the group was set (RFC 3339), while it is
+    /// locked: what an Undo of this change sends back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<String>,
+    /// Why the group was locked just before this change; left out when it
+    /// was not locked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub was: Option<TeamLockReason>,
 }
 
 /// One skill the team's owner shared with the team: only text files
@@ -1651,7 +1681,7 @@ pub mod team_review {
 /// team server says is logged and replaced by one of them.
 pub mod team_lock {
     /// To an AI tool, or any caller on this computer but the person.
-    pub const ONLY_THE_PERSON: &str = "Only the person can lock or unlock a team rule. They run: wenlan team rules lock --rule \"HEADING\" --for safety";
+    pub const ONLY_THE_PERSON: &str = "Only the person can lock or unlock a team rule. They run: wenlan team rules lock \"HEADING\" --space everyone --reason safety (to unlock: wenlan team rules unlock \"HEADING\" --space everyone)";
     /// To a member who is neither the team's owner nor an admin.
     pub const NOT_GOVERNOR: &str = "Only the team's owner or an admin can lock or unlock a team rule. To change it, offer a change: wenlan team rules offer --space NAME FILE";
     /// To an AI tool's own key on the team server.
@@ -1673,6 +1703,12 @@ pub mod team_lock {
     pub const REPEATED: &str = "That heading appears more than once in the team's rules there, so Wenlan cannot tell which rule to lock. Give each its own heading first.";
     /// The approved page moved on since the person read it.
     pub const STALE: &str = "The team's rules changed since you read them, so nothing was locked. See them again with: wenlan team rules received (on the computer that hosts the team: wenlan team rules shared)";
+    /// The page reads one way as Markdown and another as rule groups (an
+    /// underlined heading, an open code block), so a lock would not hold.
+    pub const PAGE_UNCLEAR: &str = "Wenlan cannot tell where each rule on that page ends, so a lock there would not hold and nothing was locked. Write every heading in the team's rules as a line that starts with # or ##, close any open code block, then lock again.";
+    /// A lock, an unlock or an Undo, after someone else locked or unlocked
+    /// the same rule.
+    pub const CHANGED_SINCE: &str = "Someone else locked or unlocked this rule since you last saw it, so nothing changed. See how it is now with: wenlan team rules received (on the computer that hosts the team: wenlan team rules shared)";
     /// The team server's list of locks is damaged or cannot be read.
     pub const LOCKS_UNREADABLE: &str = "The team server cannot read its list of locked rules, so nothing changed. The team's owner checks the computer that hosts the team, then tries again.";
     /// An accept (or a take-back) that would take a locked group off the
@@ -1699,6 +1735,8 @@ pub mod team_lock {
             REPEATED,
             STALE,
             LOCKS_UNREADABLE,
+            PAGE_UNCLEAR,
+            CHANGED_SINCE,
         ]
         .contains(&reason)
     }
@@ -1835,6 +1873,12 @@ pub struct TeamRulesReceivedScope {
     /// When this version was approved.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub approved_at: Option<String>,
+    /// The approved version received. The team's owner or an admin names
+    /// it to lock a rule on this page from this computer
+    /// ([`TeamRuleLockRequest::head`]). `None` for a page that came without
+    /// one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revision: Option<String>,
     /// The rule groups on this page the team locked, each by its `##`
     /// heading, with why, who and when (UX-RULE-SHARE-9). They are written
     /// last in the AI tools' files, say they win, and stay on when the

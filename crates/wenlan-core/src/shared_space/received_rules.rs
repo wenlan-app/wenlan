@@ -959,6 +959,7 @@ pub fn received_rules_at(
                     place: place(&scope.space, scope.repo_id.as_deref()),
                     markdown: scope.markdown.clone(),
                     approved_at: scope.approved_at.clone(),
+                    revision: Some(scope.revision.clone()).filter(|rev| !rev.is_empty()),
                     locked: rulesync_team::locks_in_force(&scope.markdown, &scope.locked),
                 })
                 .collect(),
@@ -1051,6 +1052,7 @@ pub fn received_rules_at(
                 place: TeamRulesPlace::Everywhere,
                 markdown: layer.markdown.clone(),
                 approved_at: layer.approved_at.clone(),
+                revision: None,
                 locked: Vec::new(),
             }],
             refused: Vec::new(),

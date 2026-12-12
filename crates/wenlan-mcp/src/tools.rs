@@ -9176,7 +9176,7 @@ impl WenlanMcpServer {
         Ok(result)
     }
     #[tool(
-        description = "Offer the team's owner a change to one of the team's rules pages (`everyone` or a team project). The team's current text is in your own rules file under \"Team rules for <team>\"; send the page's whole new text. It goes as the person's AI tool and changes nothing until the owner accepts. If the rules changed meanwhile, the reply carries the current text: redraft on it and offer again. Local stdio only.",
+        description = "Offer a change to one of the team's rules pages (`everyone` or a team project). The current text is in your own rules file under \"Team rules for <team>\"; send the whole new text. It goes as the person's AI tool and changes nothing until the owner or an admin accepts; that holds for a locked rule too. If the rules changed meanwhile, the reply carries the current text: redraft on it. Local stdio only.",
         annotations(
             title = "Offer a team rule change",
             read_only_hint = false,

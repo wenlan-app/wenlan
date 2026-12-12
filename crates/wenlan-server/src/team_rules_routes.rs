@@ -198,11 +198,11 @@ pub(super) fn everywhere_at(
 }
 
 /// POST /api/team/rules/offer — on a teammate's computer: offers the whole
-/// new text of one of a team's Rules pages to the team's owner, with this
-/// computer's member key. The person or their AI tool may send it: it
-/// changes nothing until the owner accepts (UX-RULE-SHARE-5). A request
-/// that is not the person's own goes as their AI tool, and the owner sees
-/// it so. Tool sync need not be on. On the computer that hosts the team the
+/// new text of one of a team's Rules pages to the team's owner or an admin,
+/// with this computer's member key. The person or their AI tool may send
+/// it: it changes nothing until the owner or an admin accepts
+/// (UX-RULE-SHARE-5). A request that is not the person's own goes as their
+/// AI tool, and the owner or admin sees it so. Tool sync need not be on. On the computer that hosts the team the
 /// Rules change there instead.
 pub(super) async fn offer(
     headers: HeaderMap,
@@ -345,6 +345,7 @@ pub(super) fn shared_at(
         .map_err(crate::repo_wiki_routes::team_rule_error)?;
     Ok(TeamRulesShared {
         team: rules.team,
+        locks_unreadable: rules.locks_unreadable,
         scopes: rules
             .scopes
             .into_iter()
@@ -354,6 +355,7 @@ pub(super) fn shared_at(
                 markdown: scope.markdown,
                 head: scope.head,
                 unreadable: scope.unreadable,
+                locked: scope.locked,
             })
             .collect(),
     })
@@ -655,11 +657,13 @@ async fn lock_place(
     locker_person(headers)?;
     let settings = shared_space::settings_path();
     let hosting = hosting_here(settings.clone()).await?;
-    let place = super::blocking({
+    let place = tokio::task::spawn_blocking({
         let settings = settings.clone();
         move || shared_space::lock_place(&settings, hosting, team.as_deref())
     })
-    .await?;
+    .await
+    .map_err(|error| ServerError::Internal(error.to_string()))?
+    .map_err(elsewhere_error)?;
     Ok((settings, place))
 }
 
@@ -675,23 +679,35 @@ fn lock_error(error: rulesync_team::locks::LockError) -> ServerError {
     }
 }
 
-/// A refusal from a team hosted elsewhere, with the same code as on the
-/// host when it is one of the lock refusals.
+/// A refusal choosing the team, or from a team hosted elsewhere, with the
+/// same code as on the host when it is one of the lock refusals, and a
+/// code of its own when it is about the team or its server.
 fn elsewhere_error(error: WenlanError) -> ServerError {
-    let sentence = match &error {
-        WenlanError::Validation(sentence)
-        | WenlanError::Conflict(sentence)
-        | WenlanError::NotFound(sentence) => sentence,
+    use wenlan_types::team::{team_choice, team_lock};
+    let (status, sentence) = match &error {
+        WenlanError::Validation(sentence) => (StatusCode::UNPROCESSABLE_ENTITY, sentence),
+        WenlanError::Conflict(sentence) => (StatusCode::CONFLICT, sentence),
+        WenlanError::NotFound(sentence) => (StatusCode::NOT_FOUND, sentence),
         _ => return error.into(),
     };
-    match rulesync_team::locks::LockRefusal::from_sentence(sentence) {
-        Some(refusal) => coded(
+    if let Some(refusal) = rulesync_team::locks::LockRefusal::from_sentence(sentence) {
+        return coded(
             super::library::lock_status(refusal),
             refusal.code(),
             refusal.sentence(),
-        ),
-        None => error.into(),
+        );
     }
+    let code = match sentence.as_str() {
+        team_choice::ON_NO_TEAM => "on_no_team",
+        team_choice::SEVERAL_TEAMS => "several_teams",
+        team_choice::NO_SUCH_TEAM => "no_such_team",
+        team_choice::NAME_CLASH => "name_clash",
+        team_choice::REVIEW_KEY_REVOKED => "key_revoked",
+        team_choice::TEAM_SERVER_UNREACHABLE => "unreachable",
+        team_lock::TEAM_SERVER_TOO_OLD => "too_old",
+        _ => return error.into(),
+    };
+    coded(status, code, sentence.clone())
 }
 
 /// POST /api/team/rules/locks — the person locks one rule group on a team

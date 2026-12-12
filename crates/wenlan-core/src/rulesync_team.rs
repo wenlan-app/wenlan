@@ -2246,6 +2246,8 @@ pub struct HostSharedRules {
     pub team: String,
     /// The team-wide page first, then each team Space with a Rules page.
     pub scopes: Vec<HostSharedScope>,
+    /// The locks file could not be read: no page lists its locks.
+    pub locks_unreadable: bool,
 }
 
 /// One Rules page the host keeps, as the person reads it before sharing.
@@ -2262,6 +2264,9 @@ pub struct HostSharedScope {
     /// The teammates' offers the owner accepted into the page, oldest
     /// first: what a share again may undo ([`replace::replacing`]).
     pub accepted: Vec<replace::AcceptedChange>,
+    /// The groups on the approved text that are locked, as members get
+    /// them (UX-RULE-SHARE-8).
+    pub locked: Vec<wenlan_types::team::TeamRuleLock>,
 }
 
 /// Call only after authenticating the person on the team host's loopback
@@ -2273,6 +2278,15 @@ pub fn host_shared_rules(settings_path: &Path) -> Result<HostSharedRules, Review
     let file = team::read_team(&path)?;
     let owner = host_owner(&file)?;
     let info = file.info().ok_or(ReviewError::NotConfigured)?;
+    // The owner still sees the rules when the locks cannot be read; the
+    // listing says so, and a lock or unlock is refused until they can be.
+    let (all_locks, locks_unreadable) = match locks::all_locks(settings_path) {
+        Ok(all) => (all, false),
+        Err(error) => {
+            log::warn!("[rulesync-team] the locked rules could not be read: {error}");
+            (Vec::new(), true)
+        }
+    };
     let mut scopes = Vec::new();
     for space in host_scope_names(&file, settings_path)? {
         let hosted = scope_rules_in(&file, settings_path, &space)?;
@@ -2280,16 +2294,22 @@ pub fn host_shared_rules(settings_path: &Path) -> Result<HostSharedRules, Review
         if hosted.is_none() && space != SPACE {
             continue;
         }
-        let (head, unreadable, accepted) = match hosted {
+        let (head, unreadable, accepted, locked) = match hosted {
             Some(hosted) => {
                 let history = hosted.history();
+                let head = approved_head(&history, &hosted.page_id)?.cloned();
+                let locked = head
+                    .as_ref()
+                    .map(|head| locks::for_members(&all_locks, &file, &hosted, &head.page.body))
+                    .unwrap_or_default();
                 (
-                    approved_head(&history, &hosted.page_id)?.cloned(),
+                    head,
                     history.skipped > 0,
                     replace::accepted_changes(&file, &owner.id, &history, &hosted.page_id),
+                    locked,
                 )
             }
-            None => (None, false, Vec::new()),
+            None => (None, false, Vec::new(), Vec::new()),
         };
         let entry = HostSharedScope {
             space,
@@ -2300,6 +2320,7 @@ pub fn host_shared_rules(settings_path: &Path) -> Result<HostSharedRules, Review
             head: head.map(|head| head.sha),
             unreadable,
             accepted,
+            locked,
         };
         if entry.space == SPACE {
             scopes.insert(0, entry);
@@ -2310,6 +2331,7 @@ pub fn host_shared_rules(settings_path: &Path) -> Result<HostSharedRules, Review
     Ok(HostSharedRules {
         team: info.name.unwrap_or_default(),
         scopes,
+        locks_unreadable,
     })
 }
 
