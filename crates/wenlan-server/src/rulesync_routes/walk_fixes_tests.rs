@@ -467,6 +467,75 @@ fn ux_skill_42_a_tool_the_person_left_a_skill_out_of_is_not_expected() {
     );
 }
 
+/// A shared skill the person removed by hand from Codex and left out of
+/// Claude Code, with Gemini CLI and GitHub Copilot CLI added later: the tile
+/// names every enabled tool that lacks it, grouped by cause, and no sync
+/// spreads a skill that is in none of their tools now.
+#[test]
+fn ux_skill_46_the_reason_names_every_tool_that_lacks_the_skill() {
+    let f = Fixture::new();
+    for copy in [".agents/skills/cite", ".claude/skills/cite"] {
+        fs::create_dir_all(f.setup.home.join(copy)).unwrap();
+        f.write(&format!("{copy}/SKILL.md"), CITE);
+    }
+    f.adopt_from_plan();
+    auto_share(&f);
+    fs::remove_dir_all(f.setup.home.join(".agents/skills/cite")).unwrap();
+    f.sync_with("");
+    let folder = std::path::Path::new(".claude/skills/cite");
+    crate::rulesync_registry::ignore_for_test(&f.setup, folder).unwrap();
+    fs::remove_dir_all(f.setup.home.join(folder)).unwrap();
+    f.sync_with("");
+    for tool in [".gemini", ".copilot"] {
+        fs::create_dir_all(f.setup.home.join(tool)).unwrap();
+    }
+    f.adopt_from_plan();
+    for _ in 0..2 {
+        assert!(f.sync_with("").blocked.is_empty());
+        auto_share(&f);
+    }
+    assert!(!f.setup.home.join(".gemini/skills/cite").exists());
+    let row = summaries(&f)
+        .into_iter()
+        .find(|row| row.name == "cite")
+        .unwrap();
+    assert_eq!(
+        row.reason.as_deref(),
+        Some(
+            "Not in Codex because you removed it there, and not in Claude Code because you \
+             chose to leave it out there. Not in Gemini CLI or GitHub Copilot CLI because it is \
+             in none of your tools now, so Wenlan does not add it there."
+        )
+    );
+    assert_eq!(
+        row.left_out,
+        ["claudecode", "codexcli", "geminicli", "copilotcli"]
+    );
+    // With Codex and Claude Code turned off, the tools it was removed from
+    // or left out of are not named, and no empty "Not in ." is said.
+    let mut manifest = f.setup.load().unwrap().unwrap();
+    for off in ["codexcli", "claudecode"] {
+        manifest.master.unenrolled_overlays.insert(off.into());
+        manifest.master.kept_own_rule_files.remove(off);
+        for skill in &mut manifest.master.skills {
+            skill.targets.remove(off);
+        }
+    }
+    let mut rows = [wenlan_types::held_skills::HeldSkillSummary {
+        reason: None,
+        left_out: Vec::new(),
+        ..row
+    }];
+    super::held_skills::stated_reasons(&f.setup.home, &f.setup.data, &manifest, &mut rows);
+    assert!(
+        !rows[0]
+            .reason
+            .as_deref()
+            .is_some_and(|reason| reason.starts_with("Not in .")),
+        "{rows:?}"
+    );
+}
+
 /// A sync left the same thing undelivered again: the log says it once.
 #[test]
 fn an_undelivered_line_is_logged_once_per_state() {
