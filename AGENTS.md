@@ -132,9 +132,8 @@ Control, or another agent) makes sure the helper's answer reaches the lead's thr
   a narrow brief and cuts tests, unused abstractions and scope beyond what the brief,
   the spec and these rules require. Real review findings are fixed, or stated with the PR
   held; never dropped.
-- An AI tool used as a helper (Codex included) runs under its own native login, never
-  inside `scratch.env` or a temporary home: never copy login files into one (so never use
-  `real-data-copy.sh --with-tool-logins`). Every Wenlan process and test the job starts
+- A helper AI tool doing the job (Codex included) keeps its own native login; never copy
+  its login files into a temporary home. Every Wenlan process and test the job starts
   (scratch daemon, CLI, MCP) runs with a throwaway `HOME` (the shared fake-home helper,
   with an `IN-USE` marker, removed at the end; on a real-data copy, the copy's own home as
   `scratch.env` sets it), `CODEX_HOME` inside it, `WENLAN_DATA_DIR` inside it or on the
