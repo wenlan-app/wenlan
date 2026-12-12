@@ -19,6 +19,31 @@ fn manifest(f: &Fixture) -> super::super::super::Manifest {
     f.setup.load().unwrap().unwrap()
 }
 
+#[test]
+fn rulesync_manifest_loads_more_than_fifty_active_holds() {
+    let f = page_rules_moved_fixture();
+    let mut saved = manifest(&f);
+    saved.auto_changes = (0..51)
+        .map(|i| wenlan_core::rule_auto::AutoChange {
+            id: format!("{i:032x}"),
+            at: 0,
+            caller: AutoCaller::Cleanup,
+            op: AutoOp::Remove,
+            target: AutoTarget::SpaceLines,
+            lines: Vec::new(),
+            state: AutoState::Applied,
+            skipped_tools: Vec::new(),
+        })
+        .collect();
+    f.setup.save(&saved).unwrap();
+    assert_eq!(manifest(&f).auto_changes.len(), 51);
+    saved
+        .auto_changes
+        .iter_mut()
+        .for_each(|change| change.state = AutoState::Undone);
+    assert!(super::super::validate_personal_metadata(&saved).is_err());
+}
+
 fn add(f: &Fixture, rules: Vec<super::PageRule>, waiting_id: Option<String>) -> AutoOutcome {
     let lines = rules
         .iter()
