@@ -2038,7 +2038,8 @@ async fn change_shared_lines(
     allow_confirm: bool,
 ) -> Result<PageRuleOutcome, ServerError> {
     require_local_reader(headers)?;
-    let confirmed = allow_confirm && require_local_person(headers).is_ok();
+    let confirmed = require_local_person(headers).is_ok();
+    let confirmed = confirmed && allow_confirm;
     if snapshot.rules.is_empty() && remove.is_empty() {
         return Ok(PageRuleOutcome::default());
     }
