@@ -6441,8 +6441,23 @@ impl Setup {
         // goes in this same pass, before the delivery writes the file.
         self.cleanup_repeated_shared_lines(manifest)?;
         blocked.extend(held_for_notice.iter().cloned());
+        self.replace_team_copies(manifest, replacements, &mut blocked, renderers.1, result)?;
+        self.deliver_locked(root, manifest, generated, renderers, &blocked, result)
+    }
+
+    /// Puts the person's own skill over each unchanged team copy `pull_back`
+    /// found it could replace, with no review. One that cannot be placed
+    /// now waits for the person, and its folder is held back.
+    fn replace_team_copies(
+        &self,
+        manifest: &mut Manifest,
+        replacements: BTreeMap<PathBuf, String>,
+        blocked: &mut BTreeSet<PathBuf>,
+        render: &impl Fn(&str, &SkillPackages) -> Result<SkillFiles>,
+        result: &mut RulesSyncReport,
+    ) -> Result<()> {
         for (folder, id) in replacements {
-            if path_blocked(&blocked, &folder) {
+            if path_blocked(blocked, &folder) {
                 continue;
             }
             let mut store = rulesync_registry::SkillStore::open(&self.data)?;
@@ -6454,7 +6469,7 @@ impl Setup {
                 &id,
                 None,
                 |_| Ok(()),
-                renderers.1,
+                render,
                 None,
             )
             .map_err(|error| ServerError::Conflict(format!("{error:#}")))
@@ -6495,7 +6510,7 @@ impl Setup {
                 }
             }
         }
-        self.deliver_locked(root, manifest, generated, renderers, &blocked, result)
+        Ok(())
     }
 
     /// Background delivery shares the same receipt checks and writer as Sync.
@@ -6513,9 +6528,27 @@ impl Setup {
         if self.migrate_legacy_cursor_rule(root, manifest, &mut result, true)? {
             return Ok(());
         }
-        let blocked = self.pull_back(root, manifest, &mut result, true, None, &render_skills)?;
+        let mut replacements = BTreeMap::new();
+        let mut blocked = self.pull_back(
+            root,
+            manifest,
+            &mut result,
+            true,
+            Some(&mut replacements),
+            &render_skills,
+        )?;
         // As in a sync: a repeat of a shared rule just taken in goes now.
         self.cleanup_repeated_shared_lines(manifest)?;
+        // As in a sync: the person's own skill takes the place of the
+        // team's unchanged copy, so its delivery is not left waiting and
+        // does not stop the rest of this pass.
+        self.replace_team_copies(
+            manifest,
+            replacements,
+            &mut blocked,
+            &render_skills,
+            &mut result,
+        )?;
         if !blocked.is_empty()
             || !result.proposals.is_empty()
             || !manifest.shared_rule_proposals.is_empty()
@@ -6580,10 +6613,19 @@ impl Setup {
             render_skills,
         )?;
         self.sync_personal_settings(root, manifest, result, None)?;
-        // Before installed skills: a team skill gives way to one of the
-        // person's of the same name, which then goes in its place.
-        self.sync_team_skills(root, manifest, blocked, result, &saved)?;
+        // Before installed skills: a team skill gives way to one the
+        // person installed under the same name, which then goes in its
+        // place. A folder that skill did not reach gets the team's copy.
+        let coming =
+            self.sync_team_skills(root, manifest, blocked, result, &saved, &BTreeSet::new())?;
         self.sync_registry(root, manifest, blocked, result, &saved, render_skills)?;
+        let missed: BTreeSet<PathBuf> = coming
+            .into_iter()
+            .filter(|folder| matches!(root.read(folder, false), Ok(Snapshot::Absent)))
+            .collect();
+        if !missed.is_empty() {
+            self.sync_team_skills(root, manifest, blocked, result, &saved, &missed)?;
+        }
         Ok(())
     }
 

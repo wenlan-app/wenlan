@@ -10,11 +10,16 @@
 //! Only what Wenlan placed, unchanged, is ever removed.
 //!
 //! The person's own skill of the same name always wins, tool by tool: the
-//! team's is not put in a tool the person's own is in (or is taken back
-//! out, when unchanged), and stays in every other tool. Each skill held
-//! back from every tool, and why, is kept in [`Manifest::team_skills_held`]
-//! so the received list says what really happened. Names are compared ignoring ASCII case,
-//! as macOS and Windows keep "Review" and "review" in one folder.
+//! team's is not put in a tool whose skills folder holds the person's own,
+//! and stays in every other tool. A copy Wenlan placed leaves a tool only
+//! when its team no longer sends it there, or when the person's own skill
+//! of that name is in that same tool's folder (see where
+//! [`Setup::sync_team_skills`] takes copies out); that the person's own is
+//! saved, was sent before, or is in another tool is never enough. Each
+//! skill held back from every tool, and why, is kept in
+//! [`Manifest::team_skills_held`] so the received list says what really
+//! happened. Names are compared ignoring ASCII case, as macOS and Windows
+//! keep "Review" and "review" in one folder.
 
 use super::*;
 use wenlan_core::shared_space::ReceivedSkill;
@@ -40,6 +45,10 @@ impl Setup {
 
     /// Puts each team's Everywhere skills in every enrolled tool's skills
     /// folder, and takes out those Wenlan placed that are no longer wanted.
+    ///
+    /// Returns the folders left free for a skill the person installed, which
+    /// the installed skills' delivery writes next. One still empty after
+    /// that is passed back as `no_own`, and gets the team's copy.
     pub(super) fn sync_team_skills(
         &self,
         root: &FileRoot,
@@ -47,7 +56,8 @@ impl Setup {
         blocked: &BTreeSet<PathBuf>,
         result: &mut RulesSyncReport,
         saved: &SavedSkillDeliveries,
-    ) -> Result<()> {
+        no_own: &BTreeSet<PathBuf>,
+    ) -> Result<BTreeSet<PathBuf>> {
         let received = match wenlan_core::shared_space::everywhere_skills(&self.team_settings()) {
             Ok(received) => received,
             Err(error) => {
@@ -56,7 +66,7 @@ impl Setup {
                     Code::ReadFailed,
                     format!("The team skills this computer received could not be read: {error}"),
                 );
-                return Ok(());
+                return Ok(BTreeSet::new());
             }
         };
         let installed = match rulesync_registry::installed_sources() {
@@ -68,7 +78,7 @@ impl Setup {
                     Code::ReadFailed,
                     format!("The skills installed on this computer could not be read, so the team's skills were left as they are: {error:#}"),
                 );
-                return Ok(());
+                return Ok(BTreeSet::new());
             }
         };
         let ours: BTreeMap<PathBuf, Delivery> = manifest
@@ -130,21 +140,7 @@ impl Setup {
             let skill = skills.remove(0);
             wanted.insert(skill.skill.name.clone(), skill);
         }
-        let (own, unreadable) =
-            self.own_skill_tools(root, manifest, saved, &installed, &ours, wanted.keys());
-        for (skills_root, (error, names)) in &unreadable {
-            result.message.push_str(&format!(
-                "\nWenlan could not read the skills folder {} ({error}), so it puts no team skill in your AI tools that could meet one there: {}. A linked folder is never written through; once it is a plain folder Wenlan can read, sync again.",
-                skills_root.display(),
-                names.iter().map(|name| name.as_str()).collect::<Vec<_>>().join(", ")
-            ));
-            held.extend(
-                names
-                    .iter()
-                    .map(|name| (name.clone(), Held::FolderUnreadable)),
-            );
-        }
-        wanted.retain(|name, _| !held.contains_key(name));
+        let (own, unreadable) = own_skill_tools(root, &ours, wanted.keys());
 
         let destinations: Vec<&PersonalTarget> = PERSONAL_TARGETS
             .iter()
@@ -156,36 +152,101 @@ impl Setup {
                 )
             })
             .collect();
+        // A tool whose skills folder cannot be checked is left as it is:
+        // nothing is put there and nothing taken out. The other tools go on.
+        for target in &destinations {
+            let Some((error, names)) = unreadable.get(target.id) else {
+                continue;
+            };
+            let tool = target.tool.display_name();
+            result.message.push_str(&format!(
+                "\nWenlan could not read {tool}'s skills folder ({error}), so it left the team's skills there as they are: {}. A linked folder is never written through; once it is a plain folder Wenlan can read, sync again.",
+                names.iter().map(|name| name.as_str()).collect::<Vec<_>>().join(", ")
+            ));
+        }
+        let unread = |target: &PersonalTarget, name: &String| {
+            unreadable
+                .get(target.id)
+                .is_some_and(|(_, names)| names.contains(name))
+        };
+        if !destinations.is_empty() {
+            held.extend(
+                wanted
+                    .keys()
+                    .filter(|name| destinations.iter().all(|target| unread(target, name)))
+                    .map(|name| (name.clone(), Held::FolderUnreadable)),
+            );
+        }
+        // A skill the person installed is written, after this, to the tools
+        // their skills are delivered to.
+        let delivered_to = skill_delivery_targets(manifest);
+        let installed_for = |target: &PersonalTarget, name: &String| {
+            delivered_to.contains(target.id)
+                && installed.keys().any(|own| {
+                    own.eq_ignore_ascii_case(name)
+                        && !saved
+                            .names
+                            .get(&target.tool)
+                            .is_some_and(|names| names.contains(own))
+                })
+        };
         // Tool by tool: the team's copy goes where the person's own skill
-        // of that name is not. `yours_in` is, by name, the tools where the
-        // person's own is used; `giving_way` the team copies still in such
-        // a tool, which go when unchanged.
+        // of that name is not. `sent` is every folder the team's skill is
+        // still sent to; `yours_in`, by name, the tools where the person's
+        // own is used; `giving_way` the team copies in a tool that holds
+        // the person's own, or gets it in this pass, which go when
+        // unchanged; `coming` the folders an installed skill is written to
+        // next.
+        let mut sent: BTreeSet<PathBuf> = BTreeSet::new();
         let mut folders: BTreeMap<PathBuf, &ReceivedSkill> = BTreeMap::new();
         let mut yours_in: BTreeMap<&String, BTreeSet<&str>> = BTreeMap::new();
         let mut giving_way: BTreeMap<PathBuf, (&String, &str)> = BTreeMap::new();
+        let mut coming: BTreeSet<PathBuf> = BTreeSet::new();
+        // Only for the wording of a changed copy: the folders a skill the
+        // person saved or installed under that name would go to.
+        let mut yours_waits: BTreeSet<PathBuf> = BTreeSet::new();
         for target in &destinations {
             for (name, skill) in &wanted {
                 let folder = Path::new(target.skills.destination).join(name);
                 if path_blocked(&manifest.unmanaged_skills, &folder) {
                     continue;
                 }
-                let held_back = path_blocked(blocked, &folder);
-                if own.get(name).is_some_and(|tools| tools.contains(target.id)) {
-                    if !ours.contains_key(&folder) {
+                sent.insert(folder.clone());
+                if unread(target, name) {
+                    continue;
+                }
+                let placed_here = ours.contains_key(&folder);
+                let own_here = own.get(name).is_some_and(|tools| tools.contains(target.id));
+                if own_here && !placed_here {
+                    yours_in.entry(name).or_default().insert(target.id);
+                    continue;
+                }
+                // A copy that waits on the full review list keeps following
+                // the team; one that waits on a review is left as it is.
+                if waiting.contains(&folder) {
+                    folders.insert(folder, skill);
+                    continue;
+                }
+                if path_blocked(blocked, &folder) {
+                    continue;
+                }
+                let installed_next = !no_own.contains(&folder) && installed_for(target, name);
+                let saved_here = saved
+                    .names
+                    .get(&target.tool)
+                    .is_some_and(|names| names.iter().any(|own| own.eq_ignore_ascii_case(name)));
+                if installed_next || (saved_here && delivered_to.contains(target.id)) {
+                    yours_waits.insert(folder.clone());
+                }
+                if installed_next {
+                    coming.insert(folder.clone());
+                    if !placed_here {
                         yours_in.entry(name).or_default().insert(target.id);
                         continue;
                     }
-                    // The team's copy is still here. One that waits on the
-                    // full review list keeps following the team; one that
-                    // waits on a review is left as it is.
-                    if !waiting.contains(&folder) {
-                        if held_back {
-                            continue;
-                        }
-                        giving_way.insert(folder.clone(), (name, target.id));
-                    }
-                } else if held_back {
-                    continue;
+                }
+                if own_here || installed_next {
+                    giving_way.insert(folder.clone(), (name, target.id));
                 }
                 folders.insert(folder, skill);
             }
@@ -212,7 +273,7 @@ impl Setup {
             match changed {
                 Ok(false) => {}
                 Ok(true) => {
-                    let why = if yours.is_some() {
+                    let why = if yours.is_some() || yours_waits.contains(folder) {
                         CHANGED_HERE_YOURS_WAITS
                     } else {
                         CHANGED_HERE
@@ -312,11 +373,19 @@ impl Setup {
             }
         }
 
-        // Every folder Wenlan placed that is no longer wanted.
+        // The one place a copy Wenlan placed is taken out of a tool. It
+        // goes only when its team no longer sends it to that tool (the
+        // skill was withdrawn, the person left or switched the team's
+        // items off, two teams send the name, the tool is no longer set
+        // up), or when the person's own skill of that name is in that
+        // tool's folder or is written there in this pass. Otherwise it
+        // stays, whatever is recorded about the person's own skill.
         let mut gone: BTreeMap<PathBuf, Vec<PathBuf>> = BTreeMap::new();
         for path in ours.keys() {
             let folder = team_folder(path, &ours);
-            if !kept_folders.contains(&folder)
+            let leaves = !sent.contains(&folder) || giving_way.contains_key(&folder);
+            if leaves
+                && !kept_folders.contains(&folder)
                 && (!path_blocked(blocked, &folder) || withdrawn.contains(&folder))
             {
                 gone.entry(folder).or_default().push(path.clone());
@@ -430,7 +499,7 @@ impl Setup {
                 );
             }
         }
-        Ok(())
+        Ok(coming)
     }
 
     /// Whether the team that placed the skill at `folder` no longer sends
@@ -448,74 +517,48 @@ impl Setup {
                 .any(|skill| skill.team == *team && skill.skill.name.eq_ignore_ascii_case(name))
         })
     }
+}
 
-    /// For each name of `wanted`, the tools (by target id) the person has
-    /// a skill of their own by that name in: one they brought in from that
-    /// tool, one saved in Wenlan or installed that is delivered to it, or a
-    /// folder of that name in the tool's skills folder that Wenlan did not
-    /// place for a team. Then, by skills folder, the names that folder
-    /// could not be checked for (a linked or unreadable folder), with the
-    /// error: those are never written either, but they are not the
-    /// person's own.
-    #[allow(clippy::type_complexity)]
-    fn own_skill_tools<'a>(
-        &self,
-        root: &FileRoot,
-        manifest: &Manifest,
-        saved: &SavedSkillDeliveries,
-        installed: &BTreeMap<String, impl Sized>,
-        ours: &BTreeMap<PathBuf, Delivery>,
-        wanted: impl Iterator<Item = &'a String>,
-    ) -> (
-        BTreeMap<String, BTreeSet<&'static str>>,
-        BTreeMap<PathBuf, (String, BTreeSet<String>)>,
-    ) {
-        let delivered_to = skill_delivery_targets(manifest);
-        let mut own: BTreeMap<String, BTreeSet<&'static str>> = BTreeMap::new();
-        let mut unreadable: BTreeMap<PathBuf, (String, BTreeSet<String>)> = BTreeMap::new();
-        for name in wanted {
-            let same = |other: &String| other.eq_ignore_ascii_case(name);
-            for target in PERSONAL_TARGETS {
-                let brought_in = manifest
-                    .master
-                    .skills
-                    .iter()
-                    .any(|skill| same(&skill.name) && skill.targets.contains(target.id));
-                let delivered = delivered_to.contains(target.id)
-                    && saved
-                        .names
-                        .get(&target.tool)
-                        .into_iter()
-                        .flatten()
-                        .chain(installed.keys())
-                        .any(same);
-                if brought_in || delivered {
-                    own.entry(name.clone()).or_default().insert(target.id);
+/// For each name of `wanted`, the tools (by target id) whose skills folder
+/// holds the person's own skill of that name: a folder of that name that
+/// Wenlan did not place for a team. Then, by tool, the names its skills
+/// folder could not be checked for (a linked or unreadable folder), with
+/// the error: nothing is written there, and it is not the person's own.
+#[allow(clippy::type_complexity)]
+fn own_skill_tools<'a>(
+    root: &FileRoot,
+    ours: &BTreeMap<PathBuf, Delivery>,
+    wanted: impl Iterator<Item = &'a String>,
+) -> (
+    BTreeMap<String, BTreeSet<&'static str>>,
+    BTreeMap<&'static str, (String, BTreeSet<String>)>,
+) {
+    let mut own: BTreeMap<String, BTreeSet<&'static str>> = BTreeMap::new();
+    let mut unreadable: BTreeMap<&'static str, (String, BTreeSet<String>)> = BTreeMap::new();
+    for name in wanted {
+        for target in PERSONAL_TARGETS {
+            for skills_root in target.skill_roots() {
+                let folder = Path::new(skills_root).join(name);
+                if ours.contains_key(&folder) {
                     continue;
                 }
-                for skills_root in target.skill_roots() {
-                    let folder = Path::new(skills_root).join(name);
-                    if ours.contains_key(&folder) {
-                        continue;
+                match root.read(&folder, false) {
+                    Ok(Snapshot::Absent) => {}
+                    Ok(_) => {
+                        own.entry(name.clone()).or_default().insert(target.id);
                     }
-                    match root.read(&folder, false) {
-                        Ok(Snapshot::Absent) => {}
-                        Ok(_) => {
-                            own.entry(name.clone()).or_default().insert(target.id);
-                        }
-                        Err(error) => {
-                            unreadable
-                                .entry(PathBuf::from(skills_root))
-                                .or_insert_with(|| (error.to_string(), BTreeSet::new()))
-                                .1
-                                .insert(name.clone());
-                        }
+                    Err(error) => {
+                        unreadable
+                            .entry(target.id)
+                            .or_insert_with(|| (error.to_string(), BTreeSet::new()))
+                            .1
+                            .insert(name.clone());
                     }
                 }
             }
         }
-        (own, unreadable)
     }
+    (own, unreadable)
 }
 
 /// The tools' names as a person reads a list: "A", "A and B", "A, B and C".
