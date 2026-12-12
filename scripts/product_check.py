@@ -536,7 +536,10 @@ def web_walk(s):
             real = os.path.expanduser("~")
             mac = os.path.join(real, "Library", "Caches", "ms-playwright")
             env["PLAYWRIGHT_BROWSERS_PATH"] = mac if os.path.isdir(mac) else os.path.join(real, ".cache", "ms-playwright")
-        out = subprocess.run(["node", script, "--pages", "\n".join(titles)]
+        listed, _ = s.cli_json("spaces", "list")
+        listed = listed.get("spaces", listed) if isinstance(listed, dict) else (listed or [])
+        names = [x.get("name") for x in listed if isinstance(x, dict) and x.get("name")]
+        out = subprocess.run(["node", script, "--pages", "\n".join(titles), "--spaces", "\n".join(names)]
                              + (["--shots", s.web_shots] if getattr(s, "web_shots", None) else []),
                              cwd=s.web_from, env=env,
                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=1800)
@@ -616,7 +619,8 @@ def web_tiles_once(s):
     """Skills and Rules tiles say each thing once (UX-SKILL-27, UX-SKILL-42)."""
     seen = web_walk(s)
     tiles = seen.get("tiles") or []
-    looked = [t for t in tiles if "error" not in t]
+    looked = [t for t in tiles if "error" not in t and t.get("count")]
+    tiles = [t if t.get("count") or "error" in t else dict(t, error="no tiles were shown") for t in tiles]
     if seen.get("error") or not looked:
         why = seen.get("error") or "; ".join("%s: %s" % (t["screen"], t["error"]) for t in tiles) or "no tiles walked"
         return UNCHECKED, "Tiles not tried: %s." % why, []
@@ -683,7 +687,12 @@ def need_you(s):
             if any(RUNS.search(f.get("path") or "") for f in files) or re.search(
                     r"(api[_-]?key|token|secret)\s*[:=]\s*\S{8,}", text, re.I):
                 cause = "runs or holds a key"
-            elif who not in authors:
+            elif prop.get("base_conflict"):
+                cause = "two tools disagree"
+            elif not (prop.get("changes") or prop.get("hold") or prop.get("twin")) and who not in authors:
+                # A new skill (not an edit, a hold or a twin) from an author not seen
+                # in this list. Authors of skills already held are not known here,
+                # so this can let one card per author through.
                 cause = "a first skill from a new author"
             authors.add(who)
         else:
