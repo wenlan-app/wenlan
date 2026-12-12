@@ -46,7 +46,7 @@ LINES = [
     {"id": "newest-wins", "text": "If two copies differ, the newest wins, and you are told once with Undo.",
      "checks": ["differ_skill"]},
     {"id": "asks-rarely", "text": "Wenlan asks only when it truly can't decide (almost never).",
-     "checks": ["asks"]},
+     "checks": ["asks", "one_card_per_skill", "skill_two_names"]},
     {"id": "layer-who", "text": "Each item shows its layer and who set it.",
      "checks": ["who_set_it"]},
     {"id": "project", "text": "A project's own AGENTS.md applies to that place, for personal and team use.",
@@ -412,12 +412,95 @@ def keys(s):
     return status, "; ".join(summary) + ".", proof
 
 
+def skill_body(text):
+    """A SKILL.md without its frontmatter, so a copy under another name compares equal."""
+    text = (text or "").replace("\r\n", "\n")
+    m = re.match(r"^---\n.*?\n---\n?", text, re.S)
+    return (text[m.end():] if m else text).strip()
+
+
+def send_skill(s, name, body):
+    """Sends a skill the way an AI tool does (`save_skill`)."""
+    s.cli_json("tool", "call", "save_skill", "--json", json.dumps({
+        "name": name, "description": "Probe skill. Use only when asked for %s." % name,
+        "body": body, "scope": {"kind": "shared"}}))
+
+
+def skill_cards(s):
+    """Waiting skill cards: name -> card ids, and SKILL.md text (no frontmatter) -> names."""
+    cards, bodies = {}, {}
+    for i in s.review_items():
+        p = i.get("proposal") or i.get("update") or {}
+        if i.get("kind") not in ("skill_proposal", "skill_update") or not p.get("name"):
+            continue
+        cards.setdefault(p["name"], []).append(i.get("id"))
+        md = [f.get("text", "") for f in p.get("files") or [] if f.get("path") == "SKILL.md"]
+        if md and skill_body(md[0]):
+            bodies.setdefault(skill_body(md[0]), set()).add(p["name"])
+    return cards, bodies
+
+
+def one_card_per_skill(s):
+    """An AI tool sending the same skill again, or a newer version of it, leaves
+    one card; no skill is listed twice."""
+    name = "%s-card-%d" % (PROBE, int(time.time()))
+    body = "Say that the card probe ran."
+    send_skill(s, name, body)
+    send_skill(s, name, body)
+    send_skill(s, name, body + " Version two.")
+    proof = ["as an AI tool, sent skill `%s` twice, then a newer version of it" % name]
+    cards, _ = skill_cards(s)
+    held, _ = s.cli_json("skills", "list")
+    names = [k.get("name") for k in (held or {}).get("skills", [])]
+    # A skill update on offer and a proposal for the same skill are two cards for one skill too.
+    many_cards = sorted(n for n, ids in cards.items() if len(ids) > 1)
+    listed_twice = sorted(n for n in set(names) if names.count(n) > 1)
+    proof.append("`wenlan rules review`: %d skill card(s) for %d skill(s)"
+                 % (sum(len(v) for v in cards.values()), len(cards)))
+    proof.append("`wenlan skills list`: %d skill(s), %d name(s) listed more than once"
+                 % (len(names), len(listed_twice)))
+    proof += ["  more than one card: %s" % n for n in many_cards[:5]]
+    proof += ["  listed more than once: %s" % n for n in listed_twice[:5]]
+    if name not in cards:
+        return UNCHECKED, "The skill sent as an AI tool left no card, so duplicates can't be seen.", proof
+    gaps = []
+    if name in many_cards:
+        gaps.append("a skill sent again by an AI tool is shown as more than one card")
+    others = [n for n in many_cards if n != name]
+    if others:
+        gaps.append("%d of your skills have more than one card waiting" % len(others))
+    if listed_twice:
+        gaps.append("%d of your skills are listed twice" % len(listed_twice))
+    if gaps:
+        return NOT_YET, "Not each skill is shown once: " + "; ".join(gaps) + ".", proof
+    return TRUE, "Each skill is shown once, even when an AI tool sends it again or sends a newer version.", proof
+
+
+def skill_two_names(s):
+    """The same skill text sent under two names is one card, not two."""
+    name = "%s-twin-%d" % (PROBE, int(time.time()))
+    body = "Say that the twin probe ran, %s." % name
+    send_skill(s, name, body)
+    send_skill(s, name + "-again", body)
+    proof = ["as an AI tool, sent the same skill as `%s` and as `%s-again`" % (name, name)]
+    cards, bodies = skill_cards(s)
+    two = sorted(" and ".join(sorted(ns)) for ns in bodies.values() if len(ns) > 1)
+    proof += ["  same text, two cards: %s" % n for n in two[:5]]
+    if name not in cards and name + "-again" not in cards:
+        return UNCHECKED, "The skill sent as an AI tool left no card, so duplicates can't be seen.", proof
+    if any(name in ns for ns in bodies.values() if len(ns) > 1):
+        return NOT_YET, "The same skill sent under two names is shown as two cards.", proof
+    if two:
+        return NOT_YET, "%d of your skills are shown as two cards under two names." % len(two), proof
+    return TRUE, "The same skill under two names is shown as one card.", proof
+
+
 JOURNEYS = {
     "every_tool": every_tool, "asks": asks, "who_set_it": who_set_it, "keys": keys,
     "add_rule": add_rule, "edit_rule": edit_rule, "add_skill": add_skill, "differ_skill": differ_skill,
+    "one_card_per_skill": one_card_per_skill, "skill_two_names": skill_two_names,
 }
 # Read-only looks first, then the steps that change the setup.
-# asks and who_set_it run last, so they also see what the probes above made Wenlan ask or record.
 def links_outside(home, root):
     """Links under home whose real place is outside root: (link, real target)."""
     root = os.path.realpath(root)
@@ -475,7 +558,9 @@ def contain(args):
     return 1 if left else 0
 
 
-RUN_ORDER = ["every_tool", "keys", "add_rule", "edit_rule", "add_skill", "differ_skill", "asks", "who_set_it"]
+# The skill-card journeys run after asks: the cards they make on purpose are not questions the journeys raised.
+RUN_ORDER = ["every_tool", "keys", "add_rule", "edit_rule", "add_skill", "differ_skill", "asks", "who_set_it",
+             "one_card_per_skill", "skill_two_names"]
 
 
 def run(args):
@@ -487,14 +572,14 @@ def run(args):
             results[name] = {"status": UNCHECKED, "proof": [os.path.relpath(l, s.root) for l, _ in outside[:10]],
                              "summary": "Not tried: the copy still links to %d real place(s) outside it, and "
                                         "nothing may write there." % len(outside)}
-            print("%-13s %-9s %s" % (name, UNCHECKED, results[name]["summary"]))
+            print("%-18s %-9s %s" % (name, UNCHECKED, results[name]["summary"]))
             continue
         try:
             status, summary, proof = JOURNEYS[name](s)
         except Exception as e:  # a broken step is unchecked, never a pass
             status, summary, proof = UNCHECKED, "The check itself failed: %s" % str(e)[:300], []
         results[name] = {"status": status, "summary": summary, "proof": proof}
-        print("%-13s %-9s %s" % (name, status, summary))
+        print("%-18s %-9s %s" % (name, status, summary))
     os.makedirs(args.out, exist_ok=True)
     out = {"setup": args.setup, "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
            "journeys": results}
@@ -577,7 +662,7 @@ def page(args):
             if NOT_YET in got or PARTLY in got:
                 md.append("- Still happens: %s (%s)" % (c["catch"], c["date"]))
     for c in unmapped:
-        md.append("- No check yet: %s (%s)" % (c["catch"], c["date"]))
+        md.append("- No check yet: %s (%s)%s" % (c["catch"], c["date"], ". " + c["why"] if c.get("why") else ""))
     md.append("")
     md.append("How each was tried: %s" % ", ".join("%s at %s" % (r["setup"], r["at"]) for r in runs))
     with open(os.path.join(args.out, "scorecard.md"), "w") as f:
