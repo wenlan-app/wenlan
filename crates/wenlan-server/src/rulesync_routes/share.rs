@@ -564,6 +564,7 @@ fn drop_left_out_locations(setup: &Setup, manifest: &mut Manifest) -> Result<boo
             && !setup.home.join(folder).join("SKILL.md").is_file()
     };
     let mut dropped: Vec<PathBuf> = Vec::new();
+    let mut left_out_names: Vec<String> = Vec::new();
     for skill in &mut manifest.master.skills {
         let mut tools = Vec::new();
         for (target, folders) in &mut skill.locations {
@@ -591,6 +592,7 @@ fn drop_left_out_locations(setup: &Setup, manifest: &mut Manifest) -> Result<boo
         if !tools.is_empty() {
             skill.shared = false;
             tracing::info!(skill = %skill.name, "[skills] {}", left_out_reason(&tools));
+            left_out_names.push(skill.name.clone());
         }
     }
     if dropped.is_empty() {
@@ -599,6 +601,16 @@ fn drop_left_out_locations(setup: &Setup, manifest: &mut Manifest) -> Result<boo
     manifest
         .delivered
         .retain(|path, _| !dropped.iter().any(|folder| path.starts_with(folder)));
+    // A refusal saved for a copy the person has since left out may rest on
+    // that copy: drop it so the next share decides again from what is left.
+    for name in left_out_names {
+        if manifest.skill_share_reasons.get(&name).map(String::as_str)
+            != Some(WENLAN_OWN_SKILL_REASON)
+        {
+            manifest.skill_share_reasons.remove(&name);
+            manifest.skill_share_reason_versions.remove(&name);
+        }
+    }
     Ok(true)
 }
 
@@ -634,18 +646,22 @@ pub(super) fn merge_copies_in_every_tool(
                     && skill.upstream == first.upstream
             })
             .collect();
-        left_out |= targets.iter().any(|target| {
-            let held = same.iter().any(|&other| {
-                manifest.master.skills[other]
-                    .locations
-                    .contains_key(*target)
-            });
-            !held
-                && personal_target(target).is_some_and(|spec| {
-                    spec.skill_roots()
+        // Every enrolled tool, not only `targets`: a skipped tool whose
+        // whole folder is gone is no share target, yet still left out.
+        left_out |= PERSONAL_TARGETS
+            .iter()
+            .filter(|spec| manifest.master.enrolls_target(spec.id))
+            .any(|spec| {
+                let held = same.iter().any(|&other| {
+                    manifest.master.skills[other]
+                        .locations
+                        .contains_key(spec.id)
+                });
+                !held
+                    && spec
+                        .skill_roots()
                         .any(|root| ignored.contains(&Path::new(root).join(&first.name)))
-                })
-        });
+            });
         if left_out && manifest.master.skills[index].shared {
             manifest.master.skills[index].shared = false;
             changed = true;

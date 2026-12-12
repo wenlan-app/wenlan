@@ -881,3 +881,73 @@ fn ux_skill_46_a_folder_back_without_its_main_file_keeps_the_left_out_mark() {
             .is_empty()
     );
 }
+
+fn cite_in_three_tools() -> Fixture {
+    let f = Fixture::new();
+    fs::create_dir_all(f.setup.home.join(".gemini")).unwrap();
+    for copy in [
+        ".agents/skills/cite",
+        ".claude/skills/cite",
+        ".gemini/skills/cite",
+    ] {
+        fs::create_dir_all(f.setup.home.join(copy)).unwrap();
+        f.write(&format!("{copy}/SKILL.md"), CITE);
+    }
+    f.adopt_from_plan();
+    f
+}
+
+/// A skipped tool whose whole folder is gone is no share target, but the
+/// skill is still left out of it: the copies left are not "in every tool".
+#[test]
+fn a_skipped_tool_whose_folder_is_gone_does_not_make_the_skill_shared() {
+    let f = cite_in_three_tools();
+    let skipped = std::path::Path::new(".claude/skills/cite");
+    crate::rulesync_registry::ignore_for_test(&f.setup, skipped).unwrap();
+    fs::remove_dir_all(f.setup.home.join(".claude")).unwrap();
+    f.sync_with("");
+    auto_share(&f);
+    f.sync_with("");
+    let manifest = f.setup.load().unwrap().unwrap();
+    assert!(
+        manifest
+            .master
+            .skills
+            .iter()
+            .filter(|skill| skill.name == "cite")
+            .all(|skill| !skill.shared),
+        "{:?}",
+        manifest.master.skills
+    );
+}
+
+/// A share refusal saved while a copy was there is dropped when the person
+/// leaves that copy out, so the next share decides from the copies left.
+#[test]
+fn leaving_a_copy_out_drops_a_refusal_saved_for_it() {
+    let f = cite_in_three_tools();
+    let mut manifest = f.setup.load().unwrap().unwrap();
+    let version = manifest
+        .master
+        .skills
+        .iter()
+        .find(|skill| skill.name == "cite")
+        .map(|skill| super::held_skills::files_version(&skill.files))
+        .unwrap();
+    manifest.skill_share_reasons.insert(
+        "cite".into(),
+        "Not shared: a link in Claude Code's copy.".into(),
+    );
+    manifest
+        .skill_share_reason_versions
+        .insert("cite".into(), version);
+    f.setup.save(&manifest).unwrap();
+    let skipped = std::path::Path::new(".claude/skills/cite");
+    crate::rulesync_registry::ignore_for_test(&f.setup, skipped).unwrap();
+    fs::remove_dir_all(f.setup.home.join(skipped)).unwrap();
+    f.sync_with("");
+    crate::rulesync_routes::share::clear_stale_skill_share_preferences(&f.setup).unwrap();
+    let manifest = f.setup.load().unwrap().unwrap();
+    assert_eq!(manifest.skill_share_reasons.get("cite"), None);
+    assert_eq!(manifest.skill_share_reason_versions.get("cite"), None);
+}
