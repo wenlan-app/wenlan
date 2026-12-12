@@ -2654,6 +2654,27 @@ fn mcp_form(tool: &str, value: &Value, literals: bool) -> Option<PortableMcp> {
     fields.is_empty().then_some(result)
 }
 
+/// Same-name assignments in the source tool's syntax for an otherwise
+/// portable stdio server whose environment references Codex cannot rename.
+pub fn codex_env_fix(tool: &str, entry: &Entry) -> Option<String> {
+    let PortableMcp::Stdio(_, env) = portable_mcp(tool, &entry.value)? else {
+        return None;
+    };
+    let mut fixes = Vec::new();
+    for (name, setting) in env {
+        let Setting::Variable((None, variable)) = setting else {
+            return None;
+        };
+        if variable != name {
+            let reference = native_reference(tool, &(None, name.clone()))?;
+            fixes.push(format!(
+                "Set {name} to the same value as {variable} in your environment, then use {name}={reference}."
+            ));
+        }
+    }
+    (!fixes.is_empty()).then(|| fixes.join(" "))
+}
+
 /// The same server in `tool`'s native shape, or None when that tool cannot
 /// express one of its environment references.
 fn native_mcp(tool: &str, portable: &PortableMcp) -> Option<Value> {
