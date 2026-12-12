@@ -2717,13 +2717,17 @@ mod tests {
         )
         .unwrap();
         master.shared = "Shared rule.\n".into();
-        master.overlays.insert("cursor".into(), "Cursor rule.\n".into());
+        master
+            .overlays
+            .insert("cursor".into(), "Cursor rule.\n".into());
         let authored = master.authored_rule_text("cursor");
         let old = authored.replacen("Cursor rule.\n", &format!("{header}Cursor rule.\n"), 1);
         assert_ne!(old, authored, "{authored}");
         let delivered = format!("{old}\nGenerated pointer.\n");
         let live = format!("{delivered}Own new line.\n");
-        let overlay = master.authored_overlay("cursor", &delivered, &live).unwrap();
+        let overlay = master
+            .authored_overlay("cursor", &delivered, &live)
+            .unwrap();
         assert!(overlay.contains("Own new line."), "{overlay}");
         assert!(!overlay.contains("Generated"), "{overlay}");
     }
