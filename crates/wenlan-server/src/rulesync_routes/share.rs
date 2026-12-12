@@ -12,29 +12,8 @@ use wenlan_types::rulesync::{SharingPlan, SharingStay, SharingTool};
 
 const SHARE_TOKEN_VERSION: &str = "share-6";
 const NOTHING_TO_SHARE: &str = "Nothing to share";
-const WENLAN_OWN_SKILLS: &[&str] = &[
-    "wenlan",
-    "brief",
-    "capture",
-    "handoff",
-    "recall",
-    "how-i-work",
-];
-
 fn is_wenlan_owned_bundle_copy(skill: &wenlan_core::rulesync_adopt::AdoptedSkill) -> bool {
-    let name = WENLAN_OWN_SKILLS
-        .iter()
-        .copied()
-        .find(|name| skill.name == *name || skill.name == format!("wenlan-{name}"));
-    let Some(_) = name else { return false };
-    skill
-        .files
-        .get(Path::new(".wenlan-managed"))
-        .and_then(|bytes| std::str::from_utf8(bytes).ok())
-        .map(str::trim)
-        .is_some_and(|version| {
-            version.len() == 16 && version.bytes().all(|byte| byte.is_ascii_hexdigit())
-        })
+    super::held_skills::canonical_wenlan_copy(&skill.name, &skill.files).is_some()
 }
 
 /// The skills Wenlan's own plugin ships (plugin-contract.json), shared and

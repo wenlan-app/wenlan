@@ -217,7 +217,7 @@ fn old_wenlan_distill_tile_says_it_can_be_removed() {
     auto_share(&f);
     let tile = summaries(&f)
         .into_iter()
-        .find(|skill| skill.name == "distill")
+        .find(|skill| skill.name == "wenlan-distill")
         .unwrap();
     assert!(!tile.withheld);
     assert_eq!(

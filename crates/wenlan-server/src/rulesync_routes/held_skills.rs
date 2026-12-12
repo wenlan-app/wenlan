@@ -139,7 +139,7 @@ fn personal_config_dir() -> Option<PathBuf> {
         .flatten()
 }
 
-fn canonical_wenlan_copy(name: &str, files: &SkillFiles) -> Option<&'static str> {
+pub(super) fn canonical_wenlan_copy(name: &str, files: &SkillFiles) -> Option<&'static str> {
     let marker = files.get(Path::new(".wenlan-managed"))?;
     let marker = std::str::from_utf8(marker).ok()?.trim();
     if marker.len() != 16 || !marker.bytes().all(|byte| byte.is_ascii_hexdigit()) {
@@ -154,6 +154,22 @@ fn adopted_wenlan_copy(skill: &AdoptedSkill) -> Option<&'static str> {
             .then(|| canonical_wenlan_name(&skill.name))
             .flatten()
     })
+}
+
+pub(super) fn listed_adopted_name(skill: &AdoptedSkill, all: &[AdoptedSkill]) -> String {
+    if !super::share::is_old_wenlan_copy(skill) {
+        return skill.name.clone();
+    }
+    let mut name = adopted_wenlan_copy(skill)
+        .map(str::to_owned)
+        .unwrap_or_else(|| format!("wenlan-{}", skill.name));
+    while all
+        .iter()
+        .any(|other| !super::share::is_old_wenlan_copy(other) && other.name == name)
+    {
+        name = format!("wenlan-{name}");
+    }
+    name
 }
 
 fn canonical_wenlan_name(name: &str) -> Option<&'static str> {
@@ -342,7 +358,7 @@ fn held_and_key_like(
     // name, unless the person has a skill of that name.
     let person_names: BTreeSet<_> = personal
         .iter()
-        .filter(|skill| adopted_wenlan_copy(skill).is_none())
+        .filter(|skill| !super::share::is_old_wenlan_copy(skill))
         .map(|skill| skill.name.as_str())
         .chain(saved_names.iter().map(String::as_str))
         .chain(
@@ -360,6 +376,7 @@ fn held_and_key_like(
             }
             name
         }
+        None if super::share::is_old_wenlan_copy(skill) => listed_adopted_name(skill, personal),
         None => skill.name.clone(),
     };
     let mut by_name: BTreeMap<String, Vec<&AdoptedSkill>> = BTreeMap::new();
@@ -414,7 +431,11 @@ fn held_and_key_like(
         }
         candidates.push((
             name.to_string(),
-            HeldSkillStore::Personal,
+            if adopted_wenlan_copy(skill).is_some() {
+                HeldSkillStore::Builtin
+            } else {
+                HeldSkillStore::Personal
+            },
             scope,
             skill.files.clone(),
             adopted_wenlan_copy(skill).is_some(),
@@ -813,21 +834,30 @@ fn place_on_disk_at(
             continue;
         }
         let canonical_name = canonical_wenlan_name(&skill.name);
-        let adopted = (skill.store == HeldSkillStore::Personal)
-            .then(|| {
-                adopted
-                    .iter()
-                    .find(|held| held.name == skill.name && adopted_wenlan_copy(held).is_none())
-                    .or_else(|| adopted.iter().find(|held| held.name == skill.name))
-                    .or_else(|| {
-                        canonical_name.and_then(|name| {
-                            adopted
-                                .iter()
-                                .find(|held| adopted_wenlan_copy(held) == Some(name))
-                        })
-                    })
+        let all_adopted = adopted;
+        let adopted = adopted
+            .iter()
+            .find(|held| {
+                skill.store != HeldSkillStore::Saved
+                    && listed_adopted_name(held, adopted) == skill.name
             })
-            .flatten();
+            .or_else(|| {
+                (skill.store == HeldSkillStore::Builtin)
+                    .then(|| {
+                        adopted
+                            .iter()
+                            .find(|held| adopted_wenlan_copy(held) == canonical_name)
+                    })
+                    .flatten()
+            });
+        let mixed_name = adopted.is_some_and(|selected| {
+            all_adopted
+                .iter()
+                .any(|held| held.name == selected.name && !super::share::is_old_wenlan_copy(held))
+                && all_adopted.iter().any(|held| {
+                    held.name == selected.name && super::share::is_old_wenlan_copy(held)
+                })
+        });
         let owned = if skill.store == HeldSkillStore::Builtin {
             canonical_name
         } else {
@@ -883,14 +913,23 @@ fn place_on_disk_at(
                                 && folder.join(".wenlan-managed").is_file()
                         })
                 });
+                let same_copy =
+                    !mixed_name || adopted.is_some_and(|held| held.targets.contains(**target_id));
                 plugin_delivers
                     || bundle_delivers
                     || kimi_delivers
-                    || target.is_some_and(|target| {
-                        target
-                            .skill_roots()
-                            .any(|root| holds(&Path::new(root).join(&skill.name)))
-                    })
+                    || same_copy
+                        && target.is_some_and(|target| {
+                            target.skill_roots().any(|root| {
+                                holds(
+                                    &Path::new(root).join(
+                                        adopted
+                                            .map(|held| held.name.as_str())
+                                            .unwrap_or(&skill.name),
+                                    ),
+                                )
+                            })
+                        })
                     || adopted
                         .and_then(|held| held.locations.get(**target_id))
                         .is_some_and(|folders| folders.iter().any(|folder| holds(folder)))
@@ -1039,13 +1078,16 @@ pub(super) fn stated_reasons(
             reason.push_str(&skip);
         }
         if summary.store == HeldSkillStore::Personal
+            && summary.name.starts_with("wenlan-")
             && manifest.master.skills.iter().any(|skill| {
-                skill.name == summary.name
-                    && canonical_wenlan_name(&skill.name).is_none()
+                listed_adopted_name(skill, &manifest.master.skills) == summary.name
                     && super::share::is_old_wenlan_copy(skill)
             })
         {
             summary.reason = Some(super::share::OLD_WENLAN_COPY_REASON.into());
+        }
+        if summary.store == HeldSkillStore::Builtin {
+            summary.reason = Some(super::share::WENLAN_OWN_SKILL_REASON.into());
         }
     }
 }
