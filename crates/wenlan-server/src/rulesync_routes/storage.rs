@@ -8,9 +8,11 @@ use std::{
 };
 
 use anyhow::{bail, ensure, Context, Result};
+use hmac::Mac;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use wenlan_core::rulesync_personal::{reject_secret_lines, PERSONAL_TARGETS};
+use wenlan_core::rulesync_settings::{personal::contains_key, settings_mac};
 
 use super::{
     is_rule_or_skill, snapshot_has_credentials, AdoptedSkill, Delivery, Kind, Manifest, Pending,
@@ -230,7 +232,7 @@ impl StoredSetup {
 
     pub(super) fn load_contents(&self, root: &FileRoot) -> Result<Manifest> {
         let mut cache = BTreeMap::<String, Vec<u8>>::new();
-        let mut manifest = map_contents(&self.state, |hash| {
+        let mut manifest = map_contents(root, &self.state, None, |hash| {
             if let Some(bytes) = cache.get(&hash.0) {
                 return Ok(bytes.clone());
             }
@@ -449,7 +451,7 @@ fn filter_key_skills(manifest: &mut Manifest, cache: &BTreeMap<String, Vec<u8>>)
 pub(super) fn remove_key_blobs(root: &FileRoot, data: &Path, manifest: &Manifest) -> Result<()> {
     use wenlan_core::rulesync_personal::credentials::contains_credential_bytes;
     let mut referenced = BTreeSet::new();
-    map_contents(manifest, |bytes| {
+    map_contents(root, manifest, None, |bytes| {
         referenced.insert(BlobHash::of(bytes).0);
         Ok(())
     })?;
@@ -589,7 +591,7 @@ fn check_saved_rules_and_skills(manifest: &Manifest) -> Result<()> {
 pub(super) fn save_manifest(root: &FileRoot, manifest: &Manifest) -> Result<()> {
     let mut saved = BTreeSet::new();
     let mut added_blob = false;
-    let state = map_contents(manifest, |bytes| {
+    let state = map_contents(root, manifest, Some(Vec::as_slice), |bytes| {
         let hash = BlobHash::of(bytes);
         if saved.insert(hash.0.clone()) {
             let path = hash.path()?;
@@ -630,7 +632,9 @@ pub(super) fn save_manifest(root: &FileRoot, manifest: &Manifest) -> Result<()> 
 }
 
 fn map_contents<From, To>(
+    root: &FileRoot,
     manifest: &Manifest<From>,
+    settings_bytes: Option<fn(&From) -> &[u8]>,
     mut map: impl FnMut(&From) -> Result<To>,
 ) -> Result<Manifest<To>> {
     let master = &manifest.master;
@@ -673,8 +677,31 @@ fn map_contents<From, To>(
             })
         })
         .collect::<Result<_>>()?;
-    let mut map_snapshot = |snapshot: &Snapshot<From>| {
+    // Only journal and delivery snapshots are comparisons. Never substitute
+    // a digest for the original file that restore or Undo writes.
+    let mut map_snapshot = |snapshot: &Snapshot<From>, settings: Option<&Path>| {
+        if let (Some(as_bytes), Some(path), Snapshot::File { bytes, mode }) =
+            (settings_bytes, settings, snapshot)
+        {
+            let bytes = as_bytes(bytes);
+            if contains_key(path, bytes) {
+                let hmac = settings_mac(root.path(), true).map(|mut mac| {
+                    mac.update(bytes);
+                    mac.finalize().into_bytes().into()
+                });
+                return Ok(Snapshot::SettingsDigest {
+                    hmac,
+                    state_dir: root.path().to_owned(),
+                    mode: *mode,
+                });
+            }
+        }
         Ok::<_, anyhow::Error>(match snapshot {
+            Snapshot::SettingsDigest { hmac, mode, .. } => Snapshot::SettingsDigest {
+                hmac: *hmac,
+                state_dir: root.path().to_owned(),
+                mode: *mode,
+            },
             Snapshot::Absent => Snapshot::Absent,
             Snapshot::Directory { mode } => Snapshot::Directory { mode: *mode },
             Snapshot::File { bytes, mode } => Snapshot::File {
@@ -700,7 +727,11 @@ fn map_contents<From, To>(
                     .copies
                     .iter()
                     .map(|(path, wrote, before)| {
-                        Ok((path.clone(), map_snapshot(wrote)?, map_snapshot(before)?))
+                        Ok((
+                            path.clone(),
+                            map_snapshot(wrote, None)?,
+                            map_snapshot(before, None)?,
+                        ))
                     })
                     .collect::<Result<_>>()?,
                 at: sent.at,
@@ -740,14 +771,14 @@ fn map_contents<From, To>(
         backup: manifest
             .backup
             .iter()
-            .map(|(path, snap)| Ok((path.clone(), map_snapshot(snap)?)))
+            .map(|(path, snap)| Ok((path.clone(), map_snapshot(snap, None)?)))
             .collect::<Result<_>>()?,
         authored_rules: manifest.authored_rules.clone(),
         rule_origins_tracked: manifest.rule_origins_tracked,
         restored_rules: manifest
             .restored_rules
             .iter()
-            .map(|(path, snap)| Ok((path.clone(), map_snapshot(snap)?)))
+            .map(|(path, snap)| Ok((path.clone(), map_snapshot(snap, None)?)))
             .collect::<Result<_>>()?,
         restored_tool_file_fingerprints: manifest.restored_tool_file_fingerprints.clone(),
         #[cfg(windows)]
@@ -756,15 +787,16 @@ fn map_contents<From, To>(
             .delivered
             .iter()
             .map(|(path, delivery)| {
+                let settings = matches!(delivery.kind, Kind::Settings).then_some(path.as_path());
                 Ok((
                     path.clone(),
                     Delivery {
                         kind: delivery.kind.clone(),
-                        delivered: map_snapshot(&delivery.delivered)?,
+                        delivered: map_snapshot(&delivery.delivered, settings)?,
                         observed: delivery
                             .observed
                             .as_ref()
-                            .map(&mut map_snapshot)
+                            .map(|snap| map_snapshot(snap, settings))
                             .transpose()?,
                         reviewed: delivery.reviewed,
                         at: delivery.at,
@@ -777,10 +809,16 @@ fn map_contents<From, To>(
             .pending
             .iter()
             .map(|op| {
+                // Restore operations have no kind, but still have a delivery.
+                let kind = op
+                    .kind
+                    .as_ref()
+                    .or_else(|| manifest.delivered.get(&op.path).map(|d| &d.kind));
+                let settings = matches!(kind, Some(Kind::Settings)).then_some(op.path.as_path());
                 Ok(Pending {
                     path: op.path.clone(),
-                    seen: map_snapshot(&op.seen)?,
-                    desired: map_snapshot(&op.desired)?,
+                    seen: map_snapshot(&op.seen, settings)?,
+                    desired: map_snapshot(&op.desired, settings)?,
                     kind: op.kind.clone(),
                     allow_link: op.allow_link,
                 })
