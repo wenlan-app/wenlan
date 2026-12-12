@@ -28394,10 +28394,9 @@ impl MemoryDB {
         for doc in &docs {
             let content = redact_pii(&doc.content);
             let mut metadata = doc.metadata.clone();
-            let is_open_question = doc.source == "memory"
-                && metadata
-                    .remove("_wenlan_is_open_question")
-                    .is_some_and(|value| value == "true");
+            let marker = metadata.remove("_wenlan_is_open_question");
+            let is_open_question =
+                doc.source == "memory" && marker.is_some_and(|value| value == "true");
             if doc.source == "memory"
                 && metadata.get("capture_source").map(String::as_str) == Some("manual")
             {

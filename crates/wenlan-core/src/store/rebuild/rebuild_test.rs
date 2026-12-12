@@ -581,6 +581,17 @@ async fn an_export_of_the_rebuild_is_the_same_export() {
         question.is_open_question,
         "export and rebuild retain the marker"
     );
+    sql(
+        &fresh,
+        "UPDATE memories SET is_open_question = 0 WHERE source_id = ?1",
+        "mem_question",
+    )
+    .await;
+    let written = std::collections::HashSet::from(["mem_question".to_string()]);
+    let diff = super::compare::compare_memories(&db, &fresh, &written)
+        .await
+        .unwrap();
+    assert_eq!(diff.columns.get("is_open_question").unwrap().rows, 1);
 
     // The rebuild never writes into a database that has pages or memories.
     let refused = rebuild(&first, &db).await;

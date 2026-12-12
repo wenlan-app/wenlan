@@ -315,6 +315,35 @@ async fn a_source_edited_after_the_claim_refuses_the_commit() {
 }
 
 #[tokio::test]
+async fn a_source_marked_open_after_the_claim_refuses_the_commit() {
+    let (db, _dir) = test_db().await;
+    capture(&db, "open_claim_a", BREAD_1).await;
+    capture(&db, "open_claim_b", BREAD_2).await;
+    let claim = claim_new(
+        &db,
+        &ReadScope::Global,
+        &["open_claim_a".into(), "open_claim_b".into()],
+        None,
+    )
+    .await
+    .unwrap();
+    {
+        let conn = db.test_primary_session().await;
+        conn.execute(
+            "UPDATE memories SET is_open_question = 1 WHERE id = 'open_claim_a'",
+            (),
+        )
+        .await
+        .unwrap();
+    }
+    assert!(matches!(
+        commit_new(&db, &claim.token, "Bread", BODY, "claude-code", None).await,
+        Err(SteepError::Changed(_))
+    ));
+    assert!(db.list_pages("active", 100, 0).await.unwrap().is_empty());
+}
+
+#[tokio::test]
 async fn release_gives_the_items_back() {
     let (db, _dir) = test_db().await;
     capture(&db, "x_a", BREAD_1).await;

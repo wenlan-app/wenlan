@@ -62,10 +62,17 @@ fn unpaged_where(legacy_param: &str) -> String {
 // History is read once per selection batch, including records for memories
 // that have since been superseded or forgotten. Undo affects only its night.
 async fn legacy_questions(conn: &libsql::Connection) -> Result<String, WenlanError> {
-    let mut rows = conn.query(
-        "SELECT seq, thing_id, op, data FROM thing_history WHERE op IN ('thing.dream', 'thing.dream_undo') ORDER BY seq",
-        (),
-    ).await.map_err(|e| WenlanError::VectorDb(format!("legacy questions: {e}")))?;
+    let mut rows = conn
+        .query(
+            "SELECT seq, \
+         CASE WHEN typeof(thing_id) = 'text' THEN CAST(thing_id AS BLOB) END, \
+         CASE WHEN typeof(op) = 'text' THEN CAST(op AS BLOB) END, \
+         CASE WHEN typeof(data) = 'text' THEN CAST(data AS BLOB) END \
+         FROM thing_history WHERE op IN ('thing.dream', 'thing.dream_undo') ORDER BY seq",
+            (),
+        )
+        .await
+        .map_err(|e| WenlanError::VectorDb(format!("legacy questions: {e}")))?;
     let mut nights = Vec::new();
     let mut undone = std::collections::HashSet::new();
     while let Some(row) = rows
@@ -73,35 +80,59 @@ async fn legacy_questions(conn: &libsql::Connection) -> Result<String, WenlanErr
         .await
         .map_err(|e| WenlanError::VectorDb(format!("legacy questions row: {e}")))?
     {
-        let seq: i64 = row
-            .get(0)
-            .map_err(|e| WenlanError::VectorDb(e.to_string()))?;
-        let thing: String = row
-            .get(1)
-            .map_err(|e| WenlanError::VectorDb(e.to_string()))?;
-        let op: String = row
-            .get(2)
-            .map_err(|e| WenlanError::VectorDb(e.to_string()))?;
-        let data: String = row
-            .get(3)
-            .map_err(|e| WenlanError::VectorDb(e.to_string()))?;
+        let seq: i64 = match row.get(0) {
+            Ok(seq) => seq,
+            Err(error) => {
+                log::warn!("Skipping dream history row with non-integer seq: {error}");
+                continue;
+            }
+        };
+        let (libsql::Value::Blob(thing), libsql::Value::Blob(op), libsql::Value::Blob(data)) = (
+            row.get::<libsql::Value>(1)
+                .map_err(|e| WenlanError::VectorDb(e.to_string()))?,
+            row.get::<libsql::Value>(2)
+                .map_err(|e| WenlanError::VectorDb(e.to_string()))?,
+            row.get::<libsql::Value>(3)
+                .map_err(|e| WenlanError::VectorDb(e.to_string()))?,
+        ) else {
+            log::warn!("Skipping malformed dream history {seq}: non-text column");
+            continue;
+        };
+        let (Ok(thing), Ok(op), Ok(data)) = (
+            String::from_utf8(thing),
+            String::from_utf8(op),
+            String::from_utf8(data),
+        ) else {
+            log::warn!("Skipping malformed dream history {seq}: invalid UTF-8");
+            continue;
+        };
         let parsed = serde_json::from_str::<serde_json::Value>(&data);
         match parsed {
             Ok(value) if op == "thing.dream" && value.is_object() => {
-                let open = value
-                    .get("open")
-                    .cloned()
-                    .unwrap_or_else(|| serde_json::json!([]));
-                match serde_json::from_value::<Vec<String>>(open) {
-                    Ok(ids) => nights.push((thing, seq, ids)),
-                    Err(error) => log::warn!("Skipping malformed dream history {seq}: {error}"),
-                }
+                let ids = match value.get("open") {
+                    None => Vec::new(),
+                    Some(open) => match open.as_array() {
+                        Some(open) => open
+                            .iter()
+                            .filter_map(serde_json::Value::as_str)
+                            .map(str::to_owned)
+                            .collect(),
+                        None => {
+                            log::warn!(
+                                "Skipping malformed dream open list {seq}: expected an array"
+                            );
+                            Vec::new()
+                        }
+                    },
+                };
+                nights.push((thing, seq, ids));
             }
             Ok(value) if op == "thing.dream_undo" => {
                 match value.get("seq").and_then(|v| v.as_i64()) {
-                    Some(night) => {
+                    Some(night) if night < seq => {
                         undone.insert((thing, night));
                     }
+                    Some(_) => {}
                     None => log::warn!("Skipping malformed dream undo history {seq}"),
                 }
             }
@@ -223,25 +254,24 @@ impl MemoryDB {
     ) -> Result<Vec<UnpagedRow>, WenlanError> {
         // `[key, key;)`: the key, then anything after it that starts with a
         // character up to ':', so every `<key>::<n>`.
+        if keys.is_empty() {
+            return Ok(Vec::new());
+        }
         let sql = format!(
-            "SELECT {} FROM memories m \
-             WHERE m.source_id >= ?1 AND m.source_id < ?2 AND {}",
+            "SELECT DISTINCT {}, m.id FROM json_each(?1) keys JOIN memories m \
+             ON m.source_id >= keys.value AND m.source_id < keys.value || ';' WHERE {}",
             unpaged_columns(head_chars),
-            unpaged_where("?3")
+            unpaged_where("?2")
         );
         let conn = self.conn.lock().await;
         let legacy = legacy_questions(&conn).await?;
         let mut out = Vec::new();
-        for key in keys {
-            let mut rows = conn
-                .query(
-                    &sql,
-                    libsql::params![key.as_str(), format!("{key};"), legacy.as_str()],
-                )
-                .await
-                .map_err(|e| WenlanError::VectorDb(format!("unpaged_memory_rows_of: {e}")))?;
-            read_unpaged_rows(&mut rows, &mut out).await?;
-        }
+        let keys = serde_json::to_string(keys).map_err(|e| WenlanError::Generic(e.to_string()))?;
+        let mut rows = conn
+            .query(&sql, libsql::params![keys, legacy])
+            .await
+            .map_err(|e| WenlanError::VectorDb(format!("unpaged_memory_rows_of: {e}")))?;
+        read_unpaged_rows(&mut rows, &mut out).await?;
         out.sort_by(|a, b| {
             b.last_modified
                 .cmp(&a.last_modified)

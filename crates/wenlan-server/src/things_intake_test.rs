@@ -4012,7 +4012,7 @@ async fn a_night_question_stays_recallable_but_out_of_automatic_new_page_input()
 /// automatic page input; Undo removes the night and restores its prior status.
 #[tokio::test]
 async fn a_real_night_keeps_two_questions_out_of_pages_and_undoes_them() {
-    let (db, writer, _dir) = daemon_db().await;
+    let (db, writer, dir) = daemon_db().await;
     let (thing, found) = thing_for_links(&db, &["which plan first?", "will QA finish?"]).await;
     let night = Scripted::new(&[r#"{"points": [
         {"text": "Which plan should come first?", "settled": false, "from": "C0"},
@@ -4044,6 +4044,22 @@ async fn a_real_night_keeps_two_questions_out_of_pages_and_undoes_them() {
     assert_eq!((done, written), (1, 2));
     let dream = db.thing_dream(&thing).await.unwrap().unwrap();
     assert_eq!((dream.decided, dream.open), (0, 2));
+    let fixture = libsql::Builder::new_local(dir.path().join("origin_memory.db"))
+        .build()
+        .await
+        .unwrap();
+    let conn = fixture.connect().unwrap();
+    for id in &dream.fresh {
+        let mut rows = conn.query(
+            "SELECT MIN(is_open_question) FROM memories WHERE source = 'memory' AND source_id = ?1",
+            libsql::params![id.clone()],
+        ).await.unwrap();
+        assert_eq!(
+            rows.next().await.unwrap().unwrap().get::<i64>(0).unwrap(),
+            1
+        );
+    }
+    assert_eq!(dream.fresh.len(), 2);
     let material = wenlan_core::steep_new::new_material(&db, &ReadScope::Global)
         .await
         .unwrap();

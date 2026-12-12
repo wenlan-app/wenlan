@@ -351,6 +351,7 @@ async fn memory_decisions(
         put("session_id", some(&head.session_id));
         put("entity_id", some(&head.entity_id));
         put("is_recap", json!(head.is_recap));
+        put("is_open_question", json!(head.is_open_question));
         put("last_modified", json!(head.last_modified.unwrap_or(0)));
         put("retrieval_cue", some(&head.retrieval_cue));
         put("space_rejected", json!(head.space_rejected));
