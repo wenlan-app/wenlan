@@ -2730,7 +2730,12 @@ async fn sync_rules_files(
                             })
                             .collect()
                     }
-                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+                    Err(error)
+                        if error.kind() == std::io::ErrorKind::NotFound
+                            && std::fs::symlink_metadata(&spaces).is_err() =>
+                    {
+                        Vec::new()
+                    }
                     Err(error) => return Err(error.to_string()),
                 };
                 wenlan_core::shared_space::spaces_shared_with_others(

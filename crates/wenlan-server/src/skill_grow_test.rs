@@ -8617,7 +8617,17 @@ async fn ux_skill_38_a_removed_rule_leaves_the_checkout() {
     std::fs::write(repo.join(".gitignore"), "CLAUDE.local.md\n").unwrap();
     sync_tools(&scratch).await;
     assert!(read(&file).contains("Keep releases small."));
+    let mapping_text = std::fs::read_to_string(&mapping).unwrap();
+    std::fs::remove_file(&mapping).unwrap();
+    std::os::unix::fs::symlink(scratch.data.join("missing-spaces.toml"), &mapping).unwrap();
     person_saves(&scratch, &page, "No rules now.\n").await;
+    match sync_rules_files_in(&scratch.db, Some(&scratch.pages), &scratch.skill_dirs()).await {
+        ToolFiles::NotUpdated(reason) => assert!(reason.contains("could not be read"), "{reason}"),
+        _ => panic!("expected a dangling Space mapping to refuse"),
+    }
+    assert!(read(&file).contains("Keep releases small."));
+    std::fs::remove_file(&mapping).unwrap();
+    std::fs::write(&mapping, mapping_text).unwrap();
     sync_tools(&scratch).await;
     let after_removal = read(&file);
     assert!(after_removal.contains(mine), "{after_removal}");

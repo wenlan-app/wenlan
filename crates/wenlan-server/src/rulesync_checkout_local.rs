@@ -3243,8 +3243,14 @@ pub(crate) mod tests {
 
     #[test]
     fn rulesync_checkout_codex_rebase_checks_trust_and_tracking_first() {
+        let home = tempfile::tempdir().unwrap();
         temp_env::with_vars(
             [
+                ("HOME", Some(home.path().to_str().unwrap())),
+                ("XDG_CONFIG_HOME", None),
+                ("GIT_TRACE_REFS", None),
+                ("GIT_TRACE_FSMONITOR", None),
+                ("GIT_TRACE_SHALLOW", None),
                 ("GIT_CONFIG_GLOBAL", Some("/dev/null")),
                 ("GIT_CONFIG_NOSYSTEM", Some("1")),
                 ("GIT_DIR", None),
