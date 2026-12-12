@@ -5936,7 +5936,6 @@ mod tests {
             blocked_reason: None,
             delivered_at: None,
             rule_count: 0,
-            space_rule_count: 0,
         };
         let text = status_for_a_person(&status, &[cursor]);
         assert!(
@@ -5972,7 +5971,6 @@ mod tests {
             blocked_reason: None,
             delivered_at: None,
             rule_count: 0,
-            space_rule_count: 0,
         };
         let text = status_for_a_person(&status, &[cursor]);
         assert_eq!(text.matches("Cursor —").count(), 1, "{text}");

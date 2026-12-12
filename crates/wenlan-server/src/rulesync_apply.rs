@@ -261,6 +261,7 @@ pub(crate) struct ApplyOptions<'a> {
 pub(crate) struct FileRoot {
     path: PathBuf,
     dir: Dir,
+    pub(crate) checkout_git_dir: Option<PathBuf>,
     tool_home: bool,
     private_directories: bool,
     #[cfg(test)]
@@ -285,6 +286,7 @@ impl FileRoot {
         Ok(Self {
             path: root.to_path_buf(),
             dir: ambient_parent.open_dir_nofollow(Path::new(name))?,
+            checkout_git_dir: None,
             tool_home: false,
             private_directories: false,
             #[cfg(test)]
@@ -917,8 +919,22 @@ impl FileRoot {
             return Ok(ApplyOutcome::Applied);
         }
         let displaced = recovery_location(&parent, options.displaced)?;
+        // Checkout stages must never be visible to git add, even after a crash.
+        let git = self
+            .checkout_git_dir
+            .as_deref()
+            .map(Self::open)
+            .transpose()?;
+        let stage_parent = git.as_ref().map_or(&parent, |root| &root.dir);
+        if git.is_some() && stage_parent.dir_metadata()?.dev() != parent.dir_metadata()?.dev() {
+            return Err(io::Error::new(
+                io::ErrorKind::CrossesDevices,
+                "Git and the checkout file must be on the same volume",
+            ));
+        }
         let mut staged = Stage::new(
             &parent,
+            stage_parent,
             options.stage_id,
             personal && matches!(desired, Snapshot::File { .. }),
         )?;
@@ -1587,14 +1603,19 @@ struct Stage<'a> {
 }
 
 impl<'a> Stage<'a> {
-    fn new(parent: &'a Dir, id: Option<&str>, file_beside_destination: bool) -> io::Result<Self> {
+    fn new(
+        parent: &'a Dir,
+        stage_parent: &Dir,
+        id: Option<&str>,
+        file_beside_destination: bool,
+    ) -> io::Result<Self> {
         let name = match id {
             Some(id) => stage_name(id)?,
             None => stage_name(&uuid::Uuid::new_v4().simple().to_string())?,
         };
         let path = Path::new(&name);
-        create_directory(parent, path)?;
-        let dir = parent.open_dir_nofollow(path)?;
+        create_directory(stage_parent, path)?;
+        let dir = stage_parent.open_dir_nofollow(path)?;
         Ok(Self {
             parent,
             dir,
@@ -2726,7 +2747,7 @@ mod tests {
             root.apply(path, &Snapshot::Absent, &seen, false).unwrap(),
             ApplyOutcome::Applied
         );
-        let mut stage = Stage::new(&root.dir, None, true).unwrap();
+        let mut stage = Stage::new(&root.dir, &root.dir, None, true).unwrap();
         stage.write(&desired, Some(path)).unwrap();
         let previous = (root.dir.try_clone().unwrap(), Path::new("retained.md"));
         let applied = commit_windows(
@@ -2866,7 +2887,7 @@ mod tests {
         fs::write(&incoming, saved).unwrap();
         let recovery = Path::new("rules.previous");
         let desired = Snapshot::file(b"Generated rules\n".to_vec());
-        let mut stage = Stage::new(&root.dir, None, false).unwrap();
+        let mut stage = Stage::new(&root.dir, &root.dir, None, false).unwrap();
         stage.write(&desired, None).unwrap();
         let result = commit_windows(
             &mut stage,
