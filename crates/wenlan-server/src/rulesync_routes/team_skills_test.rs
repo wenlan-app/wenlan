@@ -341,43 +341,76 @@ fn saved_skill_replaces_unchanged_team_deliveries_without_review() {
 
 /// With the review list full, the person's own skill of a team skill's
 /// name cannot be queued for a tool: the team's copy stays there, and the
-/// sync says the list is full and what to run first.
+/// sync says the list is full and what to run first, not that the person's
+/// own skill is used. The copy still goes once the team stops sending it or
+/// the person switches the team's Everywhere items off; one changed here
+/// stays as the person's.
 #[test]
 fn team_skills_test_full_review_list_keeps_the_team_copy() {
-    let fixture = Fixture::new();
-    fixture.adopt_from_plan();
-    receive(&fixture, vec![skill("ship", SHIP)], Vec::new());
-    fixture.sync_generated(&[]);
-    let folders = placed(&fixture);
-    assert!(!folders.is_empty());
-    let team_text = fixture.text(&folders[0].join("SKILL.md").to_string_lossy());
+    for withdrawn in [true, false] {
+        let fixture = Fixture::new();
+        fixture.adopt_from_plan();
+        receive(&fixture, vec![skill("ship", SHIP)], Vec::new());
+        fixture.sync_generated(&[]);
+        let folders = placed(&fixture);
+        assert_eq!(folders.len(), 2);
+        let team_text = fixture.text(&folders[0].join("SKILL.md").to_string_lossy());
 
-    // Own skills that sort before "ship" fill the list first.
-    let own = |name: &str| skill(name, "My own steps.\n").files.remove(0).text;
-    let names = (0..80).map(|index| format!("a{index:02}"));
-    for name in names.chain(["ship".to_string()]) {
-        super::rulesync_registry::keep_for_test(
-            &fixture.setup,
-            &name,
-            wenlan_types::rulesync_skill::SavedSkillScope::Shared,
-            BTreeMap::from([(PathBuf::from("SKILL.md"), own(&name).into_bytes())]),
-        )
-        .unwrap();
-    }
-    for _ in 0..2 {
-        let synced = fixture.sync_generated(&[]);
-        for folder in &folders {
-            assert_eq!(
-                fixture.text(&folder.join("SKILL.md").to_string_lossy()),
-                team_text,
-                "{folder:?}"
-            );
-            let line = format!(
-                "{}: The review list is full, so your own skill is not in this tool yet; run `wenlan rules review` first, then sync again.",
-                folder.display()
-            );
-            assert!(synced.blocked.contains(&line), "{synced:?}");
+        // Own skills that sort before "ship" fill the list first.
+        let own = |name: &str| skill(name, "My own steps.\n").files.remove(0).text;
+        let names = (0..80).map(|index| format!("a{index:02}"));
+        for name in names.chain(["ship".to_string()]) {
+            super::rulesync_registry::keep_for_test(
+                &fixture.setup,
+                &name,
+                wenlan_types::rulesync_skill::SavedSkillScope::Shared,
+                BTreeMap::from([(PathBuf::from("SKILL.md"), own(&name).into_bytes())]),
+            )
+            .unwrap();
         }
+        for _ in 0..2 {
+            let synced = fixture.sync_generated(&[]);
+            for folder in &folders {
+                assert_eq!(
+                    fixture.text(&folder.join("SKILL.md").to_string_lossy()),
+                    team_text,
+                    "{folder:?}"
+                );
+                let line = format!(
+                    "{}: The review list is full, so your own skill is not in this tool yet; run `wenlan rules review` first, then sync again.",
+                    folder.display()
+                );
+                assert!(synced.blocked.contains(&line), "{synced:?}");
+            }
+            assert!(
+                !synced.message.contains("Your own skill ship is used"),
+                "{synced:?}"
+            );
+            let manifest = fixture.setup.load().unwrap().unwrap();
+            assert!(
+                !manifest.team_skills_held.contains_key("ship"),
+                "{:?}",
+                manifest.team_skills_held
+            );
+        }
+
+        let edited = folders[0].join("SKILL.md");
+        let edited_text = format!("{team_text}My own step.\n");
+        std::fs::write(fixture.setup.home.join(&edited), &edited_text).unwrap();
+        if withdrawn {
+            receive(&fixture, Vec::new(), Vec::new());
+        } else {
+            let settings = fixture.setup.team_settings();
+            wenlan_core::shared_space::set_everywhere(&settings, None, false).unwrap();
+        }
+        let synced = fixture.sync_generated(&[]);
+        assert!(placed(&fixture).is_empty(), "{withdrawn} {synced:?}");
+        assert!(
+            !fixture.setup.home.join(&folders[1]).exists(),
+            "{withdrawn} {synced:?}"
+        );
+        assert_eq!(fixture.text(&edited.to_string_lossy()), edited_text);
+        assert!(synced.message.contains("left it as yours"), "{synced:?}");
     }
 }
 

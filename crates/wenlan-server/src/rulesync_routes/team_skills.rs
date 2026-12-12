@@ -72,6 +72,35 @@ impl Setup {
             .filter(|(_, record)| matches!(record.kind, Kind::TeamSkill { .. }))
             .map(|(path, record)| (path.clone(), record.clone()))
             .collect();
+        // A copy pull-back left in place because the review list is full
+        // stays only while its team still sends that skill here: `waiting`
+        // holds those folders, `withdrawn` the ones no longer sent.
+        let mut waiting: BTreeSet<&PathBuf> = BTreeSet::new();
+        let mut withdrawn: BTreeSet<&PathBuf> = BTreeSet::new();
+        for (folder, record) in &ours {
+            let Kind::TeamSkill { team, name } = &record.kind else {
+                continue;
+            };
+            let prefix = format!("{}:", folder.display());
+            if !result
+                .blocked
+                .iter()
+                .zip(&result.blocked_codes)
+                .any(|(line, notice)| {
+                    notice.code == Code::SkillQueueFull && line.starts_with(&prefix)
+                })
+            {
+                continue;
+            }
+            if received
+                .iter()
+                .any(|skill| skill.team == *team && skill.skill.name.eq_ignore_ascii_case(name))
+            {
+                waiting.insert(folder);
+            } else {
+                withdrawn.insert(folder);
+            }
+        }
         let mut by_name: BTreeMap<String, Vec<ReceivedSkill>> = BTreeMap::new();
         for skill in received {
             by_name
@@ -96,7 +125,21 @@ impl Setup {
         }
         let (own, unreadable) =
             self.own_skill_names(root, manifest, saved, &installed, &ours, wanted.keys());
-        held.extend(own.into_iter().map(|name| (name, Held::YoursUsed)));
+        // The person's own skill is not used in a tool where the team's
+        // copy still waits on the full review list, so it is not said yet.
+        let stays = |name: &String| {
+            waiting.iter().any(|folder| {
+                folder
+                    .file_name()
+                    .is_some_and(|folder| folder.to_string_lossy().eq_ignore_ascii_case(name))
+            })
+        };
+        wanted.retain(|name, _| !own.contains(name) || !stays(name));
+        held.extend(
+            own.into_iter()
+                .filter(|name| !stays(name))
+                .map(|name| (name, Held::YoursUsed)),
+        );
         for (skills_root, (error, names)) in &unreadable {
             let names: Vec<&String> = names
                 .iter()
@@ -223,7 +266,9 @@ impl Setup {
         let mut gone: BTreeMap<PathBuf, Vec<PathBuf>> = BTreeMap::new();
         for path in ours.keys() {
             let folder = team_folder(path, &ours);
-            if !kept_folders.contains(&folder) && !path_blocked(blocked, &folder) {
+            if !kept_folders.contains(&folder)
+                && (!path_blocked(blocked, &folder) || withdrawn.contains(&folder))
+            {
                 gone.entry(folder).or_default().push(path.clone());
             }
         }
