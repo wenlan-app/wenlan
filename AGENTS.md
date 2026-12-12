@@ -132,6 +132,9 @@ Control, or another agent) makes sure the helper's answer reaches the lead's thr
   a narrow brief and cuts tests, unused abstractions and scope beyond what the brief,
   the spec and these rules require. Real review findings are fixed, or stated with the PR
   held; never dropped.
+- A helper or agent job (Codex included) runs with a throwaway `HOME` (and `CODEX_HOME`,
+  `WENLAN_DATA_DIR` inside it or on a real-data copy), never the maintainer's real home
+  folders; copy only the login file it needs into that home.
 - A helper whose step is refused by a safety check does not retry it or proceed on
   another agent's approval: it reports the step as one question, the lead asks the
   maintainer once, and restarts the helper only with the maintainer's own answer.
