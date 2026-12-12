@@ -31,23 +31,29 @@ export interface RuleGroup { readonly heading: string | null; readonly body: str
 
 const fenceMarker = (line: string) => /^\s*(`{3,}|~{3,})/.exec(line)?.[1];
 
+/** A line a reader sees, and the lines of the text as written it is made of. */
+type VisibleLine = { readonly text: string; readonly from: number; readonly to: number };
+
+const rawLines = (text: string) => text.replace(/\r\n?/g, "\n").split("\n");
+
 /** The lines a reader sees, as `rulesync_team::visible_lines` reads them. As
  *  in Markdown a code block wins: its lines stay whole, a `<!--` in them
  *  included. Outside one, comments are taken out, and the text on either
  *  side of a comment across lines reads as one line. */
-function visibleLines(text: string): string[] {
-  const out: string[] = [];
+function visibleLines(text: string): VisibleLine[] {
+  const out: VisibleLine[] = [];
   let fence: string | undefined;
   let open = false;
-  let joining: string | null = null;
-  for (const line of text.replace(/\r\n?/g, "\n").split("\n")) {
+  let joining: { text: string; from: number } | null = null;
+  for (const [at, line] of rawLines(text).entries()) {
     if (fence) {
       const marker = fenceMarker(line);
       if (marker && marker[0] === fence[0] && marker.length >= fence.length) fence = undefined;
-      out.push(line);
+      out.push({ text: line, from: at, to: at });
       continue;
     }
-    let kept: string = joining ?? "";
+    let kept: string = joining?.text ?? "";
+    const from: number = joining?.from ?? at;
     joining = null;
     let rest = line;
     for (;;) {
@@ -64,22 +70,23 @@ function visibleLines(text: string): string[] {
       open = true;
     }
     kept += rest;
-    if (open) { joining = kept; continue; }
+    if (open) { joining = { text: kept, from }; continue; }
     fence = fenceMarker(kept);
-    out.push(kept);
+    out.push({ text: kept, from, to: at });
   }
-  if (joining !== null) out.push(joining);
+  if (joining !== null) out.push({ ...joining, to: rawLines(text).length - 1 });
   return out;
 }
 
 /** Every group of rule text, split at its `##` headings as
  *  `rulesync_team` splits it, one with no text under it included. Generated
  *  comments and the file's own `#` title are not rules, so they are left out. */
-function splitGroups(text: string, whole = false): RuleGroup[] {
+function splitGroups(text: string): (RuleGroup & { readonly from: number; readonly end: number })[] {
   const lines = visibleLines(text);
-  const groups: { heading: string | null; lines: string[]; rules: number }[] = [{ heading: null, lines: [], rules: 0 }];
+  // `from` is the first line as written after the heading; `end` the line the next heading starts at.
+  const groups: { heading: string | null; lines: string[]; rules: number; from: number; end: number }[] = [{ heading: null, lines: [], rules: 0, from: 0, end: rawLines(text).length }];
   let fence: string | null = null;
-  for (const line of lines) {
+  for (const { text: line, from, to } of lines) {
     const current = groups[groups.length - 1];
     // Inside a fenced code block every line is text: no headings, no rules.
     const marker = fenceMarker(line);
@@ -89,15 +96,14 @@ function splitGroups(text: string, whole = false): RuleGroup[] {
       continue;
     }
     if (marker) { fence = marker; current.lines.push(line); continue; }
-    // `whole` keeps a `#` line: it is part of the section a lock covers.
-    if (/^#\s/.test(line)) { if (whole) current.lines.push(line); continue; }
+    if (/^#\s/.test(line)) continue;
     const heading = /^##\s+(.*)$/.exec(line);
-    if (heading) { groups.push({ heading: heading[1].trim(), lines: [], rules: 0 }); continue; }
+    if (heading) { current.end = from; groups.push({ heading: heading[1].trim(), lines: [], rules: 0, from: to + 1, end: rawLines(text).length }); continue; }
     current.lines.push(line);
     // A rule is a list item: "-", "*" or "+" bullets, or numbered "1." / "1)".
     if (/^\s*(?:[-*+]|\d+[.)])\s+\S/.test(line)) current.rules += 1;
   }
-  return groups.map(({ heading, lines: body, rules }) => ({ heading, body: body.join("\n").trim(), rules }));
+  return groups.map(({ lines: body, ...group }) => ({ ...group, body: body.join("\n").trim() }));
 }
 
 /** The groups of rule text as written: one per `##` heading that has text,
@@ -106,14 +112,17 @@ function splitGroups(text: string, whole = false): RuleGroup[] {
  *  with or sent to them, go by these: a heading is never joined to its
  *  neighbour there. */
 export function originalRuleGroups(text: string): RuleGroup[] {
-  return splitGroups(text).filter((group) => group.body.length > 0);
+  return splitGroups(text).filter((group) => group.body.length > 0).map(({ heading, body, rules }) => ({ heading, body, rules }));
 }
 
-/** Everything under `heading` up to the next `##` heading, `#` lines
- *  included: the whole text a lock on that rule covers, as the team server
- *  cuts it (`rulesync_team::locked_spans`). */
+/** Everything under `heading` up to the next `##` heading, exactly as
+ *  written, `#` lines and comments included: the whole text a lock on that
+ *  rule covers and teammates receive, as the team server cuts it
+ *  (`rulesync_team::locked_spans`). Undefined when no one rule has that
+ *  heading: with two of them the team server locks neither. */
 export function lockedText(text: string, heading: string | null): string | undefined {
-  return heading === null ? undefined : splitGroups(text, true).find((group) => group.heading === heading)?.body;
+  const under = heading === null ? [] : splitGroups(text).filter((group) => group.heading === heading && group.body.length > 0);
+  return under.length === 1 ? rawLines(text).slice(under[0].from, under[0].end).join("\n").trim() : undefined;
 }
 
 /** The groups the person's own rules show as tiles: the groups as written,
@@ -361,6 +370,7 @@ export function receivedRuleEntries(received: TeamRulesReceived, t: TFunction): 
         const tags: string[] = [];
         if (scope.place.kind === "project" && scope.place.repository === "not_here") tags.push(t("rulesSetup.store.teamReceived.noRepository"));
         else if (lock) tags.push(lockedTag(t, lock));
+        else if (lockInactive) tags.push(t("rulesSetup.store.teamLock.inactiveTag"));
         else if (everywhere && team.everywhere_off) tags.push(t("rulesSetup.store.teamReceived.off"));
         entries.push({ key: keys[index], title: group.heading ?? t("rulesSetup.store.general"), body: group.body,
           where: undefined, tag: chip, moreTags: tags, tools: [], rules: group.rules, received: { team, everywhere, space: everywhere ? TEAM_RULES_EVERYONE : space, heading: group.heading, revision: scope.revision, updatedAt: scope.approved_at ?? team.fetched_at, lock, lockInactive }, lockText: lockedText(scope.markdown, group.heading) });
@@ -552,8 +562,9 @@ export type RuleTile = { key: string;
   /** When each copy was set, for a group the team's list of locks holds
    *  more than once: unlocking here takes every copy off. */
   teamLockCopies?: readonly string[];
-  /** Everything a lock on this team group covers: its text with the `#`
-   *  lines the tile leaves out. */
+  /** Everything a lock on this team group covers, as written: its text
+   *  with the `#` lines and comments the tile leaves out. Unset when the
+   *  heading stands on more than one rule, so none of them can be locked. */
   lockText?: string;
   /** That team group is one of the owner's own rules, heading and text:
    *  the owner's text; null when it is not theirs; unset while their own
@@ -717,7 +728,9 @@ export function teamRuleEntries(team: TeamRulesShared, own: PersonalRulesOvervie
       const teamLockInactive = group.heading === null || teamLock ? undefined : scope.inactive?.find((item) => item.heading === group.heading);
       entries.push({ key: keys[index], title: group.heading ?? t("rulesSetup.store.general"), body: group.body,
         where: undefined, tag: chip, tools: [], rules: group.rules, teamSpace: scope.space, teamHead: scope.head, shareHeading: group.heading ?? undefined,
-        teamLock, teamLockInactive, teamLockCopies: copies.length > 1 ? copies.map((item) => item.at) : undefined, lockText: lockedText(scope.markdown, group.heading), moreTags: teamLock ? [lockedTag(t, teamLock)] : undefined,
+        teamLock, teamLockInactive, teamLockCopies: copies.length > 1 ? copies.map((item) => item.at) : undefined, lockText: lockedText(scope.markdown, group.heading),
+        // One quiet tag for the lock: held twice, locked and why, or not holding.
+        moreTags: copies.length > 1 ? [t("rulesSetup.store.teamLock.twiceTag")] : teamLock ? [lockedTag(t, teamLock)] : teamLockInactive ? [t("rulesSetup.store.teamLock.inactiveTag")] : undefined,
         // Until the person's own rules are read, whether it is theirs is unknown.
         ownRule: own ? mine.find((rule) => rule.heading === group.heading && ruleText(rule.body) === ruleText(group.body))?.body ?? null : undefined });
     }

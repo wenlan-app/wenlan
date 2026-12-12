@@ -16,7 +16,7 @@ import { HELD_SKILLS_KEY, INSTALLED_SKILLS_KEY, LOCAL_SKILLS_KEY, refusalText } 
 import { skillBodyText } from "./RulesNeedYou";
 import { AutoShareNotice, InstalledParts, KeepOnlyAction, localSkillsByName, localSkillTag, SkillTags, skillOrigin, skillSetByText, toolNames, useInAllTools, usedNoteText, waitingReview, placed } from "./SkillsList";
 import { lockedLine, offerKey, offerRuleEntries, offersTouching, offerTouchLine, ReceivedStateLines, receivedRuleEntries, receivedUpdated, rulesStoreReadable, storeRuleEntries, teamRuleEntries, useReceivedTeamRules, useRulesOverview, useRulesStoreShown, useTeamRuleShare, rulePreview, ruleLayerText, ruleSetByText, sharedWithTeamText } from "./RulesStoreList";
-import { teamLockLine, useTeamRuleLocks } from "./TeamRuleLocks";
+import { LockCoveredText, teamLockLine, useTeamRuleLocks } from "./TeamRuleLocks";
 import { useOfferDecision } from "./TeamOfferTab";
 import { ReceivedEverywhereSwitch } from "./ReceivedEverywhereSwitch";
 import { targetDisplayName } from "./RulesToolsHeader";
@@ -333,15 +333,17 @@ export function RuleTabView({ tileKey, title, onBackToList, onTitle, onOpenTile 
       : lockInactive ? <p className="rules-received-line">{t("rulesSetup.store.teamLock.inactive")}</p> : null;
     // The team's owner or an admin locks or unlocks it from here too.
     const lockActions = locks.actionsFor(entry);
+    const cannotLock = locks.cannotLockLine(entry);
     return <>
-      <TileFrame title={heading} notes={<>{received && <ReceivedStateLines received={received} teams={new Set([team.url])} />}{locked}</>}
+      <TileFrame title={heading} notes={<>{received && <ReceivedStateLines received={received} teams={new Set([team.url])} />}{locked}{cannotLock && <p className="rules-received-line">{cannotLock}</p>}</>}
         chips={<><span className="skills-tile-tag" data-team>{entry.tag}</span>{[...entry.moreTags ?? [], ...updated ? [updated] : []].map((tag) => <span key={tag} className="skills-tile-tag">{tag}</span>)}</>}
         actions={everywhere || lockActions.length > 0 || notice ? <>
           {everywhere && <ReceivedEverywhereSwitch team={team} received={received} />}
           {lockActions.map((action) => <button key={action.label} type="button" className="find-skills-link-button" disabled={action.disabled} onClick={action.run}>{action.label}</button>)}
           {notice}
         </> : undefined}>
-        <TileMarkdown text={entry.body} />
+        {/* Under a lock: everything the lock covers, as the Lock question showed it. */}
+        <LockCoveredText body={entry.body} covered={lock ? entry.lockText : undefined} />
       </TileFrame>
       {locks.dialog}
     </>;
@@ -360,7 +362,12 @@ export function RuleTabView({ tileKey, title, onBackToList, onTitle, onOpenTile 
   const teamName = share.team?.team.trim() || t("rulesSetup.store.teamReceived.theTeam");
   // A locked team rule says who locked it, why and what that does (UX-RULE-SHARE-8);
   // a lock that does not hold says that, and what to fix.
-  const lockLine = entry.teamLockCopies ? <p className="rules-received-line">{t("rulesSetup.store.teamLock.twice")}</p>
+  const cannotLock = locks.cannotLockLine(entry, share.team);
+  const lockLine = entry.teamLockCopies ? <>
+    <p className="rules-received-line">{t("rulesSetup.store.teamLock.twice")}</p>
+    {!entry.teamLock && <p className="rules-received-line">{t("rulesSetup.store.teamLock.inactive")}</p>}
+  </>
+    : cannotLock ? <p className="rules-received-line">{cannotLock}</p>
     : entry.teamLock ? <p className="rules-received-line">{teamLockLine(t, i18n.resolvedLanguage, teamName, entry.teamLock)}</p>
     : entry.teamLockInactive ? <p className="rules-received-line">{t("rulesSetup.store.teamLock.inactive")}</p> : null;
   const locksUnreadable = entry.teamSpace !== undefined && share.team?.locks_unreadable
@@ -380,7 +387,8 @@ export function RuleTabView({ tileKey, title, onBackToList, onTitle, onOpenTile 
         {actions.map((action) => <button key={action.label} type="button" className="find-skills-link-button" disabled={action.disabled} onClick={action.run}>{action.label}</button>)}
         {notice}
       </> : undefined}>
-      <TileMarkdown text={entry.body} />
+      {/* Under a lock: everything the lock covers, as the Lock question showed it. */}
+      <LockCoveredText body={entry.body} covered={entry.teamLock ? entry.lockText : undefined} />
     </TileFrame>
     {share.dialog}
     {locks.dialog}

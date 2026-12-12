@@ -49,8 +49,11 @@ type LockTarget = {
   /** The tile the notice belongs to. */
   readonly from: string;
   readonly heading: string;
-  /** Everything under that heading the lock covers, `#` lines included. */
-  readonly text: string;
+  /** Everything under that heading the lock covers, as written. Unset
+   *  when more than one rule has the heading: none of them can be locked. */
+  readonly text: string | undefined;
+  /** The rule's text as its tile shows it. */
+  readonly body: string;
   /** `everyone`, or the team Space's name. */
   readonly space: string;
   /** The team's name, for the dialog. */
@@ -139,30 +142,39 @@ export function useTeamRuleLocks(showStore: boolean, onAct?: () => void) {
   };
   /** `undoable` is off for a lock that does not hold or is held twice: no one step puts that back. */
   const actions = (target: LockTarget, current: TeamRuleLock | undefined, undoable: boolean): TileAction[] => current
-    ? [{ label: t("rulesSetup.store.teamLock.unlock"), disabled: busy, run: () => void exclusive(async () => {
+    // Just locked from here: the notice's Undo is the one way to take it off again, until the notice closes.
+    ? notice?.undo && notice.from === target.from ? [] : [{ label: t("rulesSetup.store.teamLock.unlock"), disabled: busy, run: () => void exclusive(async () => {
       post(null);
       onAct?.();
       try { await unlock(target, current.reason, current.at, undoable); } catch (error) { await refused(target, error); }
     }) }]
-    : target.head ? [{ label: t("rulesSetup.store.teamLock.lock"), disabled: busy, run: () => { post(null); onAct?.(); setAsking(target); } }] : [];
+    // The team server refuses a lock on a heading more than one rule has: none is offered.
+    : target.head && target.text !== undefined ? [{ label: t("rulesSetup.store.teamLock.lock"), disabled: busy, run: () => { post(null); onAct?.(); setAsking(target); } }] : [];
+  /** Why a rule with no lock is offered none: its heading stands on more
+   *  than one rule of its page. Said to the person who could lock it. */
+  const refusedLine = (target: LockTarget, current: TeamRuleLock | undefined): string | undefined =>
+    !current && target.head && target.text === undefined ? t("rulesSetup.store.teamLock.refused.repeated", { name: target.heading }) : undefined;
   /** Lock or Unlock for a team rule's tab: the host's own team rule, or a
    *  received one when this person owns or is an admin of that team. */
-  const actionsFor = (entry: RuleTile, hosted?: TeamRulesShared): TileAction[] => {
+  const actionsFor = (entry: RuleTile, hosted?: TeamRulesShared): TileAction[] => forTile(entry, hosted, actions) ?? [];
+  /** The one line a tab shows in place of Lock when the rule cannot be locked. */
+  const cannotLockLine = (entry: RuleTile, hosted?: TeamRulesShared): string | undefined => forTile(entry, hosted, refusedLine);
+  const forTile = <T,>(entry: RuleTile, hosted: TeamRulesShared | undefined, read: (target: LockTarget, current: TeamRuleLock | undefined, undoable: boolean) => T): T | undefined => {
     // Each tile is one heading with its own text: text under no heading has no lock.
     if (entry.teamSpace !== undefined) {
       const heading = entry.shareHeading;
-      if (heading === undefined || !hosted || hosted.locks_unreadable) return [];
+      if (heading === undefined || !hosted || hosted.locks_unreadable) return undefined;
       // A lock that does not hold can still be taken off.
-      return actions({ from: entry.key, heading, text: entry.lockText ?? entry.body, space: entry.teamSpace, teamName: hosted.team.trim(), team: null, head: entry.teamHead, copies: entry.teamLockCopies }, entry.teamLock ?? entry.teamLockInactive, !!entry.teamLock && !entry.teamLockCopies);
+      return read({ from: entry.key, heading, text: entry.lockText, body: entry.body, space: entry.teamSpace, teamName: hosted.team.trim(), team: null, head: entry.teamHead, copies: entry.teamLockCopies }, entry.teamLock ?? entry.teamLockInactive, !!entry.teamLock && !entry.teamLockCopies);
     }
     const received = entry.received;
     const receivedHeading = received?.heading ?? null;
-    if (!received || receivedHeading === null) return [];
+    if (!received || receivedHeading === null) return undefined;
     const team = received.team;
     // Only the team's owner or an admin, as the team server last said; it checks again.
     const governs = (memberships.data ?? []).some((membership) => membership.url === team.url && (membership.owner === true || membership.admin === true));
-    if (!governs) return [];
-    return actions({ from: entry.key, heading: receivedHeading, text: entry.lockText ?? entry.body, space: received.space, teamName: team.team?.trim() ?? "", team: team.url, head: received.revision }, received.lock ?? received.lockInactive, !!received.lock);
+    if (!governs) return undefined;
+    return read({ from: entry.key, heading: receivedHeading, text: entry.lockText, body: entry.body, space: received.space, teamName: team.team?.trim() ?? "", team: team.url, head: received.revision }, received.lock ?? received.lockInactive, !!received.lock);
   };
   const noticeView: ReactNode = notice ? <div className="rules-share-notice" data-refused={notice.refused || undefined}>
     <p role={notice.refused ? "alert" : "status"}>{notice.text}</p>
@@ -172,7 +184,7 @@ export function useTeamRuleLocks(showStore: boolean, onAct?: () => void) {
       <X size={12} weight="bold" aria-hidden="true" />
     </button>
   </div> : null;
-  const dialog: ReactNode = asking ? <LockRuleDialog heading={asking.heading} text={asking.text} team={asking.teamName} onClose={() => setAsking(null)}
+  const dialog: ReactNode = asking?.text !== undefined ? <LockRuleDialog heading={asking.heading} text={asking.text} body={asking.body} team={asking.teamName} onClose={() => setAsking(null)}
     onLock={async (reason) => {
       setBusy(true);
       try {
@@ -183,7 +195,18 @@ export function useTeamRuleLocks(showStore: boolean, onAct?: () => void) {
         throw error;
       } finally { if (live.current) setBusy(false); }
     }} /> : null;
-  return { actionsFor, noticeIn: (tileKey: string): ReactNode => notice?.from === tileKey ? noticeView : null, dialog, clearNotice: () => post(null) };
+  return { actionsFor, cannotLockLine, noticeIn: (tileKey: string): ReactNode => notice?.from === tileKey ? noticeView : null, dialog, clearNotice: () => post(null) };
+}
+
+/**
+ * All the text a lock covers, the same in the Lock question and in the
+ * locked rule's tab. Where that is more than the tile's own text (a line
+ * starting with one `#`, a comment teammates still receive), it shows as
+ * written, as plain text, so nothing a lock covers is left out or restyled.
+ */
+export function LockCoveredText({ body, covered }: { readonly body: string; readonly covered: string | undefined }) {
+  return covered === undefined || covered === body ? <TileMarkdown text={body} />
+    : <div className="rules-store-body tile-tab-body lock-covered-text" dir="auto">{covered}</div>;
 }
 
 /**
@@ -191,10 +214,12 @@ export function useTeamRuleLocks(showStore: boolean, onAct?: () => void) {
  * one line on what a lock does and the text that is locked. Lock stays off
  * until a reason is chosen.
  */
-export function LockRuleDialog({ heading, text, team, onLock, onClose }: {
+export function LockRuleDialog({ heading, text, body, team, onLock, onClose }: {
   readonly heading: string;
-  /** The rule's own text under that heading: exactly what the lock covers. */
+  /** Everything under that heading as written: exactly what the lock covers. */
   readonly text: string;
+  /** The rule's text as its tile shows it. */
+  readonly body: string;
   /** The team's name; empty when it has none yet. */
   readonly team: string;
   /** Locks it; a refusal rejects and is shown in the dialog. */
@@ -262,7 +287,7 @@ export function LockRuleDialog({ heading, text, team, onLock, onClose }: {
         </p>
         <div className="confirm-dialog-details share-rule-choices">
           <p id={explainId} className="find-skills-muted">{t("rulesSetup.store.teamLock.explain")}</p>
-          <div role="group" aria-label={t("rulesSetup.store.teamLock.textLabel")} className="lock-rule-text"><TileMarkdown text={text} /></div>
+          <div role="group" aria-label={t("rulesSetup.store.teamLock.textLabel")} className="lock-rule-text"><LockCoveredText body={body} covered={text} /></div>
           <fieldset className="share-rule-fieldset" disabled={busy || stale}>
             <legend className="find-skills-muted">{t("rulesSetup.store.teamLock.why")}</legend>
             {(["safety", "permissions"] as const).map((choice) => (
