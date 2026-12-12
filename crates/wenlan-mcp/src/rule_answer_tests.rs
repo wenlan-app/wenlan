@@ -1024,6 +1024,8 @@ async fn ux_mem_9_host_accept_relays_only_the_requested_undo() {
 async fn ux_mem_7_only_the_host_sees_and_decides_the_two_versions() {
     let daemon = MockServer::start().await;
     let reason = "Codex remembers it differently: Run on Friday.";
+    let long_reason = format!("Codex remembers it differently: {}", "x".repeat(200));
+    let refusal = "A tool's rule file needs review first. Review it in Rules, then confirm this preference again.";
     Mock::given(method("POST"))
         .and(path("/api/memory/list"))
         .and(body_partial_json(json!({"held": true})))
@@ -1036,8 +1038,19 @@ async fn ux_mem_7_only_the_host_sees_and_decides_the_two_versions() {
                 "source_id": "mem_neither", "source": "memory", "title": "Schedule",
                 "content": "Run on Tuesday.", "on_hold": reason, "last_modified": 3,
                 "chunk_count": 1, "pinned": false
+            }, {
+                "source_id": "mem_long", "source": "memory", "title": "Schedule",
+                "content": "Run on Wednesday.", "on_hold": long_reason, "last_modified": 3,
+                "chunk_count": 1, "pinned": false
             }]})),
         )
+        .mount(&daemon)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/memory/confirm/mem_long"))
+        .and(body_partial_json(json!({"choice":"keep"})))
+        .respond_with(ResponseTemplate::new(409).set_body_json(json!({"error": refusal})))
+        .expect(1)
         .mount(&daemon)
         .await;
     Mock::given(method("POST"))
@@ -1089,6 +1102,11 @@ async fn ux_mem_7_only_the_host_sees_and_decides_the_two_versions() {
                 let shown = request["params"]["message"].as_str().unwrap();
                 if shown.starts_with("Forgot it. Undo? It comes back on hold.\n") {
                     Some(json!({"action":"accept"}))
+                } else if shown.contains("Run on Wednesday.") {
+                    // A note too long to offer is not a choice on the form.
+                    let form = request["params"]["requestedSchema"].to_string();
+                    assert!(form.contains("keep") && !form.contains("newer"), "{form}");
+                    Some(json!({"action":"accept", "content":{"choice":"keep"}}))
                 } else {
                     assert!(shown.starts_with("Codex remembers it differently."));
                     assert!(shown.contains("Run on Friday."));
@@ -1104,7 +1122,8 @@ async fn ux_mem_7_only_the_host_sees_and_decides_the_two_versions() {
         )
         .await;
     let text = text_of(&reply);
-    assert_eq!(text, "Decided 1. 1 left for later.");
+    // A refused choice shows the daemon's own reason and waits.
+    assert_eq!(text, format!("Decided 1. 2 left for later.\n{refusal}"));
     assert!(!text.contains("Monday") && !text.contains("Friday") && !text.contains("mem_held"));
     daemon.verify().await;
 }

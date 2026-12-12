@@ -1017,10 +1017,6 @@ impl WenlanClient {
     }
 
     pub(crate) async fn decide_forget_memory(&self, id: &str) -> Result<()> {
-        anyhow::ensure!(
-            self.is_local(),
-            "Decide from your own terminal on this computer."
-        );
         let url = self.team_url(&["api", "memory", "delete", id], &[])?;
         let result: wenlan_types::responses::ForgetMemoryResponse = self
             .team_call_as_person(reqwest::Method::DELETE, url, None)

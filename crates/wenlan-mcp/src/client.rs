@@ -134,16 +134,6 @@ const BACKOFF_BASE: Duration = Duration::from_secs(1);
 const STARTUP_RULES_TIMEOUT: Duration = Duration::from_secs(5);
 
 impl WenlanClient {
-    pub(crate) fn is_local_daemon(&self) -> bool {
-        reqwest::Url::parse(&self.base_url)
-            .ok()
-            .and_then(|url| {
-                url.host_str()
-                    .map(|host| matches!(host, "127.0.0.1" | "localhost" | "::1" | "[::1]"))
-            })
-            .unwrap_or(false)
-    }
-
     /// The AI session this clone writes for, if one resolved.
     pub fn session(&self) -> Option<&SessionRef> {
         self.session.as_ref()
@@ -746,6 +736,14 @@ pub(crate) fn parse_api_error_reason(bytes: &[u8]) -> Option<String> {
     if wenlan_types::personal_rules::refusal::is_fixed(&reason)
         || wenlan_types::team::team_choice::is_fixed(&reason)
     {
+        return Some(reason);
+    }
+    // The fixed refusals of deciding a held memory hold no submitted text.
+    if matches!(
+        reason.as_str(),
+        "This memory changed. Ask again to see the current versions."
+            | "A tool's rule file needs review first. Review it in Rules, then confirm this preference again."
+    ) {
         return Some(reason);
     }
     // A "needs review first" refusal keeps only its opening: tool names and

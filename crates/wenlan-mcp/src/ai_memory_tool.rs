@@ -102,7 +102,7 @@ pub(super) fn status_text(status: &AiMemoryImportStatus, can_prompt: bool) -> St
     }
     lines.join("\n")
 }
-pub(super) fn held_schema(tool: Option<&str>, has_newer: bool) -> ElicitationSchema {
+fn held_schema(tool: Option<&str>, has_newer: bool) -> ElicitationSchema {
     use rmcp::model::{EnumSchema, PrimitiveSchemaDefinition};
     let mut values = Vec::new();
     let mut titles = Vec::new();
@@ -129,7 +129,6 @@ fn trusted(server: &WenlanMcpServer) -> bool {
         && !crate::lock_state::is_locked()
         && !crate::serve::is_connector_profile(server.tool_profile)
         && server.agent_identity.team_member().is_none()
-        && server.client.is_local_daemon()
 }
 impl WenlanMcpServer {
     pub(super) async fn ai_memory_impl(
@@ -280,6 +279,7 @@ impl WenlanMcpServer {
         let mut total = list.memories.len();
         let mut decided = 0;
         let mut skipped = false;
+        let mut refused: Vec<String> = Vec::new();
         for mut memory in list.memories {
             // The list contains one representative chunk. A decision must
             // show the whole text that the update would replace.
@@ -385,8 +385,19 @@ impl WenlanMcpServer {
                 .client
                 .post_with_header(&path, &answer, AI_TOOL_MARKER.0, AI_TOOL_MARKER.1)
                 .await;
-            if !matches!(reply, Ok(r) if r.updated) {
-                return Ok(result("A memory changed or could not be saved. Run `wenlan memories decide` to see it again."));
+            match reply {
+                Ok(r) if r.updated => {}
+                // The daemon's own reason is shown, and the memory waits.
+                Err(crate::client::WenlanError::Api {
+                    reason: Some(reason),
+                    ..
+                }) => {
+                    if !refused.contains(&reason) {
+                        refused.push(reason);
+                    }
+                    continue;
+                }
+                _ => return Ok(result("A memory changed or could not be saved. Run `wenlan memories decide` to see it again.")),
             }
             if choice == HeldMemoryChoice::Neither {
                 let answer = super::rule_answer_tool::ask_host(
@@ -422,6 +433,10 @@ impl WenlanMcpServer {
             };
             if skipped {
                 summary.push_str(" Run `wenlan memories decide` to see the rest.");
+            }
+            for reason in refused {
+                summary.push('\n');
+                summary.push_str(&reason);
             }
             summary
         }))

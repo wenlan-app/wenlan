@@ -10226,17 +10226,6 @@ impl ServerHandler for WenlanMcpServer {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn ux_mem_7_form_omits_unavailable_newer_note() {
-        let choices = |newer| {
-            let schema = super::ai_memory_tool::held_schema(Some("Codex"), newer);
-            serde_json::to_value(schema).unwrap()["properties"]["choice"]["oneOf"].clone()
-        };
-        assert_eq!(choices(false).as_array().unwrap().len(), 3);
-        assert_eq!(choices(true)[0]["title"], "Codex's newer note");
-        assert!(!choices(false).to_string().contains("newer"));
-    }
-
-    #[test]
     fn ux_mem_9_status_shows_undecided_and_zero_counts() {
         use wenlan_types::ai_memory_import::{
             AiMemoryImportStatus, AiMemoryImportSummary, AiMemoryToolCount,

@@ -2036,6 +2036,7 @@ pub async fn handle_delete_memory(
         (db, agent)
     }; // guard dropped here — writers may proceed
 
+    refuse_ai_deciding_hold(&db, &headers, &source_id).await?;
     let preference = crate::skill_grow::is_person_preference(&db, &source_id).await;
     // Capture title before the delete so the activity log can name it.
     let title = db
@@ -2054,7 +2055,7 @@ pub async fn handle_delete_memory(
 
     if !query.permanent {
         let outcome = db
-            .forget_memory_by_caller(&source_id, &agent, &detail, is_person)
+            .forget_memory(&source_id, &agent, &detail)
             .await
             .map_err(ServerError::from)?;
         let found = outcome != wenlan_core::db::ForgetOutcome::NotFound;

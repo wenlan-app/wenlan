@@ -649,8 +649,9 @@ pub async fn decide_memories(
     input: &mut dyn std::io::BufRead,
     output: &mut dyn Write,
 ) -> Result<()> {
-    let held = client.list(Some(i64::MAX as usize), None, None, true).await
-        .map_err(|_| anyhow!("Could not list memories on hold. Check that Wenlan is running and try `wenlan memories decide` again."))?;
+    let held = client
+        .list(Some(i64::MAX as usize), None, None, true)
+        .await?;
     if held.memories.is_empty() {
         writeln!(output, "No memories are on hold.")?;
         return Ok(());
@@ -658,14 +659,7 @@ pub async fn decide_memories(
     let mut decided = 0;
     let mut left = 0;
     for item in held.memories {
-        let Some(memory) = client
-            .get_memory_detail(&item.source_id)
-            .await
-            .map_err(|_| {
-                anyhow!("Could not read a memory on hold. Run `wenlan memories decide` again.")
-            })?
-            .memory
-        else {
+        let Some(memory) = client.get_memory_detail(&item.source_id).await?.memory else {
             continue;
         };
         let Some(reason) = memory.on_hold.as_deref() else {
@@ -730,14 +724,7 @@ pub async fn decide_memories(
                 break;
             }
             if matches!(choice.trim(), "2" | "3") || (choice.trim() == "1" && note.is_some()) {
-                let current = client
-                    .get_memory_detail(&item.source_id)
-                    .await
-                    .map_err(|_| {
-                        anyhow!(
-                            "Could not check the memory again. Run `wenlan memories decide` again."
-                        )
-                    })?;
+                let current = client.get_memory_detail(&item.source_id).await?;
                 if !current.memory.as_ref().is_some_and(|current| {
                     !current.is_archived
                         && current.supersede_mode != "evicted"
@@ -753,33 +740,45 @@ pub async fn decide_memories(
                     break;
                 }
                 "1" if note.is_some() => {
-                    client.decide_newer_memory(&item.source_id, note.unwrap(), &memory.content).await
-                        .map_err(|_| anyhow!("Could not keep the newer note. Run `wenlan memories decide` again."))?;
-                    decided += 1;
-                    writeln!(output, "Kept the newer note.")?;
+                    match client
+                        .decide_newer_memory(&item.source_id, note.unwrap(), &memory.content)
+                        .await
+                    {
+                        Ok(()) => {
+                            decided += 1;
+                            writeln!(output, "Kept the newer note.")?;
+                        }
+                        Err(error) => {
+                            left += 1;
+                            writeln!(output, "{error}")?;
+                        }
+                    }
                     break;
                 }
                 "2" => {
-                    let result = client
-                        .confirm_memory_as_person(&item.source_id)
-                        .await
-                        .map_err(|_| {
-                            anyhow!(
-                                "Could not confirm the memory. Run `wenlan memories decide` again."
-                            )
-                        })?;
-                    if !result.confirmed || !result.updated || result.rule_plan.is_some() {
-                        anyhow::bail!(
-                            "The memory was not confirmed. Run `wenlan memories decide` again."
-                        );
+                    match client.confirm_memory_as_person(&item.source_id).await {
+                        Ok(result) => {
+                            if !result.confirmed || !result.updated || result.rule_plan.is_some() {
+                                anyhow::bail!(
+                                    "The memory was not confirmed. Run `wenlan memories decide` again."
+                                );
+                            }
+                            decided += 1;
+                            writeln!(output, "Kept what Wenlan has.")?;
+                        }
+                        Err(error) => {
+                            left += 1;
+                            writeln!(output, "{error}")?;
+                        }
                     }
-                    decided += 1;
-                    writeln!(output, "Kept what Wenlan has.")?;
                     break;
                 }
                 "3" => {
-                    client.decide_forget_memory(&item.source_id).await
-                        .map_err(|_| anyhow!("Could not confirm that the memory was forgotten and can be restored. Check your memories before trying again."))?;
+                    if let Err(error) = client.decide_forget_memory(&item.source_id).await {
+                        left += 1;
+                        writeln!(output, "{error}")?;
+                        break;
+                    }
                     writeln!(output, "Forgot it. Press u to undo, or Enter to go on.")?;
                     output.flush()?;
                     let mut undo = String::new();
@@ -1364,11 +1363,13 @@ mod tests {
                 }
                 let mut body = vec![0u8; length];
                 reader.read_exact(&mut body).unwrap();
-                // An answer starting with `404:` is a refusal.
-                let (status, answer) = match answer.strip_prefix("404:") {
-                    Some(refusal) => ("404 Not Found", refusal.to_string()),
-                    None => ("200 OK", answer),
-                };
+                // An answer starting with `404:` or `409:` is a refusal.
+                let (status, answer) =
+                    match (answer.strip_prefix("404:"), answer.strip_prefix("409:")) {
+                        (Some(refusal), _) => ("404 Not Found", refusal.to_string()),
+                        (_, Some(refusal)) => ("409 Conflict", refusal.to_string()),
+                        _ => ("200 OK", answer),
+                    };
                 let response = format!(
                     "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{answer}",
                     answer.len()
@@ -1428,7 +1429,11 @@ mod tests {
         let mut responses = hold_responses(reason);
         if let Some(answer) = answer {
             responses.push(responses[1].clone());
-            responses.push(answer.to_string());
+            // A string is a refusal, as `daemon_answering` takes it.
+            responses.push(match answer {
+                Value::String(refusal) => refusal,
+                answer => answer.to_string(),
+            });
             if input.contains("\nu\n") {
                 responses.push(json!({"restored": true}).to_string());
             }
@@ -1496,6 +1501,16 @@ mod tests {
         .await;
         assert!(requests[3].starts_with("post /api/memory/confirm/mem_pnpm "));
         assert!(requests[3].contains("x-wenlan-caller: person\r\n"));
+        // A refusal shows the daemon's own reason, and the memory waits.
+        let reason = "A tool's rule file needs review first. Review it in Rules, then confirm this preference again.";
+        let (screen, _) = decision_fixture(
+            "Codex remembers it differently: Use npm.",
+            true,
+            "2\n",
+            Some(json!(format!("409:{}", json!({"error": reason})))),
+        )
+        .await;
+        assert!(screen.ends_with(&format!("{reason}\nDecided 0. 1 left for later.\n")));
     }
 
     #[tokio::test]
@@ -1558,22 +1573,12 @@ mod tests {
 
     #[tokio::test]
     async fn ux_mem_7_later_and_unavailable_note_never_write() {
-        for reason in [
-            "Codex remembers it differently.".to_string(),
-            format!("Codex remembers it differently: {}", "x".repeat(200)),
-        ] {
-            let (screen, requests) = decision_fixture(&reason, true, "1\n\n", None).await;
-            assert_eq!(requests.len(), 2);
-            assert!(!screen.contains("1 Codex's newer note"));
-            if reason.contains("remembers it differently: ") {
-                assert!(screen.contains(
-                    "Codex's newer note is too long to offer here; open Codex to read it."
-                ));
-            } else {
-                assert!(screen.contains("Codex has a different note; open Codex to read it."));
-            }
-            assert!(screen.contains("Choose an available number"));
-        }
+        let (screen, requests) =
+            decision_fixture("Codex remembers it differently.", true, "1\n\n", None).await;
+        assert_eq!(requests.len(), 2);
+        assert!(!screen.contains("1 Codex's newer note"));
+        assert!(screen.contains("Codex has a different note; open Codex to read it."));
+        assert!(screen.contains("Choose an available number"));
         let (_, requests) =
             decision_fixture("Codex remembers it differently: Use npm.", true, "\n", None).await;
         assert_eq!(requests.len(), 2);

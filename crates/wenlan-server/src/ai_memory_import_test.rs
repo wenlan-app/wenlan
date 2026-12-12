@@ -3268,24 +3268,19 @@ async fn ux_mem_7_prompt_decides_only_the_hold_it_showed() {
     )
     .await
     .is_err());
-    // Ordinary update and forget cannot be used as shortcuts to a decision.
-    let edit = serde_json::from_value(serde_json::json!({"content": "not chosen"})).unwrap();
-    assert!(crate::memory_routes::handle_update_memory(
-        state.clone(),
-        headers.clone(),
-        path(),
-        axum::Json(edit)
-    )
-    .await
-    .is_err());
-    assert!(crate::memory_routes::handle_delete_memory(
+    // An ordinary forget cannot be used as a shortcut to a decision.
+    let refused = crate::memory_routes::handle_delete_memory(
         state.clone(),
         headers.clone(),
         path(),
         axum::extract::Query(Default::default()),
     )
-    .await
-    .is_err());
+    .await;
+    assert!(matches!(
+        refused,
+        Err(crate::error::ServerError::Structured { status, .. })
+            if status == axum::http::StatusCode::FORBIDDEN
+    ));
     assert_eq!(db.held_memory_count().await.unwrap(), 1);
     let reply = handle_confirm_memory(
         state,

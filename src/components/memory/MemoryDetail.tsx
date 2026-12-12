@@ -60,7 +60,7 @@ interface MemoryDetailProps {
 
 interface MemoryDetailStatusProps {
   readonly ariaLabel: string;
-  readonly body: React.ReactNode;
+  readonly body: string;
   readonly onBack: () => void;
   readonly title: string;
   readonly backLabel: string;
@@ -452,11 +452,25 @@ export default function MemoryDetail({
   };
 
   if (holdOutcome === "forgotten") {
-    return <MemoryDetailStatus ariaLabel={t("memoryDetail.dossierLabel")} backLabel={t("memoryDetail.backToMemories")}
-      onBack={onBack} title={t("memoryDetail.holdForgot")} body={<>
-        <button type="button" className="page-editor-action" disabled={restoreMutation.isPending} onClick={() => restoreMutation.mutate()}>{t("memoryDetail.holdUndo")}</button>
-        {restoreMutation.isError && <span role="alert">{t("memoryDetail.holdFailed")}</span>}
-      </>} />;
+    // Plain text in the memory's own column, not a titled card.
+    return (
+      <main className="memory-detail-dossier memory-detail-content-first" aria-label={t("memoryDetail.dossierLabel")}>
+        <DetailReadingFrame variant="compact" className="memory-document-frame">
+          <header className="memory-detail-header">
+            <WorkspaceBackButton type="button" onClick={onBack} className="memory-detail-back" aria-label={t("memoryDetail.backToMemories")} title={t("memoryDetail.backToMemories")}>
+              <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M19 12H5M12 19l-7-7 7-7" /></svg>
+            </WorkspaceBackButton>
+          </header>
+          <section className="memory-detail-reading reading-surface" aria-live="polite">
+            <p className="memory-detail-on-hold">{t("memoryDetail.holdForgot")}</p>
+            <div className="memory-detail-hold-actions">
+              <button type="button" className="page-editor-action" disabled={restoreMutation.isPending} onClick={() => restoreMutation.mutate()}>{t("memoryDetail.holdUndo")}</button>
+            </div>
+            {restoreMutation.isError && <p role="alert">{t("memoryDetail.holdFailed")}</p>}
+          </section>
+        </DetailReadingFrame>
+      </main>
+    );
   }
 
   if (!memory || (fetchedMemory === null && !contentBusy)) {

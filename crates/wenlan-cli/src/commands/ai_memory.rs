@@ -347,15 +347,10 @@ fn not_on_text(status: &AiMemoryImportStatus) -> String {
     }
 }
 
-/// Memories on hold that `wenlan status` counts at most; past it, it says
-/// "more than" (the same list `wenlan memories --held` reads).
-const HELD_COUNTED: usize = 100;
-
 /// The one line `wenlan status` gives what your AI tools remember: on with
 /// what came in and what is on hold, off (the person turned it off), or
 /// waiting for background AI.
-/// `held` is how many memories are on hold, when the daemon said.
-pub fn status_line(status: &AiMemoryImportStatus, held: Option<usize>) -> String {
+pub fn status_line(status: &AiMemoryImportStatus) -> String {
     let Some(import) = &status.import else {
         // Off is the person's own decision; otherwise it is on by itself,
         // and waits for something to read or for an AI to read it.
@@ -384,16 +379,12 @@ pub fn status_line(status: &AiMemoryImportStatus, held: Option<usize>) -> String
         .map(|b| b.memories)
         .sum();
     let mut line = format!("What your AI tools remember: {state} · {brought_in} brought in");
-    match held {
-        Some(0) | None => {}
-        Some(n) if n > HELD_COUNTED => line.push_str(&format!(
-            " · more than {HELD_COUNTED} on hold (`{}`)",
+    if status.held > 0 {
+        line.push_str(&format!(
+            " · {} on hold (`{}`)",
+            status.held,
             wenlan_types::memory::HELD_DECIDE_COMMAND
-        )),
-        Some(n) => line.push_str(&format!(
-            " · {n} on hold (`{}`)",
-            wenlan_types::memory::HELD_DECIDE_COMMAND
-        )),
+        ));
     }
     line
 }
@@ -405,16 +396,7 @@ pub async fn print_status_line(client: &WenlanClient) {
     let Ok(status) = client.ai_memory_status().await else {
         return;
     };
-    let held = if status.import.is_some() {
-        client
-            .list(Some(HELD_COUNTED + 1), None, None, true)
-            .await
-            .ok()
-            .map(|list| list.memories.len())
-    } else {
-        None
-    };
-    println!("{}", status_line(&status, held));
+    println!("{}", status_line(&status));
     if let Some(notice) = told_here(client, &status).await {
         println!("{}", notice_text(&notice));
     }
@@ -667,26 +649,23 @@ mod tests {
         };
         // Nobody decided and all is there to read: on by itself, not read yet.
         assert_eq!(
-            status_line(&status, None),
+            status_line(&status),
             "What your AI tools remember: on · not read yet"
         );
         // No background AI: waiting, and nothing else is said.
         status.ready = false;
         assert_eq!(
-            status_line(&status, None),
+            status_line(&status),
             "What your AI tools remember: waiting for background AI"
         );
         status.ready = true;
         // Off is only ever the person's own decision.
         status.off = true;
-        assert_eq!(
-            status_line(&status, None),
-            "What your AI tools remember: off"
-        );
+        assert_eq!(status_line(&status), "What your AI tools remember: off");
         status.off = false;
         status.found.clear();
         assert_eq!(
-            status_line(&status, None),
+            status_line(&status),
             "What your AI tools remember: on · nothing to read yet"
         );
         status.import = Some(AiMemoryImportSummary {
@@ -698,21 +677,19 @@ mod tests {
             stopped: vec!["gone".into()],
             ..Default::default()
         });
+        status.held = 1;
         assert_eq!(
-            status_line(&status, Some(1)),
+            status_line(&status),
             "What your AI tools remember: on · 14 brought in · 1 on hold (`wenlan memories decide`)"
         );
+        status.held = 0;
         assert_eq!(
-            status_line(&status, Some(0)),
+            status_line(&status),
             "What your AI tools remember: on · 14 brought in"
-        );
-        assert_eq!(
-            status_line(&status, Some(101)),
-            "What your AI tools remember: on · 14 brought in · more than 100 on hold (`wenlan memories decide`)"
         );
         status.ready = false;
         assert_eq!(
-            status_line(&status, None),
+            status_line(&status),
             "What your AI tools remember: on · waiting for background AI · 14 brought in"
         );
     }
