@@ -2723,7 +2723,8 @@ mod tests {
         ] {
             assert!(text.contains(line), "{text}");
         }
-        let time = 1_765_281_600; // 2025-12-09 12:00 UTC
+        // Today, so the day is shown without its year.
+        let time = chrono::Local::now().timestamp();
         let day = chrono::DateTime::from_timestamp(time, 0)
             .unwrap()
             .with_timezone(&chrono::Local)
@@ -2752,6 +2753,23 @@ mod tests {
         assert_eq!(
             said(&origin(None, Some("Claude Code hand edit"), None)),
             None
+        );
+        let shown = super::super::rulesync::personal_rule_show(
+            &wenlan_types::personal_rules::PersonalRuleShow {
+                layer: PersonalRuleLayer::Shared,
+                text: "- One.\n- Two.\n".into(),
+                origins: vec![
+                    Some(origin(Some("person"), Some("claude-code"), Some("person"))),
+                    None,
+                ],
+                affected_tools: vec![],
+                version: String::new(),
+                last_suggestion: None,
+            },
+        );
+        assert!(
+            shown.contains(&format!("\nAdded by Claude Code · you said yes · {day}\n")),
+            "{shown}"
         );
     }
 

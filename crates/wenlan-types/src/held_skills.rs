@@ -102,9 +102,9 @@ pub struct HeldSkillSummary {
     /// read or shared with a team.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub withheld: bool,
-    /// The tools (Wenlan's tool ids) the person removed this shared skill's
-    /// copy from by hand, which Wenlan now leaves it out of. Use in all
-    /// tools (`wenlan skills share`) puts it back there.
+    /// Every enabled tool (Wenlan's tool ids) that lacks this skill, when
+    /// the person removed it from some tool by hand or left it out there.
+    /// Use in all tools (`wenlan skills share`) puts it in all of them.
     #[serde(rename = "leftOut", default, skip_serializing_if = "Vec::is_empty")]
     pub left_out: Vec<String>,
     /// Who put it in the person's set; absent when that is not known.

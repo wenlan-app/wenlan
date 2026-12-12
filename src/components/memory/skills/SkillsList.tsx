@@ -444,7 +444,6 @@ function LocalSkillItem({ skill, onOpen, canUse, onUsed, waiting }: { readonly s
   );
 }
 
-/** Where a held skill came from, in a few plain words. */
 /** Who put a skill in the person's set, in one line; nothing when unknown. */
 export function skillSetByText(t: TFunction, skill: HeldSkill): string | undefined {
   const by = skill.setBy;
@@ -454,6 +453,7 @@ export function skillSetByText(t: TFunction, skill: HeldSkill): string | undefin
   return t(by.kind === "saved" ? "rulesSetup.skillList.setBy.saved" : "rulesSetup.skillList.setBy.wenlan");
 }
 
+/** Where a held skill came from, in a few plain words. */
 export function skillOrigin(t: TFunction, skill: HeldSkill, installed: InstalledSkill | undefined): string {
   if (skill.store === "personal") return t("rulesSetup.skillList.fromTools");
   if (skill.store === "saved") return t("rulesSetup.skillList.fromSaved");

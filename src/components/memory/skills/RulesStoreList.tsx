@@ -521,12 +521,20 @@ export function storeRuleEntries(data: PersonalRulesOverview, t: TFunction, lang
   const entries: RuleTile[] = [];
   const shared = ruleGroups(data.shared);
   const sharedKeys = sharedRuleKeys(shared);
+  // The daemon sends each group's origin in document order: the Nth group
+  // with a heading pairs with the Nth origin with that heading.
+  const seen = new Map<string | null, number>();
   for (const [index, group] of shared.entries()) {
     const places = teamSharedPlaces(team, group);
     const sharedIn = places.size > 0 ? places : undefined;
     // Shared with the team is an exception worth marking; shared everywhere is not.
-    const origin = data.shared_origins?.filter((item) => item.heading === group.heading)
-      .reduce<PersonalRuleOrigin | undefined>((best, item) => !best || (item.origin.time ?? -1) >= (best.time ?? -1) ? item.origin : best, undefined);
+    const nth = seen.get(group.heading) ?? 0;
+    seen.set(group.heading, nth + 1);
+    // The daemon leaves out a group with no known line, so a repeated heading
+    // pairs only when every group with it has an origin; otherwise say nothing.
+    const sameHeading = data.shared_origins?.filter((item) => item.heading === group.heading) ?? [];
+    const groupsWithHeading = shared.filter((other) => other.heading === group.heading).length;
+    const origin = sameHeading.length === groupsWithHeading ? sameHeading[nth]?.origin : undefined;
     entries.push({ key: sharedKeys[index], origin, title: group.heading ?? t("rulesSetup.store.general"), body: group.body, where: null,
       tag: sharedIn ? t("rulesSetup.store.teamShare.sharedShort") : null, tools: null, rules: group.rules || 1,
       shareHeading: team && group.heading ? group.heading : undefined, sharedIn });
@@ -546,8 +554,9 @@ export function storeRuleEntries(data: PersonalRulesOverview, t: TFunction, lang
 }
 
 /** Who set a rule, in one line: "Set by you · Dec 9", "Added by Claude Code ·
- *  you said yes · Dec 9", "Added by Wenlan from your pages · Dec 9".
- *  Nothing when that is not known (UX-SKILL-28: never a guess). */
+ *  you said yes · Dec 9", "Added by Wenlan from your pages · Dec 9"; a day in
+ *  another year says the year. Nothing when that is not known (UX-SKILL-28:
+ *  never a guess). */
 export function ruleSetByText(t: TFunction, language: string | undefined, origin: PersonalRuleOrigin | undefined): string | undefined {
   if (!origin) return undefined;
   const proposer = origin.proposer && !origin.proposer.endsWith(" hand edit") && origin.proposer !== "Wenlan pages" ? origin.proposer : null;
@@ -556,7 +565,9 @@ export function ruleSetByText(t: TFunction, language: string | undefined, origin
     : origin.author === "person" ? t("rulesSetup.store.setBy.you") : undefined;
   if (!who) return undefined;
   if (origin.time === null) return who;
-  return `${who} · ${new Intl.DateTimeFormat(language, { month: "short", day: "numeric" }).format(new Date(origin.time * 1000))}`;
+  const day = new Date(origin.time * 1000);
+  const year = day.getFullYear() === new Date().getFullYear() ? undefined : "numeric";
+  return `${who} · ${new Intl.DateTimeFormat(language, { month: "short", day: "numeric", year }).format(day)}`;
 }
 
 /** An AI tool's own name for itself ("claude-code", "Claude Code") as people know it. */
@@ -569,9 +580,10 @@ function proposerName(name: string): string {
 }
 
 /** The layer a tile of the person's own rules is in, in words, for its tab:
- *  "Your rules · every tool", "Your rules · only in Codex". */
+ *  "Your rules · every tool", "Your rules · only in Codex", "Roadmap rules". */
 export function ruleLayerText(t: TFunction, language: string | undefined, entry: RuleTile): string | undefined {
-  if (isTeamTile(entry) || entry.page) return undefined;
+  if (isTeamTile(entry)) return undefined;
+  if (entry.page) return typeof entry.where === "string" ? t("rulesSetup.store.layerSpace", { space: entry.where }) : undefined;
   if (entry.where === null) return t("rulesSetup.store.layerEvery");
   return entry.tools?.length ? t("rulesSetup.store.layerOnly", { tools: toolList(language, entry.tools) }) : undefined;
 }

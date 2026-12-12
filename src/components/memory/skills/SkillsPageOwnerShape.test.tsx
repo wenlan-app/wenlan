@@ -1111,8 +1111,8 @@ describe("UX-SKILL-42: Rules waits on a skill answer", () => {
 });
 
 describe("Each item shows its layer and who set it", () => {
-  // Dec 9 at noon where the test runs, so every time zone reads "Dec 9".
-  const DEC_9 = new Date(2026, 11, 9, 12).getTime() / 1000;
+  // Dec 9 this year at noon where the test runs, so every time zone reads "Dec 9".
+  const DEC_9 = new Date(new Date().getFullYear(), 11, 9, 12).getTime() / 1000;
   const person = { author: "person", proposer: null, confirmer: "person", time: DEC_9 };
   const byClaude = { author: "person", proposer: "claude-code", confirmer: "person", time: DEC_9 };
   function withSetBy(): Fixture {

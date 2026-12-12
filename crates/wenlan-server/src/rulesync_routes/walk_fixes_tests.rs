@@ -511,6 +511,29 @@ fn ux_skill_46_the_reason_names_every_tool_that_lacks_the_skill() {
         row.left_out,
         ["claudecode", "codexcli", "geminicli", "copilotcli"]
     );
+    // With Codex and Claude Code turned off, the tools it was removed from
+    // or left out of are not named, and no empty "Not in ." is said.
+    let mut manifest = f.setup.load().unwrap().unwrap();
+    for off in ["codexcli", "claudecode"] {
+        manifest.master.unenrolled_overlays.insert(off.into());
+        manifest.master.kept_own_rule_files.remove(off);
+        for skill in &mut manifest.master.skills {
+            skill.targets.remove(off);
+        }
+    }
+    let mut rows = [wenlan_types::held_skills::HeldSkillSummary {
+        reason: None,
+        left_out: Vec::new(),
+        ..row
+    }];
+    super::held_skills::stated_reasons(&f.setup.home, &f.setup.data, &manifest, &mut rows);
+    assert!(
+        !rows[0]
+            .reason
+            .as_deref()
+            .is_some_and(|reason| reason.starts_with("Not in .")),
+        "{rows:?}"
+    );
 }
 
 /// A sync left the same thing undelivered again: the log says it once.

@@ -549,6 +549,30 @@ fn held_skills_say_who_set_each_one() {
             ),
         ])
     );
+    // Found in Claude Code only, but the person removed it from Codex or
+    // left it out there: it may have been added in Codex, so nothing is said.
+    let f = crate::rulesync_routes::tests::Fixture::new();
+    std::fs::create_dir_all(f.setup.home.join(".claude/skills/ship")).unwrap();
+    f.write(".claude/skills/ship/SKILL.md", &skill_md("ship", "Ship"));
+    f.adopt_from_plan();
+    let registry = tempfile::tempdir().unwrap();
+    let ship = || {
+        let (held, _, _) = gather_in(&f.setup, registry.path(), false, false).unwrap();
+        held.into_iter()
+            .find(|skill| skill.summary.name == "ship")
+            .and_then(|skill| skill.summary.set_by)
+    };
+    let before = ship();
+    crate::rulesync_registry::ignore_for_test(&f.setup, Path::new(".agents/skills/ship")).unwrap();
+    assert_eq!(
+        (before, ship()),
+        (
+            Some(SkillSetBy::PersonInTool {
+                tool: "claudecode".into()
+            }),
+            None
+        )
+    );
 }
 
 #[test]

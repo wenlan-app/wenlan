@@ -28,6 +28,9 @@ pub fn tool_name_key(name: &str) -> String {
         .collect()
 }
 
+/// The proposer Wenlan records on a rule it moved in from the person's pages.
+pub const PAGES_PROPOSER: &str = "Wenlan pages";
+
 /// A line's origin, when the evidence for that line is still available.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PersonalRuleOrigin {

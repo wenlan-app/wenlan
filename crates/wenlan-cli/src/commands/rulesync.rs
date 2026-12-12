@@ -219,7 +219,8 @@ async fn run_read_when_needed(
 
 /// Who set a rule, in the words every surface uses: "Set by you · Dec 9",
 /// "Added by Claude Code · you said yes · Dec 9", "Added by Wenlan from your
-/// pages · Dec 9". None when that is not known.
+/// pages · Dec 9"; a day in another year says the year ("Dec 9, 2025"). None
+/// when that is not known.
 pub(crate) fn rule_set_by(
     origin: &wenlan_types::personal_rules::PersonalRuleOrigin,
 ) -> Option<String> {
@@ -227,7 +228,9 @@ pub(crate) fn rule_set_by(
     let tool = origin
         .proposer
         .as_deref()
-        .filter(|name| !name.ends_with(" hand edit") && *name != "Wenlan pages")
+        .filter(|name| {
+            !name.ends_with(" hand edit") && *name != wenlan_types::personal_rules::PAGES_PROPOSER
+        })
         .map(|name| {
             let key = tool_name_key(name);
             wenlan_core::rulesync_personal::PERSONAL_TARGETS
@@ -255,9 +258,14 @@ pub(crate) fn rule_set_by(
         .time
         .and_then(|time| chrono::DateTime::from_timestamp(time, 0))
         .map(|time| {
-            time.with_timezone(&chrono::Local)
-                .format(" · %b %-d")
-                .to_string()
+            use chrono::Datelike;
+            let time = time.with_timezone(&chrono::Local);
+            let format = if time.year() == chrono::Local::now().year() {
+                " · %b %-d"
+            } else {
+                " · %b %-d, %Y"
+            };
+            time.format(format).to_string()
         })
         .unwrap_or_default();
     Some(format!("{who}{day}"))
@@ -690,8 +698,19 @@ fn personal_layer_label(layer: &wenlan_types::personal_rules::PersonalRuleLayer)
     }
 }
 
-fn personal_rule_show(shown: &wenlan_types::personal_rules::PersonalRuleShow) -> String {
+pub(crate) fn personal_rule_show(shown: &wenlan_types::personal_rules::PersonalRuleShow) -> String {
     let mut output = format!("Layer: {}\n", personal_layer_label(&shown.layer));
+    // Who set it, as the Rules page says it: its newest known line.
+    let newest = shown.origins.iter().flatten().fold(
+        None,
+        |best: Option<&wenlan_types::personal_rules::PersonalRuleOrigin>, origin| match best {
+            Some(old) if old.time > origin.time => Some(old),
+            _ => Some(origin),
+        },
+    );
+    if let Some(line) = newest.and_then(rule_set_by) {
+        output.push_str(&format!("{line}\n"));
+    }
     if shown.text.is_empty() {
         output.push_str("(no rules in this layer)\n");
     } else {

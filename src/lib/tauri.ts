@@ -1600,8 +1600,9 @@ export interface HeldSkill {
   /** The source tool for an explicit Keep-only choice. */
   onlyToolId?: string;
   onlyTool?: string;
-  /** The tools (Wenlan's tool ids) the person removed this skill's copy from
-   *  by hand, which Wenlan leaves it out of; Use in all tools puts it back. */
+  /** Every enabled tool (Wenlan's tool ids) that lacks this skill, when the
+   *  person removed it from some tool by hand or left it out there; Use in
+   *  all tools puts it in all of them. */
   leftOut?: string[];
   /** Who put it in the person's set; absent when that is not known. */
   setBy?: { kind: "person_in_tool"; tool: string } | { kind: "saved" } | { kind: "installed"; source: string } | { kind: "wenlan" };
