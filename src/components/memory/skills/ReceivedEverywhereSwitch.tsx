@@ -8,7 +8,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { daemonErrorMessage, syncRulesSetup, teamRulesEverywhere, type TeamRulesReceived, type TeamRulesReceivedTeam } from "../../../lib/tauri";
 import { CommandText } from "../../../web/CommandText";
-import { receivedNameClashes, TEAM_RULES_RECEIVED_QUERY_KEY } from "./RulesStoreList";
+import { lockedEverywhereCount, receivedNameClashes, sentenceGap, TEAM_RULES_RECEIVED_QUERY_KEY } from "./RulesStoreList";
 import { refreshRulesSetup } from "./useRulesSetup";
 
 type After = { kind: "changed"; on: boolean; syncOff: boolean } | { kind: "refused"; message: string; on: boolean };
@@ -26,13 +26,17 @@ function everywhereCommand(team: TeamRulesReceivedTeam, received: TeamRulesRecei
 }
 
 export function ReceivedEverywhereSwitch({ team, received }: { readonly team: TeamRulesReceivedTeam; readonly received: TeamRulesReceived | undefined }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const client = useQueryClient();
   const [busy, setBusy] = useState(false);
   const [after, setAfter] = useState<After | null>(null);
   const [synced, setSynced] = useState<"done" | "blocked" | "failed" | null>(null);
   const name = team.team?.trim() || t("rulesSetup.store.teamReceived.theTeam");
   const on = !team.everywhere_off;
+  // The rules the team locked stay on whatever this switch says (UX-RULE-SHARE-9).
+  // With tool sync off nothing is in the tools' files: the page says so,
+  // and the switch makes no claim about them.
+  const locked = received?.tool_sync_off ? 0 : lockedEverywhereCount(team);
   const change = async (next: boolean) => {
     setBusy(true);
     setAfter(null);
@@ -65,13 +69,13 @@ export function ReceivedEverywhereSwitch({ team, received }: { readonly team: Te
       <input type="checkbox" checked={on} disabled={busy} onChange={(event) => void change(event.target.checked)} />
       <span>{t("rulesSetup.store.teamReceived.use")}</span>
     </label>
-    <p className="rules-received-hint">{t("rulesSetup.store.teamReceived.useHint", { team: name })}</p>
+    <p className="rules-received-hint">{t("rulesSetup.store.teamReceived.useHint", { team: name })}{locked > 0 && `${sentenceGap(i18n.resolvedLanguage)}${t("rulesSetup.store.teamReceived.useHintLocked", { team: name, count: locked })}`}</p>
     {after?.kind === "changed" && <div className="rules-share-notice">
       {/* Only the change: the tab's own line already says tool sync is off. */}
       <p role="status">{after.syncOff ? t(after.on ? "rulesSetup.store.teamReceived.onSyncOff" : "rulesSetup.store.teamReceived.offSyncOff")
         : synced === "done" ? t("rulesSetup.syncDone")
         : synced === "blocked" ? t("rulesSetup.setupRemaining")
-        : t(after.on ? "rulesSetup.store.teamReceived.onNext" : "rulesSetup.store.teamReceived.offNext", { team: name })}</p>
+        : t(after.on ? "rulesSetup.store.teamReceived.onNext" : locked > 0 ? "rulesSetup.store.teamReceived.offNextLocked" : "rulesSetup.store.teamReceived.offNext", { team: name, count: locked })}</p>
       {!after.syncOff && synced !== "done" && synced !== "blocked" && <button type="button" className="find-skills-link-button" disabled={busy} onClick={() => void syncNow()}>{t("rulesSetup.sync")}</button>}
       {synced === "failed" && <div className="find-skills-note" role="alert">
         <p>{t("rulesSetup.changeFailed")}</p>

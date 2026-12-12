@@ -98,8 +98,9 @@ mod team_skill_offer;
 pub use received_rules::keep_received_for_test;
 pub(crate) use received_rules::project_layers as received_project_layers;
 pub use received_rules::{
-    everywhere_layers, everywhere_on, everywhere_skills, project_skills, received_rules_at,
-    set_everywhere, EverywhereSwitch, ReceivedSkill, EVERYWHERE_OFF,
+    everywhere_layers, everywhere_on, everywhere_skills, locked_everywhere_count,
+    locked_everywhere_layers, project_skills, received_rules_at, set_everywhere, EverywhereSwitch,
+    ReceivedSkill, EVERYWHERE_OFF,
 };
 pub use team_offer::{
     decide_governed, decides_elsewhere, governed_proposals, lock_elsewhere, lock_place,

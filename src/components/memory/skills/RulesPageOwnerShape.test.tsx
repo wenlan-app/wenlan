@@ -1951,6 +1951,44 @@ describe("UX-RULE-SHARE-3: on a teammate's computer the team rules it received s
     expect(await within(tab).findByText("Tools checked for changes.")).toBeInTheDocument();
   });
 
+  it("UX-RULE-SHARE-9: a locked rule's tile says locked and why in place of Off, its tab names who locked it, and the switch says locked rules stay on", async () => {
+    let received = teammateReceivedRules({ locked: true });
+    const answer = switching(() => received, (next) => { received = next; });
+    mountTabs(teammate(() => received, (command, args) => {
+      const answered = answer(command, args) as Record<string, unknown> | undefined;
+      return answered && { ...answered, locked_stay: 1 };
+    }));
+    const section = await rulesTileSection();
+    const locked = await within(section).findByRole("button", { name: /^Never push to main/ });
+    expect(tagsOf(locked)).toEqual(["Team: Fixture team · Everywhere", "Locked · safety"]);
+    // The team's other rule is still off here.
+    expect(tagsOf(within(section).getByRole("button", { name: /^Writing/ }))).toEqual(["Team: Fixture team · Everywhere", "Off on this computer"]);
+    // One tag at most: with no copy of its repository here, that is said, and the tab says locked.
+    expect(tagsOf(within(section).getByRole("button", { name: /^Release keys/ }))).toEqual(["Team: Acme · Roadmap only", "No copy of this repository here"]);
+    const tab = await openTile(section, /^Never push to main/);
+    expect(linesIn(tab)).toEqual(["Amy locked this rule for Fixture team on Dec 11, 2026, for safety. It stays in your AI tools even when Fixture team’s rules are off here, and wins over your own rules. To change it, offer a change."]);
+    // No control removes it: only the team's switch, which says it stays.
+    expect(within(tab).queryByRole("button", { name: /Remove|Hide|Delete|Stop sharing/ })).toBeNull();
+    expect(within(tab).getByText(/This turns all of Fixture team’s rules and skills for every project on or off on this computer\. Its 1 locked rule stays on either way\./)).toBeInTheDocument();
+    await userEvent.click(within(tab).getByRole("checkbox", { name: "Use these on this computer" }));
+    await userEvent.click(within(tab).getByRole("checkbox", { name: "Use these on this computer" }));
+    expect(await within(tab).findByText("Turned off. The next sync takes Fixture team’s other Everywhere rules and skills out of your AI tools here. Its 1 locked rule stays on.")).toHaveAttribute("role", "status");
+    // Switched on, the locked tile still says locked, never Off.
+    expect(tagsOf(tab)).toContain("Locked · safety");
+    document.body.innerHTML = "";
+    mountTabs(teammate(teammateReceivedRules({ locked: true })));
+    const project = await openTile(await rulesTileSection(), /^Release keys/);
+    expect(linesIn(project)).toEqual(["Acme locked this rule on Dec 10, 2026, for permissions. It wins over your own rules in this project. To change it, offer a change."]);
+    expect(within(project).queryAllByRole("button")).toHaveLength(0);
+    // With tool sync off nothing is in the tools' files: the tab and the
+    // switch say so instead of claiming the rule is there.
+    document.body.innerHTML = "";
+    mountTabs(teammate({ ...teammateReceivedRules({ locked: true }), tool_sync_off: true }));
+    const syncOff = await openTile(await rulesTileSection(), /^Never push to main/);
+    expect(linesIn(syncOff)).toContain("Amy locked this rule for Fixture team on Dec 11, 2026, for safety. Once tool sync is on, it stays in your AI tools even when Fixture team’s rules are off here, and wins over your own rules. To change it, offer a change.");
+    expect(within(syncOff).queryByText(/locked rule stays on either way/)).toBeNull();
+  });
+
   it("UX-RULE-SHARE-3: a refused switch shows the daemon's reason and the terminal command", async () => {
     mountTabs(teammate(teammateReceivedRules(), (command) => {
       if (command === "team_rules_everywhere") throw new Error(`HTTP PUT /api/team/rules/everywhere returned 422: ${JSON.stringify({ error: "only the person using the daemon on this computer can switch a team's Everywhere rules" })}`);

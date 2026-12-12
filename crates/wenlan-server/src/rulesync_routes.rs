@@ -19777,6 +19777,7 @@ mod tests {
             layer_name: layer.name,
             revision: layer.revision,
             markdown: markdown.into(),
+            shown: None,
             files: vec![file.into()],
             first_seen: String::new(),
         };
@@ -20285,6 +20286,7 @@ mod tests {
             revision: "b".repeat(64),
             synced_at: String::new(),
             approved_at: None,
+            locked: Vec::new(),
             project: None,
             skills: Vec::new(),
             proposal_decisions: BTreeMap::new(),
