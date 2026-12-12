@@ -350,13 +350,9 @@ pub(super) fn auto_share_unreasoned_skills(
         // elsewhere: which copy goes everywhere is the person's choice, so it
         // is not shared by itself, and the tile says why instead of waiting
         // for a sync.
-        let refusal = if manifest
-            .master
-            .skills
-            .iter()
-            .filter(|entry| entry.name == name && !entry.locations.is_empty())
-            .any(is_old_wenlan_copy)
-        {
+        // Only an old Wenlan copy picked because no copy of the person's
+        // shares the name; a person's copy goes out and the old one stays.
+        let refusal = if is_old_wenlan_copy(skill) {
             auto_share_refusal_reason("wenlan managed bundle")
                 .expect("bundle refusal has a stable reason")
         } else if different_copies {
