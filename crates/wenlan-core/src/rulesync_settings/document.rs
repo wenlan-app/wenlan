@@ -88,13 +88,7 @@ pub(super) fn edit(format: Format, bytes: &[u8], path: &[Part<'_>], value: Value
                 bail!("invalid command rule location");
             };
             let rules = command_rules(bytes)?;
-            let map = value.as_object().context("invalid command rule")?;
-            let fields = map
-                .iter()
-                .map(|(name, value)| format!("{name} = {value}"))
-                .collect::<Vec<_>>()
-                .join(", ");
-            let line = format!("prefix_rule({fields})");
+            let line = command_rule_text(&value)?;
             let mut next = bytes.to_vec();
             if let Some((span, _)) = rules.get(*index) {
                 next.splice(span.clone(), line.bytes());
@@ -629,7 +623,18 @@ impl Scanner<'_> {
 
 type CommandRule = (Range<usize>, Value);
 
-fn command_rules(bytes: &[u8]) -> Result<Vec<CommandRule>> {
+pub(super) fn command_rule_text(value: &Value) -> Result<String> {
+    let fields = value
+        .as_object()
+        .context("invalid command rule")?
+        .iter()
+        .map(|(name, value)| format!("{name} = {value}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    Ok(format!("prefix_rule({fields})"))
+}
+
+pub(super) fn command_rules(bytes: &[u8]) -> Result<Vec<CommandRule>> {
     static CALL: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(
         r##"(?m)^\s*(prefix_rule\s*\(\s*((?:[^()"#]+|"(?:[^"\\]|\\.)*")*)\))[^\S\r\n]*(?:#[^\r\n]*)?$"##,

@@ -206,7 +206,8 @@ static DEFAULTS: LazyLock<Vec<Location>> = LazyLock::new(|| {
             Section(Permission, &["autoRun", "allow_instructions"], Items),
             Section(Permission, &["autoRun", "block_instructions"], Items),
         ]),
-        json_file("opencode", ".config/opencode/opencode.jsonc", &[]),
+        versioned("opencode", ".config/opencode/opencode.jsonc", OPENCODE_V1,
+            "{\"$schema\":\"https://opencode.ai/config.json\"}\n"),
         json_file("opencode", ".config/opencode/opencode.json", &[]),
         versioned("musecode", ".config/muse/settings.json", &[Section(Mcp, &["mcp_servers"], Named)],
             "{\"schema_version\":1}\n"),
@@ -433,10 +434,12 @@ impl Entry {
     }
 
     pub fn preview(&self) -> Result<String> {
+        let mut shown = self.value.clone();
+        mask_keys(&mut shown);
         let mut preview = format!(
             "{} = {}",
             self.label(),
-            printable(&serde_json::to_string(&self.value)?)
+            printable(&serde_json::to_string(&shown)?)
         );
         if !self.order.is_empty() {
             preview.push_str(" (key order ");
@@ -557,11 +560,13 @@ impl Location {
         );
         let bytes = bytes.unwrap_or(self.initial.as_bytes());
         let raw = document::read(self.format, bytes)?;
-        let sections = if self.tool == "opencode" {
-            opencode_sections(&raw)?
-        } else {
-            self.sections
-        };
+        // Both generations read V1. Use it only for our exact JSONC starter.
+        let sections =
+            if self.tool == "opencode" && (self.sections.is_empty() || !self.is_initial(bytes)) {
+                opencode_sections(&raw)?
+            } else {
+                self.sections
+            };
         let mut doc = Document {
             raw,
             sections,
@@ -2418,16 +2423,159 @@ pub fn wenlan_own_mcp(tool: &str, value: &Value) -> bool {
 /// credential-named field instead of referring to an environment variable.
 fn literal_key(tool: &str, value: &Value) -> bool {
     value.as_object().is_some_and(|fields| {
-        fields.iter().any(|(name, value)| {
-            let normalized = name.to_ascii_lowercase().replace(['-', '_'], "");
-            match normalized.as_str() {
-                "env" | "environment" | "headers" | "httpheaders" | "envhttpheaders"
-                | "envvars" | "bearertokenenvvar" => !safe_field(tool, name, value),
-                "oauth" => !public_oauth(value),
-                _ => credential_key(name),
-            }
-        })
+        fields
+            .iter()
+            .any(|(name, value)| literal_field(tool, name, value))
     })
+}
+
+fn literal_field(tool: &str, name: &str, value: &Value) -> bool {
+    match name.to_ascii_lowercase().replace(['-', '_'], "").as_str() {
+        "env" | "environment" | "headers" | "httpheaders" | "envhttpheaders" | "envvars"
+        | "bearertokenenvvar" => !safe_field(tool, name, value),
+        "oauth" => !public_oauth(value),
+        _ => credential_key(name),
+    }
+}
+
+/// Whole-file settings receipts also cover comments and unowned sections.
+pub fn contains_key(path: &Path, bytes: &[u8]) -> bool {
+    if crate::rulesync_personal::credentials::contains_credential_bytes(bytes)
+        || secret_looking(&String::from_utf8_lossy(bytes))
+    {
+        return true;
+    }
+    let format = match path.extension().and_then(|ext| ext.to_str()) {
+        Some("json" | "jsonc") => Format::Json,
+        Some("toml") => Format::Toml,
+        Some("rules") => Format::CommandRules,
+        _ => return false,
+    };
+    match document::read(format, bytes) {
+        Ok(mut doc) => mask_keys(&mut doc),
+        Err(_) => true,
+    }
+}
+
+/// Only call on a display copy. Keep the native entry for delivery and Undo.
+pub(super) fn mask_keys(value: &mut Value) -> bool {
+    fn visit(value: &mut Value, sensitive: bool, servers: bool, program: Option<&str>) -> bool {
+        let mut masked = false;
+        match value {
+            Value::Object(fields) => {
+                let command = fields
+                    .get("command")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned);
+                for (name, child) in fields {
+                    // Codex's native reference fields carry bare variable names.
+                    if matches!(
+                        name.as_str(),
+                        "env_http_headers" | "bearer_token_env_var" | "env_vars"
+                    ) && safe_field("codexcli", name, child)
+                    {
+                        continue;
+                    }
+                    // A server name labels its entry. Check the fields inside it.
+                    let server = servers && child.is_object();
+                    let key =
+                        !server && literal_field("", name, child) && !safe_field("", name, child);
+                    let program = match name.as_str() {
+                        "args" | "arguments" | "commandArgs" => command.as_deref(),
+                        _ => None,
+                    };
+                    let server_map = matches!(name.as_str(), "mcpServers" | "mcp_servers" | "mcp")
+                        || (servers && name == "servers");
+                    masked |= visit(child, sensitive || key, server_map, program);
+                }
+            }
+            Value::Array(items) => {
+                let mut programs = Vec::new();
+                if let Some(name) = program {
+                    programs.push(name.rsplit(['/', '\\']).next().unwrap_or(name));
+                }
+                let mut hide = vec![sensitive; items.len()];
+                for (i, item) in items.iter().enumerate() {
+                    let Some(word) = item.as_str() else { continue };
+                    // A risky flag on its own contains its value. Otherwise
+                    // only the following argument can be the credential.
+                    let next = items.get(i + 1).and_then(Value::as_str);
+                    if flag_risky(&programs, word, None) {
+                        hide[i] = true;
+                    } else if next.is_some() && flag_risky(&programs, word, next) {
+                        hide[i + 1] = true;
+                    } else if !word.starts_with('-') && assignment(word).is_none() {
+                        programs.push(word.rsplit(['/', '\\']).next().unwrap_or(word));
+                    }
+                }
+                for (item, hide) in items.iter_mut().zip(hide) {
+                    masked |= visit(item, hide, false, None);
+                }
+            }
+            Value::String(text) if mask_text(text, sensitive) => {
+                *text = "[redacted]".into();
+                masked = true;
+            }
+            Value::Number(_) if sensitive => {
+                *value = json!("[redacted]");
+                masked = true;
+            }
+            _ => {}
+        }
+        masked
+    }
+    visit(value, false, false, None)
+}
+
+pub(super) fn mask_text(text: &str, sensitive: bool) -> bool {
+    if super::is_reference(text)
+        || exact_reference("cursor", text)
+        || exact_reference("opencode", text)
+    {
+        return false;
+    }
+    sensitive
+        || secret_looking(text)
+        || command_risky(text)
+        || validate_text(text).is_err()
+        || url_has_key(text)
+}
+
+fn path_segment_has_key(segment: &str) -> bool {
+    if !segment.contains('%') {
+        return text_risky("", segment);
+    }
+    // Path segments use percent escapes, but a literal '+' stays a plus.
+    let mut decoded = Vec::with_capacity(segment.len());
+    let mut bytes = segment.as_bytes();
+    while let Some((&byte, rest)) = bytes.split_first() {
+        bytes = rest;
+        if byte == b'%' && rest.len() >= 2 {
+            let mut octet = [0];
+            if hex::decode_to_slice(&rest[..2], &mut octet).is_ok() {
+                decoded.push(octet[0]);
+                bytes = &rest[2..];
+                continue;
+            }
+        }
+        decoded.push(byte);
+    }
+    text_risky("", &String::from_utf8_lossy(&decoded))
+}
+
+pub(crate) fn url_has_key(text: &str) -> bool {
+    text.contains("://")
+        && text
+            .split([' ', '\t', '\r', '\n', '"', '\'', '`'])
+            .any(|part| {
+                reqwest::Url::parse(part).is_ok_and(|url| {
+                    url.path_segments()
+                        .is_some_and(|mut parts| parts.any(path_segment_has_key))
+                        || url
+                            .query_pairs()
+                            .any(|(name, value)| credential_key(&name) || text_risky("", &value))
+                })
+            })
 }
 
 fn reference_free(text: &str) -> bool {
@@ -2910,11 +3058,21 @@ pub fn equivalent(location: &Location, left: &Entry, right: &Entry) -> bool {
                 .is_some_and(|value| portable_mcp(location.tool, &right.value) == Some(value))
 }
 
+/// Never start a second OpenCode config, even if the JSON file is unreadable.
+pub fn can_create_settings(home: &Path, path: &Path) -> bool {
+    !path.ends_with("opencode.jsonc")
+        || home
+            .join(path.with_extension("json"))
+            .symlink_metadata()
+            .is_err_and(|error| error.kind() == ErrorKind::NotFound)
+}
+
 /// Only enrolled, native home paths can receive shared settings.
 pub fn enrolled(home: &Path, location: &Location, tools: &BTreeSet<&str>) -> bool {
     tools.contains(location.tool)
         && personal_target(location.tool).is_some_and(|target| {
-            home.join(target.folder()).is_dir() || home.join(&location.path).is_file()
+            home.join(&location.path).is_file()
+                || home.join(target.folder()).is_dir() && can_create_settings(home, &location.path)
         })
 }
 
@@ -2973,6 +3131,7 @@ mod tests {
             );
         }
         for unknown in [
+            b"{}".as_slice(),
             br#"{"$schema":"https://opencode.ai/config.json","model":"fixture"}"#.as_slice(),
             br#"{"$schema":"https://example.invalid/opencode-v3.json","permissions":[]}"#
                 .as_slice(),
@@ -2981,7 +3140,39 @@ mod tests {
         ] {
             assert!(opencode.document(Some(unknown)).is_err());
         }
-        assert!(opencode.document(None).is_err());
+
+        let claude = file(".claude.json");
+        let source = claude
+            .document(Some(
+                br#"{"mcpServers":{
+                    "local":{"command":"fixture","env":{"REWALK_TOKEN":"${REWALK_TOKEN}"}},
+                    "remote":{"type":"http","url":"https://example.invalid/${REWALK_TOKEN}"},
+                    "api":{"type":"http","url":"https://example.invalid/mcp"}
+                }}"#,
+            ))
+            .unwrap();
+        let doc = opencode.document(None).unwrap();
+        let local = mcp_entry(&source, claude.tool, "local");
+        let remote = mcp_entry(&source, claude.tool, "remote");
+        assert!(project(&claude, &opencode, remote, &doc).is_none());
+        let projected = project(&claude, &opencode, local, &doc).unwrap();
+        let (bytes, _) = opencode.edit_recorded(None, None, &projected).unwrap();
+        let doc = opencode.document(Some(&bytes)).unwrap();
+        let api = mcp_entry(&source, claude.tool, "api");
+        let projected = project(&claude, &opencode, api, &doc).unwrap();
+        let (bytes, _) = opencode
+            .edit_recorded(None, Some(&bytes), &projected)
+            .unwrap();
+        assert_eq!(
+            document::read(Format::Json, &bytes).unwrap(),
+            json!({"$schema":"https://opencode.ai/config.json","mcp":{
+                "local":{
+                    "type":"local", "command":["fixture"],
+                    "environment":{"REWALK_TOKEN":"{env:REWALK_TOKEN}"}
+                },
+                "api":{"type":"remote","url":"https://example.invalid/mcp"}
+            }})
+        );
 
         let codex = file(".codex/config.toml");
         let doc = codex.document(Some(b"[[hooks.SessionStart]]\nmatcher = 'startup'\n[[hooks.SessionStart.hooks]]\ntype = 'command'\ncommand = 'fixture-hook'\n")).unwrap();

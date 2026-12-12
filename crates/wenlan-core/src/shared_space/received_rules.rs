@@ -16,7 +16,9 @@
 //! The team-wide page of each team ([`everywhere_layers`]) is written by the
 //! daemon into the person's own tool rule files, last, unless the person
 //! switched that team's Everywhere rules off on this computer
-//! ([`set_everywhere`], kept in [`EVERYWHERE_OFF`]). Each team Space's page
+//! ([`set_everywhere`], kept in [`EVERYWHERE_OFF`]). The groups the team
+//! locked ([`locked_everywhere_layers`]) are written after every team's
+//! part and stay there with the switch off. Each team Space's page
 //! ([`project_layers`]) goes into the local rule files Wenlan keeps for a
 //! copy of that Space's repository.
 //!
@@ -267,6 +269,37 @@ pub fn set_everywhere(
     })?
 }
 
+/// How many rule groups of the team at `url`'s team-wide page, as this
+/// computer last received it, are locked: they stay in the AI tools' files
+/// whatever the Everywhere switch says (UX-RULE-SHARE-9).
+pub fn locked_everywhere_count(settings_path: &Path, url: &str) -> Result<usize, WenlanError> {
+    let store = read_settings(settings_path)?;
+    let Some(membership) = store.memberships.get(url) else {
+        return Ok(0);
+    };
+    // The team this computer hosts gets no locked section, as in
+    // [`locked_everywhere_layers`].
+    let hosted = hosted_team_id(settings_path);
+    if store
+        .teams
+        .get(url)
+        .is_some_and(|info| Some(&info.id) == hosted.as_ref())
+    {
+        return Ok(0);
+    }
+    let Some(kept) =
+        load(settings_path, url)?.filter(|kept| kept.member_id == membership.member_id)
+    else {
+        return Ok(0);
+    };
+    Ok(kept
+        .scopes
+        .iter()
+        .filter(|scope| scope.space == rulesync_team::SPACE && scope.space_id.is_none())
+        .map(|scope| rulesync_team::locks_in_force(&scope.markdown, &scope.locked).len())
+        .sum())
+}
+
 /// The one team of `teams` (address, name) that `wanted` names by name or
 /// address; with no name, the only team. Several teams with the name are
 /// told apart by address.
@@ -383,6 +416,7 @@ fn as_layer(
         skills: Vec::new(),
         proposal_decisions: BTreeMap::new(),
         approved_at: scope.approved_at.clone(),
+        locked: rulesync_team::locks_in_force(&scope.markdown, &scope.locked),
     }
 }
 
@@ -430,6 +464,34 @@ pub fn everywhere_layers(settings_path: &Path) -> Result<Vec<TeamRuleLayer>, Wen
             continue;
         }
         layers.push(layer);
+    }
+    layers.sort_by(|a, b| (&a.name, &a.id).cmp(&(&b.name, &b.id)));
+    Ok(layers)
+}
+
+/// The team-wide page of each team this computer is on and does not host
+/// that locked some of its rules, whether or not its Everywhere rules are
+/// on here: locked rules stay in the AI tools' files (UX-RULE-SHARE-9). One
+/// layer per team, by name, holding only its locked groups. A Space-only
+/// member receives no team-wide page, so no team-wide locks; a team reached
+/// only through a linked Space sends none.
+pub fn locked_everywhere_layers(settings_path: &Path) -> Result<Vec<TeamRuleLayer>, WenlanError> {
+    let mut layers = Vec::new();
+    for (id, name, kept) in current_teams(settings_path)? {
+        let name = name.unwrap_or_else(|| format!("the team at {}", kept.url));
+        for scope in kept
+            .scopes
+            .iter()
+            .filter(|scope| scope.space == rulesync_team::SPACE && scope.space_id.is_none())
+        {
+            let mut layer = as_layer(&id, Some(&name), kept.fetched_at.as_deref(), scope);
+            let (_, locked) = rulesync_team::split_locked(&layer.markdown, &layer.locked);
+            if locked.trim().is_empty() {
+                continue;
+            }
+            layer.markdown = locked;
+            layers.push(layer);
+        }
     }
     layers.sort_by(|a, b| (&a.name, &a.id).cmp(&(&b.name, &b.id)));
     Ok(layers)
@@ -897,6 +959,7 @@ pub fn received_rules_at(
                     place: place(&scope.space, scope.repo_id.as_deref()),
                     markdown: scope.markdown.clone(),
                     approved_at: scope.approved_at.clone(),
+                    locked: rulesync_team::locks_in_force(&scope.markdown, &scope.locked),
                 })
                 .collect(),
             refused: kept
@@ -988,6 +1051,7 @@ pub fn received_rules_at(
                 place: TeamRulesPlace::Everywhere,
                 markdown: layer.markdown.clone(),
                 approved_at: layer.approved_at.clone(),
+                locked: Vec::new(),
             }],
             refused: Vec::new(),
             everywhere_off: off.contains(&digest(&url)),

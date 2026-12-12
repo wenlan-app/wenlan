@@ -538,7 +538,7 @@ fn read_copy(root: &FileRoot, folder: &Path) -> Option<BTreeMap<String, Vec<u8>>
                 }
                 Snapshot::Directory { .. } => waiting.push(child),
                 Snapshot::Absent => {}
-                Snapshot::Symlink { .. } => return None,
+                Snapshot::Symlink { .. } | Snapshot::SettingsDigest { .. } => return None,
             }
         }
     }

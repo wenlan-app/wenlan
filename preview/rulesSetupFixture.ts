@@ -15,6 +15,7 @@ export const rulesSetupStates = [
   { id: "teammate", label: "Teammate · team rules received" },
   { id: "teammatesyncoff", label: "Teammate · team rules received, tool sync off" },
   { id: "teammateunreachable", label: "Teammate · a team server not reached" },
+  { id: "teammatelocked", label: "Teammate · locked team rules received" },
   { id: "ownerteamskills", label: "Team owner · skills shared with the team" },
   { id: "teammateskills", label: "Teammate · team skills received" },
   { id: "teammateskillssyncoff", label: "Teammate · team skills received, tool sync off" },
@@ -222,14 +223,16 @@ export function createRulesSetupFixture() {
       }
       return owner(command, args, true);
     }
-    if (state === "teammate" || state === "teammatesyncoff" || state === "teammateunreachable") {
+    if (state === "teammate" || state === "teammatesyncoff" || state === "teammateunreachable" || state === "teammatelocked") {
       // A teammate's computer: the switch changes only this page's copy.
-      const first = () => teammateReceivedRules({ toolSyncOff: state === "teammatesyncoff", unreachable: state === "teammateunreachable" });
+      const locked = state === "teammatelocked";
+      const first = () => teammateReceivedRules({ toolSyncOff: state === "teammatesyncoff", unreachable: state === "teammateunreachable", locked });
       if (command === "team_rules_received") return received ??= first();
       if (command === "team_rules_everywhere") {
         const current: TeamRulesReceived = received ??= first();
         received = { ...current, teams: current.teams.map((team) => team.url === args?.team ? { ...team, everywhere_off: !args?.on } : team) };
-        return { team: received.teams.find((team) => team.url === args?.team)?.team ?? null, url: args?.team, on: !!args?.on, tool_sync_off: state === "teammatesyncoff" || undefined };
+        return { team: received.teams.find((team) => team.url === args?.team)?.team ?? null, url: args?.team, on: !!args?.on, tool_sync_off: state === "teammatesyncoff" || undefined,
+          locked_stay: locked && args?.team === "https://fixture.example.test" ? 1 : undefined };
       }
       return owner(command, args, true);
     }

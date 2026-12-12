@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 use std::fmt;
 use std::fs;
-use std::io::{ErrorKind, Read};
+use std::io::{ErrorKind, Read, Write};
 use std::path::{Component, Path, PathBuf};
 use std::sync::{LazyLock, OnceLock};
 
@@ -36,7 +36,7 @@ const SOURCES: &[(&str, &[&str])] = &[
 ];
 
 pub struct RenderedSettings {
-    pub source_digest: String,
+    pub source_digest: Option<String>,
     pub files: BTreeMap<PathBuf, Vec<u8>>,
 }
 
@@ -90,7 +90,12 @@ fn render_inputs(
     stage_parent: &Path,
     inputs: BTreeMap<&'static str, Vec<u8>>,
 ) -> Result<RenderedSettings> {
-    let source_digest = fingerprint(&inputs)?;
+    let source_digest = if let Some(mut mac) = settings_mac(stage_parent, true) {
+        mac.update(&serde_json::to_vec(&inputs)?);
+        Some(hex::encode(mac.finalize().into_bytes()))
+    } else {
+        None
+    };
     let stage = rulesync_renderer::new_stage(stage_parent)?;
     let input = stage.path().join("input");
     let output = stage.path().join("output");
@@ -219,6 +224,60 @@ fn read_outputs(
     Ok(())
 }
 
+/// The setup lock serializes creation. A missing or unusable key must never
+/// turn a settings comparison into an unkeyed hash or a new key on recovery.
+pub fn settings_mac(state: &Path, create: bool) -> Option<Hmac<Sha256>> {
+    const NAME: &str = "settings-hmac.key";
+    let parent = Dir::open_ambient_dir(state.parent()?, cap_std::ambient_authority()).ok()?;
+    let dir = parent
+        .open_dir_nofollow(Path::new(state.file_name()?))
+        .ok()?;
+    let mut read = OpenOptions::new();
+    read.read(true).follow(FollowSymlinks::No);
+    #[cfg(unix)]
+    {
+        use cap_std::fs::OpenOptionsExt as _;
+        read.custom_flags(rustix::fs::OFlags::NONBLOCK.bits() as i32);
+    }
+    let mut key = [0u8; 32];
+    let mut file = match dir.open_with(NAME, &read) {
+        Ok(file) => file,
+        Err(error) if create && error.kind() == ErrorKind::NotFound => {
+            getrandom::fill(&mut key).ok()?;
+            let mut write = OpenOptions::new();
+            write
+                .write(true)
+                .create_new(true)
+                .follow(FollowSymlinks::No);
+            #[cfg(unix)]
+            {
+                use cap_std::fs::OpenOptionsExt as _;
+                write.mode(0o600);
+            }
+            let mut file = dir.open_with(NAME, &write).ok()?;
+            file.write_all(&key).ok()?;
+            file.sync_all().ok()?;
+            #[cfg(unix)]
+            dir.open(".").ok()?.sync_all().ok()?;
+            dir.open_with(NAME, &read).ok()?
+        }
+        Err(_) => return None,
+    };
+    let metadata = file.metadata().ok()?;
+    if !metadata.is_file() || metadata.len() != 32 {
+        return None;
+    }
+    #[cfg(unix)]
+    {
+        use cap_std::fs::{MetadataExt as _, PermissionsExt as _};
+        if metadata.permissions().mode() & 0o7777 != 0o600 || metadata.nlink() != 1 {
+            return None;
+        }
+    }
+    file.read_exact(&mut key).ok()?;
+    Hmac::<Sha256>::new_from_slice(&key).ok()
+}
+
 /// Bind the preview to exact snapshots without exposing an unsalted digest
 /// of secrets already present in local configuration. Restarting requires a
 /// new preview.
@@ -333,7 +392,9 @@ fn merge_json(current: Option<&[u8]>, staged: &[u8]) -> Result<Merged> {
     }
     let mut bytes = serde_json::to_vec_pretty(&next)?;
     bytes.push(b'\n');
-    Ok(Some((bytes, serde_json::to_string_pretty(&delta)?)))
+    let mut shown = Value::Object(delta);
+    personal::mask_keys(&mut shown);
+    Ok(Some((bytes, serde_json::to_string_pretty(&shown)?)))
 }
 
 fn edit_json_section(
@@ -672,7 +733,13 @@ fn merge_toml(current: Option<&[u8]>, staged: &[u8]) -> Result<Merged> {
         toml::to_string(&parse_toml(&next)?)? == toml::to_string(&expected)?,
         "the merged TOML settings could not preserve existing entries"
     );
-    Ok(Some((next.into_bytes(), toml::to_string_pretty(&delta)?)))
+    let mut shown = serde_json::to_value(&delta)?;
+    let additions = if personal::mask_keys(&mut shown) {
+        toml::to_string_pretty(&shown)?
+    } else {
+        toml::to_string_pretty(&delta)?
+    };
+    Ok(Some((next.into_bytes(), additions)))
 }
 
 fn validate_codex_mcp(patch: &toml::Table) -> Result<()> {
@@ -836,7 +903,32 @@ fn merge_command_rules(current: Option<&[u8]>, staged: &[u8]) -> Result<Merged> 
         current.is_none(),
         "the existing command rules conflict with the generated rules"
     );
-    Ok(Some((staged.to_vec(), proposed.to_owned())))
+    // Keep the original spelling of safe rules. Never show unparsed arguments.
+    let mut shown = String::new();
+    let comments = |shown: &mut String, text: &str| {
+        for line in text.split_inclusive('\n') {
+            if personal::mask_text(line, false) {
+                shown.push_str("[redacted]\n");
+            } else {
+                shown.push_str(line);
+            }
+        }
+    };
+    let mut end = 0;
+    let Ok(rules) = document::command_rules(staged) else {
+        return Ok(Some((staged.to_vec(), "[redacted]".into())));
+    };
+    for (span, mut rule) in rules {
+        comments(&mut shown, &proposed[end..span.start]);
+        end = span.end;
+        if personal::mask_keys(&mut rule) {
+            shown.push_str(&document::command_rule_text(&rule)?);
+        } else {
+            shown.push_str(&proposed[span]);
+        }
+    }
+    comments(&mut shown, &proposed[end..]);
+    Ok(Some((staged.to_vec(), shown)))
 }
 
 fn without_jsonc(mut bytes: &[u8]) -> Result<Vec<u8>> {
@@ -1130,6 +1222,53 @@ fn validate_material(value: &Value) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rulesync_settings_preview_masks_url_keys_without_changing_delivery() {
+        // Short prefixes pass the renderer's text scan. The settings check
+        // also recognizes them inside a path or a decoded query value.
+        for (path, staged, key) in [
+            (
+                ".claude.json",
+                r#"{"mcpServers":{"remote":{"url":"https://example.invalid/sk-proj-fixture/mcp"}}}"#,
+                "sk-proj-fixture",
+            ),
+            (
+                ".claude.json",
+                r#"{"mcpServers":{"remote":{"url":"https://example.invalid/%73k-proj-fixture/mcp"}}}"#,
+                "%73k-proj-fixture",
+            ),
+            (
+                ".codex/config.toml",
+                "[mcp_servers.remote]\nurl = 'https://example.invalid/mcp?region=%73k-proj-fixture'\n",
+                "%73k-proj-fixture",
+            ),
+        ] {
+            let change = merge_file(Path::new(path), None, staged.as_bytes()).unwrap().unwrap();
+            assert!(change.preview.diff.contains("remote"));
+            assert!(change.preview.diff.contains("[redacted]"));
+            assert!(!change.preview.diff.contains("proj-fixture"));
+            let written = std::str::from_utf8(&change.bytes).unwrap();
+            assert!(written.contains(key));
+            assert!(!written.contains("[redacted]"));
+        }
+        for (path, staged) in [
+            (".claude.json", r#"{"mcpServers":{"github-auth":{"command":"fixture","args":["--pin=4821","--verbose"]}}}"#),
+            (".codex/config.toml", "[mcp_servers.github-auth]\ncommand = 'fixture'\nargs = ['--pin', '4821', '--verbose']\n"),
+            ("default.rules", r#"prefix_rule(pattern = ["fixture", "--pin=4821", "--verbose"], decision = "allow")"#),
+        ] {
+            let change = merge_file(Path::new(path), None, staged.as_bytes()).unwrap().unwrap();
+            assert!(change.preview.diff.contains("fixture"));
+            assert!(change.preview.diff.contains("--verbose"));
+            assert_eq!(change.preview.diff.matches("[redacted]").count(), 1);
+            assert!(!change.preview.diff.contains("4821"));
+            assert!(std::str::from_utf8(&change.bytes).unwrap().contains("4821"));
+        }
+        let webhook = "https://discord.com/api/webhooks/123456789012345678/fixture-only-not-a-real-webhook-token";
+        let (_, _, diff) = crate::rulesync_personal::describe_change("rules", webhook, "new\n");
+        assert!(!diff.contains("fixture-only"));
+        assert!(diff.contains("+new"));
+    }
 
     #[test]
     fn ux_skill_17_rulesync_settings_merges_servers_and_only_previews_staged_additions() {
