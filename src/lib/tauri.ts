@@ -2332,7 +2332,8 @@ export interface TeamRulesReceivedTeam {
   reachable: boolean;
   /** `locked`: the rule groups the team locked on that page (UX-RULE-SHARE-9). */
   scopes: { place: TeamRulesPlace; markdown: string; approved_at?: string | null; locked?: TeamRuleLock[];
-    /** The approved version received: the owner or an admin locks on it from here (UX-RULE-SHARE-8). */ revision?: string | null }[];
+    /** The approved version received: the owner or an admin locks on it from here (UX-RULE-SHARE-8). */ revision?: string | null;
+    /** Locks that do not hold on this page, listed only for the team's owner or an admin. */ inactive?: TeamRuleLock[] }[];
   refused?: { place: TeamRulesPlace; reason: "key_like" | "too_large" }[];
   /** The person switched this team's Everywhere rules off on this computer. */
   everywhere_off?: boolean;
