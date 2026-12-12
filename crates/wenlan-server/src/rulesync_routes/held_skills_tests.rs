@@ -1328,6 +1328,10 @@ fn ux_skill_42_wenlan_plugin_and_muse_bundle_copy_are_one_shared_skill_row() {
     assert_eq!(summaries.iter().filter(|summary| summary.shared).count(), 1);
 
     let mut no_claude_plugin = summaries.clone();
+    // As on a walk: found only in Muse Code's folder, so it read as set there.
+    no_claude_plugin[0].set_by = Some(wenlan_types::held_skills::SkillSetBy::PersonInTool {
+        tool: "musecode".into(),
+    });
     std::fs::write(
         home.path().join(".claude/settings.json"),
         r#"{"enabledPlugins":{"other@marketplace":true}}"#,
@@ -1340,6 +1344,16 @@ fn ux_skill_42_wenlan_plugin_and_muse_bundle_copy_are_one_shared_skill_row() {
         &mut no_claude_plugin,
     );
     assert!(!no_claude_plugin[0].shared);
+    assert_eq!(
+        (
+            no_claude_plugin[0].reason.as_deref(),
+            no_claude_plugin[0].set_by.as_ref()
+        ),
+        (
+            Some(super::super::share::WENLAN_OWN_SKILL_REASON),
+            Some(&wenlan_types::held_skills::SkillSetBy::Wenlan)
+        )
+    );
     assert_eq!(
         no_claude_plugin[0]
             .delivered

@@ -346,7 +346,7 @@ export function RuleTabView({ tileKey, title, onBackToList, onTitle, onOpenTile 
       : <p key={item.id} className="rules-received-line">{line}</p>;
   })}</> : undefined;
   return <>
-    <TileFrame title={heading} notes={offerLines} origin={[[ruleLayerText(t, i18n.resolvedLanguage, entry), ruleSetByText(t, i18n.resolvedLanguage, entry.origin)].filter(Boolean).join(" · "), sharedWithTeamText(t, i18n.resolvedLanguage, entry)]} chips={<>{entry.where !== undefined && <WhereChip where={entry.where} panel />}{entry.tag && !entry.sharedIn && <span className="skills-tile-tag" data-team={entry.teamSpace !== undefined || undefined}>{entry.tag}</span>}</>}
+    <TileFrame title={heading} notes={offerLines} origin={[[ruleLayerText(t, entry), ruleSetByText(t, i18n.resolvedLanguage, entry.origin)].filter(Boolean).join(" · "), sharedWithTeamText(t, i18n.resolvedLanguage, entry)]} chips={<>{entry.where !== undefined && <WhereChip where={entry.where} panel />}{entry.tag && !entry.sharedIn && <span className="skills-tile-tag" data-team={entry.teamSpace !== undefined || undefined}>{entry.tag}</span>}</>}
       actions={actions.length > 0 || notice ? <>
         {actions.map((action) => <button key={action.label} type="button" className="find-skills-link-button" disabled={action.disabled} onClick={action.run}>{action.label}</button>)}
         {notice}

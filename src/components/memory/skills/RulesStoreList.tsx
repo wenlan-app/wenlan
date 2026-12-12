@@ -579,13 +579,11 @@ function proposerName(name: string): string {
   return byAgent !== agent ? byAgent : targetDisplayName(agent.replace(/-/g, ""));
 }
 
-/** The layer a tile of the person's own rules is in, in words, for its tab:
- *  "Your rules · every tool", "Your rules · only in Codex", "Roadmap rules". */
-export function ruleLayerText(t: TFunction, language: string | undefined, entry: RuleTile): string | undefined {
+/** The rule owner for a tab: "Your rules" or a page's Space rules. */
+export function ruleLayerText(t: TFunction, entry: RuleTile): string | undefined {
   if (isTeamTile(entry)) return undefined;
   if (entry.page) return typeof entry.where === "string" ? t("rulesSetup.store.layerSpace", { space: entry.where }) : undefined;
-  if (entry.where === null) return t("rulesSetup.store.layerEvery");
-  return entry.tools?.length ? t("rulesSetup.store.layerOnly", { tools: toolList(language, entry.tools) }) : undefined;
+  return t("rulesSetup.store.layerYours");
 }
 
 /** The chip of a tile on the team's Rules this computer hosts: "Team: Acme"

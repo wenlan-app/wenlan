@@ -927,6 +927,7 @@ fn place_on_disk_at(
             // by a sync or a share.
             if owned.is_some() {
                 skill.reason = Some(super::share::WENLAN_OWN_SKILL_REASON.into());
+                skill.set_by = Some(SkillSetBy::Wenlan);
             }
         }
         if !skill.shared && managed.is_empty() {

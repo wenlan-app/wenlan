@@ -1149,7 +1149,7 @@ describe("Each item shows its layer and who set it", () => {
     const fixture = withSetBy();
     mock.mockImplementation(async (command, args) => fixture(command, args as Record<string, unknown> | undefined, false));
     render(<QueryClientProvider client={client}><RuleTabView tileKey="tool-claude-code" title="Claude Code" onBackToList={vi.fn()} /></QueryClientProvider>);
-    expect(await screen.findByText("Your rules · only in Claude Code · Added by Claude Code · you said yes · Dec 9")).toBeVisible();
+    expect(await screen.findByText("Your rules · Added by Claude Code · you said yes · Dec 9")).toBeVisible();
     cleanup();
     mountTab("hooks-setup", fixture);
     expect(await screen.findByText("Added by you in Claude Code")).toBeVisible();
