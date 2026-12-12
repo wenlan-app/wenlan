@@ -14,7 +14,7 @@ import {
   type Space,
 } from "../../../lib/tauri";
 import { readAssetLens, writeAssetLens, type AssetLens } from "../../../lib/assetLens";
-import { listAllActivePages } from "../pages/listAllPages";
+import { isKnowledgePage, listAllActivePages } from "../pages/listAllPages";
 import { Funnel } from "@phosphor-icons/react";
 import { AssetLensToggle } from "../assets/AssetLensToggle";
 import { JoinSharedDialog } from "../sharing/JoinSharedDialog";
@@ -110,6 +110,7 @@ export function SpacesOverview(props: SpacesOverviewProps) {
     if (pagesQuery.data === undefined) return null;
     const counts = new Map<string, number>();
     for (const page of pagesQuery.data) {
+      if (!isKnowledgePage(page)) continue;
       const spaceName = page.space === undefined ? page.domain?.trim() : page.space?.trim();
       if (spaceName === undefined || spaceName.length === 0) continue;
       // Space names are case-sensitive: "wenlan" and "Wenlan" are two Spaces,

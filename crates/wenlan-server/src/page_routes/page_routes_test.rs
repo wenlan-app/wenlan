@@ -107,3 +107,79 @@ async fn page_inventory_reports_live_files_after_scope_and_keeps_drafts_null() {
     assert_eq!(inventory.pages[0].page.id, draft_id);
     assert_eq!(inventory.pages[0].storage_path, None);
 }
+
+#[tokio::test]
+async fn knowledge_only_leaves_out_entity_shadow_pages_and_keeps_paging() {
+    let tmp = tempfile::tempdir().unwrap();
+    let db = Arc::new(
+        MemoryDB::new(tmp.path(), Arc::new(wenlan_core::events::NoopEmitter))
+            .await
+            .unwrap(),
+    );
+    let ids = [
+        "page_00000000-0000-4000-8000-0000000000b1",
+        "page_00000000-0000-4000-8000-0000000000b2",
+        "page_00000000-0000-4000-8000-0000000000b3",
+    ];
+    for id in ids {
+        let draft = db
+            .create_page_draft_with_id(id, id, "Body", None, None)
+            .await
+            .unwrap();
+        db.publish_page_draft(id, draft.version).await.unwrap();
+    }
+    let fixture = libsql::Builder::new_local(tmp.path().join("origin_memory.db"))
+        .build()
+        .await
+        .unwrap();
+    fixture
+        .connect()
+        .unwrap()
+        .execute(
+            "UPDATE pages SET creation_kind = 'entity' WHERE id = ?1",
+            libsql::params![ids[1]],
+        )
+        .await
+        .unwrap();
+    let state = Arc::new(RwLock::new(ServerState {
+        db: Some(db),
+        ..Default::default()
+    }));
+    let list = |params: Vec<(&str, &str)>| {
+        let state = state.clone();
+        let params: HashMap<String, String> = params
+            .into_iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect();
+        async move {
+            let Json(inventory) = handle_list_pages(
+                State(state),
+                axum::http::HeaderMap::new(),
+                crate::space_header::SpaceHeader(None),
+                TruthView::automatic(),
+                axum::extract::Query(params),
+            )
+            .await
+            .unwrap()
+            .into_test_json();
+            inventory
+                .pages
+                .into_iter()
+                .map(|entry| entry.page.id)
+                .collect::<Vec<_>>()
+        }
+    };
+    // The default still carries the shadow page for the web Atlas.
+    assert_eq!(list(vec![]).await.len(), 3);
+    let notes = list(vec![("knowledge_only", "true")]).await;
+    assert_eq!(notes.len(), 2);
+    assert!(!notes.contains(&ids[1].to_string()));
+    // A one-page window past the first note lands on the other note.
+    let second = list(vec![
+        ("knowledge_only", "true"),
+        ("limit", "1"),
+        ("offset", "1"),
+    ])
+    .await;
+    assert_eq!(second, vec![notes[1].clone()]);
+}
