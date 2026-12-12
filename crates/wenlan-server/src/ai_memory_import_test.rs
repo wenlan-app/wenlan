@@ -66,6 +66,33 @@ impl LlmProvider for Judge {
             "ai_memory_match" => {
                 let mut answers = Vec::new();
                 for (m, text) in lines_with_prefix(&prompt, "M") {
+                    if text.contains("MCP server moved") {
+                        answers.push(format!(r#"{{"m":"{m}","verdict":"new"}}"#));
+                        continue;
+                    }
+                    if text.contains("measured +4 nDCG") || text.contains("full Tauri window") {
+                        let target = if text.contains("measured +4 nDCG") {
+                            "bge-reranker-v2-m3"
+                        } else {
+                            "tray-first"
+                        };
+                        if let Some(with) = prompt.lines().find_map(|line| {
+                            let line = line.trim_start();
+                            let (label, rest) = line.split_once(' ')?;
+                            (label.starts_with(&format!("{m}K")) && rest.contains(target))
+                                .then_some(label)
+                        }) {
+                            let verdict = if text.contains("measured +4 nDCG") {
+                                "same"
+                            } else {
+                                "conflict"
+                            };
+                            answers.push(format!(
+                                r#"{{"m":"{m}","verdict":"{verdict}","with":"{with}"}}"#
+                            ));
+                            continue;
+                        }
+                    }
                     let same = text.contains("queue").then(|| {
                         prompt.lines().find_map(|l| {
                             let l = l.trim_start();
@@ -1465,6 +1492,7 @@ async fn held_point_is_hidden_but_detail_survives_and_undo_releases() {
         "codex\t\thold",
         "note.md",
         &Decided::Conflict {
+            rule: 0,
             held: Some("mem_release".into()),
         },
     )
@@ -1549,7 +1577,10 @@ async fn conflict_holds_only_named_point_and_gone_does_not_release_it() {
         .into_iter()
         .find(|r| r.key == key)
         .unwrap();
-    assert!(matches!(&row.decided, Decided::Conflict { held: Some(_) }));
+    assert!(matches!(
+        &row.decided,
+        Decided::Conflict { held: Some(_), .. }
+    ));
     db.set_ai_memory_gone(&row, true).await.unwrap();
     assert!(db
         .get_memory_detail("mem_release")
@@ -1794,9 +1825,10 @@ async fn conflict_with_page_does_not_hold_point() {
         .unwrap()
         .on_hold
         .is_none());
+    // A page or document is never held: the note comes in as its own memory.
     assert!(matches!(
         &db.ai_memory_ledger().await.unwrap()[0].decided,
-        Decided::Conflict { held: None }
+        Decided::Point { .. }
     ));
 }
 
@@ -1962,7 +1994,7 @@ async fn conflict_with_document_finishes_and_records_no_hold() {
         .into_iter()
         .find(|r| r.key == key)
         .unwrap();
-    assert!(matches!(row.decided, Decided::Conflict { held: None }));
+    assert!(matches!(row.decided, Decided::Point { .. }));
     assert!(db
         .get_memory_detail("doc_release")
         .await
@@ -2012,7 +2044,7 @@ async fn conflict_with_gone_point_records_no_hold() {
         .into_iter()
         .find(|r| r.key == key)
         .unwrap();
-    assert!(matches!(row.decided, Decided::Conflict { held: None }));
+    assert!(matches!(row.decided, Decided::Conflict { held: None, .. }));
 }
 
 #[tokio::test]
@@ -2056,7 +2088,7 @@ async fn conflict_with_forgotten_point_records_no_hold() {
         .into_iter()
         .find(|r| r.key == key)
         .unwrap();
-    assert!(matches!(row.decided, Decided::Conflict { held: None }));
+    assert!(matches!(row.decided, Decided::Conflict { held: None, .. }));
     assert!(db
         .get_memory_detail("mem_release")
         .await
@@ -2116,7 +2148,7 @@ async fn conflict_with_replaced_point_records_no_hold() {
         .into_iter()
         .find(|r| r.key == key)
         .unwrap();
-    assert!(matches!(row.decided, Decided::Conflict { held: None }));
+    assert!(matches!(row.decided, Decided::Conflict { held: None, .. }));
     assert!(db
         .get_memory_detail("mem_release")
         .await
@@ -2177,7 +2209,9 @@ async fn cross_space_replacement_does_not_block_conflict_hold() {
         .into_iter()
         .find(|r| r.key == key)
         .unwrap();
-    assert!(matches!(row.decided, Decided::Conflict { held: Some(ref id) } if id == "mem_release"));
+    assert!(
+        matches!(row.decided, Decided::Conflict { held: Some(ref id), .. } if id == "mem_release")
+    );
     assert!(db
         .get_memory_detail("mem_release")
         .await
@@ -2239,7 +2273,7 @@ async fn conflict_with_a_preference_the_person_confirmed_records_no_hold() {
         .find(|r| r.key == key)
         .unwrap();
     // The person's own yes stands over a tool's note: only the conflict is kept.
-    assert!(matches!(row.decided, Decided::Conflict { held: None }));
+    assert!(matches!(row.decided, Decided::Conflict { held: None, .. }));
     assert!(db
         .get_memory_detail("mem_pref")
         .await
@@ -2262,6 +2296,7 @@ async fn undoing_following_keeps_a_forgotten_held_point_restorable() {
         "codex\t\thold",
         "note.md",
         &Decided::Conflict {
+            rule: 0,
             held: Some("mem_release".into()),
         },
     )
@@ -4258,4 +4293,87 @@ async fn a_fact_from_a_repository_tied_to_a_team_space_stays_personal() {
         space_of("licenses"),
         WriteSpaceTarget::Named("orchard".into())
     );
+}
+
+#[tokio::test]
+async fn old_rule_holds_are_rejudged() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    // Unrelated, agreeing, and a real disagreement, each in its own library.
+    let pairs = [
+        (
+            "The repository is licensed under AGPL-3.0.",
+            "The MCP server moved into its own crate, wenlan-mcp, last week.",
+        ),
+        (
+            "Rerank uses bge-reranker-v2-m3 with a pool of 10.",
+            "Rerank uses bge-reranker-v2-m3 with a pool of 10; measured +4 nDCG.",
+        ),
+        (
+            "The desktop app is tray-first; no main window.",
+            "We moved to a full Tauri window as the main surface; the tray-first plan is dropped.",
+        ),
+    ];
+    for (n, (point, note)) in pairs.into_iter().enumerate() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = MemoryDB::new(dir.path(), Arc::new(NoopEmitter))
+            .await
+            .unwrap();
+        on(&db).await;
+        db.upsert_documents(vec![wenlan_core::sources::RawDocument {
+            source: "memory".into(),
+            source_id: "held".into(),
+            title: point.into(),
+            content: point.into(),
+            last_modified: 1,
+            ..Default::default()
+        }])
+        .await
+        .unwrap();
+        let item = memory(note);
+        db.hold_memory("held", &item.tool.conflict_reason(Some(note)), 1)
+            .await
+            .unwrap();
+        let key = gates::memory_key(&item);
+        db.set_ai_memory_decided(
+            &key,
+            &item.path.to_string_lossy(),
+            &Decided::Conflict {
+                held: Some("held".into()),
+                rule: 0,
+            },
+        )
+        .await
+        .unwrap();
+        let writer = keep(&db);
+        follow(
+            &db,
+            Some(Judge::new(false).as_ref()),
+            &writer,
+            seen(vec![item]),
+        )
+        .await
+        .unwrap();
+        let on_hold = db.get_memory_detail("held").await.unwrap().unwrap().on_hold;
+        let ledger = db.ai_memory_ledger().await.unwrap();
+        let decided = &ledger.iter().find(|r| r.key == key).unwrap().decided;
+        match n {
+            0 => {
+                assert!(on_hold.is_none());
+                assert!(writer.2.lock().unwrap().iter().any(|r| r.content == note));
+            }
+            1 => {
+                assert!(on_hold.is_none());
+                assert!(
+                    matches!(decided, Decided::Same { id } if id == "held"),
+                    "{decided:?}"
+                );
+            }
+            _ => {
+                assert!(on_hold.unwrap().contains(note));
+                assert!(
+                    matches!(decided, Decided::Conflict { held: Some(id), rule: 1 } if id == "held")
+                );
+            }
+        }
+    }
 }
