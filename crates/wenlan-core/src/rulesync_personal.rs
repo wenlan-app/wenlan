@@ -2236,7 +2236,7 @@ impl PersonalMaster {
         // Files delivered before a stored header was dropped still carry it
         // as a line inside the text: compare and bring in without it.
         let live = &without_generated_header_lines(live);
-        let authored_base = self.authored_rule_text(target);
+        let authored_base = without_generated_header_lines(&self.authored_rule_text(target));
         let delivered_base = without_generated_header_lines(delivered_base);
         let generated = delivered_base.strip_prefix(&authored_base).unwrap_or("");
         let (live, generated) = match crate::rulesync_team_part::part_of_generated(generated) {
