@@ -7,6 +7,10 @@ async fn missing_same_scope_target_occurrence_is_inventory_not_a_finding() {
     insert_page(&conn, "page-source", Some("workspace-a"), "active").await;
     insert_page(&conn, "page-other-scope", Some("workspace-b"), "active").await;
     set_page_title(&conn, "page-other-scope", "topic").await;
+    // A same-named entity is not an eligible target for a page link.
+    db.create_entity("topic", "concept", Some("workspace-a"))
+        .await
+        .unwrap();
     insert_orphan(&conn, "page-source", "topic").await;
 
     let result = global_orphan_result(&db).await;

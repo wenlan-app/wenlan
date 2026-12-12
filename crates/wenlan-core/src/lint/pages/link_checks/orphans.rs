@@ -14,6 +14,7 @@ pub(super) async fn load(context: &LintContext<'_, '_>) -> Result<Assessment, ()
          LEFT JOIN pages target \
            ON LOWER(target.title) = LOWER(pl.label_key) \
           AND target.status = 'active' \
+          AND COALESCE(target.kind, 'concept') != 'entity' \
           AND target.space = p.space \
          WHERE pl.target_page_id IS NULL AND p.status = 'active'{where_sql} \
          GROUP BY pl.source_page_id, pl.label_key, p.space \
