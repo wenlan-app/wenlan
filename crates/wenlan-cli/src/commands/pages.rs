@@ -441,9 +441,18 @@ fn many_matches_message(query: &str, hits: &[&PageEntry]) -> String {
     out
 }
 
-pub(super) fn unavailable_source_label(
+pub(super) fn source_link_label(
+    reference: Option<&wenlan_types::LinkedMemory>,
     replacement: Option<&wenlan_types::SourceReplacement>,
 ) -> String {
+    if let Some(link) = reference {
+        let title = link.title.lines().next().unwrap_or_default().trim();
+        return if title.is_empty() || title.starts_with("mem_") {
+            "Link outside this Space".into()
+        } else {
+            format!("Outside this Space · {title}")
+        };
+    }
     let Some(next) = replacement else {
         return "(source unavailable)".to_string();
     };
@@ -466,7 +475,9 @@ fn source_line(source: &wenlan_types::PageSourceWithMemory) -> String {
             let first = m.content.lines().find(|l| !l.trim().is_empty());
             first.unwrap_or(m.title.as_str()).trim().to_string()
         })
-        .unwrap_or_else(|| unavailable_source_label(source.replacement.as_ref()));
+        .unwrap_or_else(|| {
+            source_link_label(source.reference.as_ref(), source.replacement.as_ref())
+        });
     let text = if text.chars().count() > 100 {
         let cut: String = text.chars().take(99).collect();
         format!("{cut}…")
@@ -729,6 +740,14 @@ mod tests {
         assert_eq!(source_line(&blank), "  mem_abc  Only a title");
         let mut old = blank;
         old.memory = None;
+        old.reference = Some(wenlan_types::LinkedMemory {
+            title: "Meeting notes".into(),
+        });
+        assert_eq!(
+            source_line(&old),
+            "  mem_abc  Outside this Space · Meeting notes"
+        );
+        old.reference = None;
         old.replacement = Some(wenlan_types::SourceReplacement {
             source_id: "mem_current".into(),
             title: "Policy update".into(),

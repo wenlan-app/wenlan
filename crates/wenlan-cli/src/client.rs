@@ -1930,7 +1930,12 @@ impl WenlanClient {
 
     /// GET /api/pages/{id}/sources — the memories a page was written from.
     pub async fn get_page_sources(&self, id: &str) -> Result<Vec<PageSourceWithMemory>> {
-        self.get_json(&format!("/api/pages/{}/sources", id), true)
+        let links = if self.is_local() && !self.is_space_scoped() {
+            "?links=true"
+        } else {
+            ""
+        };
+        self.get_json(&format!("/api/pages/{id}/sources{links}"), true)
             .await
     }
 

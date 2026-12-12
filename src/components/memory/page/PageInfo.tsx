@@ -109,7 +109,7 @@ function sortSourceRows(
   });
 }
 
-function replacementTitle(replacement: NonNullable<PageSourceWithMemory["replacement"]>): string {
+function linkedTitle(replacement: NonNullable<PageSourceWithMemory["replacement"]>): string {
   const title = replacement.title.trim();
   const looksLikeId = /^(?:mem(?:ory)?[_-][a-z0-9_-]+|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/i.test(title);
   return title === replacement.source_id || looksLikeId ? "" : title;
@@ -150,11 +150,15 @@ export default function PageInfo({
   // A correction can already be cited in its own right. Keep that row and
   // its evidence, and show each otherwise uncited replacement only once.
   const linked = sources ?? [];
-  const unavailable = linked.filter((row) => !row.memory && !row.replacement).length;
-  const shown = new Set(linked.filter((row) => row.memory).map((row) => row.source.memory_source_id));
+  const unavailable = linked.filter(
+    (row) => !row.memory && !row.replacement && !row.reference,
+  ).length;
+  const shown = new Set(
+    linked.filter((row) => row.memory || row.reference).map((row) => row.source.memory_source_id),
+  );
   const alsoReplaces = new Map<string, number>();
   const rows = sortSourceRows(linked, citations).filter((row) => {
-    if (row.memory) return true;
+    if (row.memory || row.reference) return true;
     const id = row.replacement?.source_id;
     if (!id?.trim()) return false;
     if (shown.has(id)) {
@@ -423,13 +427,18 @@ export default function PageInfo({
                   cursor: "pointer",
                 };
                 if (row.memory === null) {
-                  const replacement = row.replacement;
-                  if (!replacement) return null;
-                  const title = replacementTitle(replacement);
-                  const label = title ? t("pageInfo.sourceReplaced", { title }) : t("pageInfo.replacementSource");
+                  const target = row.reference
+                    ? { source_id: locator, title: row.reference.title }
+                    : row.replacement;
+                  if (!target) return null;
+                  const title = linkedTitle(target);
+                  const label = row.reference
+                    ? t("pageInfo.outsideSpace", { title: title || t("citation.untitledMemory") })
+                    : title ? t("pageInfo.sourceReplaced", { title }) : t("pageInfo.replacementSource");
+                  const replaces = alsoReplaces.get(target.source_id);
                   return (
                     <li
-                      key={`replacement-${replacement.source_id}`}
+                      key={target.source_id}
                       data-testid="page-info-source-row"
                       className="py-2 px-2 transition-colors duration-150 hover:bg-[var(--mem-hover)]"
                       style={rowStyle}
@@ -439,9 +448,14 @@ export default function PageInfo({
                         className="page-info-source-button"
                         title={label}
                         aria-label={label}
-                        onClick={() => onMemoryClick(replacement.source_id)}
+                        onClick={() => onMemoryClick(target.source_id)}
                       >
                         <span className="block whitespace-normal wrap-anywhere">{label}</span>
+                        {replaces && (
+                          <span className="block text-xs text-[var(--mem-text-secondary)]">
+                            {t("pageInfo.alsoReplaces", { count: replaces })}
+                          </span>
+                        )}
                       </button>
                     </li>
                   );

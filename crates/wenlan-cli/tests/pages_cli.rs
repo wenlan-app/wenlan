@@ -185,7 +185,10 @@ fn pages_print_shows_title_body_and_sources() {
     let (host, requests) = common::spawn_stub(vec![
         knowledge_path_route(&data),
         ("GET /api/pages/page_atlas", atlas_page_json()),
-        ("GET /api/pages/page_atlas/sources", atlas_sources_json()),
+        (
+            "GET /api/pages/page_atlas/sources?links=true",
+            atlas_sources_json(),
+        ),
     ]);
 
     let output = cli()
@@ -251,7 +254,10 @@ fn pages_print_json_is_one_object_with_page_and_sources() {
     let (host, _requests) = common::spawn_stub(vec![
         knowledge_path_route(&data),
         ("GET /api/pages/page_atlas", atlas_page_json()),
-        ("GET /api/pages/page_atlas/sources", atlas_sources_json()),
+        (
+            "GET /api/pages/page_atlas/sources?links=true",
+            atlas_sources_json(),
+        ),
     ]);
 
     let output = cli()

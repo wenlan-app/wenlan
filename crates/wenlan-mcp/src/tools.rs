@@ -6741,13 +6741,26 @@ impl WenlanMcpServer {
         Ok(CallToolResult::success(vec![ContentBlock::text(text)]))
     }
 
+    fn page_sources_path(&self, page_id: &str) -> String {
+        let links = if self.transport == TransportMode::Stdio
+            && !self.tool_profile.projects_query_output()
+            && !crate::lock_state::is_locked()
+            && self.agent_identity.team_member().is_none()
+        {
+            "?links=true"
+        } else {
+            ""
+        };
+        format!("/api/pages/{page_id}/sources{links}")
+    }
+
     pub async fn get_page_sources_impl(&self, page_id: &str) -> Result<CallToolResult, McpError> {
         if !is_opaque_page_id(page_id) {
             return Ok(CallToolResult::error(vec![ContentBlock::text(
                 "Invalid page id. Use the page's opaque identifier, not a URL or file path.",
             )]));
         }
-        let path = format!("/api/pages/{}/sources", page_id);
+        let path = self.page_sources_path(page_id);
         // Daemon returns Vec<PageSourceWithMemory> directly (no envelope key).
         let resp: Vec<PageSourceWithMemory> = try_call!(self.client.get(&path), "get_page_sources");
 
@@ -6793,10 +6806,8 @@ impl WenlanMcpServer {
             try_call!(client.get(&format!("/api/pages/{page_id}")), "read_page");
         // Only the note read itself is listed on the session card; the
         // sources fetch rides on the same client without adding an entry.
-        let sources: Vec<PageSourceWithMemory> = try_call!(
-            client.get(&format!("/api/pages/{page_id}/sources")),
-            "read_page"
-        );
+        let sources: Vec<PageSourceWithMemory> =
+            try_call!(client.get(&self.page_sources_path(page_id)), "read_page");
         let locked = crate::lock_state::is_locked();
         let visible = visible_page_sources_for_standard(&sources, locked);
         if locked {

@@ -20,6 +20,8 @@ pub struct CitationSourceSnapshot {
 }
 
 pub struct CitationSource {
+    /// The saved title used for navigation. Never generate one from the body.
+    title: Option<String>,
     pub snapshot: CitationSourceSnapshot,
     pub source_kind: String,
     pub text: String,
@@ -192,6 +194,7 @@ pub(super) async fn read_on(
     };
     super::citation_provenance::stamp_snapshot_on(conn, &mut snapshot).await?;
     Ok(Some(CitationSource {
+        title: Some(first.title.clone()),
         source_kind: crate::citations::resolve_page_evidence_source_kind(
             &first.source,
             first.source_agent.as_deref(),
@@ -282,16 +285,8 @@ impl MemoryDB {
         let conn = self.conn.lock().await;
         let mut readable = Vec::new();
         for id in detached {
-            match read_on(&conn, id, scope).await {
-                Ok(Some(source))
-                    if source.snapshot.source == "memory"
-                        && source.source_kind == "memory"
-                        && source.snapshot.source_id == id =>
-                {
-                    readable.push(id.to_owned());
-                }
-                Ok(_) | Err(WenlanError::Validation(_)) => {}
-                Err(error) => return Err(error),
+            if navigable_memory_on(&conn, id, scope).await?.is_some() {
+                readable.push(id.to_owned());
             }
         }
         Ok(readable)
@@ -301,26 +296,77 @@ impl MemoryDB {
     /// to the newer memory, but it cannot retroactively support the page.
     pub async fn enrich_page_sources(
         &self,
-        sources: Vec<wenlan_types::PageSource>,
-        scope: &ReadScope,
+        page: &super::PageSourceSet,
+        links: bool,
     ) -> Result<Vec<wenlan_types::PageSourceWithMemory>, WenlanError> {
         let conn = self.conn.lock().await;
-        let mut result = Vec::with_capacity(sources.len());
-        for source in sources {
+        let mut result = Vec::with_capacity(page.sources.len());
+        for source in &page.sources {
             let id = &source.memory_source_id;
-            let memory = metadata_on(&conn, id, scope).await?;
-            let replacement = if memory.is_none() {
+            let memory = metadata_on(&conn, id, &page.scope).await?;
+            // A link does not turn a memory from elsewhere into evidence.
+            // Indexed documents keep their own lifecycle resolver.
+            let reference = if links && memory.is_none() {
+                navigable_memory_on(&conn, id, &ReadScope::Global)
+                    .await?
+                    .filter(|item| !page.scope.matches(item.snapshot.space.as_deref()))
+                    .and_then(|item| item.title)
+                    .map(|title| wenlan_types::LinkedMemory {
+                        title: navigation_title(title, id),
+                    })
+            } else {
+                None
+            };
+            let replacement = if memory.is_none() && reference.is_none() {
+                let scope = if links {
+                    &ReadScope::Global
+                } else {
+                    &page.scope
+                };
                 replacement_on(&conn, id, scope).await?
             } else {
                 None
             };
             result.push(wenlan_types::PageSourceWithMemory {
-                source,
+                source: source.clone(),
                 memory,
+                reference,
                 replacement,
             });
         }
         Ok(result)
+    }
+}
+
+// A navigation hint can be absent without preventing access to the
+// rest of the page. Propagate database errors, but never truncate a source.
+async fn navigable_memory_on(
+    conn: &libsql::Connection,
+    locator: &str,
+    scope: &ReadScope,
+) -> Result<Option<CitationSource>, WenlanError> {
+    match read_on(conn, locator, scope).await {
+        Ok(Some(source))
+            if source.snapshot.source == "memory"
+                && source.source_kind == "memory"
+                && source.snapshot.source_id == locator =>
+        {
+            Ok(Some(source))
+        }
+        Ok(_) | Err(WenlanError::Validation(_)) => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+fn navigation_title(title: String, id: &str) -> String {
+    if title.trim() == id
+        || title.contains("::/")
+        || title.contains("::\\")
+        || crate::refinery::looks_like_path(&title)
+    {
+        String::new()
+    } else {
+        title
     }
 }
 
@@ -396,15 +442,17 @@ async fn replacement_on(
         return Ok(None);
     }
     drop(rows);
-    let Some(next) = metadata_on(conn, &id, scope).await? else {
-        return Ok(None);
+    let next = match metadata_on(conn, &id, scope).await {
+        Ok(Some(item)) => item,
+        Ok(None) | Err(WenlanError::Validation(_)) => return Ok(None),
+        Err(error) => return Err(error),
     };
     if next.is_archived || next.supersedes.as_deref() != Some(locator) {
         return Ok(None);
     }
     Ok(Some(wenlan_types::SourceReplacement {
+        title: navigation_title(next.title, &id),
         source_id: id,
-        title: next.title,
     }))
 }
 
@@ -443,6 +491,7 @@ async fn read_page_on(
         ))?)
     );
     Ok(Some(CitationSource {
+        title: None,
         snapshot: CitationSourceSnapshot {
             locator: locator.into(),
             source: "page".into(),

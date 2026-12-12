@@ -187,7 +187,7 @@ pub struct ChangelogEntry {
 
 /// A link between a page and one of its source memories.
 /// (Backed by the `concept_sources` SQL table; rename deferred for back-compat.)
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PageSource {
     pub page_id: String,
     pub memory_source_id: String,
@@ -202,9 +202,17 @@ pub struct PageSource {
 pub struct PageSourceWithMemory {
     pub source: PageSource,
     pub memory: Option<crate::memory::MemoryItem>,
+    /// Navigation only. The original is readable elsewhere, outside this page's evidence.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reference: Option<LinkedMemory>,
     /// A later correction to inspect, never the evidence for the original claim.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub replacement: Option<SourceReplacement>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LinkedMemory {
+    pub title: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

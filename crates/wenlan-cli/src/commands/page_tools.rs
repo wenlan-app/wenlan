@@ -839,10 +839,13 @@ fn page_as_text(answer: &Value) -> String {
         .iter()
         .filter_map(|source| {
             if source.get("memory").is_some_and(Value::is_null) {
+                let link = source
+                    .get("reference")
+                    .and_then(|r| serde_json::from_value(r.clone()).ok());
                 let next = source
                     .get("replacement")
                     .and_then(|r| serde_json::from_value(r.clone()).ok());
-                let label = super::pages::unavailable_source_label(next.as_ref());
+                let label = super::pages::source_link_label(link.as_ref(), next.as_ref());
                 return Some(label.chars().take(100).collect());
             }
             let memory = source.get("memory").unwrap_or(&Value::Null);
@@ -1069,17 +1072,19 @@ mod tests {
     }
 
     #[test]
-    fn a_replaced_or_unavailable_source_is_not_printed_as_a_raw_locator() {
+    fn sources_label_replacements_unavailable_and_outside_links_without_raw_locators() {
         let text = page_as_text(&json!({
             "page": {"title":"Policy", "content":"A note."},
             "sources": [
                 {"source":{"memory_source_id":"mem_old"}, "memory":null,
                  "replacement":{"source_id":"mem_current", "title":"Policy update"}},
                 {"source":{"memory_source_id":"mem_missing"}, "memory":null},
+                {"source":{"memory_source_id":"mem_elsewhere"}, "memory":null,
+                 "reference":{"title":"Earlier plan"}},
             ],
         }));
         assert!(
-            text.ends_with("  [1] Source replaced · Policy update\n  [2] (source unavailable)\n")
+            text.ends_with("  [1] Source replaced · Policy update\n  [2] (source unavailable)\n  [3] Outside this Space · Earlier plan\n")
         );
     }
 

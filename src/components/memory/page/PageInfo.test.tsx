@@ -230,6 +230,43 @@ describe("PageInfo", () => {
     expect(onMemoryClick).toHaveBeenCalledWith("replacement-old-a");
   });
 
+  it("opens a readable cross-Space source without exposing its evidence or id", async () => {
+    const originalId = "mem_private123";
+    const { user, onMemoryClick } = renderInfo({
+      sourceCount: 2,
+      sources: [
+        {
+          source: { page_id: "page-1", memory_source_id: originalId, linked_at: 0 },
+          memory: null,
+          reference: { title: "A private memory" },
+        },
+        {
+          source: { page_id: "page-1", memory_source_id: "old-source", linked_at: 0 },
+          memory: null,
+          replacement: { source_id: originalId, title: "Duplicate title" },
+        },
+      ],
+      citations: [cite(1, 1, originalId, { status: "unverified" })],
+      citationState: "cited",
+    });
+
+    await user.click(screen.getByText(/Page info/i));
+    const rows = screen.getAllByTestId("page-info-source-row");
+    expect(rows).toHaveLength(1);
+    const link = within(rows[0]).getByRole("button", {
+      name: "Outside this Space · A private memory",
+    });
+    expect(rows[0]).toHaveTextContent("Also replaces 1 earlier source");
+    expect(
+      within(rows[0]).queryByText(/not confirmed by its source|Duplicate title|old-source/),
+    ).toBeNull();
+    expect(screen.queryByText(originalId)).toBeNull();
+    expect(screen.queryByText("1 source unavailable")).toBeNull();
+
+    await user.click(link);
+    expect(onMemoryClick).toHaveBeenCalledWith(originalId);
+  });
+
   it("tags sources that carry unverified citations and opens memories on click", async () => {
     const { user, onMemoryClick } = renderInfo({
       sourceCount: 1,

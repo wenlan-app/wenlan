@@ -1065,7 +1065,7 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
       `/api/pages/recent-changes${qs({ limit: a?.limit, space: isTeamMemberMode() ? a?.space : undefined })}`,
       a?.space ? { "x-wenlan-space": a.space } : undefined,
     ).then((r) => r.changes ?? r),
-  get_page_sources: (a) => get(`/api/pages/${enc(a.pageId)}/sources`).then((r) => r?.sources ?? r),
+  get_page_sources: (a) => get(`/api/pages/${enc(a.pageId)}/sources?links=true`).then((r) => r?.sources ?? r),
   get_page_links: (a) => get(`/api/pages/${enc(a.pageId)}/links`),
   get_page_sessions: (a) => get(`/api/pages/${enc(a.pageId)}/sessions`),
   get_page_original: (a) => get(`/api/pages/${enc(a.pageId)}/original`).catch((error) => {

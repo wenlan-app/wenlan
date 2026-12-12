@@ -581,6 +581,7 @@ async fn page_related_notes(
 /// enriched with memory metadata for display.
 pub async fn handle_get_page_sources(
     State(state): State<Arc<RwLock<ServerState>>>,
+    axum::extract::Query(params): axum::extract::Query<HashMap<String, String>>,
     headers: HeaderMap,
     crate::space_header::SpaceHeader(header_space): crate::space_header::SpaceHeader,
     view: crate::truth_guard::TruthView,
@@ -602,22 +603,30 @@ pub async fn handle_get_page_sources(
             None => Err(ServerError::NotFound("page not found".into())),
         };
     }
-    let sources = db.get_page_sources_scoped(&id, &scope).await?;
+    let page = db.page_source_set(&id, &scope).await?;
     // The provenance trail hangs off the page rather than being it, so it has
     // no entry form: `reduce_to_entry` strips `source_memory_ids` precisely
     // because handing them out turns a listing into a retrieval plan, and this
     // route hands out the memories themselves on top. Full or nothing.
-    let sources =
-        wenlan_core::truth_adapter::filter_page_refs(&db, &view.grant, sources, |source| {
-            source.page_id.as_str()
-        })
-        .await?;
-
-    // Browsing existing links follows the reader's grant. A page can retain
-    // earlier sources after a move. Validating a new citation still uses the
-    // page's Space, even on a whole-library connection.
-    let result = db.enrich_page_sources(sources, &scope).await?;
-
+    let full = || {
+        wenlan_core::truth_adapter::filter_page_refs(&db, &view.grant, vec![id.as_str()], |id| *id)
+    };
+    if page.sources.is_empty() || full().await?.is_empty() {
+        return Ok(PageResponse::Local(Vec::new()));
+    }
+    // The optional link view is for local, whole-library readers. A request
+    // cannot widen a Space pin or a team grant, or change the evidence scope.
+    let links = params.get("links").is_some_and(|v| v == "true")
+        && !params.contains_key("space")
+        && matches!(scope, wenlan_core::read_scope::ReadScope::Global)
+        && matches!(
+            crate::security::bind_scope_from_env(),
+            crate::security::BindScope::Loopback | crate::security::BindScope::Unset
+        );
+    let result = db.enrich_page_sources(&page, links).await?;
+    if links && (db.page_source_set(&id, &scope).await? != page || full().await?.is_empty()) {
+        return Err(ServerError::NotFound("page not found".into()));
+    }
     Ok(PageResponse::Local(result))
 }
 
@@ -4582,8 +4591,12 @@ mod create_page_endpoint_tests {
             .unwrap();
         let before = db.get_page(&id).await.unwrap().unwrap();
         let uri = format!("/api/pages/{id}/sources");
-        for global in [true, false] {
-            let mut req = Request::builder().uri(&uri);
+        for (global, links) in [(true, false), (true, true), (false, true)] {
+            let mut req = Request::builder().uri(if links {
+                format!("{uri}?links=true")
+            } else {
+                uri.clone()
+            });
             if !global {
                 req = req.header("X-Origin-Space", "Project");
             }
@@ -4603,12 +4616,17 @@ mod create_page_endpoint_tests {
                     .unwrap_or_else(|| panic!("expected original link {name}"))
             };
             assert_eq!(row("current")["memory"]["source_id"], "current");
-            let linked = &row("mem-page-floor-a")["memory"];
-            if global {
-                assert_eq!(linked["source_id"], "mem-page-floor-a");
+            let linked = row("mem-page-floor-a");
+            assert!(linked["memory"].is_null());
+            if global && links {
+                assert!(linked["reference"]["title"].is_string());
+                assert_eq!(linked["reference"].as_object().unwrap().len(), 1);
             } else {
-                assert!(linked.is_null());
+                assert!(linked.get("reference").is_none());
             }
+            assert!(row("current").get("reference").is_none());
+            assert!(row("forgotten").get("reference").is_none());
+            assert!(row("original").get("reference").is_none());
             assert!(row("original")["memory"].is_null());
             assert_eq!(
                 row("original")["replacement"],
