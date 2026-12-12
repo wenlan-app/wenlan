@@ -60666,12 +60666,20 @@ async fn person_preferences_skip_a_confirmed_preference_an_ai_wrote() {
         let conn = db.conn.lock().await;
         conn.execute("UPDATE memories SET said_line = 'I said: Use my words' WHERE source_id = 'person_pref'", ()).await.unwrap();
         conn.execute(
-            "UPDATE memories SET said_line = 'Something unrelated' WHERE source_id = 'ai_pref'",
+            "UPDATE memories SET said_line = 'Never deploy on Fridays' WHERE source_id = 'ai_pref'",
             (),
         )
         .await
         .unwrap();
     }
+    assert!(!db
+        .memory_in_own_words("ai_pref", "deploy on Fridays")
+        .await
+        .unwrap());
+    assert!(db
+        .memory_in_own_words("ai_pref", "Never deploy on Fridays")
+        .await
+        .unwrap());
     let preferences = db.person_preferences(10).await.unwrap();
     assert!(!preferences.iter().any(|(id, _)| id == "ai_pref"));
     assert!(!preferences.iter().any(|(id, _)| id == "unsaid_pref"));

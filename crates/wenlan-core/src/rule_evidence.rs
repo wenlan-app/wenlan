@@ -16,7 +16,7 @@ use wenlan_types::authorship::{PageSentencesResponse, SentenceAuthor};
 use wenlan_types::SkillLine;
 
 use crate::db::MemoryDB;
-use crate::skill_grow::sentences_quoted;
+use crate::skill_grow::{citation_free, sentences_quoted, whole_sentence_matches};
 use crate::WenlanError;
 
 /// How many separate conversations something the person typed must show up
@@ -95,6 +95,17 @@ pub async fn line_evidence_with(
     page_id: &str,
     quote: &str,
 ) -> Result<Evidence, WenlanError> {
+    Ok(quoted_evidence(db, reads, page_id, quote).await?.0)
+}
+
+/// A teammate's sentence can remain in an accepted Space rule without
+/// counting as this person's words for a new rule (UX-SKILL-9).
+async fn quoted_evidence(
+    db: &MemoryDB,
+    reads: &mut SentenceReads,
+    page_id: &str,
+    quote: &str,
+) -> Result<(Evidence, bool), WenlanError> {
     let sentences = reads.of(db, page_id).await?;
     let texts: Vec<&str> = sentences
         .sentences
@@ -103,7 +114,7 @@ pub async fn line_evidence_with(
         .collect();
     let quoted = sentences_quoted(quote, &texts);
     if quoted.is_empty() {
-        return Ok(Evidence::default());
+        return Ok((Evidence::default(), false));
     }
     // Only the person's own words make a rule (Qi-Xuan, 2026-12-11: "only my
     // own words"). A sentence an AI wrote stays a page sentence, even when it
@@ -112,6 +123,7 @@ pub async fn line_evidence_with(
         own_words: true,
         ..Evidence::default()
     };
+    let mut all_human = true;
     for index in quoted {
         let sentence = &sentences.sentences[index];
         evidence.memory_ids.extend(
@@ -121,9 +133,32 @@ pub async fn line_evidence_with(
                 .filter(|citation| citation.source_kind == "memory")
                 .map(|citation| citation.locator.clone()),
         );
-        evidence.own_words &= sentence_is_the_persons(sentence.author);
+        all_human &= sentence_is_the_persons(sentence.author);
+        if all_human && sentence.accepted {
+            let version = db
+                .get_page_history_at(page_id, sentence.since_version)
+                .await?;
+            all_human &= match version {
+                Some(version) if version.edited_by == crate::post_write::PERSON_ASKED => {
+                    let log = db.get_page_changelog(page_id).await?;
+                    serde_json::from_str::<Vec<wenlan_types::responses::PageChangelogEntry>>(&log)
+                        .unwrap_or_default()
+                        .iter()
+                        .find(|entry| {
+                            entry.version == version.version && entry.edited_by == version.edited_by
+                        })
+                        .and_then(|entry| entry.person_asked.as_deref())
+                        .is_some_and(|words| {
+                            whole_sentence_matches(words, &citation_free(&sentence.text))
+                        })
+                }
+                Some(_) => true,
+                None => false,
+            };
+        }
+        evidence.own_words &= all_human && sentence.shared_by.is_none();
     }
-    Ok(evidence)
+    Ok((evidence, all_human))
 }
 
 /// The evidence behind a rule line of a page: a line the person wrote, saved
@@ -134,14 +169,17 @@ pub async fn skill_line_evidence(
     reads: &mut SentenceReads,
     line: &SkillLine,
 ) -> Result<Evidence, WenlanError> {
-    if line.hand_written
-        || line.saved_from.is_some()
-        || line.person_edited
-        || line.id.starts_with("preference:")
-    {
+    if person_made(line) {
         return Ok(Evidence::the_persons_own());
     }
     line_evidence_with(db, reads, &line.source_page_id, &line.source_quote).await
+}
+
+fn person_made(line: &SkillLine) -> bool {
+    line.hand_written
+        || line.saved_from.is_some()
+        || line.person_edited
+        || line.id.starts_with("preference:")
 }
 
 /// Whether an AI wrote a sentence a rule line of a page quotes. A line the
@@ -151,24 +189,12 @@ pub async fn skill_line_ai_wrote(
     reads: &mut SentenceReads,
     line: &SkillLine,
 ) -> Result<bool, WenlanError> {
-    if line.hand_written
-        || line.saved_from.is_some()
-        || line.person_edited
-        || line.id.starts_with("preference:")
-    {
+    if person_made(line) {
         return Ok(false);
     }
-    let sentences = reads.of(db, &line.source_page_id).await?;
-    let texts: Vec<&str> = sentences
-        .sentences
-        .iter()
-        .map(|sentence| sentence.text.as_str())
-        .collect();
-    let quoted = sentences_quoted(&line.source_quote, &texts);
-    Ok(quoted.is_empty()
-        || quoted
-            .into_iter()
-            .any(|index| !sentence_is_the_persons(sentences.sentences[index].author)))
+    let (evidence, all_human) =
+        quoted_evidence(db, reads, &line.source_page_id, &line.source_quote).await?;
+    Ok(!all_human || (line.general && !evidence.own_words))
 }
 
 #[cfg(test)]

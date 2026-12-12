@@ -134,28 +134,40 @@ pub fn meaning_is_consistent(text: &str, quote: &str) -> bool {
     text == quote
 }
 
-/// Which of a page's sentences a rule's quote was taken from: the one sentence
-/// holding the whole quote, or, for a quote across sentences, every sentence
-/// inside it. Compared without case, spacing, punctuation or citation markers.
-/// Empty when the quote matches no sentence of the page as it is now.
+/// A rule must keep the whole sentence, including any negation or condition.
+pub fn whole_sentence_matches(words: &str, text: &str) -> bool {
+    if !text.trim().is_empty() && words.trim() == text.trim() {
+        return true;
+    }
+    let endings = ['.', '!', '?', '。', '！', '？'];
+    let text = text.trim().trim_end_matches(endings);
+    !text.is_empty()
+        && crate::authorship::sentence_units(words).iter().any(|unit| {
+            let sentence = unit.text.trim_end_matches(endings);
+            sentence == text
+                || bullet(sentence).is_some_and(|(_, item)| item.trim_start() == text)
+                || sentence.strip_prefix("I said: ") == Some(text)
+        })
+}
+
+/// Match every quoted sentence, in order, without citation markers.
 pub fn sentences_quoted(quote: &str, sentences: &[&str]) -> Vec<usize> {
-    let quote = normalized(&citation_free(quote));
-    if quote.is_empty() {
+    let units = crate::authorship::sentence_units(&citation_free(quote));
+    if units.is_empty() {
         return Vec::new();
     }
-    let texts: Vec<String> = sentences
-        .iter()
-        .map(|text| normalized(&citation_free(text)))
-        .collect();
-    if let Some(idx) = texts.iter().position(|text| text.contains(&quote)) {
-        return vec![idx];
-    }
-    texts
-        .iter()
-        .enumerate()
-        .filter(|(_, text)| !text.is_empty() && quote.contains(text.as_str()))
-        .map(|(idx, _)| idx)
-        .collect()
+    sentences
+        .windows(units.len())
+        .position(|window| {
+            window.iter().zip(&units).all(|(sentence, unit)| {
+                whole_sentence_matches(
+                    &citation_free(sentence).to_lowercase(),
+                    &unit.text.to_lowercase(),
+                )
+            })
+        })
+        .map(|start| (start..start + units.len()).collect())
+        .unwrap_or_default()
 }
 
 /// The text with numbered citation markers (`[1]`, `[12]`) removed. Pages
@@ -332,15 +344,19 @@ pub fn parse_grow(raw: &str, pages: &[SkillPageInput]) -> Vec<SkillLine> {
         // an instruction (it would also fail `meaning_is_consistent`).
         let quote = one_line(&candidate.quote, 500);
         let text = quote.clone();
+        let source = citation_free(&page.text);
+        let redacted = citation_free(&redact_for_model(&page.text));
         if text.len() < 8
             || quote.len() < 8
             || candidate.quote.contains(['\n', '\r'])
-            || !citation_free(&page.text).contains(&quote)
-            || !citation_free(&redact_for_model(&page.text)).contains(&quote)
+            || !source.contains(&quote)
+            || !redacted.contains(&quote)
+            || !whole_sentence_matches(&source, &quote)
+            || !whole_sentence_matches(&redacted, &quote)
             || !meaning_is_consistent(&text, &quote)
             || is_fragment(&quote)
             || points_outside_itself(&quote)
-            || cut_mid_sentence(&citation_free(&page.text), &quote)
+            || cut_mid_sentence(&source, &quote)
             || crate::ai_memory_import::looks_sensitive(&text)
             || crate::ai_memory_import::looks_sensitive(&quote)
             || redact_for_model(&text) != text
@@ -1238,7 +1254,10 @@ pub fn parse_old_skill_suggestions(
             SkillLineKind::Pitfall => {
                 suggestion.new_pitfall == Some(true)
                     && suggestion.old_line.is_empty()
-                    && !normalized(existing).contains(&normalized(&candidate.line.text))
+                    && !whole_sentence_matches(
+                        &existing.to_lowercase(),
+                        &candidate.line.text.to_lowercase(),
+                    )
             }
             SkillLineKind::Rule => false,
         };

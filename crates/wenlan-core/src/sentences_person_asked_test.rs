@@ -155,6 +155,12 @@ async fn ux_who_2_a_person_asked_write_lands_on_their_sentence_and_history_keeps
         .expect("the asked-for sentence is on the page");
     assert_eq!(changed.author, SentenceAuthor::Person);
     assert!(changed.accepted);
+    assert!(
+        !crate::rule_evidence::line_evidence(&db, "p", &changed.text)
+            .await
+            .unwrap()
+            .passes()
+    );
     assert_eq!(view.sentences[0].author, SentenceAuthor::Ai);
 
     // History: changed by the agent at the person's request, with their words.
@@ -178,6 +184,24 @@ async fn ux_who_2_a_person_asked_write_lands_on_their_sentence_and_history_keeps
         .unwrap();
     assert_eq!(item.kind, PageHistoryKind::AiEdit);
     assert_eq!(item.person_asked.as_deref(), Some(QUOTE));
+
+    let exact = "I prefer the single-thread runtime now.";
+    let result = agent_write(
+        &db,
+        "p",
+        &format!("{AI_BODY} {exact}"),
+        Some(after.version),
+        Some(exact),
+    )
+    .await
+    .unwrap();
+    assert!(result.wrote);
+    assert!(
+        crate::rule_evidence::line_evidence(&db, "p", exact)
+            .await
+            .unwrap()
+            .own_words
+    );
 
     // A person-asked write is not an AI edit to undo one by one; restoring
     // an earlier version is how it is undone.
