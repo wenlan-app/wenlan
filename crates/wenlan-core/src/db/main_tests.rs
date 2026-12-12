@@ -9491,7 +9491,7 @@ async fn test_delete_by_time_range() {
 
     db.upsert_documents(vec![doc1, doc2, doc3]).await.unwrap();
 
-    let deleted = db.delete_by_time_range(1500, 2500).await.unwrap();
+    let deleted = db.delete_by_time_range(1500, 2500, true).await.unwrap().0;
     assert!(
         deleted >= 1,
         "should delete at least the doc at timestamp 2000"
@@ -9556,7 +9556,7 @@ async fn delete_by_time_range_uses_canonical_dependency_cleanup() {
         .await
         .unwrap();
 
-    assert!(db.delete_by_time_range(1_500, 2_500).await.unwrap() >= 1);
+    assert!(db.delete_by_time_range(1_500, 2_500, true).await.unwrap().0 >= 1);
 
     assert!(db
         .get_enrichment_steps("mem_time_dependency_cleanup")
@@ -9604,7 +9604,7 @@ async fn delete_by_time_range_invalidates_all_page_locator_forms_once() {
     )
     .await;
 
-    db.delete_by_time_range(1_500, 2_500).await.unwrap();
+    db.delete_by_time_range(1_500, 2_500, true).await.unwrap();
 
     assert!(db
         .get_memories_by_source_id("memory", "time-range-page-source")

@@ -79,7 +79,7 @@ mod page_restore;
 mod page_space_move;
 mod removal;
 mod retry_fixed_checks;
-pub use removal::{ForgetOutcome, PageRemovalAudit};
+pub use removal::{ForgetOutcome, PageRemovalAudit, HELD_NEEDS_PERSON};
 pub(crate) mod rebuild_writes;
 pub use page_restore::{restore_refusal_message, RestorePageError};
 pub use page_space_move::{set_page_space_refusal_message, SetPageSpaceError};
@@ -33695,6 +33695,22 @@ impl MemoryDB {
         Ok(source_ids)
     }
 
+    /// Whether any row of `source_id` is on hold. Any source counts: a held
+    /// memory's episode shares its `source_id` and carries no hold itself.
+    pub async fn source_has_hold(&self, source_id: &str) -> Result<bool, WenlanError> {
+        let conn = self.conn.lock().await;
+        let mut rows = conn.query("SELECT EXISTS(SELECT 1 FROM memories WHERE source_id = ?1 AND held_reason IS NOT NULL)", libsql::params![source_id]).await.map_err(|e| WenlanError::VectorDb(e.to_string()))?;
+        let row = rows
+            .next()
+            .await
+            .map_err(|e| WenlanError::VectorDb(e.to_string()))?
+            .ok_or_else(|| WenlanError::VectorDb("hold query returned no row".into()))?;
+        Ok(row
+            .get::<i64>(0)
+            .map_err(|e| WenlanError::VectorDb(e.to_string()))?
+            != 0)
+    }
+
     /// Delete all rows for a given source + source_id.
     pub async fn delete_by_source_id(
         &self,
@@ -35534,16 +35550,22 @@ impl MemoryDB {
     }
 
     /// Delete memories within a time range. Returns the number deleted.
-    pub async fn delete_by_time_range(&self, start: i64, end: i64) -> Result<usize, WenlanError> {
+    pub async fn delete_by_time_range(
+        &self,
+        start: i64,
+        end: i64,
+        person: bool,
+    ) -> Result<(usize, usize), WenlanError> {
         let conn = self.conn.lock().await;
         conn.execute("BEGIN", ())
             .await
             .map_err(|e| WenlanError::VectorDb(format!("delete_time_range begin: {e}")))?;
-        let result: Result<usize, WenlanError> = async {
+        let result: Result<(usize, usize), WenlanError> = async {
             let mut rows = conn
                 .query(
-                    "SELECT source, source_id, COUNT(*)
-                     FROM memories
+                    "SELECT source, source_id, COUNT(*),
+                            EXISTS(SELECT 1 FROM memories held WHERE held.source_id = m.source_id AND held.held_reason IS NOT NULL)
+                     FROM memories m
                      WHERE last_modified >= ?1 AND last_modified <= ?2
                      GROUP BY source, source_id",
                     libsql::params![start, end],
@@ -35554,6 +35576,7 @@ impl MemoryDB {
                 })?;
             let mut deleted_sources = Vec::new();
             let mut deleted_rows = 0usize;
+            let mut kept_on_hold = 0usize;
             while let Some(row) = rows.next().await.map_err(|e| {
                 WenlanError::VectorDb(format!("delete_time_range source inventory row: {e}"))
             })? {
@@ -35563,6 +35586,15 @@ impl MemoryDB {
                 let source_id = row.get::<String>(1).map_err(|e| {
                     WenlanError::VectorDb(format!("delete_time_range source inventory id: {e}"))
                 })?;
+                if !person
+                    && row
+                        .get::<i64>(3)
+                        .map_err(|e| WenlanError::VectorDb(e.to_string()))?
+                        != 0
+                {
+                    kept_on_hold += 1;
+                    continue;
+                }
                 deleted_rows =
                     deleted_rows.saturating_add(row.get::<i64>(2).unwrap_or(0).max(0) as usize);
                 deleted_sources.push((source, source_id));
@@ -35573,7 +35605,7 @@ impl MemoryDB {
                 self.delete_by_source_id_in_transaction(&conn, source, source_id, true)
                     .await?;
             }
-            Ok(deleted_rows)
+            Ok((deleted_rows, kept_on_hold))
         }
         .await;
         let deleted = match result {

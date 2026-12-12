@@ -1149,6 +1149,12 @@ pub struct IndexedFilesResponse {
 #[derive(Debug, Serialize, Deserialize)]
 pub struct DeleteCountResponse {
     pub deleted: usize,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub kept_on_hold: usize,
+}
+
+fn is_zero(n: &usize) -> bool {
+    *n == 0
 }
 
 // ===== Entity / Observation =====
