@@ -73,7 +73,6 @@ describe("UX-SKILL-SHARE-3: a teammate's computer shows the team's skills as til
     expect(first).toBeGreaterThan(0);
     expect(tiles.slice(first).every((tile) => tile.hasAttribute("data-team"))).toBe(true);
     // They add nothing to the counts: the person's own 39, as before.
-    expect(screen.getByRole("heading", { level: 1, name: "Skills · 39" })).toBeInTheDocument();
     expect(skillTiles().getByRole("button", { name: "All · 39", pressed: true })).toBeInTheDocument();
     // A skill the computer did not keep is said once, never by name.
     expect(skillTiles().getByText("Harbor shared a skill this computer didn’t keep: it has a line that looks like a password or key. Ask the team’s owner to look at it.")).toBeInTheDocument();
@@ -90,7 +89,7 @@ describe("UX-SKILL-SHARE-3: a teammate's computer shows the team's skills as til
       ? [...next() as unknown[], { name: "release-checklist", path: "~/.claude/skills/release-checklist", tool: "claudecode", description: "My own steps." }] : undefined);
     await skillTiles().findByRole("button", { name: /^Open release-checklist, Team/ });
     expect(skillTiles().getAllByRole("button", { name: /^Open release-checklist/ })).toHaveLength(2);
-    expect(screen.getByRole("heading", { level: 1, name: "Skills · 40" })).toBeInTheDocument();
+    expect(skillTiles().getByRole("button", { name: "All · 40" })).toBeInTheDocument();
   });
 
   it("UX-SKILL-SHARE-3: a team skill's tab is read only, says why it is held back, and holds the team's switch", async () => {
@@ -178,7 +177,7 @@ describe("UX-SKILL-SHARE-3: the owner shares skills from the Skills page", () =>
     // A skill shared that the owner no longer holds is a team tile, to take it back from.
     const old = skillTiles().getByRole("button", { name: "Open old-standup, Team: Harbor · Everywhere" });
     expect(tagsOf(old)).toEqual(["Team: Harbor · Everywhere", "Not in your skills"]);
-    expect(screen.getByRole("heading", { level: 1, name: "Skills · 39" })).toBeInTheDocument();
+    expect(skillTiles().getByRole("button", { name: "All · 39" })).toBeInTheDocument();
   });
 
   it("UX-SKILL-SHARE-3: Update the team's copy sends the owner's copy in one press", async () => {
@@ -264,7 +263,7 @@ describe("UX-SKILL-SHARE-4: the owner answers a change offered to a shared skill
     const tiles = [...screen.getByRole("region", { name: "Skills" }).querySelectorAll(".skills-list-tile[data-team]")];
     expect(tiles.map((tile) => tile.getAttribute("data-skill"))).toEqual(["Change to changelog", "Change to code-review", "old-standup"]);
     // The person's own skills count as before.
-    expect(screen.getByRole("heading", { level: 1, name: "Skills · 39" })).toBeInTheDocument();
+    expect(skillTiles().getByRole("button", { name: "All · 39" })).toBeInTheDocument();
   });
 
   it("UX-SKILL-SHARE-4: its tab shows each file now and after, and Accept makes it the team's copy", async () => {

@@ -118,7 +118,7 @@ describe("UX-SKILL-42: the Skills page", () => {
         skills: held.skills.map((skill) => skill.name === "hooks-setup" ? { ...skill, shared: false, reason } : skill),
       };
     });
-    await screen.findByRole("heading", { level: 1, name: "Skills · 39" });
+    await screen.findByRole("button", { name: "All · 39" });
     const shared = skillTiles().getByRole("button", { name: "Shared · 27" });
     await userEvent.click(shared);
     expect(skillTiles().getAllByRole("button", { name: /^Open / })).toHaveLength(27);
@@ -144,7 +144,7 @@ describe("UX-SKILL-42: the Skills page", () => {
       };
     });
 
-    await screen.findByRole("heading", { level: 1, name: /^Skills · \d+$/ });
+    await screen.findByRole("button", { name: "All · 2" });
     await userEvent.click(skillTiles().getByRole("button", { name: "Shared · 1" }));
     expect(skillTiles().getAllByRole("button", { name: /^Open / })).toHaveLength(1);
     expect(openSkill("custom-shared")).toBeInTheDocument();
@@ -192,7 +192,7 @@ describe("UX-SKILL-42: the Skills page", () => {
         autoShared: [{ name: "hooks-setup", tools: ["Claude Code"], onlyToolId: "claudecode", onlyTool: "Claude Code", complete: false, reason: "Codex’s folder could not be updated." }],
       };
     });
-    await screen.findByRole("heading", { level: 1, name: "Skills · 39" });
+    await screen.findByRole("button", { name: "All · 39" });
     const tile = openSkill("hooks-setup").closest("li") as HTMLElement;
     expect(await within(tile).findByRole("status")).toHaveTextContent("hooks-setup is in Claude Code. Codex’s folder could not be updated.");
     expect(within(tile).queryByText("hooks-setup is now in every tool.")).toBeNull();
@@ -285,7 +285,7 @@ describe("UX-SKILL-42: the Skills page", () => {
         } : skill),
       };
     });
-    await screen.findByRole("heading", { level: 1, name: "Skills · 39" });
+    await screen.findByRole("button", { name: "All · 39" });
     const tile = openSkill("hooks-setup").closest("li") as HTMLElement;
     await userEvent.click(within(tile).getByRole("button", { name: "Keep in Claude Code only" }));
     expect(await within(tile).findByRole("status")).toHaveTextContent("Kept in Claude Code only.");
@@ -296,19 +296,19 @@ describe("UX-SKILL-42: the Skills page", () => {
     expect(mock).toHaveBeenCalledWith("rules_setup_undo_share_skill", { name: "hooks-setup" });
   });
 
-  it("UX-SKILL-42: the header and All count every skill while the pill counts only the review rows", async () => {
+  it("UX-SKILL-42: All counts every skill while the pill counts only the review rows", async () => {
     mount();
     const list = await needList();
     expect(titles(list)).toEqual([
       "Claude Code changed the skill Harness retro", "The command Standup is missing from Claude Code", "New skill: Ship", "3 skills have new versions",
     ]);
     // Two skills only Claude Code has are counted and listed, and ask nothing.
-    expect(await screen.findByRole("heading", { level: 1, name: "Skills · 39" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "All · 39", pressed: true })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Used by 8 tools · 4 need you" })).toBeInTheDocument();
     // Nothing from Rules: no plan, no Spaces, no deleted rules file, no tool rows.
     expect(list).not.toHaveTextContent(/proposes new rules|Spaces|rules file|Needs review/);
     expect(screen.queryByText(/changes are waiting for you/)).toBeNull();
-    expect(skillTiles().getByRole("button", { name: "All · 39", pressed: true })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 1, name: "Skills" })).toBeInTheDocument();
     expect(skillTiles().getAllByRole("listitem")).toHaveLength(39);
     expect(skillTiles().queryByRole("heading", { name: /Every AI tool|Only in one tool|In some tools/ })).toBeNull();
     // Installed-only entries without delivery evidence stay in All, outside Shared.
@@ -329,8 +329,7 @@ describe("UX-SKILL-42: the Skills page", () => {
 
   it("UX-SKILL-42: choosing a tool shows its local, shared and delivered skills without changing the total", async () => {
     mount();
-    await screen.findByRole("heading", { level: 1, name: "Skills · 39" });
-    const all = skillTiles().getByRole("button", { name: "All · 39", pressed: true });
+    const all = await screen.findByRole("button", { name: "All · 39", pressed: true });
     await userEvent.click(skillTiles().getByRole("button", { name: "Tools" }));
     const codex = skillTiles().getByRole("button", { name: /^Codex · \d+$/, pressed: false });
     await userEvent.click(codex);
@@ -351,7 +350,7 @@ describe("UX-SKILL-42: the Skills page", () => {
     expect(openSkill("orca-cli")).toBeVisible();
     expect(skillTiles().getByText("last30days")).toBeVisible();
     expect(skillTiles().queryByRole("button", { name: "Open orchestration" })).toBeNull();
-    expect(screen.getByRole("heading", { level: 1, name: "Skills · 39" })).toBeInTheDocument();
+    expect(all).toHaveAccessibleName("All · 39");
     await userEvent.click(allTools);
     expect(allTools).toHaveAttribute("aria-pressed", "true");
     expect(skillTiles().getAllByRole("listitem")).toHaveLength(39);
@@ -383,12 +382,12 @@ describe("UX-SKILL-42: the Skills page", () => {
 
   it("UX-SKILL-42: the search narrows the tiles by name and description as you type, with the chosen tool, and Escape clears it", async () => {
     mount();
-    await screen.findByRole("heading", { level: 1, name: "Skills · 39" });
+    await screen.findByRole("button", { name: "All · 39" });
     const box = skillTiles().getByRole("searchbox", { name: "Search your skills" });
     await userEvent.type(box, "ORCA");
     expect(skillTiles().getAllByRole("listitem")).toHaveLength(1);
     expect(openSkill("orca-cli")).toBeVisible();
-    // The counts on the chips and in the title stay what the person has.
+    // The chips still count all the skills the person has.
     expect(skillTiles().getByRole("button", { name: "All · 39" })).toBeVisible();
     await userEvent.clear(box);
     // A description matches too, and every word must be there.
@@ -836,7 +835,6 @@ describe("UX-SKILL-42: skills on this computer and a skill opened in place", () 
     // It says what the press did, and the skill moves to where it now is.
     expect(await screen.findByText("last30days is now in every AI tool.")).toBeInTheDocument();
     expect(document.querySelector('li[data-local][data-skill="last30days"]')).toBeNull();
-    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Skills · 39");
     expect(openSkill("last30days").querySelector(".skills-tile-tag")).toBeNull();
     expect(skillTiles().getByRole("button", { name: "All · 39", pressed: true })).toBeInTheDocument();
   });
@@ -857,7 +855,7 @@ describe("UX-SKILL-42: skills on this computer and a skill opened in place", () 
     await waitFor(() => expect(openSkill("codex-review").querySelector(".skills-tile-tag")).toBeNull());
     expect(within(tile("codex-review")).queryByRole("button", { name: "Use codex-review in all tools" })).toBeNull();
     // Still one tile, still counted once.
-    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Skills · 39");
+    expect(skillTiles().getByRole("button", { name: "All · 39" })).toBeInTheDocument();
   });
 
   it("UX-SKILL-42: when a held skill cannot be copied, its tile says Wenlan's reason and keeps the press", async () => {

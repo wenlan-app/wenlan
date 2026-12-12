@@ -385,13 +385,10 @@ export function SectionListPage({
     query: skillListState.query, clear: () => skillListState.setQuery(""),
     describe: (name: string) => heldRows.find((skill) => skill.name === name)?.description ?? localLeft.find((skill) => skill.name === name)?.description,
   } : undefined;
-  // Each name once, as `wenlan skills list` and an AI tool's list count them.
-  const skillCount = ownSkills && heldSkills.isSuccess && sections.loaded ? heldRows.length + localLeft.length : null;
   // The Rules header and chips count each rule once.
   const ruleCount = section === "rules" && sections.settled && (!showStore || overview.data !== undefined)
     ? rulesTotal(showStore ? overviewData : undefined, sections.bySection.rules) : null;
-  const headerCount = skillCount || ruleCount;
-  const title = folderName ?? (headerCount ? t("sections.titleCount", { title: sectionTitle, count: headerCount }) : sectionTitle);
+  const title = folderName ?? (ruleCount ? t("sections.titleCount", { title: sectionTitle, count: ruleCount }) : sectionTitle);
   // A joined team's pages live on its server: Docs lists them on its side.
   const joinedSide = useShownJoinedSide();
   const teamDocs = section === "docs" && folder === null && joinedSide !== null;
@@ -405,8 +402,9 @@ export function SectionListPage({
     ...(section === "skills" && onFindSkills && !member ? ["find" as const] : []),
   ];
 
+  // The skill tiles are the "Skills" region; the page does not name a second one.
   return (
-    <section className="section-list" data-section={section} data-testid="section-list" data-keeps-group-focus="" aria-busy={sections.pending || (section === "docs" && folders.isPending)} aria-labelledby={`${id}-title`}>
+    <section className="section-list" data-section={section} data-testid="section-list" data-keeps-group-focus="" aria-busy={sections.pending || (section === "docs" && folders.isPending)} aria-labelledby={showSkillList ? undefined : `${id}-title`}>
       {folder !== null && (
         <button type="button" className="section-list-back" onClick={() => onBrowseFolder(parentPath)}>
           <CaretLeft aria-hidden="true" size={12} />

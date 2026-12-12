@@ -3922,8 +3922,10 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
 - **UX-SKILL-42** `shipped` The Skills page is built like the Rules page.
   Rules, skills and plugins are shared across every tool by default; one is
   tool-specific only when needed and with a stated reason shown on its tile.
-  Its header reads "Skills · 37" with New and
-  "⋯" (Bring in, Restore). Under it the same status line: the tools' logos,
+  Its header reads "Skills" with New and "⋯" (Bring in, Restore); the total
+  shows once, on the "All · 37" chip. A tile's description ends at the last
+  whole sentence that fits its two lines (the first sentence, cut, when even
+  that one does not); the opened skill shows all of it. Under it the same status line: the tools' logos,
   "Used by 8 tools" and a pill "N need you" that counts exactly the rows of
   the one list under it, with no tool rows and no banner. The shared count is
   based on skills the daemon confirms are present in every managed tool's
