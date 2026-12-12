@@ -18,6 +18,7 @@ import {
   unpinMemory,
   deleteFileChunks,
   deleteMemory,
+  restoreMemory,
   getPendingRevision,
   acceptPendingRevision,
   dismissPendingRevision,
@@ -59,7 +60,7 @@ interface MemoryDetailProps {
 
 interface MemoryDetailStatusProps {
   readonly ariaLabel: string;
-  readonly body: string;
+  readonly body: React.ReactNode;
   readonly onBack: () => void;
   readonly title: string;
   readonly backLabel: string;
@@ -151,6 +152,7 @@ export default function MemoryDetail({
   const [revisionError, setRevisionError] = useState(false);
   const contentFlushRef = useRef<(() => Promise<boolean>) | null>(null);
   const deletedRef = useRef(false);
+  const [holdOutcome, setHoldOutcome] = useState<"forgotten" | "restored" | null>(null);
   const registerContentFlush = useCallback((flush: (() => Promise<boolean>) | null) => { contentFlushRef.current = flush; }, []);
   useEffect(() => {
     // Nothing in the example wiki is ever edited, so there is nothing to save before leaving.
@@ -245,11 +247,11 @@ export default function MemoryDetail({
   const allTags = tagData?.tags ?? [];
 
   const invalidate = () => {
-    queryClient.invalidateQueries({ queryKey: ["memoryDetail", sourceId] });
     queryClient.invalidateQueries({ queryKey: ["memory-revisions", sourceId] });
     queryClient.invalidateQueries({ queryKey: ["memories"] });
     queryClient.invalidateQueries({ queryKey: ["knowledge-graph"] });
     queryClient.invalidateQueries({ queryKey: ["memoryStats"] });
+    return queryClient.invalidateQueries({ queryKey: ["memoryDetail", sourceId] });
   };
 
   const confirmMutation = useMutation({
@@ -270,10 +272,20 @@ export default function MemoryDetail({
       else await deleteMemory(sourceId, false);
     },
     onSuccess: (_result, { choice }) => {
+      deletedRef.current = choice === "neither";
+      setHoldOutcome(choice === "neither" ? "forgotten" : null);
       invalidate();
-      if (choice === "neither") { deletedRef.current = true; onBack(); }
     },
     onError: invalidate,
+  });
+
+  const restoreMutation = useMutation({
+    mutationFn: () => restoreMemory(sourceId),
+    onSuccess: async () => {
+      deletedRef.current = false;
+      await invalidate();
+      setHoldOutcome("restored");
+    },
   });
 
   const reclassifyMutation = useMutation({
@@ -439,6 +451,14 @@ export default function MemoryDetail({
     setPendingRevision(null);
   };
 
+  if (holdOutcome === "forgotten") {
+    return <MemoryDetailStatus ariaLabel={t("memoryDetail.dossierLabel")} backLabel={t("memoryDetail.backToMemories")}
+      onBack={onBack} title={t("memoryDetail.holdForgot")} body={<>
+        <button type="button" className="page-editor-action" disabled={restoreMutation.isPending} onClick={() => restoreMutation.mutate()}>{t("memoryDetail.holdUndo")}</button>
+        {restoreMutation.isError && <span role="alert">{t("memoryDetail.holdFailed")}</span>}
+      </>} />;
+  }
+
   if (!memory || (fetchedMemory === null && !contentBusy)) {
     const titleKey = memoryLoadFailed
       ? "memoryDetail.loadFailedTitle"
@@ -599,17 +619,18 @@ export default function MemoryDetail({
       <section className="memory-detail-reading reading-surface" aria-label={t("memoryDetail.readingLabel")}>
         <h2 className="sr-only">{title}</h2>
 
+        {memory.on_hold && holdOutcome === "restored" && <p role="status">{t("memoryDetail.holdBackOnHold")}</p>}
         {memory.on_hold && <div className="memory-detail-on-hold">
           {disagreement ? <>
-            <p>{t("memoryDetail.holdDisagreement")}</p>
-            <p>{t("memoryDetail.holdWenlanHas")}: {memory.content}</p>
-            <p>{t(newerNote ? newerIsPreview ? "memoryDetail.holdToolPreview" : "memoryDetail.holdToolSays" : "memoryDetail.holdToolUnknown", { tool: disagreement.tool })}{newerNote && <>: {newerNote.split(/(`[^`\n]+`)/u).map((part, index) => index % 2 ? <code key={index} className="memory-detail-inline-code">{part.slice(1, -1)}</code> : part)}</>}</p>
+            <p>{t("memoryDetail.holdDisagreement", { tool: disagreement.tool })}</p>
+            <p>{t("memoryDetail.holdWenlanHas")}</p>
+            <p>{t(newerNote ? newerIsPreview ? "memoryDetail.holdToolPreview" : "memoryDetail.holdToolSays" : "memoryDetail.holdToolUnknown", { tool: disagreement.tool })}{newerNote && !newerIsPreview && newerNote.split(/(`[^`\n]+`)/u).map((part, index) => index % 2 ? <code key={index} className="memory-detail-inline-code">{part.slice(1, -1)}</code> : part)}</p>
             <p>{t("memoryDetail.holdChoose")}</p>
           </> : <p><HoldReason reason={memory.on_hold} /></p>}
           <div className="memory-detail-hold-actions">
-            {disagreement && newerNote && !newerIsPreview && <button type="button" disabled={exampleWiki || decidingHold} onClick={() => decideHold("newer")}>{t("memoryDetail.holdNewer", { tool: disagreement.tool })}</button>}
-            <button type="button" disabled={exampleWiki || decidingHold} onClick={() => decideHold("current")}>{t("memoryDetail.holdCurrent")}</button>
-            <button type="button" disabled={exampleWiki || decidingHold} onClick={() => decideHold("neither")}>{t("memoryDetail.holdNeither")}</button>
+            {disagreement && newerNote && !newerIsPreview && <button type="button" className="page-editor-action" disabled={exampleWiki || decidingHold} onClick={() => decideHold("newer")}>{t("memoryDetail.holdNewer", { tool: disagreement.tool })}</button>}
+            <button type="button" className="page-editor-action" disabled={exampleWiki || decidingHold} onClick={() => decideHold("current")}>{t("memoryDetail.holdCurrent")}</button>
+            <button type="button" className="page-editor-action" disabled={exampleWiki || decidingHold} onClick={() => decideHold("neither")}>{t("memoryDetail.holdNeither")}</button>
           </div>
         </div>}
         {holdMutation.isError && <p role="alert">{t("memoryDetail.holdFailed")}</p>}

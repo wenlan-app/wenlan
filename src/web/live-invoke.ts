@@ -1334,6 +1334,7 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
       space: a?.domain ?? null,
       limit: a?.limit ?? 200,
       confirmed: a?.confirmed ?? null,
+      held: a?.held ?? false,
     }).then((r) =>
       (r.memories ?? []).map((info: any) => ({
         supersedes: null,
@@ -1795,6 +1796,10 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
       return reply;
     });
   },
+  restore_memory: (a) =>
+    post(`/api/memory/restore/${enc(a.sourceId)}`, {}, AS_PERSON).then((reply) => {
+      if (!reply?.restored) throw new Error("Could not restore this memory.");
+    }),
   update_memory_cmd: (a) =>
     http("PUT", `/api/memory/${enc(a.sourceId)}/update`, {
       content: a.content, expected_content: a.expectedContent, confirmed: a.confirmed,

@@ -2,6 +2,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { emit } from "@tauri-apps/api/event";
 import * as tauri from "../../../lib/tauri";
 import AiMemoryDialog from "./AiMemoryDialog";
 
@@ -19,9 +20,9 @@ function following(brought_in: { tool: string; memories: number }[], stopped: st
   };
 }
 
-function renderDialog() {
+function renderDialog(onClose = vi.fn()) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(<QueryClientProvider client={client}><AiMemoryDialog onClose={vi.fn()} /></QueryClientProvider>);
+  return render(<QueryClientProvider client={client}><AiMemoryDialog onClose={onClose} /></QueryClientProvider>);
 }
 
 beforeEach(() => {
@@ -39,9 +40,10 @@ describe("AiMemoryDialog", () => {
   it("UX-MEM-9 tells what came in from each tool, asks once, takes back one tool only and says how many", async () => {
     vi.mocked(tauri.getAiMemoryImport)
       .mockResolvedValueOnce(following([{ tool: "claude-code", memories: 12 }, { tool: "codex", memories: 3 }]))
-      .mockResolvedValue(following([{ tool: "claude-code", memories: 12 }], ["codex"]));
+      .mockResolvedValue({ ...following([{ tool: "claude-code", memories: 12 }], ["codex"]), held: 1 });
     vi.mocked(tauri.undoAiMemoryTool).mockResolvedValue({ tool: "codex", taken_back: 3, import: null });
-    renderDialog();
+    const onClose = vi.fn();
+    renderDialog(onClose);
     expect(await screen.findByText("Claude Code: 12 brought in")).toBeInTheDocument();
     expect(screen.getByText("Codex: 3 brought in")).toBeInTheDocument();
 
@@ -56,6 +58,13 @@ describe("AiMemoryDialog", () => {
     expect(screen.queryByText("Codex: 3 brought in")).not.toBeInTheDocument();
     expect(screen.getByText("Claude Code: 12 brought in")).toBeInTheDocument();
     expect(tauri.stopAiMemoryImport).not.toHaveBeenCalled();
+    expect(screen.getByText("1 on hold: two versions disagree")).toBeVisible();
+    vi.mocked(tauri.listMemoriesRich).mockResolvedValue([{ source_id: "mem-1", title: "", content: "Release policy\nMore detail" } as tauri.MemoryItem]);
+    fireEvent.click(screen.getByRole("button", { name: "Decide" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Release policy" }));
+    expect(tauri.listMemoriesRich).toHaveBeenCalledWith(undefined, undefined, undefined, 50, true);
+    expect(emit).toHaveBeenCalledWith("navigate-to-memory", { sourceId: "mem-1" });
+    await vi.waitFor(() => expect(onClose).toHaveBeenCalledOnce());
   });
 
   it("takes nothing back when the person says no", async () => {

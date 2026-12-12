@@ -2681,8 +2681,13 @@ pub async fn handle_update_memory(
     .map_err(ServerError::from)?;
     // The person's own correction or yes settles a hold (UX-MEM-7); an AI
     // tool's edit never does.
-    if caller_is_person(&headers) && (req.content.is_some() || req.confirmed == Some(true)) {
-        db.release_hold(&id).await.map_err(ServerError::from)?;
+    if caller_is_person(&headers)
+        && (req.content.is_some() || req.confirmed == Some(true))
+        && db.release_hold(&id).await?
+    {
+        if let Some(content) = &req.content {
+            db.update_title(&id, &truncate_for_title(content)).await?;
+        }
     }
     let preference_after = crate::skill_grow::is_person_preference(&db, &id).await;
     if newly_confirmed && (preference_after || caller_is_person(&headers)) {

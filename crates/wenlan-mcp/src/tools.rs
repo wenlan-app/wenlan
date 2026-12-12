@@ -10245,13 +10245,13 @@ mod tests {
             ready: true,
             ..Default::default()
         };
-        assert!(super::ai_memory_tool::status_text(&status).contains("no decision yet"));
+        assert!(super::ai_memory_tool::status_text(&status, true).contains("no decision yet"));
         status.found.push(AiMemoryToolCount {
             tool: "codex".into(),
             memories: 2,
         });
         status.import = Some(AiMemoryImportSummary::default());
-        let text = super::ai_memory_tool::status_text(&status);
+        let text = super::ai_memory_tool::status_text(&status, true);
         assert!(text.contains("Codex: 0 brought in"), "{text}");
     }
 

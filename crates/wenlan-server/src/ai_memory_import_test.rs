@@ -2306,12 +2306,20 @@ async fn the_persons_own_correction_settles_a_hold_and_a_tools_does_not() {
         person,
         axum::extract::Path("mem_release".into()),
         axum::Json(edit(
-            "Releases go out only through the merge queue, never by hand.",
+            "Releases go out only through the merge queue.\nNever release by hand.",
         )),
     )
     .await
     .unwrap();
     assert!(!held().await);
+    assert_eq!(
+        db.get_memory_detail("mem_release")
+            .await
+            .unwrap()
+            .unwrap()
+            .title,
+        "Releases go out only through the merge queue."
+    );
 }
 
 #[tokio::test]
@@ -2995,7 +3003,17 @@ async fn ux_mem_9_a_memory_the_person_forgot_is_not_brought_back() {
     assert_eq!(pass.counts.added, 0);
     assert_eq!(keep.2.lock().unwrap().len(), 2, "nothing written again");
 
+    db.hold_memory("mem_release", "Codex remembers it differently: x", 100)
+        .await
+        .unwrap();
     db.undo_ai_memory_import().await.unwrap();
+    assert!(db
+        .get_memory_detail("mem_release")
+        .await
+        .unwrap()
+        .unwrap()
+        .on_hold
+        .is_none());
     assert!(db.get_memory_detail("aimem_1").await.unwrap().is_none());
     assert!(db
         .restore_forgotten_memory("aimem_0", "person")
@@ -3080,7 +3098,7 @@ async fn ux_mem_9_undo_tool_route_is_the_persons_and_says_what_is_left() {
     )
     .await;
     assert!(
-        matches!(&refused, Err(crate::error::ServerError::ValidationError(m)) if m.starts_with("ai_memory_import_needs_the_person")),
+        matches!(&refused, Err(crate::error::ServerError::ValidationError(m)) if m.starts_with("Only the person turns following AI tools' memory on or off")),
         "{refused:?}"
     );
     let unknown = handle_undo_tool(
@@ -3480,7 +3498,7 @@ async fn ux_mem_9_turned_off_never_restarts_by_itself_and_only_the_person_turns_
     )
     .await;
     assert!(
-        matches!(&refused, Err(crate::error::ServerError::ValidationError(m)) if m.starts_with("ai_memory_import_needs_the_person")),
+        matches!(&refused, Err(crate::error::ServerError::ValidationError(m)) if m.starts_with("Only the person turns following AI tools' memory on or off")),
         "{refused:?}"
     );
     assert!(matches!(following(&db).await, Following::On(_)));
@@ -3517,7 +3535,7 @@ async fn ux_mem_9_turned_off_never_restarts_by_itself_and_only_the_person_turns_
     // An AI tool cannot turn it back on.
     let refused = handle_run(axum::extract::State(state.clone()), as_ai_tool()).await;
     assert!(
-        matches!(&refused, Err(crate::error::ServerError::ValidationError(m)) if m.starts_with("ai_memory_import_needs_the_person")),
+        matches!(&refused, Err(crate::error::ServerError::ValidationError(m)) if m.starts_with("Only the person turns following AI tools' memory on or off")),
         "{refused:?}"
     );
     assert_eq!(following(&db).await, Following::Off);

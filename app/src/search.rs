@@ -2066,6 +2066,24 @@ pub async fn delete_memory(
 }
 
 #[tauri::command]
+pub async fn restore_memory(
+    state: tauri::State<'_, State>,
+    source_id: String,
+) -> Result<(), String> {
+    let client = daemon_client(&state).await;
+    let resp: responses::RestoreMemoryResponse = client
+        .post_empty_as_person(&format!(
+            "/api/memory/restore/{}",
+            percent_encode_path_segment(&source_id)
+        ))
+        .await?;
+    if !resp.restored {
+        return Err("Could not restore this memory.".into());
+    }
+    Ok(())
+}
+
+#[tauri::command]
 pub async fn reclassify_memory_cmd(
     state: tauri::State<'_, State>,
     source_id: String,
@@ -2094,6 +2112,7 @@ pub async fn list_memories_cmd(
     memory_type: Option<String>,
     confirmed: Option<bool>,
     limit: Option<usize>,
+    held: Option<bool>,
 ) -> Result<Vec<MemoryItem>, String> {
     let client = daemon_client(&state).await;
     let daemon_req = requests::ListMemoriesRequest {
@@ -2101,7 +2120,7 @@ pub async fn list_memories_cmd(
         space: domain,
         limit: limit.unwrap_or(200),
         confirmed,
-        held: false,
+        held: held.unwrap_or(false),
     };
     let resp: responses::ListMemoriesResponse =
         client.post_json("/api/memory/list", &daemon_req).await?;

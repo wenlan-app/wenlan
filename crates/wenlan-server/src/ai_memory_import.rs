@@ -973,7 +973,7 @@ async fn open_db(
 fn require_person(headers: &axum::http::HeaderMap) -> Result<(), crate::error::ServerError> {
     if !crate::memory_routes::caller_is_person(headers) {
         return Err(crate::error::ServerError::ValidationError(
-            "ai_memory_import_needs_the_person: only the person turns following AI tools' memory on or off, or takes back what it brought in; ask them to do it in Wenlan or in their own terminal (`wenlan sources ai-memory`)"
+            "Only the person turns following AI tools' memory on or off, or takes back what it brought in; ask them to do it in Wenlan or in their own terminal (`wenlan sources ai-memory stop`, `wenlan sources ai-memory undo <tool>`)"
                 .into(),
         ));
     }

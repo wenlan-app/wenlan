@@ -655,6 +655,8 @@ pub async fn decide_memories(
         writeln!(output, "No memories are on hold.")?;
         return Ok(());
     }
+    let mut decided = 0;
+    let mut left = 0;
     for item in held.memories {
         let Some(memory) = client
             .get_memory_detail(&item.source_id)
@@ -676,7 +678,7 @@ pub async fn decide_memories(
             .filter(|note| !note.trim().is_empty());
         writeln!(
             output,
-            "{} disagrees with a memory.",
+            "{} remembers it differently.",
             wenlan_core::skill_registry::printable(tool)
         )?;
         writeln!(
@@ -692,14 +694,18 @@ pub async fn decide_memories(
                 wenlan_core::skill_registry::printable(note)
             )?;
         } else {
-            writeln!(
-                output,
-                "  {}",
-                wenlan_core::skill_registry::printable(&wenlan_types::memory::hold_versions(
-                    reason, None
-                ))
-            )?;
-            writeln!(output, "  The complete newer note is unavailable.")?;
+            let tool = wenlan_core::skill_registry::printable(tool);
+            if reason.contains("remembers it differently: ") {
+                writeln!(
+                    output,
+                    "  {tool}'s newer note is too long to offer here; open {tool} to read it."
+                )?;
+            } else {
+                writeln!(
+                    output,
+                    "  {tool} has a different note; open {tool} to read it."
+                )?;
+            }
         }
         if !person {
             writeln!(
@@ -720,6 +726,7 @@ pub async fn decide_memories(
             output.flush()?;
             let mut choice = String::new();
             if input.read_line(&mut choice)? == 0 {
+                left += 1;
                 break;
             }
             if matches!(choice.trim(), "2" | "3") || (choice.trim() == "1" && note.is_some()) {
@@ -741,10 +748,14 @@ pub async fn decide_memories(
                 }
             }
             match choice.trim() {
-                "" => break,
+                "" => {
+                    left += 1;
+                    break;
+                }
                 "1" if note.is_some() => {
                     client.decide_newer_memory(&item.source_id, note.unwrap(), &memory.content).await
                         .map_err(|_| anyhow!("Could not keep the newer note. Run `wenlan memories decide` again."))?;
+                    decided += 1;
                     writeln!(output, "Kept the newer note.")?;
                     break;
                 }
@@ -762,13 +773,30 @@ pub async fn decide_memories(
                             "The memory was not confirmed. Run `wenlan memories decide` again."
                         );
                     }
+                    decided += 1;
                     writeln!(output, "Kept what Wenlan has.")?;
                     break;
                 }
                 "3" => {
                     client.decide_forget_memory(&item.source_id).await
                         .map_err(|_| anyhow!("Could not confirm that the memory was forgotten and can be restored. Check your memories before trying again."))?;
-                    writeln!(output, "Forgot the memory.")?;
+                    writeln!(output, "Forgot it. Press u to undo, or Enter to go on.")?;
+                    output.flush()?;
+                    let mut undo = String::new();
+                    input.read_line(&mut undo)?;
+                    if undo.trim() == "u" {
+                        if !client
+                            .restore_memory(&item.source_id)
+                            .await
+                            .unwrap_or(false)
+                        {
+                            anyhow::bail!("Could not bring the memory back. Run `wenlan memories decide` to check it.");
+                        }
+                        writeln!(output, "Brought it back. It is on hold again.")?;
+                        left += 1;
+                    } else {
+                        decided += 1;
+                    }
                     break;
                 }
                 _ => writeln!(
@@ -776,6 +804,13 @@ pub async fn decide_memories(
                     "Choose an available number, or press Enter for later."
                 )?,
             }
+        }
+    }
+    if person && decided + left > 0 {
+        if left > 0 {
+            writeln!(output, "Decided {decided}. {left} left for later.")?;
+        } else {
+            writeln!(output, "Decided {decided}.")?;
         }
     }
     Ok(())
@@ -1394,6 +1429,9 @@ mod tests {
         if let Some(answer) = answer {
             responses.push(responses[1].clone());
             responses.push(answer.to_string());
+            if input.contains("\nu\n") {
+                responses.push(json!({"restored": true}).to_string());
+            }
         }
         let (base, served) = daemon_answering(responses);
         let client = crate::client::WenlanClient::for_test(&base).with_person_key_root(keys.path());
@@ -1462,16 +1500,21 @@ mod tests {
 
     #[tokio::test]
     async fn ux_mem_7_neither_choice_forgets_the_memory() {
-        let (_, requests) = decision_fixture(
+        let (screen, requests) = decision_fixture(
             "Codex remembers it differently: Use npm.",
             true,
-            "3\n",
+            "3\nu\n",
             Some(json!({"deleted": true, "restorable": true})),
         )
         .await;
         assert!(requests[3].starts_with("delete /api/memory/delete/mem_pnpm "));
         assert!(requests[3].contains("x-wenlan-caller: person\r\n"));
         assert!(requests[3].contains("x-wenlan-person-key:"));
+        assert!(requests[4].starts_with("post /api/memory/restore/mem_pnpm "));
+        assert!(requests[4].contains("x-wenlan-caller: person\r\n"));
+        assert!(requests[4].contains("x-wenlan-person-key:"));
+        assert!(screen.contains("Brought it back. It is on hold again."));
+        assert!(screen.ends_with("Decided 0. 1 left for later.\n"));
     }
 
     #[tokio::test]
@@ -1522,7 +1565,13 @@ mod tests {
             let (screen, requests) = decision_fixture(&reason, true, "1\n\n", None).await;
             assert_eq!(requests.len(), 2);
             assert!(!screen.contains("1 Codex's newer note"));
-            assert!(screen.contains("complete newer note is unavailable"));
+            if reason.contains("remembers it differently: ") {
+                assert!(screen.contains(
+                    "Codex's newer note is too long to offer here; open Codex to read it."
+                ));
+            } else {
+                assert!(screen.contains("Codex has a different note; open Codex to read it."));
+            }
             assert!(screen.contains("Choose an available number"));
         }
         let (_, requests) =

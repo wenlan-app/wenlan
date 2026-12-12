@@ -1765,6 +1765,14 @@ Options:
 - `--pending`: Only pending captures (not yet confirmed; what the MCP list_pending tool returns).
 - `--held`: Only memories on hold: an AI tool's note disagrees with them, so no AI tool is given them until you decide.
 
+#### `wenlan memories decide`
+
+Decide what to keep when AI tools disagree.
+
+```text
+wenlan memories decide [OPTIONS]
+```
+
 #### `wenlan memories pending`
 
 List captures waiting for review (the list_pending tool).

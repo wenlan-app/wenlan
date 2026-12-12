@@ -1955,6 +1955,7 @@ pub fn run() {
             search::confirm_memory,
             search::set_stability_cmd,
             search::delete_memory,
+            search::restore_memory,
             search::create_entity_cmd,
             search::list_entities_cmd,
             search::query_entities_cmd,

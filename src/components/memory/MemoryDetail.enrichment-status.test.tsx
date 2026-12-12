@@ -877,7 +877,7 @@ describe("MemoryDetail Info and history", () => {
   it("ux_mem_7_unknown_note_offers_only_available_choices", async () => {
     vi.mocked(tauri.getMemoryDetail).mockResolvedValue({ ...memory, on_hold: "Codex remembers it differently." });
     render(<MemoryDetail sourceId="mem-1" onBack={vi.fn()} onNavigateEntity={vi.fn()} onNavigateMemory={vi.fn()} />, { wrapper });
-    expect(await screen.findByText("Codex has a different note; open that tool to read it")).toBeVisible();
+    expect(await screen.findByText("Codex has a different note; open Codex to read it.")).toBeVisible();
     expect(screen.queryByRole("button", { name: "Codex's newer note" })).toBeNull();
     expect(screen.getByRole("button", { name: "What Wenlan has" })).toBeEnabled();
     expect(screen.getByRole("button", { name: "Neither" })).toBeEnabled();
@@ -886,16 +886,25 @@ describe("MemoryDetail Info and history", () => {
   it("ux_mem_7_truncated_note_is_not_offered_as_full_note", async () => {
     vi.mocked(tauri.getMemoryDetail).mockResolvedValue({ ...memory, on_hold: `Codex remembers it differently: ${"a".repeat(200)}` });
     render(<MemoryDetail sourceId="mem-1" onBack={vi.fn()} onNavigateEntity={vi.fn()} onNavigateMemory={vi.fn()} />, { wrapper });
-    expect(await screen.findByText(/Codex's newer note may be incomplete/)).toBeVisible();
+    expect(await screen.findByText(/Codex's newer note is too long to offer here; open Codex to read it\./)).toBeVisible();
     expect(screen.queryByRole("button", { name: "Codex's newer note" })).toBeNull();
   });
 
-  it("ux_mem_7_neither_forgets", async () => {
-    vi.mocked(tauri.getMemoryDetail).mockResolvedValue({ ...memory, on_hold: "Codex remembers it differently: New note." });
-    vi.mocked(tauri.deleteMemory).mockResolvedValue();
-    render(<MemoryDetail sourceId="mem-1" onBack={vi.fn()} onNavigateEntity={vi.fn()} onNavigateMemory={vi.fn()} />, { wrapper });
+  it("ux_mem_7_neither_forgets and Undo puts the memory back on hold", async () => {
+    const held = { ...memory, on_hold: "Codex remembers it differently: New note." };
+    vi.mocked(tauri.getMemoryDetail).mockResolvedValue(held);
+    vi.mocked(tauri.deleteMemory).mockImplementation(async () => { vi.mocked(tauri.getMemoryDetail).mockResolvedValue(null); });
+    const onBack = vi.fn();
+    render(<MemoryDetail sourceId="mem-1" onBack={onBack} onNavigateEntity={vi.fn()} onNavigateMemory={vi.fn()} />, { wrapper });
     await userEvent.click(await screen.findByRole("button", { name: "Neither" }));
     await waitFor(() => expect(tauri.deleteMemory).toHaveBeenCalledWith("mem-1", false));
+    expect(await screen.findByText("Forgot this memory.")).toBeVisible();
+    expect(onBack).not.toHaveBeenCalled();
+    vi.mocked(tauri.restoreMemory).mockImplementation(async () => { vi.mocked(tauri.getMemoryDetail).mockResolvedValue(held); });
+    await userEvent.click(screen.getByRole("button", { name: "Undo" }));
+    expect(tauri.restoreMemory).toHaveBeenCalledWith("mem-1");
+    expect(await screen.findByText("It is on hold again.")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Neither" })).toBeEnabled();
   });
 
   it("ux_mem_7_refuses_changed_hold_reason", async () => {

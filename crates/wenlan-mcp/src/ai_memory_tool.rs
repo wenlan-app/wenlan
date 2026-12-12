@@ -14,7 +14,7 @@ use wenlan_types::ai_memory_import::{
 };
 use wenlan_types::personal_rules::AiToolAnswerSource;
 use wenlan_types::requests::{HeldMemoryAnswer, HeldMemoryChoice, ListMemoriesRequest};
-use wenlan_types::responses::{ConfirmResponse, ListMemoriesResponse};
+use wenlan_types::responses::{ConfirmResponse, ListMemoriesResponse, RestoreMemoryResponse};
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -38,7 +38,7 @@ fn tool_name(tool: &str) -> &str {
         other => other,
     }
 }
-pub(super) fn status_text(status: &AiMemoryImportStatus) -> String {
+pub(super) fn status_text(status: &AiMemoryImportStatus, can_prompt: bool) -> String {
     let state = if status.off {
         "off"
     } else if status.import.is_some() {
@@ -51,7 +51,7 @@ pub(super) fn status_text(status: &AiMemoryImportStatus) -> String {
         status.held
     )];
     if !status.off && !status.ready {
-        lines.push("Waiting for background AI.".into());
+        lines.push("Waiting until an AI is set up in Wenlan.".into());
     }
     let import = status.import.as_ref();
     let brought_in = import
@@ -82,8 +82,23 @@ pub(super) fn status_text(status: &AiMemoryImportStatus) -> String {
             tool_name(tool)
         ));
     }
+    if status.held > 0 {
+        lines.push(
+            if can_prompt {
+                "To decide what is on hold, run `wenlan memories decide`, or ask to decide it here."
+            } else {
+                "To decide what is on hold, run `wenlan memories decide` in your own terminal."
+            }
+            .into(),
+        );
+    }
     if !status.off {
-        lines.push("To turn it off or take memories back, say so here.".into());
+        let instruction = if can_prompt {
+            "To turn it off or take memories back, say so here."
+        } else {
+            "To turn it off, run `wenlan sources ai-memory stop`. To take one tool's memories back, run `wenlan sources ai-memory undo <tool>`."
+        };
+        lines.push(instruction.into());
     }
     lines.join("\n")
 }
@@ -122,13 +137,22 @@ impl WenlanMcpServer {
         peer: &Peer<RoleServer>,
         params: AiMemoryParams,
     ) -> Result<CallToolResult, McpError> {
+        let command = match (params.action.as_str(), params.tool.as_deref()) {
+            ("stop", _) => "wenlan sources ai-memory stop".to_owned(),
+            ("take_back", tool) => format!(
+                "wenlan sources ai-memory undo {}",
+                tool.filter(|t| matches!(*t, "codex" | "claude-code"))
+                    .unwrap_or("<tool>")
+            ),
+            _ => "wenlan sources ai-memory".to_owned(),
+        };
         if !trusted(self) {
-            return Ok(result("Use `wenlan sources ai-memory` on this computer."));
+            return Ok(result(format!("Use `{command}` on this computer.")));
         }
         if params.action != "status" && !self.host_prompt_reaches_the_person(peer) {
-            return Ok(result(
-                "Only you can answer. Run `wenlan sources ai-memory` on this computer.",
-            ));
+            return Ok(result(format!(
+                "Only you can answer. Run `{command}` on this computer."
+            )));
         }
         let status: AiMemoryImportStatus =
             match self.client.get("/api/import/ai-memory").await {
@@ -138,7 +162,12 @@ impl WenlanMcpServer {
                 )),
             };
         let tool = match (params.action.as_str(), params.tool.as_deref()) {
-            ("status", None) => return Ok(result(status_text(&status))),
+            ("status", None) => {
+                return Ok(result(status_text(
+                    &status,
+                    self.host_prompt_reaches_the_person(peer),
+                )))
+            }
             ("stop", None) => None,
             ("take_back", Some(tool @ ("codex" | "claude-code"))) => Some(tool),
             _ => {
@@ -152,13 +181,18 @@ impl WenlanMcpServer {
                 let count = status.import.as_ref().and_then(|summary| {
                     summary.brought_in.iter().find(|row| row.tool == tool)
                 }).map_or(0, |row| row.memories);
-                format!("Take back everything brought in from {}? There are currently {count} memories to take back. Wenlan also stops reading its notes. Memories you edited stay.", tool_name(tool))
+                let count_message = if count == 1 {
+                    "There is currently 1 memory to take back.".to_owned()
+                } else {
+                    format!("There are currently {count} memories to take back.")
+                };
+                format!("Take back everything brought in from {}? {count_message} Wenlan also stops reading its notes. Memories you edited stay.", tool_name(tool))
             }
             None => "Turn off what your AI tools remember? Wenlan takes back what it brought in and you did not edit.".into(),
         };
         let answer = super::rule_answer_tool::ask_host(peer, &question).await;
         if plan_answer_source("ai_memory", None, answer).is_err() {
-            return Ok(result("Only you can answer. Nothing changed."));
+            return Ok(result("Nothing changed."));
         }
         let (header, marker) = AI_TOOL_MARKER;
         let message = if let Some(tool) = tool {
@@ -176,8 +210,13 @@ impl WenlanMcpServer {
                 .await
             {
                 Ok(undo) => format!(
-                    "Took back {} memories from {} and stopped reading its notes.",
+                    "Took back {} {} from {} and stopped reading its notes.",
                     undo.taken_back,
+                    if undo.taken_back == 1 {
+                        "memory"
+                    } else {
+                        "memories"
+                    },
                     tool_name(tool)
                 ),
                 Err(_) => {
@@ -238,7 +277,8 @@ impl WenlanMcpServer {
                 ))
             }
         };
-        let mut asked = 0;
+        let mut total = list.memories.len();
+        let mut decided = 0;
         let mut skipped = false;
         for mut memory in list.memories {
             // The list contains one representative chunk. A decision must
@@ -260,6 +300,7 @@ impl WenlanMcpServer {
                 memory.on_hold = full.on_hold;
             }
             let Some(reason) = memory.on_hold.as_deref() else {
+                total -= 1;
                 continue;
             };
             let (tool, newer) = wenlan_types::memory::tool_disagreement(reason)
@@ -269,15 +310,26 @@ impl WenlanMcpServer {
                 skipped = true;
                 continue;
             }
-            asked += 1;
-            let mut question = format!("A memory is on hold.\nWenlan has: {}", memory.content);
+            let opening = tool
+                .map(|tool| format!("{tool} remembers it differently."))
+                .unwrap_or_else(|| "A memory is on hold.".into());
+            let mut question = format!("{opening}\nWenlan has: {}", memory.content);
             if let Some(newer) = newer {
                 question.push_str(&format!(
                     "\n{} now says: {newer}",
                     tool.unwrap_or("The AI tool")
                 ));
             } else {
-                question.push_str("\nThe newer note is unavailable.");
+                let tool = tool.unwrap_or("The AI tool");
+                if reason.contains("remembers it differently: ") {
+                    question.push_str(&format!(
+                        "\n{tool}'s newer note is too long to offer here; open {tool} to read it."
+                    ));
+                } else {
+                    question.push_str(&format!(
+                        "\n{tool} has a different note; open {tool} to read it."
+                    ));
+                }
             }
             question
                 .push_str("\nUntil you choose, no AI tool gets either. Only you can answer this.");
@@ -301,20 +353,17 @@ impl WenlanMcpServer {
                 ElicitationAction::Decline => HostAnswer::Decline,
                 _ => HostAnswer::Cancel,
             };
-            if plan_answer_source("decide_held_memory", None, Some(host)).is_err() {
-                return Ok(result(
-                    "Only you can answer. Run `wenlan memories decide` to continue.",
-                ));
-            }
-            let Some(choice) = response
+            let source = plan_answer_source("decide_held_memory", None, Some(host));
+            let choice = response
                 .content
                 .as_ref()
                 .and_then(|v| v.get("choice"))
-                .and_then(|v| v.as_str())
-            else {
-                return Ok(result(
-                    "Only you can answer. Run `wenlan memories decide` to continue.",
-                ));
+                .and_then(|v| v.as_str());
+            let (Ok(_), Some(choice)) = (source, choice) else {
+                if decided == 0 {
+                    return Ok(result("Nothing changed."));
+                }
+                break;
             };
             let choice = match choice {
                 "newer" if newer.is_some() => HeldMemoryChoice::Newer,
@@ -339,13 +388,42 @@ impl WenlanMcpServer {
             if !matches!(reply, Ok(r) if r.updated) {
                 return Ok(result("A memory changed or could not be saved. Run `wenlan memories decide` to see it again."));
             }
+            if choice == HeldMemoryChoice::Neither {
+                let answer = super::rule_answer_tool::ask_host(
+                    peer,
+                    "Forgot it. Undo? It comes back on hold.",
+                )
+                .await;
+                if plan_answer_source("decide_held_memory", None, answer).is_ok() {
+                    let path = format!(
+                        "/api/memory/restore/{}",
+                        super::url_encode_simple(&memory.source_id)
+                    );
+                    let restored: Result<RestoreMemoryResponse, _> = self
+                        .client
+                        .post_with_header(&path, &(), AI_TOOL_MARKER.0, AI_TOOL_MARKER.1)
+                        .await;
+                    if !matches!(restored, Ok(r) if r.restored) {
+                        return Ok(result("Could not bring the memory back. Run `wenlan memories decide` to check it."));
+                    }
+                    continue;
+                }
+            }
+            decided += 1;
         }
-        Ok(result(if skipped {
-            "Some held memories still need your attention. Run `wenlan memories decide` to see them."
-        } else if asked == 0 {
-            "No tool disagreement is waiting for your decision."
+        Ok(result(if total == 0 {
+            "No tool disagreement is waiting for your decision.".into()
         } else {
-            "Finished asking about held memories. Anything left for later stays on hold."
+            let left = total - decided;
+            let mut summary = if left == 0 {
+                format!("Decided {decided}.")
+            } else {
+                format!("Decided {decided}. {left} left for later.")
+            };
+            if skipped {
+                summary.push_str(" Run `wenlan memories decide` to see the rest.");
+            }
+            summary
         }))
     }
 }

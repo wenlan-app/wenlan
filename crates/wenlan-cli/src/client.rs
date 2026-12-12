@@ -1029,6 +1029,18 @@ impl WenlanClient {
         Ok(())
     }
 
+    pub(crate) async fn restore_memory(&self, id: &str) -> Result<bool> {
+        anyhow::ensure!(
+            self.is_local(),
+            "Decide from your own terminal on this computer."
+        );
+        let url = self.team_url(&["api", "memory", "restore", id], &[])?;
+        let result: wenlan_types::responses::RestoreMemoryResponse = self
+            .team_call_as_person(reqwest::Method::POST, url, None)
+            .await?;
+        Ok(result.restored)
+    }
+
     /// GET /api/memory/entities/{id} — full entity detail by id. `Ok(None)` on 404
     /// (used by the CLI's id-or-name resolver to fall back to a name search).
     pub async fn get_entity(&self, id: &str) -> Result<Option<EntityDetail>> {

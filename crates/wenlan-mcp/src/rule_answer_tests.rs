@@ -1032,6 +1032,10 @@ async fn ux_mem_7_only_the_host_sees_and_decides_the_two_versions() {
                 "source_id": "mem_held", "source": "memory", "title": "Schedule",
                 "content": "Run on Monday.", "on_hold": reason, "last_modified": 3,
                 "chunk_count": 1, "pinned": false
+            }, {
+                "source_id": "mem_neither", "source": "memory", "title": "Schedule",
+                "content": "Run on Tuesday.", "on_hold": reason, "last_modified": 3,
+                "chunk_count": 1, "pinned": false
             }]})),
         )
         .mount(&daemon)
@@ -1049,6 +1053,26 @@ async fn ux_mem_7_only_the_host_sees_and_decides_the_two_versions() {
         .expect(1)
         .mount(&daemon)
         .await;
+    Mock::given(method("POST"))
+        .and(path("/api/memory/confirm/mem_neither"))
+        .and(header(AI_TOOL_MARKER.0, AI_TOOL_MARKER.1))
+        .and(body_partial_json(json!({
+            "choice":"neither", "source":"host_prompt",
+            "shown_reason":reason, "shown_content":"Run on Tuesday."
+        })))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({"confirmed":false,"updated":true})),
+        )
+        .expect(1)
+        .mount(&daemon)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/memory/restore/mem_neither"))
+        .and(header(AI_TOOL_MARKER.0, AI_TOOL_MARKER.1))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"restored":true})))
+        .expect(1)
+        .mount(&daemon)
+        .await;
     let (mut client, _, _task) = McpTestClient::connect_with(
         server(daemon.uri()),
         client_info(),
@@ -1063,13 +1087,24 @@ async fn ux_mem_7_only_the_host_sees_and_decides_the_two_versions() {
             }),
             |request| {
                 let shown = request["params"]["message"].as_str().unwrap();
-                assert!(shown.contains("Run on Monday.") && shown.contains("Run on Friday."));
-                assert!(!shown.contains("mem_held"));
-                Some(json!({"action":"accept", "content":{"choice":"newer"}}))
+                if shown.starts_with("Forgot it. Undo? It comes back on hold.\n") {
+                    Some(json!({"action":"accept"}))
+                } else {
+                    assert!(shown.starts_with("Codex remembers it differently."));
+                    assert!(shown.contains("Run on Friday."));
+                    assert!(!shown.contains("mem_held") && !shown.contains("mem_neither"));
+                    if shown.contains("Run on Monday.") {
+                        Some(json!({"action":"accept", "content":{"choice":"newer"}}))
+                    } else {
+                        assert!(shown.contains("Run on Tuesday."));
+                        Some(json!({"action":"accept", "content":{"choice":"neither"}}))
+                    }
+                }
             },
         )
         .await;
     let text = text_of(&reply);
+    assert_eq!(text, "Decided 1. 1 left for later.");
     assert!(!text.contains("Monday") && !text.contains("Friday") && !text.contains("mem_held"));
     daemon.verify().await;
 }
