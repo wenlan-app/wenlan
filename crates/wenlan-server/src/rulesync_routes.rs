@@ -1139,8 +1139,6 @@ pub(crate) struct DeliveryStatus {
     pub path: PathBuf,
     pub at: Option<i64>,
     pub blocked: Option<&'static str>,
-    /// Rules for one project in the file as Wenlan last wrote it.
-    pub space_rules: usize,
 }
 
 pub(crate) fn delivery_status() -> BTreeMap<String, DeliveryStatus> {
@@ -2295,7 +2293,6 @@ impl Setup {
                         path: self.home.join(path),
                         at: None,
                         blocked: Some("symlink_requires_adoption"),
-                        space_rules: 0,
                     },
                 );
             }
@@ -2322,14 +2319,6 @@ impl Setup {
                     path: self.home.join(path),
                     at,
                     blocked,
-                    space_rules: match &delivery.delivered {
-                        Snapshot::File { bytes, .. } => {
-                            wenlan_core::skill_grow::space_rules_written(&String::from_utf8_lossy(
-                                bytes,
-                            ))
-                        }
-                        _ => 0,
-                    },
                 },
             );
         }

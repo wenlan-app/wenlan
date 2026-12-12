@@ -182,7 +182,7 @@ fn rules_not_sent_note(tool: &wenlan_types::skills::ToolRulesDelivery) -> Option
     if !tool.connected
         || tool.state != RulesDeliveryState::OnRequest
         || !writes_a_file
-        || tool.rule_count + tool.space_rule_count == 0
+        || tool.rule_count == 0
     {
         return None;
     }
@@ -890,7 +890,6 @@ mod tests {
             blocked_reason: None,
             delivered_at: None,
             rule_count: 1,
-            space_rule_count: 0,
         };
         let note = rules_not_sent_note(&tool).unwrap();
         assert!(note.contains("Your rules are not in Codex yet"), "{note}");
