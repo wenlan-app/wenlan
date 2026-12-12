@@ -238,7 +238,7 @@ fn validate_registered(
     source: &str,
 ) -> Result<()> {
     if !registered_spaces.contains(name) {
-        bail!("{source} names unregistered Space '{name}'");
+        bail!("No Space named '{name}' ({source}). Run `wenlan spaces list` to see your Spaces.");
     }
     Ok(())
 }
@@ -444,7 +444,10 @@ mod tests {
         };
         let error = resolve_cli_space_with(&inputs, CliSpaceOperation::Write, &registered(&[]))
             .unwrap_err();
-        assert!(error.to_string().contains("unregistered Space"));
+        assert_eq!(
+            error.to_string(),
+            "No Space named 'explicit' (--space). Run `wenlan spaces list` to see your Spaces."
+        );
     }
 
     #[test]

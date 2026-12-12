@@ -4627,6 +4627,46 @@ impl WenlanMcpServer {
         other_spaces_message(space, &req.query, &found.results)
     }
 
+    async fn space_read_error(
+        &self,
+        error: WenlanError,
+        verb: &str,
+        space: Option<&str>,
+    ) -> CallToolResult {
+        // Use the requested name, never the daemon's free-form error detail.
+        let name = match (&error, space) {
+            (
+                WenlanError::Api {
+                    status: 422,
+                    reason,
+                },
+                Some(name),
+            ) if reason.as_deref() == Some("unknown Space") => name.replace(char::is_control, " "),
+            _ => return tool_error(error, verb),
+        };
+        let mut names = Vec::new();
+        if self.transport == TransportMode::Stdio && !crate::lock_state::is_locked() {
+            if let Some(spaces) = self.client.space_names().await {
+                names.extend(spaces.into_iter().filter(|s| !s.contains(char::is_control)));
+                names.sort_unstable();
+                names.truncate(3);
+            }
+        }
+        let step = if !names.is_empty() {
+            format!(
+                "Use the exact name of one of your Spaces: {}.",
+                names.join(", ")
+            )
+        } else if effective_space(&None).as_deref() == space {
+            "Ask the person to check the Space set for this connection.".to_owned()
+        } else {
+            "Use a Space name exactly as brief shows it.".to_owned()
+        };
+        CallToolResult::error(vec![ContentBlock::text(format!(
+            "No Space named '{name}'. {step}"
+        ))])
+    }
+
     pub async fn brief_impl(&self, params: BriefParams) -> Result<CallToolResult, McpError> {
         let client = self.session_client(params.session.as_deref()).await;
         let request = wenlan_types::BriefReadRequest {
@@ -4637,7 +4677,14 @@ impl WenlanMcpServer {
         };
         let offset = params.offset.unwrap_or(0);
         let response: wenlan_types::BriefReadResponse =
-            try_call!(client.post("/api/brief", &request), "brief load");
+            match client.post("/api/brief", &request).await {
+                Ok(response) => response,
+                Err(e) => {
+                    return Ok(self
+                        .space_read_error(e, "brief load", request.space.as_deref())
+                        .await)
+                }
+            };
 
         if self.tool_profile.projects_query_output() {
             let output = query_output::project_brief(&response, offset, params.item.as_deref())
@@ -7051,8 +7098,8 @@ impl WenlanMcpServer {
             // Entity shadow pages are not notes: leave them out, as the Library does.
             ("knowledge_only", "true".to_string()),
         ];
-        if let Some(space) = space {
-            query.push(("space", space));
+        if let Some(space) = &space {
+            query.push(("space", space.clone()));
         }
         if self.agent_identity.team_member().is_some() {
             use wenlan_types::member_view::{HostedPageList, MemberPageEntry, MemberPages};
@@ -7069,10 +7116,15 @@ impl WenlanMcpServer {
             }
             return Ok(CallToolResult::structured(value));
         }
-        let resp: PageInventoryResponse = try_call!(
-            self.client.get_with_query("/api/pages", &query),
-            "list_pages"
-        );
+        let resp: PageInventoryResponse =
+            match self.client.get_with_query("/api/pages", &query).await {
+                Ok(response) => response,
+                Err(e) => {
+                    return Ok(self
+                        .space_read_error(e, "list_pages", space.as_deref())
+                        .await)
+                }
+            };
         let pages: Vec<serde_json::Value> = resp
             .pages
             .iter()
@@ -10033,6 +10085,20 @@ impl ServerHandler for WenlanMcpServer {
         }
         if let Some(refusal) = self.local_only_refusal(request.name.as_ref()) {
             return Ok(refusal);
+        }
+        let args = request.arguments.as_ref();
+        let missing = |key: &str| args.is_none_or(|args| !args.contains_key(key));
+        let message = match request.name.as_ref() {
+            "read_personal_rules" if missing("layer") => Some(
+                "Which rules should I read? Set `layer` to `shared`, `read_when_needed`, or a tool name such as `claude-code`.",
+            ),
+            "read_page" if missing("page_id") => Some(
+                "read_page needs a page ID. Find the page with recall or list_pages, then pass its ID as page_id.",
+            ),
+            _ => None,
+        };
+        if let Some(message) = message {
+            return Ok(CallToolResult::error(vec![ContentBlock::text(message)]));
         }
         if let Some(folder_space) = &self.folder_space {
             folder_space.refresh(&self.client).await;
@@ -14766,6 +14832,7 @@ mod tests {
         use wiremock::matchers::{method, path, query_param};
         use wiremock::{Mock, MockServer, ResponseTemplate};
 
+        let _pin = pin_space(None).await;
         let mock = MockServer::start().await;
         // Entity shadow pages are left out by the daemon, as in the Library.
         Mock::given(method("GET"))
@@ -14800,6 +14867,45 @@ mod tests {
         assert_eq!(pages[0]["source_count"], 2);
         assert_eq!(pages[0]["review_required"], true);
         assert_eq!(pages[1]["review_required"], false);
+
+        mock.reset().await;
+        Mock::given(path("/api/spaces"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!([{
+                "id": "1", "name": "work", "suggested": false, "starred": false,
+                "sort_order": 0, "memory_count": 0, "entity_count": 0, "created_at": 0, "updated_at": 0
+            }])))
+            .mount(&mock)
+            .await;
+        Mock::given(wiremock::matchers::path_regex("^/api/(pages|brief)$"))
+            .respond_with(ResponseTemplate::new(422).set_body_json(serde_json::json!({
+                "error": "unknown Space: nosuchspace"
+            })))
+            .mount(&mock)
+            .await;
+        let args = serde_json::json!({"space": "nosuchspace"});
+        for result in [
+            server
+                .list_pages_impl(serde_json::from_value(args.clone()).unwrap())
+                .await,
+            server
+                .brief_impl(serde_json::from_value(args).unwrap())
+                .await,
+        ] {
+            assert_eq!(
+                text_of(&result.unwrap()),
+                "No Space named 'nosuchspace'. Use the exact name of one of your Spaces: work."
+            );
+        }
+        let pinned = crate::lock_state::with_session_pin(
+            Some("nosuchspace".into()),
+            server.brief_impl(brief_params(None, None)),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            text_of(&pinned),
+            "No Space named 'nosuchspace'. Ask the person to check the Space set for this connection."
+        );
     }
 
     #[tokio::test]
