@@ -26,6 +26,8 @@ pub struct CitationSource {
     pub source_kind: String,
     pub text: String,
     pub full_text: String,
+    /// Eligible rows for bounded passage selection in a long saved memory.
+    pub(crate) memory_chunks: Vec<String>,
 }
 
 #[derive(Serialize)]
@@ -180,7 +182,7 @@ pub(super) async fn read_on(
             .unwrap_or(first)
             .content
             .chars()
-            .take(800)
+            .take(crate::citations::SOURCE_TEXT_CAP)
             .collect()
     };
     let mut snapshot = CitationSourceSnapshot {
@@ -202,6 +204,22 @@ pub(super) async fn read_on(
             &first.source_id,
         )
         .into(),
+        memory_chunks: if first.source == "memory"
+            && (chunks.len() > 1
+                || full_text
+                    .chars()
+                    .nth(crate::citations::SOURCE_TEXT_CAP)
+                    .is_some())
+        {
+            let whole = first.source_id == locator;
+            chunks
+                .into_iter()
+                .filter(|row| whole || row.id == locator)
+                .map(|row| row.content)
+                .collect()
+        } else {
+            Vec::new()
+        },
         snapshot,
         text,
         full_text,
@@ -505,6 +523,7 @@ async fn read_page_on(
         },
         source_kind: "memory".into(),
         full_text: text.clone(),
+        memory_chunks: Vec::new(),
         text,
     }))
 }
