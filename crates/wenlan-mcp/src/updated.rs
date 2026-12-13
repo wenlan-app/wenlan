@@ -125,11 +125,12 @@ impl UpdatedItem {
 
     /// Keep the original text for details and summarize the already-sanitized preview.
     pub fn set_rule_change(&mut self, before: String, after: String, diff: &str) {
-        self.changes = if before.contains('\n') || after.contains('\n') {
-            Some(rule_changes(diff))
-        } else {
-            None
-        };
+        // One-line proposals can contain hidden characters too. Only the
+        // daemon's preview makes these visible to the person deciding.
+        let ending_changed = !before.is_empty()
+            && !after.is_empty()
+            && before.ends_with('\n') != after.ends_with('\n');
+        self.changes = Some(rule_changes(diff, ending_changed));
         self.before = (!before.is_empty()).then_some(before);
         self.after = (!after.is_empty()).then_some(after);
     }
@@ -363,14 +364,14 @@ pub fn kept_tools_sentence(tools: &[String]) -> Option<String> {
 // The daemon already redacts secrets and marks invisible characters in the
 // plan diff. Keep its signed lines in order, including moves and repeated rules.
 // Empty means the host must offer the full text instead of guessing a change.
-fn rule_changes(diff: &str) -> Vec<String> {
+fn rule_changes(diff: &str, ending_changed: bool) -> Vec<String> {
     let mut changes: Vec<String> = Vec::new();
     for line in diff.lines().skip_while(|line| !line.starts_with("@@ ")) {
         if line.starts_with("@@ ") {
             continue;
         }
         if line == "\\ No newline at end of file" {
-            if let Some(last) = changes.last_mut() {
+            if let Some(last) = changes.last_mut().filter(|_| ending_changed) {
                 last.push_str(" [no final newline]");
             }
             continue;
@@ -514,10 +515,23 @@ mod compact_rule_change_tests {
     }
 
     #[test]
+    fn single_line_proposal_shows_invisible_characters_as_the_daemon_marked_them() {
+        let mut item = UpdatedItem::new(UpdatedKind::Rule, "Shared rules", "chat");
+        let diff = "--- a\n+++ b\n@@ -1,1 +1,1 @@\n-Read notes\n\\ No newline at end of file\n+Read<U+200B> notes\n\\ No newline at end of file\n";
+        item.set_rule_change("Read notes".into(), "Read\u{200b} notes".into(), diff);
+        item.waiting = true;
+        assert_eq!(item.after.as_deref(), Some("Read\u{200b} notes"));
+        let text = format_updated_text(&UpdatedCard::one_plan(vec![item]));
+        assert!(text.contains("+Read<U+200B> notes"));
+        assert!(!text.contains('\u{200b}'));
+        assert!(!text.contains("no final newline"));
+    }
+
+    #[test]
     fn keep_hunk_order_signed_content_and_visible_whitespace() {
         let diff = "--- a\n+++ b\n@@ -2,1 +2,1 @@\n---old\n+++new\n@@ -5,1 +5,1 @@\n- \n+<U+0009>\n\\ No newline at end of file\n";
         assert_eq!(
-            rule_changes(diff),
+            rule_changes(diff, true),
             [
                 "---old",
                 "+++new",
@@ -525,6 +539,6 @@ mod compact_rule_change_tests {
                 "+<U+0009> [no final newline]"
             ]
         );
-        assert!(rule_changes("no preview").is_empty());
+        assert!(rule_changes("no preview", false).is_empty());
     }
 }

@@ -60,11 +60,16 @@
   .diff, .chips, .bottom, .full-label { margin-top: 8px; }
   .change { display: flex; gap: 8px; white-space: pre-wrap; overflow-wrap: anywhere; }
   .change + .change { margin-top: 4px; }
+  .sample { color: var(--text); margin-top: 4px; font-weight: 400; }
+  .sample > :last-child { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  details[open] .sample { display: none; }
   .change-sign { flex: none; font-weight: 700; }
   .change-add .change-sign, .chip-ok { color: var(--green); }
   .change-remove .change-sign { color: var(--red); }
   .sr-only { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; }
   .bottom { margin-top: 12px; border-top: 1px solid var(--border); padding-top: 8px; color: var(--muted); font-size: 12px; }
+  .group .bottom { border: 0; margin-top: 4px; padding-top: 0; }
+  .group .item + .item { margin-top: 8px; padding-top: 8px; }
   .bottom details[open] { width: 100%; }
   .bottom details { min-width: 0; }
   .from { overflow-wrap: anywhere; }
@@ -316,7 +321,7 @@
     lines.forEach(function (line) {
       if (typeof line !== "string" || !/^[+-]/.test(line)) return;
       var added = line[0] === "+";
-      var change = document.createElement("div");
+      var change = document.createElement("span");
       change.className = "change " + (added ? "change-add" : "change-remove");
       var sign = document.createElement("span");
       sign.className = "change-sign";
@@ -349,6 +354,7 @@
     clear(header);
     clear(itemsEl);
 
+    itemsEl.className = "items";
     if (plan) {
       renderWaitingPlan(plan, header, itemsEl);
       card.hidden = false;
@@ -364,6 +370,7 @@
       return it.kind === "rule" && it.title !== it.after;
     });
     var singleRule = pendingRules && updated.items.length === 1;
+    if (pendingRules && !singleRule) itemsEl.classList.add("group");
     if (pendingRules) {
       header.textContent = singleRule ? updated.items[0].title : "Rule changes";
       var status = document.createElement("span");
@@ -438,7 +445,8 @@
         fullText(full, item.waiting ? "Proposed" : "After", item.after);
         bottom.appendChild(full);
       }
-      if (item.from) {
+      if (item.from && (!pendingRules || i === updated.items.length - 1 ||
+          !updated.items.every(function (it) { return it && it.from === item.from; }))) {
         var from = document.createElement("span");
         from.className = "from";
         from.textContent = "From " + item.from;
@@ -449,10 +457,10 @@
     }
 
     card.hidden = false;
-    // Keep the preview within the height of a short chat reply. Compare the
-    // rendered text, so narrow embeds, zoom and CJK wrapping are respected.
-    itemsEl.querySelectorAll(".diff").forEach(function (diff) {
-      if (diff.offsetHeight <= 12 * parseFloat(getComputedStyle(diff).lineHeight)) return;
+    // Include headers and controls in the budget for multi-layer proposals.
+    // A single long rule still fits in a narrow chat, even at 280px wide.
+    var diffs = Array.from(itemsEl.querySelectorAll(".diff"));
+    if (card.getBoundingClientRect().height > 400) diffs.forEach(function (diff) {
       var added = diff.querySelectorAll(".change-add").length;
       var removed = diff.querySelectorAll(".change-remove").length;
       var waiting = diff.dataset.waiting === "true";
@@ -461,6 +469,13 @@
       if (added) counts.push(amount(added) + (waiting ? " to add" : " added"));
       if (removed) counts.push(amount(removed) + (waiting ? " to remove" : " removed"));
       var more = disclosure(counts.join(" · "));
+      // Keep a sample of the first change beside the count, only while folded.
+      var example = diff.querySelector(".change");
+      if (example) {
+        var sample = example.cloneNode(true);
+        sample.classList.add("sample");
+        more.firstChild.appendChild(sample);
+      }
       diff.replaceWith(more);
       more.appendChild(diff);
     });
