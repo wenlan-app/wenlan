@@ -155,9 +155,8 @@ pub async fn run_title_enrichment_slice(
 
 /// A memory that matches no growable page is finished for this generation:
 /// record the step as ok at the input's version and report the terminal
-/// no-match. Reached three ways -- nothing matched at all, the matched page
-/// vanished before the reload, and the reloaded page no longer satisfies the
-/// match -- which is why it is one function rather than three copies.
+/// no-match. This also covers a match that disappeared before reload or a
+/// delayed input the page has already linked.
 async fn terminal_no_match(
     db: &MemoryDB,
     source_id: &str,
@@ -177,7 +176,7 @@ async fn terminal_no_match(
 
 /// Advance one restart-safe Page-growth item. Matching is CPU-only and occurs
 /// before admission to the model. A no-match result is terminal for the
-/// current memory generation; a match gets exactly one model request and a
+/// current memory generation. New evidence gets one model request and a
 /// dual Memory/Page CAS commit.
 pub async fn run_page_growth_slice(
     db: &MemoryDB,
@@ -229,12 +228,20 @@ pub async fn run_page_growth_slice(
         });
     };
 
+    // A NULL source Space means Unfiled. Passing None to the matcher
+    // would let a more similar page in another Space win instead.
+    let target_space = Some(
+        input
+            .space
+            .as_deref()
+            .unwrap_or(crate::db::UNFILED_SPACE_ID),
+    );
     let Some(page) = db
         .find_growable_page_scoped(
             input.entity_id.as_deref(),
             &mem_embedding,
             growth_threshold,
-            input.space.as_deref(),
+            target_space,
         )
         .await?
     else {
@@ -264,7 +271,7 @@ pub async fn run_page_growth_slice(
             input.entity_id.as_deref(),
             &mem_embedding,
             growth_threshold,
-            input.space.as_deref(),
+            target_space,
         )
         .await?
         .is_none_or(|matched| matched.id != page.id)
@@ -285,37 +292,29 @@ pub async fn run_page_growth_slice(
         });
     }
     let clean_current = crate::citations::strip_markers(&page.content);
-    let evidence = db.get_page_evidence(&page.id).await.unwrap_or_default();
-    let mut locators: Vec<String> = evidence
-        .iter()
-        .filter(|item| item.source_kind == "memory")
-        .filter_map(|item| item.locator.clone())
-        .filter(|locator| locator != &input.source_id)
-        .collect();
-    let mut seen = std::collections::HashSet::new();
-    locators.retain(|locator| seen.insert(locator.clone()));
-    locators.push(input.source_id.clone());
-
-    let memories = db.get_memories_by_source_ids(&locators).await?;
-    let by_source: std::collections::HashMap<_, _> = memories
-        .into_iter()
-        .map(|memory| (memory.source_id.clone(), memory))
-        .collect();
-    let kinds = db.resolve_source_kinds(&locators).await.unwrap_or_default();
-    let numbered: Vec<crate::citations::NumberedSource> = locators
-        .iter()
-        .filter_map(|locator| by_source.get(locator))
-        .enumerate()
-        .map(|(index, memory)| crate::citations::NumberedSource {
-            index: (index + 1) as u32,
-            source_kind: kinds
-                .get(&memory.source_id)
-                .cloned()
-                .unwrap_or_else(|| "memory".to_string()),
-            locator: memory.source_id.clone(),
-            text: memory.content.chars().take(800).collect(),
-        })
-        .collect();
+    let Some(numbered) = growth_sources(
+        db,
+        &page,
+        &input.source_id,
+        &input.content,
+        Some(input.version),
+    )
+    .await?
+    else {
+        if db.get_page_source_revision(&page.id).await? != expected_source_revision
+            || db
+                .get_page(&page.id)
+                .await?
+                .is_none_or(|current| current.version != page.version)
+        {
+            return Ok(PageGrowthSliceReport {
+                selected: true,
+                matched: true,
+                ..Default::default()
+            });
+        }
+        return terminal_no_match(db, &input.source_id, input.version).await;
+    };
     if numbered
         .last()
         .is_none_or(|source| source.locator != input.source_id)
@@ -1083,6 +1082,85 @@ pub(crate) fn overlap_terms(text: &str) -> std::collections::HashSet<String> {
     terms
 }
 
+/// A same-second or unknown timestamp cannot prove the source was already read.
+fn source_already_cited(linked_at: i64, last_modified: i64) -> bool {
+    linked_at > 0 && last_modified > 0 && linked_at > last_modified
+}
+
+/// None means the matching page already cites this input. A missing trigger
+/// stays a failed lookup so the caller can use its existing retry path.
+async fn growth_sources(
+    db: &MemoryDB,
+    page: &crate::pages::Page,
+    source_id: &str,
+    content: &str,
+    expected_version: Option<i64>,
+) -> Result<Option<Vec<crate::citations::NumberedSource>>, WenlanError> {
+    use crate::read_scope::ReadScope;
+    let scope = match page.space.as_deref() {
+        None | Some(crate::db::UNFILED_SPACE_ID) => ReadScope::Uncategorized,
+        Some(space) => ReadScope::Space(space.to_owned()),
+    };
+    // The triggering source can be a folder document or a web page. The
+    // scoped citation reader supports both as well as ordinary memories.
+    let Some(trigger) = db
+        .citation_source_metadata(&[source_id.to_owned()], &scope)
+        .await?
+        .pop()
+    else {
+        return Ok(Some(Vec::new()));
+    };
+    let evidence = db.get_page_evidence(&page.id).await?;
+    let current =
+        expected_version.map_or_else(|| trigger.content == content, |v| trigger.version == v);
+    // A replacement can preserve the original input timestamp. Links have
+    // no generation stamp, so only skip the initial generation of a source
+    // used to write the page. A manual attachment alone is not such proof.
+    if current
+        && trigger.version == 1
+        && evidence.iter().any(|edge| {
+            edge.source_kind == "memory"
+                && matches!(
+                    edge.link_reason.as_deref(),
+                    Some("distill" | "re_distill" | "page_growth")
+                )
+                && edge.locator.as_deref() == Some(source_id)
+                && source_already_cited(edge.linked_at, trigger.last_modified)
+        })
+    {
+        return Ok(None);
+    }
+
+    // Keep prior references in the page's own source list. Only number the
+    // inputs readable in this Space, in link order, with the trigger last.
+    let locators: Vec<_> = evidence
+        .into_iter()
+        .filter(|edge| edge.source_kind == "memory")
+        .filter_map(|edge| edge.locator)
+        .filter(|s| s != source_id)
+        .collect();
+    // A hold or retirement can leave a historical link in place. Use
+    // the same current-source checks as the trigger before building a prompt.
+    let mut memories = db.citation_source_metadata(&locators, &scope).await?;
+    memories.push(trigger);
+    let ids: Vec<_> = memories.iter().map(|m| m.source_id.clone()).collect();
+    let kinds = db.resolve_source_kinds(&ids).await?;
+    let numbered = memories
+        .into_iter()
+        .enumerate()
+        .map(|(index, memory)| crate::citations::NumberedSource {
+            index: (index + 1) as u32,
+            source_kind: kinds
+                .get(&memory.source_id)
+                .cloned()
+                .unwrap_or_else(|| "memory".to_string()),
+            locator: memory.source_id,
+            text: memory.content.chars().take(800).collect(),
+        })
+        .collect();
+    Ok(Some(numbered))
+}
+
 /// Check if new memory matches an existing page; if so, update it.
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn grow_page(
@@ -1100,6 +1178,7 @@ pub(crate) async fn grow_page(
         _ => return Ok(false),
     };
 
+    let target_space = Some(space.unwrap_or(crate::db::UNFILED_SPACE_ID));
     // Get memory embedding for similarity check
     let embeddings = db.generate_embeddings(&[content.to_string()])?;
     let mem_embedding = match embeddings.first() {
@@ -1108,7 +1187,7 @@ pub(crate) async fn grow_page(
     };
 
     let page = match db
-        .find_page_to_grow_scoped(entity_id, mem_embedding, growth_threshold, space)
+        .find_page_to_grow_scoped(entity_id, mem_embedding, growth_threshold, target_space)
         .await?
     {
         Some(c) => c,
@@ -1130,7 +1209,7 @@ pub(crate) async fn grow_page(
     // the row but not the decision, and a page that stopped being a legal growth
     // target in the match-to-reload window must not reach the model.
     if db
-        .find_page_to_grow_scoped(entity_id, mem_embedding, growth_threshold, space)
+        .find_page_to_grow_scoped(entity_id, mem_embedding, growth_threshold, target_space)
         .await?
         .is_none_or(|matched| matched.id != page.id)
     {
@@ -1144,35 +1223,9 @@ pub(crate) async fn grow_page(
 
     // (b) Numbered source list = this page's memory-kind evidence (linked
     // order), with the triggering new memory appended last.
-    let evidence = db.get_page_evidence(&page.id).await.unwrap_or_default();
-    let mut locators: Vec<String> = evidence
-        .iter()
-        .filter(|e| e.source_kind == "memory")
-        .filter_map(|e| e.locator.clone())
-        .filter(|locator| locator != source_id)
-        .collect();
-    let mut seen = std::collections::HashSet::new();
-    locators.retain(|locator| seen.insert(locator.clone()));
-    locators.push(source_id.to_string());
-    let mems = db.get_memories_by_source_ids(&locators).await?;
-    // Resolve each source's typed kind (spec §5.1): the existing evidence is
-    // pre-filtered to 'memory', but the newly-triggering `source_id` may be a
-    // folder-doc or webpage source, so every entry resolves through the
-    // shared resolver rather than hardcoding 'memory'.
-    let kinds = db.resolve_source_kinds(&locators).await.unwrap_or_default();
-    let numbered: Vec<crate::citations::NumberedSource> = mems
-        .iter()
-        .enumerate()
-        .map(|(i, m)| crate::citations::NumberedSource {
-            index: (i + 1) as u32,
-            source_kind: kinds
-                .get(&m.source_id)
-                .cloned()
-                .unwrap_or_else(|| "memory".to_string()),
-            locator: m.source_id.clone(),
-            text: m.content.chars().take(800).collect(),
-        })
-        .collect();
+    let Some(numbered) = growth_sources(db, &page, source_id, content, None).await? else {
+        return Ok(false);
+    };
     if numbered
         .last()
         .is_none_or(|s| s.locator.as_str() != source_id)
@@ -2126,6 +2179,143 @@ mod tests {
         )
         .await
         .unwrap();
+    }
+
+    #[test]
+    fn already_cited_requires_strict_positive_timestamps() {
+        assert!(source_already_cited(101, 100));
+        assert!(!source_already_cited(100, 100));
+        assert!(!source_already_cited(99, 100));
+        assert!(!source_already_cited(0, 100));
+        assert!(!source_already_cited(101, 0));
+        assert!(!source_already_cited(101, -1));
+    }
+
+    #[tokio::test]
+    async fn page_growth_uses_only_new_and_current_evidence() {
+        let (db, _dir) = test_db().await;
+        let entity = db
+            .create_entity("Growth", "Topic", Some("work"))
+            .await
+            .unwrap();
+        let page_id = "growth-check";
+        insert_growth_page(&db, page_id, &entity, "work", "Checked prose.").await;
+        let prior = "prior";
+        let original = "already incorporated";
+        let mut doc = make_doc(prior, original);
+        doc.entity_id = Some(entity.clone());
+        doc.space = Some("work".into());
+        doc.last_modified = 1_000;
+        db.upsert_documents(vec![doc]).await.unwrap();
+        db.record_enrichment_step_at_version(prior, "entity_extract", "ok", None, 1)
+            .await
+            .unwrap();
+        db.link_page_source(page_id, prior, "distill")
+            .await
+            .unwrap();
+        let prompts = PromptRegistry::default();
+        let stub = Arc::new(CapturingStubProvider {
+            response: "Checked prose. Fresh work evidence.[2]".into(),
+            captured_prompt: std::sync::Mutex::new(None),
+        });
+        let llm: Arc<dyn LlmProvider> = stub.clone();
+
+        // A delayed job can arrive after distillation included the same source.
+        let before = db.get_page(page_id).await.unwrap().unwrap();
+        let revision = db.get_page_source_revision(page_id).await.unwrap();
+        let report = run_page_growth_slice(&db, &llm, &prompts, -1.0, None)
+            .await
+            .unwrap();
+        assert!(report.terminal_no_match && report.committed);
+        assert_eq!(report.llm_calls, 0);
+        assert!(!grow_page(
+            &db,
+            prior,
+            original,
+            Some(&entity),
+            Some("work"),
+            Some(&llm),
+            &prompts,
+            -1.0
+        )
+        .await
+        .unwrap());
+        assert!(stub.captured_prompt.lock().unwrap().is_none());
+        let after = db.get_page(page_id).await.unwrap().unwrap();
+        assert_eq!(
+            (after.version, after.content),
+            (before.version, before.content)
+        );
+        assert_eq!(after.source_memory_ids, before.source_memory_ids);
+        assert_eq!(
+            db.get_page_source_revision(page_id).await.unwrap(),
+            revision
+        );
+
+        // Neither a reference to another Space nor a held point is current evidence.
+        for (id, space) in [("outside", "personal"), ("held", "work")] {
+            seed_page_growth_memory(&db, id, "unusable evidence", Some(&entity), Some(space)).await;
+            db.link_page_source(page_id, id, "distill").await.unwrap();
+            if id == "held" {
+                db.hold_memory(id, "conflict", 100).await.unwrap();
+            }
+            let version = db.get_memory_detail(id).await.unwrap().unwrap().version;
+            assert!(db
+                .record_enrichment_step_at_version(id, "page_growth", "ok", None, version)
+                .await
+                .unwrap());
+        }
+        let mut expected = db
+            .get_page(page_id)
+            .await
+            .unwrap()
+            .unwrap()
+            .source_memory_ids;
+        assert!(expected.iter().any(|s| s == "held") && expected.iter().any(|s| s == "outside"));
+        seed_page_growth_memory(
+            &db,
+            "added",
+            "fresh work evidence",
+            Some(&entity),
+            Some("work"),
+        )
+        .await;
+        let report = run_page_growth_slice(&db, &llm, &prompts, -1.0, None)
+            .await
+            .unwrap();
+        assert!(report.committed && report.matched);
+        assert_eq!(report.llm_calls, 1);
+        let prompt = stub.captured_prompt.lock().unwrap().clone().unwrap();
+        assert!(!prompt.contains("unusable evidence"), "{prompt}");
+        assert!(prompt.contains("[1] already incorporated"), "{prompt}");
+        assert!(
+            prompt.contains("## New Memory\n[2] fresh work evidence"),
+            "{prompt}"
+        );
+        expected.push("added".into());
+        let page = db.get_page(page_id).await.unwrap().unwrap();
+        assert_eq!(page.source_memory_ids, expected);
+
+        // An import can preserve the old timestamp while replacing the text.
+        let mut revised = make_doc(prior, "Revised work evidence.");
+        revised.entity_id = Some(entity);
+        revised.space = Some("work".into());
+        revised.last_modified = 1_000;
+        db.upsert_documents(vec![revised]).await.unwrap();
+        assert!(db
+            .record_enrichment_step_at_version(prior, "entity_extract", "ok", None, 2)
+            .await
+            .unwrap());
+        let report = run_page_growth_slice(&db, &llm, &prompts, -1.0, None)
+            .await
+            .unwrap();
+        assert!(report.matched && !report.terminal_no_match);
+        assert_eq!(report.llm_calls, 1);
+        let prompt = stub.captured_prompt.lock().unwrap().clone().unwrap();
+        assert!(
+            prompt.contains("## New Memory\n[2] Revised work evidence."),
+            "{prompt}"
+        );
     }
 
     #[tokio::test]
