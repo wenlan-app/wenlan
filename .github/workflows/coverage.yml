@@ -54,6 +54,8 @@ jobs:
       group: ${{ github.workflow }}-${{ github.ref }}
       cancel-in-progress: true
     env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
       # Runtime consumers use the absolute workspace path. The cache action below
       # uses ci.yml's exact relative spelling because the path affects cache version.
       FASTEMBED_CACHE_DIR: ${{ github.workspace }}/.fastembed_cache
@@ -99,13 +101,35 @@ jobs:
         with:
           tool: cargo-llvm-cov
 
+      # The cause of lost runners is unknown. Reduce memory pressure and log
+      # vitals during the build, including when no later step can run.
+      - name: Add swap for the coverage build
+        continue-on-error: true
+        run: |
+          swap=/mnt/ci-coverage-swap
+          [ -d /mnt ] || swap="$RUNNER_TEMP/ci-coverage-swap"
+          sudo fallocate -l 12G "$swap"
+          sudo chmod 600 "$swap"
+          sudo mkswap "$swap"
+          sudo swapon "$swap"
+          swapon --show
+          free -m
+
       - name: Run Rust coverage (wenlan-core + wenlan-server)
         run: |
+          bash scripts/ci-vitals.sh watch &
+          vitals=$!
+          trap 'kill "$vitals" 2>/dev/null || true' EXIT
           cargo llvm-cov --package wenlan-core --package wenlan-server \
             --no-report
           cargo llvm-cov report \
             --summary-only --json --output-path rust-coverage.json
           cargo llvm-cov report
+
+      - name: Report machine vitals
+        if: always()
+        continue-on-error: true
+        run: bash scripts/ci-vitals.sh report
 
       - name: Upload coverage artifacts
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
