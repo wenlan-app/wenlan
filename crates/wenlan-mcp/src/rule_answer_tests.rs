@@ -767,17 +767,19 @@ fn ux_chat_19_a_proposed_change_names_a_skipped_tool() {
     );
 
     // A second layer must be shown whole or the person gets no question.
+    plan.skipped_tools.clear();
     plan.changes.push(PersonalRulePlanChange {
         layer: PersonalRuleLayer::Tool {
-            tool: "claude-code".into(),
+            tool: "codexcli".into(),
         },
         before: "Intro.\n\nOld rule.\n".into(),
         after: "Intro.\n\nNew rule.\n".into(),
         diff: String::new(),
-        affected_tools: vec!["claude-code".into()],
+        affected_tools: vec!["codexcli".into()],
     });
     let asked = copy::change_question(&plan).unwrap();
     assert!(asked.contains("  add: Cite sources."));
+    assert!(asked.contains("\nCodex rules\n"));
     assert!(asked.contains(
         "  after: Intro.\n  keep: one blank line\n  remove: Old rule.\n  add: New rule."
     ));

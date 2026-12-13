@@ -236,7 +236,7 @@ pub fn display_client_name(name: &str, title: Option<&str>) -> String {
     let trimmed = name.trim();
     match trimmed {
         "claude-code" => return "Claude Code".to_string(),
-        "codex" | "codex-mcp-client" => return "Codex".to_string(),
+        "codex" | "codexcli" | "codex-mcp-client" => return "Codex".to_string(),
         "openai-mcp" => return "ChatGPT".to_string(),
         "Anthropic/ClaudeAI" => return "Claude".to_string(),
         _ => {}

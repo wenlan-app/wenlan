@@ -572,13 +572,17 @@ fn shown_text_lines_impl<'a>(
             if places_before[i] != places_after[j] {
                 return None;
             }
-            if !before[i].trim().is_empty() {
-                kept_above = Some(before[i]);
-                kept_blanks = 0;
-            } else if keep_unchanged_blanks && before[i].is_empty() && kept_above.is_some() {
+            // A separator between two edits continues the same run. Show it
+            // only if another edit follows, never reuse a consumed anchor.
+            if keep_unchanged_blanks && before[i].is_empty() && (kept_above.is_some() || in_run) {
                 kept_blanks += 1;
+            } else {
+                if !before[i].trim().is_empty() {
+                    kept_above = Some(before[i]);
+                }
+                kept_blanks = 0;
+                in_run = false;
             }
-            in_run = false;
             i += 1;
             j += 1;
             continue;
@@ -608,10 +612,9 @@ fn shown_text_lines_impl<'a>(
                 Some(kept) => ShownRuleLine::After(kept.trim()),
                 None => ShownRuleLine::AtStart,
             });
-            if kept_above.is_some() {
-                shown.extend((0..kept_blanks).map(|_| ShownRuleLine::KeptBlank));
-            }
         }
+        shown.extend((0..kept_blanks).map(|_| ShownRuleLine::KeptBlank));
+        kept_blanks = 0;
         shown.push(if added {
             ShownRuleLine::Added(line)
         } else {
@@ -1376,8 +1379,8 @@ mod shown_lines_tests {
 
     #[test]
     fn ux_chat_19_personal_rule_paragraph_edit_keeps_unchanged_blank_after_anchor() {
-        let before = "Intro paragraph.\n\nOld paragraph.\nTail.\n";
-        let after = "Intro paragraph.\n\nNew paragraph.\nTail.\n";
+        let before = "Intro paragraph.\n\nOld paragraph.\n\nOld ending.\nTail.\n";
+        let after = "Intro paragraph.\n\nNew paragraph.\n\nNew ending.\nTail.\n";
         let change = PersonalRulePlanChange {
             layer: PersonalRuleLayer::Shared,
             before: before.into(),
