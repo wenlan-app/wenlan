@@ -17,7 +17,7 @@ A tracked source change marks dependent pages stale, advances their source revis
 3. If the sentence falls short, retry its enclosing paragraph and record that broader scope. Each citation gets its own score. A source must support the claim on its own or help the group reach the threshold.
 4. In the shared synthesis path used for page refresh, reject a draft with no verified citation occurrences or more unverified than verified occurrences. The saved page is not replaced by that rejected draft.
 
-When you save a page with numbered citations or recheck a sentence, Wenlan can find evidence later in a long saved memory. It uses one continuous passage of up to **800 characters** per memory. Citing a specific chunk limits the search to that chunk. Citing the same memory twice cannot combine distant passages.
+When an agent uses `write_page` with numbered citations, Wenlan can check later parts of a long saved memory. Rechecking a sentence uses the same search. It uses one continuous passage of up to **800 characters** per memory. Citing a specific chunk limits the search to that chunk. Citing the same memory twice cannot combine distant passages.
 
 A passing refresh still follows the [page ownership and review rules](steep.md#automatic-update-or-review). The gate is not a requirement on every manual or explicit agent edit.
 
