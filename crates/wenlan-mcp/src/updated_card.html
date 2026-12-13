@@ -7,192 +7,78 @@
 <style>
   :root {
     color-scheme: light dark;
-    --brand: #5b5bd6;
-    --bg: #ffffff;
-    --card-bg: #f8f8fb;
-    --border: #e4e4ec;
-    --text: #18181b;
-    --muted: #52525b;
-    --kind-bg: #ececf6;
-    --kind-text: #3f3f46;
-    --red: #b91c1c;
-    --red-bg: #fef2f2;
-    --green: #15803d;
-    --green-bg: #f0fdf4;
-    --chip-ok-bg: #ecfdf5;
-    --chip-ok-text: #166534;
-    --chip-ok-border: #bbf7d0;
-    --chip-warn-bg: #fffbeb;
-    --chip-warn-text: #92400e;
-    --chip-warn-border: #fde68a;
+    --bg: #fff;
+    --card-bg: #f5f5f5;
+    --border: #e3e7ee;
+    --text: #1a1a2e;
+    --muted: #586174;
+    --accent: #5e58c8;
+    --pending: #b5842e;
+    --red: #b42318;
+    --green: #18733b;
   }
-
   @media (prefers-color-scheme: dark) {
     :root {
-      --brand: #7b7be8;
-      --bg: #141418;
-      --card-bg: #1c1c22;
-      --border: #2c2c36;
-      --text: #f4f4f5;
-      --muted: #a1a1aa;
-      --kind-bg: #272732;
-      --kind-text: #d4d4d8;
-      --red: #f87171;
-      --red-bg: #3b1818;
-      --green: #4ade80;
-      --green-bg: #132f1e;
-      --chip-ok-bg: #132a1e;
-      --chip-ok-text: #86efac;
-      --chip-ok-border: #1e4631;
-      --chip-warn-bg: #2e2211;
-      --chip-warn-text: #fcd34d;
-      --chip-warn-border: #523b18;
+      --bg: #191c24;
+      --card-bg: #202430;
+      --border: #333a4b;
+      --text: #f1efe8;
+      --muted: #c9c8d1;
+      --accent: #8fb3ea;
+      --pending: #c7aa5c;
+      --red: #ff8b82;
+      --green: #85d9a1;
     }
   }
-
-  *, *::before, *::after {
-    box-sizing: border-box;
-  }
-
+  *, *::before, *::after { box-sizing: border-box; }
   html, body {
     margin: 0;
-    padding: 0;
     max-width: 100%;
     overflow-x: hidden;
     background: transparent;
     color: var(--text);
-    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-    font-size: 13px;
-    line-height: 1.45;
+    font: 13px/1.5 "Instrument Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   }
-
   .card {
     width: 100%;
     max-width: 360px;
     background: var(--bg);
     border: 1px solid var(--border);
     border-radius: 10px;
-    padding: 12px;
+    padding: 14px;
   }
-
-  .header {
-    font-size: 13px;
-    font-weight: 600;
-    margin: 0 0 10px 0;
-    color: var(--text);
-    word-break: break-word;
-  }
-
-  .brand {
-    color: var(--brand);
-  }
-
-  .items {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-  }
-
-  .item {
-    background: var(--card-bg);
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    padding: 9px 10px;
-    min-width: 0;
-  }
-
-  .item-top {
-    display: flex;
-    align-items: flex-start;
-    gap: 6px;
-    min-width: 0;
-  }
-
-  .kind {
-    flex: 0 0 auto;
-    font-size: 11px;
-    font-weight: 600;
-    color: var(--kind-text);
-    background: var(--kind-bg);
-    border-radius: 4px;
-    padding: 1px 6px;
-    line-height: 1.5;
-  }
-
-  .title {
-    flex: 1 1 auto;
-    min-width: 0;
-    font-weight: 500;
-    color: var(--text);
-    word-break: break-word;
-    overflow-wrap: anywhere;
-  }
-
-  .diff {
-    margin-top: 6px;
-    font-size: 12px;
-    line-height: 1.45;
-    word-break: break-word;
-    overflow-wrap: anywhere;
-  }
-
-  .before {
-    color: var(--red);
-    background: var(--red-bg);
-    text-decoration: line-through;
-    padding: 1px 4px;
-    border-radius: 4px;
-  }
-
-  .arrow {
-    color: var(--muted);
-    margin: 0 4px;
-  }
-
-  .after {
-    color: var(--green);
-    background: var(--green-bg);
-    padding: 1px 4px;
-    border-radius: 4px;
-  }
-
-  .chips {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 5px;
-    margin-top: 7px;
-  }
-
-  .chip {
-    font-size: 11px;
-    font-weight: 500;
-    border-radius: 999px;
-    padding: 2px 7px;
-    border: 1px solid transparent;
-    max-width: 100%;
-    word-break: break-word;
-    overflow-wrap: anywhere;
-  }
-
-  .chip-ok {
-    background: var(--chip-ok-bg);
-    color: var(--chip-ok-text);
-    border-color: var(--chip-ok-border);
-  }
-
-  .chip-warn {
-    background: var(--chip-warn-bg);
-    color: var(--chip-warn-text);
-    border-color: var(--chip-warn-border);
-  }
-
-  .from {
-    margin-top: 6px;
-    font-size: 11px;
-    color: var(--muted);
-    word-break: break-word;
-    overflow-wrap: anywhere;
-  }
+  .header, .bottom { display: flex; align-items: baseline; justify-content: space-between; gap: 4px 12px; flex-wrap: wrap; }
+  .header, .title { font-weight: 600; overflow-wrap: anywhere; }
+  .heading { display: flex; align-items: flex-start; gap: 8px; margin-bottom: 10px; }
+  .heading svg { flex: none; margin-top: 1px; }
+  .header { flex: 1; min-width: 0; font: 600 16px/1.3 "Fraunces", Georgia, serif; }
+  .header .status { display: inline-flex; align-items: center; gap: 6px; font-family: "Instrument Sans", -apple-system, sans-serif; }
+  .status::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--pending); }
+  .status, .from, .kind, .chip { font-size: 12px; color: var(--muted); font-weight: 400; }
+  .item + .item { border-top: 1px solid var(--border); margin-top: 12px; padding-top: 12px; }
+  .item-top, .chips { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 8px; }
+  .diff, .chips, .bottom, .full-label { margin-top: 8px; }
+  .change { display: flex; gap: 8px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .change + .change { margin-top: 4px; }
+  .sample { color: var(--text); margin-top: 4px; font-weight: 400; }
+  .sample > :last-child { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  details[open] .sample { display: none; }
+  .change-sign { flex: none; font-weight: 700; }
+  .change-add .change-sign, .chip-ok { color: var(--green); }
+  .change-remove .change-sign { color: var(--red); }
+  .sr-only { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; }
+  .bottom { margin-top: 12px; border-top: 1px solid var(--border); padding-top: 8px; color: var(--muted); font-size: 12px; }
+  .group .bottom { border: 0; margin-top: 4px; padding-top: 0; }
+  .group .item + .item { margin-top: 8px; padding-top: 8px; }
+  .bottom details[open] { width: 100%; }
+  .bottom details { min-width: 0; }
+  .from { overflow-wrap: anywhere; }
+  summary { cursor: pointer; color: var(--accent); font-weight: 500; font-size: 12px; }
+  summary:hover { color: var(--text); }
+  summary:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+  .unavailable { margin: 4px 0; color: var(--muted); }
+  .full-label { font-weight: 600; margin-bottom: 0; }
+  .full-text { white-space: pre-wrap; overflow-wrap: anywhere; margin: 2px 0 0; font: inherit; color: var(--text); }
   .question {
     font-size: 13px;
     font-weight: 500;
@@ -229,9 +115,9 @@
   }
 
   .button-primary {
-    background: var(--brand);
-    border-color: var(--brand);
-    color: #ffffff;
+    background: var(--text);
+    border-color: var(--text);
+    color: var(--bg);
   }
 
   .button:disabled {
@@ -249,7 +135,27 @@
 </head>
 <body>
 <div id="card" class="card" hidden>
-  <div id="header" class="header"></div>
+  <div class="heading">
+    <!-- The Wenlan plugin mark, inlined so the card needs no external resources. -->
+    <svg width="18" height="18" aria-hidden="true" focusable="false" viewBox="0 0 512 512" fill="none">
+      <rect width="512" height="512" rx="112" fill="#1A1A2E"/>
+      <circle cx="256" cy="256" r="160" stroke="url(#ring)" stroke-width="76"/>
+      <circle cx="322" cy="160" r="42" fill="url(#orb)"/>
+      <defs>
+        <linearGradient id="ring" x1="96" y1="256" x2="416" y2="256" gradientUnits="userSpaceOnUse">
+          <stop stop-color="#6C63FF"/>
+          <stop offset="0.5" stop-color="#5BA3E6"/>
+          <stop offset="1" stop-color="#4AC8E8"/>
+        </linearGradient>
+        <radialGradient id="orb" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(310 144) rotate(52.125) scale(76.0263)">
+          <stop stop-color="#FFFFFF"/>
+          <stop offset="0.45" stop-color="#A5C4F7"/>
+          <stop offset="1" stop-color="#4AC8E8"/>
+        </radialGradient>
+      </defs>
+    </svg>
+    <div id="header" class="header"></div>
+  </div>
   <div id="items" class="items"></div>
 </div>
 <script>
@@ -378,6 +284,64 @@
     itemsEl.appendChild(body);
   }
 
+  function disclosure(label) {
+    var details = document.createElement("details");
+    var summary = document.createElement("summary");
+    summary.textContent = label;
+    details.appendChild(summary);
+    details.addEventListener("toggle", reportSize);
+    return details;
+  }
+
+  function fullText(details, label, text) {
+    if (!text) return;
+    details.appendChild(paragraph("full-label", label));
+    var block = document.createElement("pre");
+    block.className = "full-text";
+    block.textContent = text;
+    details.appendChild(block);
+  }
+
+  function renderChanges(row, item) {
+    var lines = item.changes;
+    if (!Array.isArray(lines)) {
+      // Older replies only have whole documents. Never print them side by side.
+      if (item.before && item.after && (/\n/.test(item.before) || /\n/.test(item.after))) return;
+      lines = [];
+      if (item.before) lines.push("-" + item.before);
+      if (item.after) lines.push("+" + item.after);
+    }
+    if (!lines.length) return;
+    var bullets = lines.every(function (line) {
+      return typeof line === "string" && /^[+-]- \S/.test(line);
+    });
+    var diff = document.createElement("div");
+    diff.className = "diff";
+    diff.dataset.waiting = String(item.waiting === true);
+    lines.forEach(function (line) {
+      if (typeof line !== "string" || !/^[+-]/.test(line)) return;
+      var added = line[0] === "+";
+      var change = document.createElement("span");
+      change.className = "change " + (added ? "change-add" : "change-remove");
+      var sign = document.createElement("span");
+      sign.className = "change-sign";
+      sign.setAttribute("aria-hidden", "true");
+      sign.textContent = added ? "+" : "−";
+      change.appendChild(sign);
+      var label = document.createElement("span");
+      label.className = "sr-only";
+      label.textContent = item.waiting ? (added ? "Proposed addition: " : "Proposed removal: ") :
+        (added ? "Added: " : "Removed: ");
+      change.appendChild(label);
+      var content = document.createElement("span");
+      // Strip only a shared Markdown marker, never a change to the marker itself.
+      content.textContent = line.slice(bullets ? 3 : 1);
+      change.appendChild(content);
+      diff.appendChild(change);
+    });
+    row.appendChild(diff);
+  }
+
   function render(updated) {
     if (!updated) return;
     var plan = updated.waiting_plan;
@@ -390,6 +354,7 @@
     clear(header);
     clear(itemsEl);
 
+    itemsEl.className = "items";
     if (plan) {
       renderWaitingPlan(plan, header, itemsEl);
       card.hidden = false;
@@ -401,69 +366,47 @@
     var allWaiting = updated.items.length > 0 && updated.items.every(function (it) {
       return it && it.waiting === true;
     });
-    var verb = allWaiting ? (count === 1 ? " waits for your OK" : " wait for your OK") : " updated";
-    var brand = document.createElement("span");
-    brand.className = "brand";
-    brand.textContent = "Wenlan";
-    header.appendChild(brand);
-    header.appendChild(
-      document.createTextNode(" · " + count + (count === 1 ? " thing" : " things") + verb)
-    );
+    var pendingRules = allWaiting && updated.items.every(function (it) {
+      return it.kind === "rule" && it.title !== it.after;
+    });
+    var singleRule = pendingRules && updated.items.length === 1;
+    if (pendingRules && !singleRule) itemsEl.classList.add("group");
+    if (pendingRules) {
+      header.textContent = singleRule ? updated.items[0].title : "Rule changes";
+      var status = document.createElement("span");
+      status.className = "status";
+      status.textContent = "Review in Wenlan → Rules";
+      header.appendChild(status);
+    } else {
+      header.textContent = "Wenlan · " + count + (count === 1 ? " thing" : " things") +
+        (allWaiting ? (count === 1 ? " waits for your OK" : " wait for your OK") : " updated");
+    }
 
     for (var i = 0; i < updated.items.length; i++) {
       var item = updated.items[i] || {};
       var row = document.createElement("div");
       row.className = "item";
 
-      var top = document.createElement("div");
-      top.className = "item-top";
-
-      var kind = document.createElement("span");
-      kind.className = "kind";
-      kind.textContent = kindLabel(item.kind);
-      top.appendChild(kind);
-
-      var title = document.createElement("div");
-      title.className = "title";
-      title.textContent = item.title || "";
-      top.appendChild(title);
-
-      row.appendChild(top);
-
-      var hasBefore = typeof item.before === "string" && item.before.length > 0;
-      var hasAfter = typeof item.after === "string" && item.after.length > 0;
-      if (hasBefore || hasAfter) {
-        var diff = document.createElement("div");
-        diff.className = "diff";
-        if (hasBefore) {
-          var beforeEl = document.createElement("del");
-          beforeEl.className = "before";
-          beforeEl.textContent = item.before;
-          diff.appendChild(beforeEl);
+      if (!singleRule && !(item.kind === "rule" && item.title === item.after)) {
+        var top = document.createElement("div");
+        top.className = "item-top";
+        var title = document.createElement("span");
+        title.className = "title";
+        title.textContent = item.title || kindLabel(item.kind);
+        top.appendChild(title);
+        if (item.kind !== "rule" && item.title) {
+          var kind = document.createElement("span");
+          kind.className = "kind";
+          kind.textContent = kindLabel(item.kind);
+          top.appendChild(kind);
         }
-        if (hasBefore && hasAfter) {
-          var arrow = document.createElement("span");
-          arrow.className = "arrow";
-          arrow.textContent = "→";
-          diff.appendChild(arrow);
-        }
-        if (hasAfter) {
-          var afterEl = document.createElement("span");
-          afterEl.className = "after";
-          afterEl.textContent = item.after;
-          diff.appendChild(afterEl);
-        }
-        row.appendChild(diff);
+        row.appendChild(top);
       }
 
+      renderChanges(row, item);
+
       if (item.waiting === true) {
-        var waitChips = document.createElement("div");
-        waitChips.className = "chips";
-        var waitChip = document.createElement("span");
-        waitChip.className = "chip chip-warn";
-        waitChip.textContent = "Waits for your OK in Wenlan";
-        waitChips.appendChild(waitChip);
-        row.appendChild(waitChips);
+        if (!allWaiting) row.appendChild(paragraph("status", "Waits for your OK in Wenlan"));
       } else if (item.not_for_ai_tools === true) {
         var heldChips = document.createElement("div");
         heldChips.className = "chips";
@@ -490,17 +433,54 @@
         row.appendChild(chips);
       }
 
-      if (typeof item.from === "string" && item.from.length > 0) {
-        var from = document.createElement("div");
-        from.className = "from";
-        from.textContent = "From: " + item.from;
-        row.appendChild(from);
+      var bottom = document.createElement("div");
+      bottom.className = "bottom";
+      if (Array.isArray(item.changes) || /\n/.test(item.before || "") || /\n/.test(item.after || "")) {
+        var hasPreview = row.querySelector(".diff") !== null;
+        var full = disclosure(hasPreview ? "Full text" : "Compare full text");
+        if (!hasPreview) {
+          row.appendChild(paragraph("unavailable", "No line preview is available for this change."));
+        }
+        fullText(full, "Before", item.before);
+        fullText(full, item.waiting ? "Proposed" : "After", item.after);
+        bottom.appendChild(full);
       }
-
+      if (item.from && (!pendingRules || i === updated.items.length - 1 ||
+          !updated.items.every(function (it) { return it && it.from === item.from; }))) {
+        var from = document.createElement("span");
+        from.className = "from";
+        from.textContent = "From " + item.from;
+        bottom.appendChild(from);
+      }
+      if (bottom.childNodes.length) row.appendChild(bottom);
       itemsEl.appendChild(row);
     }
 
     card.hidden = false;
+    // Include headers and controls in the budget for multi-layer proposals.
+    // A single long rule still fits in a narrow chat, even at 280px wide.
+    // Fold from the end so the first change stays readable whenever it fits.
+    function amount(n) { return n + (n === 1 ? " line" : " lines"); }
+    var diffs = Array.from(itemsEl.querySelectorAll(".diff"));
+    for (var d = diffs.length - 1; d >= 0 && card.getBoundingClientRect().height > 400; d--) {
+      var diff = diffs[d];
+      var added = diff.querySelectorAll(".change-add").length;
+      var removed = diff.querySelectorAll(".change-remove").length;
+      var waiting = diff.dataset.waiting === "true";
+      var counts = [];
+      if (added) counts.push(amount(added) + (waiting ? " to add" : " added"));
+      if (removed) counts.push(amount(removed) + (waiting ? " to remove" : " removed"));
+      var more = disclosure("Review " + counts.join(" · "));
+      // Keep a sample of the first change beside the count, only while folded.
+      var example = diff.querySelector(".change");
+      if (example) {
+        var sample = example.cloneNode(true);
+        sample.classList.add("sample");
+        more.firstChild.appendChild(sample);
+      }
+      diff.replaceWith(more);
+      more.appendChild(diff);
+    }
     reportSize();
     if (typeof window.requestAnimationFrame === "function") {
       window.requestAnimationFrame(reportSize);

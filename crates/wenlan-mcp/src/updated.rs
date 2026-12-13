@@ -75,6 +75,8 @@ pub struct UpdatedItem {
     pub before: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub after: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub changes: Option<Vec<String>>,
     pub from: String,
     pub sent_to: Vec<UpdatedToolTarget>,
     /// Nothing changed yet: the change waits for the person's OK in Wenlan
@@ -113,11 +115,24 @@ impl UpdatedItem {
             title: title.into(),
             before: None,
             after: None,
+            changes: None,
             from: from.into(),
             sent_to: Vec::new(),
             waiting: false,
             not_for_ai_tools: false,
         }
+    }
+
+    /// Keep the original text for details and summarize the already-sanitized preview.
+    pub fn set_rule_change(&mut self, before: String, after: String, diff: &str) {
+        // One-line proposals can contain hidden characters too. Only the
+        // daemon's preview makes these visible to the person deciding.
+        let ending_changed = !before.is_empty()
+            && !after.is_empty()
+            && before.ends_with('\n') != after.ends_with('\n');
+        self.changes = Some(rule_changes(diff, ending_changed));
+        self.before = (!before.is_empty()).then_some(before);
+        self.after = (!after.is_empty()).then_some(after);
     }
 }
 
@@ -346,16 +361,52 @@ pub fn kept_tools_sentence(tools: &[String]) -> Option<String> {
     })
 }
 
+// The daemon already redacts secrets and marks invisible characters in the
+// plan diff. Keep its signed lines in order, including moves and repeated rules.
+// Empty means the host must offer the full text instead of guessing a change.
+fn rule_changes(diff: &str, ending_changed: bool) -> Vec<String> {
+    let mut changes: Vec<String> = Vec::new();
+    for line in diff.lines().skip_while(|line| !line.starts_with("@@ ")) {
+        if line.starts_with("@@ ") {
+            continue;
+        }
+        if line == "\\ No newline at end of file" {
+            if let Some(last) = changes.last_mut().filter(|_| ending_changed) {
+                last.push_str(" [no final newline]");
+            }
+            continue;
+        }
+        if !line.starts_with(['-', '+']) {
+            return Vec::new();
+        }
+        let (sign, text) = line.split_at(1);
+        changes.push(if text.trim().is_empty() {
+            format!("{sign}[whitespace: {text:?}]")
+        } else {
+            line.to_owned()
+        });
+    }
+    changes
+}
+
 pub fn format_updated_text(card: &UpdatedCard) -> String {
     let mut lines = vec![card_header(card)];
     for item in &card.items {
         lines.push(format!("{}: {}", item.kind.label(), item.title));
-        if let Some(before) = &item.before {
-            lines.push(format!("  before: {before}"));
-        }
-        if let Some(after) = &item.after {
-            let label = if item.waiting { "proposed" } else { "now" };
-            lines.push(format!("  {label}: {after}"));
+        if let Some(changes) = &item.changes {
+            if changes.is_empty() {
+                lines.push("  See the full change in Wenlan.".to_string());
+            } else {
+                lines.extend(changes.iter().map(|line| format!("  {line}")));
+            }
+        } else {
+            if let Some(before) = &item.before {
+                lines.push(format!("  before: {before}"));
+            }
+            if let Some(after) = &item.after {
+                let label = if item.waiting { "proposed" } else { "now" };
+                lines.push(format!("  {label}: {after}"));
+            }
         }
         if item.waiting {
             lines.push("  waits for your OK in Wenlan".to_string());
@@ -436,5 +487,58 @@ mod kept_tools_tests {
                 .as_deref(),
             Some("Claude Code, Codex and Muse Code keep their own version and were not changed.")
         );
+    }
+}
+
+#[cfg(test)]
+mod compact_rule_change_tests {
+    use super::*;
+
+    #[test]
+    fn one_new_rule_preserves_the_originals_and_only_previews_the_addition() {
+        let before = "Keep this.\n".repeat(100);
+        let rule = format!("- {}", "新規則".repeat(110));
+        let after = format!("{before}{rule}\n");
+        let mut item = UpdatedItem::new(UpdatedKind::Rule, "Shared rules", "chat");
+        item.set_rule_change(
+            before.clone(),
+            after.clone(),
+            &format!("--- shared rules\n+++ shared rules\n@@ -100,0 +101,1 @@\n+{rule}\n"),
+        );
+        item.waiting = true;
+        assert_eq!(item.before, Some(before));
+        assert_eq!(item.after, Some(after));
+        let text = format_updated_text(&UpdatedCard::one_plan(vec![item]));
+        assert!(text.contains(&format!("+{rule}")));
+        assert!(!text.contains("Keep this."));
+        assert!(text.contains("waits for your OK"));
+    }
+
+    #[test]
+    fn single_line_proposal_shows_invisible_characters_as_the_daemon_marked_them() {
+        let mut item = UpdatedItem::new(UpdatedKind::Rule, "Shared rules", "chat");
+        let diff = "--- a\n+++ b\n@@ -1,1 +1,1 @@\n-Read notes\n\\ No newline at end of file\n+Read<U+200B> notes\n\\ No newline at end of file\n";
+        item.set_rule_change("Read notes".into(), "Read\u{200b} notes".into(), diff);
+        item.waiting = true;
+        assert_eq!(item.after.as_deref(), Some("Read\u{200b} notes"));
+        let text = format_updated_text(&UpdatedCard::one_plan(vec![item]));
+        assert!(text.contains("+Read<U+200B> notes"));
+        assert!(!text.contains('\u{200b}'));
+        assert!(!text.contains("no final newline"));
+    }
+
+    #[test]
+    fn keep_hunk_order_signed_content_and_visible_whitespace() {
+        let diff = "--- a\n+++ b\n@@ -2,1 +2,1 @@\n---old\n+++new\n@@ -5,1 +5,1 @@\n- \n+<U+0009>\n\\ No newline at end of file\n";
+        assert_eq!(
+            rule_changes(diff, true),
+            [
+                "---old",
+                "+++new",
+                "-[whitespace: \" \"]",
+                "+<U+0009> [no final newline]"
+            ]
+        );
+        assert!(rule_changes("no preview", false).is_empty());
     }
 }
