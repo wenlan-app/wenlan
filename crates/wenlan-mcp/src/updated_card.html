@@ -459,16 +459,18 @@
     card.hidden = false;
     // Include headers and controls in the budget for multi-layer proposals.
     // A single long rule still fits in a narrow chat, even at 280px wide.
+    // Fold from the end so the first change stays readable whenever it fits.
+    function amount(n) { return n + (n === 1 ? " line" : " lines"); }
     var diffs = Array.from(itemsEl.querySelectorAll(".diff"));
-    if (card.getBoundingClientRect().height > 400) diffs.forEach(function (diff) {
+    for (var d = diffs.length - 1; d >= 0 && card.getBoundingClientRect().height > 400; d--) {
+      var diff = diffs[d];
       var added = diff.querySelectorAll(".change-add").length;
       var removed = diff.querySelectorAll(".change-remove").length;
       var waiting = diff.dataset.waiting === "true";
       var counts = [];
-      function amount(n) { return n + (n === 1 ? " line" : " lines"); }
       if (added) counts.push(amount(added) + (waiting ? " to add" : " added"));
       if (removed) counts.push(amount(removed) + (waiting ? " to remove" : " removed"));
-      var more = disclosure(counts.join(" · "));
+      var more = disclosure("Review " + counts.join(" · "));
       // Keep a sample of the first change beside the count, only while folded.
       var example = diff.querySelector(".change");
       if (example) {
@@ -478,7 +480,7 @@
       }
       diff.replaceWith(more);
       more.appendChild(diff);
-    });
+    }
     reportSize();
     if (typeof window.requestAnimationFrame === "function") {
       window.requestAnimationFrame(reportSize);
