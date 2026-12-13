@@ -254,17 +254,7 @@ pub(super) async fn replace_source_page_impl(
     })
 }
 
-pub(super) async fn attach_page_sources_impl(
-    db: &MemoryDB,
-    page_id: &str,
-    source_memory_ids: &[String],
-    link_reason: &str,
-    agent: &str,
-) -> Result<WriteResult, WenlanError> {
-    attach_page_sources_checked(db, page_id, source_memory_ids, link_reason, agent, &[]).await
-}
-
-async fn attach_page_sources_checked(
+pub(super) async fn attach_page_sources_checked(
     db: &MemoryDB,
     page_id: &str,
     source_memory_ids: &[String],
