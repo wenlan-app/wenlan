@@ -182,16 +182,32 @@ pub async fn preview(database: &MemoryDB, path: &Path) -> Result<PageFilePreview
     let mapped = state["pages"]
         .as_object()
         .ok_or_else(|| anyhow::anyhow!("invalid page map"))?;
+    // A mapped page can still be missing its file, or the file can have a
+    // different owner. Report the hold without proposing a second path.
+    let files: BTreeMap<_, _> = scan
+        .page_markdown()
+        .into_iter()
+        .filter_map(|entry| {
+            let owner = entry.frontmatter.origin_id.as_deref()?;
+            Some((entry.path.as_str(), normalize_id(owner)))
+        })
+        .collect();
     let mut seen = HashSet::new();
     for (id, entry) in mapped {
         let key = normalize_id(id);
         seen.insert(key.clone());
-        if ids.contains(&key) {
-            continue;
-        }
         let file = entry["file"]
             .as_str()
             .ok_or_else(|| anyhow::anyhow!("invalid file"))?;
+        if ids.contains(&key) {
+            if files.get(file) != Some(&key) {
+                blocked.push((
+                    id.clone(),
+                    "The mapped file is missing or its owner is unclear".into(),
+                ));
+            }
+            continue;
+        }
         match detachment_hold(id, file, entry, &owners, &scan) {
             Some(reason) => blocked.push((id.clone(), reason.to_owned())),
             None => {
@@ -340,6 +356,14 @@ mod tests {
         assert_eq!(plan.original_state, raw);
         assert_eq!(fs::read(&control).unwrap(), raw);
         assert_eq!(fs::read(path.join("Paper.md")).unwrap(), b"keep");
+
+        // A mapping alone does not prove that the imported file exists.
+        fs::write(&control, &plan.proposed_state).unwrap();
+        let missing = preview(&db, path).await.unwrap();
+        assert!(missing.blocked.iter().any(|(held, _)| held == id));
+        assert!(missing.detached.is_empty() && missing.imports.is_empty());
+        assert_eq!(missing.proposed_state, missing.original_state);
+        fs::write(&control, &raw).unwrap();
 
         // A second import with the same title must see the first proposal,
         // just as it would see a file the writer had already saved.
