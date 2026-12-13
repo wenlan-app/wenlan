@@ -6381,6 +6381,18 @@ struct ProjectionCapabilities {
     _file_lock: std::fs::File,
 }
 
+// A forked child or duplicated descriptor can outlive this owner. On Unix,
+// closing our descriptor alone would keep the shared open-file-description
+// lock alive until every duplicate closes.
+#[cfg(unix)]
+impl Drop for ProjectionCapabilities {
+    fn drop(&mut self) {
+        if let Err(error) = fs2::FileExt::unlock(&self._file_lock) {
+            log::warn!("failed to release page projection lock: {error}");
+        }
+    }
+}
+
 impl ProjectionCapabilities {
     fn open(path: &Path) -> Result<Self, WenlanError> {
         let parent = path
@@ -7791,6 +7803,23 @@ mod tests {
             },
         )
         .unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn projection_lock_releases_when_owner_drops_even_if_file_was_duplicated() {
+        let root = tempfile::TempDir::new().unwrap();
+        let owner = ProjectionCapabilities::open(root.path()).unwrap();
+        let duplicate = owner._file_lock.try_clone().unwrap();
+        assert!(matches!(
+            ProjectionCapabilities::open(root.path()),
+            Err(WenlanError::Conflict(reason)) if reason == "page_projection_locked"
+        ));
+        drop(owner);
+        let next = ProjectionCapabilities::open(root.path())
+            .expect("dropping the owner must release its lock even with a duplicate open");
+        drop(next);
+        drop(duplicate);
     }
 
     #[tokio::test]
