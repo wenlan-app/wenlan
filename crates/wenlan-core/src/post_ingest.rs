@@ -1113,22 +1113,55 @@ async fn growth_sources(
     let evidence = db.get_page_evidence(&page.id).await?;
     let current =
         expected_version.map_or_else(|| trigger.content == content, |v| trigger.version == v);
-    // A replacement can preserve the original input timestamp. Links have
-    // no generation stamp, so only skip the initial generation of a source
-    // used to write the page. A manual attachment alone is not such proof.
-    if current
-        && trigger.version == 1
-        && evidence.iter().any(|edge| {
-            edge.source_kind == "memory"
-                && matches!(
-                    edge.link_reason.as_deref(),
-                    Some("distill" | "re_distill" | "page_growth")
-                )
-                && edge.locator.as_deref() == Some(source_id)
-                && source_already_cited(edge.linked_at, trigger.last_modified)
-        })
-    {
+    // Links have no generation stamp. A replacement may preserve an older
+    // timestamp, so the link must postdate the first version of this input.
+    let linked = |reasons: &[&str]| {
+        current
+            && trigger.version == 1
+            && evidence.iter().any(|edge| {
+                edge.source_kind == "memory"
+                    && edge.locator.as_deref() == Some(source_id)
+                    && edge
+                        .link_reason
+                        .as_deref()
+                        .is_some_and(|r| reasons.contains(&r))
+                    && source_already_cited(edge.linked_at, trigger.last_modified)
+            })
+    };
+    if linked(&["distill", "re_distill", "page_growth"]) {
         return Ok(None);
+    }
+
+    // An attachment alone says nothing about what the author used. A later
+    // edit can establish that by citing this exact, complete memory.
+    if linked(&["steep_attach"]) && !page.citations.is_empty() {
+        let Some(source) = db
+            .citation_sources(&[source_id.to_owned()], &scope)
+            .await?
+            .pop()
+            .flatten()
+        else {
+            return Ok(Some(Vec::new()));
+        };
+        let snapshot = &source.snapshot;
+        if source.source_kind == "memory"
+            && snapshot.source == "memory"
+            && snapshot.source_id == source_id
+            && snapshot.version == trigger.version
+            && source.full_text == content
+            && page.citations.iter().any(|c| {
+                c.source_kind == "memory"
+                    && c.locator == source_id
+                    && c.status == "verified"
+                    && !c.historical
+                    && !c.disproven
+                    && c.cited_version == Some(snapshot.version)
+                    && c.cited_digest.as_deref() == Some(snapshot.text_digest.as_str())
+            })
+            && crate::citations::citation_claim_groups(&page.content, &page.citations).is_some()
+        {
+            return Ok(None);
+        }
     }
 
     // Keep prior references in the page's own source list. Only number the
@@ -2189,6 +2222,74 @@ mod tests {
         assert!(!source_already_cited(0, 100));
         assert!(!source_already_cited(101, 0));
         assert!(!source_already_cited(101, -1));
+    }
+
+    #[tokio::test]
+    async fn growth_attachment_needs_current_verified_citation() {
+        let (db, _dir) = test_db().await;
+        let entity = db
+            .create_entity("Growth", "Topic", Some("work"))
+            .await
+            .unwrap();
+        let id = "attached";
+        let text = "Check the time zone on every date.";
+        let mut doc = make_doc(id, text);
+        doc.entity_id = Some(entity.clone());
+        doc.space = Some("work".into());
+        doc.last_modified = 1_000;
+        db.upsert_documents(vec![doc]).await.unwrap();
+        insert_growth_page(&db, "page", &entity, "work", text).await;
+        db.link_page_source("page", id, "steep_attach")
+            .await
+            .unwrap();
+
+        let mut page = db.get_page("page").await.unwrap().unwrap();
+        assert!(growth_sources(&db, &page, id, text, Some(1))
+            .await
+            .unwrap()
+            .is_some());
+        let scope = crate::read_scope::ReadScope::Space("work".into());
+        let checked = crate::citations::check_write_citations(
+            &db,
+            &format!("{text} [1]"),
+            &[id.to_owned()],
+            &scope,
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        let crate::citations::WriteCitations::Checked {
+            body,
+            citations_json,
+            ..
+        } = checked
+        else {
+            panic!("the edit must have a citation");
+        };
+        page.content = body;
+        page.citations = serde_json::from_str(&citations_json).unwrap();
+        assert_eq!(page.citations[0].status, "verified");
+        assert!(growth_sources(&db, &page, id, text, Some(1))
+            .await
+            .unwrap()
+            .is_none());
+        assert!(growth_sources(&db, &page, id, text, None)
+            .await
+            .unwrap()
+            .is_none());
+
+        let cited = page.citations[0].clone();
+        page.citations[0].historical = true;
+        assert!(growth_sources(&db, &page, id, text, Some(1))
+            .await
+            .unwrap()
+            .is_some());
+        page.citations[0] = cited;
+        page.citations[0].cited_digest = Some("stale".into());
+        assert!(growth_sources(&db, &page, id, text, Some(1))
+            .await
+            .unwrap()
+            .is_some());
     }
 
     #[tokio::test]
