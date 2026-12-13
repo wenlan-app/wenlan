@@ -13,9 +13,11 @@ A tracked source change marks dependent pages stale, advances their source revis
 ## What the citation check does
 
 1. Normalize numbered markers and remove markers outside the supplied source list.
-2. Compare each cited sentence with the combined text of the sources it cites. The support score uses the greater of the two directions of content-token overlap; the current threshold is **0.5**.
-3. If the sentence does not pass, retry its enclosing paragraph and record that broader scope. For multiple sources, the shared status comes from their combined text; each citation also records its individual-source score.
+2. Compare each cited sentence with its sources. The threshold is **0.5**. For short notes, Wenlan checks word overlap in both directions. For a long passage, it checks how much of the claim the passage covers.
+3. If the sentence falls short, retry its enclosing paragraph and record that broader scope. Each citation gets its own score. A source must support the claim on its own or help the group reach the threshold.
 4. In the shared synthesis path used for page refresh, reject a draft with no verified citation occurrences or more unverified than verified occurrences. The saved page is not replaced by that rejected draft.
+
+When you save a page with numbered citations or recheck a sentence, Wenlan can find evidence later in a long saved memory. It uses one continuous passage of up to **800 characters** per memory. Citing a specific chunk limits the search to that chunk. Citing the same memory twice cannot combine distant passages.
 
 A passing refresh still follows the [page ownership and review rules](steep.md#automatic-update-or-review). The gate is not a requirement on every manual or explicit agent edit.
 
