@@ -7,7 +7,8 @@
 #   1. WENLAN_MCP_DEV_BIN env var, for local development — the same first slot
 #      the Wenlan app's own resolver gives it (app/src/mcp_config.rs).
 #   2. Sibling file `bin/wenlan-mcp.local` next to this script.
-#   3. An installed binary, in this order (mirrors the order the Wenlan app
+#   3. A managed dev-channel pair, when both installed links match the active build.
+#   4. An installed binary, in this order (mirrors the order the Wenlan app
 #      uses when it writes its own MCP entry, app/src/mcp_config.rs):
 #        a. The Wenlan desktop app's bundled copy: first the path the app
 #           records for itself on every launch (~/.wenlan/bin/wenlan-mcp.path),
@@ -19,7 +20,7 @@
 #        d. `wenlan-mcp` on PATH, for example from a package manager.
 #      Preferred over npx: already on disk (instant MCP handshake) and it
 #      avoids npx's cache-permission failures.
-#   4. npx -y wenlan-mcp@^<.codex-plugin/plugin.json version>, LAST-resort
+#   5. npx -y wenlan-mcp@^<.codex-plugin/plugin.json version>, LAST-resort
 #      package fallback (downloads on first use). The version is derived from
 #      the sibling plugin.json (the single source of truth kept on the release
 #      train) rather than a hardcoded pin that silently drifts — same approach
@@ -59,6 +60,19 @@ fi
 
 if [ -f "${local_bin}" ] && [ -x "${local_bin}" ]; then
   launch "${local_bin}" "$@"
+fi
+
+# The app may re-record an older bundle after the dev channel installs its
+# links. Prefer the dev MCP only when both links identify the active build.
+installed_mcp="${HOME}/.wenlan/bin/wenlan-mcp"
+installed_server="${HOME}/.wenlan/bin/wenlan-server"
+active_build="${WENLAN_DEV_ROOT:-${HOME}/.wenlan-dev}/builds/current"
+if [ -L "${installed_mcp}" ] && [ -L "${installed_server}" ] &&
+   [ -f "${installed_mcp}" ] && [ -x "${installed_mcp}" ] &&
+   [ -f "${installed_server}" ] && [ -x "${installed_server}" ] &&
+   [ "${installed_mcp}" -ef "${active_build}/wenlan-mcp" ] &&
+   [ "${installed_server}" -ef "${active_build}/wenlan-server" ]; then
+  launch "${installed_mcp}" "$@"
 fi
 
 # Installed binaries. `-f` as well as `-x`: a directory is "executable" too.
