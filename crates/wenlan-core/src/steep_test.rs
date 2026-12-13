@@ -32,7 +32,7 @@ async fn stale_page(db: &MemoryDB, id: &str, sources: &[&str]) {
         None,
         "old body",
         None,
-        None,
+        Some("test"),
         sources,
         &now,
     )
@@ -83,6 +83,10 @@ async fn claim_then_rewrite_lands_body_citations_and_clears_staleness() {
     assert!(after.content.contains("iCloud Drive"));
     assert_eq!(after.stale_reason, None);
     assert_eq!(after.citations.len(), 2);
+    assert!(after
+        .citations
+        .iter()
+        .all(|c| c.status == "verified" && !c.historical));
     assert_eq!(db.steep_leases().holder_of("page_t"), None);
 
     // The same token again replays the first result instead of writing twice.
@@ -365,6 +369,43 @@ async fn orphaned_external_link_cannot_be_retyped_by_rewrite() {
     .await
     .unwrap();
     assert_eq!(result.outcome, "still_accurate");
+}
+
+#[tokio::test]
+async fn a_rewrite_refuses_citations_that_would_be_historical_on_arrival() {
+    let (db, _dir) = test_db().await;
+    memory(&db, "mem_a", SRC_A).await;
+    memory(&db, "mem_b", SRC_B).await;
+    db.update_memory_space("mem_b", "other").await.unwrap();
+    stale_page(&db, "page_t", &["mem_a", "mem_b"]).await;
+    let before = page(&db, "page_t").await;
+    let held = claim(&db, "page_t", &ReadScope::Global, None)
+        .await
+        .unwrap();
+    assert_eq!(held.sources.len(), 2);
+    let err = rewrite(&db, held.token.as_deref().unwrap(), BODY_AB)
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("source_read_refused"), "{err:?}");
+    let after = page(&db, "page_t").await;
+    assert_eq!(after.version, before.version);
+    assert_eq!(after.content, before.content);
+    assert_eq!(after.source_memory_ids, before.source_memory_ids);
+    assert_eq!(after.stale_reason, before.stale_reason);
+
+    // An uncited reference stays linked without certifying a new sentence.
+    let held = claim(&db, "page_t", &ReadScope::Global, None)
+        .await
+        .unwrap();
+    let done = rewrite(&db, held.token.as_deref().unwrap(), BODY_A)
+        .await
+        .unwrap();
+    assert_eq!(done.outcome, "written");
+    let after = page(&db, "page_t").await;
+    assert_eq!(after.source_memory_ids, before.source_memory_ids);
+    assert_eq!(after.citations.len(), 1);
+    assert_eq!(after.citations[0].status, "verified");
+    assert_eq!(after.citations[0].locator, "mem_a");
 }
 
 #[tokio::test]
