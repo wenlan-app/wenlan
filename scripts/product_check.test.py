@@ -23,6 +23,60 @@ def write_run(out, setup, **statuses):
         json.dump({"setup": setup, "at": "2026-12-11T03:00:00Z", "journeys": journeys}, f)
 
 
+class ProductInventoryTest(unittest.TestCase):
+    def setUp(self):
+        self.tools = [{"id": agent, "name": agent, "state": "up_to_date", "counts": {"rules": 1, "skills": 1}}
+                      for agent in ("codex", "claude-code")]
+        self.targets = ["codexcli", "claudecode"]
+        self.shared = {"name": "example", "held": True, "heldScope": {"kind": "every"},
+                       "delivered": self.targets, "setBy": {"kind": "saved"}}
+        self.data = {"skills": [self.shared], "tools": self.targets + ["kimi_code"]}
+
+    def cli_json(self, *args):
+        if args[0] == "tool":
+            return self.rules, ""
+        return ({"skills": []} if args[1] == "scan" else self.data), ""
+
+    def status(self, sync=False):
+        if sync:
+            self.shared["name"], = os.listdir(os.path.join(self.home, ".claude", "skills"))
+            for tool in self.tools:
+                tool["counts"]["skills"] += 1
+        return {"tools": self.tools}, ""
+
+    managed = pc.Setup.managed
+    guard = pc.Setup.guard
+
+    def test_counts_prose_not_headings_and_only_held_skills(self):
+        known = {"author": "person", "layer": {"kind": "shared"}}
+        self.rules = {"text": "# Title\n\nPlain rule\n- Known\n", "origins": [None, None, None, known]}
+        self.data["skills"].extend([{"held": False}, {"held": True, "setBy": {"kind": "person_in_tool"}}])
+        self.assertIn("1 of 2 shared rule lines and 1 of 2 skills", pc.who_set_it(self)[1])
+        self.rules["origins"].pop(0)
+        self.assertIn("2 of 2 shared rule lines", pc.who_set_it(self)[1])
+
+    def test_delivery_honors_selected_tools_and_requires_complete_evidence(self):
+        scoped = {"held": True, "heldScope": {"kind": "tools", "tools": ["codexcli"]},
+                  "name": "codex-only", "delivered": []}
+        self.data["skills"].extend([scoped, {"held": False}, {"held": True, "store": "builtin"}])
+        self.assertEqual(pc.every_tool(self)[0], pc.NOT_YET)
+        scoped["delivered"] = ["codexcli"]
+        self.tools[0]["counts"]["skills"] += 1
+        self.assertEqual(pc.every_tool(self)[0], pc.TRUE)
+        self.shared.update(delivered=["codexcli"], leftOut=["claudecode"])
+        self.assertEqual(pc.every_tool(self)[0], pc.TRUE)
+        self.data["tools"].remove("claudecode")
+        self.assertEqual(pc.every_tool(self)[0], pc.UNCHECKED)
+
+    def test_equal_or_rising_counts_can_hide_the_wrong_skills(self):
+        self.shared["delivered"] = ["codexcli"]
+        self.data["skills"].append(dict(self.shared, name="other", delivered=["claudecode"]))
+        self.assertEqual(pc.every_tool(self)[0], pc.NOT_YET)
+        with tempfile.TemporaryDirectory() as home:
+            self.home = self.root = os.path.realpath(home)
+            self.assertEqual(pc.add_skill(self)[0], pc.NOT_YET)
+
+
 class WorstTest(unittest.TestCase):
     def test_merge(self):
         self.assertEqual(pc.worst([pc.TRUE, pc.TRUE]), pc.TRUE)

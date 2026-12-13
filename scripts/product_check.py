@@ -141,6 +141,55 @@ def tool_names(tools):
     return ", ".join(t["name"] for t in tools)
 
 
+# rules status names the agent. skills list uses PersonalTarget.id instead
+# (rulesync_personal.rs). Kimi receives the plugin bundle only.
+PERSONAL_TARGETS = {
+    "claude-code": "claudecode", "codex": "codexcli", "gemini-cli": "geminicli",
+    "antigravity": "antigravity-ide", "copilot-cli": "copilotcli", "cursor": "cursor",
+    "opencode": "opencode", "muse-code": "musecode",
+}
+
+
+def skill_delivery(s, tools):
+    """Compare held names only at their intended destinations. A failed read is unchecked by run()."""
+    scan, _ = s.cli_json("skills", "scan")
+    data, _ = s.cli_json("skills", "list")
+    if not isinstance((scan or {}).get("skills"), list) or not isinstance((data or {}).get("skills"), list):
+        return None
+    targets = data.get("tools")
+    expected = {PERSONAL_TARGETS.get(t["id"]) for t in tools}
+    if (not isinstance(targets, list) or len(set(targets)) != len(targets) or None in expected
+            or len(expected) != len(tools) or set(targets) - {"kimi_code", "kimi_desktop"} != expected):
+        return None
+    checked = {}
+    for skill in data["skills"]:
+        if not isinstance(skill.get("held"), bool):
+            return None
+        if not skill["held"] or skill.get("store") == "builtin":
+            continue
+        scope = skill["heldScope"]
+        if scope["kind"] == "space" or skill.get("withheld"):
+            continue
+        if scope["kind"] == "every":
+            chosen = expected
+        elif scope["kind"] == "tools" and isinstance(scope.get("tools"), list):
+            chosen = expected.intersection(scope["tools"])
+            if not chosen:
+                continue
+        else:
+            return None
+        name = skill["name"]
+        actual, left_out = skill.get("delivered"), skill.get("leftOut", [])
+        if (not name or name in checked
+                or not isinstance(actual, list) or not isinstance(left_out, list)
+                or not set(actual + left_out) <= set(targets) or set(actual).intersection(left_out)):
+            return None
+        # Only unexcused gaps fail. The add-skill probe also checks that
+        # it reached every original target, even if its scope was narrowed.
+        checked[name] = (chosen.difference(actual, left_out), expected.difference(actual))
+    return {row["name"] for row in scan["skills"]}, checked
+
+
 def every_tool(s):
     st, _ = s.status()
     tools = s.managed(st)
@@ -148,20 +197,21 @@ def every_tool(s):
         return UNCHECKED, "Fewer than two AI tools are set up here, so sharing can't be seen.", []
     proof = ["%s: %d rules, %d skills" % (t["name"], t["counts"]["rules"], t["counts"]["skills"])
              for t in tools]
-    gaps = []
-    for kind in ("rules", "skills"):
-        most = max(t["counts"][kind] for t in tools)
-        short = [t for t in tools if t["counts"][kind] < most]
-        if short:
-            gaps.append("%s have fewer %s than the tool with the most (%d)" % (tool_names(short), kind, most))
-    scan, _ = s.cli_json("skills", "scan")
-    alone = [x["name"] for x in (scan or {}).get("skills", [])]
-    if alone:
-        gaps.append("%d skill(s) Wenlan has not taken in, so they stay where they were added: %s" % (len(alone), ", ".join(sorted(alone)[:8])))
-    proof.append("`wenlan skills scan`: %d skill(s) in a tool that Wenlan does not hold" % len(alone))
-    if not gaps:
-        return TRUE, "Every set-up tool has the same rules and skills.", proof
-    return NOT_YET, "; ".join(gaps) + ".", proof
+    evidence = skill_delivery(s, tools)
+    if evidence is None:
+        return UNCHECKED, "The skill list and tool status could not be compared.", proof
+    alone, checked = evidence
+    missing = sum(len(gap) for gap, _ in checked.values())
+    proof.append("%d skills checked by name, %d missing deliveries, %d local skills outside Wenlan."
+                 % (len(checked), missing, len(alone)))
+    if alone or missing:
+        return NOT_YET, "Some skills are outside Wenlan or missing from their intended tools.", proof
+    if not checked:
+        return UNCHECKED, "No skills have a delivery to check.", proof
+    # Counts can differ when the person keeps a rule or skill in one tool.
+    if any(t["state"] != "up_to_date" for t in tools):
+        return PARTLY, "The checked skills reached their tools. Tool setup still needs review.", proof
+    return TRUE, "Tool status is current and the checked skills reached their intended tools.", proof
 
 
 def first_tool_with(tools, key):
@@ -212,19 +262,26 @@ def add_skill(s):
     with open(s.guard(os.path.join(folder, "SKILL.md")), "w") as f:
         f.write("---\nname: %s\ndescription: Probe skill. Use only when asked for %s.\n---\n"
                 "Say that the probe skill ran.\n" % (name, name))
-    before = {t["id"]: t["counts"]["skills"] for t in tools}
-    after, err = s.status(sync=True)
-    got = {t["id"]: t["counts"]["skills"] for t in s.managed(after)}
-    missed = [t for t in tools if t["id"] != "claude-code" and got.get(t["id"], 0) <= before[t["id"]]]
-    scan, _ = s.cli_json("skills", "scan")
-    alone = name in [x["name"] for x in (scan or {}).get("skills", [])]
+    after, _ = s.status(sync=True)
+    current = s.managed(after)
     proof = ["added skill `%s` to Claude Code's skills folder" % name, "ran `wenlan rules status --sync`",
-             "after: " + ", ".join("%s %d skills" % (t["name"], got.get(t["id"], 0)) for t in tools)]
+             "after: " + ", ".join("%s %d skills" % (t["name"], t["counts"]["skills"]) for t in current)]
     s.probe_skill = name
-    if missed or alone:
-        return NOT_YET, ("A skill added in Claude Code stayed there: %s did not get it." % tool_names(missed)
-                         if missed else "A skill added in Claude Code is still not taken in by Wenlan, so it stays in that tool."), proof
-    return TRUE, "A skill added in Claude Code reached every other tool, with nothing pressed.", proof
+    if {t["id"] for t in current} != {t["id"] for t in tools}:
+        return UNCHECKED, "The list of tools changed during the check.", proof
+    evidence = skill_delivery(s, current)
+    if evidence is None:
+        return UNCHECKED, "The added skill's delivery could not be checked.", proof
+    alone, checked = evidence
+    if name in alone:
+        return NOT_YET, "Wenlan does not hold the added skill.", proof
+    if name not in checked:
+        return UNCHECKED, "Wenlan did not list delivery details for the added skill.", proof
+    if checked[name][0]:
+        return NOT_YET, "The added skill did not reach every intended tool.", proof
+    if checked[name][1]:
+        return PARTLY, "The added skill was left out of some tools.", proof
+    return TRUE, "The added skill reached every tool.", proof
 
 
 def rule_files(s):
@@ -331,31 +388,53 @@ def asks(s):
 
 def who_set_it(s):
     data, _ = s.cli_json("tool", "call", "read_personal_rules", "layer=shared")
-    text = (data or {}).get("text", "")
-    origins = (data or {}).get("origins") or []
-    lines = [l for l in text.splitlines() if l.strip().startswith(("-", "*")) or re.match(r"^\d+\.", l.strip())]
-    unknown = [o for o in origins if not o or not (o.get("author") or o.get("proposer"))]
-    proof = ["shared rule lines: %d, origins listed: %d, without who set it: %d"
-             % (len(lines), len(origins), len(unknown))]
     held, _ = s.cli_json("skills", "list")
-    skills = (held or {}).get("skills", [])
-    who_keys = ("author", "set_by", "added_by", "proposer", "origin")
-    no_who = [k.get("name") for k in skills if not any(k.get(x) for x in who_keys)]
-    proof.append("skills Wenlan holds: %d, without who set it: %d" % (len(skills), len(no_who)))
+    if not isinstance((data or {}).get("text"), str) or not isinstance((held or {}).get("skills"), list):
+        return UNCHECKED, "Rule or skill information is unavailable.", []
+    # Origins follow physical lines, including blank lines and headings. Follow
+    # rule_line_layers::rule_line for which of those actually carry a rule.
+    text = data["text"]
+    lines = text.split("\n") if text else []
+    if text.endswith("\n"):
+        lines.pop()
+    rules = [i for i, line in enumerate(lines) if line.strip() and not re.match(r"^#+(?:\s|$)", line.strip())]
+    origins = data.get("origins") or []
+
+    def named(value):
+        return isinstance(value, str) and bool(value.strip())
+
+    def rule_known(i):
+        if not isinstance(origins, list) or len(origins) != len(lines):
+            return False
+        origin = origins[i] or {}
+        return (origin.get("layer") == {"kind": "shared"} and
+                (named(origin.get("author")) or named(origin.get("proposer"))))
+
+    def skill_known(skill):
+        who = skill.get("setBy") or {}
+        kind = who.get("kind")
+        return (kind in ("saved", "wenlan") or
+                (kind == "person_in_tool" and named(who.get("tool"))) or
+                (kind == "installed" and named(who.get("source"))))
+
+    if any(not isinstance(row.get("held"), bool) for row in held["skills"]):
+        return UNCHECKED, "Wenlan could not identify which skills it holds.", []
+    skills = [row for row in held["skills"] if row["held"]]
+    unknown = sum(not rule_known(i) for i in rules)
+    no_who = sum(not skill_known(row) for row in skills)
+    proof = ["%d shared rule lines, %d with unknown origin." % (len(rules), unknown),
+             "%d held skills, %d with unknown origin." % (len(skills), no_who)]
     gaps = []
-    if lines and (unknown or len(origins) < len(lines)):
-        missing = max(len(unknown), len(lines) - len(origins))
-        gaps.append("%d of %d shared rule lines don't say who set them" % (missing, len(lines)))
+    if unknown:
+        gaps.append("%d of %d shared rule lines" % (unknown, len(rules)))
     if no_who:
-        gaps.append("%d of %d skills don't say who set them" % (len(no_who), len(skills)))
+        gaps.append("%d of %d skills" % (no_who, len(skills)))
     if gaps:
-        return NOT_YET, "; ".join(gaps) + ".", proof
-    if not lines and not skills:
-        return UNCHECKED, "There are no shared rule lines or skills here to look at.", proof
-    if not skills:
-        return PARTLY, "Every shared rule line says who set it; no skill was held to look at.", proof
-    if not lines:
-        return PARTLY, "Every skill says who set it; no shared rule line to look at.", proof
+        return NOT_YET, "Wenlan has no confirmed origin for %s." % " and ".join(gaps), proof
+    if not rules and not skills:
+        return UNCHECKED, "There are no shared rule lines or skills here to check.", proof
+    if not rules or not skills:
+        return PARTLY, "Only rules or only skills were available to check.", proof
     return TRUE, "Every shared rule line and skill says who set it.", proof
 
 
