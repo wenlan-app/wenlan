@@ -186,7 +186,7 @@ pub(crate) fn preview_state_bytes(path: &Path) -> Result<Vec<u8>, WenlanError> {
     let root = folders::read_root(path)?;
     let control = root.open_dir_nofollow(".wenlan")?;
     let (bytes, _) = read_state_nofollow(&control, &mut RepairReadBudget::new())?;
-    parse_rename_projection_state(&bytes)?;
+    parse_projection_state(&bytes, true)?;
     Ok(bytes)
 }
 
@@ -196,6 +196,7 @@ pub(crate) async fn preview_unmapped_import(
     database: &crate::db::MemoryDB,
     path: &Path,
     page: &Page,
+    reserved: &HashSet<String>,
 ) -> Result<Option<(String, String, serde_json::Value)>, WenlanError> {
     if !crate::pages::is_active_file_page(page)
         || !matches!(page.creation_kind.as_str(), "source" | "imported")
@@ -241,8 +242,14 @@ pub(crate) async fn preview_unmapped_import(
     }
     let directory = folders::open_folder(&root, &folder)?;
     let writer = KnowledgeWriter::new(path.to_path_buf(), database);
-    let filename =
-        writer.unique_filename_in_folder(&directory, &page.id, &page.title, &state, &folder)?;
+    let filename = writer.unique_filename_in_folder(
+        &directory,
+        &page.id,
+        &page.title,
+        &state,
+        &folder,
+        reserved,
+    )?;
     let name = filename.rsplit('/').next().unwrap_or(&filename);
     match directory.symlink_metadata(name) {
         Ok(_) => {
@@ -359,12 +366,21 @@ struct LegacyKnowledgeStateV1 {
 /// Rename may rewrite the projection state, so unknown or malformed state
 /// entries must fail closed instead of being silently discarded by serde.
 fn parse_rename_projection_state(bytes: &[u8]) -> Result<KnowledgeState, WenlanError> {
+    parse_projection_state(bytes, false)
+}
+
+fn parse_projection_state(bytes: &[u8], preview_only: bool) -> Result<KnowledgeState, WenlanError> {
     let value: serde_json::Value = serde_json::from_slice(bytes)
         .map_err(|_| WenlanError::Conflict("page_projection_state_invalid".into()))?;
     let object = value
         .as_object()
         .ok_or_else(|| WenlanError::Conflict("page_projection_state_invalid".into()))?;
     if object.keys().any(|key| {
+        // The preview retains member archives verbatim and checks their
+        // owners. Do not broaden which states the rename writer can change.
+        if preview_only && key == "member_archived_files" {
+            return false;
+        }
         ![
             "schema_version",
             "pages",
@@ -777,8 +793,14 @@ impl KnowledgeWriter {
         } else {
             folders::open_folder(&capabilities.root, folder)?
         };
-        let filename =
-            self.unique_filename_in_folder(&directory, &page.id, &page.title, &state, folder)?;
+        let filename = self.unique_filename_in_folder(
+            &directory,
+            &page.id,
+            &page.title,
+            &state,
+            folder,
+            &HashSet::new(),
+        )?;
         let leaving_reserved = mapped
             .is_some_and(|path| is_reserved_okf_filename(path.rsplit('/').next().unwrap_or(path)));
         if !leaving_reserved && claimants.first().is_some_and(|path| path != &filename) {
@@ -1184,6 +1206,7 @@ impl KnowledgeWriter {
         title: &str,
         state: &KnowledgeState,
         folder: &str,
+        reserved: &HashSet<String>,
     ) -> Result<String, WenlanError> {
         if let Some(existing) = state.pages.get(page_id) {
             // A page projected at a reserved name before it was reserved
@@ -1233,7 +1256,8 @@ impl KnowledgeWriter {
             // for one the person already has, so it is checked as existing.
             folders::validate_new_page_path(&candidate)?;
             folders::validate_page_path(&relative)?;
-            let collides_state = taken.contains(&folders::collision_key(&relative));
+            let key = folders::collision_key(&relative);
+            let collides_state = taken.contains(&key) || reserved.contains(&key);
             let collides_case = match folders::ensure_case_available(root, &candidate, true) {
                 Ok(()) => false,
                 Err(WenlanError::Conflict(_)) => true,

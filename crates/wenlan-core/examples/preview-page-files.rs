@@ -72,6 +72,15 @@ fn run() -> Result<()> {
     if !summary.is_file() || !pages.is_dir() || !db.is_file() || !home.is_dir() {
         bail!("incomplete copy");
     }
+    // The script writes its summary before copying the database and pages.
+    // Only its final line is evidence that the copy finished at this path.
+    if fs::metadata(&summary)?.len() > 1024 * 1024
+        || !fs::read(&summary)?.ends_with(
+            format!("\nnext: scripts/real-data-daemon.sh {}\n", copy.display()).as_bytes(),
+        )
+    {
+        bail!("copy did not finish here");
+    }
     let pid = copy.join("daemon/wenlan-server.pid");
     require_absent(&pid)?;
     // A live WAL or uncommitted journal could change the database on open.

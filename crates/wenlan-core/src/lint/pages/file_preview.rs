@@ -214,7 +214,7 @@ pub async fn preview(database: &MemoryDB, path: &Path) -> Result<PageFilePreview
             .get_page(&id)
             .await?
             .ok_or_else(|| anyhow::anyhow!("page disappeared"))?;
-        match preview_unmapped_import(database, path, &page).await {
+        match preview_unmapped_import(database, path, &page, &owners.reserved).await {
             Ok(Some((target, body, entry)))
                 if owners.missing(&target) && owners.reserved.insert(collision_key(&target)) =>
             {
@@ -340,6 +340,44 @@ mod tests {
         assert_eq!(plan.original_state, raw);
         assert_eq!(fs::read(&control).unwrap(), raw);
         assert_eq!(fs::read(path.join("Paper.md")).unwrap(), b"keep");
+
+        // A second import with the same title must see the first proposal,
+        // just as it would see a file the writer had already saved.
+        db.insert_page_with_kind(
+            "src_b",
+            "Paper",
+            None,
+            "Other body",
+            None,
+            None,
+            &[],
+            now,
+            "source",
+            "unconfirmed",
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        let pair = preview(&db, path).await.unwrap();
+        assert_eq!(pair.imports.len(), 2);
+        assert_eq!(pair.imports[0].1, *file);
+        assert_ne!(collision_key(&pair.imports[1].1), collision_key(file));
+        assert!(!path.join(&pair.imports[1].1).exists());
+
+        // A member archive can be the only remaining claim on the page.
+        let mut archived: Value = serde_json::from_slice(&raw).unwrap();
+        archived["member_archived_files"] =
+            json!({(ids[0].clone()):"Team/__wenlan_member_archive_v1__/old.md"});
+        fs::write(&control, serde_json::to_vec(&archived).unwrap()).unwrap();
+        let held = preview(&db, path).await.unwrap();
+        assert!(held.detached.is_empty());
+        assert_eq!(held.blocked.len(), 5);
+        let next: Value = serde_json::from_slice(&held.proposed_state).unwrap();
+        assert_eq!(
+            next["member_archived_files"],
+            archived["member_archived_files"]
+        );
 
         // A duplicate collection cannot prove absence even when one map is empty.
         fs::write(control, br#"{"schema_version":2,"pages":{},"pages":{}}"#).unwrap();

@@ -72,8 +72,9 @@ that folder (or the creation folder if it is gone) and leaves the copy in
 
 ## Preview repairs on a copy
 
-Create a fresh copy with `scripts/real-data-copy.sh`. Leave its daemon stopped.
-Choose an existing private output directory outside the copy and outside Git.
+Create a fresh copy with `scripts/real-data-copy.sh` and an absolute destination.
+Keep it in its original directory with its daemon stopped. Choose an existing
+private output directory outside the copy and outside Git.
 Use physical paths without symbolic links.
 
 ```sh
