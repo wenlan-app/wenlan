@@ -513,6 +513,7 @@ async fn daemon_with_proposed_change_replying(answers: u64, reply: Value) -> Moc
     }));
     Mock::given(method("GET"))
         .and(path(WAITING))
+        .and(query_param("with_kept_blanks", "true"))
         .and(header(AI_TOOL_MARKER.0, AI_TOOL_MARKER.1))
         .respond_with(ResponseTemplate::new(200).set_body_json(waiting))
         .mount(&daemon)
@@ -742,7 +743,7 @@ async fn ux_skill_39_a_change_that_skips_every_tool_is_not_asked_about() {
 fn ux_chat_19_a_proposed_change_names_a_skipped_tool() {
     use crate::tools::rule_answer_tool as copy;
     use wenlan_types::personal_rules::{AiToolPlanKind, PersonalRuleLayer, PersonalRulePlanChange};
-    let plan = wenlan_types::personal_rules::AiToolWaitingPlan {
+    let mut plan = wenlan_types::personal_rules::AiToolWaitingPlan {
         id: CHANGE_ID.into(),
         expires_at: 0,
         rule_count: 1,
@@ -760,10 +761,28 @@ fn ux_chat_19_a_proposed_change_names_a_skipped_tool() {
         also_does: Vec::new(),
     };
     assert_eq!(
-        copy::change_question(&plan),
+        copy::change_question(&plan).unwrap(),
         "Change your rules?\n\nShared rules\n  after: Keep answers short.\n  add: Cite sources.\n\
          Codex is not changed by this: it has something to review. Your other tools get the change."
     );
+
+    // A second layer must be shown whole or the person gets no question.
+    plan.changes.push(PersonalRulePlanChange {
+        layer: PersonalRuleLayer::Tool {
+            tool: "claude-code".into(),
+        },
+        before: "Intro.\n\nOld rule.\n".into(),
+        after: "Intro.\n\nNew rule.\n".into(),
+        diff: String::new(),
+        affected_tools: vec!["claude-code".into()],
+    });
+    let asked = copy::change_question(&plan).unwrap();
+    assert!(asked.contains("  add: Cite sources."));
+    assert!(asked.contains(
+        "  after: Intro.\n  keep: one blank line\n  remove: Old rule.\n  add: New rule."
+    ));
+    plan.changes[1].after = "Intro.\nNew rule.\n".into();
+    assert!(copy::change_question(&plan).is_none());
 }
 
 /// UX-SKILL-40: the question box lists what Apply also does, and a tool
@@ -790,7 +809,7 @@ fn ux_skill_40_question_lists_also_does() {
         }],
         also_does: vec![also.into()],
     };
-    let asked = copy::change_question(&plan);
+    let asked = copy::change_question(&plan).unwrap();
     assert!(
         asked.ends_with(&format!("\n\nAlso does:\n  {also}")),
         "{asked}"

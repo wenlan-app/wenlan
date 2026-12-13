@@ -6385,6 +6385,7 @@ fn ux_skill_39_waiting_list_suits_an_older_wenlan_mcp() {
         with_skipped: true,
         with_changes: true,
         with_also: true,
+        with_kept_blanks: true,
     };
     let newer = ai_tool::for_caller(plans, &all);
     assert_eq!(newer.len(), 4);
@@ -6394,6 +6395,32 @@ fn ux_skill_39_waiting_list_suits_an_older_wenlan_mcp() {
     assert!(
         serde_json::from_slice::<Vec<OlderPlan>>(&serde_json::to_vec(&newer).unwrap()).is_err()
     );
+}
+
+#[test]
+fn ux_chat_19_only_clients_that_show_kept_blanks_get_the_whole_plan() {
+    let fixture = adopted_fixture();
+    let (edits, _, _) = shared_and_claude_edits(&fixture);
+    propose(&fixture, edits);
+    let mut listed = ai_tool::relayable_plans(&fixture.setup).unwrap();
+    assert_eq!(listed[0].changes.len(), 2);
+    let old = ai_tool::WaitingQuery {
+        with_skipped: true,
+        with_changes: true,
+        with_also: true,
+        ..Default::default()
+    };
+    assert_eq!(ai_tool::for_caller(listed.clone(), &old).len(), 1);
+    let change = &mut listed[0].changes[1];
+    change.before = "Intro.\n\nOld rule.\n".into();
+    change.after = "Intro.\n\nNew rule.\n".into();
+    assert!(change.shown_lines().is_some());
+    assert!(ai_tool::for_caller(listed.clone(), &old).is_empty());
+    let current = ai_tool::WaitingQuery {
+        with_kept_blanks: true,
+        ..old
+    };
+    assert_eq!(ai_tool::for_caller(listed.clone(), &current), listed);
 }
 
 /// A rules step held by another one refuses with a clear reason once the
