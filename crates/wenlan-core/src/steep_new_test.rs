@@ -257,6 +257,10 @@ async fn claim_then_write_creates_a_cited_note_and_the_items_leave_the_list() {
     assert_eq!(page.title, "Sourdough timing");
     assert_eq!(page.creation_kind, "distilled");
     assert_eq!(page.citations.len(), 2);
+    assert!(page
+        .citations
+        .iter()
+        .all(|c| c.status == "verified" && !c.historical));
 
     let after = new_material(&db, &ReadScope::Global).await.unwrap();
     assert!(after.iter().all(|m| !items.contains(&m.item.item_id)));
@@ -264,6 +268,28 @@ async fn claim_then_write_creates_a_cited_note_and_the_items_leave_the_list() {
         commit_new(&db, &claim.token, "Again", BODY, "claude-code", None).await,
         Err(SteepError::TokenGone)
     ));
+}
+
+#[tokio::test]
+async fn a_new_note_refuses_citations_that_would_be_historical_on_arrival() {
+    let (db, _dir) = test_db().await;
+    capture(&db, "mixed_a", BREAD_1).await;
+    row(
+        &db, "mixed_b", "mixed_b", 0, "Bread", BREAD_2, "folder", "other",
+    )
+    .await;
+    let ids = ["mixed_a".into(), "mixed_b".into()];
+    let held = claim_new(&db, &ReadScope::Global, &ids, None)
+        .await
+        .unwrap();
+    let result = commit_new(&db, &held.token, "Bread", BODY, "test", None).await;
+    let err = result.unwrap_err();
+    assert!(err.to_string().contains("source_read_refused"), "{err:?}");
+    assert!(db.list_pages("active", 10, 0).await.unwrap().is_empty());
+    let again = claim_new(&db, &ReadScope::Global, &ids, None)
+        .await
+        .unwrap();
+    release_new(&again.token).unwrap();
 }
 
 #[tokio::test]

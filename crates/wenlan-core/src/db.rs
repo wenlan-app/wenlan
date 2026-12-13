@@ -54789,26 +54789,33 @@ impl MemoryDB {
         workspace: Option<&str>,
         citations_json: Option<&str>,
     ) -> Result<(), WenlanError> {
-        self.insert_page_with_basis(
-            id,
-            title,
-            summary,
-            content,
-            entity_id,
-            space,
-            source_memory_ids,
-            now,
-            creation_kind,
-            review_status,
-            workspace,
-            citations_json,
-            &[],
-            "",
-            None,
-            &[],
-            None,
-        )
-        .await
+        // Indexing an existing record can legitimately retain past evidence.
+        // A new generated body uses the checked PageWrite path below.
+        let inserted = self
+            .insert_page_with_kind_inner(
+                id,
+                title,
+                summary,
+                content,
+                entity_id,
+                space,
+                source_memory_ids,
+                now,
+                creation_kind,
+                review_status,
+                workspace,
+                citations_json,
+                false,
+                None,
+                &[],
+                "",
+                None,
+                &[],
+                None,
+            )
+            .await?;
+        debug_assert!(inserted, "unguarded Page insert cannot miss its guard");
+        Ok(())
     }
 
     /// [`Self::insert_page_with_kind`] plus the notes the new page relies on
@@ -54851,6 +54858,7 @@ impl MemoryDB {
                 review_status,
                 workspace,
                 citations_json,
+                creation_kind == "distilled",
                 None,
                 basis_marks,
                 basis_actor,
@@ -54893,6 +54901,7 @@ impl MemoryDB {
             "unconfirmed",
             None,
             None,
+            false,
             Some((queue_source_id, file_path, expected_content_hash)),
             &[],
             "",
@@ -54918,6 +54927,7 @@ impl MemoryDB {
         review_status: &str,
         workspace: Option<&str>,
         citations_json: Option<&str>,
+        require_current_citations: bool,
         document_guard: Option<(&str, &str, Option<&str>)>,
         basis_marks: &[(String, i64)],
         basis_actor: &str,
@@ -55038,6 +55048,15 @@ impl MemoryDB {
                 return Err(WenlanError::VectorDb(format!("insert_page citations: {e}")));
             }
         };
+        if require_current_citations {
+            if let Err(error) = citation_provenance::guard_generated_citations(
+                citations_json,
+                stamped_citations.as_deref(),
+            ) {
+                let _ = conn.execute("ROLLBACK", ()).await;
+                return Err(error);
+            }
+        }
         let citations_json = stamped_citations.as_deref();
 
         let concept_result = match &embedding_sql {
@@ -56884,6 +56903,19 @@ impl MemoryDB {
                 )));
             }
         };
+        if (basis.steep_sources.is_some()
+            || matches!(link_reason, "distill" | "re_distill" | "page_growth"))
+            && !basis.preserve_source_links
+            && !basis.member_projected_body
+        {
+            if let Err(error) = citation_provenance::guard_generated_citations(
+                citations_bind,
+                stamped_citations.as_deref(),
+            ) {
+                let _ = conn.execute("ROLLBACK", ()).await;
+                return Err(error);
+            }
+        }
         let citations_bind = stamped_citations.as_deref();
         let lifecycle_changelog = changelog
             .and_then(|value| citation_provenance::normalize_summary(value, citations_bind));
