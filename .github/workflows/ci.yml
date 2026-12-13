@@ -498,6 +498,8 @@ jobs:
               - '.github/workflows/ci.yml'
               - 'scripts/ci_test_plan.test.py'
             macos:
+              # The offline preview uses Unix mode 0700 for its private notes and rollback.
+              - 'crates/wenlan-core/examples/preview-page-files.rs'
               # The rulesync writer has per-platform sandbox, settings path, link and file-swap checks.
               - 'crates/wenlan-cli/tests/rules_cli.rs'
               - 'crates/wenlan-core/src/repo_wiki_project_rules_test.rs'
@@ -705,6 +707,8 @@ jobs:
               - '.github/workflows/ci.yml'
               - '.github/workflows/release.yml'
             windows:
+              # Exercise the non-Unix path of the private page-file preview.
+              - 'crates/wenlan-core/examples/preview-page-files.rs'
               # The rulesync writer has per-platform sandbox, settings path, link and file-swap checks.
               - 'crates/wenlan-cli/tests/rules_cli.rs'
               - 'crates/wenlan-core/src/repo_wiki_project_rules_test.rs'
