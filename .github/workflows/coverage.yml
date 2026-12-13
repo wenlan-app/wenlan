@@ -120,6 +120,11 @@ jobs:
           bash scripts/ci-vitals.sh watch &
           vitals=$!
           trap 'kill "$vitals" 2>/dev/null || true' EXIT
+          # Database fixtures repeatedly run the bundled SQLite engine. Optimize
+          # just that dependency for this job. Keep the workspace crates on the
+          # normal instrumented test profile.
+          mkdir -p .cargo
+          printf '\n[profile.test.package.libsql-ffi]\nopt-level = 2\n' >> .cargo/config.toml
           cargo llvm-cov --package wenlan-core --package wenlan-server \
             --no-report
           cargo llvm-cov report \
