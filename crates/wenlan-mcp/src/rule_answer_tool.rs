@@ -34,9 +34,9 @@ use crate::updated::{display_client_name, WaitingPlanQuestion};
 
 /// `with_skipped` asks for the tools a change leaves alone, `with_changes`
 /// for changes an AI tool proposed, `with_also` for changes with steps under
-/// "Also does"; a daemon from before them ignores them.
-const WAITING_PATH: &str =
-    "/api/rules/personal/ai-tool/waiting?with_skipped=true&with_changes=true&with_also=true";
+/// "Also does". We can show unchanged blank lines between paragraphs too.
+/// A daemon from before these options ignores them.
+const WAITING_PATH: &str = "/api/rules/personal/ai-tool/waiting?with_skipped=true&with_changes=true&with_also=true&with_kept_blanks=true";
 const ANSWER_PATH: &str = "/api/rules/personal/ai-tool/answer";
 /// How long the host's prompt may wait for the person.
 const HOST_PROMPT_TIMEOUT: Duration = Duration::from_secs(300);
@@ -199,14 +199,18 @@ fn join_names(names: &[String]) -> String {
 /// "Change your rules?" with every line the change takes out or puts in, in
 /// place under its headings and parent item, for each rules it changes. The person sees all
 /// of it before answering; the daemon lists only changes it can show whole.
-pub(crate) fn change_question(plan: &AiToolWaitingPlan) -> String {
+pub(crate) fn change_question(plan: &AiToolWaitingPlan) -> Option<String> {
+    if plan.changes.is_empty() {
+        return None;
+    }
     let mut lines = vec!["Change your rules?".to_string()];
     for change in &plan.changes {
         lines.push(String::new());
         lines.push(crate::updated::personal_rule_layer_title(&change.layer));
-        let Some(shown) = change.shown_lines() else {
-            continue;
-        };
+        let shown = change.shown_lines()?;
+        if !shown.iter().any(ShownRuleLine::is_change) {
+            return None;
+        }
         lines.extend(shown.iter().map(ShownRuleLine::asked));
     }
     let mut skipped: Vec<String> = Vec::new();
@@ -227,7 +231,7 @@ pub(crate) fn change_question(plan: &AiToolWaitingPlan) -> String {
         )),
     }
     push_also_does(&mut lines, plan);
-    lines.join("\n")
+    Some(lines.join("\n"))
 }
 
 /// "Add the skill run-tests to Claude Code and Codex?" with every line of
@@ -353,7 +357,7 @@ impl WenlanMcpServer {
             .ok()?
             .into_iter()
             .find(|plan| plan.id == plan_id && plan.kind == AiToolPlanKind::Change)?;
-        let answer = ask_host(peer, &change_question(&plan)).await;
+        let answer = ask_host(peer, &change_question(&plan)?).await;
         let Some(answer) = answer else {
             return Some(Ok(NO_ANSWER));
         };
