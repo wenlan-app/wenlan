@@ -288,6 +288,9 @@ async fn ux_chat_13_serves_updated_card_resource_with_no_network() {
         "fetch(",
         "XMLHttpRequest",
         "innerHTML",
+        "#5b5bd6",
+        "#7b7be8",
+        "line-through",
     ] {
         assert!(
             !html.contains(forbidden),
@@ -296,8 +299,10 @@ async fn ux_chat_13_serves_updated_card_resource_with_no_network() {
     }
     for required in [
         "prefers-color-scheme",
-        "#5b5bd6",
-        "#7b7be8",
+        "--bg: #fff;",
+        "--bg: #191c24;",
+        "Full text",
+        "white-space: pre-wrap",
         "ui/initialize",
         "ui/notifications/initialized",
         "ui/notifications/tool-result",
@@ -394,9 +399,9 @@ async fn ux_chat_15_successful_save_returns_the_card_and_keeps_the_tools_own_out
             "changes": [
                 {
                     "layer": {"kind": "shared"},
-                    "before": "Old shared rule.",
-                    "after": "New shared rule.",
-                    "diff": "-Old\n+New",
+                    "before": "Keep unchanged.\nOld shared rule.\n",
+                    "after": "Keep unchanged.\nNew shared rule.\n",
+                    "diff": "--- shared rules\n+++ shared rules\n@@ -2,1 +2,1 @@\n-Old shared rule.\n+New shared rule.\n",
                     "affected_tools": ["claude-code", "codex"]
                 },
                 {
@@ -542,8 +547,21 @@ async fn ux_chat_15_successful_save_returns_the_card_and_keeps_the_tools_own_out
                 .is_some_and(|text| text.starts_with("Wenlan · 1 thing waits for your OK\n"))),
         "{proposed}"
     );
-    assert_eq!(card.items[0].before.as_deref(), Some("Old shared rule."));
-    assert_eq!(card.items[0].after.as_deref(), Some("New shared rule."));
+    assert_eq!(
+        card.items[0].before.as_deref(),
+        Some("Keep unchanged.\nOld shared rule.\n")
+    );
+    assert_eq!(
+        card.items[0].after.as_deref(),
+        Some("Keep unchanged.\nNew shared rule.\n")
+    );
+    assert_eq!(
+        proposed["result"]["_meta"]["wenlan/updated"]["items"][0]["changes"],
+        json!(["-Old shared rule.", "+New shared rule."])
+    );
+    let summary = crate::updated::format_updated_text(&card);
+    assert!(!summary.contains("Keep unchanged."));
+    assert!(summary.contains("-Old shared rule.\n  +New shared rule."));
     assert_eq!(card.items[1].before, None);
     assert_eq!(card.items[1].after.as_deref(), Some("Codex rule."));
     assert!(card
