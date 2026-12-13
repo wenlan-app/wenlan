@@ -56743,6 +56743,43 @@ impl MemoryDB {
             }
         }
 
+        // A file owner can disappear without advancing the page's memory revision.
+        // Recheck the claimed links under this transaction before either a direct
+        // refresh or an accepted proposal can retract or reclassify an edge.
+        if let Some(steep) = &basis.steep_sources {
+            let check = async {
+                let active = Self::get_page_evidence_on(&conn, id).await?;
+                let links = crate::steep::typed_links(active);
+                if links != steep.attached
+                    || (!links.is_empty() && links.len() != source_memory_ids.len())
+                {
+                    return Err(WenlanError::Conflict(
+                        "The page's sources changed. Refresh it again.".into(),
+                    ));
+                }
+                for (locator, kind) in &links {
+                    if !source_memory_ids.contains(&locator.as_str())
+                        || Self::resolve_one_source_kind(&conn, locator)
+                            .await
+                            .map_err(|e| {
+                                WenlanError::VectorDb(format!("refresh source kind: {e}"))
+                            })?
+                            != *kind
+                    {
+                        return Err(WenlanError::Conflict(
+                            "A linked source changed. Review the page's sources before refreshing."
+                                .into(),
+                        ));
+                    }
+                }
+                Ok(())
+            }
+            .await;
+            if let Err(error) = check {
+                let _ = conn.execute("ROLLBACK", ()).await;
+                return Err(error);
+            }
+        }
         if let Err(error) = citation_sources::guard_on(&conn, &basis.citation_snapshots).await {
             let _ = conn.execute("ROLLBACK", ()).await;
             return Err(error);
@@ -61064,6 +61101,13 @@ impl MemoryDB {
         page_id: &str,
     ) -> Result<Vec<wenlan_types::PageEvidence>, WenlanError> {
         let conn = self.conn.lock().await;
+        Self::get_page_evidence_on(&conn, page_id).await
+    }
+
+    async fn get_page_evidence_on(
+        conn: &libsql::Connection,
+        page_id: &str,
+    ) -> Result<Vec<wenlan_types::PageEvidence>, WenlanError> {
         let mut rows = conn
             .query(
                 "SELECT src_id,

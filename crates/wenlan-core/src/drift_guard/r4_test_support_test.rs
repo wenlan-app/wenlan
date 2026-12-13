@@ -3250,9 +3250,12 @@ fn repository_module_graph_matches_r4_25_group_6_census() {
     // more: a primary session and one execute.
     // The reworded-review-issue test settles a stored row with two more:
     // a primary session and one execute.
+    // Steep refresh fixtures add five session/execute pairs. They simulate an
+    // incomplete chunk, a retyped source, a source moved to another Space
+    // and an orphaned file (seed then remove), each pinned in the manifest.
     assert_eq!(
         analysis.support_calls.len(),
-        1263,
+        1273,
         "PR-D integration must expose the frozen 967 support calls, the 6 PR-D test identities, \
          the 5 M5 derivation-marker fixture calls, the 10 M6 shadow-promoter fixture calls, \
          the 7 G6 BindPageLink repair-test calls (G6 Stage 2 PR 2b, item 3: \
