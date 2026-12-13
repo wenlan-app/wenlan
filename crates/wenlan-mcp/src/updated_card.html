@@ -42,6 +42,8 @@
   .card {
     width: 100%;
     max-width: 360px;
+    max-height: var(--card-max-height, 400px);
+    overflow-y: auto;
     background: var(--bg);
     border: 1px solid var(--border);
     border-radius: 10px;
@@ -70,12 +72,17 @@
   .bottom { margin-top: 12px; border-top: 1px solid var(--border); padding-top: 8px; color: var(--muted); font-size: 12px; }
   .group .bottom { border: 0; margin-top: 4px; padding-top: 0; }
   .group .item + .item { margin-top: 8px; padding-top: 8px; }
-  .bottom details[open] { width: 100%; }
-  .bottom details { min-width: 0; }
+  .full-view { min-width: 0; }
+  .bottom .full-view:has([aria-expanded="true"]) { width: 100%; }
+  .bottom:empty { display: none; }
   .from { overflow-wrap: anywhere; }
   summary { cursor: pointer; color: var(--accent); font-weight: 500; font-size: 12px; }
   summary:hover { color: var(--text); }
   summary:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+  .text-button { padding: 0; border: 0; background: none; color: var(--accent); font: inherit; cursor: pointer; }
+  .text-button:hover { color: var(--text); }
+  .text-button:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+  details > .full-view { margin-top: 8px; }
   .unavailable { margin: 4px 0; color: var(--muted); }
   .full-label { font-weight: 600; margin-bottom: 0; }
   .full-text { white-space: pre-wrap; overflow-wrap: anywhere; margin: 2px 0 0; font: inherit; color: var(--text); }
@@ -181,6 +188,8 @@
   function reportSize() {
     var card = document.getElementById("card");
     if (!card || card.hidden) return;
+    if (card.scrollHeight > card.clientHeight) card.setAttribute("tabindex", "0");
+    else card.removeAttribute("tabindex");
     var rect = card.getBoundingClientRect();
     postToParent({
       jsonrpc: "2.0",
@@ -190,6 +199,12 @@
         height: Math.ceil(rect.height)
       }
     });
+  }
+
+  function setMaxHeight(value) {
+    if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) return;
+    document.getElementById("card").style.setProperty("--card-max-height", Math.min(400, value) + "px");
+    reportSize();
   }
 
   // A waiting rule change the person can answer here. The yes goes through
@@ -300,6 +315,34 @@
     block.className = "full-text";
     block.textContent = text;
     details.appendChild(block);
+  }
+
+  // Switch the contents of a single disclosure, not a second disclosure.
+  function fullView(item, diff) {
+    var view = document.createElement("div");
+    view.className = "full-view";
+    var button = document.createElement("button");
+    button.type = "button";
+    button.className = "text-button";
+    var label = diff ? "Full text" : "Compare full text";
+    button.textContent = label;
+    button.setAttribute("aria-expanded", "false");
+    var content = document.createElement("div");
+    content.hidden = true;
+    fullText(content, "Before", item.before);
+    fullText(content, item.waiting ? "Proposed" : "After", item.after);
+    button.addEventListener("click", function () {
+      var showing = content.hidden;
+      content.hidden = !showing;
+      if (diff) diff.hidden = showing;
+      button.textContent = showing ? (diff ? "Show changes" : "Hide full text") : label;
+      button.setAttribute("aria-expanded", String(showing));
+      reportSize();
+      button.scrollIntoView({ block: "nearest" });
+    });
+    view.appendChild(button);
+    view.appendChild(content);
+    return view;
   }
 
   function renderChanges(row, item) {
@@ -436,14 +479,11 @@
       var bottom = document.createElement("div");
       bottom.className = "bottom";
       if (Array.isArray(item.changes) || /\n/.test(item.before || "") || /\n/.test(item.after || "")) {
-        var hasPreview = row.querySelector(".diff") !== null;
-        var full = disclosure(hasPreview ? "Full text" : "Compare full text");
-        if (!hasPreview) {
+        var preview = row.querySelector(".diff");
+        if (!preview) {
           row.appendChild(paragraph("unavailable", "No line preview is available for this change."));
         }
-        fullText(full, "Before", item.before);
-        fullText(full, item.waiting ? "Proposed" : "After", item.after);
-        bottom.appendChild(full);
+        bottom.appendChild(fullView(item, preview));
       }
       if (item.from && (!pendingRules || i === updated.items.length - 1 ||
           !updated.items.every(function (it) { return it && it.from === item.from; }))) {
@@ -462,7 +502,7 @@
     // Fold from the end so the first change stays readable whenever it fits.
     function amount(n) { return n + (n === 1 ? " line" : " lines"); }
     var diffs = Array.from(itemsEl.querySelectorAll(".diff"));
-    for (var d = diffs.length - 1; d >= 0 && card.getBoundingClientRect().height > 400; d--) {
+    for (var d = diffs.length - 1; d >= 0 && card.scrollHeight > card.clientHeight; d--) {
       var diff = diffs[d];
       var added = diff.querySelectorAll(".change-add").length;
       var removed = diff.querySelectorAll(".change-remove").length;
@@ -480,6 +520,8 @@
       }
       diff.replaceWith(more);
       more.appendChild(diff);
+      var view = more.parentNode.querySelector(".full-view");
+      if (view) more.insertBefore(view, diff);
     }
     reportSize();
     if (typeof window.requestAnimationFrame === "function") {
@@ -502,6 +544,7 @@
 
   function tryOpenAiToolOutput() {
     if (!window.openai) return;
+    setMaxHeight(window.openai.maxHeight);
     var found = cardFrom(window.openai.toolResponseMetadata, window.openai.toolOutput);
     if (found) render(found);
   }
@@ -512,12 +555,17 @@
     var msg = event.data;
     if (!msg || msg.jsonrpc !== "2.0") return;
     if (msg.id === 1 && Object.prototype.hasOwnProperty.call(msg, "result") && !initializedSent) {
+      var dimensions = msg.result && msg.result.hostContext && msg.result.hostContext.containerDimensions;
+      if (dimensions) setMaxHeight(dimensions.maxHeight);
       initializedSent = true;
       postToParent({
         jsonrpc: "2.0",
         method: "ui/notifications/initialized"
       });
       return;
+    }
+    if (msg.method === "ui/notifications/host-context-changed" && msg.params && msg.params.containerDimensions) {
+      setMaxHeight(msg.params.containerDimensions.maxHeight);
     }
     if (msg.method === "ui/notifications/tool-result" && msg.params) {
       var found = cardFrom(msg.params._meta, msg.params.structuredContent);
