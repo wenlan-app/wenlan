@@ -634,6 +634,10 @@ pub struct CitationStats {
 }
 
 impl CitationStats {
+    pub(crate) fn insufficient_support(&self) -> bool {
+        self.verified == 0 || self.unverified > self.verified
+    }
+
     /// Whether the body cited anything at all.
     pub fn cited_any(&self) -> bool {
         self.verified + self.unverified + self.stripped > 0
@@ -2067,7 +2071,7 @@ fn check_carried_citations(
     let (body, mut cites, _) = process_with_chunks(content, numbered, chunks);
     if RE_MARKER.is_match(&carry.changed) {
         let (_, _, stats) = process_with_chunks(&carry.changed, numbered, chunks);
-        if stats.verified == 0 || stats.unverified > stats.verified {
+        if stats.insufficient_support() {
             return Ok(Err(stats.summary()));
         }
     }
@@ -2102,7 +2106,7 @@ fn check_numbered_citations(
     chunks: &MemoryChunks,
 ) -> Result<Result<WriteCitations, String>, WenlanError> {
     let (body, cites, stats) = process_with_chunks(content, numbered, chunks);
-    if stats.verified == 0 || stats.unverified > stats.verified {
+    if stats.insufficient_support() {
         return Ok(Err(stats.summary()));
     }
     Ok(Ok(WriteCitations::Checked {

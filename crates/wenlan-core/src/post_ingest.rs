@@ -420,6 +420,27 @@ pub async fn run_page_growth_slice(
 
     let (updated_body, citations, stats) =
         crate::citations::process_citation_output(updated, &numbered);
+    if stats.insufficient_support() {
+        let committed = record_stage_failure(
+            db,
+            &input.source_id,
+            "page_growth",
+            input.prior_attempts,
+            input.version,
+            &format!(
+                "page growth citation verification failed ({})",
+                stats.summary()
+            ),
+        )
+        .await?;
+        return Ok(PageGrowthSliceReport {
+            selected: true,
+            matched: true,
+            terminal_no_match: false,
+            committed,
+            llm_calls: 1,
+        });
+    }
     if looks_cut_off(&updated_body) {
         let committed = record_stage_failure(
             db,
@@ -1307,6 +1328,15 @@ pub(crate) async fn grow_page(
         page.title,
         stats.summary()
     );
+
+    if stats.insufficient_support() {
+        log::warn!(
+            "[grow_page] citation verification failed for page {}: {}",
+            page.id,
+            stats.summary()
+        );
+        return Ok(false);
+    }
 
     // Shrink-guard pre-check (T17): early-exit before calling update_page.
     // update_page has its own shrink-guard backstop, but this early-exit
@@ -2420,6 +2450,105 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn growth_checks_citation_support_in_both_paths() {
+        let supported = "New evidence for the ambient page";
+        let unsupported = "Unrelated invented claim";
+        let cases = [
+            (format!("{unsupported}.[1]"), false),
+            ("A claim with no citation marker.".to_string(), false),
+            (
+                format!("{supported}.[1]\n\n{unsupported}.[1]\n\nAnother invented claim.[1]"),
+                false,
+            ),
+            (format!("{supported}.[1]\n\n{unsupported}.[1]"), true),
+        ];
+        for legacy in [false, true] {
+            for (response, accepted) in &cases {
+                let (db, _dir) = test_db().await;
+                let entity = db
+                    .create_entity("Citation Gate", "Topic", Some("work"))
+                    .await
+                    .unwrap();
+                insert_growth_page(&db, "citation-gate-page", &entity, "work", "Original page.")
+                    .await;
+                seed_page_growth_memory(
+                    &db,
+                    "citation-gate-memory",
+                    supported,
+                    Some(&entity),
+                    Some("work"),
+                )
+                .await;
+                let before = db.get_page("citation-gate-page").await.unwrap().unwrap();
+                let llm: Arc<dyn LlmProvider> = Arc::new(CapturingStubProvider {
+                    response: response.clone(),
+                    captured_prompt: std::sync::Mutex::new(None),
+                });
+                if legacy {
+                    let grew = grow_page(
+                        &db,
+                        "citation-gate-memory",
+                        supported,
+                        Some(&entity),
+                        Some("work"),
+                        Some(&llm),
+                        &PromptRegistry::default(),
+                        -1.0,
+                    )
+                    .await
+                    .unwrap();
+                    assert_eq!(grew, *accepted);
+                } else {
+                    let report =
+                        run_page_growth_slice(&db, &llm, &PromptRegistry::default(), -1.0, None)
+                            .await
+                            .unwrap();
+                    assert!(report.selected && report.matched && report.committed);
+                    assert_eq!(report.llm_calls, 1);
+                    let receipt = db
+                        .get_enrichment_steps("citation-gate-memory")
+                        .await
+                        .unwrap()
+                        .into_iter()
+                        .find(|step| step.step == "page_growth")
+                        .expect("page growth receipt");
+                    assert_eq!(receipt.status, if *accepted { "ok" } else { "needs_retry" });
+                    assert_eq!(receipt.input_version, Some(1));
+                }
+                let after = db.get_page("citation-gate-page").await.unwrap().unwrap();
+                if *accepted {
+                    assert_eq!(&after.content, response);
+                    assert!(after
+                        .source_memory_ids
+                        .contains(&"citation-gate-memory".to_string()));
+                    assert_eq!(
+                        after
+                            .citations
+                            .iter()
+                            .filter(|c| c.status == "verified")
+                            .count(),
+                        1
+                    );
+                    assert_eq!(
+                        after
+                            .citations
+                            .iter()
+                            .filter(|c| c.status == "unverified")
+                            .count(),
+                        1
+                    );
+                } else {
+                    assert_eq!(
+                        (after.version, after.content, after.source_memory_ids),
+                        (before.version, before.content, before.source_memory_ids),
+                        "legacy={legacy}, response={response}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[tokio::test]
     async fn page_growth_slice_commits_one_current_result() {
         let (db, _dir) = test_db().await;
         let db = Arc::new(db);
@@ -3208,7 +3337,7 @@ mod tests {
         .await;
         let llm: Arc<dyn LlmProvider> = Arc::new(MutatingGrowthProvider {
             db: db.clone(),
-            response: "stale generated page.[1]".to_string(),
+            response: "memory for page race.[1]".to_string(),
             mutation: GrowthMutation::Page {
                 page_id: "page-cas-page".to_string(),
                 source_id: "page-cas-source".to_string(),
@@ -3741,7 +3870,8 @@ mod tests {
         .await;
 
         let stub = std::sync::Arc::new(CapturingStubProvider {
-            response: "page after grow_page match-reload race.[1][2]".to_string(),
+            response: "source B evidence.[1] New evidence that triggers page growth.[2]"
+                .to_string(),
             captured_prompt: std::sync::Mutex::new(None),
         });
         let llm: std::sync::Arc<dyn LlmProvider> = stub.clone();
