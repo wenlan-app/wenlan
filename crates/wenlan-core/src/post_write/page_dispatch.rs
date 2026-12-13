@@ -1,6 +1,6 @@
 use super::{
     page_create::{
-        attach_page_sources_impl, create_page_impl, replace_source_page_impl,
+        attach_page_sources_checked, create_page_impl, replace_source_page_impl,
         write_document_source_page_impl, CreatePageInput,
     },
     page_update::update_page_impl,
@@ -169,7 +169,17 @@ pub async fn page_write_with_citation_snapshot(
             source_memory_ids,
             link_reason,
             agent,
-        } => attach_page_sources_impl(db, page_id, source_memory_ids, link_reason, agent).await,
+        } => {
+            attach_page_sources_checked(
+                db,
+                page_id,
+                source_memory_ids,
+                link_reason,
+                agent,
+                snapshots,
+            )
+            .await
+        }
         PageWrite::Create {
             page_id,
             req,
