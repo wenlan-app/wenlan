@@ -199,11 +199,12 @@ fn join_names(names: &[String]) -> String {
 /// "Change your rules?" with every line the change takes out or puts in, in
 /// place under its headings and parent item, for each rules it changes. The person sees all
 /// of it before answering; the daemon lists only changes it can show whole.
-pub(crate) fn change_question(plan: &AiToolWaitingPlan) -> Option<String> {
+pub(crate) fn change_question(plan: &AiToolWaitingPlan) -> Option<(String, String)> {
     if plan.changes.is_empty() {
         return None;
     }
     let mut lines = vec!["Change your rules?".to_string()];
+    let (mut removed, mut added) = (0, 0);
     for change in &plan.changes {
         lines.push(String::new());
         lines.push(crate::updated::personal_rule_layer_title(&change.layer));
@@ -211,7 +212,14 @@ pub(crate) fn change_question(plan: &AiToolWaitingPlan) -> Option<String> {
         if !shown.iter().any(ShownRuleLine::is_change) {
             return None;
         }
-        lines.extend(shown.iter().map(ShownRuleLine::asked));
+        for line in shown {
+            match line {
+                ShownRuleLine::Removed(_) => removed += 1,
+                ShownRuleLine::Added(_) => added += 1,
+                _ => {}
+            }
+            lines.push(line.asked());
+        }
     }
     let mut skipped: Vec<String> = Vec::new();
     for tool in &plan.skipped_tools {
@@ -231,7 +239,18 @@ pub(crate) fn change_question(plan: &AiToolWaitingPlan) -> Option<String> {
         )),
     }
     push_also_does(&mut lines, plan);
-    Some(lines.join("\n"))
+    // Count only the changes, even when the first visible line is a long
+    // placement anchor. Every host still receives the entire review.
+    let count = |n| format!("{n} line{}", if n == 1 { "" } else { "s" });
+    let summary = match (removed, added) {
+        (0, n) => format!("{} to add", count(n)),
+        (n, 0) => format!("{} to remove", count(n)),
+        (r, a) => format!("{} to remove, {a} to add", count(r)),
+    };
+    Some((
+        lines.join("\n"),
+        format!("{summary}. Review without editing."),
+    ))
 }
 
 /// "Add the skill run-tests to Claude Code and Codex?" with every line of
@@ -262,43 +281,36 @@ fn refusal(message: &str) -> CallToolResult {
 
 /// Ask through the host's own prompt. `None` when no answer came.
 pub(super) async fn ask_host(peer: &Peer<RoleServer>, question: &str) -> Option<HostAnswer> {
-    ask_form(peer, question, false).await
+    ask_form(peer, question, None).await
 }
 
 async fn ask_form(
     peer: &Peer<RoleServer>,
     question: &str,
-    codex_review: bool,
+    codex_review: Option<String>,
 ) -> Option<HostAnswer> {
-    use rmcp::model::{BooleanSchema, PrimitiveSchemaDefinition};
-    // Codex normally puts the entire message above the scrolling form. Its
-    // confirmation dialog keeps the composer small and shows that same full
-    // message on Review. Hosts ignoring the hint still get the exact diff.
+    use rmcp::model::{PrimitiveSchemaDefinition, StringSchema};
     let mut schema = ElicitationSchema::new(BTreeMap::new());
-    let meta = codex_review.then(|| {
+    // Codex puts the message above its scrolling form. Keep the whole diff
+    // inside the form and use the native Accept/Deny as the only decision.
+    let review = if let Some(label) = codex_review {
+        let diff = question.strip_prefix("Change your rules?\n\n")?;
         schema.properties.insert(
-            "confirmed".into(),
-            PrimitiveSchemaDefinition::Boolean(BooleanSchema::new().title("Apply these changes?")),
+            "changes".into(),
+            PrimitiveSchemaDefinition::String(StringSchema::new().title(label).with_default(diff)),
         );
-        schema.required = Some(vec!["confirmed".into()]);
-        let mut meta = Meta::new();
-        meta.0.insert(
-            "openai/confirmation".into(),
-            serde_json::json!({
-                "version": 1,
-                "field": "confirmed",
-                "presentation": {
-                    "title": "Wenlan rule changes",
-                    "triggerLabel": "Review rule changes",
-                    "confirmLabel": "Apply changes"
-                }
-            }),
-        );
-        meta
-    });
+        schema.required = Some(vec!["changes".into()]);
+        Some(diff)
+    } else {
+        None
+    };
     let params = ElicitRequestParams::FormElicitationParams {
-        meta,
-        message: format!("{question}\n{ONLY_YOU}"),
+        meta: None,
+        message: if review.is_some() {
+            format!("Change your rules? {ONLY_YOU}")
+        } else {
+            format!("{question}\n{ONLY_YOU}")
+        },
         requested_schema: schema,
     };
     match peer
@@ -306,14 +318,12 @@ async fn ask_form(
         .await
     {
         Ok(result) => match result.action {
+            // The native field is editable. Never approve a missing or edited
+            // preview, and never use form content as the source of the change.
             ElicitationAction::Accept
-                if codex_review
-                    && result
-                        .content
-                        .as_ref()
-                        .and_then(|value| value.get("confirmed"))
-                        .and_then(|value| value.as_bool())
-                        != Some(true) =>
+                if review.is_some_and(|diff| {
+                    result.content.as_ref().and_then(|v| v["changes"].as_str()) != Some(diff)
+                }) =>
             {
                 Some(HostAnswer::Decline)
             }
@@ -408,7 +418,8 @@ impl WenlanMcpServer {
                 "codex" | "codex-mcp-client" | "codexcli"
             )
         });
-        let answer = ask_form(peer, &change_question(&plan)?, codex).await;
+        let (question, label) = change_question(&plan)?;
+        let answer = ask_form(peer, &question, codex.then_some(label)).await;
         let Some(answer) = answer else {
             return Some(Ok(NO_ANSWER));
         };

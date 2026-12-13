@@ -566,13 +566,19 @@ fn card_waits(reply: &Value) -> bool {
 
 #[tokio::test]
 async fn ux_chat_19_codex_reviews_the_whole_change_before_confirming() {
+    let diff = "Shared rules\n  after: Keep answers short.\n  remove: Old shared rule.\n  add: New shared rule.";
     for (answer, applies) in [
+        (json!({"action":"accept","content":{"changes":diff}}), true),
         (
-            json!({"action":"accept","content":{"confirmed":true}}),
-            true,
+            json!({"action":"decline","content":{"changes":diff}}),
+            false,
         ),
         (
-            json!({"action":"accept","content":{"confirmed":false}}),
+            json!({"action":"accept","content":{"changes":"Edited"}}),
+            false,
+        ),
+        (
+            json!({"action":"accept","content":{"confirmed":true}}),
             false,
         ),
         (json!({"action":"accept"}), false),
@@ -586,18 +592,28 @@ async fn ux_chat_19_codex_reviews_the_whole_change_before_confirming() {
         )
         .await;
         let mut asked = 0;
-        let reply = client.request_answering("tools/call", propose_args(), |request| {
-            assert_eq!(request["method"], "elicitation/create");
-            asked += 1;
-            let params = &request["params"];
-            let confirmation = &params["_meta"]["openai/confirmation"];
-            assert_eq!(confirmation["presentation"]["triggerLabel"], "Review rule changes");
-            assert_eq!(confirmation["field"], "confirmed");
-            assert_eq!(params["requestedSchema"]["required"], json!(["confirmed"]));
-            assert_eq!(params["requestedSchema"]["properties"]["confirmed"]["type"], "boolean");
-            assert_eq!(params["message"], "Change your rules?\n\nShared rules\n  after: Keep answers short.\n  remove: Old shared rule.\n  add: New shared rule.\nOnly you can answer this.");
-            Some(answer.clone())
-        }).await;
+        let reply = client
+            .request_answering("tools/call", propose_args(), |request| {
+                assert_eq!(request["method"], "elicitation/create");
+                asked += 1;
+                let params = &request["params"];
+                assert!(params["_meta"]["openai/confirmation"].is_null());
+                assert_eq!(
+                    params["message"],
+                    "Change your rules? Only you can answer this."
+                );
+                let schema = &params["requestedSchema"];
+                assert_eq!(schema["required"], json!(["changes"]));
+                let fields = &schema["properties"];
+                assert_eq!(fields["changes"]["type"], "string");
+                assert_eq!(
+                    fields["changes"]["title"],
+                    "1 line to remove, 1 to add. Review without editing."
+                );
+                assert_eq!(fields["changes"]["default"], diff);
+                Some(answer.clone())
+            })
+            .await;
         assert_eq!(asked, 1);
         assert_eq!(card_waits(&reply), !applies);
         daemon.verify().await;
@@ -800,11 +816,14 @@ fn ux_chat_19_a_proposed_change_names_a_skipped_tool() {
         }],
         also_does: Vec::new(),
     };
+    let (question, label) = copy::change_question(&plan).unwrap();
     assert_eq!(
-        copy::change_question(&plan).unwrap(),
+        question,
         "Change your rules?\n\nShared rules\n  after: Keep answers short.\n  add: Cite sources.\n\
          Codex is not changed by this: it has something to review. Your other tools get the change."
     );
+
+    assert_eq!(label, "1 line to add. Review without editing.");
 
     // A second layer must be shown whole or the person gets no question.
     plan.skipped_tools.clear();
@@ -817,7 +836,8 @@ fn ux_chat_19_a_proposed_change_names_a_skipped_tool() {
         diff: String::new(),
         affected_tools: vec!["codexcli".into()],
     });
-    let asked = copy::change_question(&plan).unwrap();
+    let (asked, label) = copy::change_question(&plan).unwrap();
+    assert_eq!(label, "1 line to remove, 2 to add. Review without editing.");
     assert!(asked.contains("  add: Cite sources."));
     assert!(asked.contains("\nCodex rules\n"));
     assert!(asked.contains(
@@ -851,7 +871,7 @@ fn ux_skill_40_question_lists_also_does() {
         }],
         also_does: vec![also.into()],
     };
-    let asked = copy::change_question(&plan).unwrap();
+    let (asked, _) = copy::change_question(&plan).unwrap();
     assert!(
         asked.ends_with(&format!("\n\nAlso does:\n  {also}")),
         "{asked}"

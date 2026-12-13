@@ -15332,6 +15332,7 @@ mod tests {
         use wiremock::matchers::{method, path};
         use wiremock::{Mock, MockServer, ResponseTemplate};
 
+        let _pin = pin_space(None).await;
         let mock = MockServer::start().await;
         let mut page = page_wire_json("page_open", 7, false);
         page["source_memory_ids"] = serde_json::json!(["mem_hidden", "mem_available"]);
@@ -16734,6 +16735,7 @@ mod tests {
         use wiremock::matchers::{method, path};
         use wiremock::{Mock, MockServer, ResponseTemplate};
 
+        let _pin = pin_space(None).await;
         let mock = MockServer::start().await;
         Mock::given(method("GET"))
             .and(path("/api/pages/page_b"))
