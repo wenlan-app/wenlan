@@ -3,7 +3,7 @@ name: wenlan
 description: >
   The one front door to Wenlan. Takes plain words after `/wenlan` and runs the
   right Wenlan workflow; bare `/wenlan` shows status or starts setup. Use for:
-  setting up or fixing Wenlan ("set up wenlan", "is wenlan working", "裝好了嗎"),
+  setting up or fixing Wenlan, investigating missing skills ("set up wenlan", "is wenlan working", "裝好了嗎"),
   turning what was imported or saved into pages and bringing out of date
   pages up to date ("steep", "沉澱", "整理成頁面"), getting to know a code
   repository ("write the docs for this repo", "幫這個 repo 寫文件", "認識這個倉庫"), opening or listing pages
@@ -16,7 +16,7 @@ description: >
   Say what to prepare, update, or rearrange; these all use steep.
   Invoked as `/wenlan [what you want]`.
 argument-hint: "[what you want]"
-allowed-tools: ["Bash", "Read", "Skill", "mcp__plugin_wenlan_wenlan__brief", "mcp__plugin_wenlan_wenlan__list_pending_revisions", "mcp__plugin_wenlan_wenlan__list_pending_imports"]
+allowed-tools: ["Bash", "Read", "Skill", "mcp__plugin_wenlan_wenlan__brief", "mcp__plugin_wenlan_wenlan__list_skills", "mcp__plugin_wenlan_wenlan__list_pending_revisions", "mcp__plugin_wenlan_wenlan__list_pending_imports"]
 ---
 
 # /wenlan
@@ -37,7 +37,7 @@ Match the request to one row. Old command words count as their row.
 | The user wants | Workflow | Example |
 |---|---|---|
 | Just starting, or not sure what to do next | the status in step 1 | `/wenlan 怎麼開始`, `/wenlan what now?` |
-| Set up, repair, upgrade, check it works | setup | `/wenlan setup`, `/wenlan 好像壞了` |
+| Set up, repair, upgrade, check it works or investigate missing skills | setup | `/wenlan setup`, `/wenlan 好像壞了` |
 | Prepare new material, update stale pages, make a page follow another page, arrange existing knowledge around a goal, or explicitly rebuild/merge pages | steep | `/wenlan steep`, `/wenlan 整理我的資料`, `/wenlan 沉澱`, `/wenlan 讓這頁跟著定位頁`, `/wenlan steep rebuild <page-id>` |
 | Get to know this repository; write docs about it and keep them current; make its docs follow a page | wiki | `/wenlan docs`, `/wenlan 幫這個 repo 寫文件`, `/wenlan wiki` (earlier name), `/wenlan 認識這個倉庫`, `/wenlan 幫這個倉庫建 wiki`, `/wenlan 讓 README 跟著這頁` |
 | List, find, open or print a page | pages | `/wenlan pages release`, `/wenlan 打開那個頁面` |
@@ -104,6 +104,7 @@ then follow that skill to the end. Its arguments:
 
 - Old command form (`/wenlan lint repair notes`): the words after the
   workflow word, unchanged (`repair notes`).
+- For setup, pass the skill names, reported counts and any limits on changes as written.
 - For steep, pass the complete original request, including goals, constraints,
   named areas, and approval words. For `/wenlan steep ...`, pass everything
   after `steep` unchanged. Never reduce a knowledge task to keywords.
