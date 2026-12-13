@@ -13,7 +13,7 @@ use std::collections::HashMap;
 use std::str::FromStr;
 use std::sync::Arc;
 use tokio::sync::RwLock;
-use wenlan_core::sources::compute_effective_confidence;
+use wenlan_core::sources::{compute_effective_confidence, truncate_for_title};
 use wenlan_types::requests::{
     ConfirmRequest, ListMemoriesRequest, SearchMemoryRequest, StoreMemoryRequest,
 };
@@ -2440,16 +2440,6 @@ pub async fn handle_get_enrichment_status(
 }
 
 // ===== Helpers =====
-
-fn truncate_for_title(content: &str) -> String {
-    let first_line = content.lines().next().unwrap_or(content);
-    if first_line.chars().count() > 80 {
-        let truncated: String = first_line.chars().take(77).collect();
-        format!("{}...", truncated)
-    } else {
-        first_line.to_string()
-    }
-}
 
 /// Is this request the person's own, made with their gesture in the app?
 ///
