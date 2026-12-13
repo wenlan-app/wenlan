@@ -450,6 +450,8 @@ fn ux_skill_53_older_copies_with_their_own_modes_still_ask() {
     }
     let codex = f.setup.home.join(".agents/skills/eli5/SKILL.md");
     fs::set_permissions(&codex, fs::Permissions::from_mode(0o600)).unwrap();
+    let opencode = f.setup.home.join(".config/opencode/skills/eli5/SKILL.md");
+    fs::set_permissions(&opencode, fs::Permissions::from_mode(0o644)).unwrap();
     f.sync_with("");
     assert!(pending(&f).iter().any(|card| card.twin.is_some()));
     skills::send_tool_edits(&f.setup, fixture_skill_renderer).unwrap();
