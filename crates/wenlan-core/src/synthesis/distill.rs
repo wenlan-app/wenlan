@@ -1900,7 +1900,7 @@ pub(crate) async fn synthesize_candidate_body(
     // A note built only from other notes has no memory citations to check, so
     // the body-length and no-change rules downstream are its only gates.
     let basis_only = numbered.is_empty();
-    if !basis_only && (stats.verified == 0 || stats.unverified > stats.verified) {
+    if !basis_only && stats.insufficient_support() {
         log::warn!(
             "[refresh] page '{title}' synthesis failed the citation verification gate ({}); discarding",
             stats.summary()

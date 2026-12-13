@@ -1789,7 +1789,7 @@ pub async fn commit_new(
             numbered.len()
         )));
     }
-    if stats.verified == 0 || stats.unverified > stats.verified {
+    if stats.insufficient_support() {
         return Err(SteepError::CitationGate(format!(
             "the note was not saved: too few cited sentences match their source ({}). Cite \
              each claim with the number of the source that says it, like [1], and keep the \

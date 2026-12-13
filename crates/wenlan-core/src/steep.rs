@@ -1723,7 +1723,7 @@ pub async fn commit(
     // source. A rewrite from sources must cite.
     // A sentence taken from a page the note relies on carries no [n] either.
     let too_few = if code_rows.is_empty() && snapshot.bases.is_empty() {
-        stats.verified == 0 || stats.unverified > stats.verified
+        stats.insufficient_support()
     } else {
         stats.unverified > stats.verified
     };

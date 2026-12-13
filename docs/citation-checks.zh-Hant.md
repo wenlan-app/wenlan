@@ -15,7 +15,7 @@ Wenlan 追蹤頁面的依據關係，也檢查生成草稿中的編號引用。�
 1. 統一編號格式，移除超出所提供來源清單範圍的編號。
 2. 比對引用的句子與來源，門檻為 **0.5**。短筆記會雙向比對詞彙重合度。長篇來源則看選出的片段涵蓋了多少句中的重點詞彙。
 3. 句子未通過時，改用所在段落重試，並記錄比對範圍。每筆引用各自計分。來源須能單獨支持該句，或是合併比對時少了它就達不到門檻。
-4. 頁面刷新使用的共用合成流程中，若沒有任何引用通過，或未通過的引用出現次數多於通過次數，就捨棄草稿，不以它替換已保存的頁面。
+4. Wenlan 根據編號來源刷新頁面，或用新記憶補充內容時，至少要有一筆引用通過，且通過次數不能少於未通過次數。否則系統會保留原本的頁面。若刷新時只參考其他頁面，就沒有編號來源可供檢查。
 
 當 Agent 用 `write_page` 寫入帶有編號引用的頁面時，Wenlan 也會到長篇記憶的後段找依據。重新檢查句子時，搜尋方式相同。每則記憶只採用一個連續片段，最多 **800 個字元**。指定某個分段時，只在該段內搜尋。重複引用同一則記憶，也無法拼湊相距很遠的片段。
 
@@ -31,4 +31,4 @@ Wenlan 追蹤頁面的依據關係，也檢查生成草稿中的編號引用。�
 
 引用供你查閱原始依據，歷史供你檢查變動。自動檢查狀態是查閱時的輔助資訊，不是正確性的保證。
 
-實作參考：[引用紀錄與計分](../crates/wenlan-core/src/citations.rs)、[合成檢查門檻](../crates/wenlan-core/src/synthesis/distill.rs)、[依據變動標記](../crates/wenlan-core/src/db.rs)、[統一頁面更新流程](../crates/wenlan-core/src/post_write/page_update.rs)。
+實作參考：[引用紀錄與計分](../crates/wenlan-core/src/citations.rs)、[合成檢查門檻](../crates/wenlan-core/src/synthesis/distill.rs)、[補充頁面內容時的檢查](../crates/wenlan-core/src/post_ingest.rs)、[依據變動標記](../crates/wenlan-core/src/db.rs)、[統一頁面更新流程](../crates/wenlan-core/src/post_write/page_update.rs)。
