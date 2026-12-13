@@ -58,6 +58,7 @@ pub(super) struct PageRevisionCard {
     citation_snapshots: Vec<crate::db::CitationSourceSnapshot>,
     citations: Vec<wenlan_types::pages::PageCitation>,
     citation_body_digest: Option<String>,
+    steep_sources: Option<crate::steep::SteepSources>,
     research_write: Option<crate::db::research_write::ResearchWriteFence>,
 }
 
@@ -122,6 +123,17 @@ pub(super) async fn resolve_page_revision_card(
         })
         .transpose()?
         .unwrap_or_default();
+    if structured.get("steep_sources").is_some()
+        && (!structured.get("citations").is_some_and(|v| v.is_array())
+            || !structured.get("source_memory_ids").is_some_and(|v| {
+                v.as_array()
+                    .is_some_and(|ids| ids.iter().all(|id| id.is_string()))
+            }))
+    {
+        return Err(WenlanError::Validation(
+            "revision citation evidence is invalid; propose the change again".into(),
+        ));
+    }
     let page_version = structured.get("page_version").and_then(|v| v.as_i64());
     // `stage_page_revision_card` now requires every caller to pass a real
     // counter, so a fresh card always carries a concrete number here. `None`
@@ -139,6 +151,7 @@ pub(super) async fn resolve_page_revision_card(
         == Some(true)
         && source_memory_ids.is_empty()
         && citation_snapshots.is_empty()
+        && structured.get("steep_sources").is_none()
         && structured.get("research_write").is_none();
     Ok(Some(PageRevisionCard {
         page_id,
@@ -160,6 +173,11 @@ pub(super) async fn resolve_page_revision_card(
         basis_snapshot,
         basis_marks,
         citation_snapshots,
+        steep_sources: structured
+            .get("steep_sources")
+            .cloned()
+            .map(serde_json::from_value)
+            .transpose()?,
         research_write: structured
             .get("research_write")
             .cloned()
@@ -175,6 +193,26 @@ pub(super) async fn resolve_page_revision_card(
             .transpose()?
             .unwrap_or_default(),
     }))
+}
+
+async fn check_steep_card_citations(
+    db: &MemoryDB,
+    body: &str,
+    source_ids: &[String],
+    scope: &crate::read_scope::ReadScope,
+) -> Result<(Option<String>, Vec<crate::db::CitationSourceSnapshot>), WenlanError> {
+    match crate::citations::check_write_citations(db, body, source_ids, scope).await? {
+        Ok(crate::citations::WriteCitations::Checked {
+            body: checked_body,
+            citations_json,
+            snapshots,
+            ..
+        }) if checked_body == body => Ok((Some(citations_json), snapshots)),
+        Ok(crate::citations::WriteCitations::Uncited { snapshots }) => Ok((None, snapshots)),
+        _ => Err(WenlanError::Conflict(
+            "revision citation sources no longer support the proposal".into(),
+        )),
+    }
 }
 
 // Current PageWrite cards record the Page version *and* the source revision
@@ -242,7 +280,7 @@ pub(super) async fn accept_page_revision_card_with_edit(
         .get_page(&card.page_id)
         .await?
         .ok_or_else(|| WenlanError::NotFound(format!("Page not found: {}", card.page_id)))?;
-    let source_memory_ids = if card.source_memory_ids.is_empty() {
+    let source_memory_ids = if card.source_memory_ids.is_empty() && card.steep_sources.is_none() {
         current.source_memory_ids.clone()
     } else {
         card.source_memory_ids.clone()
@@ -254,7 +292,58 @@ pub(super) async fn accept_page_revision_card_with_edit(
         .map(crate::read_scope::ReadScope::Space)
         .unwrap_or(crate::read_scope::ReadScope::Uncategorized);
     let mut citation_snapshots = card.citation_snapshots.clone();
-    let citations_json = if citation_snapshots.is_empty() {
+    let citations_json = if let Some(steep_sources) = &card.steep_sources {
+        let staged_content =
+            edit.map_or(card.content.as_str(), |edit| edit.expected_content.as_str());
+        // A source-free proposal cannot have numbered evidence. A person may
+        // still type bracketed numbers as ordinary text when adjusting it.
+        if steep_sources.numbered > source_memory_ids.len()
+            || (steep_sources.attached.is_empty()
+                && source_memory_ids
+                    .iter()
+                    .any(|id| !current.source_memory_ids.contains(id)))
+            || (steep_sources.numbered == 0
+                && crate::citations::process_citation_output(staged_content, &[])
+                    .2
+                    .stripped
+                    > 0)
+            || card.citation_body_digest.as_deref()
+                != Some(crate::pdf_citations::body_digest(staged_content).as_str())
+        {
+            return Err(WenlanError::Conflict(
+                "revision citation evidence is invalid; propose the change again".into(),
+            ));
+        }
+        let numbered = &source_memory_ids[..steep_sources.numbered];
+        let (original_json, original_snapshots) =
+            check_steep_card_citations(db, staged_content, numbered, &citation_scope).await?;
+        let original: Vec<wenlan_types::pages::PageCitation> = original_json
+            .as_deref()
+            .map(serde_json::from_str)
+            .transpose()?
+            .unwrap_or_default();
+        if original.len() != card.citations.len()
+            || original.iter().zip(&card.citations).any(|(fresh, staged)| {
+                fresh.occurrence != staged.occurrence
+                    || fresh.marker != staged.marker
+                    || fresh.locator != staged.locator
+                    || fresh.source_kind != staged.source_kind
+            })
+        {
+            return Err(WenlanError::Conflict(
+                "revision citation evidence is invalid; propose the change again".into(),
+            ));
+        }
+        if edit.is_some() {
+            let (json, snapshots) =
+                check_steep_card_citations(db, &card.content, numbered, &citation_scope).await?;
+            citation_snapshots = snapshots;
+            json
+        } else {
+            citation_snapshots = original_snapshots;
+            original_json
+        }
+    } else if citation_snapshots.is_empty() {
         None
     } else {
         match crate::citations::check_write_citations(
@@ -368,7 +457,9 @@ pub(super) async fn accept_page_revision_card_with_edit(
                 actor: actor.to_string(),
                 research_write: card.research_write.clone(),
                 citation_snapshots,
-                space_guard: (!card.citation_snapshots.is_empty()).then_some(citation_scope),
+                space_guard: (!card.citation_snapshots.is_empty() || card.steep_sources.is_some())
+                    .then_some(citation_scope),
+                steep_sources: card.steep_sources.clone(),
                 confirm_snapshot: card.basis_snapshot.clone(),
                 card_marks: card.basis_marks.clone(),
                 preserve_source_links: card.preserve_source_links,
