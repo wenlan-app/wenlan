@@ -774,6 +774,46 @@ async fn a_token_taken_over_after_expiry_is_refused() {
 }
 
 #[tokio::test]
+async fn work_list_uses_link_count_for_rewrite_limit() {
+    let (db, _dir) = test_db().await;
+    memory(&db, "mem_a", SRC_A).await;
+    // Only one linked memory is available for both pages. The rewrite limit
+    // counts links before filtering the ones that can supply text.
+    let unavailable: Vec<_> = (0..STEEP_SOURCE_CAP)
+        .map(|i| format!("missing_{i}"))
+        .collect();
+    let mut ids = vec!["mem_a"];
+    ids.extend(unavailable.iter().map(String::as_str));
+    stale_page(&db, "at_cap", &ids[..STEEP_SOURCE_CAP]).await;
+    stale_page(&db, "over_cap", &ids).await;
+
+    let work = list_work(&db, &ReadScope::Global, |_| true, 10, None, false)
+        .await
+        .unwrap();
+    assert_eq!(work.items.len(), 2);
+    assert!(work.items.iter().all(|item| item.source_count == 1));
+    let at = work
+        .items
+        .iter()
+        .find(|item| item.page_id == "at_cap")
+        .unwrap();
+    assert!(!at.needs_you && at.blocked_reason.is_none());
+    let over = work
+        .items
+        .iter()
+        .find(|item| item.page_id == "over_cap")
+        .unwrap();
+    let claim = claim(&db, "over_cap", &ReadScope::Global, None)
+        .await
+        .unwrap();
+    assert_eq!(claim.plan, STEEP_PLAN_NEEDS_YOU);
+    assert!(claim.note.contains(&STEEP_SOURCE_CAP.to_string()));
+    assert!(over.needs_you);
+    assert_eq!(over.blocked_reason.as_deref(), Some(claim.note.as_str()));
+    assert!(page(&db, "over_cap").await.refresh_blocked_reason.is_none());
+}
+
+#[tokio::test]
 async fn the_work_list_counts_both_reasons_and_pages_with_a_cursor() {
     let (db, _dir) = test_db().await;
     memory(&db, "mem_a", SRC_A).await;
