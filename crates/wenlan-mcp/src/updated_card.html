@@ -203,7 +203,10 @@
 
   function setMaxHeight(value) {
     if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) return;
-    document.getElementById("card").style.setProperty("--card-max-height", Math.min(400, value) + "px");
+    var style = document.getElementById("card").style;
+    var height = Math.min(400, value) + "px";
+    if (style.getPropertyValue("--card-max-height") === height) return;
+    style.setProperty("--card-max-height", height);
     reportSize();
   }
 
@@ -385,10 +388,16 @@
     row.appendChild(diff);
   }
 
+  var renderedResult;
   function render(updated) {
     if (!updated) return;
     var plan = updated.waiting_plan;
     if (!plan && !Array.isArray(updated.items)) return;
+    // A resize can echo the same result through either host bridge.
+    // Keep the open disclosure, text selection and focus until data changes.
+    var result = JSON.stringify(updated);
+    if (result === renderedResult) return;
+    renderedResult = result;
 
     var card = document.getElementById("card");
     var header = document.getElementById("header");
