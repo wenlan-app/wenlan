@@ -728,7 +728,7 @@ pub async fn claim_new_on(
             NewClaim {
                 item_ids: claimed_items,
                 sources: sources.clone(),
-                snapshots,
+                snapshots: snapshots.clone(),
                 space: space.clone(),
                 scope: scope.clone(),
                 until,
@@ -745,7 +745,7 @@ pub async fn claim_new_on(
     let read_sources = started.elapsed();
     let mut organize_work = None;
     if let Some(options) = organize {
-        match crate::steep_organize::plan(db, options, &source_ids).await {
+        match crate::steep_organize::plan(db, options, &source_ids, scope).await {
             Ok(tasks) => {
                 organize_work = crate::steep_organize::work(&tasks);
                 if let Some(claim) = holds().by_token.get_mut(&token) {
@@ -766,6 +766,29 @@ pub async fn claim_new_on(
         existing_page.as_ref().map(|page| page.page_id.as_str()),
     )
     .await;
+    if scope != &ReadScope::Global {
+        let current = match scoped_source_snapshots(db, &sources, scope).await {
+            Ok(current) => current,
+            Err(error) => {
+                holds().drop_token(&token);
+                return Err(match error {
+                    SteepError::Db(WenlanError::Validation(_))
+                    | SteepError::Db(WenlanError::Conflict(_))
+                    | SteepError::CitationGate(_) => {
+                        SteepError::Changed("a source changed or left this Space. Nothing was handed out; list and claim again".into())
+                    }
+                    other => other,
+                });
+            }
+        };
+        if current != snapshots {
+            holds().drop_token(&token);
+            return Err(SteepError::Changed(
+                "a source changed or left this Space. Nothing was handed out; list and claim again"
+                    .into(),
+            ));
+        }
+    }
     log::info!(
         "[steep-new] claim of {} sources: items {:?}, sources {:?}, organize {:?}, total {:?}",
         sources.len(),
@@ -807,7 +830,8 @@ fn renew(token: &str) -> Result<NewClaim, SteepError> {
 /// small model fetches them with nothing but the token: the main model never
 /// passes source text on. `scope` is the caller's: a Space-locked caller
 /// reads only a claim made in its Space. Needs no model.
-pub fn organize_tasks_new(
+pub async fn organize_tasks_new(
+    db: &MemoryDB,
     token: &str,
     scope: &ReadScope,
 ) -> Result<Option<SteepOrganizeWork>, SteepError> {
@@ -815,7 +839,39 @@ pub fn organize_tasks_new(
     if *scope != ReadScope::Global && claim.scope != *scope {
         return Err(SteepError::TokenGone);
     }
+    validate_claim_scope(db, token, &claim).await?;
     Ok(crate::steep_organize::work(&claim.organize))
+}
+
+async fn validate_claim_scope(
+    db: &MemoryDB,
+    token: &str,
+    claim: &NewClaim,
+) -> Result<(), SteepError> {
+    if claim.scope == ReadScope::Global {
+        return Ok(());
+    }
+    let current = match scoped_source_snapshots(db, &claim.sources, &claim.scope).await {
+        Ok(current) => current,
+        Err(error) => {
+            holds().drop_token(token);
+            return Err(match error {
+                SteepError::Db(WenlanError::Validation(_))
+                | SteepError::Db(WenlanError::Conflict(_))
+                | SteepError::CitationGate(_) => SteepError::Changed(
+                    "a source changed or left this Space since the claim. Nothing was organized; list and claim again".into(),
+                ),
+                other => other,
+            });
+        }
+    };
+    if current != claim.snapshots {
+        holds().drop_token(token);
+        return Err(SteepError::Changed(
+            "a source changed or left this Space since the claim. Nothing was organized; list and claim again".into(),
+        ));
+    }
+    Ok(())
 }
 
 /// Words too common to tell two titles apart.
@@ -1481,6 +1537,12 @@ pub async fn organize_new(
     token: &str,
     answers: &[SteepCodeAnswer],
 ) -> Result<SteepOrganizeCommitResponse, SteepError> {
+    let claim = holds()
+        .by_token
+        .get(token)
+        .cloned()
+        .ok_or(SteepError::TokenGone)?;
+    validate_claim_scope(db, token, &claim).await?;
     let (taken, unknown, sources, scope, topic) = {
         let mut holds = holds();
         holds.expire(Instant::now());
@@ -1512,7 +1574,7 @@ pub async fn organize_new(
         ..Default::default()
     };
     for (task, answer) in &taken {
-        match crate::steep_organize::apply(db, task, answer).await? {
+        match crate::steep_organize::apply(db, task, answer, &scope).await? {
             crate::steep_organize::Applied::Saved => match task.input {
                 crate::steep_organize::OrganizeInput::Classify(_) => out.classified += 1,
                 crate::steep_organize::OrganizeInput::Entities(_) => out.detected += 1,
