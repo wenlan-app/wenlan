@@ -270,35 +270,32 @@ async fn ask_form(
     question: &str,
     codex_review: bool,
 ) -> Option<HostAnswer> {
-    use rmcp::model::{BooleanSchema, PrimitiveSchemaDefinition};
-    // Codex normally puts the entire message above the scrolling form. Its
-    // confirmation dialog keeps the composer small and shows that same full
-    // message on Review. Hosts ignoring the hint still get the exact diff.
+    use rmcp::model::{PrimitiveSchemaDefinition, StringSchema};
     let mut schema = ElicitationSchema::new(BTreeMap::new());
-    let meta = codex_review.then(|| {
+    // Codex puts the message above its scrolling form. Keep the whole diff
+    // inside the form and use the native Accept/Deny as the only decision.
+    let review = if codex_review {
+        let diff = question.strip_prefix("Change your rules?\n\n")?;
         schema.properties.insert(
-            "confirmed".into(),
-            PrimitiveSchemaDefinition::Boolean(BooleanSchema::new().title("Apply these changes?")),
+            "changes".into(),
+            PrimitiveSchemaDefinition::String(
+                StringSchema::new()
+                    .title("Proposed changes (leave unchanged)")
+                    .with_default(diff),
+            ),
         );
-        schema.required = Some(vec!["confirmed".into()]);
-        let mut meta = Meta::new();
-        meta.0.insert(
-            "openai/confirmation".into(),
-            serde_json::json!({
-                "version": 1,
-                "field": "confirmed",
-                "presentation": {
-                    "title": "Wenlan rule changes",
-                    "triggerLabel": "Review rule changes",
-                    "confirmLabel": "Apply changes"
-                }
-            }),
-        );
-        meta
-    });
+        schema.required = Some(vec!["changes".into()]);
+        Some(diff)
+    } else {
+        None
+    };
     let params = ElicitRequestParams::FormElicitationParams {
-        meta,
-        message: format!("{question}\n{ONLY_YOU}"),
+        meta: None,
+        message: if codex_review {
+            format!("Change your rules? {ONLY_YOU}")
+        } else {
+            format!("{question}\n{ONLY_YOU}")
+        },
         requested_schema: schema,
     };
     match peer
@@ -306,14 +303,12 @@ async fn ask_form(
         .await
     {
         Ok(result) => match result.action {
+            // The native field is editable. Never approve a missing or edited
+            // preview, and never use form content as the source of the change.
             ElicitationAction::Accept
-                if codex_review
-                    && result
-                        .content
-                        .as_ref()
-                        .and_then(|value| value.get("confirmed"))
-                        .and_then(|value| value.as_bool())
-                        != Some(true) =>
+                if review.is_some_and(|diff| {
+                    result.content.as_ref().and_then(|v| v["changes"].as_str()) != Some(diff)
+                }) =>
             {
                 Some(HostAnswer::Decline)
             }
