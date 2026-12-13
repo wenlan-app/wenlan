@@ -485,6 +485,8 @@ crates/wenlan-core/src/lint/memories_review_regression_test.rs|crate::lint::memo
 crates/wenlan-core/src/lint/memories_test.rs|crate::lint::memories::tests::selected_scope_anchors_memory_denominators_and_page_off_is_group_local|TestDbSession::execute|1
 crates/wenlan-core/src/lint/memories_test.rs|crate::lint::memories::tests::selected_scope_anchors_memory_denominators_and_page_off_is_group_local|TestDbSession::execute|2
 crates/wenlan-core/src/lint/memories_test.rs|crate::lint::memories::tests::selected_scope_anchors_memory_denominators_and_page_off_is_group_local|test_primary_session|1
+crates/wenlan-core/src/lint/operations_test/config_queue.rs|crate::lint::operations::tests::config_queue::internal_ledgers_have_owners_but_still_validate_checkpoints|TestDbSession::execute|1
+crates/wenlan-core/src/lint/operations_test/config_queue.rs|crate::lint::operations::tests::config_queue::internal_ledgers_have_owners_but_still_validate_checkpoints|test_primary_session|1
 crates/wenlan-core/src/lint/operations_test/config_queue.rs|crate::lint::operations::tests::config_queue::queue_affected_records_count_unique_rows|TestDbSession::execute|1
 crates/wenlan-core/src/lint/operations_test/config_queue.rs|crate::lint::operations::tests::config_queue::queue_affected_records_count_unique_rows|test_primary_session|1
 crates/wenlan-core/src/lint/operations_test/config_queue.rs|crate::lint::operations::tests::config_queue::retry_boundary_and_queue_ages_use_closed_buckets|TestDbSession::execute|1
@@ -492,6 +494,9 @@ crates/wenlan-core/src/lint/operations_test/config_queue.rs|crate::lint::operati
 crates/wenlan-core/src/lint/operations_test/config_queue.rs|crate::lint::operations::tests::config_queue::retry_boundary_and_queue_ages_use_closed_buckets|test_primary_session|1
 crates/wenlan-core/src/lint/operations_test/nonmutation.rs|crate::lint::operations::tests::nonmutation::full_population_is_checked_through_read_only_capability_without_db_mutation|TestDbSession::execute|1
 crates/wenlan-core/src/lint/operations_test/nonmutation.rs|crate::lint::operations::tests::nonmutation::full_population_is_checked_through_read_only_capability_without_db_mutation|test_primary_session|1
+crates/wenlan-core/src/lint/operations_test/refinement_states.rs|crate::lint::operations::tests::refinement_states::expired_contradictions_require_a_valid_resolution_and_pair|TestDbSession::execute|1
+crates/wenlan-core/src/lint/operations_test/refinement_states.rs|crate::lint::operations::tests::refinement_states::expired_contradictions_require_a_valid_resolution_and_pair|TestDbSession::execute|2
+crates/wenlan-core/src/lint/operations_test/refinement_states.rs|crate::lint::operations::tests::refinement_states::expired_contradictions_require_a_valid_resolution_and_pair|test_primary_session|1
 crates/wenlan-core/src/lint/operations_test/refinement_states.rs|crate::lint::operations::tests::refinement_states::malformed_lint_repair_review_contracts_are_findings|TestDbSession::execute|1
 crates/wenlan-core/src/lint/operations_test/refinement_states.rs|crate::lint::operations::tests::refinement_states::malformed_lint_repair_review_contracts_are_findings|test_primary_session|1
 crates/wenlan-core/src/lint/operations_test/review_maintenance.rs|crate::lint::operations::tests::review_maintenance::durable_failure_oracle_finds_no_progress_and_absence_is_a_limitation|TestDbSession::execute_batch|1

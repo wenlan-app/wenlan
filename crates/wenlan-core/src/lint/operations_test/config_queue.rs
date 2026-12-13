@@ -147,3 +147,82 @@ async fn queue_affected_records_count_unique_rows() {
     assert_eq!(metric(result, LintMetricCode::OperationExpiredRetries), 1);
     assert_eq!(metric(result, LintMetricCode::OperationInvalidStates), 1);
 }
+
+#[tokio::test]
+async fn internal_ledgers_have_owners_but_still_validate_checkpoints() {
+    use crate::db::skill_grow::NightlySkillBudget;
+    use crate::lint::context::{CancellationToken, LintClock};
+    use crate::lint::runner::LintRunner;
+    use wenlan_types::lint::{LintProfile, LintQuery};
+
+    let (db, _tmp) = test_db().await;
+    db.set_nightly_skill_budget(&NightlySkillBudget {
+        local_date: "2026-01-01".into(),
+        calls: 1,
+    })
+    .await
+    .unwrap();
+    db.set_ai_memory_decided(
+        "import",
+        "file",
+        &crate::db::ai_memory_import::Decided::Already,
+    )
+    .await
+    .unwrap();
+    db.upsert_sync_state("skills-extra", "lookalike", 0, "value")
+        .await
+        .unwrap();
+    db.upsert_sync_state("configured", "file", 0, "value")
+        .await
+        .unwrap();
+    for (owner, key, mtime, value) in [
+        ("skills", "", 0, "value"),
+        ("skills", "bad-mtime", -1, "value"),
+        ("ai-memory", "bad-hash", 0, ""),
+        ("ai-memory", "future", 0, "value"),
+    ] {
+        db.upsert_sync_state(owner, key, mtime, value)
+            .await
+            .unwrap();
+    }
+    let now = chrono::Utc::now().timestamp();
+    db.test_primary_session()
+        .await
+        .execute(
+            "UPDATE source_sync_state SET last_synced_at = ?1 WHERE file_path = 'future'",
+            libsql::params![now + 3600],
+        )
+        .await
+        .unwrap();
+    let sources = [source("configured", "/configured", SyncStatus::Active)];
+    let general = run_at(&db, &sources, now).await;
+    let deep = LintRunner::new(LintClock::fixed_at(now), CancellationToken::new())
+        .with_sources(&sources)
+        .run(
+            &db,
+            &LintQuery {
+                profile: Some(LintProfile::Deep),
+                space: None,
+            },
+            None,
+            false,
+        )
+        .await
+        .unwrap();
+    let general_check = check(&general, SOURCE_CONFIG);
+    let deep_check = check(&deep, "operations.source_lifecycle_residue");
+    assert_eq!(
+        (
+            metric(general_check, LintMetricCode::SourceInvalidConfigurations),
+            metric(deep_check, LintMetricCode::DeepLifecycleResidueRecords)
+        ),
+        (5, 1),
+    );
+    assert_eq!(
+        metric(general_check, LintMetricCode::SourceSyncCheckpoints),
+        8
+    );
+    assert_eq!(deep_check.coverage().denominator(), 4);
+    assert_eq!(general_check.outcome(), LintOutcome::Finding);
+    assert_eq!(deep_check.outcome(), LintOutcome::Finding);
+}
