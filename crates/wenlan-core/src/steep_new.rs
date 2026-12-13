@@ -40,7 +40,7 @@ use wenlan_types::steep_new::{
 use crate::db::MemoryDB;
 use crate::error::WenlanError;
 use crate::page_titles::{loose_title_key, strict_same_title_note, strict_title_key};
-use crate::post_write::{page_write, PageWrite};
+use crate::post_write::{page_write_with_citation_snapshot, PageWrite};
 use crate::read_scope::ReadScope;
 use crate::steep::SteepError;
 use crate::steep_organize::{OrganizeOptions, OrganizeTask};
@@ -93,6 +93,8 @@ struct NewClaim {
     item_ids: Vec<String>,
     /// `(memory source id, text)` in citation order: `[n]` is `sources[n - 1]`.
     sources: Vec<(String, String)>,
+    /// Automatic grouping pins sources for creation and both attachment paths.
+    snapshots: Vec<crate::db::CitationSourceSnapshot>,
     space: Option<String>,
     scope: ReadScope,
     until: Instant,
@@ -214,7 +216,7 @@ pub async fn new_material(
     scope: &ReadScope,
 ) -> Result<Vec<NewMaterial>, WenlanError> {
     let rows = db.list_unpaged_memory_rows(SNIPPET_CHARS + 40).await?;
-    let material = fold_material(db, scope, rows).await?;
+    let material = fold_material(db, scope, rows, false).await?;
     remember_short_ids(&material);
     Ok(material)
 }
@@ -267,7 +269,7 @@ async fn material_of(
         .into_iter()
         .filter(|row| keys.iter().any(|key| item_key(&row.source_id) == key))
         .collect();
-    let material = fold_material(db, scope, rows).await?;
+    let material = fold_material(db, scope, rows, false).await?;
     let found = |key: &String| material.iter().any(|m| &m.item.item_id == key);
     if keys.iter().all(found) {
         Ok(Some(material))
@@ -282,6 +284,7 @@ async fn fold_material(
     db: &MemoryDB,
     scope: &ReadScope,
     rows: Vec<crate::db::steep_new::UnpagedRow>,
+    one_space_per_item: bool,
 ) -> Result<Vec<NewMaterial>, WenlanError> {
     // An item a note already drew on is done, even if the note left out a
     // chunk (a heading-only chunk of a file, a greeting in a chat): offering
@@ -326,6 +329,11 @@ async fn fold_material(
                 source_ids: Vec::new(),
             }
         });
+        // Automatic groups take each item's newest Space. A section in
+        // another Space must not supply its title, snippet, length or text.
+        if one_space_per_item && entry.item.space != row.space {
+            continue;
+        }
         entry.item.chars = entry
             .item
             .chars
@@ -684,6 +692,7 @@ pub async fn claim_new_on(
             NewClaim {
                 item_ids: claimed_items,
                 sources: sources.clone(),
+                snapshots: Vec::new(),
                 space: space.clone(),
                 scope: scope.clone(),
                 until,
@@ -1647,7 +1656,7 @@ async fn attach_sources(
     agent: &str,
 ) -> Result<NewPageCommit, SteepError> {
     let claim = renew(token)?;
-    let result = page_write(
+    let result = page_write_with_citation_snapshot(
         db,
         PageWrite::Attach {
             page_id: &page.page_id,
@@ -1655,6 +1664,7 @@ async fn attach_sources(
             link_reason: "steep_attach",
             agent,
         },
+        &claim.snapshots,
     )
     .await;
     holds().drop_token(token);
@@ -1842,7 +1852,7 @@ pub async fn commit_new(
             }
         }
     }
-    let result = page_write(
+    let result = page_write_with_citation_snapshot(
         db,
         PageWrite::Create {
             page_id: None,
@@ -1869,6 +1879,7 @@ pub async fn commit_new(
             member_write: false,
             research_write: None,
         },
+        &claim.snapshots,
     )
     .await;
     holds().drop_token(token);
