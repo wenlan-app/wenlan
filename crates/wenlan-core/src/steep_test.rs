@@ -159,14 +159,7 @@ async fn updated_page_keeps_unreadable_active_memory_link_without_numbering_it()
 
 async fn pending_refresh(db: &MemoryDB) -> String {
     page_with_unreadable_middle_source(db).await;
-    db.test_primary_session()
-        .await
-        .execute(
-            "UPDATE pages SET space = 'test', workspace = 'test' WHERE id = 'page_t'",
-            (),
-        )
-        .await
-        .unwrap();
+    db.set_page_workspace("page_t", Some("test")).await.unwrap();
     db.update_page_content(
         "page_t",
         "my own words",
