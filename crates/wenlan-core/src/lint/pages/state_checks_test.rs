@@ -573,3 +573,87 @@ async fn active_entity_shadow_needs_no_markdown_projection() {
     let snapshot = db.open_lint_snapshot().await.unwrap();
     assert!(!has_active_pages(&snapshot).await.unwrap());
 }
+
+#[test]
+fn archive_only_projection_requires_writer_evidence() {
+    let base = serde_json::json!({
+        "schema_version": 2,
+        "pages": {},
+        "archived_from": {"page_a": "folder/a.md"},
+        "archived_versions": {"page_a": 2}
+    });
+    let valid = "---\norigin_id: page_a\norigin_version: 1\n---\nbody\n";
+    for selected in [false, true] {
+        let (_root, scan) = scan(Some(&base.to_string()), &[("archive/a.md", valid)]);
+        let result = evaluate_identity(&scan, &[page("page_a", "archived", 2)], selected)
+            .result(IDENTITY_ID, 0)
+            .unwrap();
+        assert_eq!(result.outcome(), LintOutcome::Pass, "selected={selected}");
+    }
+    let cases = [
+        (base.clone(), "archive/moved.md", valid, "archived", 2),
+        (
+            serde_json::json!({"schema_version":2,"pages":{},"archived_from":{"page_a":"a.md"},"archived_versions":{"page_a":2},"member_archived_files":{"page_a":"Team/__wenlan_member_archive_v1__/a.md"}}),
+            "archive/a.md",
+            valid,
+            "archived",
+            2,
+        ),
+        (base.clone(), "archive/a.md", valid, "active", 2),
+        (base.clone(), "archive/a.md", valid, "archived", 3),
+        (
+            base.clone(),
+            "archive/a.md",
+            "---\norigin_id: page_a\norigin_version: 3\n---\n",
+            "archived",
+            2,
+        ),
+        (
+            base.clone(),
+            "archive/a.md",
+            "---\norigin_id: page_a\norigin_version: bad\n---\n",
+            "archived",
+            2,
+        ),
+        (
+            serde_json::json!({"schema_version":2,"pages":{}}),
+            "archive/a.md",
+            valid,
+            "archived",
+            2,
+        ),
+        (
+            serde_json::json!({"schema_version":2,"pages":{},"archived_from":{"page_a":"../a.md"},"archived_versions":{"page_a":2}}),
+            "archive/a.md",
+            valid,
+            "archived",
+            2,
+        ),
+    ];
+    for (state, path, content, status, version) in cases {
+        let (_root, scan) = scan(Some(&state.to_string()), &[(path, content)]);
+        assert_eq!(
+            outcome(evaluate_identity(
+                &scan,
+                &[page("page_a", status, version)],
+                false
+            ))
+            .0,
+            LintOutcome::Finding,
+            "{state} {path} {status} {version}"
+        );
+    }
+    let (_root, scan) = scan(
+        Some(&base.to_string()),
+        &[("archive/a.md", valid), ("copy.md", valid)],
+    );
+    assert_eq!(
+        outcome(evaluate_identity(
+            &scan,
+            &[page("page_a", "archived", 2)],
+            false
+        ))
+        .0,
+        LintOutcome::Finding
+    );
+}

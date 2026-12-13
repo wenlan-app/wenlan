@@ -64,6 +64,8 @@ pub(crate) struct RawState {
     pub(crate) issue: Option<RawStateIssue>,
     pub(crate) edges: Vec<StateEdge>,
     pub(crate) raw_digest: Option<[u8; 32]>,
+    pub(crate) archived_from: std::collections::BTreeMap<String, String>,
+    pub(crate) archived_versions: std::collections::BTreeMap<String, i64>,
 }
 
 #[derive(Debug)]
@@ -167,7 +169,30 @@ pub(super) fn parse_raw_state(raw: Option<&[u8]>) -> RawState {
             raw_digest,
         ),
         Some(serde_json::Value::Object(edges)) => {
-            raw_state(kind, None, parse_edges(edges), raw_digest)
+            let mut state = raw_state(kind, None, parse_edges(edges), raw_digest);
+            if kind == RawStateKind::ExplicitV2 {
+                state.archived_from = root
+                    .get("archived_from")
+                    .and_then(|value| serde_json::from_value(value.clone()).ok())
+                    .unwrap_or_default();
+                state.archived_versions = root
+                    .get("archived_versions")
+                    .and_then(|value| serde_json::from_value(value.clone()).ok())
+                    .unwrap_or_default();
+                // A member archive has its own destination, never archive/<name>.
+                for key in [
+                    "member_archived_files",
+                    "pending_adoptions",
+                    "pending_archives",
+                ] {
+                    if let Some(records) = root.get(key) {
+                        state.archived_from.retain(|id, _| {
+                            records.as_object().is_some_and(|m| !m.contains_key(id))
+                        });
+                    }
+                }
+            }
+            state
         }
         Some(_) => raw_state(
             RawStateKind::Malformed,
@@ -480,6 +505,8 @@ fn raw_state(
         issue,
         edges,
         raw_digest,
+        archived_from: Default::default(),
+        archived_versions: Default::default(),
     }
 }
 
