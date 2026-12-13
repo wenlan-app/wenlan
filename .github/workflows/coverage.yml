@@ -125,6 +125,15 @@ jobs:
           # normal instrumented test profile.
           mkdir -p .cargo
           printf '\n[profile.test.package.libsql-ffi]\nopt-level = 2\n' >> .cargo/config.toml
+          # Each fixture migrates a fresh database. Keep those temporary files
+          # in memory when the runner allows executing test helpers there.
+          # Build outputs, profiles and the report stay on the workspace disk.
+          shm=$(findmnt -n -o FSTYPE,OPTIONS -T /dev/shm || true)
+          if [[ "$shm" == tmpfs* && "$shm" != *noexec* && -w /dev/shm ]]; then
+            TMPDIR=$(mktemp -d /dev/shm/wl.XXXXXXXX)
+            export TMPDIR
+            echo "Using private tmpfs for coverage test fixtures"
+          fi
           cargo llvm-cov --package wenlan-core --package wenlan-server \
             --no-report
           cargo llvm-cov report \
