@@ -692,6 +692,49 @@ async fn page_links_scoped_gate_parent_and_filter_source_pages() {
 }
 
 #[tokio::test]
+async fn orphan_sweep_skips_old_literal_links_and_keeps_real_ones() {
+    let (db, _dir) = test_db().await;
+    let body =
+        r#"An example `[[Table]]` and \[[Skip]]. `[[Next]]` then [[NEXT|real]]. `[[Import]]`"#;
+    let now = chrono::Utc::now().to_rfc3339();
+    for (id, title, content) in [
+        ("source", "Source", body),
+        ("table", "Table", "A target with the example's title"),
+        ("next", "Next", "Real target"),
+    ] {
+        db.insert_page(id, title, None, content, None, Some("work"), &[], &now)
+            .await
+            .unwrap();
+    }
+    // Reproduce an older index, including one independently imported link.
+    db.conn
+        .lock()
+        .await
+        .execute_batch(
+            "INSERT INTO page_links (source_page_id,label_key,label) VALUES
+          ('source','table','Table'), ('source','skip','Skip'), ('source','import','Import');
+         INSERT INTO okf_concept_links VALUES ('source','Import','import');",
+        )
+        .await
+        .unwrap();
+    assert_eq!(db.resolve_orphan_page_links().await.unwrap(), 1);
+    assert_eq!(db.resolve_orphan_page_links().await.unwrap(), 0);
+    let links = db
+        .get_page_outbound_links_scoped("source", &ReadScope::Global)
+        .await
+        .unwrap();
+    assert_eq!(
+        links
+            .iter()
+            .map(|l| (l.label.as_str(), l.target_page_id.as_deref()))
+            .collect::<Vec<_>>(),
+        vec![("Import", None), ("NEXT", Some("next"))]
+    );
+    let source = db.get_page("source").await.unwrap().unwrap();
+    assert_eq!((source.content.as_str(), source.version), (body, 1));
+}
+
+#[tokio::test]
 async fn page_links_scoped_outbound_merges_edges_and_orphans_by_label_key() {
     let (db, _tmp) = test_db().await;
     let now = chrono::Utc::now().to_rfc3339();

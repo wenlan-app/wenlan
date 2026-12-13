@@ -1323,6 +1323,7 @@ carrying the authority of agreement.
 | `core/db.rs::list_recent_retrievals_scoped` | `pub` | no | **yes** | `server/routes.rs::handle_recent_retrievals` | — |
 | `core/db.rs::list_relevant_active_page_titles` | `pub` | no | no | — | — |
 | `core/db.rs::list_stale_pages_scoped` | `pub` | no | **yes** | `server/routes.rs::handle_distill_inner` | — |
+| `core/db.rs::literal_orphan_keys` | `private` | no | no | — | — |
 | `core/db.rs::load_page_source_index` | `pub` | no | **yes** | `server/routes.rs::handle_distill_inner` | — |
 | `core/db.rs::merge_entities_in_scope` | `pub` | no | **yes** | `server/entity_graph_routes.rs::handle_merge_entity` | — |
 | `core/db.rs::migrate_89_page_kind_fold` | `private` | no | no | — | — |
@@ -1465,7 +1466,7 @@ carrying the authority of agreement.
 | `core/db.rs::rebind_source_id_inner` | `private` | no | no | — | `core/db.rs::rebind_source_page_in_transaction` |
 | `core/db.rs::reject_entity_shadow_page_on_conn` | `private` | no | no | — | `core/db.rs::entity_shadow_page_owner_on_conn` |
 | `core/db.rs::resolve_or_create_entity` | `pub` | no | no | — | `core/db.rs::search_entities_by_name` |
-| `core/db.rs::resolve_orphan_page_links` | `pub` | no | **yes** | `server/routes.rs::handle_distill_inner` | `core/db.rs::folded_title_owners_by_scope_on_conn` |
+| `core/db.rs::resolve_orphan_page_links` | `pub` | no | **yes** | `server/routes.rs::handle_distill_inner` | `core/db.rs::folded_title_owners_by_scope_on_conn`, `core/db.rs::literal_orphan_keys` |
 | `core/db.rs::retire_empty_overview` | `private` | no | no | — | `core/db.rs::legacy_overview_placeholder_candidates` |
 | `core/db.rs::run_migrations` | `pub` | no | no | — | `core/db.rs::run_migrations_up_to` |
 | `core/db.rs::search_entities_by_vector` | `pub` | no | no | — | `core/db.rs::search_entities_by_embedding` |
