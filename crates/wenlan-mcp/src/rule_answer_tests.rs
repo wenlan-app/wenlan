@@ -565,6 +565,46 @@ fn card_waits(reply: &Value) -> bool {
 }
 
 #[tokio::test]
+async fn ux_chat_19_codex_reviews_the_whole_change_before_confirming() {
+    for (answer, applies) in [
+        (
+            json!({"action":"accept","content":{"confirmed":true}}),
+            true,
+        ),
+        (
+            json!({"action":"accept","content":{"confirmed":false}}),
+            false,
+        ),
+        (json!({"action":"accept"}), false),
+        (json!({"action":"cancel"}), false),
+    ] {
+        let daemon = daemon_with_proposed_change(u64::from(applies)).await;
+        let (mut client, _, _task) = McpTestClient::connect_with(
+            server(daemon.uri()),
+            json!({"name":"codex-mcp-client","version":"1.0"}),
+            json!({"elicitation":{"form":{}}}),
+        )
+        .await;
+        let mut asked = 0;
+        let reply = client.request_answering("tools/call", propose_args(), |request| {
+            assert_eq!(request["method"], "elicitation/create");
+            asked += 1;
+            let params = &request["params"];
+            let confirmation = &params["_meta"]["openai/confirmation"];
+            assert_eq!(confirmation["presentation"]["triggerLabel"], "Review rule changes");
+            assert_eq!(confirmation["field"], "confirmed");
+            assert_eq!(params["requestedSchema"]["required"], json!(["confirmed"]));
+            assert_eq!(params["requestedSchema"]["properties"]["confirmed"]["type"], "boolean");
+            assert_eq!(params["message"], "Change your rules?\n\nShared rules\n  after: Keep answers short.\n  remove: Old shared rule.\n  add: New shared rule.\nOnly you can answer this.");
+            Some(answer.clone())
+        }).await;
+        assert_eq!(asked, 1);
+        assert_eq!(card_waits(&reply), !applies);
+        daemon.verify().await;
+    }
+}
+
+#[tokio::test]
 async fn ux_chat_19_a_proposed_change_is_shown_whole_and_applied_on_the_persons_yes() {
     let daemon = daemon_with_proposed_change(1).await;
     let (reply, shown) = propose_answering(&daemon, Some("accept")).await;
