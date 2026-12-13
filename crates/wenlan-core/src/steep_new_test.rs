@@ -430,7 +430,7 @@ async fn one_short_item_is_too_little_for_a_note_but_one_long_one_is_enough() {
 #[tokio::test]
 async fn a_space_locked_claim_cannot_take_material_from_another_space() {
     let (db, _dir) = test_db().await;
-    capture(&db, "s_a", BREAD_1).await;
+    capture(&db, "s_a", &BREAD_1.repeat(20)).await;
     assert!(claim_new(
         &db,
         &ReadScope::Space("other".into()),
@@ -439,6 +439,98 @@ async fn a_space_locked_claim_cannot_take_material_from_another_space() {
     )
     .await
     .is_err());
+}
+
+#[tokio::test]
+async fn a_scoped_claim_skips_a_split_source_without_losing_other_items() {
+    let (db, _dir) = test_db().await;
+    capture(&db, "split_id", BREAD_1).await;
+    row(
+        &db,
+        "split_part",
+        "split_id",
+        1,
+        "Other",
+        "Other text",
+        "",
+        "other",
+    )
+    .await;
+    capture(&db, "split_ok_a", BREAD_1).await;
+    capture(&db, "split_ok_b", BREAD_2).await;
+    let items = ["split_id".into(), "split_ok_a".into(), "split_ok_b".into()];
+    let scoped = claim_new(&db, &ReadScope::Space("test".into()), &items, None)
+        .await
+        .unwrap();
+    assert_eq!(
+        scoped
+            .sources
+            .iter()
+            .map(|s| s.text.as_str())
+            .collect::<Vec<_>>(),
+        [BREAD_1, BREAD_2]
+    );
+    assert_eq!(scoped.skipped, ["split_id"]);
+    release_new(&scoped.token).unwrap();
+
+    let global = claim_new(&db, &ReadScope::Global, &items, None)
+        .await
+        .unwrap();
+    assert_eq!(global.sources.len(), 3);
+    assert_eq!(global.sources[0].text, format!("{BREAD_1}\n\nOther text"));
+    release_new(&global.token).unwrap();
+}
+
+#[tokio::test]
+async fn a_scoped_claim_rechecks_the_space_even_when_the_text_did_not_change() {
+    let (db, _dir) = test_db().await;
+    capture(&db, "scope_move_a", BREAD_1).await;
+    capture(&db, "scope_move_b", BREAD_2).await;
+    let claim = claim_new(
+        &db,
+        &ReadScope::Space("test".into()),
+        &["scope_move_a".into(), "scope_move_b".into()],
+        None,
+    )
+    .await
+    .unwrap();
+    db.update_memory_space("scope_move_b", "other")
+        .await
+        .unwrap();
+    assert!(matches!(
+        commit_new(&db, &claim.token, "Bread", BODY, "claude-code", None).await,
+        Err(SteepError::Changed(_))
+    ));
+    assert!(matches!(
+        release_new(&claim.token),
+        Err(SteepError::TokenGone)
+    ));
+}
+
+#[tokio::test]
+async fn a_scoped_claim_pins_source_versions_for_the_create_transaction() {
+    let (db, _dir) = test_db().await;
+    capture(&db, "scope_pin_a", BREAD_1).await;
+    capture(&db, "scope_pin_b", BREAD_2).await;
+    let claim = claim_new(
+        &db,
+        &ReadScope::Space("test".into()),
+        &["scope_pin_a".into(), "scope_pin_b".into()],
+        None,
+    )
+    .await
+    .unwrap();
+    // The text and current Space match again, but the source version changed.
+    db.update_memory_space("scope_pin_b", "other")
+        .await
+        .unwrap();
+    db.update_memory_space("scope_pin_b", "test").await.unwrap();
+    let result = commit_new(&db, &claim.token, "Bread", BODY, "claude-code", None).await;
+    assert!(
+        matches!(result, Err(SteepError::Db(WenlanError::Conflict(_)))),
+        "{result:?}"
+    );
+    assert!(db.list_paged_memory_sources().await.unwrap().is_empty());
 }
 
 /// One run groups only the newest page of the list: `limit` items, newest

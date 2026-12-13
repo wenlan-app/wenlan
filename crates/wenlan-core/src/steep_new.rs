@@ -93,7 +93,7 @@ struct NewClaim {
     item_ids: Vec<String>,
     /// `(memory source id, text)` in citation order: `[n]` is `sources[n - 1]`.
     sources: Vec<(String, String)>,
-    /// Automatic grouping pins sources for creation and both attachment paths.
+    /// Scoped claims pin sources for creation and both attachment paths.
     snapshots: Vec<crate::db::CitationSourceSnapshot>,
     space: Option<String>,
     scope: ReadScope,
@@ -504,6 +504,41 @@ pub struct NewPageClaim {
     pub thin_group: bool,
 }
 
+// Both manual and automatic scoped claims must still refer to the same
+// sources when the create or attachment transaction actually runs.
+async fn scoped_source_snapshots(
+    db: &MemoryDB,
+    sources: &[(String, String)],
+    scope: &ReadScope,
+) -> Result<Vec<crate::db::CitationSourceSnapshot>, SteepError> {
+    if *scope == ReadScope::Global {
+        return Ok(Vec::new());
+    }
+    let mut snapshots = Vec::with_capacity(sources.len());
+    for (id, text) in sources {
+        let current = match db.citation_sources(std::slice::from_ref(id), scope).await {
+            Ok(mut read) => read.pop().flatten(),
+            Err(WenlanError::Validation(_)) => None,
+            Err(error) => return Err(error.into()),
+        };
+        let Some(current) = current else {
+            return Err(SteepError::CitationGate(
+                "A source is no longer available in the page's Space.".into(),
+            ));
+        };
+        // Claiming trims the ends of each chunk and caps the excerpt.
+        let words = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+        if &current.snapshot.source_id != id || !words(&current.full_text).starts_with(&words(text))
+        {
+            return Err(SteepError::Changed(
+                "A source changed during grouping.".into(),
+            ));
+        }
+        snapshots.push(current.snapshot);
+    }
+    Ok(snapshots)
+}
+
 /// Hold `item_ids` (one topic) for one note and number their text.
 ///
 /// With `organize` (the caller's AI tool does the model work, no background
@@ -595,7 +630,7 @@ pub async fn claim_new_on(
         .iter()
         .flat_map(|m| m.source_ids.iter().cloned())
         .collect();
-    let texts = db.unpaged_texts(&source_ids).await?;
+    let texts = db.unpaged_texts(&source_ids, scope).await?;
     let mut joined: HashMap<String, String> = HashMap::new();
     for (source_id, _, text) in texts {
         let slot = joined.entry(source_id).or_default();
@@ -654,6 +689,7 @@ pub async fn claim_new_on(
         )));
     }
 
+    let snapshots = scoped_source_snapshots(db, &sources, scope).await?;
     // The note goes to the items' Space when they share one, else unfiled.
     let mut spaces = taken
         .iter()
@@ -692,7 +728,7 @@ pub async fn claim_new_on(
             NewClaim {
                 item_ids: claimed_items,
                 sources: sources.clone(),
-                snapshots: Vec::new(),
+                snapshots,
                 space: space.clone(),
                 scope: scope.clone(),
                 until,
@@ -1588,7 +1624,7 @@ async fn sources_as_claimed(
 ) -> Result<Vec<String>, SteepError> {
     let ids: Vec<String> = claim.sources.iter().map(|(id, _)| id.clone()).collect();
     let mut now_texts: HashMap<String, String> = HashMap::new();
-    for (source_id, _, text) in db.unpaged_texts(&ids).await? {
+    for (source_id, _, text) in db.unpaged_texts(&ids, &claim.scope).await? {
         let slot = now_texts.entry(source_id).or_default();
         if !slot.is_empty() {
             slot.push_str("\n\n");
