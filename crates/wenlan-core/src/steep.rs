@@ -81,6 +81,10 @@ pub const NEEDS_YOU_NO_SOURCES: &str = "no_sources_left";
 /// uses. A bigger note is rebuilt with "Update from sources" in the app.
 pub const STEEP_SOURCE_CAP: usize = crate::synthesis::distill::AUTOMATIC_PAGE_REFRESH_SOURCE_CAP;
 
+fn source_limit_note() -> String {
+    format!("This page has more than {STEEP_SOURCE_CAP} source links. Its owner can choose Update from sources in Wenlan.")
+}
+
 /// Who holds a note.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SteepHolder {
@@ -572,9 +576,10 @@ pub async fn list_work(
             .len()
             .try_into()
             .unwrap_or(u32::MAX);
-        // A note written from code alone has no sources to lose, and one
-        // that relies on other pages can be rebuilt from them.
-        let needs_you = !code_work && !has_basis && source_count == 0;
+        // Rewrites check the linked IDs before discarding unavailable text.
+        // Judging code does not require a rewrite.
+        let over_cap = reason != STEEP_REASON_CODE_CHECK && ids.len() > STEEP_SOURCE_CAP;
+        let needs_you = over_cap || (!code_work && !has_basis && source_count == 0);
         let human_owned = if reason == STEEP_REASON_BASIS_CHANGED {
             page.review_required
         } else {
@@ -587,7 +592,10 @@ pub async fn list_work(
             stale_reason: reason.clone(),
             human_owned,
             needs_you,
-            blocked_reason: page.refresh_blocked_reason.clone(),
+            blocked_reason: page
+                .refresh_blocked_reason
+                .clone()
+                .or_else(|| over_cap.then(source_limit_note)),
             leased_by: db
                 .steep_leases()
                 .holder_of(&page.id)
@@ -650,13 +658,7 @@ async fn rewrite_sources(
     let allow_none = allow_none || db.page_has_basis(&page.id).await?;
     let ids = current_source_ids(db, page).await?;
     if ids.len() > STEEP_SOURCE_CAP {
-        return Ok(Err(needs_you(
-            page,
-            format!(
-                "This page has more than {STEEP_SOURCE_CAP} sources, too many for one rewrite. \
-                 Open it in Wenlan and use Update from sources."
-            ),
-        )));
+        return Ok(Err(needs_you(page, source_limit_note())));
     }
     if *scope != ReadScope::Global {
         let visible = db.get_memories_by_source_ids_scoped(&ids, scope).await?;
@@ -679,8 +681,7 @@ async fn rewrite_sources(
             .await?;
         return Ok(Err(needs_you(
             page,
-            "Every source of this page was removed, so there is nothing to rebuild it from. \
-             The user decides: keep it as their own writing, rewrite it, or archive it."
+            "No sources are currently available to rebuild this page. The owner can keep, rewrite or archive it."
                 .into(),
         )));
     }
