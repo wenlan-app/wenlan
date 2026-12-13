@@ -59831,6 +59831,38 @@ impl MemoryDB {
         Ok(orphan_rows)
     }
 
+    /// Read the current body under the sweep's transaction. Keep it out of
+    /// the sorted batch so one long page with many orphans is only read once.
+    async fn literal_orphan_keys(
+        conn: &libsql::Connection,
+        page_id: &str,
+    ) -> Result<HashSet<String>, libsql::Error> {
+        let mut rows = conn
+            .query("SELECT content FROM pages WHERE id = ?1", [page_id])
+            .await?;
+        let Some(row) = rows.next().await? else {
+            return Ok(HashSet::new());
+        };
+        let body = row.get::<Option<String>>(0)?.unwrap_or_default();
+        if !body.contains('`') && !body.contains("\\[[") {
+            return Ok(HashSet::new());
+        }
+        let (_, mut literals) = crate::synthesis::wikilinks::classify_wikilinks(&body);
+        if !literals.is_empty() {
+            // The OKF registry can supply a real link independent of the text.
+            let mut imports = conn
+                .query(
+                    "SELECT target_concept_id FROM okf_concept_links WHERE page_id = ?1",
+                    [page_id],
+                )
+                .await?;
+            while let Some(row) = imports.next().await? {
+                literals.remove(&Self::page_title_key(&row.get::<String>(0)?));
+            }
+        }
+        Ok(literals)
+    }
+
     /// Walk the orphan rows and re-resolve them against current page titles.
     /// Returns the number of distinct labels that flipped at least one row
     /// from NULL to a real target — the refinery uses this for the log line.
@@ -59918,6 +59950,8 @@ impl MemoryDB {
             // Read once, and only when some orphan could name another Space.
             let mut space_names: Option<crate::synthesis::wikilinks::TitleOwners> = None;
             let no_space_names = crate::synthesis::wikilinks::TitleOwners::new();
+            let mut previous_source = None;
+            let mut literals = Ok(HashSet::new());
             for (source_page_id, label_key, label, scope) in orphan_rows {
                 let trimmed = label_key.trim();
                 if trimmed.is_empty() {
@@ -59927,14 +59961,26 @@ impl MemoryDB {
                     space_names = Some(Self::folded_space_names_on_conn(&conn).await?);
                 }
                 let space_names_ref = space_names.as_ref().unwrap_or(&no_space_names);
-                let Some(target) = crate::synthesis::wikilinks::resolve_label(
+                if previous_source.as_ref() != Some(&source_page_id) {
+                    literals = Self::literal_orphan_keys(&conn, &source_page_id).await;
+                    previous_source = Some(source_page_id.clone());
+                }
+                let target = crate::synthesis::wikilinks::resolve_label(
                     trimmed,
                     scope.as_deref(),
                     &owner_maps,
                     space_names_ref,
-                ) else {
-                    continue;
+                );
+                let literal = match &literals {
+                    Ok(keys) => keys.contains(&label_key),
+                    Err(error) => {
+                        failed_rows.push((source_page_id, label_key, error.to_string()));
+                        continue;
+                    }
                 };
+                if !literal && target.is_none() {
+                    continue;
+                }
                 // Savepoint per orphan: a row whose repair fails (for example a
                 // pre-existing edge row whose free-text payload json_extract
                 // rejects) rolls back alone, so it cannot make the whole sweep
@@ -59966,6 +60012,11 @@ impl MemoryDB {
                         .map_err(|e| {
                             WenlanError::VectorDb(format!("resolve_orphan_links delete: {e}"))
                         })?;
+                    // Old indexes included literal examples. A cache correction
+                    // creates no edge and doesn't count as a resolved topic.
+                    let Some(target) = target.filter(|_| !literal) else {
+                        return Ok(0);
+                    };
                     // Dual-write (G6 Stage 0): an orphan row derives no edge, so
                     // resolving its target makes the canonical `links` edge
                     // implied — mint it in the same transaction or the row is

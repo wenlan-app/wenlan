@@ -16,8 +16,8 @@
 //!      refinery can re-resolve later (when a target page is created) and
 //!      emergence can mine repeated orphan labels as topic candidates.
 //!
-//! Parsing delegates to `sources::obsidian::extract_wikilinks` — that module
-//! already handles code-block exclusion, aliased links, and heading anchors
+//! Parsing delegates to `sources::obsidian::extract_wikilinks_with_spans`, which
+//! handles code-block exclusion, aliased links, and heading anchors
 //! correctly. Here we strip the structural details (heading / display /
 //! embed flag) down to the target label, since the link's identity for
 //! graph purposes is the target, not the display text.
@@ -39,13 +39,25 @@ pub struct Wikilink {
 
 /// Pull every `[[Label]]` reference out of `content`, returning labels in
 /// document order, deduplicated case-insensitively. Skips embeds (`![[...]]`,
-/// reserved for transclusion) and links inside fenced code blocks. The
-/// obsidian regex naturally rejects targets containing `]`, `|`, or `#`
-/// so malformed input like `[[[[foo]]]]` or `[[foo]bar]]` produces nothing.
+/// reserved for transclusion), escaped links, and links inside fenced or
+/// inline code.
 pub fn extract_wikilinks(content: &str) -> Vec<String> {
-    let parsed = obsidian::extract_wikilinks(content);
+    classify_wikilinks(content).0
+}
+
+/// Also return folded keys that appear *only* as examples. The orphan
+/// sweep can then recognize cached links from older saves without
+/// mistaking an absent label or a second, real occurrence for an example.
+pub(crate) fn classify_wikilinks(content: &str) -> (Vec<String>, HashSet<String>) {
+    let parsed = obsidian::extract_wikilinks_with_spans(content);
+    if parsed.is_empty() {
+        return Default::default();
+    }
+    let fenced = obsidian::code_block_ranges(content);
+    let inline = inline_code_ranges(content, &fenced);
     let mut out: Vec<String> = Vec::new();
-    let mut seen: HashSet<String> = HashSet::new();
+    let mut seen = HashSet::new();
+    let mut literals = HashSet::new();
     for link in parsed {
         if link.is_embed {
             continue;
@@ -61,12 +73,15 @@ pub fn extract_wikilinks(content: &str) -> Vec<String> {
         if label.contains('[') || label.contains(']') {
             continue;
         }
-        let key = label.to_lowercase();
-        if seen.insert(key) {
+        let key = MemoryDB::page_title_key(&label);
+        if is_literal_link(content, link.target_range.start, &inline) {
+            literals.insert(key);
+        } else if seen.insert(key) {
             out.push(label);
         }
     }
-    out
+    literals.retain(|key| !seen.contains(key));
+    (out, literals)
 }
 
 /// Characters that end or split a wikilink target. A title holding one of
@@ -79,28 +94,20 @@ pub(crate) const WIKILINK_TARGET_BREAKERS: [char; 4] = ['[', ']', '|', '#'];
 /// or `|label`; both are kept as written, as is the whitespace around the
 /// target. Covers `[[T]]`, `[[T|label]]`, `[[T#heading]]` and `![[T]]`.
 ///
-/// Uses the same parser as the link graph (`sources::obsidian`), so fenced
-/// code is skipped the same way, and additionally leaves alone links inside
-/// inline code spans and links whose `[[` is escaped with a backslash: text a
-/// reader sees literally is not a link to update.
+/// Like the link graph, leaves fenced code, inline code and escaped
+/// opening brackets alone.
 pub fn rewrite_wikilink_targets(
     content: &str,
     mut replacement: impl FnMut(&str) -> Option<String>,
 ) -> (String, usize) {
     let fenced = obsidian::code_block_ranges(content);
     let inline = inline_code_ranges(content, &fenced);
-    let bytes = content.as_bytes();
     let mut out = String::with_capacity(content.len());
     let mut copied = 0;
     let mut changed = 0;
     for link in obsidian::extract_wikilinks_with_spans(content) {
         let range = link.target_range;
-        // The target starts right after `[[`.
-        let open = range.start.saturating_sub(2);
-        if open > 0 && bytes[open - 1] == b'\\' {
-            continue;
-        }
-        if inline.iter().any(|span| span.contains(&open)) {
+        if is_literal_link(content, range.start, &inline) {
             continue;
         }
         let raw = &content[range.clone()];
@@ -140,7 +147,6 @@ pub fn rewrite_wikilink_headings(
 ) -> (String, usize) {
     let fenced = obsidian::code_block_ranges(content);
     let inline = inline_code_ranges(content, &fenced);
-    let bytes = content.as_bytes();
     let mut out = String::with_capacity(content.len());
     let mut copied = 0;
     let mut changed = 0;
@@ -148,11 +154,7 @@ pub fn rewrite_wikilink_headings(
         let Some(range) = link.heading_range.clone() else {
             continue;
         };
-        let open = link.target_range.start.saturating_sub(2);
-        if open > 0 && bytes[open - 1] == b'\\' {
-            continue;
-        }
-        if inline.iter().any(|span| span.contains(&open)) {
+        if is_literal_link(content, link.target_range.start, &inline) {
             continue;
         }
         let raw = &content[range.clone()];
@@ -179,6 +181,26 @@ pub fn rewrite_wikilink_headings(
     (out, changed)
 }
 
+/// Both kinds of code spans are sorted and disjoint. The orphan sweep
+/// visits these under a database lock, so avoid rescanning every span
+/// for every byte of a page.
+fn code_span_at(spans: &[std::ops::Range<usize>], at: usize) -> Option<&std::ops::Range<usize>> {
+    spans
+        .get(spans.partition_point(|span| span.end <= at))
+        .filter(|span| span.contains(&at))
+}
+
+/// The target starts immediately after the opening brackets.
+fn is_literal_link(content: &str, target_start: usize, inline: &[std::ops::Range<usize>]) -> bool {
+    let open = target_start.saturating_sub(2);
+    let escapes = content.as_bytes()[..open]
+        .iter()
+        .rev()
+        .take_while(|&&b| b == b'\\')
+        .count();
+    escapes % 2 == 1 || code_span_at(inline, open).is_some()
+}
+
 /// Byte ranges of inline code spans (`` `code` ``, ``` ``code`` ```) outside
 /// fenced blocks. A span opens on a run of backticks and closes on the next
 /// run of the same length before a blank line; an opener with no closer is a
@@ -188,7 +210,7 @@ fn inline_code_ranges(
     fenced: &[std::ops::Range<usize>],
 ) -> Vec<std::ops::Range<usize>> {
     let bytes = content.as_bytes();
-    let in_fence = |at: usize| fenced.iter().find(|range| range.contains(&at));
+    let in_fence = |at| code_span_at(fenced, at);
     let mut ranges = Vec::new();
     let mut at = 0;
     while at < bytes.len() {
@@ -428,6 +450,20 @@ mod tests {
     fn extract_skips_code_block_wikilinks() {
         let v = extract_wikilinks("real [[A]]\n\n```\n[[NotALink]]\n```\n\nmore [[B]]");
         assert_eq!(v, vec!["A", "B"]);
+    }
+
+    #[test]
+    fn extract_ignores_literal_links_before_deduplication() {
+        let body = concat!(
+            "inline `[[profile.default.overrides]]` `[[Same]]` \\[[Escaped]] \\[[Same]] ",
+            "[[ Same #Section|label]] [[Other]] [[same]] ![[Embed]]\n\n",
+            "```toml\n[[Fence]]\n```\n\nUnmatched ` then [[Last]]"
+        );
+        assert_eq!(extract_wikilinks(body), vec!["Same", "Other", "Last"]);
+        assert_eq!(
+            extract_wikilinks(r"\\[[Visible]] \\\[[Escaped]]"),
+            vec!["Visible"]
+        );
     }
 
     #[test]
