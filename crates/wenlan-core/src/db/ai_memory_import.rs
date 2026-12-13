@@ -21,7 +21,7 @@ const FOLLOW_KEY: &str = "ai_memory_import_v1";
 /// Set once the person was told that following brought something in.
 const TOLD_KEY: &str = "ai_memory_told_v1";
 /// The ledger's source id in `source_sync_state`.
-pub(super) const LEDGER: &str = "ai-memory";
+pub(crate) const LEDGER: &str = "ai-memory";
 
 fn db_err(context: &str) -> impl Fn(libsql::Error) -> WenlanError + '_ {
     move |e| WenlanError::VectorDb(format!("{context}: {e}"))

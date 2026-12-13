@@ -57,29 +57,31 @@ impl Action {
                 | Status::AwaitingReview
                 | Status::AutoApplied
                 | Status::Resolved
-                | Status::Dismissed => true,
+                | Status::Dismissed
+                | Status::Expired => true,
             },
             Self::DedupMerge => match status {
                 Status::Pending
                 | Status::AwaitingReview
                 | Status::AutoApplied
                 | Status::Dismissed => true,
-                Status::Resolved => false,
+                Status::Resolved | Status::Expired => false,
             },
             Self::SuggestEntity => match status {
                 Status::Pending | Status::AwaitingReview | Status::Dismissed => true,
-                Status::AutoApplied | Status::Resolved => false,
+                Status::AutoApplied | Status::Resolved | Status::Expired => false,
             },
             Self::ConsolidateDuplicate => match status {
                 Status::Dismissed => true,
                 Status::Pending
                 | Status::AwaitingReview
                 | Status::AutoApplied
-                | Status::Resolved => false,
+                | Status::Resolved
+                | Status::Expired => false,
             },
             Self::LintRepairReview => match status {
                 Status::AwaitingReview | Status::Resolved | Status::Dismissed => true,
-                Status::Pending | Status::AutoApplied => false,
+                Status::Pending | Status::AutoApplied | Status::Expired => false,
             },
             Self::CrossSpaceDiscovery
             | Self::EntityMerge
@@ -90,7 +92,7 @@ impl Action {
                 Status::Pending | Status::AwaitingReview | Status::Resolved | Status::Dismissed => {
                     true
                 }
-                Status::AutoApplied => false,
+                Status::AutoApplied | Status::Expired => false,
             },
         }
     }
@@ -103,6 +105,7 @@ enum Status {
     AutoApplied,
     Resolved,
     Dismissed,
+    Expired,
 }
 
 impl Status {
@@ -113,6 +116,7 @@ impl Status {
             "auto_applied" => Some(Self::AutoApplied),
             "resolved" => Some(Self::Resolved),
             "dismissed" => Some(Self::Dismissed),
+            "expired" => Some(Self::Expired),
             _ => None,
         }
     }

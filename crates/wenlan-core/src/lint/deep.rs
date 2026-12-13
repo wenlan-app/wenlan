@@ -351,7 +351,7 @@ async fn source_residue_result(
                 let Ok(source_id) = row.get::<String>(0) else {
                     return failed(context, SOURCE_RESIDUE);
                 };
-                let affected = !operations.configured_ids.contains(&source_id);
+                let affected = !operations.has_source_owner(&source_id);
                 push_row(&mut result, affected);
             }
             Ok(None) => break,
