@@ -53,8 +53,7 @@ pub(crate) fn classify_wikilinks(content: &str) -> (Vec<String>, HashSet<String>
     if parsed.is_empty() {
         return Default::default();
     }
-    let fenced = obsidian::code_block_ranges(content);
-    let inline = inline_code_ranges(content, &fenced);
+    let inline = inline_code_ranges(content);
     let mut out: Vec<String> = Vec::new();
     let mut seen = HashSet::new();
     let mut literals = HashSet::new();
@@ -100,8 +99,7 @@ pub fn rewrite_wikilink_targets(
     content: &str,
     mut replacement: impl FnMut(&str) -> Option<String>,
 ) -> (String, usize) {
-    let fenced = obsidian::code_block_ranges(content);
-    let inline = inline_code_ranges(content, &fenced);
+    let inline = inline_code_ranges(content);
     let mut out = String::with_capacity(content.len());
     let mut copied = 0;
     let mut changed = 0;
@@ -145,8 +143,7 @@ pub fn rewrite_wikilink_headings(
     content: &str,
     mut replacement: impl FnMut(&str, &str) -> Option<String>,
 ) -> (String, usize) {
-    let fenced = obsidian::code_block_ranges(content);
-    let inline = inline_code_ranges(content, &fenced);
+    let inline = inline_code_ranges(content);
     let mut out = String::with_capacity(content.len());
     let mut copied = 0;
     let mut changed = 0;
@@ -181,15 +178,6 @@ pub fn rewrite_wikilink_headings(
     (out, changed)
 }
 
-/// Both kinds of code spans are sorted and disjoint. The orphan sweep
-/// visits these under a database lock, so avoid rescanning every span
-/// for every byte of a page.
-fn code_span_at(spans: &[std::ops::Range<usize>], at: usize) -> Option<&std::ops::Range<usize>> {
-    spans
-        .get(spans.partition_point(|span| span.end <= at))
-        .filter(|span| span.contains(&at))
-}
-
 /// The target starts immediately after the opening brackets.
 fn is_literal_link(content: &str, target_start: usize, inline: &[std::ops::Range<usize>]) -> bool {
     let open = target_start.saturating_sub(2);
@@ -198,67 +186,26 @@ fn is_literal_link(content: &str, target_start: usize, inline: &[std::ops::Range
         .rev()
         .take_while(|&&b| b == b'\\')
         .count();
-    escapes % 2 == 1 || code_span_at(inline, open).is_some()
+    // Inline ranges are sorted and disjoint. The sweep checks every label
+    // under its transaction, so avoid a full span scan per label.
+    escapes % 2 == 1
+        || inline
+            .get(inline.partition_point(|span| span.end <= open))
+            .is_some_and(|span| span.contains(&open))
 }
 
-/// Byte ranges of inline code spans (`` `code` ``, ``` ``code`` ```) outside
-/// fenced blocks. A span opens on a run of backticks and closes on the next
-/// run of the same length before a blank line; an opener with no closer is a
-/// literal backtick.
-fn inline_code_ranges(
-    content: &str,
-    fenced: &[std::ops::Range<usize>],
-) -> Vec<std::ops::Range<usize>> {
-    let bytes = content.as_bytes();
-    let in_fence = |at| code_span_at(fenced, at);
-    let mut ranges = Vec::new();
-    let mut at = 0;
-    while at < bytes.len() {
-        if let Some(fence) = in_fence(at) {
-            at = fence.end.max(at + 1);
-            continue;
-        }
-        match bytes[at] {
-            b'\\' => {
-                at += 2;
-                continue;
-            }
-            b'`' => {}
-            _ => {
-                at += 1;
-                continue;
-            }
-        }
-        let start = at;
-        while at < bytes.len() && bytes[at] == b'`' {
-            at += 1;
-        }
-        let run = at - start;
-        let mut scan = at;
-        let mut close = None;
-        while scan < bytes.len() {
-            if in_fence(scan).is_some() || bytes[scan..].starts_with(b"\n\n") {
-                break;
-            }
-            if bytes[scan] != b'`' {
-                scan += 1;
-                continue;
-            }
-            let run_start = scan;
-            while scan < bytes.len() && bytes[scan] == b'`' {
-                scan += 1;
-            }
-            if scan - run_start == run {
-                close = Some(scan);
-                break;
-            }
-        }
-        if let Some(end) = close {
-            ranges.push(start..end);
-            at = end;
-        }
+/// Byte ranges of Markdown inline code. Fenced blocks are filtered by the
+/// Obsidian parser before these ranges are used.
+fn inline_code_ranges(content: &str) -> Vec<std::ops::Range<usize>> {
+    if !content.contains('`') {
+        return Vec::new();
     }
-    ranges
+    pulldown_cmark::Parser::new(content)
+        .into_offset_iter()
+        .filter_map(|(event, range)| {
+            matches!(event, pulldown_cmark::Event::Code(_)).then_some(range)
+        })
+        .collect()
 }
 
 /// Folded title to its unique owner page (`None`: ambiguous), as built by the
@@ -499,6 +446,24 @@ mod tests {
         rewrite_wikilink_targets(content, |target| {
             (MemoryDB::page_title_key(target) == "old").then(|| "New".to_string())
         })
+    }
+
+    #[test]
+    fn markdown_blocks_end_unmatched_inline_code_and_escaping_keeps_parity() {
+        for body in [
+            "`a\r\n\r\n[[Old]] b`",
+            "`a\n  \t\n[[Old]] b`",
+            "`a\n# [[Old]] b`",
+            "- `a\n- [[Old]] b`",
+        ] {
+            assert_eq!(extract_wikilinks(body), vec!["Old"], "{body:?}");
+            assert_eq!(rename_old(body).1, 1, "{body:?}");
+        }
+        assert!(extract_wikilinks("`a\n  [[Old]] b`").is_empty());
+        assert_eq!(rename_old("`[[Old]]` [[Old]]").1, 1);
+        let body = r"\[[Old]] \\[[Old]] \\\[[Old]]";
+        assert_eq!(extract_wikilinks(body), vec!["Old"]);
+        assert_eq!(rename_old(body).1, 1);
     }
 
     #[test]
