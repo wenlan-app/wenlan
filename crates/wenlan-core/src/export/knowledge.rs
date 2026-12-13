@@ -639,7 +639,41 @@ impl KnowledgeWriter {
         page: &Page,
         initial_folder: Option<&str>,
     ) -> Result<String, WenlanError> {
-        self.write_page_in_folder_for(guard, page, initial_folder, None)
+        self.write_page_in_folder_for(guard, page, initial_folder, None, None)
+    }
+
+    async fn write_page_gated(
+        &self,
+        guard: &crate::page_projection_tracker::PageProjectionWriteGuard,
+        database: &crate::db::MemoryDB,
+        page: &Page,
+    ) -> Result<Option<String>, WenlanError> {
+        let Some(permit) = crate::truth_adapter::page_write_permit(database, &page.id).await?
+        else {
+            log::info!(
+                "[truth] not projecting page {} — an automatic reader may not see it, and \
+                 `wenlan pages` reads this directory with no gate in front of it",
+                page.id
+            );
+            return Ok(None);
+        };
+        let folder = database.page_initial_folder_path(&page.id).await?;
+        let space_folder = if folder.is_empty() {
+            crate::space_folders::page_folder_hint(database, &self.path, page).await
+        } else {
+            None
+        };
+        check_permit(&permit, page)?;
+        skip_if_archived_since_read(
+            page,
+            self.write_page_in_folder_for(
+                guard,
+                page,
+                Some(&folder),
+                None,
+                space_folder.as_deref(),
+            ),
+        )
     }
 
     fn write_page_in_folder_for(
@@ -648,6 +682,7 @@ impl KnowledgeWriter {
         page: &Page,
         initial_folder: Option<&str>,
         member_root: Option<&str>,
+        space_fallback: Option<&str>,
     ) -> Result<String, WenlanError> {
         self.validate_guard(guard)?;
         if let Some(folder) = initial_folder {
@@ -663,6 +698,7 @@ impl KnowledgeWriter {
                 true,
                 initial_folder,
                 member_root,
+                space_fallback,
             )
         })
     }
@@ -722,6 +758,7 @@ impl KnowledgeWriter {
             regenerate_index,
             None,
             None,
+            None,
         )
     }
 
@@ -735,6 +772,7 @@ impl KnowledgeWriter {
         regenerate_index: bool,
         initial_folder: Option<&str>,
         member_root: Option<&str>,
+        space_fallback: Option<&str>,
     ) -> Result<String, WenlanError>
     where
         F: FnOnce() -> Result<(), WenlanError>,
@@ -762,21 +800,31 @@ impl KnowledgeWriter {
                 "page_projection_identity_ambiguous".into(),
             ));
         }
-        // A restored page goes back to the folder it was archived from, when
-        // that folder is still there; otherwise to its creation folder if
-        // that one is, and otherwise to the root. Folders a person removed
-        // while the page was archived are not recreated.
-        let exists =
+        // Only first placement needs a Space directory. An existing mapping
+        // or a surviving restore destination wins, under the same lock.
+        let archived_from = state.archived_from.get(&page.id);
+        let existing =
             |folder: &&str| folders::open_existing_folder(&capabilities.root, folder).is_ok();
-        let restored_folder = state.archived_from.get(&page.id).map(|path| {
-            Some(path.rsplit_once('/').map_or("", |(folder, _)| folder))
-                .filter(exists)
-                .or(initial_folder.filter(exists))
-                .unwrap_or("")
-        });
-        let folder = match mapped {
-            Some(path) => path.rsplit_once('/').map_or("", |(folder, _)| folder),
-            None => restored_folder.unwrap_or(initial_folder.unwrap_or("")),
+        let folder = if let Some(path) = mapped {
+            path.rsplit_once('/').map_or("", |(folder, _)| folder)
+        } else if let Some(previous) = archived_from
+            .map(|path| path.rsplit_once('/').map_or("", |(folder, _)| folder))
+            .filter(existing)
+        {
+            previous
+        } else if let Some(fallback) = space_fallback {
+            match folders::ensure_space_folder(&capabilities.root, fallback) {
+                Ok(()) => fallback,
+                Err(error) => {
+                    log::warn!("[space-folders] could not make {fallback}: {error}");
+                    ""
+                }
+            }
+        } else if archived_from.is_some() {
+            // Never recreate a user folder removed while the page was archived.
+            initial_folder.filter(existing).unwrap_or("")
+        } else {
+            initial_folder.unwrap_or("")
         };
         if member_root
             .is_some_and(|space| crate::space_folders::inside_space(space, folder).is_none())
@@ -787,7 +835,7 @@ impl KnowledgeWriter {
         // name the new-folder rules reject (a colon on macOS, say), which is
         // fine for a folder the person already has.
         let restoring_into_existing =
-            mapped.is_none() && restored_folder.is_some_and(|f| !f.is_empty());
+            mapped.is_none() && archived_from.is_some() && !folder.is_empty();
         let directory = if mapped.is_some() || restoring_into_existing {
             folders::open_existing_folder(&capabilities.root, folder)?
         } else {
@@ -2680,29 +2728,9 @@ impl KnowledgeProjectionWriteRef<'_> {
         database: &crate::db::MemoryDB,
         page: &Page,
     ) -> Result<Option<String>, WenlanError> {
-        let Some(permit) = crate::truth_adapter::page_write_permit(database, &page.id).await?
-        else {
-            log::info!(
-                "[truth] not projecting page {} — an automatic reader may not see it, and \
-                 `wenlan pages` reads this directory with no gate in front of it",
-                page.id
-            );
-            return Ok(None);
-        };
-        let mut folder = database.page_initial_folder_path(&page.id).await?;
-        if folder.is_empty() {
-            if let Some(space_folder) =
-                crate::space_folders::new_page_folder(database, &self.writer.path, page).await
-            {
-                folder = space_folder;
-            }
-        }
-        check_permit(&permit, page)?;
-        skip_if_archived_since_read(
-            page,
-            self.writer
-                .write_page_in_folder(&self.guard, page, Some(&folder)),
-        )
+        self.writer
+            .write_page_gated(&self.guard, database, page)
+            .await
     }
 
     /// Project a page against a permit already in hand.
@@ -6190,29 +6218,9 @@ impl KnowledgeProjectionWrite {
         database: &crate::db::MemoryDB,
         page: &Page,
     ) -> Result<Option<String>, WenlanError> {
-        let Some(permit) = crate::truth_adapter::page_write_permit(database, &page.id).await?
-        else {
-            log::info!(
-                "[truth] not projecting page {} — an automatic reader may not see it, and \
-                 `wenlan pages` reads this directory with no gate in front of it",
-                page.id
-            );
-            return Ok(None);
-        };
-        let mut folder = database.page_initial_folder_path(&page.id).await?;
-        if folder.is_empty() {
-            if let Some(space_folder) =
-                crate::space_folders::new_page_folder(database, &self.writer.path, page).await
-            {
-                folder = space_folder;
-            }
-        }
-        check_permit(&permit, page)?;
-        skip_if_archived_since_read(
-            page,
-            self.writer
-                .write_page_in_folder(&self.guard, page, Some(&folder)),
-        )
+        self.writer
+            .write_page_gated(&self.guard, database, page)
+            .await
     }
 
     /// Project a newly published draft into its checked Space destination.
@@ -6235,6 +6243,7 @@ impl KnowledgeProjectionWrite {
                 page,
                 Some(folder),
                 Some(member_root),
+                None,
             ),
         )
     }
@@ -6690,6 +6699,7 @@ impl MemberSyncProjection {
             false,
             Some(effective_initial_folder),
             Some(space_folder),
+            None,
         ) {
             Ok(absolute) => absolute,
             Err(error) => {
@@ -7370,6 +7380,87 @@ fn related_page_titles(content: &str) -> Vec<String> {
 mod tests {
     use super::*;
     use crate::pages::Page;
+
+    #[tokio::test]
+    async fn saving_a_moved_page_does_not_recreate_its_old_space_folder() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db = crate::db::MemoryDB::new(
+            &tmp.path().join("db"),
+            std::sync::Arc::new(crate::events::NoopEmitter),
+        )
+        .await
+        .unwrap();
+        db.create_space("Rust", None, false).await.unwrap();
+        let draft = db
+            .create_page_draft("Moved Page", "Body", Some("Rust"), None)
+            .await
+            .unwrap();
+        let crate::pages::PageDraftPublishOutcome::Published(page) = db
+            .publish_page_draft(&draft.id, draft.version)
+            .await
+            .unwrap()
+        else {
+            panic!("fixture must publish")
+        };
+        let root = tmp.path().join("pages");
+        crate::space_folders::turn_on(&root).unwrap();
+        let projection = KnowledgeProjectionWrite::new(root.clone(), &db);
+        let first = projection
+            .write_page_gated(&db, &page)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(first.ends_with("Rust/moved-page.md"));
+        create_knowledge_folder(&root, "", "Manual").unwrap();
+        move_projected_page(&root, &page.id, "Rust/moved-page.md", "Manual", "move-test").unwrap();
+        std::fs::remove_dir(root.join("Rust")).unwrap();
+
+        let saved = projection
+            .write_page_gated(&db, &page)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(saved.ends_with("Manual/moved-page.md"));
+        assert!(
+            !root.join("Rust").exists(),
+            "saving recreated the old Space folder"
+        );
+        let writer = KnowledgeWriter::new(root.clone(), &db);
+        let borrowed = writer.begin_projection_write();
+        let saved = borrowed
+            .write_page_gated(&db, &page)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(saved.ends_with("Manual/moved-page.md"));
+        assert!(!root.join("Rust").exists());
+        drop(borrowed);
+
+        let archived = db.archive_page_versioned(&page.id).await.unwrap().unwrap();
+        assert_eq!(
+            projection
+                .archive_page_if_still_archived(&db, &page.id, archived)
+                .await
+                .unwrap(),
+            1
+        );
+        std::fs::remove_dir(root.join("Manual")).unwrap();
+        db.restore_page(
+            &page.id,
+            None,
+            archived,
+            &crate::read_scope::ReadScope::Global,
+        )
+        .await
+        .unwrap();
+        let restored = db.get_page(&page.id).await.unwrap().unwrap();
+        let saved = projection
+            .write_page_gated(&db, &restored)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(saved.ends_with("Rust/moved-page.md"));
+    }
 
     #[tokio::test]
     async fn member_sync_projection_refuses_an_out_of_space_first_placement() {
