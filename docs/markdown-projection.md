@@ -69,3 +69,25 @@ a restore whose projection failed keeps its file. State remembers the folder the
 was archived from. Restore projects the restored version as a fresh file in
 that folder (or the creation folder if it is gone) and leaves the copy in
 `archive/`, with any edit made to it, where it is.
+
+## Preview repairs on a copy
+
+Create a fresh copy with `scripts/real-data-copy.sh`. Leave its daemon stopped.
+Choose an existing private output directory outside the copy and outside Git.
+Use physical paths without symbolic links.
+
+```sh
+cargo run --locked -p wenlan-core --example preview-page-files -- "$COPY" "$OUTPUT_PARENT"
+```
+
+Open the new directory's `report.json` locally. It lists each proposed change,
+its page ID, the old and new paths, and any records held for review. A mapping
+can leave the proposed state only when the page is absent across all Spaces
+and statuses, its file is missing, and no alternative owner was found. Only
+eligible imports can receive a proposed Markdown file. Source catalog entries
+stay in place, including those that mention an absent page.
+
+The original state is in `rollback/state.json`. The proposed state and new
+files are in `proposed/`. The report includes SHA-256 checksums for both
+versions of the state and each new file. Keep this directory private. It can
+contain the full text of your notes. There is no apply command.

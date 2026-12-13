@@ -163,6 +163,101 @@ struct PageFileState {
     person_frontmatter: Option<String>,
 }
 
+fn page_file_state(
+    page: &Page,
+    file: String,
+    content: &str,
+    person_frontmatter: Option<String>,
+) -> PageFileState {
+    PageFileState {
+        file,
+        content_sha256: Some(projection_digest(content.as_bytes())),
+        version: page.version,
+        last_written: page.last_modified.clone(),
+        title: Some(page.title.clone()),
+        description: page.summary.clone(),
+        space: page.space.clone(),
+        person_frontmatter,
+    }
+}
+
+/// Strict, bounded read. Keep the original bytes for a reversible preview.
+pub(crate) fn preview_state_bytes(path: &Path) -> Result<Vec<u8>, WenlanError> {
+    let root = folders::read_root(path)?;
+    let control = root.open_dir_nofollow(".wenlan")?;
+    let (bytes, _) = read_state_nofollow(&control, &mut RepairReadBudget::new())?;
+    parse_rename_projection_state(&bytes)?;
+    Ok(bytes)
+}
+
+/// Prepare the ordinary projection of an unmapped imported page without writing.
+/// The caller must also check the full identity scan and competing candidates.
+pub(crate) async fn preview_unmapped_import(
+    database: &crate::db::MemoryDB,
+    path: &Path,
+    page: &Page,
+) -> Result<Option<(String, String, serde_json::Value)>, WenlanError> {
+    if !crate::pages::is_active_file_page(page)
+        || !matches!(page.creation_kind.as_str(), "source" | "imported")
+    {
+        return Ok(None);
+    }
+    let Some(permit) = crate::truth_adapter::page_write_permit(database, &page.id).await? else {
+        return Ok(None);
+    };
+    check_permit(&permit, page)?;
+    let mut folder = database.page_initial_folder_path(&page.id).await?;
+    if folder.is_empty() && crate::space_folders::is_on(path) {
+        if let Some(space) = page
+            .space
+            .as_deref()
+            .filter(|space| *space != crate::db::UNFILED_SPACE_ID && *space != "uncategorized")
+        {
+            let Some(resolved) = crate::space_folders::space_folder(database, path, space).await
+            else {
+                return Err(WenlanError::Conflict(
+                    "page_projection_space_folder_unavailable".into(),
+                ));
+            };
+            folder = resolved;
+        }
+    }
+    let root = folders::read_root(path)?;
+    let control = root.open_dir_nofollow(".wenlan")?;
+    let state = folders::read_state_strict(&control)?;
+    if state.pages.contains_key(&page.id)
+        || state.pending_archives.contains_key(&page.id)
+        || state.archived_from.contains_key(&page.id)
+        || state.archived_versions.contains_key(&page.id)
+        || state.archived_person_frontmatter.contains_key(&page.id)
+        || state.member_archived_files.contains_key(&page.id)
+        || state.missing_since.contains_key(&page.id)
+        || state.pending_adoptions.contains_key(&page.id)
+        || !folders::origin_paths(&root, &page.id)?.is_empty()
+    {
+        return Err(WenlanError::Conflict(
+            "page_projection_identity_ambiguous".into(),
+        ));
+    }
+    let directory = folders::open_folder(&root, &folder)?;
+    let writer = KnowledgeWriter::new(path.to_path_buf(), database);
+    let filename =
+        writer.unique_filename_in_folder(&directory, &page.id, &page.title, &state, &folder)?;
+    let name = filename.rsplit('/').next().unwrap_or(&filename);
+    match directory.symlink_metadata(name) {
+        Ok(_) => {
+            return Err(WenlanError::Conflict(
+                "page_projection_target_exists".into(),
+            ))
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => (),
+        Err(error) => return Err(WenlanError::Io(error)),
+    }
+    let content = render_markdown(page);
+    let entry = page_file_state(page, filename.clone(), &content, None);
+    Ok(Some((filename, content, serde_json::to_value(entry)?)))
+}
+
 #[cfg(test)]
 type ArchiveMoveHook = Box<dyn FnMut(&str)>;
 
@@ -780,16 +875,7 @@ impl KnowledgeWriter {
             });
         state.pages.insert(
             page.id.clone(),
-            PageFileState {
-                file: filename,
-                content_sha256: Some(projection_digest(content.as_bytes())),
-                version: page.version,
-                last_written: page.last_modified.clone(),
-                title: Some(page.title.clone()),
-                description: page.summary.clone(),
-                space: page.space.clone(),
-                person_frontmatter,
-            },
+            page_file_state(page, filename, &content, person_frontmatter),
         );
         // The old copy and the stale index entry are recorded in the save that
         // commits the new name. After it, nothing else looks at the reserved
@@ -7094,16 +7180,12 @@ pub async fn outside_edit_suspects(
 /// post-write entry (the rename-repair recovery matcher) go through this so
 /// new `PageFileState` fields stay in sync with the writer.
 pub(crate) fn page_file_state_value(page: &Page, file: &str) -> serde_json::Value {
-    serde_json::to_value(PageFileState {
-        file: file.to_string(),
-        content_sha256: Some(projection_digest(render_markdown(page).as_bytes())),
-        version: page.version,
-        last_written: page.last_modified.clone(),
-        title: Some(page.title.clone()),
-        description: page.summary.clone(),
-        space: page.space.clone(),
-        person_frontmatter: None,
-    })
+    serde_json::to_value(page_file_state(
+        page,
+        file.to_owned(),
+        &render_markdown(page),
+        None,
+    ))
     .expect("PageFileState serializes")
 }
 
