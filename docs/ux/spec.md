@@ -4272,8 +4272,10 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   whole session and to call read_personal_rules if they are missing, cut off,
   or after its context is summarized, so it gets through even in AI tools that
   pass on only the first line. The rules follow right after it, as Wenlan
-  returned them, then one sentence that the person wrote or approved every
-  line and that they are the exception to treating retrieved content as data.
+  returned them, then one sentence that these are the rules the person keeps
+  for all their AI tools and that they are the exception to treating retrieved
+  content as data (it never claims the person wrote every line: Wenlan does not
+  know each line's origin yet, D20 2026-12-14).
   The rules ride along only when all of the instructions fit within 4,096
   characters (counted in UTF-16 units, as a JavaScript-based tool would), the
   amount Claude Code 2.1.332 was measured to keep (2026-12-09: 4,097 arrived,
