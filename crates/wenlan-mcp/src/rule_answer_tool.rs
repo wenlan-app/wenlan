@@ -276,8 +276,18 @@ pub(crate) fn skill_question(skill: &AiToolWaitingSkill) -> Option<String> {
     (!skill.tools.is_empty() && !skill.files.is_empty()).then(|| lines.join("\n"))
 }
 
+/// The card's choices in the order the Rules screen shows them (Use in all
+/// tools first, UX-SKILL-20), each named for what it does.
 fn review_choices(card: &AiToolRuleReview) -> Vec<(String, PullbackAction)> {
-    card.answers
+    let rank = |action: &PullbackAction| match action {
+        PullbackAction::AllTools => 0,
+        PullbackAction::ToolOnly => 1,
+        PullbackAction::Revert => 2,
+        PullbackAction::Dismiss => 3,
+    };
+    let mut answers = card.answers.clone();
+    answers.sort_by_key(rank);
+    answers
         .iter()
         .map(|action| {
             let label = match action {
@@ -286,7 +296,8 @@ fn review_choices(card: &AiToolRuleReview) -> Vec<(String, PullbackAction)> {
                 PullbackAction::Revert if card.leaves_shared => {
                     "Put the shared rules back".to_string()
                 }
-                PullbackAction::Revert | PullbackAction::Dismiss => "No".to_string(),
+                PullbackAction::Revert => format!("Put {}'s rules file back", card.tool),
+                PullbackAction::Dismiss => "No".to_string(),
             };
             (label, *action)
         })
@@ -303,6 +314,12 @@ fn review_question(card: &AiToolRuleReview) -> Option<String> {
     if card.leaves_shared {
         lines.push(format!(
             "Keeping this version means Wenlan stops updating {}'s rules file.",
+            card.tool
+        ));
+    }
+    if card.tool_only_moves {
+        lines.push(format!(
+            "Keeping it in {} only moves your added lines below the shared rules. No line is removed.",
             card.tool
         ));
     }

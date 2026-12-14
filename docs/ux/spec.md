@@ -966,7 +966,9 @@ and wait for evidence that people need them.
 - **UX-CHAT-21** `shipped` A rule-file review can be answered in the local AI
   tool's own question box when the whole change and its choices can be shown
   safely. The question names the tool, shows every changed line and says only
-  the person can answer. The person's choice uses the same review as Wenlan;
+  the person can answer. Its choices read as on the Rules screen, Use in all
+  tools first, and putting the tool's file back says so ("Put Codex's rules
+  file back"). The person's choice uses the same review as Wenlan;
   leaving it waiting, closing the box or giving no answer changes nothing.
   A stale answer, an unavailable choice or an answer from outside the host's
   question box is refused. If the box cannot reach the person or the first

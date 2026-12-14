@@ -23,6 +23,10 @@ pub(super) async fn waiting(
         peer_address(peer),
         crate::security::bind_scope_from_env(),
     )?;
+    // With rule sync off nothing waits for a review: say so, not a refusal.
+    if !wenlan_core::rulesync_personal::enabled() {
+        return Ok(Json(AiToolRuleReviews::default()));
+    }
     crate::rulesync_registry::require_personal_scope(&headers)?;
     tokio::task::spawn_blocking(|| waiting_reviews(&Setup::system()?))
         .await
@@ -110,8 +114,15 @@ pub(super) fn token(
         .delivered
         .iter()
         .filter_map(|(path, delivery)| matches!(delivery.kind, Kind::Rule { .. }).then_some(path))
-        .map(|path| Ok((path, root.read(path, false)?)))
-        .collect::<Result<Vec<_>>>()?;
+        // A file that can't be read counts by its error, so one unreadable
+        // file of another tool never hides every card.
+        .map(|path| {
+            (
+                path,
+                root.read(path, false).map_err(|error| error.to_string()),
+            )
+        })
+        .collect::<Vec<_>>();
     fingerprint(&(
         manifest,
         &card.id,
@@ -149,7 +160,7 @@ fn reason(item: &RulesReviewItem) -> String {
     if card.reason_code == Some(Code::RuleFileRemoved) {
         format!("{tool}'s rules file was removed outside Wenlan.")
     } else {
-        format!("{tool} changed a shared rule in its own file.")
+        format!("{tool}'s rules file was changed outside Wenlan.")
     }
 }
 
@@ -217,6 +228,20 @@ fn card_at(setup: &Setup, item: &RulesReviewItem) -> Result<Option<AiToolRuleRev
         return Ok(None);
     }
     let answers = item.answers.clone();
+    let tool_only_moves = answers.contains(&PullbackAction::ToolOnly)
+        && setup
+            .preview_review(&PullbackDecision {
+                id: item.id.clone(),
+                action: PullbackAction::ToolOnly,
+                file: None,
+            })
+            .inspect_err(|error| tracing::debug!(%error, "No Keep-only preview for the box"))
+            .is_ok_and(|preview| {
+                preview
+                    .plan_codes
+                    .iter()
+                    .any(|notice| notice.code == Code::ToolOnlyMovesLines)
+            });
     Ok(Some(AiToolRuleReview {
         id: item.id.clone(),
         token: String::new(),
@@ -226,6 +251,7 @@ fn card_at(setup: &Setup, item: &RulesReviewItem) -> Result<Option<AiToolRuleRev
         after,
         answers,
         leaves_shared: card.leaves_shared.contains(&card.files[0]),
+        tool_only_moves,
     }))
 }
 
@@ -234,7 +260,7 @@ fn snapshot(setup: &Setup, items: &[RulesReviewItem]) -> Result<Vec<AiToolRuleRe
     if items.is_empty() {
         return Ok(cards);
     }
-    let _lock = setup.lock()?;
+    let _lock = setup.lock_quick()?;
     let root = setup.home_files()?;
     let Some(manifest) = setup.load()? else {
         return Ok(cards);

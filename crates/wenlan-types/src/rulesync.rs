@@ -1033,9 +1033,13 @@ pub struct AiToolRuleReview {
     pub after: String,
     pub answers: Vec<PullbackAction>,
     pub leaves_shared: bool,
+    /// Keeping it in its tool only moves the tool's added lines below the
+    /// shared rules (the terminal says so too).
+    #[serde(default)]
+    pub tool_only_moves: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AiToolRuleReviews {
     pub count: usize,
     pub first_reason: Option<String>,
