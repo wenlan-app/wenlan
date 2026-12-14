@@ -2855,14 +2855,24 @@ fn written(raw: &str, group: &ScannedGroup) -> String {
 }
 
 /// The lines of `written` a Rules tile does not show (`shown`): a line
-/// starting with one `#`, a comment, a line that carries one.
-fn unshown<'a>(shown: &str, written: &'a str) -> Vec<&'a str> {
+/// starting with one `#`, a comment, a line that carries one. Each run of
+/// shown lines between them is one `None`, so a hidden line that moves past
+/// a rule reads as a change too.
+fn unshown<'a>(shown: &str, written: &'a str) -> Vec<Option<&'a str>> {
     let shown: BTreeSet<&str> = shown.lines().map(str::trim).collect();
-    written
+    let mut places: Vec<Option<&'a str>> = Vec::new();
+    for line in written
         .lines()
         .map(str::trim)
-        .filter(|line| !line.is_empty() && !shown.contains(line))
-        .collect()
+        .filter(|line| !line.is_empty())
+    {
+        if !shown.contains(line) {
+            places.push(Some(line));
+        } else if places.last() != Some(&None) {
+            places.push(None);
+        }
+    }
+    places
 }
 
 /// Each group of rules that changes from `before` to `after`, as the Rules
@@ -3615,6 +3625,18 @@ mod share_group_tests {
                 change("Pushing", "- Ask.", "## Pushing <!-- Acme -->\n- Ask."),
                 change("Notes", "", "<!-- none yet -->"),
             ]
+        );
+        // A hidden line that only moves past a rule shows too.
+        assert_eq!(
+            group_changes(
+                "## Pushing\n# Only on Fridays\n- Deploy.\n- Test.\n",
+                "## Pushing\n- Deploy.\n# Only on Fridays\n- Test.\n"
+            ),
+            [change(
+                "Pushing",
+                "# Only on Fridays\n- Deploy.\n- Test.",
+                "- Deploy.\n# Only on Fridays\n- Test."
+            )]
         );
     }
 

@@ -24,7 +24,9 @@ export function decideCommand(id: string, accept: boolean): string {
  *  written instead. */
 function tileText(text: string): string {
   const groups = originalRuleGroups(text);
-  return groups.length > 1 ? text : groups[0]?.body ?? "";
+  // A whole text with a comment shows as written: rendered Markdown drops comments.
+  if (groups.length > 1) return text.includes("<!--") ? "" : text;
+  return groups[0]?.body ?? "";
 }
 
 /** One changed group: its heading, then the rules now and after; a group
