@@ -14,5 +14,8 @@
  {"date": "2026-12-12", "catch": "Skills and Rules tiles cluttered again: lines that repeat the tile's own tag or explain how Wenlan works (asked for fewer words before)", "check": "web_tiles_once"},
  {"date": "2026-12-12", "catch": "\"N need you\" cards that didn't need you (asked 12-02: flow, tell after, Undo)", "check": "need_you"},
  {"date": "2026-12-12", "catch": "A refresh didn't reopen the same screen on Skills, Rules, a doc or a Space (raised twice)", "check": "web_refresh_same"},
- {"date": "2026-12-12", "catch": "A one-line rule proposal showed both whole documents on a lavender chat card", "check": null, "why": "The nightly web walk cannot render the chat host. Wenlan MCP tests check the signed line preview and the full original text."}
+ {"date": "2026-12-12", "catch": "A one-line rule proposal showed both whole documents on a lavender chat card", "check": null, "why": "The nightly web walk cannot render the chat host. Wenlan MCP tests check the signed line preview and the full original text."},
+ {"date": "2026-12-12", "catch": "Sidebar icons of different sizes, and Recent rows with a type word instead of their icon", "check": "web_sidebar_even"},
+ {"date": "2026-12-12", "catch": "Skills and Rules totals shown twice (in the title and on the All chip)", "check": "web_counts_once"},
+ {"date": "2026-12-12", "catch": "Skills said \"No skills yet\" while its skills were still loading", "check": "web_skills_loading"}
 ]

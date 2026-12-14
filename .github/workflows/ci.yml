@@ -392,6 +392,7 @@ jobs:
               - 'Cargo.lock'
               - 'clippy.toml'
               - 'rust-toolchain.toml'
+              - '.cargo/config.toml'
               - '.config/nextest.toml'
               - '.github/workflows/ci.yml'
               - '.github/workflows/main-canary.yml'
@@ -419,6 +420,10 @@ jobs:
               # plugin/skills; the Rust bundle embeds them for the app.
               - 'plugin-agents/**'
               - 'app/src/agent_skills_bundle.rs'
+              # Text-only edition for the Claude plugin directory, generated
+              # from the Agent Skills set.
+              - 'plugin-directory/**'
+              - 'app/icons/128x128.png'
               - '.agents/plugins/**'
               # The Claude marketplace is contract-checked too; without this
               # glob a PR touching only the storefront skips the guard.
@@ -433,6 +438,8 @@ jobs:
               - 'scripts/gen-codex-plugin.test.mjs'
               - 'scripts/gen-agent-skills.mjs'
               - 'scripts/gen-agent-skills.test.mjs'
+              - 'scripts/gen-directory-plugin.mjs'
+              - 'scripts/gen-directory-plugin.test.mjs'
             # Required Rust-side distribution contracts for plugin artifacts.
             # Validator implementation changes remain owned by the fast plugin
             # job above and are deliberately excluded from this compile lane.
@@ -704,6 +711,7 @@ jobs:
               - '.config/nextest.toml'
               - 'crates/**/build.rs'
               - 'rust-toolchain.toml'
+              - '.cargo/config.toml'
               - '.github/workflows/ci.yml'
               - '.github/workflows/release.yml'
             windows:
@@ -1302,8 +1310,10 @@ jobs:
           python3 scripts/ci-timed-command.test.py
           python3 scripts/verify-ort-source-pin.test.py
           python3 scripts/verify-ort-source-pin.py
-      - name: Verify local hook routing contracts
-        run: bash scripts/git-hooks.test.sh
+      - name: Verify local hook routing and low-disk build stop
+        run: |
+          bash scripts/git-hooks.test.sh
+          bash scripts/cargo-low-disk-linker.test.sh
       # Every job needs a line in .github/ci-time-budget.txt, so a check
       # cannot be added without a time limit (AGENTS.md, "CI time budget").
       - name: Verify CI time budget
@@ -3537,6 +3547,10 @@ jobs:
         run: |
           node scripts/gen-agent-skills.mjs --check
           node --test scripts/gen-agent-skills.test.mjs
+      - name: The Claude plugin directory edition is generated and text-only
+        run: |
+          node scripts/gen-directory-plugin.mjs --check
+          node --test scripts/gen-directory-plugin.test.mjs
       - name: Validate skill frontmatter
         run: |
           for f in plugin/skills/*/SKILL.md; do

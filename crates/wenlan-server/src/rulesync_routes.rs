@@ -157,6 +157,7 @@ pub(crate) fn register(router: TrackedRouter<SharedState>) -> TrackedRouter<Shar
         .route("/api/rules/personal/show", post(personal_rules::show))
         .route("/api/rules/personal/propose", post(personal_rules::propose))
         .route("/api/rules/web/suggest", post(web_suggestions::suggest))
+        .route("/api/rules/web/withdraw", post(web_suggestions::withdraw))
         .route(
             "/api/rules/personal/overview",
             get(personal_rules::overview),

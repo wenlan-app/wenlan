@@ -887,8 +887,9 @@ pub(super) fn text_key(name: &str, files: &BTreeMap<PathBuf, Vec<u8>>) -> Result
 /// skill is one the person already holds and every connected tool that has
 /// it gets it the same way, the skill is not from an author, only files it
 /// has change, nothing can run, nothing looks like a key or hides, the text
-/// was not undone before, and no other version waits beside it. A save with
-/// no recorded time (stored by 0.23.0) always asks.
+/// was not undone before, and no other version waits beside it, unless every
+/// version has a save time and this one is the newest (it wins, with Undo).
+/// A save with no recorded time (stored by 0.23.0) always asks.
 /// `None` when the save is the skill as it already is: the card goes away.
 pub(crate) fn flow_agent_save(
     setup: &Setup,
@@ -1087,13 +1088,17 @@ pub(super) fn save_hold(
         }
     }
     let note = state.saved.get(id);
-    if note.is_some_and(|note| !note.others.is_empty()) {
+    // Several AI tools saved different versions of a skill the person holds:
+    // the newest goes on and the older ones are dropped, as accepting the
+    // card does. A new skill, or versions without save times, still ask.
+    let newest = before.is_some() && state.saved_newest_with_times(id);
+    if note.is_some_and(|note| !note.others.is_empty()) && !newest {
         return Ok(Some(SkillHold::OtherVersion));
     }
     if note.is_some_and(|note| note.from_parked) {
         return Ok(Some(SkillHold::LeftOutOther));
     }
-    if !state.saved_alone_with_a_time(id) {
+    if !state.saved_alone_with_a_time(id) && !newest {
         return Ok(Some(SkillHold::NoSaveTime));
     }
     Ok(None)

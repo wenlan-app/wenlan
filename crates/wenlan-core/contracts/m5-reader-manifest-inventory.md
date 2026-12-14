@@ -963,6 +963,7 @@ load-bearing: the shape gate holds even when this one is bypassed.
 | `POST` | `/api/rules/personal/show` | main | no | not_applicable | `none` | — | local personal master text and line origins; no Page records |
 | `POST` | `/api/rules/personal/propose` | main | no | not_applicable | `none` | — | local personal master and submitted rule edit preview; no Page records |
 | `POST` | `/api/rules/web/suggest` | main | no | not_applicable | `none` | — | receipt for a web app's rule or skill suggestion card; no Page records |
+| `POST` | `/api/rules/web/withdraw` | main | no | not_applicable | `none` | — | names of a web app's own waiting skill suggestions taken back; no Page records |
 | `GET` | `/api/rules/personal/overview` | main | no | not_applicable | `none` | — | local shared rules and each tool's own lines, read-only; no Page records |
 | `GET` | `/api/rules/personal/skills` | main | no | not_applicable | `none` | — | held skill names, descriptions, scope and file lists, read-only; no Page records |
 | `POST` | `/api/rules/personal/skills/read` | main | no | not_applicable | `none` | — | one held skill's SKILL.md or text file, read-only; no Page records |
@@ -982,6 +983,7 @@ load-bearing: the shape gate holds even when this one is bypassed.
 | `GET` | `/api/skills/registry/ai-tool/waiting` | main | no | not_applicable | `none` | — | waiting AI-proposed personal skill files, tool names and delivery tokens for the local AI tool's question box; no Page records |
 | `POST` | `/api/skills/registry/ai-tool/answer` | main | no | not_applicable | `none` | — | receipt for a personal skill proposal the person accepted in the AI tool's question box |
 | `POST` | `/api/skills/registry/save` | main | no | not_applicable | `none` | — | saved skill or pending proposal from uploaded tool files |
+| `POST` | `/api/skills/registry/withdraw` | main | no | not_applicable | `none` | — | names of an AI tool's own waiting skill suggestions taken back; no Page records |
 | `GET` | `/api/remote-link/status` | main | no | not_applicable | `none` | — | RemoteLinkStatus: fixed lifecycle status and retry counters only; no profile or credential data |
 | `POST` | `/api/remote-link/reload` | main | no | not_applicable | `none` | — | RemoteLinkStatus: person-key-gated lifecycle command; fixed status only |
 | `POST` | `/api/remote-link/stop` | main | no | not_applicable | `none` | — | RemoteLinkStatus: person-key-gated lifecycle command; fixed status only |
@@ -1111,6 +1113,7 @@ must be demoted individually with a recorded reason. **Every MCP tool is
 | `offer_team_skill_change` | no | not_applicable | `none` | POST /api/team/skills/offer; an out-of-date offer carries the team's received skill files now, not page text |
 | `propose_personal_rules` | yes | automatic | `none` | GET /api/rules/personal/merge-pages uses the eligible page reader |
 | `save_skill` | no | not_applicable | `none` | proposal receipt and preview of the submitted skill files; no Page prose |
+| `withdraw_skill` | no | not_applicable | `none` | names of the AI tool's own waiting skill suggestions taken back; no Page prose |
 | `report_space_rule_use` | no | not_applicable | `none` | structured rule id and fixed changed_plan outcome only; no Page prose |
 | `list_skills` | no | not_applicable | `none` | held SKILL.md folders: names, scope, source and safety verdict; no Page prose |
 | `search_skills` | no | not_applicable | `none` | skills.sh results and safety verdicts; no library text |

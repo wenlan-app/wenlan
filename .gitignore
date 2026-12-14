@@ -125,3 +125,6 @@ shots/
 
 # Local Wrangler state
 .wrangler/
+
+# Cargo settings for one computer, read by .cargo/config.toml
+/.cargo/local.toml

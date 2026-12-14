@@ -29,8 +29,9 @@ pub(crate) use saved_skills::{
     pending_skill_reviews, prepare_skill_review, propose_web_skill, register,
     released_skill_folders, remove_saved_source, removed_by_hand_folders,
     retained_new_skill_folders, saved_skill_deliveries, settle_new_tool_skill, share_tool_skills,
-    skill_proposal_ids, take_back_kept_copies, ApprovedSkills, ManagedSkill, NewToolSkill,
-    SavedSkillDeliveries, SkillHome, SkillModes, SkillStore, WebSkillBase, WebSkillCheck,
+    skill_proposal_ids, take_back_kept_copies, withdraw_ai_skills, ApprovedSkills, ManagedSkill,
+    NewToolSkill, SavedSkillDeliveries, SkillHome, SkillModes, SkillStore, WebSkillBase,
+    WebSkillCheck,
 };
 pub(crate) use saved_skills::{
     is_sent_edit, may_send_edit, send_tool_edits, sent_edit_lines, undo_sent_edit,
