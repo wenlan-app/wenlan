@@ -1,0 +1,22 @@
+{
+  "name": "wenlan",
+  "displayName": "Wenlan",
+  "description": "Docs, skills and rules your AI tools keep current and work from. Each page links to its sources. Open source, and works with your existing Obsidian vault. Needs the free Wenlan app on this computer.",
+  "author": {
+    "name": "Qi-Xuan Lu",
+    "url": "https://github.com/7xuanlu"
+  },
+  "homepage": "https://github.com/wenlan-app/wenlan",
+  "repository": "https://github.com/wenlan-app/wenlan",
+  "license": "Apache-2.0",
+  "keywords": [
+    "claude-code",
+    "wiki",
+    "knowledge-base",
+    "notes",
+    "memory",
+    "recall",
+    "mcp",
+    "local-first"
+  ]
+}
