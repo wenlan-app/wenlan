@@ -307,19 +307,17 @@ async fn follow_with_facts(
         .collect();
     let mut retry = HashSet::new();
     let mut retried = Vec::new();
-    // The last pass decided nothing and left notes undecided: its model
-    // calls failed (an expired sign-in, for one). Old holds wait for a pass
-    // that follows a working one, so they are not lifted and put back hourly.
-    let last = &record.counts;
-    let model_was_down = last.undecided > 0
-        && last.added + last.already + last.conflicts + last.not_knowledge + last.updated == 0;
+    // Asked once, before the first old hold is lifted: whether the model
+    // answers at all. When it does not (an expired sign-in, for one) old
+    // holds stay as they are and wait for a pass in which it does.
+    let mut model_up: Option<bool> = None;
     let result = async {
     let mut released = 0;
     for row in &ledger {
         let Decided::Conflict { held, rule } = &row.decided else {
             continue;
         };
-        if *rule >= wenlan_core::db::ai_memory_import::HOLD_RULE || model_was_down {
+        if *rule >= wenlan_core::db::ai_memory_import::HOLD_RULE {
             continue;
         }
         // A tool the person stopped following keeps its rows for later.
@@ -327,7 +325,23 @@ async fn follow_with_facts(
             continue;
         }
         // With no model nothing could judge the note again: keep the hold as it is.
-        if !found.contains(&row.key) || model.is_none() {
+        let Some(model) = model.filter(|_| found.contains(&row.key)) else {
+            continue;
+        };
+        if model_up.is_none() {
+            let probe = seen
+                .found
+                .iter()
+                .find(|m| gates::memory_key(m) == row.key)
+                .map(|m| m.text.as_str())
+                .unwrap_or_default();
+            model_up = Some(
+                ask(model, gates::keep_prompt(&[probe]), "ai_memory_keep")
+                    .await
+                    .is_some(),
+            );
+        }
+        if model_up == Some(false) {
             continue;
         }
         let mut original_reason = None;
