@@ -156,6 +156,16 @@ fn adopted_wenlan_copy(skill: &AdoptedSkill) -> Option<&'static str> {
     })
 }
 
+fn has_credential_like_file(files: &SkillFiles) -> bool {
+    let marker = files
+        .get(Path::new(".wenlan-managed"))
+        .map(|bytes| bytes.as_slice());
+    files.iter().any(|(path, bytes)| {
+        contains_credential_bytes(bytes)
+            && !wenlan_core::rulesync_adopt::shipped_bundle_resolver(path, bytes, marker)
+    })
+}
+
 /// An old Wenlan copy of a built-in folds into the built-in's name; any
 /// other skill keeps its own name.
 pub(super) fn listed_adopted_name(skill: &AdoptedSkill) -> String {
@@ -388,11 +398,7 @@ fn held_and_key_like(
     let mut adopted_keys: BTreeSet<String> = BTreeSet::new();
     for skill in personal {
         let name = listed_name(skill);
-        if skill
-            .files
-            .values()
-            .any(|bytes| contains_credential_bytes(bytes))
-        {
+        if has_credential_like_file(&skill.files) {
             adopted_keys.insert(name.clone());
         }
         by_name.entry(name).or_default().push(skill);
@@ -463,7 +469,7 @@ fn held_and_key_like(
         key_like.insert(name);
     }
     for (name, _, _, files, _) in &candidates {
-        if files.values().any(|bytes| contains_credential_bytes(bytes)) {
+        if has_credential_like_file(files) {
             blocked.insert(name.clone());
             key_like.insert(name.clone());
         }

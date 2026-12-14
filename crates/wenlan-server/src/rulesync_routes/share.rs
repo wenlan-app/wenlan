@@ -60,9 +60,9 @@ const WENLAN_PLUGIN_DESCRIPTIONS: &[&str] = &[
 /// or without `wenlan-`) must be a plugin skill's, and then
 /// - its front matter lets it call the plugin's own MCP tools; or
 /// - its front matter names it so and its description speaks of Wenlan (or,
-///   for an earlier release's name, of Origin), or is one an earlier release
-///   wrote word for word. An earlier release's name also needs every tool it
-///   allows to be `Bash` or the plugin's own.
+///   for an earlier release's name, it matches known shipped content). An
+///   earlier release's name needs either a positive plugin-specific tool or
+///   known shipped content; an empty or Bash-only tool list is not evidence.
 ///
 /// A person's own `recall` or `review` that says nothing of Wenlan in its
 /// description is theirs, and so is a skill of another name that calls
@@ -98,24 +98,18 @@ fn is_wenlan_plugin_copy(skill: &wenlan_core::rulesync_adopt::AdoptedSkill) -> b
     if tools.iter().any(|tool| plugin_tool(tool)) {
         return true;
     }
-    if historical && !tools.iter().all(|tool| tool == "Bash" || plugin_tool(tool)) {
-        return false;
-    }
     let named =
         front_matter_field(text, "name").is_some_and(|value| value == name || value == skill.name);
     let description = front_matter_field(text, "description")
         .map(|text| text.split_whitespace().collect::<Vec<_>>().join(" "))
         .unwrap_or_default();
-    let speaks_of = |word: &str| {
-        description
-            .split(|c: char| !c.is_ascii_alphanumeric())
-            .any(|part| part == word)
-    };
-    let wenlan = description.to_ascii_lowercase().contains("wenlan")
-        || (historical && speaks_of("Origin"))
-        || WENLAN_PLUGIN_DESCRIPTIONS
-            .iter()
-            .any(|known| description.starts_with(known));
+    let known_description = WENLAN_PLUGIN_DESCRIPTIONS
+        .iter()
+        .any(|known| description.starts_with(known));
+    if historical {
+        return named && known_description;
+    }
+    let wenlan = description.to_ascii_lowercase().contains("wenlan") || known_description;
     named && wenlan
 }
 

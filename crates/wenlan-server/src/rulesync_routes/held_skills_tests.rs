@@ -125,6 +125,67 @@ fn old_wenlan_brief_folds_but_own_brief_stays_personal() {
 }
 
 #[test]
+fn old_marked_bundle_resolver_is_listed_as_a_builtin_skill() {
+    let mut old = adopted(
+        "wenlan",
+        false,
+        &["claudecode"],
+        &skill_md("wenlan", "Wenlan memory skill"),
+    );
+    old.files.insert(
+        PathBuf::from(".wenlan-managed"),
+        b"0123456789abcdef".to_vec(),
+    );
+    old.files.insert(
+        PathBuf::from("scripts/resolve-space.sh"),
+        include_bytes!("../../../wenlan-core/src/old_resolve_space_fixture.sh").to_vec(),
+    );
+    assert!(crate::rulesync_routes::share::is_old_wenlan_copy(&old));
+
+    let held = held_skills(
+        &[old],
+        Vec::new(),
+        HeldRegistrySkills::default(),
+        &BTreeMap::new(),
+    );
+
+    assert_eq!(names(&held), [("wenlan", HeldSkillStore::Builtin)]);
+}
+
+#[test]
+fn a_personal_review_that_mentions_wenlan_stays_personal() {
+    let own = adopted(
+        "review",
+        false,
+        &["codexcli"],
+        &skill_md("review", "Review Wenlan PRs"),
+    );
+    assert!(!crate::rulesync_routes::share::is_old_wenlan_copy(&own));
+    let held = held_skills(
+        &[own],
+        Vec::new(),
+        HeldRegistrySkills::default(),
+        &BTreeMap::new(),
+    );
+
+    assert_eq!(names(&held), [("review", HeldSkillStore::Personal)]);
+    assert!(!held[0].summary.withheld);
+    assert_eq!(held[0].summary.reason, None);
+}
+
+#[test]
+fn shipped_review_with_a_plugin_tool_is_still_a_plugin_copy() {
+    let old = adopted(
+        "review",
+        false,
+        &["claudecode"],
+        "---\nname: review\ndescription: Power-user audit of Wenlan's pending surfaces.\nallowed-tools: [\"mcp__plugin_wenlan_wenlan__list_pending\"]\n---\n",
+    );
+
+    assert!(crate::rulesync_routes::share::is_old_wenlan_copy(&old));
+}
+
+#[test]
 fn personal_brief_delivery_excludes_old_wenlan_copy() {
     let home = tempfile::tempdir().unwrap();
     for (tool, description) in [(".claude", "Mine"), (".codex", "Wenlan Brief")] {
