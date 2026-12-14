@@ -317,7 +317,8 @@ async fn follow_with_facts(
         if gates::key_tool(&row.key).is_some_and(|tool| stopped.contains(&tool)) {
             continue;
         }
-        if !found.contains(&row.key) {
+        // With no model nothing could judge the note again: keep the hold as it is.
+        if !found.contains(&row.key) || model.is_none() {
             continue;
         }
         let mut original_reason = None;
@@ -344,7 +345,8 @@ async fn follow_with_facts(
                         false
                     }
                 }
-                Some(_) => false,
+                // Another note holds the same point: leave both rows as they are.
+                Some(_) => continue,
         };
         if eligible {
             if let Err(error) = db.drop_ai_memory_decided(&row.key).await {

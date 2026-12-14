@@ -686,11 +686,9 @@ pub async fn decide_memories(
                     .map_or(memory.content.as_str(), |(text, _)| text)
             )
         )?;
-        if let Some((_, omitted)) = had.as_ref().filter(|_| person) {
-            writeln!(
-                output,
-                "  … {omitted} more characters. Press a to show all."
-            )?;
+        if let Some((_, omitted)) = had.as_ref() {
+            let hint = if person { " Press a to show all." } else { "" };
+            writeln!(output, "  … {omitted} more characters.{hint}")?;
         }
         if let Some(note) = note {
             let preview = wenlan_types::memory::shortened(note);
@@ -702,11 +700,9 @@ pub async fn decide_memories(
                     preview.as_ref().map_or(note, |(text, _)| text)
                 )
             )?;
-            if let Some((_, omitted)) = preview.filter(|_| person) {
-                writeln!(
-                    output,
-                    "  … {omitted} more characters. Press a to show all."
-                )?;
+            if let Some((_, omitted)) = preview {
+                let hint = if person { " Press a to show all." } else { "" };
+                writeln!(output, "  … {omitted} more characters.{hint}")?;
             }
         } else {
             let tool = wenlan_core::skill_registry::printable(tool);
