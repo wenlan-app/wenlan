@@ -247,7 +247,17 @@ fn add_observed_wenlan_skills(
         if !observed {
             continue;
         }
-        let files = BTreeMap::from([(PathBuf::from("SKILL.md"), text.as_bytes().to_vec())]);
+        let mut files = BTreeMap::from([(PathBuf::from("SKILL.md"), text.as_bytes().to_vec())]);
+        if *name == "wenlan" {
+            files.insert(
+                PathBuf::from("references/status.md"),
+                include_bytes!("../../../../plugin/skills/wenlan/references/status.md").to_vec(),
+            );
+            files.insert(
+                PathBuf::from("references/team.md"),
+                include_bytes!("../../../../plugin/skills/wenlan/references/team.md").to_vec(),
+            );
+        }
         if let Some(skill) = one_skill(
             listed_name,
             HeldSkillStore::Builtin,

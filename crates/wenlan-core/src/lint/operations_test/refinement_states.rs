@@ -272,3 +272,41 @@ async fn unexecutable_consolidate_duplicate_pending_is_a_finding() {
     assert_eq!(metric(result, LintMetricCode::OperationPending), 1);
     assert_eq!(metric(result, LintMetricCode::OperationInvalidStates), 1);
 }
+
+#[tokio::test]
+async fn expired_contradictions_require_a_valid_resolution_and_pair() {
+    let (db, _tmp) = test_db().await;
+    let conn = db.test_primary_session().await;
+    let action = "detect_contradiction";
+    let pair = r#"["left","right"]"#;
+    let good_time = "2023-11-14 22:13:20";
+    for (id, action, ids, resolved) in [
+        ("good", action, pair, Some(good_time)),
+        ("other-action", "page_merge", pair, Some(good_time)),
+        ("missing", action, pair, None),
+        ("invalid", action, pair, Some("invalid")),
+        ("future", action, pair, Some("2099-01-01 00:00:00")),
+        ("before", action, pair, Some("2020-01-01 00:00:00")),
+        ("bad-pair", action, r#"["left"]"#, Some(good_time)),
+    ] {
+        conn.execute(
+            "INSERT INTO refinement_queue (id,action,source_ids,status,created_at,resolved_at) VALUES (?1,?2,?3,'expired',?4,?5)",
+            libsql::params![id, action, ids, good_time, resolved],
+        ).await.unwrap();
+    }
+    conn.execute(
+        "INSERT INTO refinement_queue (id,action,source_ids,status,created_at,resolved_at) VALUES ('bad-type',?1,?2,'expired',?3,x'0102'), ('pending',?1,?2,'pending',?3,x'0102')",
+        libsql::params![action, pair, good_time],
+    ).await.unwrap();
+    drop(conn);
+    let report = run_at(&db, &[], 1_700_000_000).await;
+    let result = check(&report, REFINEMENTS);
+    assert_eq!(
+        (
+            metric(result, LintMetricCode::OperationInvalidStates),
+            metric(result, LintMetricCode::OperationTerminal)
+        ),
+        (7, 7)
+    );
+    assert_eq!(metric(result, LintMetricCode::ObservedRecords), 9);
+}

@@ -81,6 +81,10 @@ pub const NEEDS_YOU_NO_SOURCES: &str = "no_sources_left";
 /// uses. A bigger note is rebuilt with "Update from sources" in the app.
 pub const STEEP_SOURCE_CAP: usize = crate::synthesis::distill::AUTOMATIC_PAGE_REFRESH_SOURCE_CAP;
 
+fn source_limit_note() -> String {
+    format!("This page has more than {STEEP_SOURCE_CAP} source links. Its owner can choose Update from sources in Wenlan.")
+}
+
 /// Who holds a note.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SteepHolder {
@@ -97,6 +101,15 @@ impl SteepHolder {
     }
 }
 
+/// Only the first `numbered` sources were offered to the writer for citations.
+/// The rest preserve existing links. A staged card carries the same guard as
+/// a direct write, never the excerpts or their verification status.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct SteepSources {
+    pub numbered: usize,
+    pub attached: Vec<(String, String)>,
+}
+
 /// What an on-demand claim saw, so its commit can prove nothing moved.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Snapshot {
@@ -105,6 +118,8 @@ struct Snapshot {
     stale_reason: String,
     /// `(memory id, text)` in citation order: `[n]` is `sources[n - 1]`.
     sources: Vec<(String, String)>,
+    /// Active typed links at a rewrite claim, including those without excerpts.
+    attached_links: Vec<(String, String)>,
     /// The Space the claimer was locked to. The commit lands only while the
     /// page is still in it: moving a page to another Space bumps none of the
     /// fields above.
@@ -384,6 +399,16 @@ async fn current_source_ids(
     Ok(joined.into_iter().map(|s| s.memory_source_id).collect())
 }
 
+/// Active typed links, never the legacy JSON or retired edges.
+pub(crate) fn typed_links(evidence: Vec<wenlan_types::PageEvidence>) -> Vec<(String, String)> {
+    let mut seen = std::collections::HashSet::new();
+    evidence
+        .into_iter()
+        .filter_map(|e| e.locator.map(|id| (id, e.source_kind)))
+        .filter(|link| seen.insert(link.clone()))
+        .collect()
+}
+
 /// `(memory id, text)` for each source that still exists, in `ids` order,
 /// with text capped the way the automatic run caps it.
 async fn surviving_sources(
@@ -551,9 +576,10 @@ pub async fn list_work(
             .len()
             .try_into()
             .unwrap_or(u32::MAX);
-        // A note written from code alone has no sources to lose, and one
-        // that relies on other pages can be rebuilt from them.
-        let needs_you = !code_work && !has_basis && source_count == 0;
+        // Rewrites check the linked IDs before discarding unavailable text.
+        // Judging code does not require a rewrite.
+        let over_cap = reason != STEEP_REASON_CODE_CHECK && ids.len() > STEEP_SOURCE_CAP;
+        let needs_you = over_cap || (!code_work && !has_basis && source_count == 0);
         let human_owned = if reason == STEEP_REASON_BASIS_CHANGED {
             page.review_required
         } else {
@@ -566,7 +592,10 @@ pub async fn list_work(
             stale_reason: reason.clone(),
             human_owned,
             needs_you,
-            blocked_reason: page.refresh_blocked_reason.clone(),
+            blocked_reason: page
+                .refresh_blocked_reason
+                .clone()
+                .or_else(|| over_cap.then(source_limit_note)),
             leased_by: db
                 .steep_leases()
                 .holder_of(&page.id)
@@ -629,13 +658,7 @@ async fn rewrite_sources(
     let allow_none = allow_none || db.page_has_basis(&page.id).await?;
     let ids = current_source_ids(db, page).await?;
     if ids.len() > STEEP_SOURCE_CAP {
-        return Ok(Err(needs_you(
-            page,
-            format!(
-                "This page has more than {STEEP_SOURCE_CAP} sources, too many for one rewrite. \
-                 Open it in Wenlan and use Update from sources."
-            ),
-        )));
+        return Ok(Err(needs_you(page, source_limit_note())));
     }
     if *scope != ReadScope::Global {
         let visible = db.get_memories_by_source_ids_scoped(&ids, scope).await?;
@@ -658,8 +681,7 @@ async fn rewrite_sources(
             .await?;
         return Ok(Err(needs_you(
             page,
-            "Every source of this page was removed, so there is nothing to rebuild it from. \
-             The user decides: keep it as their own writing, rewrite it, or archive it."
+            "No sources are currently available to rebuild this page. The owner can keep, rewrite or archive it."
                 .into(),
         )));
     }
@@ -754,6 +776,7 @@ async fn claim_as(
         version: page.version,
         stale_reason: stale_reason.clone(),
         sources: sources.clone(),
+        attached_links: typed_links(db.get_page_evidence(page_id).await?),
         scope: scope.clone(),
         page_stale_reason: page.stale_reason.clone(),
         code: Vec::new(),
@@ -1082,6 +1105,7 @@ async fn claim_code(
                 version: page.version,
                 stale_reason: STEEP_REASON_CODE_CHANGED.to_string(),
                 sources: sources.clone(),
+                attached_links: typed_links(db.get_page_evidence(&page.id).await?),
                 scope: scope.clone(),
                 page_stale_reason: page.stale_reason.clone(),
                 code: snaps,
@@ -1195,6 +1219,7 @@ async fn claim_code(
             version: page.version,
             stale_reason: STEEP_REASON_CODE_CHECK.to_string(),
             sources: Vec::new(),
+            attached_links: Vec::new(),
             scope: scope.clone(),
             page_stale_reason: page.stale_reason.clone(),
             code: snaps,
@@ -1487,7 +1512,26 @@ pub async fn commit(
         return Err(SteepError::NotFound);
     }
     let ids: Vec<String> = snapshot.sources.iter().map(|(id, _)| id.clone()).collect();
-    if surviving_sources(db, &ids).await? != snapshot.sources {
+    let current_ids;
+    let check_ids = if action == STEEP_ACTION_REWRITE {
+        let active = typed_links(db.get_page_evidence(&page_id).await?);
+        if active != snapshot.attached_links {
+            release();
+            return Err(SteepError::Changed(CHANGED.into()));
+        }
+        if active.is_empty() {
+            &page
+                .as_ref()
+                .expect("page was checked above")
+                .source_memory_ids
+        } else {
+            current_ids = active.into_iter().map(|(id, _)| id).collect::<Vec<_>>();
+            &current_ids
+        }
+    } else {
+        &ids
+    };
+    if surviving_sources(db, check_ids).await? != snapshot.sources {
         release();
         return Err(SteepError::Changed(CHANGED.into()));
     }
@@ -1630,7 +1674,23 @@ pub async fn commit(
     // The daemon, not the caller, turns `[n]` into evidence: it numbers the
     // sources, strips markers that point nowhere, and checks each cited
     // sentence against the source text. Same gate as the automatic run.
-    let kinds = db.resolve_source_kinds(&ids).await.unwrap_or_default();
+    let mut retained_ids = ids;
+    for (id, _) in &snapshot.attached_links {
+        if !retained_ids.contains(id) {
+            retained_ids.push(id.clone());
+        }
+    }
+    let kinds = db.resolve_source_kinds(&retained_ids).await?;
+    if snapshot
+        .attached_links
+        .iter()
+        .any(|(id, kind)| kinds.get(id) != Some(kind))
+    {
+        release();
+        return Err(SteepError::Invalid(
+            "A linked source changed type. Check the page's sources before refreshing.".into(),
+        ));
+    }
     let numbered: Vec<crate::citations::NumberedSource> = snapshot
         .sources
         .iter()
@@ -1663,7 +1723,7 @@ pub async fn commit(
     // source. A rewrite from sources must cite.
     // A sentence taken from a page the note relies on carries no [n] either.
     let too_few = if code_rows.is_empty() && snapshot.bases.is_empty() {
-        stats.verified == 0 || stats.unverified > stats.verified
+        stats.insufficient_support()
     } else {
         stats.unverified > stats.verified
     };
@@ -1684,7 +1744,7 @@ pub async fn commit(
         &page_id,
         UpdatePageRequest {
             content: body,
-            source_memory_ids: ids,
+            source_memory_ids: retained_ids,
             expected_version: Some(snapshot.version),
             caller_id: Some(STEEP_RECEIPT_CALLER.to_string()),
             operation_id: Some(token.to_string()),
@@ -1718,6 +1778,10 @@ pub async fn commit(
         } else {
             Vec::new()
         },
+        Some(SteepSources {
+            numbered: numbered.len(),
+            attached: snapshot.attached_links.clone(),
+        }),
     )
     .await;
     release();

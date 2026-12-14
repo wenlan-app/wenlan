@@ -1996,6 +1996,41 @@ async fn seed_page(db: &MemoryDB, source_id: &str, content: &str) -> String {
 }
 
 #[tokio::test]
+async fn checked_attach_refuses_a_target_that_changed_space() {
+    let (db, _dir) = test_db().await;
+    seed_memory(&db, "existing", "First source").await;
+    seed_memory(&db, "extra", "Another source").await;
+    let page_id = seed_page(&db, "existing", "First source").await;
+    let ids = ["extra".to_string()];
+    let source = db
+        .citation_sources(&ids, &crate::read_scope::ReadScope::Uncategorized)
+        .await
+        .unwrap()
+        .pop()
+        .unwrap()
+        .unwrap();
+    db.set_page_workspace(&page_id, Some("other"))
+        .await
+        .unwrap();
+
+    let result = page_write_with_citation_snapshot(
+        &db,
+        PageWrite::Attach {
+            page_id: &page_id,
+            source_memory_ids: &ids,
+            link_reason: "topic_overlap",
+            agent: "test",
+        },
+        &[source.snapshot],
+    )
+    .await;
+    assert!(matches!(result, Err(WenlanError::NotFound(_))));
+    let page = db.get_page(&page_id).await.unwrap().unwrap();
+    assert_eq!(page.source_memory_ids, vec!["existing"]);
+    assert!(page.stale_reason.is_none());
+}
+
+#[tokio::test]
 async fn page_write_attach_marks_page_source_updated() {
     let (db, _dir) = test_db().await;
     seed_memory(&db, "mem_attach_a", "first explicit source").await;

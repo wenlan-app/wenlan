@@ -355,6 +355,7 @@ async fn a_member_save_guarded_to_a_space_the_page_left_writes_nothing() {
                 preserve_source_links: false,
                 research_write: None,
                 citation_snapshots: Vec::new(),
+                steep_sources: None,
                 minor: false,
                 actor: "human".to_string(),
                 marks: Vec::new(),

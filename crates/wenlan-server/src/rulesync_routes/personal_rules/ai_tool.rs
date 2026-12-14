@@ -94,6 +94,9 @@ pub(crate) type Peer = Option<Extension<ConnectInfo<SocketAddr>>>;
 /// `?with_also=true` is sent by a `wenlan-mcp` that shows a plan's "Also
 /// does" lines. An older one would ask without them, so a plan with steps
 /// is not listed to it.
+///
+/// Older clients silently skip a layer they cannot render. Only send a
+/// paragraph edit across a kept blank to a client that can show it.
 #[derive(Debug, Default, serde::Deserialize)]
 pub(crate) struct WaitingQuery {
     #[serde(default)]
@@ -102,6 +105,8 @@ pub(crate) struct WaitingQuery {
     pub(super) with_changes: bool,
     #[serde(default)]
     pub(super) with_also: bool,
+    #[serde(default)]
+    pub(super) with_kept_blanks: bool,
 }
 
 pub(crate) async fn waiting(
@@ -238,10 +243,7 @@ fn relayable(held: &HeldPlan) -> Option<(AiToolPlanKind, usize)> {
     let mut text = 0;
     for change in &plan.changes {
         let lines = change.shown_lines()?;
-        if !lines
-            .iter()
-            .any(|line| !matches!(line, ShownRuleLine::Under(_)))
-        {
+        if !lines.iter().any(ShownRuleLine::is_change) {
             return None;
         }
         text += SHOWN_LAYER_WORDS
@@ -286,6 +288,13 @@ pub(super) fn for_caller(
         .filter(|plan| !plan.tools.is_empty() || plan.skipped_tools.is_empty())
         .filter(|plan| query.with_changes || plan.kind == AiToolPlanKind::SyncOffer)
         .filter(|plan| query.with_also || plan.also_does.is_empty())
+        .filter(|plan| {
+            query.with_kept_blanks
+                || plan.changes.iter().all(|change| {
+                    wenlan_types::personal_rules::shown_text_lines(&change.before, &change.after)
+                        .is_some()
+                })
+        })
         .map(|mut plan| {
             if !query.with_skipped {
                 plan.skipped_tools.clear();

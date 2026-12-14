@@ -734,6 +734,7 @@ mod tests {
             content: content.to_string(),
             last_modified: chrono::Utc::now().timestamp(),
             memory_type: Some("fact".to_string()),
+            space: Some("work".to_string()),
             source_agent: Some("test".to_string()),
             confirmed: Some(true),
             ..Default::default()

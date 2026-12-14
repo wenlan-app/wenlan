@@ -541,6 +541,37 @@ pub(super) async fn normalize_on(
     )?))
 }
 
+/// Checking a generated sentence against a draft excerpt cannot certify
+/// a citation the destination marks historical. Keep previously stamped
+/// references and historical evidence carried over from unchanged sentences.
+pub(super) fn guard_generated_citations(
+    proposed: Option<&str>,
+    normalized: Option<&str>,
+) -> Result<(), WenlanError> {
+    let Some(proposed) = proposed else {
+        return Ok(());
+    };
+    let saved: Vec<PageCitation> = serde_json::from_str(normalized.ok_or_else(|| {
+        WenlanError::Validation(
+            "source_read_refused: citation map is missing. Nothing was saved.".into(),
+        )
+    })?)?;
+    if saved.iter().any(|cite| cite.historical) {
+        // Normalization preserves occurrence order; it can only downgrade.
+        let draft: Vec<PageCitation> = serde_json::from_str(proposed)?;
+        if draft.len() != saved.len()
+            || draft.iter().zip(&saved).any(|(before, after)| {
+                !before.historical && before.cited_version.is_none() && after.historical
+            })
+        {
+            return Err(WenlanError::Validation(
+                "source_read_refused: the draft cites a source unavailable in the page's Space. Nothing was saved. Cite only sources the page can read.".into(),
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// The latest machine citation-count line must describe the normalized map.
 /// Earlier history and human text are retained verbatim.
 pub(super) fn normalize_summary(changelog: &str, normalized: Option<&str>) -> Option<String> {

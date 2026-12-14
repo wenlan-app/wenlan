@@ -1965,8 +1965,22 @@ async fn an_ai_sentence_with_citations_is_replaced_and_the_others_keep_theirs() 
     )
     .await;
     let page = db.get_page(&note).await.unwrap().unwrap();
+    db.upsert_documents(vec![wenlan_core::sources::RawDocument {
+        source: "memory".into(),
+        source_id: "second".into(),
+        title: "Team review".into(),
+        content: "The team reviews on Monday.".into(),
+        last_modified: chrono::Utc::now().timestamp(),
+        memory_type: Some("fact".into()),
+        source_agent: Some("test".into()),
+        space: Some("team".into()),
+        confirmed: Some(true),
+        ..Default::default()
+    }])
+    .await
+    .unwrap();
     let records = serde_json::json!([
-        {"occurrence": 1, "marker": 1, "source_kind": "memory", "locator": "first", "score": 0.9, "status": "verified"},
+        {"occurrence": 1, "marker": 1, "source_kind": "memory", "locator": page.source_memory_ids[0], "score": 0.9, "status": "verified"},
         {"occurrence": 2, "marker": 2, "source_kind": "memory", "locator": "second", "score": 0.9, "status": "verified"}
     ]);
     let cited = wenlan_core::post_write::update_page(
@@ -1974,7 +1988,7 @@ async fn an_ai_sentence_with_citations_is_replaced_and_the_others_keep_theirs() 
         &note,
         wenlan_types::requests::UpdatePageRequest {
             content: "The release ships on Tuesday.[1] The team reviews on Monday.[2]".into(),
-            source_memory_ids: page.source_memory_ids.clone(),
+            source_memory_ids: vec![page.source_memory_ids[0].clone(), "second".into()],
             expected_version: None,
             caller_id: None,
             operation_id: None,
@@ -1998,6 +2012,7 @@ async fn an_ai_sentence_with_citations_is_replaced_and_the_others_keep_theirs() 
     );
     assert_eq!(after.citations.len(), 1, "{:?}", after.citations);
     assert_eq!(after.citations[0].locator, "second");
+    assert!(!after.citations[0].historical);
     assert_eq!(after.citations[0].occurrence, 1);
 }
 

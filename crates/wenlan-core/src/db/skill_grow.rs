@@ -6,7 +6,7 @@ use crate::error::WenlanError;
 use crate::read_scope::ReadScope;
 use wenlan_types::{SkillBorrowRecord, SkillLine, SkillReportKind, SkillSuggestion};
 
-const LEDGER: &str = "skills";
+pub(crate) const LEDGER: &str = "skills";
 const SPACE_PREFIX: &str = "space:";
 const SUGGESTION_PREFIX: &str = "suggestion:";
 const FILE_PREFIX: &str = "file:";

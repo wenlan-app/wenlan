@@ -1605,6 +1605,23 @@ fn ux_skill_42_plugin_only_wenlan_skills_are_listed_and_counted_once_when_enable
         .unwrap()
         .text
         .contains("Read the current Space-owned project Brief"));
+    let entry = read_one(&held, "wenlan", None).unwrap();
+    for (file, text) in [
+        (
+            "references/status.md",
+            include_str!("../../../../plugin/skills/wenlan/references/status.md"),
+        ),
+        (
+            "references/team.md",
+            include_str!("../../../../plugin/skills/wenlan/references/team.md"),
+        ),
+    ] {
+        assert!(entry.text.contains(&format!("]({file})")));
+        let reference = read_one(&held, "wenlan", Some(file)).unwrap();
+        assert_eq!(reference.text, text);
+        assert_eq!(reference.version, entry.version);
+        assert!(read_one(&held, "brief", Some(file)).is_err());
+    }
     let list = skills_list(held.clone(), tools, Vec::new(), &BTreeMap::new());
     for summary in &list.skills {
         let read = read_one(&held, &summary.name, None).unwrap();

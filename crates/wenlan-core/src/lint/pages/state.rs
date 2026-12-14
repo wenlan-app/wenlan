@@ -64,6 +64,8 @@ pub(crate) struct RawState {
     pub(crate) issue: Option<RawStateIssue>,
     pub(crate) edges: Vec<StateEdge>,
     pub(crate) raw_digest: Option<[u8; 32]>,
+    pub(crate) archived_from: std::collections::BTreeMap<String, String>,
+    pub(crate) archived_versions: std::collections::BTreeMap<String, i64>,
 }
 
 #[derive(Debug)]
@@ -167,7 +169,30 @@ pub(super) fn parse_raw_state(raw: Option<&[u8]>) -> RawState {
             raw_digest,
         ),
         Some(serde_json::Value::Object(edges)) => {
-            raw_state(kind, None, parse_edges(edges), raw_digest)
+            let mut state = raw_state(kind, None, parse_edges(edges), raw_digest);
+            if kind == RawStateKind::ExplicitV2 {
+                state.archived_from = root
+                    .get("archived_from")
+                    .and_then(|value| serde_json::from_value(value.clone()).ok())
+                    .unwrap_or_default();
+                state.archived_versions = root
+                    .get("archived_versions")
+                    .and_then(|value| serde_json::from_value(value.clone()).ok())
+                    .unwrap_or_default();
+                // A member archive has its own destination, never archive/<name>.
+                for key in [
+                    "member_archived_files",
+                    "pending_adoptions",
+                    "pending_archives",
+                ] {
+                    if let Some(records) = root.get(key) {
+                        state.archived_from.retain(|id, _| {
+                            records.as_object().is_some_and(|m| !m.contains_key(id))
+                        });
+                    }
+                }
+            }
+            state
         }
         Some(_) => raw_state(
             RawStateKind::Malformed,
@@ -207,6 +232,55 @@ pub(crate) fn remove_unique_page_member(raw: &[u8], page_id: &str) -> Result<Vec
     edited.extend_from_slice(&raw[..removal.start]);
     edited.extend_from_slice(&raw[removal.end..]);
     Ok(edited)
+}
+
+/// Build only the proposed state, preserving untouched JSON verbatim. Removing
+/// many orphaned entries one by one would reparse the whole map for each ID.
+pub(super) fn preview_page_members(
+    raw: &[u8],
+    detached: &std::collections::BTreeMap<String, String>,
+    additions: &std::collections::BTreeMap<String, serde_json::Value>,
+) -> Result<Vec<u8>, ()> {
+    if detached.is_empty() && additions.is_empty() {
+        return Ok(raw.to_vec());
+    }
+    let root = parse_object(raw, skip_whitespace(raw, 0))?;
+    let pages = root.members.iter().find(|m| m.key == "pages").ok_or(())?;
+    let contents = parse_object(raw, pages.value_start)?;
+    let mut out = raw[..pages.value_start + 1].to_vec();
+    let mut first = true;
+    let mut skipped = 0;
+    let mut tail = out.len();
+    for member in contents.members {
+        tail = member.value_end;
+        if additions.contains_key(&member.key) {
+            return Err(());
+        }
+        if detached.contains_key(&member.key) {
+            skipped += 1;
+            continue;
+        }
+        if !first {
+            out.push(b',');
+        }
+        out.extend_from_slice(&raw[member.leading_start..member.value_end]);
+        first = false;
+    }
+    if skipped != detached.len() {
+        return Err(());
+    }
+    for (id, entry) in additions {
+        if !first {
+            out.push(b',');
+        }
+        out.extend_from_slice(b"\n    ");
+        serde_json::to_writer(&mut out, id).map_err(|_| ())?;
+        out.extend_from_slice(b": ");
+        serde_json::to_writer(&mut out, entry).map_err(|_| ())?;
+        first = false;
+    }
+    out.extend_from_slice(&raw[tail..]);
+    Ok(out)
 }
 
 fn inspect_state_structure(raw: &[u8]) -> Result<StateStructure, ()> {
@@ -431,6 +505,8 @@ fn raw_state(
         issue,
         edges,
         raw_digest,
+        archived_from: Default::default(),
+        archived_versions: Default::default(),
     }
 }
 

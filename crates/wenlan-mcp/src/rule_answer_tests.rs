@@ -513,6 +513,7 @@ async fn daemon_with_proposed_change_replying(answers: u64, reply: Value) -> Moc
     }));
     Mock::given(method("GET"))
         .and(path(WAITING))
+        .and(query_param("with_kept_blanks", "true"))
         .and(header(AI_TOOL_MARKER.0, AI_TOOL_MARKER.1))
         .respond_with(ResponseTemplate::new(200).set_body_json(waiting))
         .mount(&daemon)
@@ -561,6 +562,62 @@ fn card_waits(reply: &Value) -> bool {
     let card: crate::updated::UpdatedCard =
         serde_json::from_value(reply["result"]["_meta"]["wenlan/updated"].clone()).unwrap();
     card.items.iter().all(|item| item.waiting)
+}
+
+#[tokio::test]
+async fn ux_chat_19_codex_reviews_the_whole_change_before_confirming() {
+    let diff = "Shared rules\n  after: Keep answers short.\n  remove: Old shared rule.\n  add: New shared rule.";
+    for (answer, applies) in [
+        (json!({"action":"accept","content":{"changes":diff}}), true),
+        (
+            json!({"action":"decline","content":{"changes":diff}}),
+            false,
+        ),
+        (
+            json!({"action":"accept","content":{"changes":"Edited"}}),
+            false,
+        ),
+        (
+            json!({"action":"accept","content":{"confirmed":true}}),
+            false,
+        ),
+        (json!({"action":"accept"}), false),
+        (json!({"action":"cancel"}), false),
+    ] {
+        let daemon = daemon_with_proposed_change(u64::from(applies)).await;
+        let (mut client, _, _task) = McpTestClient::connect_with(
+            server(daemon.uri()),
+            json!({"name":"codex-mcp-client","version":"1.0"}),
+            json!({"elicitation":{"form":{}}}),
+        )
+        .await;
+        let mut asked = 0;
+        let reply = client
+            .request_answering("tools/call", propose_args(), |request| {
+                assert_eq!(request["method"], "elicitation/create");
+                asked += 1;
+                let params = &request["params"];
+                assert!(params["_meta"]["openai/confirmation"].is_null());
+                assert_eq!(
+                    params["message"],
+                    "Change your rules? Only you can answer this."
+                );
+                let schema = &params["requestedSchema"];
+                assert_eq!(schema["required"], json!(["changes"]));
+                let fields = &schema["properties"];
+                assert_eq!(fields["changes"]["type"], "string");
+                assert_eq!(
+                    fields["changes"]["title"],
+                    "1 line to remove, 1 to add. Review without editing."
+                );
+                assert_eq!(fields["changes"]["default"], diff);
+                Some(answer.clone())
+            })
+            .await;
+        assert_eq!(asked, 1);
+        assert_eq!(card_waits(&reply), !applies);
+        daemon.verify().await;
+    }
 }
 
 #[tokio::test]
@@ -742,7 +799,7 @@ async fn ux_skill_39_a_change_that_skips_every_tool_is_not_asked_about() {
 fn ux_chat_19_a_proposed_change_names_a_skipped_tool() {
     use crate::tools::rule_answer_tool as copy;
     use wenlan_types::personal_rules::{AiToolPlanKind, PersonalRuleLayer, PersonalRulePlanChange};
-    let plan = wenlan_types::personal_rules::AiToolWaitingPlan {
+    let mut plan = wenlan_types::personal_rules::AiToolWaitingPlan {
         id: CHANGE_ID.into(),
         expires_at: 0,
         rule_count: 1,
@@ -759,11 +816,35 @@ fn ux_chat_19_a_proposed_change_names_a_skipped_tool() {
         }],
         also_does: Vec::new(),
     };
+    let (question, label) = copy::change_question(&plan).unwrap();
     assert_eq!(
-        copy::change_question(&plan),
+        question,
         "Change your rules?\n\nShared rules\n  after: Keep answers short.\n  add: Cite sources.\n\
          Codex is not changed by this: it has something to review. Your other tools get the change."
     );
+
+    assert_eq!(label, "1 line to add. Review without editing.");
+
+    // A second layer must be shown whole or the person gets no question.
+    plan.skipped_tools.clear();
+    plan.changes.push(PersonalRulePlanChange {
+        layer: PersonalRuleLayer::Tool {
+            tool: "codexcli".into(),
+        },
+        before: "Intro.\n\nOld rule.\n".into(),
+        after: "Intro.\n\nNew rule.\n".into(),
+        diff: String::new(),
+        affected_tools: vec!["codexcli".into()],
+    });
+    let (asked, label) = copy::change_question(&plan).unwrap();
+    assert_eq!(label, "1 line to remove, 2 to add. Review without editing.");
+    assert!(asked.contains("  add: Cite sources."));
+    assert!(asked.contains("\nCodex rules\n"));
+    assert!(asked.contains(
+        "  after: Intro.\n  keep: one blank line\n  remove: Old rule.\n  add: New rule."
+    ));
+    plan.changes[1].after = "Intro.\nNew rule.\n".into();
+    assert!(copy::change_question(&plan).is_none());
 }
 
 /// UX-SKILL-40: the question box lists what Apply also does, and a tool
@@ -790,7 +871,7 @@ fn ux_skill_40_question_lists_also_does() {
         }],
         also_does: vec![also.into()],
     };
-    let asked = copy::change_question(&plan);
+    let (asked, _) = copy::change_question(&plan).unwrap();
     assert!(
         asked.ends_with(&format!("\n\nAlso does:\n  {also}")),
         "{asked}"

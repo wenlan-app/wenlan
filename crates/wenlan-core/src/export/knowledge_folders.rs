@@ -1214,6 +1214,32 @@ pub fn note_missing_pages(
     })
 }
 
+fn ensure_child_folder(parent: &Dir, name: &str) -> Result<Dir, WenlanError> {
+    ensure_case_available(parent, name, true)?;
+    match parent.symlink_metadata(name) {
+        Ok(metadata) if metadata.is_dir() && !metadata.file_type().is_symlink() => {}
+        Ok(_) => return Err(WenlanError::Conflict("knowledge_path_collision".into())),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            parent.create_dir(name)?;
+        }
+        Err(error) => return Err(error.into()),
+    }
+    // Check the created object too; an external writer may have raced mkdir.
+    let child = parent.open_dir_nofollow(name)?;
+    sync_dir_capability(parent)?;
+    Ok(child)
+}
+
+/// The projection writer already holds the lock and has read strict state.
+pub(super) fn ensure_space_folder(root: &Dir, path: &str) -> Result<(), WenlanError> {
+    validate_knowledge_folder_path(path)?;
+    let mut parent = root.try_clone()?;
+    for name in path.split('/').filter(|part| !part.is_empty()) {
+        parent = ensure_child_folder(&parent, name)?;
+    }
+    Ok(())
+}
+
 pub fn create_knowledge_folder(
     path: &Path,
     parent_path: &str,
@@ -1234,18 +1260,7 @@ pub fn create_knowledge_folder(
     KnowledgeProjectionWrite::with_projection_capabilities(path, |capabilities| {
         read_state_strict(&capabilities.wenlan)?;
         let parent = open_folder(&capabilities.root, parent_path)?;
-        ensure_case_available(&parent, name, true)?;
-        match parent.symlink_metadata(name) {
-            Ok(metadata) if metadata.is_dir() && !metadata.file_type().is_symlink() => {}
-            Ok(_) => return Err(WenlanError::Conflict("knowledge_path_collision".into())),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                parent.create_dir(name)?;
-            }
-            Err(error) => return Err(error.into()),
-        }
-        // Check the created object too; an external writer may have raced mkdir.
-        parent.open_dir_nofollow(name)?;
-        sync_dir_capability(&parent)?;
+        ensure_child_folder(&parent, name)?;
         Ok(created_path)
     })
 }

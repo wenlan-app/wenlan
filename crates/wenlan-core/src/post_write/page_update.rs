@@ -411,6 +411,7 @@ pub async fn stage_page_revision_card_with_citations(
         citations_json,
         research_write,
         None,
+        None,
     )
     .await?
     .ok_or_else(|| match space_guard {
@@ -467,6 +468,7 @@ pub(crate) async fn stage_page_revision_card_at_fence(
         None,
         None,
         None,
+        None,
     )
     .await
 }
@@ -501,6 +503,7 @@ pub(crate) async fn stage_basis_preview_card(
         None,
         None,
         None,
+        None,
     )
     .await
 }
@@ -523,6 +526,7 @@ async fn stage_page_revision_card_inner(
     citations_json: Option<&str>,
     research_write: Option<&crate::db::research_write::ResearchWriteFence>,
     member_basis: Option<&BasisWrite>,
+    steep_sources: Option<&crate::steep::SteepSources>,
 ) -> Result<Option<WriteResult>, WenlanError> {
     let checked_scope = page
         .space
@@ -530,7 +534,7 @@ async fn stage_page_revision_card_inner(
         .filter(|space| space != crate::db::UNFILED_SPACE_ID)
         .map(ReadScope::Space)
         .unwrap_or(ReadScope::Uncategorized);
-    let space_guard = if citation_snapshots.is_empty() {
+    let space_guard = if citation_snapshots.is_empty() && steep_sources.is_none() {
         space_guard
     } else {
         Some(&checked_scope)
@@ -630,6 +634,7 @@ async fn stage_page_revision_card_inner(
         .await?
         .ok_or_else(|| WenlanError::NotFound("revision target is gone".into()))?
         .incarnation;
+    let stored_content = crate::db::revision_cards::stored_card_body(content, staged_at);
     let mut structured = serde_json::json!({
         "page_incarnation": page_incarnation,
         "revision_kind": "page_write",
@@ -643,9 +648,7 @@ async fn stage_page_revision_card_inner(
         // The body as stored (PII redacted, dates grounded, as the upsert
         // writes it), so a later proposal can tell an untouched card (safe
         // to replace) from one the person changed.
-        "proposal_digest": crate::provenance::revision_content_digest(
-            &crate::db::revision_cards::stored_card_body(content, staged_at)
-        ),
+        "proposal_digest": crate::provenance::revision_content_digest(&stored_content),
     });
     if source_memory_ids.is_none() {
         structured["preserve_source_links"] = serde_json::json!(true);
@@ -666,8 +669,16 @@ async fn stage_page_revision_card_inner(
     }
     if let Some(json) = citations_json {
         structured["citations"] = serde_json::from_str(json)?;
+        let digest_body = if steep_sources.is_some() {
+            stored_content.as_str()
+        } else {
+            content
+        };
         structured["citation_body_digest"] =
-            serde_json::json!(crate::pdf_citations::body_digest(content));
+            serde_json::json!(crate::pdf_citations::body_digest(digest_body));
+    }
+    if let Some(sources) = steep_sources {
+        structured["steep_sources"] = serde_json::to_value(sources)?;
     }
     if let Some(fence) = research_write {
         let mut adoption = fence.clone();
@@ -1715,6 +1726,7 @@ async fn update_page_db_impl(
                         citations.as_ref().map(|(json, _)| json.as_str()),
                         basis.research_write.as_ref(),
                         basis.member_write.then_some(basis),
+                        basis.steep_sources.as_ref(),
                     )
                     .await?
                     .ok_or_else(|| match basis.space_guard {
