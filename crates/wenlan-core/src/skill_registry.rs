@@ -416,6 +416,8 @@ const PLAIN_HEADER_FIELDS: &[&str] = &[
     "name",
     "description",
     "license",
+    "compatibility",
+    "metadata",
     "version",
     "when_to_use",
     "argument-hint",
@@ -428,10 +430,10 @@ const PLAIN_HEADER_FIELDS: &[&str] = &[
 /// next line that is exactly `---`. `None` when the text has no header.
 pub fn front_matter_text(skill_md: &str) -> Option<&str> {
     let text = without_leading_bom(skill_md).trim_start();
-    let rest = text.strip_prefix("---")?;
-    let rest = rest
-        .strip_prefix("\r\n")
-        .or_else(|| rest.strip_prefix('\n'))?;
+    let (first, rest) = text.split_once('\n')?;
+    if first.trim_end() != "---" {
+        return None;
+    }
     let mut at = 0;
     for line in rest.split_inclusive('\n') {
         if line.trim_end() == "---" {
@@ -454,12 +456,24 @@ pub fn front_matter_may_run(skill_md: &str) -> bool {
         Ok(serde_yaml::Value::Mapping(map)) => map.iter().any(|(key, value)| {
             !key.as_str()
                 .is_some_and(|key| PLAIN_HEADER_FIELDS.contains(&key))
-                || matches!(
-                    value,
+                || match value {
+                    // `metadata` is a map of plain text (author, version).
+                    serde_yaml::Value::Mapping(inner) if key.as_str() == Some("metadata") => {
+                        inner.iter().any(|(key, value)| {
+                            !matches!(key, serde_yaml::Value::String(_))
+                                || matches!(
+                                    value,
+                                    serde_yaml::Value::Mapping(_)
+                                        | serde_yaml::Value::Sequence(_)
+                                        | serde_yaml::Value::Tagged(_)
+                                )
+                        })
+                    }
                     serde_yaml::Value::Mapping(_)
-                        | serde_yaml::Value::Sequence(_)
-                        | serde_yaml::Value::Tagged(_)
-                )
+                    | serde_yaml::Value::Sequence(_)
+                    | serde_yaml::Value::Tagged(_) => true,
+                    _ => false,
+                }
         }),
         Ok(serde_yaml::Value::Null) => !header.trim().is_empty(),
         _ => true,

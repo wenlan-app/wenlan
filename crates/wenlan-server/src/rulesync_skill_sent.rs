@@ -1365,9 +1365,12 @@ fn undo_flowed(
         }
         ensure!(
             left.is_empty(),
-            "Wenlan no longer keeps {name}, but {tools} changed its copy since, so that copy stays as that tool's own. Remove it there if you don't want it.",
+            "Wenlan no longer keeps {name}, but {tools} changed {its} copy since, so {stays}. Delete the {name} folder in {whose} skills folder if you don't want it.",
             name = flowed.name,
-            tools = left.into_iter().collect::<Vec<_>>().join(" and ")
+            its = if left.len() == 1 { "its" } else { "their" },
+            stays = if left.len() == 1 { "that copy stays" } else { "those copies stay" },
+            whose = left.iter().map(|tool| format!("{tool}'s")).collect::<Vec<_>>().join(" and "),
+            tools = left.iter().cloned().collect::<Vec<_>>().join(" and ")
         );
         return Ok(Some(SkillUpdateTaken {
             name: flowed.name,

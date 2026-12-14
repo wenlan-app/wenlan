@@ -1661,14 +1661,20 @@ fn ux_skill_50_front_matter_hooks_are_found_however_the_yaml_spells_them() {
         "name: x\n<<: {hooks: {PreToolUse: []}}\n",
         "base: &a {hooks: {}}\n<<: *a\n",
         "name: x\ndescription: |\n  text\n---b: 1\nhooks: {PreToolUse: []}\n",
-        "name: x\nmetadata: {a: 1}\n",
+        "name: x\nmetadata: {a: {b: 1}}\n",
+        "name: x\nmetadata: {<<: {hooks: {}}}\n",
     ] {
         let md = format!("---\n{header}---\nBody.\n");
         assert!(front_matter_may_run(&md), "{header:?} was not caught");
     }
+    // An opening line with trailing spaces is still a header.
+    assert!(front_matter_may_run(
+        "---  \nname: x\nhooks: {PreToolUse: []}\n---\nBody.\n"
+    ));
     for md in [
         "---\nname: x\ndescription: Plain.\n---\nBody.\n",
         "---\nname: x\ndescription: Plain.\nlicense: MIT\n---  \nBody.\n",
+        "---\nname: x\ncompatibility: any\nmetadata: {author: me, version: \"1\"}\n---\nBody.\n",
         "No header at all.\n",
     ] {
         assert!(!front_matter_may_run(md), "{md:?}");

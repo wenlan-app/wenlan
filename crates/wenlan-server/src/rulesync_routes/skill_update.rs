@@ -538,7 +538,8 @@ pub(super) fn adds_a_command(before: &SkillFiles, after: &SkillFiles) -> bool {
         let old = header(before.get(path).map_or("", |bytes| text(bytes)));
         let new = header(new);
         old != new
-            && (wenlan_core::skill_registry::front_matter_may_run(text(bytes))
+            && ((path.as_os_str() == "SKILL.md"
+                && wenlan_core::skill_registry::front_matter_may_run(text(bytes)))
                 || new.lines().any(|line| {
                     let key = line
                         .split(':')
