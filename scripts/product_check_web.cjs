@@ -245,6 +245,98 @@ const clean = (e) => String((e && e.message) || e).replace(/pass=[^&\s#"']+/g, "
     } catch (e) {
       out.refresh.push({ what: "a Space", error: clean(e) });
     }
+    // Sidebar: icons drawn at one size (within 1 px), and a Recent row shows its
+    // section icon and its title, no type word (his 12-12 catch). Each icon's
+    // ink is measured on a 2x picture of it, the way a person sees it.
+    try {
+      await page.evaluate(() => { document.documentElement.style.zoom = "2"; });
+      const icons = [];
+      for (const b of await page.$$("nav > button")) {
+        const svg = await b.$("svg");
+        if (!svg) continue;
+        const name = await b.getAttribute("aria-label");
+        const png = (await svg.screenshot()).toString("base64");
+        const height = await page.evaluate(async (data) => {
+          const img = new Image();
+          img.src = "data:image/png;base64," + data;
+          await img.decode();
+          const c = document.createElement("canvas");
+          c.width = img.width; c.height = img.height;
+          const g = c.getContext("2d");
+          g.drawImage(img, 0, 0);
+          const d = g.getImageData(0, 0, c.width, c.height).data;
+          const bg = [d[0], d[1], d[2]];
+          let top = -1, bottom = -1;
+          for (let y = 0; y < c.height; y++) {
+            for (let x = 0; x < c.width; x++) {
+              const i = (y * c.width + x) * 4;
+              if (Math.abs(d[i] - bg[0]) + Math.abs(d[i + 1] - bg[1]) + Math.abs(d[i + 2] - bg[2]) > 60) {
+                if (top < 0) top = y;
+                bottom = y;
+                break;
+              }
+            }
+          }
+          return top < 0 ? null : (bottom - top + 1) / 2;
+        }, png);
+        icons.push({ name, height });
+      }
+      await page.evaluate(() => { document.documentElement.style.zoom = ""; });
+      const rows = await page.evaluate(() => [...document.querySelectorAll("[role=group].notes-recent-pages button")].map((b) => {
+        const title = b.getAttribute("aria-label") || "";
+        const text = b.innerText.trim();
+        return { title, icon: !!b.querySelector("svg"), extra: text !== title ? text.replace(title, "").trim() : "" };
+      }));
+      out.sidebar = { icons, rows };
+    } catch (e) {
+      await page.evaluate(() => { document.documentElement.style.zoom = ""; }).catch(() => {});
+      out.sidebar = { error: clean(e) };
+    }
+    // Counts shown once: the Skills and Rules titles carry no total (it is on the "All · N" chip).
+    out.titles = [];
+    for (const screen of ["Skills", "Rules"]) {
+      try {
+        await nav(page, screen);
+        // The total lands in the title only once the list has loaded.
+        await page.waitForSelector("main li.skills-list-tile", { timeout: 20000 }).catch(() => {});
+        await page.waitForFunction(() => !document.querySelector("main [aria-busy=true]"), null, { timeout: 20000 }).catch(() => {});
+        await page.waitForTimeout(500);
+        const title = await page.evaluate(() => {
+          const h = document.querySelector("main h1, main [role=heading][aria-level='1']");
+          return h ? h.innerText.trim() : null;
+        });
+        out.titles.push({ screen, title });
+      } catch (e) {
+        out.titles.push({ screen, error: clean(e) });
+      }
+    }
+    // Skills never says "No skills yet" while its lists are still loading: on
+    // Skills, a fresh load (a refresh reopens Skills) is watched from its first
+    // paint until the tiles show. Loading is "seen" when Skills is open with no tile yet.
+    try {
+      await nav(page, "Skills");
+      await page.addInitScript(() => {
+        window.__pcEmpty = false;
+        window.__pcLoading = false;
+        const watch = () => {
+          const m = document.querySelector("main");
+          if (!m) return;
+          const onSkills = [...document.querySelectorAll("nav [aria-current=page]")]
+            .some((e) => e.getAttribute("aria-label") === "Skills");
+          if (!onSkills) return;
+          if (/No skills yet/i.test(m.innerText || "")) window.__pcEmpty = true;
+          if (!m.querySelector("li.skills-list-tile")) window.__pcLoading = true;
+        };
+        new MutationObserver(watch).observe(document, { subtree: true, childList: true, characterData: true });
+      });
+      await page.reload();
+      await page.waitForSelector("main li.skills-list-tile", { timeout: 30000 }).catch(() => {});
+      out.skillsLoading = await page.evaluate(() => ({
+        emptySeen: !!window.__pcEmpty, loadingSeen: !!window.__pcLoading,
+        tiles: document.querySelectorAll("main li.skills-list-tile").length }));
+    } catch (e) {
+      out.skillsLoading = { error: clean(e) };
+    }
   } catch (e) {
     out.error = clean(e);
   } finally {
