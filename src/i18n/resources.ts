@@ -821,6 +821,9 @@ const en = {
     where: { clearSearch: "Clear search", everywhere: "Shared", some: "Only some tools", pages: "Pages", tools: "Tools", allTools: "All tools", none: "Nothing matches these filters.", appliesHere: "Applies here", spaceRules: "Rules for this Space", skillTag: "Skill", yours: "Yours, everywhere", yoursWhat: "Your rules and skills for every Space. Opens Rules.", rulesN_one: "{{count}} rule", rulesN_other: "{{count}} rules", skillsN_one: "{{count}} skill", skillsN_other: "{{count}} skills", placeLabel: "Filter by where it applies", everywhereHint: "In every tool and every Space", onlyIn: "Only in {{tools}}", spaceHint: "Applies only in {{space}}" },
     tile: { skillGone: "This skill is no longer here.", backToSkills: "Back to Skills", ruleGone: "This rule is no longer here.", backToRules: "Back to Rules" },
     skillList: {
+      oldCopy: "An old copy from an earlier Wenlan. Open it to remove it if you don't need it.",
+      oldCopyTab: "An old copy from an earlier Wenlan. Remove it if you don't need it.",
+      builtinTab: "Wenlan adds this skill to each AI tool you connect.",
       unnamedPlugin: "Unnamed package",
       searchPlugins: "Search plugins",
       searchConnectors: "Search connectors",
@@ -5486,6 +5489,9 @@ const zhHans = {
     where: { clearSearch: "清除搜索", everywhere: "共用", some: "只在部分工具", pages: "页面", tools: "工具", allTools: "全部工具", none: "没有符合这些筛选的内容。", appliesHere: "在这里适用", spaceRules: "这个空间的规则", skillTag: "技能", yours: "你的，适用于所有地方", yoursWhat: "你的规则和技能，每个空间都适用。点开看规则。", rulesN_one: "{{count}} 条规则", rulesN_other: "{{count}} 条规则", skillsN_one: "{{count}} 个技能", skillsN_other: "{{count}} 个技能", placeLabel: "按适用的地方筛选", everywhereHint: "每个工具、每个空间都适用", onlyIn: "只在 {{tools}}", spaceHint: "只在 {{space}} 适用" },
     tile: { skillGone: "这个技能已经不在了。", backToSkills: "回到技能", ruleGone: "这条规则已经不在了。", backToRules: "回到规则" },
     skillList: {
+      oldCopy: "这是早先版本的 Wenlan 留下的旧副本。不需要的话，打开后删除。",
+      oldCopyTab: "这是早先版本的 Wenlan 留下的旧副本。不需要的话可以删除。",
+      builtinTab: "Wenlan 会把这个技能加到你连接的每个 AI 工具。",
       unnamedPlugin: "未命名的扩展包",
       searchPlugins: "搜索插件",
       searchConnectors: "搜索连接器",
@@ -10106,6 +10112,9 @@ const zhHant = {
     where: { clearSearch: "清除搜尋", everywhere: "共用", some: "只在部分工具", pages: "頁面", tools: "工具", allTools: "全部工具", none: "沒有符合這些篩選的內容。", appliesHere: "在這裡適用", spaceRules: "這個空間的規則", skillTag: "技能", yours: "你的，適用於所有地方", yoursWhat: "你的規則和技能，每個空間都適用。點開看規則。", rulesN_one: "{{count}} 條規則", rulesN_other: "{{count}} 條規則", skillsN_one: "{{count}} 個技能", skillsN_other: "{{count}} 個技能", placeLabel: "依適用的地方篩選", everywhereHint: "每個工具、每個空間都適用", onlyIn: "只在 {{tools}}", spaceHint: "只在 {{space}} 適用" },
     tile: { skillGone: "這個技能已經不在了。", backToSkills: "回到技能", ruleGone: "這條規則已經不在了。", backToRules: "回到規則" },
     skillList: {
+      oldCopy: "這是早先版本的 Wenlan 留下的舊副本。不需要的話，打開後刪除。",
+      oldCopyTab: "這是早先版本的 Wenlan 留下的舊副本。不需要的話可以刪除。",
+      builtinTab: "Wenlan 會把這個技能加到你連接的每個 AI 工具。",
       unnamedPlugin: "未命名的套件",
       searchPlugins: "搜尋外掛",
       searchConnectors: "搜尋連接器",

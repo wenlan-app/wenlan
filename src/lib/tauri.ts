@@ -1599,6 +1599,7 @@ export interface HeldSkill {
   shared?: boolean;
   /** Why this skill remains in only its named tool or tools. */
   reason?: string;
+  oldCopy?: boolean;
   /** An installed skill no tool gets (its safety check did not pass, or its
    *  stored files cannot be read whole): listed by name with `reason`. */
   withheld?: boolean;

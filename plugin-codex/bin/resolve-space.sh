@@ -26,8 +26,8 @@ while [ $# -gt 0 ]; do
             skill_mode=1
             raw="${2:-}"
             shift $(( $# > 1 ? 2 : 1 ))
-            token="$(printf '%s\n' "$raw" | grep -oE 'space:[A-Za-z0-9_-]+' | head -1 | cut -d: -f2)"
-            [ -n "$token" ] && arg="$token"
+            space_arg="$(printf '%s\n' "$raw" | grep -oE 'space:[A-Za-z0-9_-]+' | head -1 | cut -d: -f2)"
+            [ -n "$space_arg" ] && arg="$space_arg"
             rest="$(printf '%s\n' "$raw" | tr '\n' ' ' | sed -E 's/[[:space:]]*space:[A-Za-z0-9_-]+[[:space:]]*/ /g' | sed -E 's/^[[:space:]]+|[[:space:]]+$//g')"
             ;;
         --topic) shift $(( $# > 1 ? 2 : 1 )) ;;

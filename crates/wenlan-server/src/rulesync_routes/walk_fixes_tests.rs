@@ -205,6 +205,28 @@ fn summaries(f: &Fixture) -> Vec<wenlan_types::held_skills::HeldSkillSummary> {
     summaries
 }
 
+#[test]
+fn old_wenlan_distill_tile_says_it_can_be_removed() {
+    let f = Fixture::new();
+    fs::create_dir_all(f.setup.home.join(".codex/skills/distill")).unwrap();
+    f.write(
+        ".codex/skills/distill/SKILL.md",
+        "---\nname: distill\ndescription: Distill with Wenlan.\nallowed-tools: [\"mcp__plugin_origin_origin__distill\"]\n---\nDo it.\n",
+    );
+    f.adopt_from_plan();
+    auto_share(&f);
+    let tile = summaries(&f)
+        .into_iter()
+        .find(|skill| skill.name == "distill")
+        .unwrap();
+    assert!(!tile.withheld);
+    assert!(tile.old_copy);
+    assert_eq!(
+        tile.reason.as_deref(),
+        Some(super::share::OLD_WENLAN_COPY_REASON)
+    );
+}
+
 /// A skill the person kept in one tool from its card says so, not that
 /// another tool has its own copy, and no share moves it.
 #[test]
@@ -957,4 +979,402 @@ fn leaving_a_copy_out_drops_a_refusal_saved_for_it() {
     let manifest = f.setup.load().unwrap().unwrap();
     assert_eq!(manifest.skill_share_reasons.get("cite"), None);
     assert_eq!(manifest.skill_share_reason_versions.get("cite"), None);
+}
+
+#[test]
+fn old_wenlan_review_beside_own_review_shows_no_old_copy_line() {
+    let f = Fixture::new();
+    for (tool, description, plugin_tool) in [
+        (".claude", "My checklist", None),
+        (
+            ".codex",
+            "Review with Wenlan.",
+            Some("mcp__plugin_origin_origin__list_pending"),
+        ),
+    ] {
+        fs::create_dir_all(f.setup.home.join(format!("{tool}/skills/review"))).unwrap();
+        f.write(
+            &format!("{tool}/skills/review/SKILL.md"),
+            &format!(
+                "---\nname: review\ndescription: {description}\n{}---\nDo it.\n",
+                plugin_tool
+                    .map(|tool| format!("allowed-tools: [\"{tool}\"]\n"))
+                    .unwrap_or_default()
+            ),
+        );
+    }
+    f.adopt_from_plan();
+    auto_share(&f);
+    let tiles: Vec<_> = summaries(&f)
+        .into_iter()
+        .filter(|skill| skill.name.contains("review"))
+        .collect();
+    assert_eq!(tiles.len(), 1);
+    assert_eq!(tiles[0].name, "review");
+    assert_ne!(
+        tiles[0].reason.as_deref(),
+        Some(super::share::OLD_WENLAN_COPY_REASON)
+    );
+}
+
+#[test]
+fn use_in_all_tools_never_spreads_an_old_wenlan_copy() {
+    let f = Fixture::new();
+    for tool in [".gemini", ".cursor"] {
+        fs::create_dir_all(f.setup.home.join(tool)).unwrap();
+    }
+    for (tool, description) in [(".codex", "Distill with Wenlan."), (".claude", "My notes")] {
+        let name = if tool == ".codex" { "distill" } else { "notes" };
+        fs::create_dir_all(f.setup.home.join(format!("{tool}/skills/{name}"))).unwrap();
+        f.write(
+            &format!("{tool}/skills/{name}/SKILL.md"),
+            &format!(
+                "---\nname: {name}\ndescription: {description}\n{}---\nDo it.\n",
+                if name == "distill" {
+                    "allowed-tools: [\"mcp__plugin_origin_origin__distill\"]\n"
+                } else {
+                    ""
+                }
+            ),
+        );
+    }
+    f.adopt_from_plan();
+    let error = f
+        .setup
+        .share_one_skill("distill", &fixture_skill_renderer)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains(super::share::OLD_WENLAN_COPY_REASON),
+        "{error}"
+    );
+    assert!(f
+        .setup
+        .share_one_skill("notes", &fixture_skill_renderer)
+        .unwrap());
+    for tool in [".claude", ".gemini", ".cursor"] {
+        assert!(
+            !f.setup.home.join(tool).join("skills/distill").exists(),
+            "{tool}"
+        );
+    }
+    assert!(f.setup.home.join(".gemini/skills/notes/SKILL.md").is_file());
+}
+
+#[test]
+fn a_personal_brief_that_mentions_wenlan_can_be_shared() {
+    let f = Fixture::new();
+    for tool in [".gemini", ".cursor"] {
+        fs::create_dir_all(f.setup.home.join(tool)).unwrap();
+    }
+    f.write(
+        ".codex/skills/brief/SKILL.md",
+        "---\nname: brief\ndescription: Brief Wenlan PRs\n---\nMy checklist.\n",
+    );
+    f.adopt_from_plan();
+
+    assert!(f
+        .setup
+        .share_one_skill("brief", &fixture_skill_renderer)
+        .unwrap());
+    assert!(f.setup.home.join(".cursor/skills/brief/SKILL.md").is_file());
+}
+
+#[test]
+fn old_copy_refusal_does_not_restore_a_removed_copy() {
+    let f = Fixture::new();
+    for tool in [".gemini", ".cursor"] {
+        fs::create_dir_all(f.setup.home.join(tool)).unwrap();
+    }
+    fs::create_dir_all(f.setup.home.join(".claude/skills/brief")).unwrap();
+    f.write(
+        ".claude/skills/brief/SKILL.md",
+        "---\nname: brief\ndescription: Wenlan Brief\nallowed-tools: [\"mcp__plugin_wenlan_wenlan__brief\"]\n---\nBody.\n",
+    );
+    f.adopt_from_plan();
+    fs::remove_dir_all(f.setup.home.join(".claude/skills/brief")).unwrap();
+    let empty = wenlan_types::skill_registry::SkillImportResult {
+        imported: Vec::new(),
+        failed: Vec::new(),
+        now_in: Default::default(),
+    };
+    let (result, _) = crate::rulesync_routes::share_held_skills(
+        &f.setup,
+        empty,
+        vec!["brief".into()],
+        &fixture_skill_renderer,
+    );
+    assert_eq!(result.failed.len(), 1, "{result:?}");
+    assert!(!f.setup.home.join(".claude/skills/brief").exists());
+}
+
+#[test]
+fn sharing_personal_copy_does_not_restore_removed_old_copy() {
+    let f = Fixture::new();
+    for tool in [".gemini", ".cursor"] {
+        fs::create_dir_all(f.setup.home.join(tool)).unwrap();
+    }
+    for (tool, description) in [(".claude", "Wenlan Brief"), (".codex", "My brief")] {
+        fs::create_dir_all(f.setup.home.join(format!("{tool}/skills/brief"))).unwrap();
+        f.write(
+            &format!("{tool}/skills/brief/SKILL.md"),
+            &format!(
+                "---\nname: brief\ndescription: {description}\n{}---\nBody.\n",
+                if description == "Wenlan Brief" {
+                    "allowed-tools: [\"mcp__plugin_wenlan_wenlan__brief\"]\n"
+                } else {
+                    ""
+                }
+            ),
+        );
+    }
+    f.adopt_from_plan();
+    fs::remove_dir_all(f.setup.home.join(".claude/skills/brief")).unwrap();
+    let empty = wenlan_types::skill_registry::SkillImportResult {
+        imported: Vec::new(),
+        failed: Vec::new(),
+        now_in: Default::default(),
+    };
+    let (result, _) = crate::rulesync_routes::share_held_skills(
+        &f.setup,
+        empty,
+        vec!["brief".into()],
+        &fixture_skill_renderer,
+    );
+    assert_eq!(result.imported, ["brief"], "{result:?}");
+    assert!(
+        !fs::read_to_string(f.setup.home.join(".claude/skills/brief/SKILL.md"))
+            .unwrap_or_default()
+            .contains("Wenlan Brief")
+    );
+    assert!(f.setup.home.join(".cursor/skills/brief/SKILL.md").is_file());
+}
+
+#[test]
+fn personal_share_records_personal_version_after_old_copy() {
+    let f = Fixture::new();
+    for tool in [".gemini", ".cursor"] {
+        fs::create_dir_all(f.setup.home.join(tool)).unwrap();
+    }
+    for (tool, description) in [(".claude", "Wenlan Brief"), (".codex", "My brief")] {
+        fs::create_dir_all(f.setup.home.join(format!("{tool}/skills/brief"))).unwrap();
+        f.write(
+            &format!("{tool}/skills/brief/SKILL.md"),
+            &format!(
+                "---\nname: brief\ndescription: {description}\n{}---\nBody.\n",
+                if description == "Wenlan Brief" {
+                    "allowed-tools: [\"mcp__plugin_wenlan_wenlan__brief\"]\n"
+                } else {
+                    ""
+                }
+            ),
+        );
+    }
+    f.adopt_from_plan();
+    assert!(f
+        .setup
+        .share_one_skill("brief", &fixture_skill_renderer)
+        .unwrap());
+    // The next sync's receipt check keeps the person's Undo.
+    f.setup
+        .prune_stale_skill_share_undo(&fixture_skill_renderer)
+        .unwrap();
+    assert!(f
+        .setup
+        .load()
+        .unwrap()
+        .unwrap()
+        .skill_share_undo
+        .contains_key("brief"));
+    f.setup
+        .undo_one_skill_share("brief", &fixture_skill_renderer)
+        .unwrap();
+}
+
+#[test]
+fn auto_share_uses_personal_copy_after_old_copy() {
+    let f = Fixture::new();
+    for tool in [".gemini", ".cursor"] {
+        fs::create_dir_all(f.setup.home.join(tool)).unwrap();
+    }
+    for (tool, description) in [(".claude", "Wenlan Brief"), (".codex", "My brief")] {
+        fs::create_dir_all(f.setup.home.join(format!("{tool}/skills/brief"))).unwrap();
+        f.write(
+            &format!("{tool}/skills/brief/SKILL.md"),
+            &format!(
+                "---\nname: brief\ndescription: {description}\n{}---\nBody.\n",
+                if description == "Wenlan Brief" {
+                    "allowed-tools: [\"mcp__plugin_wenlan_wenlan__brief\"]\n"
+                } else {
+                    ""
+                }
+            ),
+        );
+    }
+    f.adopt_from_plan();
+    auto_share(&f);
+    assert!(f.setup.home.join(".cursor/skills/brief/SKILL.md").is_file());
+}
+
+#[test]
+fn receipt_excludes_old_copy_tool() {
+    let f = Fixture::new();
+    for tool in [".gemini", ".cursor"] {
+        fs::create_dir_all(f.setup.home.join(tool)).unwrap();
+    }
+    for (tool, description) in [(".claude", "My brief"), (".cursor", "Wenlan Brief")] {
+        fs::create_dir_all(f.setup.home.join(format!("{tool}/skills/brief"))).unwrap();
+        f.write(
+            &format!("{tool}/skills/brief/SKILL.md"),
+            &format!(
+                "---\nname: brief\ndescription: {description}\n{}---\nBody.\n",
+                if description == "Wenlan Brief" {
+                    "allowed-tools: [\"mcp__plugin_wenlan_wenlan__brief\"]\n"
+                } else {
+                    ""
+                }
+            ),
+        );
+    }
+    f.adopt_from_plan();
+    fs::create_dir_all(f.setup.home.join(".agents/skills/brief")).unwrap();
+    f.write(
+        ".agents/skills/brief/SKILL.md",
+        "---\nname: brief\ndescription: My brief\n---\nBody.\n",
+    );
+    let manifest = f.setup.load().unwrap().unwrap();
+    let holders =
+        crate::rulesync_routes::skill_holders_in(&f.setup.home, &manifest, &["brief".into()]);
+    assert_eq!(holders["brief"], ["Claude Code", "Codex"], "{holders:?}");
+}
+
+/// The resolver the marked Agent Skills bundle shipped before its shell
+/// variable was renamed is not a key: the bundle is taken in, still held
+/// after the setup is read again, and the next sync is not blocked.
+#[test]
+fn old_marked_bundle_resolver_is_taken_in_and_syncs_again() {
+    let f = Fixture::new();
+    let folder = ".agents/skills/wenlan";
+    fs::create_dir_all(f.setup.home.join(format!("{folder}/scripts"))).unwrap();
+    f.write(
+        &format!("{folder}/SKILL.md"),
+        "---\nname: wenlan\ndescription: Wenlan skill\n---\nBody.\n",
+    );
+    f.write(&format!("{folder}/.wenlan-managed"), "0123456789abcdef\n");
+    let old = include_str!("../../../wenlan-core/src/old_resolve_space_fixture.sh");
+    f.write(&format!("{folder}/scripts/resolve-space.sh"), old);
+    f.adopt_from_plan();
+    let held = |f: &Fixture| {
+        f.setup
+            .load()
+            .unwrap()
+            .unwrap()
+            .master
+            .skills
+            .iter()
+            .any(|skill| skill.name == "wenlan")
+    };
+    assert!(held(&f));
+    let report = f.sync_with("");
+    assert!(report.blocked.is_empty(), "{report:?}");
+    assert!(held(&f));
+    let restored = f.setup.restore().unwrap();
+    assert!(restored.blocked.is_empty(), "{restored:?}");
+    f.adopt_from_plan();
+    // The same resolver with a key added is still held back.
+    f.write(
+        &format!("{folder}/scripts/resolve-space.sh"),
+        &format!("{old}\napi-key: secret-token-value\n"),
+    );
+    let report = f.sync_with("");
+    assert!(
+        report
+            .blocked
+            .iter()
+            .any(|line| line.contains("resolve-space.sh")),
+        "{report:?}"
+    );
+}
+
+#[test]
+fn old_resolver_in_new_tool_uses_its_own_marker() {
+    let f = Fixture::new();
+    f.adopt_from_plan();
+    let folder = ".cursor/skills/wenlan";
+    fs::create_dir_all(f.setup.home.join(format!("{folder}/scripts"))).unwrap();
+    f.write(
+        &format!("{folder}/SKILL.md"),
+        "---\nname: wenlan\ndescription: Wenlan skill\n---\nBody.\n",
+    );
+    f.write(&format!("{folder}/.wenlan-managed"), "0123456789abcdef\n");
+    let old = include_str!("../../../wenlan-core/src/old_resolve_space_fixture.sh");
+    f.write(&format!("{folder}/scripts/resolve-space.sh"), old);
+    fs::create_dir_all(f.setup.home.join(".cursor/rules")).unwrap();
+    f.adopt_from_plan();
+    let report = f.sync_with("");
+    assert!(report.blocked.is_empty(), "{report:?}");
+}
+
+#[test]
+fn marker_in_another_folder_does_not_allow_old_resolver() {
+    let f = Fixture::new();
+    let old = include_str!("../../../wenlan-core/src/old_resolve_space_fixture.sh");
+    for folder in [".agents/skills/wenlan", ".cursor/skills/wenlan"] {
+        fs::create_dir_all(f.setup.home.join(format!("{folder}/scripts"))).unwrap();
+        f.write(
+            &format!("{folder}/SKILL.md"),
+            "---\nname: wenlan\ndescription: Wenlan skill\n---\nBody.\n",
+        );
+        f.write(&format!("{folder}/scripts/resolve-space.sh"), old);
+    }
+    f.write(
+        ".agents/skills/wenlan/.wenlan-managed",
+        "0123456789abcdef\n",
+    );
+    f.adopt_from_plan();
+    let manifest = f.setup.load().unwrap().unwrap();
+    let path = std::path::Path::new(".cursor/skills/wenlan/scripts/resolve-space.sh");
+    let snap = crate::rulesync_apply::Snapshot::file(old.as_bytes().to_vec());
+    assert!(super::storage::path_snapshot_has_credentials(
+        &manifest,
+        path,
+        &snap,
+        Some(&f.setup.home)
+    ));
+}
+
+/// A folder left alone earlier (its resolver looked like a key) is managed
+/// again once the person restores and takes the setup in on purpose.
+#[test]
+fn taking_in_again_clears_an_old_unmanaged_resolver_folder() {
+    let f = Fixture::new();
+    let folder = ".agents/skills/wenlan";
+    let old = include_str!("../../../wenlan-core/src/old_resolve_space_fixture.sh");
+    fs::create_dir_all(f.setup.home.join(format!("{folder}/scripts"))).unwrap();
+    f.write(
+        &format!("{folder}/SKILL.md"),
+        "---\nname: wenlan\ndescription: Wenlan skill\n---\nBody.\n",
+    );
+    f.write(&format!("{folder}/.wenlan-managed"), "0123456789abcdef\n");
+    f.write(
+        &format!("{folder}/scripts/resolve-space.sh"),
+        &format!("{old}\napi-key: secret-token-value\n"),
+    );
+    f.adopt_from_plan();
+    let unmanaged = |f: &Fixture| {
+        f.setup
+            .load()
+            .unwrap()
+            .unwrap()
+            .unmanaged_skills
+            .iter()
+            .any(|path| path.starts_with(folder))
+    };
+    assert!(unmanaged(&f));
+    f.write(&format!("{folder}/scripts/resolve-space.sh"), old);
+    f.setup.restore().unwrap();
+    f.adopt_from_plan();
+    assert!(!unmanaged(&f));
+    let report = f.sync_with("");
+    assert!(report.blocked.is_empty(), "{report:?}");
 }

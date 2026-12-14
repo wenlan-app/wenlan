@@ -12,29 +12,8 @@ use wenlan_types::rulesync::{SharingPlan, SharingStay, SharingTool};
 
 const SHARE_TOKEN_VERSION: &str = "share-6";
 const NOTHING_TO_SHARE: &str = "Nothing to share";
-const WENLAN_OWN_SKILLS: &[&str] = &[
-    "wenlan",
-    "brief",
-    "capture",
-    "handoff",
-    "recall",
-    "how-i-work",
-];
-
 fn is_wenlan_owned_bundle_copy(skill: &wenlan_core::rulesync_adopt::AdoptedSkill) -> bool {
-    let name = WENLAN_OWN_SKILLS
-        .iter()
-        .copied()
-        .find(|name| skill.name == *name || skill.name == format!("wenlan-{name}"));
-    let Some(_) = name else { return false };
-    skill
-        .files
-        .get(Path::new(".wenlan-managed"))
-        .and_then(|bytes| std::str::from_utf8(bytes).ok())
-        .map(str::trim)
-        .is_some_and(|version| {
-            version.len() == 16 && version.bytes().all(|byte| byte.is_ascii_hexdigit())
-        })
+    super::held_skills::canonical_wenlan_copy(&skill.name, &skill.files).is_some()
 }
 
 /// The skills Wenlan's own plugin ships (plugin-contract.json), shared and
@@ -69,10 +48,12 @@ const WENLAN_PLUGIN_HISTORICAL_SKILLS: &[&str] = &[
 const WENLAN_PLUGIN_TOOL_PREFIXES: &[&str] =
     &["mcp__plugin_wenlan_wenlan__", "mcp__plugin_origin_origin__"];
 
-/// Descriptions an earlier plugin skill had that do not name Wenlan, as its
-/// releases wrote them (whitespace folded): the Bash-only `handoff`.
+/// Exact descriptions from shipped plugin skills that had no plugin-specific
+/// allowed tool, as their releases wrote them (whitespace folded).
 const WENLAN_PLUGIN_DESCRIPTIONS: &[&str] = &[
     "End a work session. Stores durable captures, writes a narrative session log, and automatically applies typed item-level deltas to the current Space Brief.",
+    "Review Origin's pending memories. Walks unconfirmed captures and lets the user accept, edit, or reject each one. Invoked as `/review`. Use when the user wants to audit what was captured before it becomes authoritative.",
+    "One-screen quick reference for the Wenlan plugin. Lists the daily verbs, the daily flow, where data lives, and how to view it without a GUI. Use when the user says \"help\", \"what can I do\", \"list origin commands\", \"how do I use origin\", or invokes `/help`.",
 ];
 
 /// Whether a skill is a tool's copy of one of Wenlan's plugin skills, current
@@ -80,10 +61,8 @@ const WENLAN_PLUGIN_DESCRIPTIONS: &[&str] = &[
 /// sharing one would hold the same skill twice in every tool. Its name (with
 /// or without `wenlan-`) must be a plugin skill's, and then
 /// - its front matter lets it call the plugin's own MCP tools; or
-/// - its front matter names it so and its description speaks of Wenlan (or,
-///   for an earlier release's name, of Origin), or is one an earlier release
-///   wrote word for word. An earlier release's name also needs every tool it
-///   allows to be `Bash` or the plugin's own.
+/// - its front matter names it so and matches known shipped content. A name
+///   and a description that merely mentions Wenlan are not ownership evidence.
 ///
 /// A person's own `recall` or `review` that says nothing of Wenlan in its
 /// description is theirs, and so is a skill of another name that calls
@@ -98,18 +77,15 @@ fn is_wenlan_plugin_copy(skill: &wenlan_core::rulesync_adopt::AdoptedSkill) -> b
         return false;
     };
     let mut name = skill.name.as_str();
-    let historical = loop {
-        if WENLAN_PLUGIN_SKILLS.contains(&name) {
-            break false;
-        }
-        if WENLAN_PLUGIN_HISTORICAL_SKILLS.contains(&name) {
-            break true;
+    loop {
+        if WENLAN_PLUGIN_SKILLS.contains(&name) || WENLAN_PLUGIN_HISTORICAL_SKILLS.contains(&name) {
+            break;
         }
         let Some(rest) = name.strip_prefix("wenlan-") else {
             return false;
         };
         name = rest;
-    };
+    }
     let tools = front_matter_list(text, "allowed-tools").unwrap_or_default();
     let plugin_tool = |tool: &str| {
         WENLAN_PLUGIN_TOOL_PREFIXES
@@ -119,25 +95,19 @@ fn is_wenlan_plugin_copy(skill: &wenlan_core::rulesync_adopt::AdoptedSkill) -> b
     if tools.iter().any(|tool| plugin_tool(tool)) {
         return true;
     }
-    if historical && !tools.iter().all(|tool| tool == "Bash" || plugin_tool(tool)) {
-        return false;
-    }
     let named =
         front_matter_field(text, "name").is_some_and(|value| value == name || value == skill.name);
     let description = front_matter_field(text, "description")
         .map(|text| text.split_whitespace().collect::<Vec<_>>().join(" "))
         .unwrap_or_default();
-    let speaks_of = |word: &str| {
-        description
-            .split(|c: char| !c.is_ascii_alphanumeric())
-            .any(|part| part == word)
-    };
-    let wenlan = description.to_ascii_lowercase().contains("wenlan")
-        || (historical && speaks_of("Origin"))
-        || WENLAN_PLUGIN_DESCRIPTIONS
-            .iter()
-            .any(|known| description.starts_with(known));
-    named && wenlan
+    let known_description = WENLAN_PLUGIN_DESCRIPTIONS
+        .iter()
+        .any(|known| description.starts_with(known));
+    named && known_description
+}
+
+pub(super) fn is_old_wenlan_copy(skill: &wenlan_core::rulesync_adopt::AdoptedSkill) -> bool {
+    is_wenlan_owned_bundle_copy(skill) || is_wenlan_plugin_copy(skill)
 }
 
 fn skill_tree_version(files: &BTreeMap<PathBuf, Vec<u8>>) -> String {
@@ -289,6 +259,8 @@ pub(crate) const UNDO_NOT_FINISHED: &str = "This share could not be undone yet:"
 pub(super) const DIFFERENT_COPIES_REASON: &str = "Not in every tool because two tools hold different copies of it. Use one copy in all tools from its tile.";
 
 pub(super) const WENLAN_OWN_SKILL_REASON: &str = "This is one of Wenlan's own skills. Wenlan adds it to an AI tool when you connect that tool to Wenlan, so it is not copied like your own skills.";
+pub(super) const OLD_WENLAN_COPY_REASON: &str =
+    "An old copy from an earlier Wenlan. Remove it here if you don't need it.";
 
 /// A fixed refusal sentence, for a skill that reached some tools only.
 fn partly_shared_reason(reason: &str) -> String {
@@ -340,7 +312,14 @@ pub(super) fn auto_share_unreasoned_skills(
             .master
             .skills
             .iter()
-            .find(|skill| skill.name == name)
+            .find(|skill| skill.name == name && !is_old_wenlan_copy(skill))
+            .or_else(|| {
+                manifest
+                    .master
+                    .skills
+                    .iter()
+                    .find(|skill| skill.name == name)
+            })
         else {
             continue;
         };
@@ -358,13 +337,9 @@ pub(super) fn auto_share_unreasoned_skills(
         // elsewhere: which copy goes everywhere is the person's choice, so it
         // is not shared by itself, and the tile says why instead of waiting
         // for a sync.
-        let refusal = if manifest
-            .master
-            .skills
-            .iter()
-            .filter(|entry| entry.name == name && !entry.locations.is_empty())
-            .any(|entry| is_wenlan_owned_bundle_copy(entry) || is_wenlan_plugin_copy(entry))
-        {
+        // Only an old Wenlan copy picked because no copy of the person's
+        // shares the name; a person's copy goes out and the old one stays.
+        let refusal = if is_old_wenlan_copy(skill) {
             auto_share_refusal_reason("wenlan managed bundle")
                 .expect("bundle refusal has a stable reason")
         } else if different_copies {
@@ -398,7 +373,14 @@ pub(super) fn auto_share_unreasoned_skills(
                 .master
                 .skills
                 .iter()
-                .find(|skill| skill.name == name)
+                .find(|skill| skill.name == name && !is_old_wenlan_copy(skill))
+                .or_else(|| {
+                    manifest
+                        .master
+                        .skills
+                        .iter()
+                        .find(|skill| skill.name == name)
+                })
                 .filter(|skill| {
                     wants_auto_share(&manifest, skill)
                         || has_different_copies(&manifest, &name) && unsettled(&manifest, &name)
@@ -435,11 +417,9 @@ fn unsettled(manifest: &Manifest, name: &str) -> bool {
 /// Wenlan holds more than one copy of the name, and one of them is in two or
 /// more tools: it is never shared by itself (see `DIFFERENT_COPIES_REASON`).
 fn has_different_copies(manifest: &Manifest, name: &str) -> bool {
-    let mut copies = manifest
-        .master
-        .skills
-        .iter()
-        .filter(|skill| skill.name == name && !skill.locations.is_empty());
+    let mut copies = manifest.master.skills.iter().filter(|skill| {
+        skill.name == name && !skill.locations.is_empty() && !is_old_wenlan_copy(skill)
+    });
     copies.clone().count() >= 2 && copies.any(|skill| !skill.shared && skill.targets.len() >= 2)
 }
 
@@ -1151,10 +1131,20 @@ impl Setup {
                 .master
                 .skills
                 .iter()
-                .filter(|skill| skill.name == name)
+                .filter(|skill| skill.name == name && !is_old_wenlan_copy(skill))
                 .all(|skill| wants_auto_share(&manifest, skill))
         {
             return Ok(false);
+        }
+        // An old copy from an earlier Wenlan is never a source to spread.
+        if manifest
+            .master
+            .skills
+            .iter()
+            .filter(|skill| skill.name == name)
+            .all(is_old_wenlan_copy)
+        {
+            bail!("{name} stays where it is: {OLD_WENLAN_COPY_REASON}")
         }
         let root = self.home_files()?;
         let enrolled = self.share_targets(&manifest);
@@ -1168,7 +1158,7 @@ impl Setup {
             .skills
             .iter()
             .enumerate()
-            .filter(|(_, skill)| skill.name == name)
+            .filter(|(_, skill)| skill.name == name && !is_old_wenlan_copy(skill))
         {
             for (tool, folders) in &skill.locations {
                 for folder in folders {
@@ -1760,7 +1750,7 @@ impl Setup {
             if only.is_some_and(|only| skill.name != only) {
                 continue;
             }
-            if is_wenlan_owned_bundle_copy(skill) || is_wenlan_plugin_copy(skill) {
+            if is_old_wenlan_copy(skill) {
                 continue;
             }
             if only.is_none() && manifest.skill_keep_only.contains(&skill.name) {
@@ -3103,7 +3093,7 @@ mod tests {
         let help = "---\nname: help\ndescription: Show what is pending.\nallowed-tools: [\"mcp__plugin_wenlan_wenlan__list_pending_imports\"]\n---\nHelp.\n";
         let handoff = "---\nname: handoff\ndescription: >\n  End a work session. Stores durable captures, writes a narrative session log,\n  and automatically applies typed item-level deltas to the current Space Brief.\n  Invoked as `/handoff`.\nallowed-tools: [\"Bash\"]\n---\nRun `wenlan handoff` with the summary.\n";
         let refinery = "---\nname: refinery\ndescription: >\n  Walk Origin's pending refinement queue.\nallowed-tools: [\"mcp__plugin_origin_origin__list_refinements\", \"mcp__plugin_origin_origin__reject_refinement\"]\n---\nWalk it.\n";
-        let origin_review = "---\nname: review\ndescription: >\n  Review Origin's pending memories.\n---\nReview.\n";
+        let origin_review = "---\nname: review\ndescription: >\n  Review Origin's pending memories. Walks unconfirmed captures and lets the user accept, edit, or reject each one. Invoked as `/review`. Use when the user wants to audit what was captured before it becomes authoritative.\n---\nReview.\n";
         // A person's own skills: one with a plugin skill's name that speaks
         // of Wenlan only in its body, and one of another name that calls a
         // plugin tool.
@@ -3162,10 +3152,9 @@ mod tests {
         assert!(!is_wenlan_plugin_copy(&skill("review", own_review)));
         assert!(!is_wenlan_plugin_copy(&skill("notes", own_notes)));
         assert!(is_wenlan_plugin_copy(&skill("review", origin_review)));
-        // A historical name that allows a tool the plugin never had is the person's.
-        let with_read =
-            origin_review.replace("---\nReview.", "allowed-tools: [\"Read\"]\n---\nReview.");
-        assert!(!is_wenlan_plugin_copy(&skill("review", &with_read)));
+        // A description that only starts like a shipped one is the person's.
+        let shortened = origin_review.replace(" Use when the user wants", " Mine.");
+        assert!(!is_wenlan_plugin_copy(&skill("review", &shortened)));
         // A skill of the person's own with the same kind of name is theirs.
         for name in own_names {
             assert!(
