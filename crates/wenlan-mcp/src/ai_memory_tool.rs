@@ -313,21 +313,13 @@ impl WenlanMcpServer {
             let opening = tool
                 .map(|tool| format!("{tool} remembers it differently."))
                 .unwrap_or_else(|| "A memory is on hold.".into());
-            let display = |text: &str| {
-                match wenlan_types::memory::shortened(text) {
-                Some((preview, omitted)) => format!(
-                    "{}\n… {omitted} more characters not shown. To read it all, run `wenlan memories decide` or open the memory in Wenlan.",
-                    preview.trim_end()
-                ),
-                None => text.to_string(),
-            }
-            };
-            let mut question = format!("{opening}\nWenlan has: {}", display(&memory.content));
+            // The person decides from this prompt, so both texts are whole.
+            let mut question = format!("{opening}\nWenlan has: {}", memory.content);
             if let Some(newer) = newer {
                 question.push_str(&format!(
                     "\n{} now says: {}",
                     tool.unwrap_or("The AI tool"),
-                    display(newer)
+                    newer
                 ));
             } else {
                 let tool = tool.unwrap_or("The AI tool");
