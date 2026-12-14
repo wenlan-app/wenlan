@@ -123,7 +123,7 @@ fn thumbnail(path: &Path, bytes: &[u8]) -> Option<String> {
     // Recheck ownership, contents and size on every scan. Reuse only the
     // rasterization of identical bytes in the same format. Keep no paths or
     // source files, and retain at most one catalog's worth of thumbnails.
-    type Thumbnails = BTreeMap<(bool, [u8; 32]), String>;
+    type Thumbnails = BTreeMap<(bool, [u8; 32]), Option<String>>;
     static THUMBNAILS: Mutex<Thumbnails> = Mutex::new(BTreeMap::new());
     let svg = path.extension().is_some_and(|ext| ext == "svg");
     let key = (svg, Sha256::digest(bytes).into());
@@ -132,16 +132,16 @@ fn thumbnail(path: &Path, bytes: &[u8]) -> Option<String> {
         .ok()
         .and_then(|map| map.get(&key).cloned())
     {
-        return Some(hit);
+        return hit;
     }
-    let png = render_thumbnail(svg, bytes)?;
+    let png = render_thumbnail(svg, bytes);
     if let Ok(mut map) = THUMBNAILS.lock() {
         if map.len() >= super::MAX_SKILLS {
             map.clear();
         }
         map.insert(key, png.clone());
     }
-    Some(png)
+    png
 }
 
 fn render_thumbnail(svg: bool, bytes: &[u8]) -> Option<String> {

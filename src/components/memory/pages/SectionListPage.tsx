@@ -507,7 +507,7 @@ export function SectionListPage({
 
       <SectionBody {...(ownSkills ? { className: "directory-panel", id: `${id}-panel`, role: "tabpanel", "aria-labelledby": `${id}-${tab}` } : {})}>
       {directory ? (
-        heldSkills.isPending ? <p role="status" className="section-list-state">{t("pages.overview.loading")}</p>
+        heldSkills.isPending ? <p role="status" className="section-list-state">{t("rulesSetup.skillList.directoryLoading")}</p>
           : heldSkills.isError || (tab === "plugins" ? !heldSkills.data.pluginSkills : !heldSkills.data.connectors) ? (
             <div role="alert" className="section-list-state">
               <p>{t("rulesSetup.skillList.directoryFailed")}</p>

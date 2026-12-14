@@ -610,7 +610,7 @@ fn one_space_lives_under_spaces_and_moves_with_its_scope() {
 }
 
 #[test]
-fn local_skill_inventory_keeps_each_tool_before_grouping_by_name() {
+fn local_skill_inventory_deduplicates_by_name() {
     let temp = tempfile::tempdir().unwrap();
     let home = temp.path();
     let root = home.join("wenlan");
@@ -620,10 +620,10 @@ fn local_skill_inventory_keeps_each_tool_before_grouping_by_name() {
         std::fs::create_dir_all(&folder).unwrap();
         std::fs::write(folder.join("SKILL.md"), "Weather").unwrap();
     }
-    let rows = scan_local_in_home(&root, &tools, home, |_| false);
+    let rows = scan_local_in_home(&root, &tools, home, false, |_| false);
     assert_eq!(
         rows.iter().map(|s| s.tool.as_deref()).collect::<Vec<_>>(),
-        [Some("claudecode"), Some("codexcli")]
+        [Some("claudecode")]
     );
     // A legacy import still picks the first eligible folder once.
     let first = scan_local(&root, &tools);

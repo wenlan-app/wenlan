@@ -333,7 +333,7 @@ function SkillItem({ skill, autoShared, onOpen, waiting, updated, onNote, source
 }
 
 /** Where a held skill applies: the chip says it, the tag says which tools hold it when not all do. */
-export function SkillTags({ skill, tile = false }: { readonly skill: HeldSkill; readonly tile?: boolean }) {
+export function SkillTags({ skill, tile = false, hideOnly = false }: { readonly skill: HeldSkill; readonly tile?: boolean; readonly hideOnly?: boolean }) {
   const { t, i18n } = useTranslation();
   const where = placed(skill);
   const names = toolNames(skill);
@@ -341,7 +341,7 @@ export function SkillTags({ skill, tile = false }: { readonly skill: HeldSkill; 
   // A withheld skill (its check did not pass): Wenlan stopped updating it, whatever copies an earlier delivery left.
   const tag = skill.withheld ? t("rulesSetup.skillList.tagNotUpdated")
     : where.kind === "every" || where.kind === "space" ? null
-    : names.length === 1 ? t("rulesSetup.skillList.tagOnly", { name: names[0] })
+    : names.length === 1 ? (hideOnly ? null : t("rulesSetup.skillList.tagOnly", { name: names[0] }))
     : names.length === 2 ? toolList(i18n.resolvedLanguage, names)
     // More than two names would wrap the tag: say how many, and name them on hover.
     : names.length > 2 ? t("rulesSetup.skillList.tagSome", { count: names.length })

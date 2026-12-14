@@ -706,7 +706,7 @@ async fn scan_then_import_takes_in_only_what_the_scan_finds() {
     std::fs::create_dir_all(&outside).unwrap();
     std::fs::write(outside.join("SKILL.md"), "x").unwrap();
 
-    let found = scan_local_in(&scratch.world).await.unwrap();
+    let found = scan_local_in(&scratch.world, false).await.unwrap();
     assert_eq!(found.skills.len(), 1);
     assert_eq!(found.skills[0].name, "my-review");
     assert_eq!(found.skills[0].path, mine.display().to_string());
@@ -734,7 +734,7 @@ async fn scan_then_import_takes_in_only_what_the_scan_finds() {
         .join("my-review")
         .join(MANAGED_MARKER)
         .is_file());
-    assert!(scan_local_in(&scratch.world)
+    assert!(scan_local_in(&scratch.world, false)
         .await
         .unwrap()
         .skills

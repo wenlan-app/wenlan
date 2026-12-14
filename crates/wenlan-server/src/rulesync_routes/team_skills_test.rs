@@ -765,7 +765,7 @@ fn ux_skill_share_3_the_tool_scan_leaves_out_only_folders_placed_for_a_team() {
                 super::team_skill_folders_in(&fixture.setup.home_files().unwrap(), &manifest)
             })
             .unwrap_or_default();
-        crate::rulesync_registry::scan_sources(registry.path(), &home, &folders)
+        crate::rulesync_registry::scan_sources(registry.path(), &home, &folders, false)
             .into_iter()
             .map(|skill| skill.name)
             .collect::<Vec<_>>()
@@ -802,6 +802,7 @@ fn ux_skill_share_3_the_tool_scan_leaves_out_only_folders_placed_for_a_team() {
         registry.path(),
         &home,
         &std::collections::BTreeSet::new(),
+        false,
     )
     .into_iter()
     .map(|skill| skill.name)
@@ -886,7 +887,7 @@ fn tool_scan(fixture: &Fixture, registry: &Path) -> Vec<String> {
             super::team_skill_folders_in(&fixture.setup.home_files().unwrap(), &manifest)
         })
         .unwrap_or_default();
-    crate::rulesync_registry::scan_sources(registry, &fixture.setup.home, &folders)
+    crate::rulesync_registry::scan_sources(registry, &fixture.setup.home, &folders, false)
         .into_iter()
         .map(|skill| skill.name)
         .collect()

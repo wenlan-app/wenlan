@@ -2061,6 +2061,7 @@ pub fn scan_local_in_home(
     root: &Path,
     tool_dirs: &[PathBuf],
     home: &Path,
+    keep_tool_copies: bool,
     leave_out: impl Fn(&Path) -> bool,
 ) -> Vec<LocalSkill> {
     if !std::fs::symlink_metadata(home).is_ok_and(|meta| meta.is_dir()) {
@@ -2076,9 +2077,7 @@ pub fn scan_local_in_home(
         .filter(|dir| under_home(dir))
         .cloned()
         .collect();
-    // Keep each tool for display. Stable ordering preserves the first eligible
-    // source for callers that pick a single folder by name.
-    scan_local_where(root, &tool_dirs, true, |dir| {
+    scan_local_where(root, &tool_dirs, keep_tool_copies, |dir| {
         !leave_out(dir)
             && under_home(dir)
             && std::fs::symlink_metadata(dir.join("SKILL.md")).is_ok_and(|m| m.is_file())

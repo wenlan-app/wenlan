@@ -9,7 +9,7 @@ import wenlanIcon from "../../../assets/icon.png";
 import "./pluginDirectory.css";
 
 type Connector = { readonly tool: string; readonly name: string };
-type Plugin = { plugin: string; displayName?: string; iconPng?: string; sources: Map<string, string[]>; settings: Map<string, boolean>; skillIcons: Map<string, Map<string, string>> };
+type Plugin = { plugin: string; displayName?: string; iconPng?: string; sources: Map<string, string[]>; settings: Map<string, boolean | undefined>; skillIcons: Map<string, Map<string, string>> };
 
 // Only identical plugin identifiers are grouped. Marketplace suffixes distinguish sources.
 function pluginsById(rows: readonly PluginSkills[]): Plugin[] {
@@ -38,7 +38,7 @@ const displayName = (name: string) => Object.prototype.hasOwnProperty.call(title
 function pluginLabel({ plugin: id, displayName: title }: Plugin, names: readonly string[], includes: (name: string | undefined) => string): string {
   const [name, ...market] = id.split("@");
   const label = title ?? (/^(app|dev)-[0-9a-f]{24,}$/i.test(name)
-    ? names.length ? includes(names[0]) : `${includes(undefined)} · ${name.slice(-6)}`
+    ? names.length ? includes(names[0]) : includes(undefined)
     : displayName(name));
   return market.length ? `${label} (${market.join("@")})` : label;
 }
@@ -108,7 +108,30 @@ export function PluginDirectory({ rows, connectors, query, kind }: {
 }) {
   const { t } = useTranslation();
   if (kind === "plugins") {
-    const all = pluginsById(rows);
+    const grouped = new Map<string, Plugin>();
+    for (const plugin of pluginsById(rows)) {
+      const allNames = [...new Set([...plugin.sources.values()].flat())];
+      const label = pluginLabel(plugin, allNames, (name) => name ? t("rulesSetup.skillList.pluginIncludes", { name }) : t("rulesSetup.skillList.unnamedPlugin"));
+      const key = label.toLocaleLowerCase();
+      const existing = grouped.get(key);
+      if (!existing) {
+        grouped.set(key, plugin);
+        continue;
+      }
+      existing.iconPng ??= plugin.iconPng;
+      for (const [tool, names] of plugin.sources) {
+        if (existing.sources.has(tool) && existing.settings.get(tool) !== plugin.settings.get(tool)) {
+          existing.settings.set(tool, undefined);
+        } else if (!existing.sources.has(tool) && plugin.settings.has(tool)) {
+          existing.settings.set(tool, plugin.settings.get(tool));
+        }
+        existing.sources.set(tool, [...new Set([...(existing.sources.get(tool) ?? []), ...names])]);
+      }
+      for (const [tool, icons] of plugin.skillIcons) {
+        existing.skillIcons.set(tool, new Map([...(existing.skillIcons.get(tool) ?? []), ...icons]));
+      }
+    }
+    const all = [...grouped.values()];
     const shown = all.map((plugin) => ({ plugin, names: filteredNames(plugin, query, null) })).filter(({ plugin, names }) =>
       names.length > 0 || matchesQuery(query, plugin.plugin, plugin.displayName, displayName(plugin.plugin.split("@")[0]), ...[...plugin.sources.keys()].map(targetDisplayName)));
     if (!shown.length) return <p className="plugin-directory-empty">{t(all.length ? "rulesSetup.skillList.directoryNoMatches" : "rulesSetup.skillList.directoryEmptyPlugins")}</p>;
