@@ -3966,8 +3966,9 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   and From plugins filters. The first counts held and local names. The
   second counts each skill once per package, even across multiple apps
   and versions. Press a selected filter again to return to both sources.
-  The tab's header reads "Skills" with New and "⋯" (Bring in, Restore); the
-  total shows once, on the "All · 37" chip. A tile's description ends at the
+  The tab's header reads "Skills" with New and "⋯" (Bring in, Restore) and
+  no total; without plugin files the total shows once, on the "All · 37"
+  chip, and with them on the two filters. A tile's description ends at the
   last whole sentence that fits its two lines (the first sentence, cut, when
   even that one does not); the opened skill shows all of it. Under it the same status line: the tools' logos,
   "Used by 8 tools" and a pill "N need you" that counts exactly the rows of
