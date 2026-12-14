@@ -160,7 +160,7 @@ export function RulesAppliedLine({ lines, onUndone }: { readonly lines: readonly
         {seen.has(key) && <ul className="find-skills-muted rules-applied-texts" dir="auto">
           {folded ? line.changes.map((change) => <li key={change.id} className="rules-applied-change">
             <span className="rules-applied-change-head">{dateTime.format(change.at * 1000)}<span aria-hidden="true"> · </span>
-              <button type="button" className="rules-need-link" disabled={busy !== null} onClick={() => void undo([change])}>{t("rulesSetup.need.appliedUndo")}</button></span>
+              <button type="button" className="rules-need-link" aria-label={`${t("rulesSetup.need.appliedUndo")} ${dateTime.format(change.at * 1000)}`} disabled={busy !== null} onClick={() => void undo([change])}>{t("rulesSetup.need.appliedUndo")}</button></span>
             {change.texts?.map((text, index) => <div key={index} className="rules-applied-change-text">{text}</div>)}
           </li>) : line.texts?.map((text, index) => <li key={index}>{text}</li>)}
         </ul>}

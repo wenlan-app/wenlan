@@ -101,7 +101,7 @@ describe("rules applied line", () => {
   it("folds changes by the same tool and undoes only the chosen change", async () => {
     renderLine([1, 2, 3, 4, 5].map((at) => ({ id: `c${at}`, kind: "changed", by: "Codex", count: 2, at })));
     fireEvent.click(screen.getByRole("button", { name: "Codex changed your rules 5 times" }));
-    const buttons = screen.getAllByRole("button", { name: "Undo" });
+    const buttons = screen.getAllByRole("button", { name: /^Undo / });
     fireEvent.click(buttons[2]);
     await screen.findByRole("status");
     expect({ buttons: buttons.length, calls: api.undo.mock.calls }).toEqual({ buttons: 5, calls: [["c3"]] });
