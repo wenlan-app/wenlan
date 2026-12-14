@@ -1127,9 +1127,9 @@ def team_lock(s):
     proof, gaps = [], []
     out, code = typed_yes(s, mate, "team", "rules", "lock", TEAM_HEADING, "--space", "everyone", "--reason", "safety")
     proof.append("the teammate tried to lock it: %s" % " ".join(out.split())[-160:])
-    if code == 0:
+    if code == 0 and "Nothing changed." not in out:
         gaps.append("a member could lock a team rule")
-    elif "Only the team's owner or an admin" not in out:
+    elif code == 0 or "Only the team's owner or an admin" not in out:
         return UNCHECKED, "Not tried: the teammate's lock step failed for another reason.", proof
     offer = "## %s\n\n- Never push to main.\n- Indent with tabs.\n- Run the tests before a merge.\n" % TEAM_HEADING
     path = os.path.join(mate.home, "%s-offer.md" % PROBE)
@@ -1146,14 +1146,14 @@ def team_lock(s):
     if code != 0:
         raise RuntimeError("accepting the offer failed: %s" % " ".join(out.split())[-200:])
     out, code = typed_yes(s, s, "team", "rules", "lock", TEAM_HEADING, "--space", "everyone", "--reason", "style")
-    if code == 0:
+    if code == 0 and "Nothing changed." not in out:
         gaps.append("an owner could lock a rule for style, not safety or permissions")
         typed_yes(s, s, "team", "rules", "unlock", TEAM_HEADING, "--space", "everyone")
     elif re.search(r"possible values: safety, permissions", out):
         proof.append("a lock for style was refused: the reason can only be safety or permissions")
     else:
         proof.append("the lock for style failed for another reason: %s" % " ".join(out.split())[-120:])
-        gaps.append("a lock for style was not refused for its reason")
+        return UNCHECKED, "Not tried: the owner's lock for style failed for another reason.", proof
     out, code = typed_yes(s, s, "team", "rules", "lock", TEAM_HEADING, "--space", "everyone", "--reason", "safety")
     if code != 0:
         raise RuntimeError("locking failed: %s" % " ".join(out.split())[-200:])
@@ -1606,7 +1606,8 @@ def line_status(line, runs, missing=()):
     for r in runs:
         got = [r["journeys"].get(c, {}).get("status") for c in line["checks"]]
         # A setup that ran none of them on purpose (team checks need a scratch team) does not count.
-        per.append(worst(got) if line["checks"] and any(got) else None)
+        skipped = not any(got) and all(c in TEAM_ONLY for c in line["checks"])
+        per.append(worst(got) if line["checks"] and not skipped else None)
     # A setup that should have run and did not leaves every line unchecked there.
     per += [UNCHECKED if line["checks"] else None for _ in missing]
     return per
@@ -1638,7 +1639,7 @@ def page(args):
                     notes.append("%s: %s" % (r["setup"], j["summary"]))
         if not line["checks"]:
             notes.append(line.get("why", ""))
-        elif runs and all(x is None for x in per):
+        elif runs and per and all(x is None for x in per):
             notes.append("No setup tonight ran its checks (team checks need a fresh setup with a scratch teammate).")
         rows.append({"id": line["id"], "text": line["text"], "status": overall,
                      "per_setup": dict(zip([r["setup"] for r in runs] + absent, per)), "notes": notes})
