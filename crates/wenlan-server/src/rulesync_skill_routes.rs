@@ -81,7 +81,7 @@ fn listens_only_here() -> bool {
     )
 }
 
-fn require_personal_scope(headers: &HeaderMap) -> Result<(), ServerError> {
+pub(crate) fn require_personal_scope(headers: &HeaderMap) -> Result<(), ServerError> {
     if !rulesync_personal::enabled() {
         return Err(ServerError::ValidationError(
             wenlan_core::rulesync_personal::SYNC_OFF.into(),

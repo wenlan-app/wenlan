@@ -1,0 +1,388 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Rule-file review questions answered in the host's own question box.
+
+use axum::http::HeaderMap;
+use wenlan_types::personal_rules::{shown_text_lines, AiToolAnswerSource, ShownRuleLine};
+use wenlan_types::rulesync::{
+    AiToolRuleReview, AiToolRuleReviewAnswer, AiToolRuleReviews, RulesReviewContent,
+    RulesReviewItem,
+};
+
+use super::personal_rules::ai_tool::{
+    peer_address, require_ai_tool, Peer, ANSWER_IN_WENLAN, MOST_ASKED_TEXT, SHOWN_LAYER_WORDS,
+    SHOWN_LINE_WORDS,
+};
+use super::*;
+
+pub(super) async fn waiting(
+    peer: Peer,
+    headers: HeaderMap,
+) -> Result<Json<AiToolRuleReviews>, ServerError> {
+    require_ai_tool(
+        &headers,
+        peer_address(peer),
+        crate::security::bind_scope_from_env(),
+    )?;
+    crate::rulesync_registry::require_personal_scope(&headers)?;
+    tokio::task::spawn_blocking(|| waiting_reviews(&Setup::system()?))
+        .await
+        .map_err(|error| ServerError::Internal(error.to_string()))?
+        .map(Json)
+        .map_err(personal_rules::server_error)
+}
+
+pub(super) async fn answer(
+    State(state): State<SharedState>,
+    peer: Peer,
+    headers: HeaderMap,
+    Json(request): Json<AiToolRuleReviewAnswer>,
+) -> Result<Json<RulesSyncReport>, ServerError> {
+    require_ai_tool(
+        &headers,
+        peer_address(peer),
+        crate::security::bind_scope_from_env(),
+    )?;
+    crate::rulesync_registry::require_personal_scope(&headers)?;
+    if request.source != AiToolAnswerSource::HostPrompt {
+        return Err(ServerError::ValidationError(ANSWER_IN_WENLAN.into()));
+    }
+    let generated = if state.read().await.db.is_some() {
+        personal_rules::tool_lines_within(&state, personal_rules::LIBRARY_WAIT).await?
+    } else {
+        crate::skill_grow::ToolFileLines::nothing_generated()
+    };
+    tokio::task::spawn_blocking(move || {
+        let setup = Setup::system_ready().map_err(personal_rules::server_error)?;
+        answer_shown(&setup, &request, |root, manifest| {
+            setup.sync_member(root, manifest, &generated, SyncCaller::Background)
+        })
+        .map(Json)
+    })
+    .await
+    .map_err(|error| ServerError::Internal(error.to_string()))?
+}
+
+fn answer_shown(
+    setup: &Setup,
+    request: &AiToolRuleReviewAnswer,
+    sync: impl FnOnce(&FileRoot, &mut Manifest) -> Result<RulesSyncReport>,
+) -> Result<RulesSyncReport, ServerError> {
+    if request.source != AiToolAnswerSource::HostPrompt {
+        return Err(ServerError::ValidationError(ANSWER_IN_WENLAN.into()));
+    }
+    let waiting = waiting_reviews(setup).map_err(personal_rules::server_error)?;
+    let card = waiting
+        .cards
+        .into_iter()
+        .find(|card| card.id == request.id)
+        .ok_or_else(|| ServerError::ValidationError(ANSWER_IN_WENLAN.into()))?;
+    if card.token != request.token {
+        return Err(ServerError::Conflict(
+            personal_rules::ai_tool::NOT_SHOWN.into(),
+        ));
+    }
+    if !card.answers.contains(&request.choice) {
+        return Err(ServerError::ValidationError(ANSWER_IN_WENLAN.into()));
+    }
+    let decision = PullbackDecision {
+        id: card.id.clone(),
+        action: request.choice,
+        file: None,
+    };
+    setup
+        .review_as(
+            &decision,
+            personal_rules::MasterChangeOrigin::AiTool,
+            Some((&card, &request.token)),
+            sync,
+        )
+        .map_err(personal_rules::server_error)
+}
+
+/// Include every managed rule file: a change to another tool can change what
+/// answering the card would do, even if the edited file itself is unchanged.
+pub(super) fn token(
+    root: &FileRoot,
+    manifest: &Manifest,
+    card: &AiToolRuleReview,
+) -> Result<String> {
+    let files = manifest
+        .delivered
+        .iter()
+        .filter_map(|(path, delivery)| matches!(delivery.kind, Kind::Rule { .. }).then_some(path))
+        .map(|path| Ok((path, root.read(path, false)?)))
+        .collect::<Result<Vec<_>>>()?;
+    fingerprint(&(
+        manifest,
+        &card.id,
+        &card.reason,
+        &card.tool,
+        &card.before,
+        &card.after,
+        &card.answers,
+        card.leaves_shared,
+        files,
+    ))
+}
+
+fn rule_items(setup: &Setup) -> Result<Vec<RulesReviewItem>> {
+    Ok(review_list::local_queue(setup)?.items.into_iter().filter(|item| {
+        matches!(&item.content, RulesReviewContent::PersonalPlan { .. }) ||
+        matches!(&item.content, RulesReviewContent::ToolEdit { card } if
+            matches!(card.reason_code, Some(Code::ScopeEdit | Code::UnverifiedRule | Code::CompetingRules | Code::RuleFileRemoved | Code::ReadWhenNeededEdit)))
+    }).collect())
+}
+
+fn reason(item: &RulesReviewItem) -> String {
+    let RulesReviewContent::ToolEdit { card } = &item.content else {
+        return "A proposed rule change needs your review.".into();
+    };
+    if card.files.len() != 1 {
+        return "Several tools changed the same rule.".into();
+    }
+    if card.reason_code == Some(Code::ReadWhenNeededEdit) {
+        return "A rule was changed in its file.".into();
+    }
+    let tool = tool_for_path(Path::new(&card.files[0]))
+        .map(|target| target.tool.display_name())
+        .unwrap_or("An AI tool");
+    if card.reason_code == Some(Code::RuleFileRemoved) {
+        format!("{tool}'s rules file was removed outside Wenlan.")
+    } else {
+        format!("{tool} changed a shared rule in its own file.")
+    }
+}
+
+fn card_at(setup: &Setup, item: &RulesReviewItem) -> Result<Option<AiToolRuleReview>> {
+    let RulesReviewContent::ToolEdit { card } = &item.content else {
+        return Ok(None);
+    };
+    if card.files.len() != 1
+        || matches!(
+            card.reason_code,
+            Some(Code::RuleFileRemoved | Code::ReadWhenNeededEdit)
+        )
+    {
+        return Ok(None);
+    }
+    let path = Path::new(&card.files[0]);
+    let Some(tool) = tool_for_path(path) else {
+        return Ok(None);
+    };
+    let manifest = setup
+        .load_if_present()?
+        .context("run wenlan rules adopt first")?;
+    let Some(delivery) = manifest.delivered.get(path) else {
+        return Ok(None);
+    };
+    let Kind::Rule { base, .. } = &delivery.kind else {
+        return Ok(None);
+    };
+    let (before, after) = if let Some(scope) = manifest.scope_reviews.get(&item.id) {
+        if item.answers.contains(&PullbackAction::Revert)
+            && rulesync_layers::only_personal(base)? != scope.before
+        {
+            return Ok(None);
+        }
+        (scope.before.clone(), scope.after.clone())
+    } else {
+        let root = setup.home_files()?;
+        let current = read_rule(&root, path, Some(&delivery.kind))?;
+        (
+            rulesync_layers::only_personal(text(
+                delivery.observed.as_ref().unwrap_or(&delivery.delivered),
+            )?)?,
+            rulesync_layers::only_personal(text(&current)?)?,
+        )
+    };
+    let Some(lines) = shown_text_lines(&before, &after) else {
+        return Ok(None);
+    };
+    if !lines.iter().any(ShownRuleLine::is_change)
+        || SHOWN_LAYER_WORDS
+            + lines
+                .iter()
+                .map(|line| SHOWN_LINE_WORDS + line.text().chars().count())
+                .sum::<usize>()
+            > MOST_ASKED_TEXT
+    {
+        return Ok(None);
+    }
+    let answers = [
+        PullbackAction::AllTools,
+        PullbackAction::ToolOnly,
+        PullbackAction::Revert,
+    ]
+    .into_iter()
+    .filter(|action| item.answers.contains(action))
+    .collect();
+    Ok(Some(AiToolRuleReview {
+        id: item.id.clone(),
+        token: String::new(),
+        reason: reason(item),
+        tool: tool.tool.display_name().into(),
+        before,
+        after,
+        answers,
+        leaves_shared: card.leaves_shared.contains(&card.files[0]),
+    }))
+}
+
+fn snapshot(setup: &Setup, items: &[RulesReviewItem]) -> Result<Vec<AiToolRuleReview>> {
+    let mut cards = Vec::new();
+    if items.is_empty() {
+        return Ok(cards);
+    }
+    let _lock = setup.lock()?;
+    let root = setup.home_files()?;
+    let Some(manifest) = setup.load()? else {
+        return Ok(cards);
+    };
+    for item in items {
+        let Some(mut card) = card_at(setup, item)? else {
+            continue;
+        };
+        card.token = token(&root, &manifest, &card)?;
+        cards.push(card);
+    }
+    Ok(cards)
+}
+
+pub(super) fn waiting_reviews(setup: &Setup) -> Result<AiToolRuleReviews> {
+    // Status itself takes the setup lock. Two matching reads bind its card
+    // and choices to the same locked state used to compute their tokens.
+    let items = rule_items(setup)?;
+    let cards = snapshot(setup, &items)?;
+    let again = rule_items(setup)?;
+    ensure!(
+        items == again && cards == snapshot(setup, &again)?,
+        "Rule review changed. Ask again."
+    );
+    let first_askable = items
+        .first()
+        .is_some_and(|item| cards.first().is_some_and(|card| card.id == item.id));
+    Ok(AiToolRuleReviews {
+        count: items.len(),
+        first_reason: items.first().map(reason),
+        first_askable,
+        cards,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::rulesync_routes::tests::{Fixture, CLAUDE, CODEX};
+
+    fn waiting_scope() -> Fixture {
+        let fixture = Fixture::new();
+        fixture.adopt_from_plan();
+        fixture.write(CODEX, &fixture.text(CODEX).replace("Second rule.\n", ""));
+        let pending = fixture.sync_with("");
+        assert_eq!(pending.proposals.len(), 1);
+        fixture
+    }
+
+    #[test]
+    fn ux_chat_21_ai_tool_lists_and_applies_a_scope_review() {
+        let fixture = waiting_scope();
+        let waiting = waiting_reviews(&fixture.setup).unwrap();
+        assert_eq!(waiting.count, 1);
+        let card = &waiting.cards[0];
+        assert_eq!(card.tool, "Codex");
+        assert!(card.before.contains("Second rule."));
+        assert!(!card.after.contains("Second rule."));
+        assert!(card.answers.contains(&PullbackAction::AllTools));
+        let request = AiToolRuleReviewAnswer {
+            id: card.id.clone(),
+            token: card.token.clone(),
+            choice: PullbackAction::AllTools,
+            source: AiToolAnswerSource::HostPrompt,
+        };
+        let result = answer_shown(&fixture.setup, &request, |root, manifest| {
+            fixture.sync_review(root, manifest)
+        })
+        .unwrap();
+        assert!(result.proposals.is_empty(), "{result:?}");
+        assert!(!fixture.text(CLAUDE).contains("Second rule."));
+        let manifest = fixture.setup.load().unwrap().unwrap();
+        assert!(manifest
+            .personal_rule_history
+            .iter()
+            .any(
+                |id| personal_rules::read_version(&fixture.setup, &manifest, id)
+                    .unwrap()
+                    .summary
+                    .answered_via
+                    == Some(wenlan_types::personal_rules::AnsweredVia::AiTool)
+            ));
+
+        // An answer with no rule-text change must keep a current Bring in Undo.
+        let mut manifest = fixture.setup.load().unwrap().unwrap();
+        let head = manifest.personal_rule_history.last().unwrap().clone();
+        manifest.bring_in_rule_undo = Some(BringInRuleUndo {
+            previous_version: manifest.personal_rule_history[0].clone(),
+            current_version: head,
+        });
+        fixture.setup.save(&manifest).unwrap();
+        let before = manifest.clone();
+        personal_rules::checkpoint_master_change_with_origin(
+            &fixture.setup,
+            &mut manifest,
+            before,
+            personal_rules::MasterChangeOrigin::AiTool,
+        )
+        .unwrap();
+        let manifest = fixture.setup.load().unwrap().unwrap();
+        assert_eq!(
+            manifest
+                .bring_in_rule_undo
+                .as_ref()
+                .map(|receipt| &receipt.current_version),
+            manifest.personal_rule_history.last()
+        );
+    }
+
+    #[test]
+    fn ux_chat_21_ai_tool_refuses_stale_or_non_box_answers() {
+        let fixture = waiting_scope();
+        let card = waiting_reviews(&fixture.setup).unwrap().cards.remove(0);
+        let mut request = AiToolRuleReviewAnswer {
+            id: card.id.clone(),
+            token: "stale".into(),
+            choice: PullbackAction::AllTools,
+            source: AiToolAnswerSource::HostPrompt,
+        };
+        assert!(
+            answer_shown(&fixture.setup, &request, |root, manifest| fixture
+                .sync_review(root, manifest))
+            .is_err()
+        );
+        request.token = card.token;
+        request.source = AiToolAnswerSource::CardButton;
+        assert!(
+            answer_shown(&fixture.setup, &request, |root, manifest| fixture
+                .sync_review(root, manifest))
+            .is_err()
+        );
+        request.source = AiToolAnswerSource::HostPrompt;
+        request.choice = PullbackAction::Dismiss;
+        assert!(
+            answer_shown(&fixture.setup, &request, |root, manifest| fixture
+                .sync_review(root, manifest))
+            .is_err()
+        );
+        assert_eq!(waiting_reviews(&fixture.setup).unwrap().count, 1);
+        assert!(fixture.text(CLAUDE).contains("Second rule."));
+        fixture.write(
+            CLAUDE,
+            &fixture.text(CLAUDE).replace("One rule.", "Edited later."),
+        );
+        request.choice = PullbackAction::AllTools;
+        assert!(
+            answer_shown(&fixture.setup, &request, |root, manifest| fixture
+                .sync_review(root, manifest))
+            .is_err()
+        );
+    }
+}

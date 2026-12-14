@@ -3143,10 +3143,20 @@ pub(super) struct RulePlanUpdate {
     kept_shared_duplicates: Option<BTreeMap<String, BTreeSet<String>>>,
     /// What Wenlan did by itself, recorded with the same checkpoint.
     auto: Option<applied::AutoUpdate>,
+    preserve_bring_in_undo: bool,
 }
 
 impl RulePlanUpdate {
     pub(super) fn commit(self, manifest: &mut Manifest) {
+        if self.preserve_bring_in_undo {
+            if let Some(receipt) = manifest.bring_in_rule_undo.as_mut() {
+                if manifest.personal_rule_history.last() == Some(&receipt.current_version) {
+                    if let Some(current) = self.history.last() {
+                        receipt.current_version = current.clone();
+                    }
+                }
+            }
+        }
         manifest.master = self.master;
         manifest.personal_rule_origins = self.origins;
         manifest.personal_rule_history = self.history;
@@ -3208,6 +3218,7 @@ pub(super) fn stage_master_cleanup_history(
 #[derive(Clone, Copy)]
 pub(super) enum MasterChangeOrigin<'a> {
     Person,
+    AiTool,
     ToolEdit(&'a str),
     Source,
 }
@@ -3284,7 +3295,7 @@ fn stage_master_history_with_origin(
             });
         }
     }
-    if edits.is_empty() {
+    if edits.is_empty() && !matches!(origin, MasterChangeOrigin::AiTool) {
         return Ok(None);
     }
     // During adoption, the extension paths must remain recorded on disk until
@@ -3298,9 +3309,17 @@ fn stage_master_history_with_origin(
     } else {
         settled(manifest)?;
     }
-    let changes = preview_personal_rule_edits(&manifest.master, &edits)?;
+    let changes = if edits.is_empty() {
+        Vec::new()
+    } else {
+        preview_personal_rule_edits(&manifest.master, &edits)?
+    };
     let at = chrono::Utc::now().timestamp();
-    let confirmer = matches!(origin, MasterChangeOrigin::Person).then(|| "person".to_owned());
+    let confirmer = matches!(
+        origin,
+        MasterChangeOrigin::Person | MasterChangeOrigin::AiTool
+    )
+    .then(|| "person".to_owned());
     let proposer = match origin {
         MasterChangeOrigin::ToolEdit(tool) => {
             let name = personal_target(tool).map_or(tool, |target| target.tool.display_name());
@@ -3351,7 +3370,8 @@ fn stage_master_history_with_origin(
             author: confirmer.clone(),
             proposer,
             confirmer,
-            answered_via: None,
+            answered_via: matches!(origin, MasterChangeOrigin::AiTool)
+                .then_some(AnsweredVia::AiTool),
             layers: changes.iter().map(|change| change.layer.clone()).collect(),
         },
     );
@@ -3400,6 +3420,7 @@ fn stage_master_history_with_origin(
         merge_pages: false,
         kept_shared_duplicates: Some(kept_shared_duplicates),
         auto: None,
+        preserve_bring_in_undo: changes.is_empty() && matches!(origin, MasterChangeOrigin::AiTool),
     }))
 }
 
@@ -3876,6 +3897,7 @@ impl Setup {
             merge_pages: held.pages.as_ref().is_some_and(PagePlan::is_merge),
             kept_shared_duplicates: Some(kept_shared_duplicates),
             auto: held.auto.clone(),
+            preserve_bring_in_undo: false,
         };
         if prepared.operations.is_empty() {
             update.commit(&mut manifest);

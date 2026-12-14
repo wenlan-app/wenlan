@@ -963,6 +963,18 @@ and wait for evidence that people need them.
   原文：2026-12-01 design review gap 1: let the person OK each single
   rule/skill inside Claude Code and Codex via their own question box
   (direction relayed by the coordinator)。
+- **UX-CHAT-21** `shipped` A rule-file review can be answered in the local AI
+  tool's own question box when the whole change and its choices can be shown
+  safely. The question names the tool, shows every changed line and says only
+  the person can answer. The person's choice uses the same review as Wenlan;
+  leaving it waiting, closing the box or giving no answer changes nothing.
+  A stale answer, an unavailable choice or an answer from outside the host's
+  question box is refused. If the box cannot reach the person or the first
+  review cannot be shown whole, the reply gives the number waiting, the first
+  reason and where to answer. Tests
+  `ux_chat_21_ai_tool_lists_and_applies_a_scope_review`,
+  `ux_chat_21_ai_tool_refuses_stale_or_non_box_answers`, and
+  `ux_chat_21_without_a_box_rule_reviews_are_not_called_empty`.
 
 ## The big map
 

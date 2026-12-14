@@ -605,6 +605,7 @@ impl Setup {
                         file: None,
                     },
                     MasterChangeOrigin::ToolEdit(&target),
+                    None,
                     |root, manifest| sync(root, manifest),
                 ) {
                     Ok(report) => {
@@ -744,6 +745,7 @@ impl Setup {
                 file: None,
             },
             MasterChangeOrigin::ToolEdit(target),
+            None,
             |root, manifest| {
                 let kept = keep_other_tools_copies(manifest, target, &lines);
                 if !kept.is_empty() {

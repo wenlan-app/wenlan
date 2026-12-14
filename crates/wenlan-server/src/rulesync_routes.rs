@@ -75,6 +75,7 @@ pub(crate) mod real_setup_home;
 #[cfg(test)]
 mod real_setup_tests;
 mod restore_rules;
+mod review_ai_tool;
 mod review_list;
 mod rule_line_layers;
 mod rule_line_share;
@@ -154,6 +155,14 @@ pub(crate) fn register(router: TrackedRouter<SharedState>) -> TrackedRouter<Shar
             post(skill_update::undo),
         )
         .route("/api/rules/setup/review/preview", post(review_preview))
+        .route(
+            "/api/rules/review/ai-tool/waiting",
+            get(review_ai_tool::waiting),
+        )
+        .route(
+            "/api/rules/review/ai-tool/answer",
+            post(review_ai_tool::answer),
+        )
         .route("/api/rules/personal/show", post(personal_rules::show))
         .route("/api/rules/personal/propose", post(personal_rules::propose))
         .route("/api/rules/web/suggest", post(web_suggestions::suggest))
@@ -8170,7 +8179,12 @@ impl Setup {
         request: &PullbackDecision,
         sync: impl FnOnce(&FileRoot, &mut Manifest) -> Result<RulesSyncReport>,
     ) -> Result<RulesSyncReport> {
-        self.review_as(request, personal_rules::MasterChangeOrigin::Person, sync)
+        self.review_as(
+            request,
+            personal_rules::MasterChangeOrigin::Person,
+            None,
+            sync,
+        )
     }
 
     /// The answer to one card. `origin` says who the rule history names for
@@ -8180,11 +8194,15 @@ impl Setup {
         &self,
         request: &PullbackDecision,
         origin: personal_rules::MasterChangeOrigin<'_>,
+        shown: Option<(&wenlan_types::rulesync::AiToolRuleReview, &str)>,
         sync: impl FnOnce(&FileRoot, &mut Manifest) -> Result<RulesSyncReport>,
     ) -> Result<RulesSyncReport> {
         let _lock = self.lock()?;
         let root = self.home_files()?;
         let mut manifest = self.load()?.context("run wenlan rules adopt first")?;
+        if let Some((card, token)) = shown {
+            ensure!(review_ai_tool::token(&root, &manifest, card)? == token, "The change waiting is not the one that was shown. Ask again to see the current one.");
+        }
         rulesync_registry::check_skill_format(&self.data)?;
         let action = if manifest.scope_reviews.contains_key(&request.id) {
             rule_answer(PullbackKind::Scope, request.action)?

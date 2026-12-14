@@ -22,6 +22,9 @@ use wenlan_types::personal_rules::{
     AiToolAnswerReply, AiToolAnswerRequest, AiToolAnswerSource, AiToolPlanKind, AiToolWaitingPlan,
     ShownRuleLine,
 };
+use wenlan_types::rulesync::{
+    AiToolRuleReview, AiToolRuleReviewAnswer, AiToolRuleReviews, PullbackAction, RulesSyncReport,
+};
 use wenlan_types::rulesync_skill::{AiToolSkillAnswerRequest, AiToolWaitingSkill, SaveSkillResult};
 
 use super::WenlanMcpServer;
@@ -104,6 +107,8 @@ const NOT_CHANGED: &str =
 /// has no such route, and nothing is asked.
 const SKILL_WAITING_PATH: &str = "/api/skills/registry/ai-tool/waiting";
 const SKILL_ANSWER_PATH: &str = "/api/skills/registry/ai-tool/answer";
+const REVIEW_WAITING_PATH: &str = "/api/rules/review/ai-tool/waiting";
+const REVIEW_ANSWER_PATH: &str = "/api/rules/review/ai-tool/answer";
 pub(crate) const SKILL_SAVED: &str = "Saved. Your AI tools get the skill.";
 const SKILL_NOT_SAVED: &str =
     "Wenlan could not save the skill, so nothing changed. Answer it on the Rules screen in the Wenlan app, or in a terminal with `wenlan rules review`.";
@@ -269,6 +274,81 @@ pub(crate) fn skill_question(skill: &AiToolWaitingSkill) -> Option<String> {
         lines.extend(file.shown_lines()?);
     }
     (!skill.tools.is_empty() && !skill.files.is_empty()).then(|| lines.join("\n"))
+}
+
+fn review_choices(card: &AiToolRuleReview) -> Vec<(String, PullbackAction)> {
+    card.answers
+        .iter()
+        .map(|action| {
+            let label = match action {
+                PullbackAction::AllTools => "Use in all tools".to_string(),
+                PullbackAction::ToolOnly => format!("Keep in {} only", card.tool),
+                PullbackAction::Revert if card.leaves_shared => {
+                    "Put the shared rules back".to_string()
+                }
+                PullbackAction::Revert | PullbackAction::Dismiss => "No".to_string(),
+            };
+            (label, *action)
+        })
+        .collect()
+}
+
+fn review_question(card: &AiToolRuleReview) -> Option<String> {
+    let mut lines = vec![card.reason.clone()];
+    lines.extend(
+        wenlan_types::personal_rules::shown_text_lines(&card.before, &card.after)?
+            .iter()
+            .map(ShownRuleLine::asked),
+    );
+    if card.leaves_shared {
+        lines.push(format!(
+            "Keeping this version means Wenlan stops updating {}'s rules file.",
+            card.tool
+        ));
+    }
+    lines.push(ONLY_YOU.into());
+    Some(lines.join("\n"))
+}
+
+fn review_not_asked(waiting: &AiToolRuleReviews) -> String {
+    let noun = if waiting.count == 1 {
+        "question waits"
+    } else {
+        "questions wait"
+    };
+    format!("{} rule {noun}. {} {ONLY_YOU} Answer on the Rules screen in Wenlan or run `wenlan rules review`.",
+        waiting.count, waiting.first_reason.as_deref().unwrap_or("A rule change needs your review."))
+}
+
+async fn ask_review(peer: &Peer<RoleServer>, card: &AiToolRuleReview) -> Option<PullbackAction> {
+    use rmcp::model::{EnumSchema, PrimitiveSchemaDefinition};
+    let choices = review_choices(card);
+    let mut labels: Vec<String> = choices.iter().map(|(label, _)| label.clone()).collect();
+    labels.push("Leave it waiting".into());
+    let mut schema = ElicitationSchema::new(BTreeMap::new());
+    schema.properties.insert(
+        "choice".into(),
+        PrimitiveSchemaDefinition::Enum(EnumSchema::builder(labels).build()),
+    );
+    schema.required = Some(vec!["choice".into()]);
+    let params = ElicitRequestParams::FormElicitationParams {
+        meta: None,
+        message: review_question(card)?,
+        requested_schema: schema,
+    };
+    let result = peer
+        .create_elicitation_with_timeout(params, Some(HOST_PROMPT_TIMEOUT))
+        .await
+        .ok()?;
+    if result.action != ElicitationAction::Accept
+        || plan_answer_source(ASK_TOOL_NAME, None, Some(HostAnswer::Accept)).is_err()
+    {
+        return None;
+    }
+    let choice = result.content.as_ref()?.get("choice")?.as_str()?;
+    choices
+        .into_iter()
+        .find_map(|(label, action)| (label == choice).then_some(action))
 }
 
 fn text(message: &str) -> CallToolResult {
@@ -535,7 +615,76 @@ impl WenlanMcpServer {
     ) -> Result<CallToolResult, McpError> {
         let plan = match self.waiting_rule_plan().await {
             Ok(Some(plan)) => plan,
-            Ok(None) => return Ok(text(NOTHING_WAITING)),
+            Ok(None) => {
+                let plans = match self.waiting_plans().await {
+                    Ok(plans) => plans,
+                    Err(_) => return Ok(refusal(NOT_REACHED)),
+                };
+                if let Some(plan) = plans
+                    .iter()
+                    .find(|plan| plan.kind == AiToolPlanKind::Change)
+                {
+                    if let Some(answer) = self.ask_about_proposed_change(peer, &plan.id).await {
+                        return Ok(match answer {
+                            Ok(message) => text(message),
+                            Err(message) => refusal(message),
+                        });
+                    }
+                }
+                let waiting = match self
+                    .client
+                    .get_with_header::<AiToolRuleReviews>(
+                        REVIEW_WAITING_PATH,
+                        AI_TOOL_MARKER.0,
+                        AI_TOOL_MARKER.1,
+                    )
+                    .await
+                {
+                    Ok(waiting) => waiting,
+                    Err(_) => return Ok(refusal(NOT_REACHED)),
+                };
+                if waiting.count == 0 {
+                    if plans.iter().any(|plan| plan.kind == AiToolPlanKind::Change) {
+                        return Ok(text(&format!("1 rule question waits. A proposed rule change needs your review. {ONLY_YOU} Answer on the Rules screen in Wenlan or run `wenlan rules review`.")));
+                    }
+                    return Ok(text(NOTHING_WAITING));
+                }
+                if !self.host_prompt_reaches_the_person(peer)
+                    || !waiting.first_askable
+                    || waiting.cards.is_empty()
+                {
+                    return Ok(text(&review_not_asked(&waiting)));
+                }
+                let card = &waiting.cards[0];
+                let Some(choice) = ask_review(peer, card).await else {
+                    return Ok(text(CHANGE_LEFT_WAITING));
+                };
+                let request = AiToolRuleReviewAnswer {
+                    id: card.id.clone(),
+                    token: card.token.clone(),
+                    choice,
+                    source: AiToolAnswerSource::HostPrompt,
+                };
+                return Ok(
+                    match self
+                        .client
+                        .post_with_header::<_, RulesSyncReport>(
+                            REVIEW_ANSWER_PATH,
+                            &request,
+                            AI_TOOL_MARKER.0,
+                            AI_TOOL_MARKER.1,
+                        )
+                        .await
+                    {
+                    Ok(report) if !report.blocked.is_empty() => text(
+                        "Answered, but some tools need attention. Check the Rules screen in Wenlan or run `wenlan rules review`.",
+                    ),
+                    Ok(_) => text("Answered. Your rule review was applied."),
+                        Err(WenlanError::Api { status: 409, .. }) => refusal(CHANGED),
+                        Err(_) => refusal(NOT_CHANGED),
+                    },
+                );
+            }
             Err(_) => return Ok(refusal(NOT_REACHED)),
         };
         let question = question(&plan, &self.this_tool_name(peer));
