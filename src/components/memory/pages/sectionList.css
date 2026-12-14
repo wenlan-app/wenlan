@@ -176,6 +176,7 @@
 .directory-tabs button:focus-visible { outline: 2px solid var(--mem-focus-ring); outline-offset: 4px; }
 .directory-header .skills-list-search {
   margin: 0;
+  margin-inline-start: auto;
   flex: 0 1 264px;
   border: 0;
   background: var(--mem-hover);
@@ -183,7 +184,6 @@
   height: 40px;
 }
 .directory-panel { min-width: 0; display: flex; flex-direction: column; gap: 20px; }
-.directory-panel .skills-list-search { border: 0; background: var(--mem-hover); }
 .directory-panel .skills-list-tile { border: 0; background: transparent; }
 /* Keep a long review queue from pushing search and the skills off screen. */
 .directory-panel .rules-need-list { max-height: max(240px, 30dvh); overflow-y: auto; padding: 2px; }
@@ -202,13 +202,15 @@
   margin: 0;
 }
 .directory-panel li[data-skill] .skills-list-used .rules-need-link { margin-inline-start: 6px; }
-.directory-panel .skills-list-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.directory-panel .bundled-skills { margin: 24px 16px 0; }
-@container (max-width: 760px) {
-  .directory-header .skills-list-search { flex-basis: 100%; }
+.directory-panel .skills-list-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 42px 52px; }
+.directory-panel .skills-list-tiles:not(:empty) { padding-top: 12px; }
+.directory-panel .bundled-skills { padding-block: 12px 24px; }
+.directory-panel .skills-list-tiles:not(:empty) + .bundled-skills { padding-top: 42px; }
+@container (max-width: 830px) {
+  .directory-header .skills-list-search { order: 3; flex-basis: 100%; min-width: 0; }
 }
 @container (max-width: 590px) {
-  .directory-panel .skills-list-tiles, .directory-panel .plugin-directory, .directory-panel .bundled-skills { grid-template-columns: 1fr; }
+  .directory-panel .skills-list-tiles, .directory-panel .plugin-directory, .directory-panel .bundled-skills { grid-template-columns: 1fr; gap: 28px; }
 }
 @container (max-width: 340px) {
   .directory-tabs { gap: 10px; }

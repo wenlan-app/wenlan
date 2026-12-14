@@ -15,7 +15,7 @@ import {
 import { isWebBuild } from "../../../web/runtime";
 import { HELD_SKILLS_KEY, INSTALLED_SKILLS_KEY, LOCAL_SKILLS_KEY, refusalText } from "./FindSkillsView";
 import { targetDisplayName } from "./RulesToolsHeader";
-import { BundledSkills, bundledCount } from "./PluginSkillList";
+import { BundledSkills, bundledCount, DirectoryMark } from "./PluginSkillList";
 import { matchesQuery, TileSearch } from "./TileSearch";
 import { WhereChip } from "./WhereChip";
 import { ToolMarks } from "./ToolMarks";
@@ -245,7 +245,7 @@ export function SkillsList({ onOpen, held, pluginSkills = [], local = [], sharea
       {usedNotes}
       {removedLines.map((line) => <TileRemoved key={line.id} name={line.name} undoId={line.undoId} kept={line.kept} folders={line.folders} undoUnavailable={line.undoUnavailable} recoveryPending={!!line.recoveryPending} onNote={setNote} />)}
       {note && <p className="rules-setup-note" role={note.failed ? "alert" : "status"}>{note.message}</p>}
-      <TileSearch value={query} onChange={setQuery} label={t("rulesSetup.skillList.search")} />
+      {!listState && <TileSearch value={query} onChange={setQuery} label={t("rulesSetup.skillList.search")} />}
       {/* Cached files can be filtered by tool without counting as personal tiles. */}
       {(entries.length > 0 || pluginSkills.length > 0 || !team?.tiles.length) && <ToolFilterChips bundled={bundled} all={!entries.length && pluginSkills.length ? null : entries.length} active={shownFilter} onChange={setFilter} label={t("rulesSetup.where.placeLabel")} toolsLabel={t("rulesSetup.skillList.filterLabel")}
         everywhere={sharedCount ?? entries.filter((entry) => whereOf(entry) === null).length} some={entries.filter(someOf).length} place={shownPlace} onPlace={setPlace}
@@ -309,12 +309,15 @@ function SkillItem({ skill, autoShared, onOpen, waiting, updated, onNote, source
     <li className="skills-list-tile" data-skill={skill.name} data-reach={reachOf(skillWhere(skill), names.length > 0)}>
       <button type="button" className="skills-tile-button"
         aria-label={t("rulesSetup.skillList.open", { name: skill.name })} aria-describedby={`${skill.description ? `${detailId}-description ` : ""}${detailId}-tag`} onClick={onOpen}>
+        <DirectoryMark name={managedByWenlan ? "wenlan" : skill.name} skill={!managedByWenlan} iconPng={skill.iconPng} />
+        <span className="skills-tile-copy">
         <span className="skills-tile-title" title={skill.name}>{skill.name}</span>
         {setBy && <span className="skills-tile-set-by">{setBy}</span>}
         {skill.description && <span id={`${detailId}-description`} className="skills-tile-description" title={skill.description}>{skill.description}</span>}
         <span id={`${detailId}-tag`} className="skills-tile-tags"><SkillTags skill={skill} tile />
           {teamChip && <span className="skills-tile-tag" data-team>{teamChip}</span>}
           {teamChip && (teammateChange || changedSinceShared) && <span className="skills-tile-tag">{t(teammateChange ? "rulesSetup.store.teamSkill.teammate.tag" : "rulesSetup.store.teamSkill.changedTag")}</span>}</span>
+        </span>
       </button>
       {canShare && <button type="button" className="find-skills-link-button skills-list-use" disabled={use.isPending} aria-label={t("rulesSetup.skillList.useInAllToolsNamed", { name: skill.name })} onClick={() => use.mutate()}>{t(use.isPending ? "rulesSetup.skillList.usingInAllTools" : "rulesSetup.skillList.useInAllTools")}</button>}
       {waiting ? <TileWaiting name={skill.name} item={waiting} /> : updated && <TileUpdate line={updated} onNote={onNote} />}
@@ -445,9 +448,12 @@ function LocalSkillItem({ skill, onOpen, canUse, onUsed, waiting }: { readonly s
     <li className="skills-list-tile skills-tile-local" data-skill={skill.name} data-local data-reach={reachOf(undefined, skill.tools.length > 0)}>
       <button type="button" className="skills-tile-button"
         aria-label={t("rulesSetup.skillList.open", { name: skill.name })} aria-describedby={`${skill.description ? `${detailId}-description ` : ""}${detailId}-tag`} onClick={onOpen}>
+        <DirectoryMark name={skill.name} skill />
+        <span className="skills-tile-copy">
         <span className="skills-tile-title" title={skill.name}>{skill.name}</span>
         {skill.description && <span id={`${detailId}-description`} className="skills-tile-description" title={skill.description}>{skill.description}</span>}
         <span id={`${detailId}-tag`} className="skills-tile-tags">{!tooLarge && skill.tools.length ? <ToolMarks tools={skill.tools.map((id) => ({ id, name: targetDisplayName(id) }))} /> : <span className="skills-tile-tag">{localSkillTag(t, i18n.resolvedLanguage, skill, tooLarge)}</span>}</span>
+        </span>
       </button>
       {canUse && !tooLarge && !refusedForKey && <button type="button" className="find-skills-link-button skills-list-use" disabled={use.isPending}
         aria-label={t("rulesSetup.skillList.useInAllToolsNamed", { name: skill.name })} onClick={() => use.mutate()}>

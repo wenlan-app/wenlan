@@ -24,6 +24,7 @@ rmcp = { version = "~2.1", features = ["server", "transport-streamable-http-serv
 
 serde = { workspace = true }
 serde_json = { workspace = true }
+serde_yaml = { workspace = true }
 toml = { workspace = true }
 tokio = { workspace = true }
 tracing = { workspace = true }
@@ -57,6 +58,9 @@ base64 = "0.22"
 file-rotate = "0.8"
 tracing-throttle = "0.4"
 dom_query = "=0.27.0"
+image = { version = "0.25.10", default-features = false, features = ["png"] }
+# Rasterize local vector marks without font, file or nested raster support.
+resvg = { version = "0.51", default-features = false }
 url = "2.5"
 # Sign-in with an OpenID Connect provider (`team_auth`).
 openidconnect = { version = "4.1", default-features = false, features = ["reqwest", "rustls-tls"] }

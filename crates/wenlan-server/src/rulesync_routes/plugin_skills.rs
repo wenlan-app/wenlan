@@ -11,6 +11,19 @@ use axum::http::HeaderMap;
 use wenlan_core::rulesync_settings::personal::Catalog;
 use wenlan_types::held_skills::{LocalConnector, PluginSkills};
 
+#[path = "plugin_icons.rs"]
+mod plugin_icons;
+#[path = "plugin_settings.rs"]
+mod plugin_settings;
+
+#[derive(Default)]
+struct Metadata {
+    label: Option<String>,
+    enabled: Option<bool>,
+    icon: Option<String>,
+    skills: BTreeMap<String, String>,
+}
+
 const MAX_ENTRIES: usize = 4096;
 const MAX_SKILLS: usize = 1024;
 const MAX_LABEL_BYTES: usize = 96;
@@ -90,6 +103,15 @@ pub(super) async fn for_caller(
     .unwrap_or(None)
 }
 
+pub(super) fn held_icons(skills: &[super::HeldSkill]) -> BTreeMap<String, String> {
+    skills
+        .iter()
+        .filter_map(|skill| {
+            plugin_icons::held(&skill.bytes).map(|icon| (skill.summary.name.clone(), icon))
+        })
+        .collect()
+}
+
 fn scan_connectors(home: &Path) -> Option<Vec<LocalConnector>> {
     let catalog = Catalog::read(home).ok()?;
     let root = FileRoot::open_home(home).ok()?;
@@ -114,9 +136,9 @@ fn scan_connectors(home: &Path) -> Option<Vec<LocalConnector>> {
 fn scan_plugin_caches(roots: &[PluginCache]) -> Vec<PluginSkills> {
     let mut entries = BTreeSet::new();
     let mut budget = MAX_ENTRIES;
-    let mut labels = BTreeMap::new();
+    let mut metadata = BTreeMap::new();
     for root in roots {
-        scan_one_cache(root, &mut budget, &mut entries, &mut labels);
+        scan_one_cache(root, &mut budget, &mut entries, &mut metadata);
         if budget == 0 || entries.len() >= MAX_SKILLS {
             break;
         }
@@ -141,11 +163,19 @@ fn scan_plugin_caches(roots: &[PluginCache]) -> Vec<PluginSkills> {
         };
         let row = groups
             .entry((tool.clone(), key.clone()))
-            .or_insert_with(|| PluginSkills {
-                display_name: labels.remove(&(tool.clone(), market, plugin)),
-                tool,
-                plugin: key,
-                names: Vec::new(),
+            .or_insert_with(|| {
+                let meta = metadata
+                    .remove(&(tool.clone(), market, plugin))
+                    .unwrap_or_default();
+                PluginSkills {
+                    display_name: meta.label,
+                    configured_enabled: meta.enabled,
+                    icon_png: meta.icon,
+                    skill_icons: meta.skills,
+                    tool,
+                    plugin: key,
+                    names: Vec::new(),
+                }
             });
         if let Some(name) = name {
             row.names.push(name);
@@ -154,68 +184,101 @@ fn scan_plugin_caches(roots: &[PluginCache]) -> Vec<PluginSkills> {
     groups.into_values().collect()
 }
 
-// Only opaque package ids need a label from disk. Keep the id for grouping,
-// accept a short plain label only, and never return the manifest or its paths.
-fn display_label(root: &FileRoot, path: &Path) -> Option<String> {
-    if fs::symlink_metadata(path).ok()?.len() > 64 * 1024 {
+// Never return the manifest, arbitrary paths or a remote URL.
+fn read_interface(root: &FileRoot, path: &Path) -> Option<serde_json::Value> {
+    const LIMIT: usize = 64 * 1024;
+    let relative = path.strip_prefix(root.path()).ok()?;
+    if root.file_stamp(relative).ok()??.1 > LIMIT as u64 {
         return None;
     }
-    let relative = path.strip_prefix(root.path()).ok()?;
     let Snapshot::File { bytes, .. } = root.read_personal_file(relative, false).ok()? else {
         return None;
     };
-    let value: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
-    let title = value.pointer("/interface/displayName")?.as_str()?.trim();
-    let plain = title.replace(' ', "-");
-    is_safe_label(&plain).then(|| title.to_owned())
+    if bytes.len() > LIMIT {
+        return None;
+    }
+    let mut value: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+    let field = if value.pointer("/extensions/com.openai").is_some() {
+        "/extensions/com.openai/interface"
+    } else {
+        "/interface"
+    };
+    Some(value.pointer_mut(field)?.take())
+}
+
+fn display_label(interface: &serde_json::Value) -> Option<String> {
+    let title = interface.get("displayName")?.as_str()?.trim();
+    is_safe_label(&title.replace(' ', "-")).then(|| title.to_owned())
 }
 
 fn scan_one_cache(
     cache: &PluginCache,
     budget: &mut usize,
     out: &mut BTreeSet<(String, String, String, Option<String>)>,
-    labels: &mut BTreeMap<(String, String, String), String>,
+    metadata: &mut BTreeMap<(String, String, String), Metadata>,
 ) {
     let markets = child_directories(&cache.root, budget, false);
-    let root = (!markets.is_empty())
-        .then(|| FileRoot::open(&cache.root).ok())
-        .flatten();
+    if markets.is_empty() {
+        return;
+    }
+    let root = FileRoot::open(&cache.root).ok();
+    let settings = plugin_settings::enabled_plugins(cache);
     for (market, market_path) in markets {
         for (plugin, plugin_path) in child_directories(&market_path, budget, false) {
-            for (_version, version_path) in child_directories(&plugin_path, budget, true) {
+            let opaque = plugin.starts_with("app-") || plugin.starts_with("dev-");
+            let mut meta = Metadata {
+                enabled: settings.get(&format!("{plugin}@{market}")).copied(),
+                ..Metadata::default()
+            };
+            // The package graphic identifies the bundle, not its active version.
+            'versions: for (_version, version_path) in child_directories(&plugin_path, budget, true)
+                .into_iter()
+                .rev()
+            {
                 let manifest = match cache.tool {
                     "codexcli" => ".codex-plugin/plugin.json",
                     "claudecode" => ".claude-plugin/plugin.json",
                     _ => continue,
                 };
                 let standard = version_path.join("plugin.json");
-                let path = if cache.tool == "codexcli"
-                    && regular_file_without_symlink_ancestors(&standard)
-                {
-                    standard
-                } else {
-                    version_path.join(manifest)
-                };
-                if regular_file_without_symlink_ancestors(&path) {
-                    if plugin.starts_with("app-") || plugin.starts_with("dev-") {
-                        if let Some(label) =
-                            root.as_ref().and_then(|root| display_label(root, &path))
-                        {
-                            labels.insert(
-                                (cache.tool.to_owned(), market.clone(), plugin.clone()),
-                                label,
-                            );
+                let overlay = version_path.join(manifest);
+                let portable =
+                    cache.tool == "codexcli" && regular_file_without_symlink_ancestors(&standard);
+                if portable || regular_file_without_symlink_ancestors(&overlay) {
+                    if let Some(root) = root
+                        .as_ref()
+                        .filter(|_| meta.icon.is_none() || (opaque && meta.label.is_none()))
+                    {
+                        let interface = portable
+                            .then(|| read_interface(root, &standard))
+                            .flatten()
+                            .or_else(|| read_interface(root, &overlay));
+                        if let Some(interface) = interface {
+                            if opaque && meta.label.is_none() {
+                                meta.label = display_label(&interface);
+                            }
+                            if meta.icon.is_none() {
+                                meta.icon = plugin_icons::icon_png(root, &version_path, &interface);
+                            }
                         }
                     }
                     out.insert((cache.tool.to_owned(), market.clone(), plugin.clone(), None));
                     if out.len() >= MAX_SKILLS {
-                        return;
+                        break 'versions;
                     }
                 }
                 let skills_dir = version_path.join("skills");
                 for (name, skill_path) in child_directories(&skills_dir, budget, false) {
                     if !regular_file_without_symlink_ancestors(&skill_path.join("SKILL.md")) {
                         continue;
+                    }
+                    if !meta.skills.contains_key(&name) {
+                        if let Some(icon) = root
+                            .as_ref()
+                            .and_then(|root| plugin_icons::bundled(root, &skill_path))
+                        {
+                            meta.skills.insert(name.clone(), icon);
+                        }
                     }
                     out.insert((
                         cache.tool.to_owned(),
@@ -224,9 +287,13 @@ fn scan_one_cache(
                         Some(name),
                     ));
                     if out.len() >= MAX_SKILLS {
-                        return;
+                        break 'versions;
                     }
                 }
+            }
+            metadata.insert((cache.tool.to_owned(), market.clone(), plugin), meta);
+            if out.len() >= MAX_SKILLS {
+                return;
             }
         }
     }
@@ -398,30 +465,45 @@ mod tests {
                     tool: "claudecode".into(),
                     plugin: "wenlan".into(),
                     display_name: None,
+                    configured_enabled: None,
+                    icon_png: None,
+                    skill_icons: Default::default(),
                     names: vec!["brief".into()],
                 },
                 PluginSkills {
                     tool: "claudecode".into(),
                     plugin: "writer@acme".into(),
                     display_name: None,
+                    configured_enabled: None,
+                    icon_png: None,
+                    skill_icons: Default::default(),
                     names: vec!["draft".into()],
                 },
                 PluginSkills {
                     tool: "claudecode".into(),
                     plugin: "writer@other".into(),
                     display_name: None,
+                    configured_enabled: None,
+                    icon_png: None,
+                    skill_icons: Default::default(),
                     names: vec!["draft".into()],
                 },
                 PluginSkills {
                     tool: "codexcli".into(),
                     plugin: "empty".into(),
                     display_name: None,
+                    configured_enabled: None,
+                    icon_png: None,
+                    skill_icons: Default::default(),
                     names: vec![],
                 },
                 PluginSkills {
                     tool: "codexcli".into(),
                     plugin: "writer@acme".into(),
                     display_name: None,
+                    configured_enabled: None,
+                    icon_png: None,
+                    skill_icons: Default::default(),
                     names: vec!["draft".into(), "outline".into()],
                 },
             ]
@@ -501,6 +583,33 @@ mod tests {
         assert!(!json.contains("zz_secret_marker"), "{json}");
         assert!(!json.contains("AKIA"), "{json}");
         assert!(!json.contains(root.to_str().unwrap()), "{json}");
+    }
+
+    #[test]
+    fn settings_match_the_source_market_and_are_distinct_from_cache_presence() {
+        let (_temp, root) = canonical_tempdir();
+        let cache = root.join("plugins/cache");
+        for market in ["first", "second", "third"] {
+            add_skill(&cache, market, "writer", "1", "compose");
+        }
+        fs::write(
+            root.join("config.toml"),
+            r#"
+[plugins."writer@first"]
+enabled = true
+[plugins."writer@second"]
+enabled = false
+"#,
+        )
+        .unwrap();
+        let rows = serde_json::to_value(scan_plugin_caches(&[PluginCache {
+            tool: "codexcli",
+            root: cache,
+        }]))
+        .unwrap();
+        assert_eq!(rows[0]["configuredEnabled"], true);
+        assert_eq!(rows[1]["configuredEnabled"], false);
+        assert!(rows[2].get("configuredEnabled").is_none());
     }
 
     #[test]

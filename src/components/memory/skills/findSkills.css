@@ -139,6 +139,16 @@ button.skills-tile-state { cursor: pointer; }
 .skills-list-tiles[data-place="some"] .skills-list-use { opacity: 1; }
 @media (hover: none) { .skills-list-tile .skills-list-use { opacity: 1; } }
 @container (max-width: 520px) { .skills-list-tiles { grid-template-columns: 1fr; } .skills-list-tile .skills-list-use { opacity: 1; } }
+/* Personal skills use the same unboxed mark and text alignment as the directory. */
+.directory-panel .skills-list-tiles > li[data-skill] > .skills-tile-button { display: flex; flex-direction: row; align-items: flex-start; gap: 20px; padding: 0; }
+.directory-panel li[data-skill] .skills-tile-copy { display: grid; gap: 4px; min-width: 0; flex: 1; }
+.directory-panel li[data-skill] .skills-tile-title { font: 600 22px/1.15 var(--mem-font-heading, Georgia, serif); }
+.directory-panel li[data-skill] > p { padding: 4px 0 0 72px; }
+.directory-panel li[data-skill] > .skills-tile-state,
+.directory-panel li[data-skill] > .find-skills-link-button:not(.skills-list-use),
+.directory-panel li[data-skill] > .skills-list-use { margin: 4px 0 0 72px; }
+.directory-panel li[data-skill]:has(> .skills-list-use):hover { background: transparent; }
+.directory-panel li[data-skill] > .skills-tile-button:hover { background: transparent; }
 /* On a phone the chips wrap onto more lines, so none is cut off without a hint (UX-SKILL-55). */
 /* Share a rule with the team: where it goes. */
 .share-rule-choices { display: grid; gap: 10px; }

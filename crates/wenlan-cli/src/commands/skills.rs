@@ -2636,6 +2636,7 @@ mod tests {
             }],
             not_held: vec![],
             plugin_skills: None,
+            skill_icons: Default::default(),
             connectors: None,
         };
         assert!(held_for_a_person(&held, None)
@@ -2731,6 +2732,7 @@ mod tests {
             auto_shared: vec![],
             not_held: vec![],
             plugin_skills: None,
+            skill_icons: Default::default(),
             connectors: None,
         };
         let text = held_for_a_person(&held, None);
@@ -3387,6 +3389,7 @@ mod tests {
             auto_shared: vec![],
             not_held: vec![],
             plugin_skills: None,
+            skill_icons: Default::default(),
             connectors: None,
         };
         assert_eq!(
@@ -3405,6 +3408,7 @@ mod tests {
                 auto_shared: vec![],
                 not_held: vec![],
                 plugin_skills: None,
+                skill_icons: Default::default(),
                 connectors: None,
             },
             None,

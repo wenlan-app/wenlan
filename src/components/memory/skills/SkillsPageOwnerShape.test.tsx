@@ -468,7 +468,8 @@ describe("UX-SKILL-42: the Skills page", () => {
   it("UX-SKILL-42: the search narrows the tiles by name and description as you type, with the chosen tool, and Escape clears it", async () => {
     mount();
     await screen.findByRole("heading", { level: 1, name: "Skills · 39" });
-    const box = skillTiles().getByRole("searchbox", { name: "Search your skills" });
+    const box = screen.getByRole("searchbox", { name: "Search your skills" });
+    expect(box.closest(".directory-header")).toBeTruthy();
     await userEvent.type(box, "ORCA");
     expect(skillTiles().getAllByRole("listitem")).toHaveLength(1);
     expect(openSkill("orca-cli")).toBeVisible();
@@ -503,7 +504,8 @@ describe("UX-SKILL-42: the Skills page", () => {
     const before = allTitles();
     expect(before).toContain("New skill: Ship");
     const pill = screen.getByText(/\d+ needs? you$/).textContent;
-    const box = skillTiles().getByRole("searchbox", { name: "Search your skills" });
+    const box = screen.getByRole("searchbox", { name: "Search your skills" });
+    expect(box.closest(".directory-header")).toBeTruthy();
     await userEvent.type(box, "ship");
     await waitFor(() => expect(allTitles()).toEqual(["New skill: Ship"]));
     // A new skill has no tile yet, so its card is the match: no "No skill matches" line.

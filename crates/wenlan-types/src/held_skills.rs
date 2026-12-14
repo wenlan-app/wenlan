@@ -141,6 +141,13 @@ pub struct HeldSkillsList {
         skip_serializing_if = "Option::is_none"
     )]
     pub plugin_skills: Option<Vec<PluginSkills>>,
+    /// Thumbnails of held skills for the local person only.
+    #[serde(
+        rename = "skillIcons",
+        default,
+        skip_serializing_if = "std::collections::BTreeMap::is_empty"
+    )]
+    pub skill_icons: std::collections::BTreeMap<String, String>,
     /// Safe local MCP configuration names, for the person only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub connectors: Option<Vec<LocalConnector>>,
@@ -165,6 +172,15 @@ pub struct PluginSkills {
     /// The validated display label of an opaque app id. Never a package identifier.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub display_name: Option<String>,
+    /// Explicit setting in the host's user config. Never inferred from a cache hit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub configured_enabled: Option<bool>,
+    /// Sanitized, local PNG thumbnail, base64 without any URI or path.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon_png: Option<String>,
+    /// Per-skill artwork declared by this package, keyed by skill name.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub skill_icons: std::collections::BTreeMap<String, String>,
     pub names: Vec<String>,
 }
 
@@ -265,6 +281,7 @@ mod tests {
             }],
             not_held: vec![],
             plugin_skills: None,
+            skill_icons: Default::default(),
             connectors: None,
         };
         let json = serde_json::to_value(&list).unwrap();
@@ -279,6 +296,9 @@ mod tests {
             tool: "codexcli".into(),
             plugin: "writer@market".into(),
             display_name: None,
+            configured_enabled: Some(false),
+            icon_png: Some("thumbnail".into()),
+            skill_icons: Default::default(),
             names: vec!["draft".into()],
         }]);
         list.connectors = Some(vec![LocalConnector {
@@ -288,6 +308,8 @@ mod tests {
         let json = serde_json::to_value(&list).unwrap();
         assert_eq!(json["connectors"][0]["name"], "wenlan");
         assert_eq!(json["pluginSkills"][0]["tool"], "codexcli");
+        assert_eq!(json["pluginSkills"][0]["configuredEnabled"], false);
+        assert_eq!(json["pluginSkills"][0]["iconPng"], "thumbnail");
         assert_eq!(json["pluginSkills"][0]["plugin"], "writer@market");
         assert_eq!(json["pluginSkills"][0]["names"][0], "draft");
 

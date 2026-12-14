@@ -8,14 +8,17 @@ import wenlanIcon from "../../../assets/icon.png";
 import "./pluginDirectory.css";
 
 type Connector = { readonly tool: string; readonly name: string };
-type Plugin = { plugin: string; displayName?: string; sources: Map<string, string[]> };
+type Plugin = { plugin: string; displayName?: string; iconPng?: string; sources: Map<string, string[]>; settings: Map<string, boolean>; skillIcons: Map<string, Map<string, string>> };
 
 // Only identical plugin identifiers are grouped. Marketplace suffixes distinguish sources.
 function pluginsById(rows: readonly PluginSkills[]): Plugin[] {
   const plugins = new Map<string, Plugin>();
   for (const row of rows) {
-    const plugin: Plugin = plugins.get(row.plugin) ?? { plugin: row.plugin, sources: new Map() };
+    const plugin: Plugin = plugins.get(row.plugin) ?? { plugin: row.plugin, sources: new Map(), settings: new Map(), skillIcons: new Map() };
     plugin.displayName ??= row.displayName;
+    plugin.iconPng ??= row.iconPng;
+    if (row.skillIcons) plugin.skillIcons.set(row.tool, new Map(Object.entries(row.skillIcons)));
+    if (row.configuredEnabled !== undefined) plugin.settings.set(row.tool, row.configuredEnabled);
     const names = plugin.sources.get(row.tool) ?? [];
     for (const name of row.names) if (!names.includes(name)) names.push(name);
     plugin.sources.set(row.tool, names);
@@ -55,14 +58,19 @@ export function bundledCount(rows: readonly PluginSkills[], query = "", tool: st
 
 const marks = new Map([["notion", NotionLogo], ["github", GithubLogo], ["google-drive", GoogleDriveLogo], ["slack", SlackLogo]]);
 
-function DirectoryMark({ name }: { readonly name: string }) {
+export function DirectoryMark({ name, iconPng, skill = false }: {
+  readonly name: string; readonly iconPng?: string; readonly skill?: boolean;
+}) {
   const id = name.toLowerCase().replace(/\s+/g, "-");
   const letter = name.trim()[0]?.toUpperCase() ?? "?";
   const Mark = marks.get(id);
   // Known marks are reused; unrecognised names get a quiet monogram.
   const tone = [...name].reduce((sum, character) => sum + character.charCodeAt(0), 0) % 3;
-  return <span className="plugin-directory-mark" data-tone={tone}>
-    {id === "wenlan" ? <img src={wenlanIcon} alt="" /> : Mark ? <Mark size={36} aria-hidden /> : <ToolMark id={targetAgentId(id)} badge={letter} />}
+  return <span className="plugin-directory-mark" data-tone={tone} aria-hidden="true">
+    {iconPng ? <img src={`data:image/png;base64,${iconPng}`} alt="" />
+      : skill ? <span className="rules-tools-badge">{letter}</span>
+      : id === "wenlan" ? <img src={wenlanIcon} alt="" />
+      : Mark ? <Mark size={36} aria-hidden /> : <ToolMark id={targetAgentId(id)} badge={letter} />}
   </span>;
 }
 
@@ -78,13 +86,19 @@ export function PluginDirectory({ rows, connectors, query, kind }: {
     return <div className="plugin-directory">{shown.map(({ plugin, names }) => {
       const allNames = [...new Set([...plugin.sources.values()].flat())];
       const label = pluginLabel(plugin, allNames, (name) => name ? t("rulesSetup.skillList.pluginIncludes", { name }) : t("rulesSetup.skillList.unnamedPlugin"));
+      const count = allNames.length ? t("rulesSetup.where.skillsN", { count: allNames.length }) : "";
       return <details className="plugin-directory-entry" key={plugin.plugin}>
         <summary>
-          <DirectoryMark name={plugin.displayName ?? plugin.plugin.split("@")[0]} />
+          <DirectoryMark name={plugin.displayName ?? plugin.plugin.split("@")[0]} iconPng={plugin.iconPng} />
           <span className="plugin-directory-copy">
             <strong>{label}</strong>
-            <span>{[...plugin.sources.keys()].map(targetDisplayName).join(", ")}</span>
-            {allNames.length > 0 && <span>{t("rulesSetup.skillList.cachedSkills", { count: allNames.length })}</span>}
+            {[...plugin.sources.keys()].map(id => {
+              const enabled = plugin.settings.get(id);
+              const status = t(enabled === undefined ? "rulesSetup.skillList.pluginCached"
+                : enabled ? "rulesSetup.skillList.pluginOn" : "rulesSetup.skillList.pluginOff", { tool: targetDisplayName(id) });
+              return <span key={id}>{status}{plugin.sources.size === 1 && count ? " · " + count : ""}</span>;
+            })}
+            {plugin.sources.size > 1 && count && <span>{count}</span>}
           </span>
         </summary>
         <div className="plugin-directory-detail">
@@ -130,10 +144,15 @@ export function BundledSkills({ rows, query, tool }: {
     const allNames = [...new Set([...plugin.sources.values()].flat())];
     const label = pluginLabel(plugin, allNames, (name) => name ? t("rulesSetup.skillList.pluginIncludes", { name }) : t("rulesSetup.skillList.unnamedPlugin"));
     return [...new Set(names.map((item) => item.name))].map((name) => {
-      const sources = [...new Set(names.filter((item) => item.name === name).map((item) => item.label))];
+      const matches = names.filter((item) => item.name === name);
+      const sources = [...new Set(matches.map((item) => item.label))];
+      const artwork = matches.map(({ id }) => plugin.skillIcons.get(id)?.get(name)).find(Boolean);
       return <div className="bundled-skill" key={JSON.stringify([plugin.plugin, name])}>
-        <strong>{name}</strong>
-        <span>{t("rulesSetup.skillList.bundledSource", { plugin: label, tool: sources.join(", ") })}</span>
+        <DirectoryMark name={plugin.displayName ?? plugin.plugin.split("@")[0]} iconPng={artwork ?? plugin.iconPng} />
+        <span className="plugin-directory-copy">
+          <strong>{name}</strong>
+          <span>{t("rulesSetup.skillList.bundledSource", { plugin: label, tool: sources.join(", ") })}</span>
+        </span>
       </div>;
     });
   })}</div>;

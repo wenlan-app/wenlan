@@ -34,6 +34,9 @@ for (const locale of ["en", "zh-Hant", "zh-Hans"] as const) {
     await panel.locator("summary").filter({ hasText: /wenlan/i }).click();
     await expect(panel.getByText("brief", { exact: true })).toHaveCount(2);
     await tabs.getByRole("tab", { name: t.sidebar.skills }).click();
+    await expect(page.locator(".directory-header").getByRole("searchbox")).toBeVisible();
+    await expect(panel.locator("li[data-skill] .plugin-directory-mark")).toBeVisible();
+    await expect(panel.locator(".bundled-skill .plugin-directory-mark").first()).toBeVisible();
     await expect(panel.getByText("plain-language", { exact: true }).first()).toBeVisible();
     await expect(panel.getByText("brief", { exact: true })).toHaveCount(1);
     await tabs.getByRole("tab", { name: t.sections.connectors }).click();

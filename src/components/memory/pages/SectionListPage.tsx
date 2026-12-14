@@ -456,9 +456,11 @@ export function SectionListPage({
             </button>
           ))}
         </div>}
-        {directory ? <TileSearch value={directoryQuery} onChange={setDirectoryQuery}
+        {directory ? <TileSearch key={tab} value={directoryQuery} onChange={setDirectoryQuery}
           label={t(tab === "plugins" ? "rulesSetup.skillList.searchPlugins" : "rulesSetup.skillList.searchConnectors")} />
-          : <div className="section-list-header-actions">
+          : showSkillList && <TileSearch key="skills" value={skillListState.query} onChange={skillListState.setQuery}
+            label={t("rulesSetup.skillList.search")} />}
+        {!directory && <div className="section-list-header-actions">
         {canWrite && (
           <div className="section-list-new" ref={newRef}>
             <button

@@ -1531,7 +1531,19 @@ pub(super) async fn list(headers: HeaderMap) -> Result<Json<HeldSkillsList>, Ser
         .await
         .inspect_err(|error| tracing::warn!(%error, "[skills] tool folders could not be scanned"))
         .unwrap_or_default();
-    let mut list = skills_list(skills, tools, auto_shared, &BTreeMap::new());
+    let person = inventory.is_some();
+    let mut list = tokio::task::spawn_blocking(move || {
+        let icons = if person {
+            plugin_skills::held_icons(&skills)
+        } else {
+            BTreeMap::new()
+        };
+        let mut list = skills_list(skills, tools, auto_shared, &BTreeMap::new());
+        list.skill_icons = icons;
+        list
+    })
+    .await
+    .map_err(|_| ServerError::Internal(UNAVAILABLE.into()))?;
     list.not_held = not_held(&list.skills, scanned);
     if let Some((plugins, connectors)) = inventory {
         list.plugin_skills = Some(plugins);
@@ -1627,6 +1639,7 @@ fn skills_list(
         auto_shared,
         not_held: Vec::new(),
         plugin_skills: None,
+        skill_icons: Default::default(),
         connectors: None,
     }
 }

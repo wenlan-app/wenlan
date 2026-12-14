@@ -20,7 +20,7 @@ describe("plugin directory", () => {
     expect(screen.getAllByText("recall")).toHaveLength(2);
     expect(screen.getByText("Codex")).toBeTruthy();
     rerender(<PluginDirectory rows={rows} connectors={connectors} query="" kind="plugins" />);
-    expect(screen.getByText("notes (other)")).toBeTruthy();
+    expect(screen.getByText("notes (other)").closest("summary")).toHaveTextContent("pluginCached Claude Code");
     expect(screen.getByText("empty (market)")).toBeTruthy();
   });
   it("shows configured connectors with tool sources and handles empty and no matches", () => {
@@ -39,6 +39,21 @@ describe("plugin directory", () => {
       connectors={[]} query="city" kind="plugins" />);
     expect(screen.getByText("City Guide")).toBeVisible();
     expect(screen.queryByText(id)).toBeNull();
+  });
+  it("keeps the per-app settings separate and reuses the package icon on its skills", () => {
+    const iconPng = "iVBORw0KGgo=";
+    const sources = [{ ...rows[0], iconPng, configuredEnabled: true }, { ...rows[3], configuredEnabled: false }];
+    const { container, rerender } = render(<PluginDirectory rows={sources} connectors={[]} query="" kind="plugins" />);
+    expect(screen.getByText(/pluginOn Codex/)).toBeVisible();
+    expect(screen.getByText(/pluginOff Claude Code/)).toBeVisible();
+    expect(container.querySelector("summary img")).toHaveAttribute("src", "data:image/png;base64," + iconPng);
+    const withArt = [{ ...sources[0], skillIcons: { recall: "own-mark" } }, sources[1]];
+    rerender(<BundledSkills rows={withArt} query="recall" tool="Codex" />);
+    expect(container.querySelector("img")).toHaveAttribute("src", "data:image/png;base64,own-mark");
+    rerender(<BundledSkills rows={sources} query="draft" tool={null} />);
+    expect(container.querySelector("img")).toBeNull();
+    rerender(<BundledSkills rows={sources} query="capture" tool={null} />);
+    expect(container.querySelector("img")).toHaveAttribute("src", "data:image/png;base64," + iconPng);
   });
   it("filters bundled skills by tool and search while keeping their source", () => {
     render(<BundledSkills rows={rows} query="recall" tool="Codex" />);

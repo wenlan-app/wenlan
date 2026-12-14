@@ -6,7 +6,7 @@
   padding: 24px 0;
 }
 .plugin-directory-entry { min-width: 0; }
-.plugin-directory-entry summary, .plugin-directory-connector {
+.plugin-directory-entry summary, .plugin-directory-connector, .bundled-skill {
   display: flex;
   align-items: center;
   gap: 20px;
@@ -26,12 +26,12 @@
 }
 .plugin-directory-mark[data-tone="1"] { background: color-mix(in srgb, #728b79 13%, transparent); }
 .plugin-directory-mark[data-tone="2"] { background: color-mix(in srgb, #a48361 13%, transparent); }
-.plugin-directory-mark img { width: 52px; height: 52px; border-radius: 12px; }
+.plugin-directory-mark img { width: 52px; height: 52px; object-fit: contain; border-radius: 12px; }
 .plugin-directory-mark .rules-tools-logo { width: 32px; height: 32px; }
 .plugin-directory-mark .rules-tools-badge { width: auto; height: auto; background: transparent; color: inherit; font-size: 22px; }
 .plugin-directory-copy { display: grid; gap: 4px; min-width: 0; }
 .plugin-directory-copy strong { font-family: var(--mem-font-heading, Georgia, serif); font-size: 22px; line-height: 1.15; overflow-wrap: anywhere; }
-.plugin-directory-copy > span, .plugin-directory-source, .bundled-skill span { color: var(--mem-text-secondary, #62666f); font-size: 13px; line-height: 1.4; overflow-wrap: anywhere; }
+.plugin-directory-copy > span, .plugin-directory-source { color: var(--mem-text-secondary, #62666f); font-size: 13px; line-height: 1.4; overflow-wrap: anywhere; }
 .plugin-directory-detail { padding: 14px 0 0 72px; font-size: 13px; }
 .plugin-directory-detail > div + div { margin-top: 12px; }
 .plugin-directory-detail ul { margin: 5px 0 0; overflow-wrap: anywhere; }
@@ -42,6 +42,4 @@
 .plugin-directory-detail .plugin-directory-source { font-weight: 600; color: var(--mem-text); }
 .plugin-directory-detail ul { padding: 0; list-style: none; display: flex; flex-wrap: wrap; gap: 3px 12px; }
 .plugin-directory-empty { color: var(--mem-text-secondary, #62666f); }
-.bundled-skills { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px 32px; }
-.bundled-skill { display: grid; gap: 4px; min-width: 0; overflow-wrap: anywhere; }
-@media (max-width: 700px) { .plugin-directory, .bundled-skills { grid-template-columns: 1fr; } .plugin-directory { gap: 28px; } }
+.bundled-skills { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 42px 52px; }
