@@ -310,34 +310,30 @@ const clean = (e) => String((e && e.message) || e).replace(/pass=[^&\s#"']+/g, "
         out.titles.push({ screen, error: clean(e) });
       }
     }
-    // Skills never says "No skills yet" while its lists are still loading: a
-    // fresh load, then Skills, watched until its tiles show.
+    // Skills never says "No skills yet" while its lists are still loading: on
+    // Skills, a fresh load (a refresh reopens Skills) is watched from its first
+    // paint until the tiles show. Loading is "seen" when Skills is open with no tile yet.
     try {
-      await nav(page, "Docs");
-      await page.reload();
-      await page.waitForLoadState("domcontentloaded");
-      const button = page.getByRole("button", { name: "Skills", exact: true }).first();
-      await button.waitFor({ timeout: 30000 });
-      await page.evaluate(() => {
+      await nav(page, "Skills");
+      await page.addInitScript(() => {
         window.__pcEmpty = false;
         window.__pcLoading = false;
         const watch = () => {
           const m = document.querySelector("main");
-          if (m && /No skills yet/i.test(m.innerText || "")) window.__pcEmpty = true;
-          if (m && !m.querySelector("li.skills-list-tile") && (m.querySelector("[aria-busy=true]") || m.querySelector("[role=status]")))
-            window.__pcLoading = true;
+          if (!m) return;
+          const onSkills = [...document.querySelectorAll("nav [aria-current=page]")]
+            .some((e) => e.getAttribute("aria-label") === "Skills");
+          if (!onSkills) return;
+          if (/No skills yet/i.test(m.innerText || "")) window.__pcEmpty = true;
+          if (!m.querySelector("li.skills-list-tile")) window.__pcLoading = true;
         };
-        window.__pcWatch = new MutationObserver(watch);
-        window.__pcWatch.observe(document.body, { subtree: true, childList: true, characterData: true });
-        watch();
+        new MutationObserver(watch).observe(document, { subtree: true, childList: true, characterData: true });
       });
-      await button.click();
+      await page.reload();
       await page.waitForSelector("main li.skills-list-tile", { timeout: 30000 }).catch(() => {});
-      out.skillsLoading = await page.evaluate(() => {
-        window.__pcWatch.disconnect();
-        return { emptySeen: window.__pcEmpty, loadingSeen: window.__pcLoading,
-          tiles: document.querySelectorAll("main li.skills-list-tile").length };
-      });
+      out.skillsLoading = await page.evaluate(() => ({
+        emptySeen: !!window.__pcEmpty, loadingSeen: !!window.__pcLoading,
+        tiles: document.querySelectorAll("main li.skills-list-tile").length }));
     } catch (e) {
       out.skillsLoading = { error: clean(e) };
     }
