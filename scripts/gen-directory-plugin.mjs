@@ -88,7 +88,7 @@ export const REPLACE = [
   {
     file: "wenlan/references/wiki.md",
     from: ["bundled resolver strips it and prints the resolved Space line itself:"],
-    to: ["Space comes from it first when it is there:"],
+    to: ["`WENLAN_SPACE` always takes priority over the optional token. Use this order:"],
   },
   {
     file: "wenlan/references/wiki.md",
@@ -97,8 +97,9 @@ export const REPLACE = [
       "commands), take the Space from the `space:<name>` token instead.",
     ],
     to: [
-      "If you cannot run those checks (a background run may allow only read-only",
-      "commands), take the Space from the `space:<name>` token instead.",
+      "If the repository/config checks cannot run (a background run may allow only",
+      "read-only commands), keep this priority: `WENLAN_SPACE`, then the",
+      "`space:<name>` token, then `WENLAN_DEFAULT_SPACE`.",
     ],
   },
   {
@@ -136,11 +137,15 @@ export const REPLACE = [
       "then restart this tool so it starts the server.\"",
     ],
     to: [
-      "Pass: continue. Fail: the `wenlan` MCP server is not added to Claude Code yet.",
-      "This plugin does not start a server by itself. Ask the user once, then run",
-      "`wenlan connect claude-code`, which adds the `wenlan` server to Claude Code",
-      "(the Wenlan app's Set up button does the same). Tell the user to restart",
-      "Claude Code so it starts the server, then run `/wenlan` again.",
+      "Pass: continue. If the call fails, do not assume the MCP server is missing.",
+      "Check Claude Code's MCP settings:",
+      "- If `wenlan` is absent, ask the person once, then run `wenlan connect claude-code`.",
+      "- If it is listed but disabled, ask the person to enable it; do not run connect.",
+      "- If it is listed and enabled, explain that Claude Code could not reach Wenlan.",
+      "  Ask them to check that Wenlan is running and the server entry is configured",
+      "  correctly; do not run connect unless the server is absent.",
+      "After the person adds or enables the server, ask them to restart Claude Code,",
+      "then run `/wenlan` again.",
     ],
   },
 ];

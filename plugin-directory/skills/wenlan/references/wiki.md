@@ -18,7 +18,7 @@ language.
 ## 1. Resolve repository and Space
 
 The skill accepts one optional inline token of the form `space:<name>`. The
-Space comes from it first when it is there:
+`WENLAN_SPACE` always takes priority over the optional token. Use this order:
 
 Work out the Space in this order, using your own file and shell tools, and
 stop at the first step that gives a name:
@@ -40,8 +40,9 @@ Then `space` is the name.
 repo_root="$(git -C "$PWD" rev-parse --show-toplevel)"
 ```
 
-If you cannot run those checks (a background run may allow only read-only
-commands), take the Space from the `space:<name>` token instead.
+If the repository/config checks cannot run (a background run may allow only
+read-only commands), keep this priority: `WENLAN_SPACE`, then the
+`space:<name>` token, then `WENLAN_DEFAULT_SPACE`.
 
 If the `git rev-parse` fails, say this folder is not a git repository and stop.
 If `space` is empty, say this folder is not matched to a Space and that

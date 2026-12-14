@@ -83,6 +83,26 @@ test("skill names and commands use the plugin form, and leftovers fail", () => {
   assert.throws(() => transformFile("demo/SKILL.md", "---\nname: x\n---\nCall mcp__plugin_wenlan_wenlan__brief\n"), GenError);
 });
 
+test("setup distinguishes an absent MCP server from disabled or unreachable", () => {
+  const source = readFileSync(join(repo, "plugin-agents/skills/wenlan/references/setup.md"), "utf8");
+  const out = transformFile("wenlan/references/setup.md", source);
+  assert.match(out, /do not assume .*server is missing/i);
+  assert.match(out, /If `wenlan` is absent,\s*ask the person once, then run/);
+  assert.match(out, /If it is listed but disabled, ask the person to enable it/);
+  assert.match(out, /If it is listed and enabled, explain that Claude Code could not reach Wenlan/);
+  assert.match(out, /do not run connect unless the server is absent/);
+  assert.doesNotMatch(out, /Fail: the `wenlan` MCP server is not added/);
+});
+
+test("wiki Space prose keeps WENLAN_SPACE ahead of the optional token", () => {
+  const source = readFileSync(join(repo, "plugin-agents/skills/wenlan/references/wiki.md"), "utf8");
+  const out = transformFile("wenlan/references/wiki.md", source);
+  assert.match(out, /`WENLAN_SPACE` always takes priority/);
+  assert.match(out, /keep this priority: `WENLAN_SPACE`, then the\s+`space:<name>` token, then `WENLAN_DEFAULT_SPACE`/);
+  assert.doesNotMatch(out, /Space comes from it first when it is there/);
+  assert.doesNotMatch(out, /take the Space from the `space:<name>` token instead/);
+});
+
 test("--check fails on a forbidden file, a #! file, allowed-tools and a stale file", () => {
   const root = tempTree();
   try {
