@@ -14,19 +14,19 @@
 }
 .plugin-directory-entry summary { cursor: pointer; list-style: none; }
 .plugin-directory-entry summary::-webkit-details-marker { display: none; }
-.plugin-directory-entry summary:focus-visible { outline: 2px solid currentColor; outline-offset: 6px; border-radius: 4px; }
+.plugin-directory-entry summary:focus-visible { outline: 2px solid currentColor; outline-offset: 6px; border-radius: var(--mem-r-4); }
 .plugin-directory-mark {
   display: grid;
   place-items: center;
   flex: 0 0 52px;
   width: 52px;
   height: 52px;
-  border-radius: 12px;
+  border-radius: var(--mem-r-12);
   background: color-mix(in srgb, currentColor 8%, transparent);
 }
 .plugin-directory-mark[data-tone="1"] { background: color-mix(in srgb, #728b79 13%, transparent); }
 .plugin-directory-mark[data-tone="2"] { background: color-mix(in srgb, #a48361 13%, transparent); }
-.plugin-directory-mark img { width: 52px; height: 52px; object-fit: contain; border-radius: 12px; }
+.plugin-directory-mark img { width: 52px; height: 52px; object-fit: contain; border-radius: var(--mem-r-12); }
 .plugin-directory-mark .plugin-directory-fallback { width: 30px; height: 30px; color: var(--mem-text-secondary, #62666f); }
 .plugin-directory-mark .rules-tools-logo { width: 32px; height: 32px; }
 .plugin-directory-copy { display: grid; gap: 4px; min-width: 0; }
