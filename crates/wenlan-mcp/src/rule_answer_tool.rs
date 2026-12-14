@@ -641,6 +641,12 @@ impl WenlanMcpServer {
                     .await
                 {
                     Ok(waiting) => waiting,
+                    Err(WenlanError::Api { status: 404, .. }) => AiToolRuleReviews {
+                        count: 0,
+                        first_reason: None,
+                        first_askable: false,
+                        cards: Vec::new(),
+                    },
                     Err(_) => return Ok(refusal(NOT_REACHED)),
                 };
                 if waiting.count == 0 {

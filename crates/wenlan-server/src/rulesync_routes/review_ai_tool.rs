@@ -199,6 +199,14 @@ fn card_at(setup: &Setup, item: &RulesReviewItem) -> Result<Option<AiToolRuleRev
         return Ok(None);
     };
     if !lines.iter().any(ShownRuleLine::is_change)
+        || lines.iter().any(|line| {
+            let text = line.text();
+            let upper = text.to_ascii_uppercase();
+            text.contains(['/', '\\', '~', '$'])
+                || ["%HOME%", "%USERPROFILE%", "%HOMEPATH%", "%HOMEDRIVE%"]
+                    .iter()
+                    .any(|name| upper.contains(name))
+        })
         || SHOWN_LAYER_WORDS
             + lines
                 .iter()
@@ -208,14 +216,7 @@ fn card_at(setup: &Setup, item: &RulesReviewItem) -> Result<Option<AiToolRuleRev
     {
         return Ok(None);
     }
-    let answers = [
-        PullbackAction::AllTools,
-        PullbackAction::ToolOnly,
-        PullbackAction::Revert,
-    ]
-    .into_iter()
-    .filter(|action| item.answers.contains(action))
-    .collect();
+    let answers = item.answers.clone();
     Ok(Some(AiToolRuleReview {
         id: item.id.clone(),
         token: String::new(),
@@ -292,7 +293,7 @@ mod tests {
         assert_eq!(card.tool, "Codex");
         assert!(card.before.contains("Second rule."));
         assert!(!card.after.contains("Second rule."));
-        assert!(card.answers.contains(&PullbackAction::AllTools));
+        assert_eq!(card.answers, rule_items(&fixture.setup).unwrap()[0].answers);
         let request = AiToolRuleReviewAnswer {
             id: card.id.clone(),
             token: card.token.clone(),
@@ -317,29 +318,22 @@ mod tests {
                     == Some(wenlan_types::personal_rules::AnsweredVia::AiTool)
             ));
 
-        // An answer with no rule-text change must keep a current Bring in Undo.
-        let mut manifest = fixture.setup.load().unwrap().unwrap();
-        let head = manifest.personal_rule_history.last().unwrap().clone();
-        manifest.bring_in_rule_undo = Some(BringInRuleUndo {
-            previous_version: manifest.personal_rule_history[0].clone(),
-            current_version: head,
-        });
-        fixture.setup.save(&manifest).unwrap();
-        let before = manifest.clone();
-        personal_rules::checkpoint_master_change_with_origin(
-            &fixture.setup,
-            &mut manifest,
-            before,
-            personal_rules::MasterChangeOrigin::AiTool,
-        )
+        let fixture = waiting_scope();
+        let card = waiting_reviews(&fixture.setup).unwrap().cards.remove(0);
+        let history = fixture.setup.load().unwrap().unwrap().personal_rule_history;
+        let request = AiToolRuleReviewAnswer {
+            id: card.id,
+            token: card.token,
+            choice: PullbackAction::Revert,
+            source: AiToolAnswerSource::HostPrompt,
+        };
+        answer_shown(&fixture.setup, &request, |root, manifest| {
+            fixture.sync_review(root, manifest)
+        })
         .unwrap();
-        let manifest = fixture.setup.load().unwrap().unwrap();
         assert_eq!(
-            manifest
-                .bring_in_rule_undo
-                .as_ref()
-                .map(|receipt| &receipt.current_version),
-            manifest.personal_rule_history.last()
+            fixture.setup.load().unwrap().unwrap().personal_rule_history,
+            history
         );
     }
 
@@ -384,5 +378,30 @@ mod tests {
                 .sync_review(root, manifest))
             .is_err()
         );
+
+        // An unchanged line used to locate a change can contain a path too.
+        for private in [
+            "/private/example",
+            "$home",
+            "$env:USERPROFILE",
+            "C:\\private",
+        ] {
+            let fixture = Fixture::new();
+            for path in [".agents/AGENTS.md", CODEX] {
+                fixture.write(
+                    path,
+                    &fixture
+                        .text(path)
+                        .replace("One rule.", &format!("One rule: {private}.")),
+                );
+            }
+            fixture.adopt_from_plan();
+            fixture.write(CODEX, &fixture.text(CODEX).replace("Second rule.\n", ""));
+            fixture.sync_with("");
+            let waiting = waiting_reviews(&fixture.setup).unwrap();
+            assert_eq!(waiting.count, 1);
+            assert!(!waiting.first_askable);
+            assert!(waiting.cards.is_empty());
+        }
     }
 }

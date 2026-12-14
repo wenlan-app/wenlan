@@ -460,6 +460,8 @@ main|post|/api/rules/setup/review/take-update|wenlan_server::rulesync_routes::sk
 main|post|/api/rules/setup/review/undo-update|wenlan_server::rulesync_routes::skill_update::undo
 main|post|/api/rules/setup/review|wenlan_server::rulesync_routes::review
 main|post|/api/rules/setup/review/preview|wenlan_server::rulesync_routes::review_preview
+main|get|/api/rules/review/ai-tool/waiting|wenlan_server::rulesync_routes::review_ai_tool::waiting
+main|post|/api/rules/review/ai-tool/answer|wenlan_server::rulesync_routes::review_ai_tool::answer
 main|post|/api/rules/setup/settings/preview|wenlan_server::rulesync_settings_routes::preview
 main|post|/api/rules/setup/settings/apply|wenlan_server::rulesync_settings_routes::apply
 main|post|/api/rules/setup/checkout|wenlan_server::rulesync_checkout::checkout
