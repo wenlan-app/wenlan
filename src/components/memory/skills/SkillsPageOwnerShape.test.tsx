@@ -139,6 +139,7 @@ describe("UX-SKILL-42: the Skills page", () => {
     });
     expect(await screen.findByText("An old copy from an earlier Wenlan. Remove it if you don't need it.")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Use .* in all tools/ })).toBeNull();
+    expect(screen.queryByText(/Wenlan.s own skill/)).toBeNull();
     expect(screen.getByRole("button", { name: /Remove/ })).toBeInTheDocument();
   });
 
