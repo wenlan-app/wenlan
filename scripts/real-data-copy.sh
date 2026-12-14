@@ -160,6 +160,19 @@ done
 for item in AGENTS.md rules skills skills-cursor mcp.json hooks.json; do
   copy_tree "$REAL_HOME/.cursor/$item" "$FAKE_HOME/.cursor/$item"
 done
+# The other tools Wenlan delivers to (crates/wenlan-core/src/skill_locations.rs):
+# without their whole folders the copy holds only the files Wenlan wrote there,
+# and each skill there reads as a copy that differs.
+for item in AGENTS.md opencode.json opencode.jsonc skills; do
+  copy_tree "$REAL_HOME/.config/opencode/$item" "$FAKE_HOME/.config/opencode/$item"
+done
+copy_tree "$REAL_HOME/.config/zed/AGENTS.md" "$FAKE_HOME/.config/zed/AGENTS.md"
+for item in memories skills; do
+  copy_tree "$REAL_HOME/.codeium/windsurf/$item" "$FAKE_HOME/.codeium/windsurf/$item"
+done
+for item in steering skills; do
+  copy_tree "$REAL_HOME/.kiro/$item" "$FAKE_HOME/.kiro/$item"
+done
 # Any other file Wenlan already manages for a tool (its rules-sync state names
 # them), so the copy does not read as "removed outside Wenlan".
 if [[ -f "$DATA/rulesync/personal.json" ]]; then
