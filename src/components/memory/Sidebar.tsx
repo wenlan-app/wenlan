@@ -287,7 +287,7 @@ export default function Sidebar({
               title={compact ? t("identityCard.settings") : undefined}
               type="button"
             >
-              <span aria-hidden="true" className="notes-navigation-glyph"><GearSix /></span>
+              <span aria-hidden="true" className="notes-navigation-glyph"><GearSix data-navigation-icon="settings" /></span>
               {!compact && <span>{t("identityCard.settings")}</span>}
             </button>
           )}

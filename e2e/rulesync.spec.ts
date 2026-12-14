@@ -188,7 +188,7 @@ test("UX-SKILL-42 the Skills page on a real-shape setup: skill rows, a new versi
   // A tile carries where the skill is held and opens as a tab, as a doc does.
   const orchestration = tiles.getByRole("button", { name: "Open orchestration" });
   await expect(orchestration.getByRole("img", { name: "Only in Codex" })).toBeVisible();
-  const search = directory.getByRole("searchbox", { name: "Search your skills" });
+  const search = directory.getByRole("searchbox", { name: "Search skills" });
   await search.fill("orchestration");
   await orchestration.click();
   const opened = page.locator(".tile-tab");

@@ -2655,10 +2655,45 @@ pub(crate) fn sync_registry_now() -> Result<RulesSyncReport> {
     )
 }
 
+/// Whether a tool's copy of a skill folder is exactly what Wenlan delivered
+/// there: every delivered file unchanged and nothing added.
+pub(crate) fn skill_copy_matches_delivery(setup: &Setup, folder: &Path) -> Result<bool> {
+    let manifest = setup.load()?.context("run wenlan rules adopt first")?;
+    let receipts: BTreeMap<_, _> = manifest
+        .delivered
+        .iter()
+        .filter(|(path, _)| path.starts_with(folder))
+        .collect();
+    if receipts.is_empty() {
+        return Ok(false);
+    }
+    let home = setup.home_files()?;
+    let mut seen = BTreeSet::new();
+    let mut pending = vec![folder.to_path_buf()];
+    while let Some(path) = pending.pop() {
+        if !receipts.keys().any(|key| key.starts_with(&path)) {
+            return Ok(false);
+        }
+        let receipt = receipts.get(&path).map(|delivery| &delivery.delivered);
+        if receipt.is_none_or(Snapshot::is_directory) {
+            let Ok(children) = home.children(&path) else {
+                return Ok(false);
+            };
+            pending.extend(children);
+        } else if home.read(&path, true).ok().as_ref() != receipt {
+            return Ok(false);
+        }
+        seen.insert(path);
+    }
+    Ok(receipts.iter().all(|(path, delivery)| {
+        matches!(delivery.delivered, Snapshot::Absent) || seen.contains(*path)
+    }))
+}
+
 /// Deliver installed skills, then share one-tool skills that have no
 /// reason to stay. The share is a follow-up: its failure is logged and never
 /// fails the install, removal or share that asked for this sync.
-fn sync_registry_in(
+pub(crate) fn sync_registry_in(
     setup: &Setup,
     render: impl Fn(&str, &SkillPackages) -> Result<SkillFiles>,
     auto_share: impl FnOnce() -> Result<()>,

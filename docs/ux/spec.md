@@ -1992,7 +1992,10 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   "Offered by Amy", "Offered by Amy's AI tool", or "Offered by a teammate"
   when no name is recorded. Its tab shows each group of rules it changes, by
   heading, as the rules are now and after it (only after for a group it adds,
-  only now for one it takes out), and two answers, Accept and Not now, sent as
+  only now for one it takes out; a group whose change adds, takes out or
+  changes a line its tile does not show, one starting with a single `#` or a
+  comment, shows as written with those lines, in the terminal too, since
+  accepting carries them), and two answers, Accept and Not now, sent as
   the person to the host's decision route; no AI tool can answer (the routes
   are person-only). An offer made before the team's rules changed shows only
   Not now, with "The team's rules changed after this was offered. Choose Not
@@ -2003,7 +2006,10 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   for this rule"; the owner still accepts it or sets it aside. After an answer
   the tab says what it did (Accept: "Accepted. Teammates get it at their next
   sync.", or, for a Space with no repository linked, "Accepted. Teammates' AI
-  tools get it once a repository is linked to this Space."), and the offer leaves
+  tools get it once a repository is linked to this Space."; for the team-wide
+  page, when this computer's own tool files were not updated, "Accepted.
+  Teammates get it at their next sync; your own AI tools here were not updated
+  yet, and the Rules page says why."), and the offer leaves
   the list when it is read again. A refused answer shows the daemon's reason
   and the terminal command (`wenlan team rules proposals decide <id> --accept`
   or `--not-now`). Tests `UX-RULE-SHARE-4` in `RulesPageOwnerShape.test.tsx`
@@ -2561,7 +2567,9 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   skill, because that puts files into every AI tool's folder or takes them
   away. (A plain text change an AI tool on this computer saves for a skill
   the person already holds puts no new file anywhere and follows
-  UX-SKILL-50.) They do it in the app, or in their own terminal: `wenlan skills
+  UX-SKILL-50. A new skill an AI app saved, holding only `SKILL.md` text that
+  passes the same checks, goes in by itself and is told after with Undo
+  (UX-SKILL-50); Qi-Xuan chose this 2026-12-12.) They do it in the app, or in their own terminal: `wenlan skills
   install` shows every file, the safety checks and the files that can run,
   then asks; `wenlan skills import` lists what it would take in, then asks;
   `wenlan skills remove` names the skill, then asks. A typed `y` or `yes`
@@ -2793,7 +2801,7 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
 
 - **UX-SKILL-16** `shipped` `save_skill` in a local AI tool proposes the
   skill's text and files; a plain text change to a skill the person already
-  holds goes on by itself and every other save stays a proposal
+  holds or a plain new text-only skill goes on by itself and every other save stays a proposal
   (UX-SKILL-50). `wenlan skills save` saves the source directly when
   the person runs it. Wenlan offers delivery to enrolled tools for review.
   Wenlan also detects a new or edited skill
@@ -3059,7 +3067,10 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   scope or shared-rule proposal, a skill review, a settings change) alone
   never shows it; its own row says what to do. The line Wenlan leaves after it
   added or took out rules by itself (UX-SKILL-51) sits above the list as one
-  quiet line with Undo: it is not a row and is not counted in the pill. Under the list, one tile grid
+  quiet line with Undo: it is not a row and is not counted in the pill.
+  Several changes by the same tool fold into one line, such as
+  "Codex changed your rules 5 times", which opens a list with an Undo for each change.
+  Under the list, one tile grid
   shows shared rule groups in file order, then each tool's own rules,
   read-when-needed items, Space rules pages and other rules pages. Tiles show
   a plain-text preview, rule count when nonzero, and a chip saying where the
@@ -3076,8 +3087,9 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   Filter chips show "All", which the page opens on, "Shared", "Only some
   tools" (the tool tiles and the read-when-needed items for some tools; shown
   when there is one), "Pages" (rules pages in no Space, shown when there is
-  one) and each Space that has a rules page, with rule counts, so the chips
-  after All always add up to All; a "Tools" chip opens a second row
+  one) and each Space with at least one rule of its own, with rule counts, so
+  the chips after All always add up to All. While the chosen Space has no
+  rules of its own, the filter shows All. A "Tools" chip opens a second row
   with All tools and each managed tool with tile counts, and the chips behave
   as on the Skills page (UX-SKILL-42), including the line shown when they
   leave no tile. A search box above the chips
@@ -3681,7 +3693,7 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   The web app sends the edited rules block or the edited `SKILL.md` together
   with the version it last read. Wenlan works out the change, names the card
   after the app the person connected (never a name the AI writes), and shows
-  it in the Wenlan app with the whole change, written exactly as the AI wrote
+  a waiting card in the Wenlan app with the whole change, written exactly as the AI wrote
   it, and how many AI tools it will reach. When Wenlan's own text changed after that version, the card says so.
   If the app's edit and Wenlan's newer lines touch different lines, the card
   shows only the app's edit on top of today's text, so Wenlan's newer lines
@@ -3713,8 +3725,8 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   tool's rule file that needs review first, and any change while Wenlan
   listens beyond this computer. A text that looks like a key or password is
   refused, as is a text the person declined or undid: on the web it is refused
-  with the reason, never filed as a card. A skill
-  suggestion always waits as a card. The AI never approves a card, and there
+  with the reason, never filed as a card. A plain skill suggestion goes on
+  by itself as in UX-SKILL-50; other skill suggestions wait as cards. The AI never approves a card, and there
   is no approve-all. Approved, a card reaches every connected AI tool and the
   web app's next read shows the new version. Cards do not expire. While one
   waits, the web app keeps its copy and the person's files stay as they are.
@@ -3727,8 +3739,9 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   Wenlan refuses other files, scripts, a new command (a shell block, a pipe
   into a shell, code run inline or a program started by its path), a new
   reference to a program file, keys or passwords, hidden text and overlong text before any card appears.
-  Wenlan checks all of this itself, whatever the web app sends. Skills kept in
-  the person's AI tool folders or installed from a registry take no
+  Wenlan checks all of this itself, whatever the web app sends; a plain skill
+  suggestion then goes on by itself, with the reply UX-SKILL-50 gives. Skills kept
+  only in the person's AI tool folders or installed from a registry take no
   suggestions, skills are never removed this way, and moving page rules stays
   in the app. The web app reads a built-in skill, `wenlan-sync`, that tells it
   these steps: change only the marked rules block and the skill folders it
@@ -4373,8 +4386,10 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   direction-changing character, by the checks a web app's suggestion passes;
   and no other version waits beside it; a skill brought in from the tools
   and not yet saved by Wenlan goes on only while every tool still holds the
-  text brought in. A new skill, a save from a web
-  app, and a save while Wenlan listens beyond this computer stay questions as
+  text brought in. A new skill goes on by itself when it is `SKILL.md` text
+  only (one file, not executable), no connected tool already has a folder of
+  that name, no other version waits, and it passes the same checks. A web app's
+  save follows the same rule. A save while Wenlan listens beyond this computer stays a question as
   before, and so does a text the person undid or left out, and a save drafted on
   an older copy of the skill. The review list records what
   Wenlan did and the skill tile reads "<Skill name> updated" with Undo, for
@@ -4382,7 +4397,12 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   (as in UX-SKILL-44): Undo gives every tool the skill's text from before
   the first of those saves, and a later save of any of those texts asks
   instead of going on, also when it differs only in trailing spaces or blank
-  lines. Leaving an AI tool's card out remembers its text the same way.
+  lines. Undo of an added skill takes it out of every tool and Wenlan, only
+  while every tool still holds exactly what was added; otherwise it says it can
+  no longer be undone. The reply says "Added <skill> to N tools. The person can
+  undo it on the Skills page or with `wenlan rules review <id> undo`." for a new
+  skill and "Updated <skill> in N tools. The person can undo it on the Skills
+  page or with `wenlan rules review <id> undo`." for a change. Leaving an AI tool's card out remembers its text the same way.
   Remembered texts are short fingerprints, kept until the skill is removed. The tool name an AI tool
   gives is its own word, a guard against mistakes and not a security
   boundary. An AI tool's read of the list does not show these
@@ -4392,6 +4412,7 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   themselves, told after with Undo; questions stay for two tools changing one
   thing differently, something that runs or holds a key, a delete, and a
   first skill from a new author), 2026-12-09.
+  Qi-Xuan chose new text-only skills from AI apps go in by themselves, told after with Undo, 2026-12-12.
   Tests named `ux_skill_50_*`.
 - **UX-SKILL-51** `shipped` Rules from the person's pages reach their AI
   tools only when they are the person's own words, and Wenlan tells the
@@ -4406,9 +4427,9 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   not make its wording the person's own; it remains a separate proposal. Qi-Xuan chose "Yes, only my own words", 2026-12-11. Wenlan adds a passing line and takes out one that fails, and records
   it as done by Wenlan, never as the person's. One quiet line above the Rules
   list says what happened in plain words: "3 rules added from your pages · Undo"
-  or "Wenlan stopped sending 2 rules that weren't your own words · See them
-  · Undo" (See them lists the rules' own words; the terminal prints them under
-  the line, and `read_personal_rules` lists them too). Everything Wenlan
+  or "Wenlan stopped sending 2 rules that weren't your own words · Undo".
+  The line's own words open the list of rules. The terminal prints them under
+  the line, and `read_personal_rules` lists them too. Everything Wenlan
   stopped sending is one line with one Undo, however many passes took rules
   out. It is not a row and is not counted in the pill. It is told once: after
   the page has shown it, it is gone on the next visit; a tile's "not sent to
@@ -4466,9 +4487,9 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   while an older move plan or its 24-hour offer is held; the offer is dropped.
   Lines that pass go into shared rules quietly (the tools already had them, so
   no line says so). Lines that fail stay out: one line, "Wenlan stopped sending
-  N rules that weren't your own words · See them · Undo", covers all of
-  them, and one Undo puts them
-  all back. A Space the person accepted one at a time, with no library yes,
+  N rules that weren't your own words · Undo", covers all of them. The line's
+  own words open the list, and one Undo puts them all back. A Space the
+  person accepted one at a time, with no library yes,
   gets the library yes recorded with the cleanup, and the old lines are judged
   once, not exempt for having been there. Space lines that fail the bar stay
   on their pages and stop reaching tools.

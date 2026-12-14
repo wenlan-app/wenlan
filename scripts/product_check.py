@@ -54,9 +54,9 @@ LINES = [
     {"id": "project", "text": "A project's own AGENTS.md applies to that place, for personal and team use.",
      "checks": ["project"]},
     {"id": "team-reach", "text": "Team rules and skills reach every teammate's tools by themselves; a member's own line wins.",
-     "checks": [], "why": "not tried yet: sharing a team rule needs a typed yes, which the check may not type"},
+     "checks": ["team_reach"]},
     {"id": "team-lock", "text": "Only admins lock, and only for safety or permissions; members offer, the owner accepts.",
-     "checks": [], "why": "not tried yet: accepting an offer and locking need a typed yes, which the check may not type"},
+     "checks": ["team_lock"]},
     {"id": "keys", "text": "MCP keys stay in one place; tools point to them by name; keys are never copied.",
      "checks": ["keys"]},
     {"id": "memory-private", "text": "What one tool learns every tool can use, privately; never shared with a team unless you say so.",
@@ -340,6 +340,16 @@ def skill_copies(s):
                 continue
             found.setdefault(os.path.basename(os.path.dirname(p)), []).append(p)
     return found
+
+
+def skill_homes(s, name):
+    """(tool, SKILL.md path) for each tool folder holding the skill."""
+    out = []
+    for p in skill_copies(s).get(name, []):
+        rel = os.path.relpath(p, s.home)
+        top = rel.split(os.sep)[0]
+        out.append(({".claude": "claude", ".agents": "codex", ".codex": "codex"}.get(top, top.lstrip(".")), p))
+    return out
 
 
 def differ_skill(s):
@@ -955,6 +965,229 @@ def team_member(s, member):
     return member
 
 
+def scratch_team(s):
+    """The teammate on this setup's scratch team, made the first time it is asked
+    for (so the journeys before see no team); None when there is none."""
+    if not hasattr(s, "team_mate"):
+        s.team_mate = None
+        if getattr(s, "member_setup", None) is not None:
+            try:
+                s.team_mate = team_member(s, s.member_setup)
+            except Exception as e:
+                s.team_error = str(e)[:200]
+    return s.team_mate
+
+
+def typed_yes(s, who, *args):
+    """Runs one `wenlan` step that waits for the person's typed yes, and types it.
+    Only for the fake people of a scratch team in a fresh test home: the
+    maintainer allowed this there and nowhere else (2026-12-14). Returns
+    (output, exit code)."""
+    import pty
+    import select
+    mate = getattr(s, "team_mate", None)
+    if mate is None or who not in (s, mate) or getattr(s, "setup_name", None) != "fresh":
+        raise RuntimeError("refused to type a yes outside the fresh setup's scratch team")
+    pid, fd = pty.fork()
+    if pid == 0:  # the child: the CLI, at a terminal
+        try:
+            os.chdir(who.home)
+            os.execvpe(who.cli, [who.cli] + list(args), who.env)
+        finally:
+            os._exit(127)
+    out, sent, end = b"", False, time.time() + 120
+    try:
+        while time.time() < end:
+            ready, _, _ = select.select([fd], [], [], 1)
+            if not ready:
+                continue
+            try:
+                chunk = os.read(fd, 4096)
+            except OSError:
+                break
+            if not chunk:
+                break
+            out += chunk
+            if not sent and b"Type y to go on" in out:
+                os.write(fd, b"yes\n")
+                sent = True
+    finally:
+        # Never leave the step running: wait a little for it to end, then stop it.
+        status = None
+        for _ in range(50):
+            done, status = os.waitpid(pid, os.WNOHANG)
+            if done:
+                break
+            time.sleep(0.1)
+        else:
+            os.kill(pid, 9)
+            _, status = os.waitpid(pid, 0)
+        os.close(fd)
+    text = re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", out.decode("utf-8", "replace")).replace("\r", "")
+    return text, (status >> 8) if os.WIFEXITED(status) else 1
+
+
+def wait_until(check, seconds=180):
+    """Polls check() every 5 s, without forcing a sync; its last answer."""
+    end = time.time() + seconds
+    got = check()
+    while not got and time.time() < end:
+        time.sleep(5)
+        got = check()
+    return got
+
+
+TEAM_HEADING = "%s team guard" % PROBE
+TEAM_SKILL = "%s-team" % PROBE
+
+
+def team_reach(s):
+    """The owner shares a rule group and a skill; both reach every tool of the
+    teammate by themselves, and the teammate's own line stays and wins."""
+    mate = scratch_team(s)
+    if mate is None:
+        return UNCHECKED, "Not tried: the scratch team could not be made (%s)." % getattr(s, "team_error", "no teammate"), []
+    proof, gaps = [], []
+    own = "- Indent with spaces."
+    for p in rule_files(mate):
+        with open(mate.guard(p), "a") as f:
+            f.write("\n%s\n" % own)
+    mate.status(sync=True)
+    proof.append("the teammate wrote their own line \"%s\" in their tools" % own[2:])
+    # The owner's AI adds the group (a plain change), then the owner shares it.
+    m = Mcp(s, "claude-code")
+    try:
+        text, err = m.call("read_personal_rules", {"layer": "shared"})
+        shared = json.loads(text.split("\n")[0]) if text and not err else {}
+        if not shared.get("text"):
+            raise RuntimeError("the owner's shared rules could not be read")
+        text, err = m.call("propose_personal_rules", {"edits": [{"layer": "shared", "text": shared["text"].rstrip("\n")
+                                                                + "\n\n## %s\n- Never push to main.\n- Indent with tabs.\n" % TEAM_HEADING}]})
+        if err or not text or m.asked:
+            raise RuntimeError("the owner's AI tool could not add the group: %s" % " ".join((text or "it asked").split())[:160])
+    finally:
+        m.close()
+    out, code = typed_yes(s, s, "team", "rules", "share", "--rule", TEAM_HEADING)
+    if code != 0:
+        raise RuntimeError("sharing the rule group failed: %s" % " ".join(out.split())[-200:])
+    skill = os.path.join(s.home, ".claude", "skills", TEAM_SKILL, "SKILL.md")
+    os.makedirs(s.guard(os.path.dirname(skill)), exist_ok=True)
+    with open(s.guard(skill), "w") as f:
+        f.write("---\nname: %s\ndescription: Team probe skill. Use when checking team sharing.\n---\n"
+                "Say that the team probe skill was used.\n" % TEAM_SKILL)
+    s.status(sync=True)
+    out, code = typed_yes(s, s, "team", "skills", "share", TEAM_SKILL, "--everywhere")
+    if code != 0:
+        raise RuntimeError("sharing the skill failed: %s" % " ".join(out.split())[-200:])
+    s.team_shared = True
+    proof.append("the owner shared a rule group `%s` and a skill `%s` with the team (fake owner's yes typed)"
+                 % (TEAM_HEADING, TEAM_SKILL))
+    files = rule_files(mate)
+    if not {CLAUDE_RULES, ".codex/AGENTS.md"} <= {os.path.relpath(p, mate.home) for p in files}:
+        return UNCHECKED, "Not tried: the teammate has no rule files for Claude Code and Codex.", proof
+
+    def arrived():
+        return all("Never push to main." in open(p).read() for p in files) and \
+            set(t for t, _ in skill_homes(mate, TEAM_SKILL)) >= {"claude", "codex"}
+
+    started = time.time()
+    wait_until(arrived)
+    proof.append("waited %d s, without forcing a sync" % (time.time() - started))
+    for p in files:
+        text = open(p).read()
+        name = os.path.relpath(p, mate.home)
+        if "Never push to main." not in text:
+            gaps.append("the team rule did not reach the teammate's %s" % name)
+        elif own not in text:
+            gaps.append("the teammate's own line left %s" % name)
+        elif "## Team rules for" not in text or text.index(own) > text.index("## Team rules for"):
+            gaps.append("in %s the teammate's own line is not above the team's part" % name)
+        elif not re.search(r"own rules[^.\n]*win", text[:text.index("Never push to main.")], re.I):
+            gaps.append("in %s the team rule is not marked as giving way to the teammate's own" % name)
+        else:
+            proof.append("%s holds the team rule and keeps the teammate's own line" % name)
+    homes = sorted(t for t, _ in skill_homes(mate, TEAM_SKILL))
+    proof.append("the shared skill is in the teammate's: %s" % (", ".join(homes) or "no tool"))
+    if not {"claude", "codex"} <= set(homes):
+        gaps.append("the shared skill did not reach every tool of the teammate")
+    if not gaps:
+        return TRUE, ("A shared team rule and skill reached every tool of a teammate by themselves, "
+                      "and the teammate's own line stayed and wins."), proof
+    severe = [g for g in gaps if "did not reach" in g or "own line left" in g]
+    return (NOT_YET if severe else PARTLY), "Team reach: " + "; ".join(gaps) + ".", proof
+
+
+def team_lock(s):
+    """A member can't lock but can offer; the owner accepts the offer and locks the
+    group for safety; the change and the lock reach the teammate, and the locked
+    group wins over the teammate's own line."""
+    mate = getattr(s, "team_mate", None)
+    if mate is None or not getattr(s, "team_shared", False):
+        return UNCHECKED, "Not tried: no team rule was shared first (team_reach).", []
+    proof, gaps = [], []
+    out, code = typed_yes(s, mate, "team", "rules", "lock", TEAM_HEADING, "--space", "everyone", "--reason", "safety")
+    proof.append("the teammate tried to lock it: %s" % " ".join(out.split())[-160:])
+    if code == 0 and "Nothing changed." not in out:
+        gaps.append("a member could lock a team rule")
+    elif code == 0 or "Only the team's owner or an admin" not in out:
+        return UNCHECKED, "Not tried: the teammate's lock step failed for another reason.", proof
+    offer = "## %s\n\n- Never push to main.\n- Indent with tabs.\n- Run the tests before a merge.\n" % TEAM_HEADING
+    path = os.path.join(mate.home, "%s-offer.md" % PROBE)
+    with open(mate.guard(path), "w") as f:
+        f.write(offer)
+    sent, _ = mate.cli_json("team", "rules", "offer", "--space", "everyone", path)
+    os.remove(path)
+    offer_id = (sent or {}).get("id")
+    proof.append("the teammate offered a change (%s)" % (sent or {}).get("outcome", "no answer"))
+    waiting, _ = s.cli_json("team", "rules", "proposals")
+    if not any(o.get("id") == offer_id for o in (waiting or [])):
+        return NOT_YET, "Team lock: a teammate's offer did not reach the owner.", proof
+    out, code = typed_yes(s, s, "team", "rules", "proposals", "decide", offer_id, "--accept")
+    if code != 0:
+        raise RuntimeError("accepting the offer failed: %s" % " ".join(out.split())[-200:])
+    out, code = typed_yes(s, s, "team", "rules", "lock", TEAM_HEADING, "--space", "everyone", "--reason", "style")
+    if code == 0 and "Nothing changed." not in out:
+        gaps.append("an owner could lock a rule for style, not safety or permissions")
+        typed_yes(s, s, "team", "rules", "unlock", TEAM_HEADING, "--space", "everyone")
+    elif re.search(r"possible values: safety, permissions", out):
+        proof.append("a lock for style was refused: the reason can only be safety or permissions")
+    else:
+        proof.append("the lock for style failed for another reason: %s" % " ".join(out.split())[-120:])
+        return UNCHECKED, "Not tried: the owner's lock for style failed for another reason.", proof
+    out, code = typed_yes(s, s, "team", "rules", "lock", TEAM_HEADING, "--space", "everyone", "--reason", "safety")
+    if code != 0:
+        raise RuntimeError("locking failed: %s" % " ".join(out.split())[-200:])
+    proof.append("the owner accepted the offer and locked the group for safety (fake owner's yes typed)")
+    files = rule_files(mate)
+    if not files:
+        return UNCHECKED, "Not tried: the teammate has no rule files.", proof
+
+    def arrived():
+        return all("Run the tests before a merge." in open(p).read() and "(locked)" in open(p).read() for p in files)
+
+    started = time.time()
+    wait_until(arrived)
+    proof.append("waited %d s, without forcing a sync" % (time.time() - started))
+    for p in files:
+        text = open(p).read()
+        name = os.path.relpath(p, mate.home)
+        if "Run the tests before a merge." not in text:
+            gaps.append("the accepted change did not reach the teammate's %s" % name)
+        elif "(locked)" not in text:
+            gaps.append("the lock did not reach the teammate's %s" % name)
+        else:
+            locked = text[text.index("(locked)"):]
+            if "Indent with tabs." not in locked or "win" not in locked.lower():
+                gaps.append("in %s the locked group is not marked as winning over the teammate's own" % name)
+            else:
+                proof.append("%s holds the locked group, marked as winning over the teammate's own" % name)
+    if not gaps:
+        return TRUE, ("A member could not lock but could offer; the owner accepted and locked it for safety "
+                      "(not for style), and it reached the teammate, winning over their own line."), proof
+    severe = [g for g in gaps if "could lock" in g or "did not reach" in g]
+    return (NOT_YET if severe else PARTLY), "Team lock: " + "; ".join(gaps) + ".", proof
+
+
 class Mcp(object):
     """A stdio connection to the setup's wenlan-mcp as one AI tool. It says the
     tool can ask the person (MCP elicitation) and records each question Wenlan
@@ -1092,12 +1325,9 @@ def memory_private(s):
                 gaps.append("%s does not find the correction" % name)
             if any(first in c for c in got):
                 gaps.append("%s still finds the old fact" % name)
-    member = None
-    if getattr(s, "member_setup", None) is not None:
-        try:  # the team starts only now, so the journeys before this one see no team
-            member = team_member(s, s.member_setup)
-        except Exception as e:
-            proof.append("the scratch team could not be made: %s" % str(e)[:200])
+    member = scratch_team(s)
+    if member is None and getattr(s, "team_error", None):
+        proof.append("the scratch team could not be made: %s" % s.team_error)
     if member is not None:
         got = [c for _, c in recalled(member, "claude-code", place)]
         proof.append("a teammate's Wenlan (on the scratch team) finds: %s" % ("; ".join(got) or "nothing"))
@@ -1250,7 +1480,10 @@ JOURNEYS = {
     "web_refresh_same": web_refresh_same, "web_sidebar_even": web_sidebar_even,
     "web_counts_once": web_counts_once, "web_skills_loading": web_skills_loading,
     "memory_private": memory_private, "confirm_in_tool": confirm_in_tool,
+    "team_reach": team_reach, "team_lock": team_lock,
 }
+# Only on a fresh setup with a scratch teammate: a copy of a real setup never gets a team.
+TEAM_ONLY = ("team_reach", "team_lock")
 # Read-only looks first, then the steps that change the setup.
 def links_outside(home, root):
     """Links under home whose real place is outside root: (link, real target)."""
@@ -1313,12 +1546,13 @@ def contain(args):
 RUN_ORDER = ["need_you", "every_tool", "keys", "add_rule", "edit_rule", "add_skill", "differ_skill", "asks", "who_set_it",
              "one_card_per_skill", "skill_two_names", "project", "web_back_once", "web_shown_once", "web_recent_all",
              "web_tiles_once", "web_refresh_same", "web_sidebar_even", "web_counts_once",
-             "web_skills_loading", "confirm_in_tool", "memory_private"]
+             "web_skills_loading", "confirm_in_tool", "memory_private", "team_reach", "team_lock"]
 
 
 def run(args):
     s = Setup(args.env)
     s.web_from = args.web_from
+    s.setup_name = args.setup
     s.web_shots = os.path.join(args.out, "%s-screens" % args.setup) if args.web_from else None
     # A second scratch setup on a scratch team this setup hosts (fresh runs only).
     s.member_expected = bool(args.member_env)
@@ -1331,6 +1565,8 @@ def run(args):
     results = {}
     outside = links_outside(s.root, s.root)
     for name in RUN_ORDER:
+        if name in TEAM_ONLY and not s.member_expected:
+            continue
         if outside:
             results[name] = {"status": UNCHECKED, "proof": [os.path.relpath(l, s.root) for l, _ in outside[:10]],
                              "summary": "Not tried: the copy still links to %d real place(s) outside it, and "
@@ -1369,7 +1605,9 @@ def line_status(line, runs, missing=()):
     per = []
     for r in runs:
         got = [r["journeys"].get(c, {}).get("status") for c in line["checks"]]
-        per.append(worst(got) if line["checks"] else None)
+        # A setup that ran none of them on purpose (team checks need a scratch team) does not count.
+        skipped = not any(got) and all(c in TEAM_ONLY for c in line["checks"])
+        per.append(worst(got) if line["checks"] and not skipped else None)
     # A setup that should have run and did not leaves every line unchecked there.
     per += [UNCHECKED if line["checks"] else None for _ in missing]
     return per
@@ -1401,6 +1639,8 @@ def page(args):
                     notes.append("%s: %s" % (r["setup"], j["summary"]))
         if not line["checks"]:
             notes.append(line.get("why", ""))
+        elif runs and per and all(x is None for x in per):
+            notes.append("No setup tonight ran its checks (team checks need a fresh setup with a scratch teammate).")
         rows.append({"id": line["id"], "text": line["text"], "status": overall,
                      "per_setup": dict(zip([r["setup"] for r in runs] + absent, per)), "notes": notes})
     counts = dict((k, sum(1 for r in rows if r["status"] == k)) for k in ORDER)

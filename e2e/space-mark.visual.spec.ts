@@ -89,7 +89,7 @@ test("renders the Planet Space mark across light, dark, mobile, focus, and physi
     tertiaryToken: "#5D687A",
     viewBox: "0 0 24 24",
   });
-  expect(lightDefault.box).toMatchObject({ height: 22, width: 22 });
+  expect(lightDefault.box).toMatchObject({ height: 26, width: 26 });
   screenshots.push(await capture(page, "space-mark-wiki-default-light-1280x900"));
 
   await defaultButton.click();
@@ -168,17 +168,17 @@ test("renders the Planet Space mark across light, dark, mobile, focus, and physi
   const dpr2DefaultMark = spacesButton(dpr2Page).locator(markSelector);
   const dpr2DefaultPath = path.join(evidenceDir, "space-mark-default-light-dpr2.png");
   await dpr2DefaultMark.screenshot({ path: dpr2DefaultPath });
-  expect(await pngDimensions(dpr2DefaultPath)).toEqual({ width: 44, height: 44 });
+  expect(await pngDimensions(dpr2DefaultPath)).toEqual({ width: 52, height: 52 });
   screenshots.push(dpr2DefaultPath);
   await spacesButton(dpr2Page).click();
   const dpr2SelectedMark = spacesButton(dpr2Page).locator(markSelector);
   const dpr2SelectedPath = path.join(evidenceDir, "space-mark-selected-light-dpr2.png");
   await dpr2SelectedMark.screenshot({ path: dpr2SelectedPath });
-  expect(await pngDimensions(dpr2SelectedPath)).toEqual({ width: 44, height: 44 });
+  expect(await pngDimensions(dpr2SelectedPath)).toEqual({ width: 52, height: 52 });
   screenshots.push(dpr2SelectedPath);
   expect(await markState(dpr2SelectedMark)).toMatchObject({
     ariaHidden: "true",
-    box: { height: 22, width: 22 },
+    box: { height: 26, width: 26 },
     color: "rgb(26, 26, 46)",
     viewBox: "0 0 24 24",
   });

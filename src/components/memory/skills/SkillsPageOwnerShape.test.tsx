@@ -120,7 +120,7 @@ describe("UX-SKILL-42: the Skills page", () => {
     expect(skillTiles().getAllByText("tides")).toHaveLength(2);
     await user.click(fromPlugins);
     expect(openSkill("hooks-setup")).toBeVisible();
-    await user.type(screen.getByPlaceholderText("Search your skills"), "codex tides");
+    await user.type(screen.getByPlaceholderText("Search skills"), "codex tides");
     expect(skillTiles().getByText("tides")).toBeVisible();
     expect(skillTiles().queryByText("outlook")).toBeNull();
     expect(skillTiles().queryByRole("button", { name: "Open tides" })).toBeNull();
@@ -516,7 +516,7 @@ describe("UX-SKILL-42: the Skills page", () => {
   it("UX-SKILL-42: the search narrows the tiles by name and description as you type, with the chosen tool, and Escape clears it", async () => {
     mount();
     await screen.findByRole("button", { name: "All · 39" });
-    const box = screen.getByRole("searchbox", { name: "Search your skills" });
+    const box = screen.getByRole("searchbox", { name: "Search skills" });
     expect(box.closest(".directory-header")).toBeTruthy();
     await userEvent.type(box, "ORCA");
     expect(skillTiles().getAllByRole("listitem")).toHaveLength(1);
@@ -552,7 +552,7 @@ describe("UX-SKILL-42: the Skills page", () => {
     const before = allTitles();
     expect(before).toContain("New skill: Ship");
     const pill = screen.getByText(/\d+ needs? you$/).textContent;
-    const box = screen.getByRole("searchbox", { name: "Search your skills" });
+    const box = screen.getByRole("searchbox", { name: "Search skills" });
     expect(box.closest(".directory-header")).toBeTruthy();
     await userEvent.type(box, "ship");
     await waitFor(() => expect(allTitles()).toEqual(["New skill: Ship"]));

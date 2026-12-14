@@ -147,6 +147,7 @@ describe("PrimaryNavigation", () => {
     const group = screen.getByRole("group", { name: "Recent" });
     expect([...group.querySelectorAll("button")].map((row) => row.textContent)).toEqual(["Pricing", "Write release notes", "How we work", "Onboarding", "Fifth", "Sixth", "Seventh", "Eighth"]);
     expect(screen.getByRole("button", { name: "How we work" })).toHaveAccessibleDescription("Rules");
+    expect(screen.getByRole("button", { name: "How we work" })).toHaveAttribute("title", "How we work");
     await user.click(screen.getByRole("button", { name: "Write release notes" }));
     expect(open).toHaveBeenCalledWith("r2");
     // Icons leave no room for a list of titles.
