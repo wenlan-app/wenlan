@@ -887,8 +887,9 @@ pub(super) fn text_key(name: &str, files: &BTreeMap<PathBuf, Vec<u8>>) -> Result
 /// skill is one the person already holds and every connected tool that has
 /// it gets it the same way, the skill is not from an author, only files it
 /// has change, nothing can run, nothing looks like a key or hides, the text
-/// was not undone before, and no other version waits beside it. A save with
-/// no recorded time (stored by 0.23.0) always asks.
+/// was not undone before, and no other version waits beside it, unless every
+/// version has a save time and this one is the newest (it wins, with Undo).
+/// A save with no recorded time (stored by 0.23.0) always asks.
 /// `None` when the save is the skill as it already is: the card goes away.
 pub(crate) fn flow_agent_save(
     setup: &Setup,
