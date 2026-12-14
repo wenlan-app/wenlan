@@ -2579,6 +2579,13 @@ mod device;
 /// Origins of web AI apps whose connectors may call `/mcp` from a browser.
 const ALLOWED_ORIGINS: &[&str] = &["https://claude.ai", "https://chatgpt.com"];
 
+/// Where a member offers a change to the team's Rules.
+const RULES_OFFERS: &str = "/team/v1/library/rules/offers";
+
+/// Said to a key that may not offer a change to the team's Rules (an AI
+/// tool's own key): the cause and the person's next step.
+pub(crate) const RULES_OFFER_NEEDS_THE_PERSON: &str = "An AI tool's own key cannot offer a change to the team's rules. Offer it yourself, in your terminal: wenlan team rules offer --space NAME FILE";
+
 /// Every request but `/health`: the credential first (401), then a browser
 /// origin (403). The member is handed to the handler.
 ///
@@ -2624,11 +2631,14 @@ async fn require_member(State(state): State<TeamState>, mut req: Request, next: 
         }
     };
     if !credential_may_reach(credential.kind(), req.uri().path()) {
-        return crate::member_view::MemberResponse::text(
-            StatusCode::FORBIDDEN,
-            "this key does not open that",
-        )
-        .into_response();
+        // An offered change to the team's rules says who may send it and how.
+        let why = if req.uri().path().starts_with(RULES_OFFERS) {
+            RULES_OFFER_NEEDS_THE_PERSON
+        } else {
+            "this key does not open that"
+        };
+        return crate::member_view::MemberResponse::text(StatusCode::FORBIDDEN, why)
+            .into_response();
     }
     if route_class(req.uri().path()) == RouteClass::Library
         && !matches!(*req.method(), Method::GET | Method::HEAD)
