@@ -297,6 +297,10 @@ const clean = (e) => String((e && e.message) || e).replace(/pass=[^&\s#"']+/g, "
     for (const screen of ["Skills", "Rules"]) {
       try {
         await nav(page, screen);
+        // The total lands in the title only once the list has loaded.
+        await page.waitForSelector("main li.skills-list-tile", { timeout: 20000 }).catch(() => {});
+        await page.waitForFunction(() => !document.querySelector("main [aria-busy=true]"), null, { timeout: 20000 }).catch(() => {});
+        await page.waitForTimeout(500);
         const title = await page.evaluate(() => {
           const h = document.querySelector("main h1, main [role=heading][aria-level='1']");
           return h ? h.innerText.trim() : null;
@@ -316,9 +320,12 @@ const clean = (e) => String((e && e.message) || e).replace(/pass=[^&\s#"']+/g, "
       await button.waitFor({ timeout: 30000 });
       await page.evaluate(() => {
         window.__pcEmpty = false;
+        window.__pcLoading = false;
         const watch = () => {
           const m = document.querySelector("main");
           if (m && /No skills yet/i.test(m.innerText || "")) window.__pcEmpty = true;
+          if (m && !m.querySelector("li.skills-list-tile") && (m.querySelector("[aria-busy=true]") || m.querySelector("[role=status]")))
+            window.__pcLoading = true;
         };
         window.__pcWatch = new MutationObserver(watch);
         window.__pcWatch.observe(document.body, { subtree: true, childList: true, characterData: true });
@@ -328,7 +335,8 @@ const clean = (e) => String((e && e.message) || e).replace(/pass=[^&\s#"']+/g, "
       await page.waitForSelector("main li.skills-list-tile", { timeout: 30000 }).catch(() => {});
       out.skillsLoading = await page.evaluate(() => {
         window.__pcWatch.disconnect();
-        return { emptySeen: window.__pcEmpty, tiles: document.querySelectorAll("main li.skills-list-tile").length };
+        return { emptySeen: window.__pcEmpty, loadingSeen: window.__pcLoading,
+          tiles: document.querySelectorAll("main li.skills-list-tile").length };
       });
     } catch (e) {
       out.skillsLoading = { error: clean(e) };
