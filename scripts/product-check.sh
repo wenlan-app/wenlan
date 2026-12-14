@@ -9,7 +9,9 @@
 #                            [--embed-cache DIR] [--publish]
 #
 #   --fresh        a new setup: two AI tools with the same two rules and one
-#                  skill in one tool, then `wenlan setup --basic --yes`
+#                  skill in one tool, then `wenlan setup --basic --yes`; plus a
+#                  scratch teammate (port 17983) that the memory check joins to
+#                  a loopback scratch team on port 18281
 #   --your-setup   a private copy of this person's real setup
 #                  (scripts/real-data-copy.sh); never writes the real folders
 #   --bin DIR      folder holding wenlan, wenlan-server and wenlan-mcp

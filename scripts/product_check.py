@@ -930,14 +930,25 @@ def project(s):
 def team_member(s, member):
     """Starts a scratch team on this setup (loopback only) and joins the member
     to it. Neither step asks the person anything. Returns the member."""
-    port = int(s.env["WENLAN_HOST"].rsplit(":", 1)[1]) + 100
+    import socket
+    # +300: clear of the scratch ports (+1, +2) and of 18080-18083, which the real
+    # app keeps for remote access; a join must never reach a real listener.
+    port = int(s.env["WENLAN_HOST"].rsplit(":", 1)[1]) + 300
     url = "http://127.0.0.1:%d" % port
     s.cli_json("team", "start", "Probe team", "--as", "Owner", "--url", url, "--port", str(port))
+    status, _ = s.cli_json("team", "status")
+    if (status or {}).get("listening") != "127.0.0.1:%d" % port:
+        raise RuntimeError("the scratch team is not listening on its own port")
+    with socket.create_connection(("127.0.0.1", port), timeout=5):
+        pass
     invite, _ = s.cli_json("team", "invite", "Amy")
     link = (invite or {}).get("join_code") or ""
     if not link.startswith(url + "/join#"):
         raise RuntimeError("no invite link on the scratch team")
-    member.cli_json("team", "join", link)
+    try:
+        member.cli_json("team", "join", link)
+    except RuntimeError as e:  # the message holds the link, and the link holds the key
+        raise RuntimeError("the teammate could not join: %s" % str(e).replace(link, "<invite link>")[-200:])
     return member
 
 
@@ -952,35 +963,53 @@ class Mcp(object):
         binary = os.path.join(bindir, "wenlan-mcp") if bindir else "wenlan-mcp"
         self.p = subprocess.Popen([binary, "--origin-url", s.env["WENLAN_HOST"], "--agent-name", tool],
                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                                  env=s.env, cwd=s.home, universal_newlines=True)
+                                  env=s.env, cwd=s.home, bufsize=0)
         self.n = 0
         self.asked = []
-        self.request("initialize", {"protocolVersion": "2025-06-18", "capabilities": {"elicitation": {}},
-                                    "clientInfo": {"name": tool, "version": "1"}})
-        self._send({"jsonrpc": "2.0", "method": "notifications/initialized"})
+        self.buf = b""
+        try:
+            if self.request("initialize", {"protocolVersion": "2025-06-18", "capabilities": {"elicitation": {}},
+                                           "clientInfo": {"name": tool, "version": "1"}}, wait=60) is None:
+                raise RuntimeError("wenlan-mcp did not start")
+            self._send({"jsonrpc": "2.0", "method": "notifications/initialized"})
+        except Exception:
+            self.close()
+            raise
 
     def _send(self, msg):
-        self.p.stdin.write(json.dumps(msg) + "\n")
+        self.p.stdin.write((json.dumps(msg) + "\n").encode())
         self.p.stdin.flush()
 
-    def request(self, method, params, wait=120):
+    def _line(self, wait):
+        """One line from the server, or None after `wait` seconds of silence."""
         import select
+        while b"\n" not in self.buf:
+            ready, _, _ = select.select([self.p.stdout], [], [], wait)
+            if not ready:
+                return None
+            chunk = os.read(self.p.stdout.fileno(), 65536)
+            if not chunk:
+                raise RuntimeError("wenlan-mcp closed")
+            self.buf += chunk
+        line, self.buf = self.buf.split(b"\n", 1)
+        return line.decode()
+
+    def request(self, method, params, wait=120):
         self.n += 1
         mine = self.n
         self._send({"jsonrpc": "2.0", "id": mine, "method": method, "params": params})
         while True:
-            ready, _, _ = select.select([self.p.stdout], [], [], wait)
-            if not ready:
+            line = self._line(wait)
+            if line is None:
                 return None  # still waiting: a question for the person stays open
-            line = self.p.stdout.readline()
-            if not line:
-                raise RuntimeError("wenlan-mcp closed during %s" % method)
+            if not line.strip():
+                continue
             msg = json.loads(line)
-            if "method" in msg and "id" in msg:
+            if msg.get("method") == "elicitation/create" and "id" in msg:
                 self.asked.append(msg)  # Wenlan asks the person: record, never answer
                 wait = 10
                 continue
-            if msg.get("id") == mine:
+            if msg.get("id") == mine and "method" not in msg:
                 return msg
 
     def call(self, name, args, wait=120):
@@ -1012,8 +1041,10 @@ def recalled(s, tool, query):
     if err or text is None:
         raise RuntimeError("recall from %s failed: %s" % (tool, (text or "no reply")[:200]))
     start = text.find("[")
+    if start < 0:  # no list: an unreadable reply is never "found nothing"
+        raise RuntimeError("recall from %s gave no list: %s" % (tool, " ".join(text.split())[:200]))
     # The list can be followed by more text (a note on what was used).
-    hits = json.JSONDecoder().raw_decode(text[start:])[0] if start >= 0 else []
+    hits = json.JSONDecoder().raw_decode(text[start:])[0]
     return [(h.get("source_id"), h.get("content", "")) for h in hits]
 
 
@@ -1049,7 +1080,7 @@ def memory_private(s):
         gaps.append("Codex could not correct it: %s" % " ".join((text or "no reply").split())[:160])
     else:
         proof.append("Codex corrected it to \"%s\" (`capture` with `supersedes`)" % fixed)
-        if "gated" in (text or "") and "true" in (text or ""):
+        if re.search(r"^gated: true$", text or "", re.M) or '"gated":true' in (text or "").replace(" ", ""):
             gaps.append("Codex's correction waits for a review")
         for tool, name in (("claude-code", "Claude Code"), ("codex", "Codex")):
             got = [c for _, c in recalled(s, tool, place)]
@@ -1058,17 +1089,25 @@ def memory_private(s):
                 gaps.append("%s does not find the correction" % name)
             if any(first in c for c in got):
                 gaps.append("%s still finds the old fact" % name)
-    member = getattr(s, "member", None)
+    member = None
+    if getattr(s, "member_setup", None) is not None:
+        try:  # the team starts only now, so the journeys before this one see no team
+            member = team_member(s, s.member_setup)
+        except Exception as e:
+            proof.append("the scratch team could not be made: %s" % str(e)[:200])
     if member is not None:
         got = [c for _, c in recalled(member, "claude-code", place)]
         proof.append("a teammate's Wenlan (on the scratch team) finds: %s" % ("; ".join(got) or "nothing"))
         if got:
             gaps.append("a teammate's Wenlan finds the private fact")
-    elif getattr(s, "member_expected", False):
+    if member is None and getattr(s, "member_expected", False):
         gaps.append("the scratch teammate did not start, so team privacy was not tried")
     if gaps:
         bad = [g for g in gaps if "not tried" not in g]
-        return (NOT_YET if len(bad) >= 2 else PARTLY), "Memory across tools: " + "; ".join(gaps) + ".", proof
+        # A leak or a fact that does not reach the other tool breaks the line itself.
+        severe = [g for g in bad if "finds the private fact" in g or "could not recall" in g]
+        status = NOT_YET if severe or len(bad) >= 2 else PARTLY
+        return status, "Memory across tools: " + "; ".join(gaps) + ".", proof
     if member is not None:
         # A folder tied to a team Space is the case most likely to leak; not tried yet.
         return PARTLY, ("A fact saved in Claude Code reached Codex, Codex's correction replaced it for both, "
@@ -1106,12 +1145,14 @@ def confirm_in_tool(s):
                 pass
         return text, plan, err
 
+    plain = None  # how the plain change went: "applied", "asked", or None when not tried
     m = Mcp(s, "claude-code")
     try:
         text, plan, err = propose(m, "- %s in-tool: name the file you changed." % PROBE)
         if plan is None:
-            proof.append("no shared rules to read, so a plain change was not tried")
+            proof.append("no shared rules could be read, so a plain change was not tried")
         elif m.asked:
+            plain = "asked"
             proof.append("Claude Code added one line through `propose_personal_rules`; the tool asked the person: "
                          "\"%s\" (closed unanswered)" % asked_line(m)[:200])
             if not waiting_before:
@@ -1123,6 +1164,10 @@ def confirm_in_tool(s):
                          % " ".join((plan.get("told") or text).split())[:200])
             if not plan.get("applied"):
                 gaps.append("a plain rule change from the AI tool waits for the person, with no question in the tool")
+            else:
+                plain = "applied"
+                if "undo" not in (plan.get("told") or "").lower():
+                    gaps.append("a plain rule change went on without offering Undo")
     finally:
         m.close()
     # A question only the person may answer: one the setup holds, or one made here
@@ -1139,7 +1184,11 @@ def confirm_in_tool(s):
     if not waiting:
         if gaps:
             return PARTLY, "Asking inside the AI tool: " + "; ".join(gaps) + ".", proof
-        return TRUE, "A plain rule change from the AI tool went on at once with Undo; nothing waited for the person.", proof
+        if plain is None:
+            return UNCHECKED, "Not tried: no shared rules to change and no question for the person.", proof
+        return PARTLY, ("A plain rule change from the AI tool %s; no question only the person may answer "
+                        "could be made, so asking inside the tool was not tried."
+                        % ("went on at once with Undo" if plain == "applied" else "asked inside the tool")), proof
     card = waiting[0].get("card") or {}
     proof.append("%d question(s) wait for the person in `wenlan rules review`, e.g. \"%s\""
                  % (len(waiting), card.get("reason", waiting[0].get("kind", ""))))
@@ -1175,10 +1224,16 @@ def confirm_in_tool(s):
         m.close()
     if not ({i.get("id") for i in s.review_items()} & {i.get("id") for i in waiting}):
         gaps.append("the waiting question went away though nobody answered it")
-    if not gaps:
-        return TRUE, ("A plain rule change from the AI tool went on with Undo, and the questions only the person "
-                      "may answer were put to them inside the tool."), proof
-    return (NOT_YET if len(gaps) >= 2 else PARTLY), "Asking inside the AI tool: " + "; ".join(gaps) + ".", proof
+    # A question the person can't be asked inside the tool breaks the line itself.
+    severe = [g for g in gaps if "wait in the terminal and the app" in g or "went away" in g]
+    if gaps:
+        return (NOT_YET if severe or len(gaps) >= 2 else PARTLY), "Asking inside the AI tool: " + "; ".join(gaps) + ".", proof
+    if plain is None:
+        return PARTLY, ("Questions only the person may answer were put to them inside the tool; "
+                        "a plain rule change could not be tried."), proof
+    return TRUE, ("A plain rule change from the AI tool %s, and the questions only the person may answer "
+                  "were put to them inside the tool." % ("went on with Undo" if plain == "applied"
+                                                         else "asked inside the tool while others waited")), proof
 
 
 JOURNEYS = {
@@ -1262,12 +1317,12 @@ def run(args):
     s.web_shots = os.path.join(args.out, "%s-screens" % args.setup) if args.web_from else None
     # A second scratch setup on a scratch team this setup hosts (fresh runs only).
     s.member_expected = bool(args.member_env)
-    s.member = None
+    s.member_setup = None
     if args.member_env:
         try:
-            s.member = team_member(s, Setup(args.member_env))
-        except Exception as e:
-            print("member: not on a scratch team: %s" % str(e)[:300])
+            s.member_setup = Setup(args.member_env)
+        except (Exception, SystemExit) as e:
+            print("member: the scratch teammate is not usable: %s" % str(e)[:300])
     results = {}
     outside = links_outside(s.root, s.root)
     for name in RUN_ORDER:
