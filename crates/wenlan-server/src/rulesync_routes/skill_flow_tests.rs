@@ -572,6 +572,38 @@ fn ux_skill_50_a_plain_new_shared_skill_flows_by_itself() {
     let [sent] = lines(&f).try_into().unwrap();
     assert!(sent.from_ai_tool);
     assert_eq!(sent.name, "brand-new");
+    skills::undo_sent_edit(&f.setup, &sent.id, fixture_skill_renderer).unwrap();
+    for root in [".agents/skills", ".claude/skills"] {
+        assert!(!f.setup.home.join(root).join("brand-new").exists());
+    }
+    assert!(!skills::kept_skill_names(&f.setup.data)
+        .unwrap()
+        .contains("brand-new"));
+    skills::propose_for_test(&f.setup, "wenlan-cli", &new).unwrap();
+    assert!(!flow(&f));
+    assert_eq!(pending(&f).len(), 1);
+}
+
+#[test]
+fn ux_skill_50_undo_new_skill_refuses_an_edited_tool_copy() {
+    let f = held();
+    let mut new = request("Do the new thing.\n", &[]);
+    new.name = "brand-new".into();
+    skills::propose_for_test(&f.setup, "wenlan-cli", &new).unwrap();
+    assert!(flow(&f));
+    let [sent] = lines(&f).try_into().unwrap();
+    f.write(".agents/skills/brand-new/SKILL.md", "Changed.\n");
+    let error = skills::undo_sent_edit(&f.setup, &sent.id, fixture_skill_renderer).unwrap_err();
+    assert!(error
+        .to_string()
+        .contains("This change can no longer be undone"));
+    assert_eq!(f.text(".agents/skills/brand-new/SKILL.md"), "Changed.\n");
+    assert!(f
+        .text(".claude/skills/brand-new/SKILL.md")
+        .contains("Do the new thing."));
+    assert!(skills::kept_skill_names(&f.setup.data)
+        .unwrap()
+        .contains("brand-new"));
 }
 
 #[test]

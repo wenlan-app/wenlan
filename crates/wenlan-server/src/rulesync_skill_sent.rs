@@ -1251,6 +1251,63 @@ fn undo_flowed(
         ),
         "The skill changed since, so {NOT_UNDOABLE}"
     );
+    if flowed.before.is_empty() {
+        for tool in &flowed.tools {
+            let mut found = false;
+            for target in rulesync_personal::PERSONAL_TARGETS
+                .iter()
+                .filter(|t| t.tool == *tool)
+            {
+                for root in target.skill_roots() {
+                    let folder = Path::new(root).join(&flowed.name);
+                    let path = setup.home.join(&folder);
+                    if std::fs::symlink_metadata(&path)
+                        .is_err_and(|e| e.kind() == ErrorKind::NotFound)
+                    {
+                        continue;
+                    }
+                    let same = std::fs::symlink_metadata(&path)
+                        .is_ok_and(|m| m.file_type().is_dir())
+                        && crate::rulesync_routes::skill_copy_matches_delivery(setup, &folder)
+                            .unwrap_or(false);
+                    ensure!(
+                        same,
+                        "A tool changed its copy since, so {NOT_UNDOABLE} ({})",
+                        folder.display()
+                    );
+                    found = true;
+                }
+            }
+            ensure!(
+                found,
+                "A tool changed its copy since, so {NOT_UNDOABLE} ({tool:?})"
+            );
+        }
+        store.state.remove_kept(&flowed.name)?;
+        let at = now();
+        store
+            .state
+            .declined
+            .extend(flowed.texts.into_iter().map(|key| DeclinedText {
+                name: flowed.name.clone(),
+                key,
+                at,
+            }));
+        store.save()?;
+        drop(_lock);
+        let result = crate::rulesync_routes::sync_registry_in(setup, &render, || Ok(()))?;
+        ensure!(
+            result.blocked.is_empty(),
+            "A tool changed its copy since, so {NOT_UNDOABLE} ({:?})",
+            result.blocked
+        );
+        return Ok(Some(SkillUpdateTaken {
+            name: flowed.name,
+            to: String::new(),
+            tools: names(&flowed.tools),
+            waiting: Vec::new(),
+        }));
+    }
     store.state.keep(
         &flowed.name,
         SavedSkillScope::Shared,
