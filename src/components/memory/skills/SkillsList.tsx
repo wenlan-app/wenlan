@@ -323,7 +323,7 @@ function SkillItem({ skill, autoShared, onOpen, waiting, updated, onNote, source
         <KeepOnlyAction name={skill.name} tool={skill.onlyTool ?? names[0]} alreadyKept={!!skill.onlyToolId} />}
       {stays && <p className="find-skills-note" role="alert">{stays}</p>}
       {use.isError && <p className="find-skills-note" role="alert">{t("rulesSetup.skillList.useRefused", { message: refusalText(use.error, t) })}</p>}
-      <AutoShareNotice name={skill.name} onlyTool={skill.onlyTool} receipt={notice} />
+      <AutoShareNotice name={skill.name} onlyTool={skill.onlyTool} receipt={notice} compact pending={!!waiting} />
     </li>
   );
 }
@@ -410,20 +410,23 @@ export function KeepOnlyAction({ name, tool, alreadyKept = false }: { readonly n
   </>;
 }
 
-export function AutoShareNotice({ name, onlyTool, receipt }: { readonly name: string; readonly onlyTool?: string; readonly receipt?: import("../../../lib/tauri").SkillAutoShareReceipt }) {
+export function AutoShareNotice({ name, onlyTool, receipt, compact = false, pending = false }: { readonly name: string; readonly onlyTool?: string; readonly receipt?: import("../../../lib/tauri").SkillAutoShareReceipt; readonly compact?: boolean; readonly pending?: boolean }) {
   const { t, i18n } = useTranslation();
   const undo = useUndoShare(name);
   const client = useQueryClient();
   const dismiss = useMutation({ mutationFn: () => dismissSkillShare(name), onSuccess: () => void client.invalidateQueries({ queryKey: HELD_SKILLS_KEY }) });
   const [keptOnly, setKeptOnly] = useState<string | null>(null);
+  const compactSuccess = compact && receipt?.complete;
+  const undoLabel = t("rulesSetup.skillList.undoShare", { tool: receipt?.onlyTool ?? onlyTool ?? t("rulesSetup.skillList.originalTool") });
   const deliveryText = !receipt ? null : receipt.complete
-    ? t("rulesSetup.skillList.nowInEveryTool", { name })
+    ? pending ? t("rulesSetup.skillList.sharedEarlier")
+      : t(compactSuccess ? "rulesSetup.skillList.nowInEveryToolCompact" : "rulesSetup.skillList.nowInEveryTool", { name })
     : receipt.tools.length
       ? t("rulesSetup.skillList.autoSharedSome", { name, tools: toolList(i18n.resolvedLanguage, receipt.tools), reason: receipt.reason ?? t("rulesSetup.skillList.incompleteDelivery") })
       : t("rulesSetup.skillList.autoSharedNone", { name, reason: receipt.reason ?? t("rulesSetup.skillList.incompleteDelivery") });
   return <>
     {deliveryText && !keptOnly && <p className="find-skills-muted skills-list-used" role="status">
-      {deliveryText} <button type="button" className="rules-need-link" disabled={undo.mutation.isPending} onClick={() => undo.mutation.mutate(undefined, { onSuccess: (result) => setKeptOnly(result.keptOnlyTool) })}>{t("rulesSetup.skillList.undoShare", { tool: receipt?.onlyTool ?? onlyTool ?? t("rulesSetup.skillList.originalTool") })}</button>
+      {deliveryText} <button type="button" className="rules-need-link" aria-label={compactSuccess ? undoLabel : undefined} title={compactSuccess ? undoLabel : undefined} disabled={undo.mutation.isPending} onClick={() => undo.mutation.mutate(undefined, { onSuccess: (result) => setKeptOnly(result.keptOnlyTool) })}>{compactSuccess ? t("rulesSetup.skillList.undoCompact") : undoLabel}</button>
       {" "}<button type="button" className="rules-need-link" disabled={dismiss.isPending} onClick={() => dismiss.mutate()}>{t("rulesSetup.dismiss")}</button>
     </p>}
     {keptOnly && <p className="find-skills-muted skills-list-used" role="status">{t("rulesSetup.skillList.keptOnly", { tool: onlyTool ?? keptOnly })}</p>}

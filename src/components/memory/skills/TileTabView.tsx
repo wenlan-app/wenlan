@@ -245,7 +245,7 @@ function OwnSkillTabView({ name, onBackToList, onTitle }: { readonly name: strin
       description={description ?? undefined} origin={skillSetByText(t, skill) ?? skillOrigin(t, skill, installed)} notes={team.notes} actions={actions}>
       {used && <p className="find-skills-muted" role="status">{usedNoteText(t, i18n.resolvedLanguage, skill, used ? used.reached : undefined)}</p>}
       {!skill.shared && skill.reason && !autoShared && <p className="find-skills-muted" role="note">{skill.reason}</p>}
-      <AutoShareNotice name={name} onlyTool={skill.onlyTool} receipt={autoShared} />
+      <AutoShareNotice name={name} onlyTool={skill.onlyTool} receipt={autoShared} pending={waiting} />
       {read.isPending && <p className="find-skills-muted" role="status">{t("findSkills.opening")}</p>}
       {read.isError && <p className="find-skills-note" role="alert">{t("rulesSetup.skillList.readFailed")}</p>}
       {read.data && <TileMarkdown text={skillBodyText(read.data.text)} name={name} />}

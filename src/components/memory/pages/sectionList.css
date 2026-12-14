@@ -186,7 +186,22 @@
 .directory-panel .skills-list-search { border: 0; background: var(--mem-hover); }
 .directory-panel .skills-list-tile { border: 0; background: transparent; }
 /* Keep a long review queue from pushing search and the skills off screen. */
-.directory-panel .rules-need-list { max-height: max(220px, 30dvh); overflow-y: auto; padding: 2px; }
+.directory-panel .rules-need-list { max-height: max(240px, 30dvh); overflow-y: auto; padding: 2px; }
+/* Give an opened review room to read without growing the closed queue. */
+.directory-panel .rules-need-list:has(> [data-open]) { max-height: 65dvh; }
+/* Keep a single Review action beside the summary. Expanded and multi-action rows use the full width. */
+.directory-panel .rules-need-row:has(> .rules-need-actions > button[aria-expanded="false"]:only-child) {
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0 12px;
+  padding-block: 6px;
+}
+.directory-panel .rules-need-row > .rules-need-actions:has(> button[aria-expanded="false"]:only-child) {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  align-self: center;
+  margin: 0;
+}
+.directory-panel li[data-skill] .skills-list-used .rules-need-link { margin-inline-start: 6px; }
 .directory-panel .skills-list-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .directory-panel .bundled-skills { margin: 24px 16px 0; }
 @container (max-width: 760px) {

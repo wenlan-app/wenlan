@@ -240,12 +240,29 @@ describe("UX-SKILL-42: the Skills page", () => {
         } : skill),
       };
     });
-    await screen.findByText("hooks-setup is now in every tool.");
+    await screen.findByText("Now in every tool");
     const tile = openSkill("hooks-setup").closest("li") as HTMLElement;
+    const notice = within(tile).getByRole("status");
+    expect(notice).toHaveTextContent("Now in every tool Undo Dismiss");
+    expect(notice).not.toHaveTextContent("hooks-setup");
+    expect(notice).not.toHaveTextContent("Claude Code");
+    expect(within(notice).getByRole("button", { name: "Undo · keep in Claude Code only" })).toHaveAttribute("title", "Undo · keep in Claude Code only");
+    expect(within(notice).getByRole("button", { name: "Undo · keep in Claude Code only" })).toHaveTextContent("Undo");
     expect(within(tile).queryByRole("button", { name: "Keep in Claude Code only" })).toBeNull();
     await userEvent.click(within(tile).getByRole("button", { name: "Undo · keep in Claude Code only" }));
     expect(await within(tile).findByRole("status")).toHaveTextContent("Kept in Claude Code only.");
     expect(mock).toHaveBeenCalledWith("rules_setup_undo_share_skill", { name: "hooks-setup" });
+  });
+
+  it("ux_skill_42_open_skill_keeps_the_full_auto_share_receipt", async () => {
+    const owner = createOwnerRulesFixture();
+    mountTab("hooks-setup", async (command, args, clear) => {
+      const answer = await owner(command, args, clear);
+      if (command !== "rules_setup_held_skills") return answer;
+      return { ...answer as object, autoShared: [{ name: "hooks-setup", tools: ["Claude Code", "Codex"], onlyToolId: "claudecode", onlyTool: "Claude Code", complete: true }] };
+    });
+    expect(await screen.findByText("hooks-setup is now in every tool.")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Undo · keep in Claude Code only" })).toHaveTextContent("Undo · keep in Claude Code only");
   });
 
   it("ux_skill_42_partial_auto_share_names_verified_tools_and_reason_but_keeps_undo", async () => {
@@ -262,7 +279,7 @@ describe("UX-SKILL-42: the Skills page", () => {
     await screen.findByRole("heading", { level: 1, name: "Skills · 39" });
     const tile = openSkill("hooks-setup").closest("li") as HTMLElement;
     expect(await within(tile).findByRole("status")).toHaveTextContent("hooks-setup is in Claude Code. Codex’s folder could not be updated.");
-    expect(within(tile).queryByText("hooks-setup is now in every tool.")).toBeNull();
+    expect(within(tile).queryByText("Now in every tool")).toBeNull();
     expect(within(tile).getByRole("button", { name: "Undo · keep in Claude Code only" })).toBeEnabled();
   });
 
@@ -275,10 +292,10 @@ describe("UX-SKILL-42: the Skills page", () => {
       if (command !== "rules_setup_held_skills") return answer;
       return { ...answer as object, autoShared: dismissed ? [] : [{ name: "hooks-setup", tools: ["Claude Code", "Codex"], onlyToolId: "claudecode", onlyTool: "Claude Code", complete: true }] };
     });
-    await screen.findByText("hooks-setup is now in every tool.");
+    await screen.findByText("Now in every tool");
     const tile = openSkill("hooks-setup").closest("li") as HTMLElement;
     await userEvent.click(within(tile).getByRole("button", { name: "Dismiss" }));
-    await waitFor(() => expect(within(tile).queryByText("hooks-setup is now in every tool.")).toBeNull());
+    await waitFor(() => expect(within(tile).queryByText("Now in every tool")).toBeNull());
     expect(mock).toHaveBeenCalledWith("rules_setup_dismiss_share_skill", { name: "hooks-setup" });
     expect(mock).not.toHaveBeenCalledWith("rules_setup_undo_share_skill", expect.anything());
   });
@@ -304,7 +321,7 @@ describe("UX-SKILL-42: the Skills page", () => {
     mount(fixture);
     const tile = (await waitFor(() => openSkill("hooks-setup"))).closest("li") as HTMLElement;
     expect(await within(tile).findByText("Not in Codex because you removed it there.")).toBeVisible();
-    expect(within(tile).queryByText("hooks-setup is now in every tool.")).toBeNull();
+    expect(within(tile).queryByText("Now in every tool")).toBeNull();
     expect(within(tile).queryByRole("button", { name: /^Undo/u })).toBeNull();
     await userEvent.click(within(tile).getByRole("button", { name: "Use hooks-setup in all tools" }));
     expect(mock).toHaveBeenCalledWith("rules_setup_share_skill", { name: "hooks-setup" });
@@ -650,6 +667,41 @@ describe("UX-SKILL-42, UX-SKILL-41: new versions on the Skills page", () => {
     await userEvent.click(within(tile).getByRole("button", { name: "Undo the AI tool's change to Weekly report" }));
     await waitFor(() => expect(calls("rules_setup_undo_update")).toEqual([["rules_setup_undo_update", { id: "sent:owner-review" }]]));
     expect(await screen.findByText("The earlier Weekly report is back in your tools. If an AI tool saves this text again, Wenlan will ask you first.")).toBeInTheDocument();
+  });
+
+  it.each([true, false])("UX-SKILL-42: a permission change for every listed tool is explicit only when the lists match (%s)", async all => {
+    const owner = createOwnerRulesFixture();
+    mount(async (command, args, clear) => {
+      const value = await owner(command, args, clear);
+      if (command !== "rules_setup_skill_review") return value;
+      return { status: "review_preview", delivery: { token: "preview", blocked: [], files: [
+        { path: ".cursor/skills/ship/SKILL.md", before: { permissions: "755" }, after: { permissions: "644" } },
+        { path: ".copilot/skills/ship/SKILL.md", before: { permissions: all ? "755" : "644" }, after: { permissions: "644" } },
+      ] } };
+    });
+    const row = (await screen.findByText("New skill: Ship")).closest("li")!;
+    expect(await within(row).findByText(all ? "Changes file permissions in each listed tool" : "Changes file permissions in Cursor")).toBeVisible();
+    expect(row).toHaveTextContent("GitHub Copilot");
+    if (all) expect(row.textContent?.match(/Cursor/g)).toHaveLength(1);
+  });
+
+  it("UX-SKILL-42: a conflicting copy names the source once and identifies the older share", async () => {
+    const owner = createOwnerRulesFixture();
+    mount(async (command, args, clear) => {
+      const value = await owner(command, args, clear);
+      if (command === "rules_setup_held_skills") return { ...value as object, autoShared: [
+        { name: "hooks-setup", tools: ["Claude Code", "Codex"], onlyTool: "Claude Code", complete: true },
+      ] };
+      if (command !== "rules_setup_review_list") return value;
+      const list = value as RulesReviewList;
+      return { ...list, items: list.items.map(item => item.id === "owner-ship" && item.kind === "skill_proposal"
+        ? { ...item, proposal: { ...item.proposal, name: "hooks-setup", changes: { removed: [] } } } : item) };
+    });
+    const row = (await screen.findByText(/Claude Code’s copy differs/)).closest("li")!;
+    expect(within(row).queryByText("From Claude Code.")).toBeNull();
+    const tile = openSkill("hooks-setup").closest("li")!;
+    expect(within(tile).getByRole("status")).toHaveTextContent("Shared earlier");
+    expect(within(tile).getByRole("button", { name: /Undo · keep in Claude Code/ })).toBeEnabled();
   });
 
   it("UX-SKILL-42: a waiting tile opens and focuses its review row", async () => {
