@@ -380,7 +380,8 @@ export function SectionListPage({
   // One search for the Skills page: the list's box narrows its tiles and, while
   // the box is on screen, the cards that need the person above them.
   const skillListState = useTileListState("skills");
-  const showSkillList = ownSkills && heldRows.length + localLeft.length + extraUpdates.size + teamSkillTiles.length > 0;
+  const pluginSkills = ownSkills ? heldSkills.data?.pluginSkills : undefined;
+  const showSkillList = ownSkills && (pluginSkills?.length ?? 0) + heldRows.length + localLeft.length + extraUpdates.size + teamSkillTiles.length > 0;
   const skillSearch = showSkillList ? {
     query: skillListState.query, clear: () => skillListState.setQuery(""),
     describe: (name: string) => heldRows.find((skill) => skill.name === name)?.description ?? localLeft.find((skill) => skill.name === name)?.description,
@@ -397,7 +398,7 @@ export function SectionListPage({
   const teamDocs = section === "docs" && folder === null && joinedSide !== null;
   const joinedLibrary = useJoinedTeamLibrary({ enabled: teamDocs });
   const teamPagesShown = teamDocs && joinedTeamHoldsDocs(joinedLibrary, joinedSide);
-  const empty = !teamPagesShown && heldRows.length === 0 && localLeft.length === 0 && teamSkillTiles.length === 0 && sections.loaded && rows.length === 0 && folderCards.length === 0 && storeSettledEmpty;
+  const empty = !teamPagesShown && !pluginSkills?.length && heldRows.length === 0 && localLeft.length === 0 && teamSkillTiles.length === 0 && sections.loaded && rows.length === 0 && folderCards.length === 0 && storeSettledEmpty;
   const menuItems = !canWrite ? [] : [
     ...(section === "docs" && !member ? ["folder" as const] : []),
     // A team member's browser has no skills of its own to hold: the entry
@@ -496,7 +497,7 @@ export function SectionListPage({
             pages={shownPageRows.map((page) => ({ page, label: page.status === "draft" && !page.title.trim() ? t("pages.overview.untitledDraft") : displayTitle(howIWorkPageTitle(page, t)) }))}
             toolIds={rulesSetup?.tools?.map((tool) => tool.id)} waitingReviewKeys={waitingReviewKeys} waitingSpaceIds={waitingSpaceIds} applied={waitingReview.data?.applied} openPage={openRow} openMenu={openMenuAt} />}
           {/* Every skill Wenlan holds, in its group; skill pages follow. */}
-          {showSkillList && <SkillsList listState={skillListState} onOpen={(name) => onOpenSkill?.(name)} held={heldRows} local={localLeft} shareable={localHeld} toolIds={rulesSetup?.tools?.map((tool) => tool.id)} sharedCount={heldSkills.data?.sharedCount} autoShared={heldSkills.data?.autoShared} canUse={rulesRead.hasData && (!rulesSetup || rulesSetup.adopted)} reviewEnabled={!!rulesSetup}
+          {showSkillList && <SkillsList pluginSkills={pluginSkills} listState={skillListState} onOpen={(name) => onOpenSkill?.(name)} held={heldRows} local={localLeft} shareable={localHeld} toolIds={rulesSetup?.tools?.map((tool) => tool.id)} sharedCount={heldSkills.data?.sharedCount} autoShared={heldSkills.data?.autoShared} canUse={rulesRead.hasData && (!rulesSetup || rulesSetup.adopted)} reviewEnabled={!!rulesSetup}
             team={{ name: hostSkills.team, shared: hostSkills.rows, tiles: teamSkillTiles, received: receivedSkills }} />}
           {folderCards.length > 0 && (
             <>

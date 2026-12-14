@@ -2635,6 +2635,7 @@ mod tests {
                 reason: None,
             }],
             not_held: vec![],
+            plugin_skills: None,
         };
         assert!(held_for_a_person(&held, None)
             .contains("Now in every tool: example. Undo: wenlan skills undo-share example"));
@@ -2728,6 +2729,7 @@ mod tests {
             shared_count: 3,
             auto_shared: vec![],
             not_held: vec![],
+            plugin_skills: None,
         };
         let text = held_for_a_person(&held, None);
         for line in [
@@ -3382,6 +3384,7 @@ mod tests {
             shared_count: 1,
             auto_shared: vec![],
             not_held: vec![],
+            plugin_skills: None,
         };
         assert_eq!(
             held_for_a_person(&response, None),
@@ -3398,6 +3401,7 @@ mod tests {
                 shared_count: 0,
                 auto_shared: vec![],
                 not_held: vec![],
+                plugin_skills: None,
             },
             None,
         );

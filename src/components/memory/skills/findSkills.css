@@ -199,3 +199,16 @@ button.skills-tile-state { cursor: pointer; }
 .rules-offer-side .rules-store-body > :last-child { margin-bottom: 0; }
 .rules-offer-open { font-size: 13px; text-align: start; }
 .rules-offer-text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: 13px/1.55 var(--mem-font-mono); color: var(--mem-text); }
+
+/* A separate inventory of plugin files, never interactive skill tiles. */
+.plugin-skills { margin: 0 0 16px; color: var(--mem-text); font: 14px/1.5 var(--mem-font-body); overflow-wrap: anywhere; }
+.plugin-skills summary { cursor: pointer; padding: 7px 2px; }
+.plugin-skills > summary { font-weight: 600; }
+.plugin-skills[open] { padding-bottom: 12px; border-bottom: 1px solid var(--mem-border); }
+.plugin-skills p, .plugin-skills-source, .plugin-skills-count { color: var(--mem-text-secondary); font-size: 13px; font-weight: 400; }
+.plugin-skills-count { float: right; font-variant-numeric: tabular-nums; }
+.plugin-skills p { margin: 0 0 12px; }
+.plugin-skills h3 { font-size: 14px; font-weight: 600; margin: 16px 0 4px; }
+.plugin-skills section details { border-top: 1px solid var(--mem-border); }
+.plugin-skills-source { margin-inline-start: 6px; }
+.plugin-skills ul { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr)); gap: 4px 20px; margin: 0; padding: 4px 16px 12px; list-style: none; }

@@ -506,6 +506,7 @@ function flattenStringEntries(
 }
 
 const PLUGIN_WORD_ALLOWLIST = new Set([
+  "rulesSetup.skillList.fromPlugins", // Other tools’ plugin inventory.
   "intelligence.synthesisBetaHelp", // Wenlan's actual plugin/MCP integration, not the app's identity
   "connectMatrix.claudeCodeCommand1",
   "connectMatrix.claudeCodeCommand2",

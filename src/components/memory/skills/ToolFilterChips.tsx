@@ -14,8 +14,8 @@ export interface ToolChip {
   readonly name: string;
   /** The tool's target id, for its logo. */
   readonly id: string;
-  /** How many tiles the chip shows. */
-  readonly count: number;
+  /** Tile count, omitted when this tool only has plugin files. */
+  readonly count: number | null;
 }
 
 /** What the first row filters by: everything, what is shared (every Space, every tool),
@@ -41,7 +41,7 @@ export function reachOf(where: string | null | undefined, some: boolean): "share
 
 export function ToolFilterChips({ all, everywhere, some, pages = 0, spaces, place, onPlace, tools, active, onChange, label, toolsLabel }: {
   /** How many "All" shows. */
-  readonly all: number;
+  readonly all: number | null;
   /** How many are shared: every Space, every tool. */
   readonly everywhere: number;
   /** How many are only in some tools. */
@@ -69,7 +69,7 @@ export function ToolFilterChips({ all, everywhere, some, pages = 0, spaces, plac
   return (
     <>
       <div className="skills-list-filters" role="group" aria-label={label}>
-        <button type="button" aria-pressed={place.kind === "all"} onClick={() => onPlace(ALL_PLACES)}>{t("rulesSetup.skillList.all", { count: all })}</button>
+        {all !== null && <button type="button" aria-pressed={place.kind === "all"} onClick={() => onPlace(ALL_PLACES)}>{t("rulesSetup.skillList.all", { count: all })}</button>}
         {everywhere > 0 && <button type="button" aria-pressed={place.kind === "everywhere"} onClick={() => onPlace({ kind: "everywhere" })}>
           {t("rulesSetup.skillList.toolChip", { name: t("rulesSetup.where.everywhere"), count: everywhere })}</button>}
         {some > 0 && <button type="button" aria-pressed={place.kind === "some"} onClick={() => onPlace({ kind: "some" })}>
@@ -84,7 +84,7 @@ export function ToolFilterChips({ all, everywhere, some, pages = 0, spaces, plac
       {showTools && tools.length > 0 && <div className="skills-list-filters skills-list-tools" role="group" aria-label={toolsLabel}>
         <button type="button" aria-pressed={active === null} onClick={() => onChange(null)}>{t("rulesSetup.where.allTools")}</button>
         {tools.map((tool) => <button key={tool.name} type="button" aria-pressed={active === tool.name} onClick={() => onChange(tool.name)}>
-          <ToolMark id={targetAgentId(tool.id)} badge={tool.name.slice(0, 1)} />{t("rulesSetup.skillList.toolChip", { name: tool.name, count: tool.count })}
+          <ToolMark id={targetAgentId(tool.id)} badge={tool.name.slice(0, 1)} />{tool.count === null ? tool.name : t("rulesSetup.skillList.toolChip", { name: tool.name, count: tool.count })}
         </button>)}
       </div>}
     </>

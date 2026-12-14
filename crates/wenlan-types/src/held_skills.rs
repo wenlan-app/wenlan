@@ -133,6 +133,26 @@ pub struct HeldSkillsList {
     /// the AI tools and the Skills page list and count the same names.
     #[serde(rename = "notHeld", default, skip_serializing_if = "Vec::is_empty")]
     pub not_held: Vec<NotHeldSkill>,
+    /// Names found in cached plugins for the person's local tools. Present
+    /// only when the authenticated person reads the local skills list.
+    #[serde(
+        rename = "pluginSkills",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub plugin_skills: Option<Vec<PluginSkills>>,
+}
+
+/// Cached skill folder names found under one plugin for one local tool.
+/// These are cache files, not evidence that the plugin or skill is enabled.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginSkills {
+    pub tool: String,
+    /// The plugin name, qualified with `@market` when multiple markets have
+    /// a plugin with the same name for this tool.
+    pub plugin: String,
+    pub names: Vec<String>,
 }
 
 /// A skill an AI tool has in its own folder that Wenlan does not hold yet.
@@ -200,7 +220,7 @@ mod tests {
 
     #[test]
     fn ux_skill_19_held_list_new_fields_match_the_skills_page_wire_names() {
-        let list = HeldSkillsList {
+        let mut list = HeldSkillsList {
             skills: vec![HeldSkillSummary {
                 name: "review".into(),
                 description: None,
@@ -231,11 +251,32 @@ mod tests {
                 reason: None,
             }],
             not_held: vec![],
+            plugin_skills: None,
         };
-        let json = serde_json::to_value(list).unwrap();
+        let json = serde_json::to_value(&list).unwrap();
         assert_eq!(json["sharedCount"], 0);
         assert_eq!(json["autoShared"][0]["onlyToolId"], "musecode");
         assert_eq!(json["skills"][0]["onlyTool"], "Muse Code");
         assert!(json.get("shared_count").is_none());
+        assert!(json.get("pluginSkills").is_none());
+
+        list.plugin_skills = Some(vec![PluginSkills {
+            tool: "codexcli".into(),
+            plugin: "writer@market".into(),
+            names: vec!["draft".into()],
+        }]);
+        let json = serde_json::to_value(&list).unwrap();
+        assert_eq!(json["pluginSkills"][0]["tool"], "codexcli");
+        assert_eq!(json["pluginSkills"][0]["plugin"], "writer@market");
+        assert_eq!(json["pluginSkills"][0]["names"][0], "draft");
+
+        let old = serde_json::json!({
+            "skills": [], "tools": [], "sharedCount": 0,
+            "autoShared": [], "notHeld": []
+        });
+        assert!(serde_json::from_value::<HeldSkillsList>(old)
+            .unwrap()
+            .plugin_skills
+            .is_none());
     }
 }

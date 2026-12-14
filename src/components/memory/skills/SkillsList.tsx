@@ -15,6 +15,7 @@ import {
 import { isWebBuild } from "../../../web/runtime";
 import { HELD_SKILLS_KEY, INSTALLED_SKILLS_KEY, LOCAL_SKILLS_KEY, refusalText } from "./FindSkillsView";
 import { targetDisplayName } from "./RulesToolsHeader";
+import { pluginGroups, PluginSkillList } from "./PluginSkillList";
 import { matchesQuery, TileSearch } from "./TileSearch";
 import { WhereChip } from "./WhereChip";
 import { ToolMarks } from "./ToolMarks";
@@ -138,10 +139,11 @@ const toolsOf = (skill: HeldSkill) => {
   return [...seen.values()];
 };
 
-export function SkillsList({ onOpen, held, local = [], shareable = [], canUse = true, toolIds: knownTools = [], sharedCount, autoShared = [], after, reviewEnabled = true, listState, team }: {
+export function SkillsList({ onOpen, held, pluginSkills = [], local = [], shareable = [], canUse = true, toolIds: knownTools = [], sharedCount, autoShared = [], after, reviewEnabled = true, listState, team }: {
   /** Open a held skill as a tab. */
   readonly onOpen: (name: string) => void;
   readonly held: readonly HeldSkill[];
+  readonly pluginSkills?: readonly import("../../../lib/tauri").PluginSkills[];
   /** The skills an AI tool has that Wenlan doesn't hold yet. */
   readonly local?: readonly LocalSkillByName[];
   /** Held skills whose folder Wenlan can copy to the other tools: one that
@@ -194,6 +196,8 @@ export function SkillsList({ onOpen, held, local = [], shareable = [], canUse = 
   for (const skill of held) if (placed(skill).kind === "every") for (const tool of skill.delivered ?? []) toolIds.set(targetDisplayName(tool), tool);
   if (held.some((skill) => placed(skill).kind === "every")) for (const tool of knownTools) toolIds.set(targetDisplayName(tool), tool);
   for (const skill of local) for (const tool of skill.tools) toolIds.set(targetDisplayName(tool), tool);
+  const pluginTools = new Set(pluginSkills.map(({ tool }) => targetDisplayName(tool)));
+  for (const { tool } of pluginSkills) toolIds.set(targetDisplayName(tool), tool);
   const tools = [...toolIds].sort(([a], [b]) => a.localeCompare(b));
   const entries = [
     ...held.map((skill) => ({ kind: "held" as const, skill })),
@@ -214,9 +218,10 @@ export function SkillsList({ onOpen, held, local = [], shareable = [], canUse = 
   const someOf = (entry: typeof entries[number]) => entry.kind === "held" ? typeof skillWhere(entry.skill) !== "string" && toolNames(entry.skill).length > 0 : entry.skill.tools.length > 0;
   const spaceNames = [...new Set(entries.flatMap((entry) => { const where = whereOf(entry); return typeof where === "string" ? [where] : []; }))].sort((a, b) => a.localeCompare(b));
   // A chosen Space that no longer has anything falls back to All, so the page is never left blank with no chip pressed.
-  const shownPlace = place.kind === "space" && !spaceNames.includes(place.name) ? ALL_PLACES : place;
+  const shownPlace = (!entries.length && pluginSkills.length) || (place.kind === "space" && !spaceNames.includes(place.name)) ? ALL_PLACES : place;
   // The same for a chosen tool that no longer has a chip.
   const shownFilter = filter !== null && tools.some(([name]) => name === filter) ? filter : null;
+  const plugins = pluginGroups(shownPlace.kind === "all" ? pluginSkills : [], query, shownFilter);
   const visible = (shownFilter ? entries.filter(has(shownFilter)) : entries)
     .filter((entry) => inPlace(shownPlace, whereOf(entry), someOf(entry)))
     .filter((entry) => matchesQuery(query, entry.skill.name, entry.skill.description));
@@ -239,11 +244,15 @@ export function SkillsList({ onOpen, held, local = [], shareable = [], canUse = 
       {removedLines.map((line) => <TileRemoved key={line.id} name={line.name} undoId={line.undoId} kept={line.kept} folders={line.folders} undoUnavailable={line.undoUnavailable} recoveryPending={!!line.recoveryPending} onNote={setNote} />)}
       {note && <p className="rules-setup-note" role={note.failed ? "alert" : "status"}>{note.message}</p>}
       <TileSearch value={query} onChange={setQuery} label={t("rulesSetup.skillList.search")} />
-      {/* With only team tiles, the chips would all read 0: they are left out, as on Rules. */}
-      {(entries.length > 0 || !team?.tiles.length) && <ToolFilterChips all={entries.length} active={shownFilter} onChange={setFilter} label={t("rulesSetup.where.placeLabel")} toolsLabel={t("rulesSetup.skillList.filterLabel")}
+      {/* Cached files can be filtered by tool without counting as personal tiles. */}
+      {(entries.length > 0 || pluginSkills.length > 0 || !team?.tiles.length) && <ToolFilterChips all={!entries.length && pluginSkills.length ? null : entries.length} active={shownFilter} onChange={setFilter} label={t("rulesSetup.where.placeLabel")} toolsLabel={t("rulesSetup.skillList.filterLabel")}
         everywhere={sharedCount ?? entries.filter((entry) => whereOf(entry) === null).length} some={entries.filter(someOf).length} place={shownPlace} onPlace={setPlace}
         spaces={spaceNames.map((name) => ({ name, count: entries.filter((entry) => whereOf(entry) === name).length }))}
-        tools={tools.map(([name, id]) => ({ name, id, count: entries.filter(has(name)).length }))} />}
+        tools={tools.map(([name, id]) => {
+          const count = entries.filter(has(name)).length;
+          return { name, id, count: !count && pluginTools.has(name) ? null : count };
+        })} />}
+      {plugins.size > 0 && <PluginSkillList groups={plugins} searching={!!query.trim()} />}
       {/* Over the tiles, as on Rules: what holds the team's skills back here. */}
       {team?.received && shownTeams.size > 0 && <ReceivedStateLines received={team.received} teams={shownTeams} kind="skills" />}
       <ul className="skills-list-tiles" data-place={shownPlace.kind}>
@@ -255,7 +264,7 @@ export function SkillsList({ onOpen, held, local = [], shareable = [], canUse = 
         {teamTiles.map((entry) => <TeamSkillTile key={entry.key} entry={entry} onOpen={() => openTile(entry.key)} />)}
       </ul>
       {team?.received && !shownFilter && shownPlace.kind === "all" && !query.trim() && <RefusedSkillLines received={team.received} />}
-      {visible.length === 0 && teamTiles.length === 0 && entries.length > 0 && !cardMatches && <p className="skills-list-none" role="status">{query.trim() ? t("rulesSetup.skillList.searchNone", { query: query.trim() }) : t("rulesSetup.where.none")}{query.trim() && <> <button type="button" className="rules-need-link" onClick={() => setQuery("")}>{t("rulesSetup.where.clearSearch")}</button></>}</p>}
+      {visible.length === 0 && teamTiles.length === 0 && (entries.length > 0 || pluginSkills.length > 0) && !plugins.size && !cardMatches && <p className="skills-list-none" role="status">{query.trim() ? t("rulesSetup.skillList.searchNone", { query: query.trim() }) : t("rulesSetup.where.none")}{query.trim() && <> <button type="button" className="rules-need-link" onClick={() => setQuery("")}>{t("rulesSetup.where.clearSearch")}</button></>}</p>}
       {after}
     </section>
       {!shownFilter && shownPlace.kind === "all" && !query.trim() && otherUpdates.length > 0 && <ul className="skills-list-tiles skills-other-updates" aria-label={t("rulesSetup.skillList.otherUpdates")}>

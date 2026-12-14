@@ -91,6 +91,51 @@ describe("UX-SKILL-42: the Skills page", () => {
     expect(i18n.t("rulesSetup.skillList.undoShare")).toBe(undo);
   });
 
+  it("keeps plugin files searchable and separate from shared skills", async () => {
+    const owner = createOwnerRulesFixture();
+    mount(async (command, args, clear) => {
+      const answer = await owner(command, args, clear);
+      if (command !== "rules_setup_held_skills") return answer;
+      return { ...(answer as object), pluginSkills: [
+        { tool: "codexcli", plugin: "app-0123456789abcdef0123456789abcdef", names: ["tides", "outlook"] },
+        { tool: "claudecode", plugin: "daytrip@local", names: ["tides"] },
+      ] };
+    });
+    const toggle = await screen.findByText("From plugins");
+    const panel = toggle.closest("details")!;
+    expect(panel.open).toBe(false);
+    expect(skillTiles().getByRole("button", { name: "All · 39" })).toBeVisible();
+    await userEvent.click(toggle);
+    expect(within(panel).getByText("Codex")).toBeVisible();
+    expect(within(panel).getByText("Claude Code")).toBeVisible();
+    expect(within(panel).getByText("Includes tides")).toBeVisible();
+    expect(within(panel).queryByRole("button")).toBeNull();
+    await userEvent.type(screen.getByPlaceholderText("Search your skills"), "codex tides");
+    expect(within(panel).getByText("tides")).toBeVisible();
+    expect(within(panel).queryByText("outlook")).toBeNull();
+    expect(within(panel).queryByText("Claude Code")).toBeNull();
+    expect(screen.queryByText(/No skills match/)).toBeNull();
+  });
+
+  it("offers the tool filter when only cached plugin skills exist", async () => {
+    const owner = createOwnerRulesFixture();
+    mount(async (command, args, clear) => {
+      if (command === "skills_installed" || command === "skills_scan_local") return [];
+      if (command === "rules_setup_held_skills") return { skills: [], pluginSkills: [
+        { tool: "codexcli", plugin: "weather", names: ["tides"] },
+        { tool: "claudecode", plugin: "travel", names: ["rail"] },
+      ] };
+      return owner(command, args, clear);
+    });
+    const panel = (await screen.findByText("From plugins")).closest("details")!;
+    const list = within(panel.closest("section.skills-list")! as HTMLElement);
+    await userEvent.click(list.getByRole("button", { name: "Tools" }));
+    await userEvent.click(list.getByRole("button", { name: "Codex" }));
+    expect(within(panel).getByText("Codex")).toBeInTheDocument();
+    expect(within(panel).queryByText("Claude Code")).toBeNull();
+    expect(list.queryByText("All · 0")).toBeNull();
+  });
+
   it("ux_skill_42_builtin_skill_origin_names_wenlan", async () => {
     const owner = createOwnerRulesFixture();
     mountTab("hooks-setup", async (command, args, clear) => {

@@ -1617,7 +1617,10 @@ export interface HeldSkill {
   placed?: HeldSkillScope;
 }
 
+export interface PluginSkills { tool: string; plugin: string; names: string[] }
+
 export interface HeldSkillList extends Array<HeldSkill> {
+  pluginSkills?: PluginSkills[];
   /** Number of held skills the daemon confirms shared across tools that can receive them. */
   sharedCount?: number;
   tools?: string[];
@@ -1631,7 +1634,7 @@ export interface HeldSkillList extends Array<HeldSkill> {
  *  is listed from the installed list too. */
 export async function listHeldSkills(): Promise<HeldSkillList> {
   const [list, installed] = await Promise.all([
-    invoke<{ skills?: HeldSkill[]; tools?: string[]; sharedCount?: number; autoShared?: SkillAutoShareReceipt[] } | undefined>("rules_setup_held_skills"),
+    invoke<{ skills?: HeldSkill[]; tools?: string[]; sharedCount?: number; autoShared?: SkillAutoShareReceipt[]; pluginSkills?: PluginSkills[] } | undefined>("rules_setup_held_skills"),
     invoke<InstalledSkill[] | undefined>("skills_installed"),
   ]);
   const managed = new Set(list?.tools ?? []);
@@ -1656,7 +1659,7 @@ export async function listHeldSkills(): Promise<HeldSkillList> {
       scope: skill.scope.kind === "space" ? { kind: "space", name: skill.scope.name } : { kind: "every" },
     });
   }
-  return Object.assign(held.sort((a, b) => a.name.localeCompare(b.name)), { sharedCount: list?.sharedCount, tools: list?.tools, autoShared: list?.autoShared });
+  return Object.assign(held.sort((a, b) => a.name.localeCompare(b.name)), { sharedCount: list?.sharedCount, tools: list?.tools, autoShared: list?.autoShared, pluginSkills: list?.pluginSkills });
 }
 /** Applies a plan only if the daemon still holds the plan the person saw. */
 /** `withAlso`: the person saw the plan's "Also does" steps, so Apply takes them too (UX-SKILL-40). */

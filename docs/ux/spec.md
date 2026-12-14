@@ -3943,6 +3943,11 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   Skip only.
   Tests named `ux_skill_41_*`.
 - **UX-SKILL-42** `shipped` The Skills page is built like the Rules page.
+  On the personal Skills page, “From plugins” shows other plugins’ cached
+  skill names grouped by tool and plugin. It starts closed. Search includes
+  these names, and the tool filter narrows them. Files alone cannot show which
+  skills a tool has loaded. These entries stay outside the personal totals,
+  sharing, editing and removal actions. Only the local person sees them.
   Rules, skills and plugins are shared across every tool by default; one is
   tool-specific only when needed and with a stated reason shown on its tile.
   Its header reads "Skills · 37" with New and

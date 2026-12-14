@@ -609,6 +609,28 @@ fn one_space_lives_under_spaces_and_moves_with_its_scope() {
     ));
 }
 
+#[test]
+fn local_skill_inventory_keeps_each_tool_before_grouping_by_name() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path();
+    let root = home.join("wenlan");
+    let tools = [home.join(".claude/skills"), home.join(".agents/skills")];
+    for tool in &tools {
+        let folder = tool.join("weather");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("SKILL.md"), "Weather").unwrap();
+    }
+    let rows = scan_local_in_home(&root, &tools, home, |_| false);
+    assert_eq!(
+        rows.iter().map(|s| s.tool.as_deref()).collect::<Vec<_>>(),
+        [Some("claudecode"), Some("codexcli")]
+    );
+    // A legacy import still picks the first eligible folder once.
+    let first = scan_local(&root, &tools);
+    assert_eq!(first.len(), 1);
+    assert_eq!(first[0].path, rows[0].path);
+}
+
 #[tokio::test]
 async fn local_skills_are_found_imported_and_spread_without_touching_the_original() {
     let tmp = tempfile::tempdir().unwrap();
